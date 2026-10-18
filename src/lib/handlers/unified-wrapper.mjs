@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T02:27:14-07:00 (1792315634)
+ *	@Last modified time: 2026-10-18T09:03:19-07:00 (1792339399)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7437,7 +7437,7 @@ export class UnifiedWrapper extends ComponentBase {
 			// A completed call is reported to the leaf-import gate, which refills the bindings raw importers of this
 			// wrapper's file hold (#626); free when nothing imports a leaf raw.
 			apply: (target, thisArg, args) => runtime_reportLeafCall(wrapper, applyTrap(target, thisArg, args)),
-			construct: constructTrap,
+			construct: (target, args, newTarget) => runtime_reportLeafCall(wrapper, constructTrap(target, args, newTarget)),
 			has: hasTrap,
 			getOwnPropertyDescriptor: getOwnPropertyDescriptorTrap,
 			ownKeys: ownKeysTrap,

@@ -441,6 +441,8 @@
 		"HINT_LEAF_IMPORT_UNRESOLVED": "リーフの関数は api を通して実行されます。モジュールの読み込み中ではなく api の構築後に呼び出すか、self を通してアクセスしてください。",
 		"LEAF_IMPORT_AMBIGUOUS": "'{importer}' がリーフ '{leaf}' を require しましたが、そのファイルを共有する {count} 個のインスタンスのいずれかが require を行っている可能性があります。どれも特定されないため拒否されました",
 		"HINT_LEAF_IMPORT_AMBIGUOUS": "読み込み中以外の require() はインスタンスを特定しません。インスタンスの読み込み中にリーフを require するか、self を通してアクセスしてください。",
+		"LEAF_IMPORT_CLAIMED": "'{importer}' はリーフ '{leaf}' の検査済みインポートをすでに保持しています。二度目の要求は拒否されます",
+		"HINT_LEAF_IMPORT_CLAIMED": "リーフには self を通じてアクセスします。各リーフはファイルからプラグイン経由で一度だけインポートし、slothlet の実行時状態を直接呼び出さないでください。",
 		"PERMISSION_SELF_MODIFY": "モジュール '{moduleID}' は自身のパーミッションルール '{ruleId}' を削除できません",
 		"HINT_PERMISSION_SELF_MODIFY": "パーミッションルールは所有モジュールに対して不変です。別のモジュールがこのルールを削除する必要があります。",
 		"INVALID_PERMISSION_RULE": "無効なパーミッションルール: {reason}（受信値: {received}）",

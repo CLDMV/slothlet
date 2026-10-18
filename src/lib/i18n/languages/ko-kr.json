@@ -441,6 +441,8 @@
 		"HINT_LEAF_IMPORT_UNRESOLVED": "리프의 함수는 api를 통해 실행됩니다: 모듈을 불러오는 동안이 아니라 api가 구성된 뒤에 호출하거나 self를 통해 접근하세요.",
 		"LEAF_IMPORT_AMBIGUOUS": "'{importer}'이(가) 리프 '{leaf}'을(를) require했지만, 파일을 공유하는 {count}개의 인스턴스 중 어느 것이든 require를 수행할 수 있어 어느 것도 지정되지 않으므로 거부되었습니다",
 		"HINT_LEAF_IMPORT_AMBIGUOUS": "로딩 밖에서 한 require()는 인스턴스를 지정하지 않습니다. 인스턴스가 로드되는 동안 리프를 require하거나 self를 통해 접근하세요.",
+		"LEAF_IMPORT_CLAIMED": "'{importer}'은(는) 리프 '{leaf}'의 검사된 가져오기를 이미 보유하고 있으며, 두 번째 요청은 거부됩니다",
+		"HINT_LEAF_IMPORT_CLAIMED": "리프는 self를 통해 접근합니다. 각 리프는 파일에서 플러그인을 통해 한 번만 가져오고, slothlet의 실행 상태를 직접 호출하지 마십시오.",
 		"PERMISSION_SELF_MODIFY": "모듈 '{moduleID}'은(는) 자신의 권한 규칙 '{ruleId}'을(를) 제거할 수 없습니다",
 		"HINT_PERMISSION_SELF_MODIFY": "권한 규칙은 소유 모듈에 대해 불변입니다. 다른 모듈이 이 규칙을 제거해야 합니다.",
 		"INVALID_PERMISSION_RULE": "잘못된 권한 규칙: {reason} (수신됨: {received})",

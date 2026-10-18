@@ -441,6 +441,8 @@
 		"HINT_LEAF_IMPORT_UNRESOLVED": "A função de uma folha é executada pela api: chame-a depois que a api for construída, não enquanto os módulos carregam, ou acesse-a por self.",
 		"LEAF_IMPORT_AMBIGUOUS": "'{importer}' requer a folha '{leaf}', e {count} instâncias que compartilham o arquivo poderiam estar fazendo o require; recusado, pois não nomeia nenhuma delas",
 		"HINT_LEAF_IMPORT_AMBIGUOUS": "Um require() feito fora de um carregamento não nomeia nenhuma instância. Requeira a folha enquanto a instância carrega, ou acesse-a por self.",
+		"LEAF_IMPORT_CLAIMED": "'{importer}' já detém sua importação controlada da folha '{leaf}'; uma segunda reivindicação é recusada",
+		"HINT_LEAF_IMPORT_CLAIMED": "Uma folha é alcançada por self. Importe cada folha uma vez a partir de um arquivo, pelo plugin, e nunca chame diretamente o estado de execução do slothlet.",
 		"PERMISSION_SELF_MODIFY": "O módulo '{moduleID}' não pode remover sua própria regra de permissão '{ruleId}'",
 		"HINT_PERMISSION_SELF_MODIFY": "Regras de permissão são imutáveis para o módulo proprietário. Outro módulo deve remover esta regra.",
 		"INVALID_PERMISSION_RULE": "Regra de permissão inválida: {reason} (recebido: {received})",

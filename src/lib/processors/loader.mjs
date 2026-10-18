@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T01:00:48-07:00 (1792310448)
+ *	@Last modified time: 2026-10-18T09:03:33-07:00 (1792339413)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,8 +43,10 @@ import { translate } from "@cldmv/slothlet/i18n";
 import {
 	adoptLeafCommonJS,
 	installInstanceImportHooks,
+	markLeafLoading,
 	recordLeafNamespace,
 	registerLeafFiles,
+	LEAF_COPY_PARAM,
 	requireInInstance
 } from "@cldmv/slothlet/helpers/instance-imports";
 
@@ -561,6 +563,8 @@ export class Loader extends ComponentBase {
 				if (cacheBust) {
 					moduleUrl += `&_reload=${cacheBust}`;
 				}
+				// The copy the api runs carries a random mark no other module's URL can be built from (#626).
+				moduleUrl = this.#leafCopyURL(filePath, moduleUrl);
 			}
 
 			// Injectable importer (#235): a consumer's test runner can only attribute leaf execution
@@ -574,7 +578,13 @@ export class Loader extends ComponentBase {
 			if (!byMount) this.#importedLocations.set(filePath, (byMount = new Map()));
 			byMount.set(moduleID ?? "", String(moduleUrl));
 			this.#importedLocationList = null;
-			const module = customImport ? await customImport(moduleUrl) : await import(moduleUrl);
+			markLeafLoading(instanceID, String(moduleUrl), true);
+			let module;
+			try {
+				module = customImport ? await customImport(moduleUrl) : await import(moduleUrl);
+			} finally {
+				markLeafLoading(instanceID, String(moduleUrl), false);
+			}
 			// A shim of this leaf served from now on reads its exports from the module itself (#626).
 			if (!customImport) recordLeafNamespace(instanceID, String(moduleUrl), module);
 			return module;
@@ -616,7 +626,7 @@ export class Loader extends ComponentBase {
 				let moduleUrl = `${url.pathToFileURL(file.path).href}?slothlet_instance=${this.slothlet.instanceID}`;
 				if (moduleID) moduleUrl += `&module=${runtime_encodeQueryValue(moduleID)}`;
 				if (cacheBust) moduleUrl += `&_reload=${cacheBust}`;
-				entries.push([file.path, moduleUrl]);
+				entries.push([file.path, this.#leafCopyURL(file.path, moduleUrl)]);
 			}
 			for (const dir of node?.directories ?? []) collect(dir.children);
 		};
@@ -627,8 +637,39 @@ export class Loader extends ComponentBase {
 		registerLeafFiles(this.slothlet.instanceID, entries, {
 			gate: (leaf, importer) => gate.gateFor(leaf, importer),
 			fail: (leaf, importer, error) => gate.refuse(leaf, importer, error),
-			running: () => gate.running()
+			callerFile: () => gate.callerFile(),
+			// The api's own import of a leaf's copy, for a vite shim of a leaf the api has not loaded yet: the import
+			// the api's loader makes (vite's runner under vite), and never one a module can hand slothlet.
+			load: (moduleUrl) => import(/* @vite-ignore */ moduleUrl)
 		});
+	}
+
+	/**
+	 * Copies the api imports leaves from, by file and URL without the mark (#626).
+	 * @type {Map<string, string>}
+	 * @private
+	 */
+	#leafCopies = new Map();
+
+	/**
+	 * The URL the api imports a leaf from (#626): the instance URL with a random mark of its own. A module can read
+	 * its own `import.meta.url` and build the instance URL of any other file from it; it cannot build this one, so
+	 * the copy the api runs is never one it imports itself. The mark is made once per file and URL — the copy
+	 * registered as a leaf is the copy loaded — and is never carried to the leaf's own imports.
+	 * @param {string} filePath - The leaf's file.
+	 * @param {string} moduleUrl - Its instance URL.
+	 * @returns {string} The URL with its mark.
+	 * @private
+	 */
+	#leafCopyURL(filePath, moduleUrl) {
+		if (this.slothlet.envTarget === "browser" || !this.slothlet.instanceID) return moduleUrl;
+		const key = `${filePath}\0${moduleUrl}`;
+		let marked = this.#leafCopies.get(key);
+		if (marked === undefined) {
+			marked = `${moduleUrl}&${LEAF_COPY_PARAM}=${globalThis.crypto.randomUUID()}`;
+			this.#leafCopies.set(key, marked);
+		}
+		return marked;
 	}
 
 	/**

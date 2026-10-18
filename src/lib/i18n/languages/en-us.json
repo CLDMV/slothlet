@@ -441,6 +441,8 @@
 		"HINT_LEAF_IMPORT_UNRESOLVED": "A leaf's function runs through the api: call it once the api is built, not while modules are loading, or reach it through self.",
 		"LEAF_IMPORT_AMBIGUOUS": "'{importer}' requires the leaf '{leaf}', and {count} instances that share the file could be making the require; refused, since it names none of them",
 		"HINT_LEAF_IMPORT_AMBIGUOUS": "A require() made outside any load names no instance. Require the leaf while the instance loads, or reach it through self.",
+		"LEAF_IMPORT_CLAIMED": "'{importer}' already holds its gated import of the leaf '{leaf}'; a second claim of it is refused",
+		"HINT_LEAF_IMPORT_CLAIMED": "A leaf is reached through self. Import each leaf once from a file, through the plugin, and never call slothlet's runtime state directly.",
 		"PERMISSION_SELF_MODIFY": "Module '{moduleID}' cannot remove its own permission rule '{ruleId}'",
 		"HINT_PERMISSION_SELF_MODIFY": "Permission rules are immutable for the owning module. Another module must remove this rule.",
 		"INVALID_PERMISSION_RULE": "Invalid permission rule: {reason} (received: {received})",

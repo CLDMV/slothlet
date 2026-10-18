@@ -441,6 +441,8 @@
 		"HINT_LEAF_IMPORT_UNRESOLVED": "叶子的函数通过 api 运行：请在 api 构建完成后调用，而不是在模块加载期间调用，或通过 self 访问它。",
 		"LEAF_IMPORT_AMBIGUOUS": "'{importer}' require 了叶子 '{leaf}'，而共享该文件的 {count} 个实例都可能在进行此 require；由于它未指明任何实例，已被拒绝",
 		"HINT_LEAF_IMPORT_AMBIGUOUS": "在加载之外进行的 require() 不指明任何实例。请在实例加载期间 require 该叶子，或通过 self 访问它。",
+		"LEAF_IMPORT_CLAIMED": "'{importer}' 已持有叶子 '{leaf}' 的受控导入;第二次申领被拒绝",
+		"HINT_LEAF_IMPORT_CLAIMED": "通过 self 访问叶子。每个叶子只从文件经由插件导入一次,切勿直接调用 slothlet 的运行时状态。",
 		"PERMISSION_SELF_MODIFY": "模块 '{moduleID}' 无法移除自身的权限规则 '{ruleId}'",
 		"HINT_PERMISSION_SELF_MODIFY": "权限规则对所属模块是不可变的。必须由另一个模块移除此规则。",
 		"INVALID_PERMISSION_RULE": "无效的权限规则：{reason}（收到：{received}）",

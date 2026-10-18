@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T02:07:04-07:00 (1792314424)
+ *	@Last modified time: 2026-10-18T09:03:16-07:00 (1792339396)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -59,13 +59,7 @@ import { ComponentBase } from "#factories/component-base";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { genuineWrappers } from "#handlers/trusted-root";
 import { isFrameworkReservedKey } from "@cldmv/slothlet/helpers/reserved-keys";
-import {
-	instanceImporters,
-	isEngineFunction,
-	isGatedLeafExport,
-	isLeafFile,
-	realSlashPath
-} from "@cldmv/slothlet/helpers/instance-imports";
+import { instanceImporters, isGatedLeafExport, isLeafFile, realSlashPath } from "@cldmv/slothlet/helpers/instance-imports";
 import {
 	ArrayIsArray,
 	ArrayPrototypeIndexOf,
@@ -111,8 +105,17 @@ import {
 	WeakMapPrototypeSet,
 	WeakSetPrototypeAdd,
 	WeakSetPrototypeHas,
+	isIntrinsicFunction,
+	isIntrinsicObject,
 	isPromise
 } from "@cldmv/slothlet/helpers/primordials";
+
+/**
+ * The engine's own `Function.prototype[Symbol.hasInstance]`.
+ * @type {Function}
+ * @private
+ */
+const FUNCTION_HAS_INSTANCE = Function.prototype[Symbol.hasInstance];
 
 /**
  * Root members of the api that are framework surface, never a module's leaves.
@@ -146,20 +149,12 @@ function wrapperFile(wrapper) {
 }
 
 /**
- * Whether an object is a prototype the engine provides: its own `constructor` is an engine function.
- * @param {object} proto - The prototype.
- * @returns {boolean} True for an intrinsic prototype.
+ * The keys of the conversions the language makes synchronously (`${view}`, `+view`, `JSON.stringify(view)`): a
+ * call of one that cannot be made at once is refused rather than answered with a promise.
+ * @type {Set<string>}
  * @private
  */
-function isIntrinsicPrototype(proto) {
-	const descriptor = ReflectGetOwnPropertyDescriptor(proto, "constructor");
-	return (
-		descriptor !== undefined &&
-		ObjectHasOwn(descriptor, "value") &&
-		typeof descriptor.value === "function" &&
-		isEngineFunction(descriptor.value)
-	);
-}
+const PROTOCOL_KEYS = new SafeSet(["toString", "valueOf", "toJSON", "Symbol(Symbol.toPrimitive)"]);
 
 /**
  * A key as an export-path segment.
@@ -300,17 +295,19 @@ export class LeafImportGate extends ComponentBase {
 	}
 
 	/**
-	 * Whether a call of this instance is running now: decides which instance a `require()` that names none
-	 * belongs to, when several instances share the requiring file.
-	 * @returns {boolean} True while a module call of the instance runs.
+	 * The real path of the file of the module whose call of this instance is running now, or null: decides which
+	 * instance — and which file — an import with no instance tag of its own answers as (code with no module of its
+	 * own, a `require()` that names none).
+	 * @returns {string|null} The file, or null when no module call of the instance runs.
 	 * @public
 	 *
 	 * @example
-	 * gate.running(); // false from the host
+	 * gate.callerFile(); // null from the host
 	 */
-	running() {
+	callerFile() {
 		const identity = this.slothlet.contextManager?.getCallerIdentity?.(this.slothlet.instanceID);
-		return Boolean(identity?.currentWrapper);
+		const live = identity?.unresolved ? null : (identity?.currentWrapper ?? null);
+		return live !== null && genuineWrappers.has(live) ? wrapperFile(live) : null;
 	}
 
 	/**
@@ -371,9 +368,25 @@ export class LeafImportGate extends ComponentBase {
 	 * @returns {void}
 	 * @private
 	 */
-	#markForeign(value) {
-		if ((typeof value === "function" || (typeof value === "object" && value !== null)) && !WeakMapPrototypeHas(this.#reals, value)) {
-			WeakSetPrototypeAdd(this.#foreign, value);
+	#markForeign(value, depth = 0) {
+		if (typeof value !== "function" && (typeof value !== "object" || value === null)) return;
+		if (WeakMapPrototypeHas(this.#reals, value) || WeakSetPrototypeHas(this.#foreign, value) || depth > 32) return;
+		WeakSetPrototypeAdd(this.#foreign, value);
+		// What it holds is the importer's too: an object of its own nesting a function of its own.
+		let keys;
+		try {
+			keys = ReflectOwnKeys(value);
+		} catch {
+			return;
+		}
+		for (let i = 0; i < keys.length; i++) {
+			let descriptor;
+			try {
+				descriptor = ReflectGetOwnPropertyDescriptor(value, keys[i]);
+			} catch {
+				continue;
+			}
+			if (descriptor && ObjectHasOwn(descriptor, "value")) this.#markForeign(descriptor.value, depth + 1);
 		}
 	}
 
@@ -426,6 +439,10 @@ export class LeafImportGate extends ComponentBase {
 		 * @returns {boolean} Whether it is an instance.
 		 */
 		const hasInstance = function (candidate) {
+			// A class answering instanceof itself — its own static or one it inherits — answers through the api.
+			const custom = ReflectGet(value, Symbol.hasInstance, value);
+			if (custom !== FUNCTION_HAS_INSTANCE)
+				return gate.#customHasInstance(leaf, importer, exportPath, value, custom, this === proxy ? null : this, candidate);
 			if (this !== proxy) return FunctionPrototypeSymbolHasInstance(this, candidate);
 			const prototype = ReflectGet(value, "prototype", value);
 			if (prototype === null || (typeof prototype !== "object" && typeof prototype !== "function")) return false;
@@ -442,7 +459,7 @@ export class LeafImportGate extends ComponentBase {
 		/** @type {ProxyHandler<object>} */
 		const handler = {
 			get(_target, key) {
-				if (isFunction && key === Symbol.hasInstance && !ObjectHasOwn(value, Symbol.hasInstance)) return hasInstance;
+				if (isFunction && key === Symbol.hasInstance) return hasInstance;
 				return gate.#read(value, key, member, proxy);
 			},
 			getOwnPropertyDescriptor(target, key) {
@@ -457,7 +474,12 @@ export class LeafImportGate extends ComponentBase {
 					const getter = descriptor.get;
 					const setter = descriptor.set;
 					reported.get = getter && (() => member(key, ReflectApply(getter, value, [])));
-					reported.set = setter && ((next) => ReflectApply(setter, value, [gate.#real(next)]));
+					reported.set =
+						setter &&
+						((next) => {
+							gate.#markForeign(next);
+							return ReflectApply(setter, value, [gate.#real(next)]);
+						});
 				}
 				// The stand-in's own non-configurable members (an array's length) must be reported as such.
 				if (own && !own.configurable) {
@@ -498,7 +520,7 @@ export class LeafImportGate extends ComponentBase {
 				const proto = ReflectGetPrototypeOf(value);
 				// An engine-provided prototype (Object.prototype, Error.prototype, …) is no module's code, and is kept
 				// itself so `instanceof Error` and the like answer as in plain JS.
-				if (proto === null || isIntrinsicPrototype(proto)) return proto;
+				if (proto === null || isIntrinsicObject(proto)) return proto;
 				return member("[[Prototype]]", proto);
 			},
 			setPrototypeOf() {
@@ -534,7 +556,7 @@ export class LeafImportGate extends ComponentBase {
 	 */
 	#read(value, key, member, view) {
 		const found = ReflectGet(value, key, value);
-		if (typeof found !== "function" || ObjectHasOwn(value, key) || !isEngineFunction(found)) return member(key, found);
+		if (typeof found !== "function" || ObjectHasOwn(value, key) || !isIntrinsicFunction(found)) return member(key, found);
 		if (typeof value === "function") {
 			return function (...args) {
 				return ReflectApply(found, view, args);
@@ -549,7 +571,8 @@ export class LeafImportGate extends ComponentBase {
 					ArrayPrototypePush(passed, function (...inner) {
 						const gated = [];
 						for (let j = 0; j < inner.length; j++) ArrayPrototypePush(gated, member("*", inner[j]));
-						return ReflectApply(arg, this, gated);
+						// The this an engine method hands its callback (a thisArg it was given) comes back gated too.
+						return ReflectApply(arg, member("*", this), gated);
 					});
 				} else ArrayPrototypePush(passed, gate.#real(arg));
 			}
@@ -638,8 +661,9 @@ export class LeafImportGate extends ComponentBase {
 		if (found) return call(found);
 		// While an eager build runs, a leaf it has not built yet cannot be called — as `self` cannot reach it
 		// either. Refused outright: there is no gate to run the call through. A lazy api materializes the leaf, which a
-		// call can wait for and a `new` cannot.
-		if (construct !== null || (this.slothlet.____buildDepth > 0 && this.slothlet.config?.mode !== "lazy")) {
+		// call can wait for — but not a `new`, nor a conversion the language makes synchronously.
+		const synchronous = construct !== null || SetPrototypeHas(PROTOCOL_KEYS, exportPath[exportPath.length - 1]);
+		if (synchronous || (this.slothlet.____buildDepth > 0 && this.slothlet.config?.mode !== "lazy")) {
 			throw new SlothletError("LEAF_IMPORT_UNRESOLVED", { leaf, importer, exportPath: ArrayPrototypeJoin(exportPath, ".") }, null);
 		}
 		return (async () => {
@@ -650,6 +674,60 @@ export class LeafImportGate extends ComponentBase {
 			if (genuine && contextManager?.runInContext) return contextManager.runInContext(instanceID, () => call(later), null, [], live, true);
 			return call(later);
 		})();
+	}
+
+	/**
+	 * `instanceof` against a class that answers it itself (a `static [Symbol.hasInstance]`, own or inherited): its
+	 * answer, asked synchronously through the api's wrapper of the class — checked like a call — with the real
+	 * candidate. Never a promise: a class the api has not built yet is refused.
+	 * @param {string} leaf - The leaf's file.
+	 * @param {string} importer - The importing file.
+	 * @param {string[]} exportPath - Where the class was reached.
+	 * @param {Function} cls - The real class.
+	 * @param {Function} custom - Its `Symbol.hasInstance`.
+	 * @param {*} receiver - A subclass the test is made against, or null for the class itself.
+	 * @param {*} candidate - The value tested.
+	 * @returns {boolean} The answer.
+	 * @private
+	 */
+	#customHasInstance(leaf, importer, exportPath, cls, custom, receiver, candidate) {
+		if (typeof custom !== "function")
+			throw new SlothletError("PERMISSION_DENIED", { caller: importer, target: `${leaf}#${ArrayPrototypeJoin(exportPath, ".")}` });
+		const found = this.#findTarget(leaf, exportPath, cls);
+		if (!found)
+			throw new SlothletError("LEAF_IMPORT_UNRESOLVED", { leaf, importer, exportPath: ArrayPrototypeJoin(exportPath, ".") }, null);
+		const enforced = this.slothlet.handlers?.permissionManager?.isEnabled() === true;
+		if (found.none || found.rest.length !== 0) {
+			if (enforced)
+				throw new SlothletError("PERMISSION_DENIED", { caller: importer, target: `${leaf}#${ArrayPrototypeJoin(exportPath, ".")}` });
+			return Boolean(ReflectApply(custom, receiver ?? cls, [this.#real(candidate)]));
+		}
+		const internal = found.wrapper.____slothletInternal;
+		if (enforced) this.#check(importer, internal.apiPath, internal.filePath ?? null, [candidate]);
+		const viaApi = ReflectGet(internal.proxy, Symbol.hasInstance, internal.proxy);
+		const target = typeof viaApi === "function" && viaApi !== FUNCTION_HAS_INSTANCE ? viaApi : custom;
+		return Boolean(ReflectApply(target, receiver ?? internal.proxy, [this.#real(candidate)]));
+	}
+
+	/**
+	 * Check a call into the leaf as it is being made: against the module running it when that is the importer's own
+	 * code, otherwise against the importer.
+	 * @param {string} importer - The importing file.
+	 * @param {string} targetPath - The target's api path.
+	 * @param {string|null} targetFile - The target's file.
+	 * @param {Array<*>} args - The call's arguments.
+	 * @returns {void}
+	 * @private
+	 */
+	#check(importer, targetPath, targetFile, args) {
+		const instanceID = this.slothlet.instanceID;
+		const identity = this.slothlet.contextManager?.getCallerIdentity?.(instanceID);
+		const live = identity?.unresolved ? null : (identity?.currentWrapper ?? null);
+		const liveFile = live !== null && genuineWrappers.has(live) ? wrapperFile(live) : null;
+		const context = this.slothlet.contextManager?.tryGetContext?.(instanceID)?.context ?? null;
+		if (liveFile !== null && SetPrototypeHas(this.#importerLeaves(importer), liveFile))
+			this.#enforce(live, targetPath, targetFile, context, args);
+		else this.#enforceImporter(importer, targetPath, targetFile, context, args);
 	}
 
 	/**
@@ -893,16 +971,35 @@ export class LeafImportGate extends ComponentBase {
 				add(byFile, own, wrapper, false);
 				indexImpl(internal.impl, wrapper);
 			}
-			const keys = ObjectKeys(wrapper);
-			for (let i = 0; i < keys.length; i++) if (!isFrameworkReservedKey(keys[i])) visit(wrapper[keys[i]], depth + 1);
+			visitMembers(wrapper, depth);
+		};
+		/**
+		 * Visit a node's members by descriptor: a getter (a module's own, adopted onto a wrapper) is never run by
+		 * the walk, and a member that fails to visit only leaves itself out.
+		 * @param {object} node - The node.
+		 * @param {number} depth - Its depth.
+		 */
+		const visitMembers = (node, depth) => {
+			let keys;
+			try {
+				keys = ObjectKeys(node);
+			} catch {
+				return;
+			}
+			for (let i = 0; i < keys.length; i++) {
+				if (isFrameworkReservedKey(keys[i]) || (depth === 0 && SetPrototypeHas(FRAMEWORK_ROOTS, keys[i]))) continue;
+				try {
+					const descriptor = ReflectGetOwnPropertyDescriptor(node, keys[i]);
+					if (descriptor && ObjectHasOwn(descriptor, "value")) visit(descriptor.value, depth + 1);
+				} catch {
+					// One member that cannot be read leaves the rest of the walk as it is.
+				}
+			}
 		};
 		const root = this.slothlet.api;
 		if (root && (typeof root === "object" || typeof root === "function")) {
 			if (resolveWrapper(root)) visit(root, 0);
-			else {
-				const keys = ObjectKeys(root);
-				for (let i = 0; i < keys.length; i++) if (!SetPrototypeHas(FRAMEWORK_ROOTS, keys[i])) visit(root[keys[i]], 1);
-			}
+			else visitMembers(root, 0);
 		}
 		const settle = () => {
 			this.#index = { byFile, byImpl };

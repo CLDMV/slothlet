@@ -441,6 +441,8 @@
 		"HINT_LEAF_IMPORT_UNRESOLVED": "La fonction d'une feuille s'exécute via l'api : appelez-la une fois l'api construite, pas pendant le chargement des modules, ou atteignez-la par self.",
 		"LEAF_IMPORT_AMBIGUOUS": "'{importer}' requiert la feuille '{leaf}', et {count} instances qui partagent le fichier pourraient effectuer ce require ; refusé, car il n'en nomme aucune",
 		"HINT_LEAF_IMPORT_AMBIGUOUS": "Un require() fait hors de tout chargement ne nomme aucune instance. Requérez la feuille pendant le chargement de l'instance, ou atteignez-la par self.",
+		"LEAF_IMPORT_CLAIMED": "'{importer}' détient déjà son import contrôlé de la feuille '{leaf}' ; une seconde réclamation est refusée",
+		"HINT_LEAF_IMPORT_CLAIMED": "Une feuille s'atteint par self. Importez chaque feuille une fois depuis un fichier, via le plugin, et n'appelez jamais directement l'état d'exécution de slothlet.",
 		"PERMISSION_SELF_MODIFY": "Le module '{moduleID}' ne peut pas supprimer sa propre règle d'autorisation '{ruleId}'",
 		"HINT_PERMISSION_SELF_MODIFY": "Les règles d'autorisation sont immuables pour le module propriétaire. Un autre module doit supprimer cette règle.",
 		"INVALID_PERMISSION_RULE": "Règle d'autorisation invalide : {reason} (reçu : {received})",

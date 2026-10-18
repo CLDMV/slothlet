@@ -441,6 +441,8 @@
 		"HINT_LEAF_IMPORT_UNRESOLVED": "Die Funktion eines Blatts läuft über die API: Rufen Sie sie auf, sobald die API aufgebaut ist, nicht während Module geladen werden, oder erreichen Sie sie über self.",
 		"LEAF_IMPORT_AMBIGUOUS": "'{importer}' benötigt das Blatt '{leaf}', und {count} Instanzen, die die Datei teilen, könnten den require ausführen; abgelehnt, da er keine von ihnen benennt",
 		"HINT_LEAF_IMPORT_AMBIGUOUS": "Ein require() außerhalb eines Ladevorgangs benennt keine Instanz. Laden Sie das Blatt, während die Instanz lädt, oder erreichen Sie es über self.",
+		"LEAF_IMPORT_CLAIMED": "'{importer}' hält bereits seinen geprüften Import des Blatts '{leaf}'; ein zweiter Anspruch darauf wird abgelehnt",
+		"HINT_LEAF_IMPORT_CLAIMED": "Ein Blatt wird über self erreicht. Importiere jedes Blatt einmal aus einer Datei über das Plugin und rufe den Laufzeitzustand von slothlet nie direkt auf.",
 		"PERMISSION_SELF_MODIFY": "Modul '{moduleID}' kann seine eigene Berechtigungsregel '{ruleId}' nicht entfernen",
 		"HINT_PERMISSION_SELF_MODIFY": "Berechtigungsregeln sind für das besitzende Modul unveränderlich. Ein anderes Modul muss diese Regel entfernen.",
 		"INVALID_PERMISSION_RULE": "Ungültige Berechtigungsregel: {reason} (erhalten: {received})",
