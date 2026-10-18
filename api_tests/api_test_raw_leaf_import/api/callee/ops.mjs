@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:16:47-07:00 (1792304207)
+ *	@Last modified time: 2026-10-18T00:59:30-07:00 (1792310370)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,6 +32,14 @@ export let count = 0;
  * @type {number}
  */
 export const LIMIT = 3;
+
+/**
+ * How many times {@link useSecret} has run, read where the api runs it.
+ * @returns {number} The count.
+ */
+export function currentCount() {
+	return count;
+}
 
 /**
  * The guarded operation.

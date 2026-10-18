@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:16:49-07:00 (1792304209)
+ *	@Last modified time: 2026-10-18T00:59:32-07:00 (1792310372)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,7 @@
  * @fileoverview Leaf of an `api.slothlet.api.add()` mount importing a sibling leaf of the mount raw (#626).
  * @module api_test_raw_leaf_import.mount.a
  */
-import { secret, hits } from "./b.mjs";
+import { secret, hitCount } from "./b.mjs";
 
 /**
  * Call the sibling's guarded function directly.
@@ -28,9 +28,9 @@ export async function direct() {
 }
 
 /**
- * Read the sibling's live counter.
- * @returns {number} The counter.
+ * Read the sibling's counter where the api runs it.
+ * @returns {Promise<number>} The counter.
  */
-export function readHits() {
-	return hits;
+export async function readHits() {
+	return await hitCount();
 }

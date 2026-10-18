@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:20:00-07:00 (1792304400)
+ *	@Last modified time: 2026-10-18T01:01:45-07:00 (1792310505)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -191,6 +191,65 @@ describe.each(PATHS)("Permissions > raw leaf imports (#626) > $loader > $key", (
 		expect(r().topLevel).toBe(key.startsWith("eager") ? "MODULE_IMPORT_FAILED:LEAF_IMPORT_UNRESOLVED" : "built");
 	});
 
+	it("denies every name a function is exported under", () => {
+		expect(r().aliases).toEqual([DENIED, DENIED, DENIED]);
+	});
+
+	it("denies the guarded function through every object shape: getter, descriptor, symbol, hidden, Map, depth, own property, static, prototype", () => {
+		expect(r().shapes).toEqual({
+			getter: DENIED,
+			descriptor: DENIED,
+			symbol: DENIED,
+			hidden: DENIED,
+			map: DENIED,
+			deep: DENIED,
+			fnProperty: DENIED,
+			staticMethod: DENIED,
+			prototypeCall: DENIED,
+			prototypeConstructor: DENIED
+		});
+	});
+
+	it("never hands out raw a function assigned to an exported let after load, sync or on a later turn", () => {
+		expect(r().lateLet).toEqual(["not raw", "not raw"]);
+	});
+
+	it("gates the leaf whatever query, hash or specifier form names it", () => {
+		expect(r().queryForms).toEqual({
+			module: DENIED,
+			reload: DENIED,
+			otherInstance: DENIED,
+			apiOwn: DENIED,
+			hash: DENIED,
+			absolute: DENIED
+		});
+	});
+
+	it("gates a leaf reached through a package #imports entry", () => {
+		expect(r().subpathImport).toBe(DENIED);
+	});
+
+	it("fails closed on a source a naive scan misreads", () => {
+		expect(r().tricky).toEqual(["not raw", "not raw"]);
+	});
+
+	it("gates a leaf required outside any load: a CommonJS leaf requiring when called, and createRequire() in an ES module", () => {
+		expect(r().lateRequires).toEqual([DENIED, DENIED]);
+	});
+
+	it("evaluates a CommonJS leaf once: a raw import reaches the copy the api runs", () => {
+		expect(r().cjsEvaluations).toBe(1);
+	});
+
+	it("keeps the host's own require of a leaf the plain module after leaves required it", () => {
+		expect(r().hostRequire).toBe("key");
+		expect(r().hostRequireAfter).toBe("cjs-secret");
+	});
+
+	it("gates an api base reached through a symbolic link", () => {
+		expect(r().symlinkedBase).toBe(DENIED);
+	});
+
 	it("keeps gating after a full reload", () => {
 		expect(r().afterReload).toEqual([DENIED, "ran"]);
 	});
@@ -232,11 +291,27 @@ describe("Permissions > raw leaf imports (#626) > vite plugin ids", () => {
 		expect(hooks.load("/app/api/b.mjs?slothlet_instance=abc&xslothlet_importer=%2Fapp%2Fa.mjs")).toBeNull();
 	});
 
-	it("never shims a shim's own import of the real module, nor a leaf's own mount URL", async () => {
-		const fromShim = await resolve("./b.mjs", "/app/api/a.mjs?slothlet_instance=abc&slothlet_importer=%2Fapp%2Fx.mjs", "/app/api/b.mjs");
+	it("never shims a shim's own import of the module it stands for", async () => {
+		const fromShim = await resolve(
+			"./b.mjs",
+			"/app/api/b.mjs?slothlet_instance=abc&slothlet_importer=%2Fapp%2Fx.mjs",
+			"/app/api/b.mjs?slothlet_instance=abc&module=m"
+		);
 		expect(queryParams(fromShim.id).has("slothlet_importer")).toBe(false);
-		const mounted = await resolve("./b.mjs", "/app/api/a.mjs?slothlet_instance=abc", "/app/api/b.mjs?slothlet_instance=abc&module=m");
-		expect(queryParams(mounted.id).has("slothlet_importer")).toBe(false);
+	});
+
+	it("decides from the importer: the child's own slothlet parameters are dropped and the importer's instance applies", async () => {
+		const mounted = await resolve(
+			"./b.mjs",
+			"/app/api/a.mjs?slothlet_instance=abc",
+			"/app/api/b.mjs?slothlet_instance=zzz&module=m&_reload=1&v=2"
+		);
+		const params = queryParams(mounted.id);
+		expect(params.get("slothlet_instance")).toBe("abc");
+		expect(params.get("slothlet_importer")).toBe("/app/api/a.mjs");
+		expect(params.has("module")).toBe(false);
+		expect(params.has("_reload")).toBe(false);
+		expect(params.get("v")).toBe("2");
 	});
 
 	it("loads a shim id as the leaf shim, which falls back to the file's own per-instance copy without the importer", () => {
@@ -245,9 +320,9 @@ describe("Permissions > raw leaf imports (#626) > vite plugin ids", () => {
 		expect(loaded.code).toBe(viteLeafShimSource(id));
 		const args = JSON.parse(`[${/leafShim\((.*)\);/.exec(loaded.code)[1]}]`);
 		expect(args.slice(0, 3)).toEqual(["abc", "/app/my api/b.mjs", "/app/my api/a.mjs"]);
-		const fallback = new URL(args[3]);
-		expect(fileURLToPath(fallback)).toBe("/app/my api/b.mjs");
-		expect([...fallback.searchParams]).toEqual([
+		const [fallbackPath, fallbackQuery] = args[3].split("?");
+		expect(fallbackPath).toBe("/app/my api/b.mjs");
+		expect([...new URLSearchParams(fallbackQuery)]).toEqual([
 			["v", "9"],
 			["slothlet_instance", "abc"]
 		]);

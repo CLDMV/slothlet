@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:16:47-07:00 (1792304207)
+ *	@Last modified time: 2026-10-18T00:59:30-07:00 (1792310370)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,8 +17,13 @@
  * @fileoverview Leaf that imports another leaf's file raw, and tries every way of handing the raw function on (#626).
  * @module api_test_raw_leaf_import.caller.probe
  */
-import { self } from "@cldmv/slothlet/runtime";
-import { useSecret, run, count, LIMIT, Vault, client, steps, handler } from "../callee/ops.mjs";
+import { self, instanceID } from "@cldmv/slothlet/runtime";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import aliasDefault, { aliased, other } from "../alias/names.mjs";
+import * as shapes from "../shapes/kinds.mjs";
+import { arm, armAsync, later } from "../late/binding.mjs";
+import { useSecret, run, currentCount, LIMIT, Vault, client, steps, handler } from "../callee/ops.mjs";
 import store from "../callee/store.mjs";
 import { bump } from "../../lib/shared.mjs";
 import * as relay from "../../lib/relay.mjs";
@@ -109,11 +114,11 @@ export async function construct() {
 }
 
 /**
- * Read the callee's live `count` binding and its constant.
- * @returns {{count: number, limit: number}} The values.
+ * Read the callee's state where the api runs it, and its constant.
+ * @returns {Promise<{count: number, limit: number}>} The values.
  */
-export function readState() {
-	return { count, limit: LIMIT };
+export async function readState() {
+	return { count: await currentCount(), limit: LIMIT };
 }
 
 /**
@@ -186,4 +191,88 @@ export async function arrayFunction() {
  */
 export async function letFunction() {
 	return await handler();
+}
+
+/**
+ * Settle a call to its value, or to the code (or error name) it failed with.
+ * @param {Function} call - The call.
+ * @returns {Promise<*>} The outcome.
+ */
+async function settle(call) {
+	try {
+		return await call();
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}
+
+/**
+ * Call one function exported under three names, through each name.
+ * @returns {Promise<Array<*>>} The outcomes.
+ */
+export async function aliases() {
+	return [await settle(() => aliasDefault()), await settle(() => aliased()), await settle(() => other())];
+}
+
+/**
+ * Reach the guarded function through every object shape the leaf hands it out in.
+ * @returns {Promise<object>} The outcome of each shape.
+ */
+export async function shapeCalls() {
+	return {
+		getter: await settle(() => shapes.viaGetter.fn()),
+		descriptor: await settle(() => Object.getOwnPropertyDescriptor(shapes.plain, "fn").value()),
+		symbol: await settle(() => shapes.bySymbol[Symbol.for("raw-leaf-import.k")]()),
+		hidden: await settle(() => shapes.hidden.fn()),
+		map: await settle(() => shapes.registry.get("s")()),
+		deep: await settle(() => shapes.deep.a.b.c.d.e()),
+		fnProperty: await settle(() => shapes.host.inner()),
+		staticMethod: await settle(() => shapes.Svc.run()),
+		prototypeCall: await settle(() => shapes.Svc.prototype.method.call({})),
+		prototypeConstructor: await settle(() => new shapes.Svc.prototype.constructor())
+	};
+}
+
+/**
+ * Read a function the leaf assigns to an exported `let` after loading, now and on a later turn.
+ * @returns {Promise<Array<*>>} The outcomes.
+ */
+export async function lateLet() {
+	await arm();
+	const now = await settle(() => later());
+	await armAsync();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	const afterTurn = await settle(() => later());
+	return [now, afterTurn];
+}
+
+/**
+ * Import the guarded leaf with every query, hash and specifier form that could name another copy of it.
+ * @returns {Promise<object>} The outcome of each form.
+ */
+export async function queryForms() {
+	const href = new URL("../callee/ops.mjs", import.meta.url).href;
+	// The runtime's instanceID reads through to the current instance's id string, one property at a time.
+	const id = Array.from({ length: instanceID.length }, (_, i) => instanceID[i]).join("");
+	const forms = {
+		module: `${href}?module=x`,
+		reload: `${href}?_reload=1`,
+		otherInstance: `${href}?slothlet_instance=zzz`,
+		apiOwn: `${href}?slothlet_instance=${id}&module=base_slothlet`,
+		hash: `${href}#h`,
+		absolute: fileURLToPath(href)
+	};
+	const out = {};
+	for (const [name, specifier] of Object.entries(forms)) {
+		out[name] = await settle(async () => (await import(specifier)).useSecret());
+	}
+	return out;
+}
+
+/**
+ * Require a CommonJS leaf through createRequire(), outside any load.
+ * @returns {Promise<*>} The outcome.
+ */
+export async function createRequired() {
+	return await settle(() => createRequire(import.meta.url)("../legacy/vault.cjs").secret());
 }

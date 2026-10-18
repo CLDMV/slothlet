@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:16:51-07:00 (1792304211)
+ *	@Last modified time: 2026-10-18T00:59:32-07:00 (1792310372)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,6 +19,10 @@
  * @module api_test_raw_leaf_import.scenario
  * @internal
  */
+
+import { createRequire } from "node:module";
+import { existsSync, mkdirSync, symlinkSync } from "node:fs";
+import path from "node:path";
 
 const base = new URL("./api/", import.meta.url).pathname;
 const mount = new URL("./mount/", import.meta.url).pathname;
@@ -33,12 +37,17 @@ const permissions = {
 		{ caller: "agent.**", target: "callee.ops.useSecret", effect: "deny" },
 		{ caller: "callee.peek.**", target: "callee.ops.useSecret", effect: "deny" },
 		{ caller: "legacy.reader.**", target: "legacy.vault.secret", effect: "deny" },
+		{ caller: "legacy.lazyreader.**", target: "legacy.vault.secret", effect: "deny" },
 		{ caller: "legacy.esmreader.**", target: "callee.store.readKey", effect: "deny" },
 		{ caller: "plugins.a.**", target: "plugins.b.secret", effect: "deny" },
 		{ caller: "caller.**", target: "callee.ops.client.**", effect: "deny" },
 		{ caller: "caller.**", target: "callee.ops.steps.**", effect: "deny" },
 		{ caller: "caller.**", target: "callee.ops.handler", effect: "deny" },
-		{ caller: "cycle.first.**", target: "cycle.second.guarded", effect: "deny" }
+		{ caller: "cycle.first.**", target: "cycle.second.guarded", effect: "deny" },
+		{ caller: "caller.**", target: "alias.**", effect: "deny" },
+		{ caller: "caller.**", target: "shapes.**", effect: "deny" },
+		{ caller: "caller.**", target: "late.binding.secretLate", effect: "deny" },
+		{ caller: "agent.**", target: "zzz.**", effect: "deny" }
 	]
 };
 
@@ -53,6 +62,26 @@ const outcome = async (call) => {
 	} catch (error) {
 		return error?.code ?? String(error);
 	}
+};
+
+/**
+ * Whether a call reached the guarded function raw: its own return value rather than a refusal.
+ * @param {*} value - The call's outcome.
+ * @param {string} raw - What the guarded function returns.
+ * @returns {string} "raw" or "not raw".
+ */
+const rawness = (value, raw) => (value === raw ? "raw" : "not raw");
+
+/**
+ * A path to the api folder through a symbolic link, created once under the repository's tmp/.
+ * @returns {string} The linked base.
+ */
+const linkedBase = () => {
+	const dir = path.resolve(new URL(".", import.meta.url).pathname, "../../tmp/raw-leaf-import-link");
+	const link = path.join(dir, "api");
+	mkdirSync(dir, { recursive: true });
+	if (!existsSync(link)) symlinkSync(base, link, "dir");
+	return link;
 };
 
 /**
@@ -90,6 +119,11 @@ export async function runScenario(slothlet, importHostCopy) {
 					r[name] = await outcome(() => p[name]());
 				}
 				r.early = await outcome(() => api.agent.early.direct());
+				r.tricky = (await api.agent.early.trickyCalls()).map((value, i) => rawness(value, `tricky${i + 1}`));
+				r.aliases = await p.aliases();
+				r.shapes = await p.shapeCalls();
+				r.lateLet = (await p.lateLet()).map((value) => rawness(value, "late"));
+				r.queryForms = await p.queryForms();
 				r.cycle = [await outcome(() => api.cycle.first.denied()), await outcome(() => api.cycle.first.allowed())];
 				r.selfLeaf = await outcome(() => api.callee.ops.hasSelf());
 				r.siblingDirect = await outcome(() => api.callee.peek.direct());
@@ -97,6 +131,12 @@ export async function runScenario(slothlet, importHostCopy) {
 				r.cjsSiblingDirect = await outcome(() => api.legacy.reader.direct());
 				r.cjsSiblingAllowed = await outcome(() => api.legacy.reader.allowed());
 				r.cjsRequiresEsm = await outcome(() => api.legacy.esmreader.direct());
+				r.lateRequires = [await outcome(() => api.legacy.lazyreader.direct()), await p.createRequired()];
+				// …and the host's own require() of that leaf afterwards is the plain module, never a shim a leaf was served.
+				r.hostRequireAfter = await outcome(() => createRequire(import.meta.url)("./api/legacy/vault.cjs").secret());
+				r.cjsEvaluations = await api.legacy.vault.evaluations();
+				// The host's own require() of a leaf a CommonJS leaf required is the plain module, never that leaf's shim.
+				r.hostRequire = await outcome(() => createRequire(import.meta.url)("./api/callee/store.mjs").default.readKey());
 				r.hostLeak = await outcome(async () => (await p.leak()).fn());
 				await api.callee.ops.useSecret();
 				await api.callee.ops.useSecret();
@@ -135,6 +175,19 @@ export async function runScenario(slothlet, importHostCopy) {
 						return `${error.code}:${error.originalError?.code}`;
 					}
 				})();
+				const linked = await slothlet({ mode, runtime, hook: { enabled: hook }, base: linkedBase(), silent: true, permissions });
+				r.symlinkedBase = await outcome(() => linked.caller.probe.direct());
+				await linked.shutdown();
+				const subpath = await slothlet({
+					mode,
+					runtime,
+					hook: { enabled: hook },
+					base: new URL("./subpath/api/", import.meta.url).pathname,
+					silent: true,
+					permissions: { defaultPolicy: "allow", rules: [{ caller: "user.**", target: "target.**", effect: "deny" }] }
+				});
+				r.subpathImport = await outcome(() => subpath.user.u.direct());
+				await subpath.shutdown();
 				await api.slothlet.reload();
 				r.afterReload = [await outcome(() => api.caller.probe.direct()), await outcome(() => api.caller.probe.allowed())];
 				await api.shutdown();

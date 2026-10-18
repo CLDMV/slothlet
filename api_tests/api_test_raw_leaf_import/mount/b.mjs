@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:16:50-07:00 (1792304210)
+ *	@Last modified time: 2026-10-18T00:59:32-07:00 (1792310372)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,4 +31,12 @@ export let hits = 0;
 export function secret() {
 	hits++;
 	return "mount-secret";
+}
+
+/**
+ * How many times {@link secret} has run, read where the api runs it.
+ * @returns {number} The count.
+ */
+export function hitCount() {
+	return hits;
 }

@@ -1,0 +1,7 @@
+{
+	"name": "api-test-raw-leaf-import-subpath",
+	"private": true,
+	"imports": {
+		"#target": "./api/target/t.mjs"
+	}
+}

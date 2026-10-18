@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:16:49-07:00 (1792304209)
+ *	@Last modified time: 2026-10-18T00:59:31-07:00 (1792310371)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,6 +17,17 @@
  * @fileoverview CommonJS leaf whose function other files import or require raw (#626).
  * @module api_test_raw_leaf_import.legacy.vault
  */
+
+const evals = require("../../lib/evals.cjs");
+evals.count("vault");
+
+/**
+ * How many times this file was evaluated in the instance.
+ * @returns {number} The count.
+ */
+function evaluations() {
+	return evals.get("vault");
+}
 
 /**
  * The guarded operation.
@@ -34,4 +45,4 @@ function open() {
 	return "open";
 }
 
-module.exports = { secret, open };
+module.exports = { secret, open, evaluations };
