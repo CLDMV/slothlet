@@ -1,0 +1,264 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: /tests/vitests/suites/permissions/permissions-raw-leaf-import.test.vitest.mjs
+ *	@Date: 2026-10-17T21:13:43-07:00 (1792296823)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-10-17T23:20:00-07:00 (1792304400)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A raw import of another leaf's file is gated like a call through `self` (#626).
+ *
+ * @description
+ * A leaf is reached through `self`, where the permission gate sees who is calling. A file of the instance can
+ * also `import` another leaf's file directly, which used to hand it the leaf's real function: called directly it
+ * skipped the gate, and handed to a leaf of the callee — bare, bound, behind a getter or a Proxy — it ran inside
+ * that leaf's call with that leaf's rights.
+ *
+ * Under Node, slothlet's loader hooks serve such an import a shim of the leaf's file. The shim re-exports the
+ * module instance the api runs, so its state and live bindings stay shared, and replaces each exported function
+ * (and each object holding functions) with one that calls the leaf through the api as the importing file: the
+ * same gate as `self`, and the importer's rights travel with the function wherever it is handed. Every leaf file
+ * is gated this way, a sibling in the same folder included; shared code and state belong in helper files outside
+ * the api tree, which stay real imports.
+ *
+ * Leaves load through one of two paths: Node's loader hooks, or — under vitest, and for any vite user — vite's
+ * module graph with slothlet's vite plugin. The same scenario runs on both: in a plain Node child process, and
+ * in this test's own vite graph. Each case is asserted for every mode × runtime × hooks combination on both
+ * paths, and the two must report identical outcomes, so the paths cannot drift apart.
+ */
+
+import { describe, it, expect, beforeAll } from "vitest";
+import slothlet from "@cldmv/slothlet";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { existsSync } from "node:fs";
+import { instanceImportsPluginHooks, queryParams, viteLeafShimSource } from "@cldmv/slothlet/helpers/instance-imports";
+import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+const FIXTURE = path.resolve(TEST_DIRS.API_TEST_RAW_LEAF_IMPORT, "..");
+const NATIVE_PROBE = path.join(FIXTURE, "native-probe.mjs");
+const DENIED = "PERMISSION_DENIED";
+
+const CONFIGS = [];
+for (const mode of ["eager", "lazy"]) {
+	for (const runtime of ["async", "live"]) {
+		for (const hook of [true, false]) CONFIGS.push({ key: `${mode}/${runtime}/hook:${hook}` });
+	}
+}
+
+/**
+ * Outcomes by path, then by configuration.
+ * @type {{native: Record<string, object>, vite: Record<string, object>}}
+ */
+const outcomes = {};
+
+beforeAll(async () => {
+	const result = spawnSync(process.execPath, ["--conditions=slothlet-dev", NATIVE_PROBE], { cwd: REPO_ROOT, encoding: "utf8" });
+	if (result.status !== 0) throw new Error(`native probe failed (${result.status}):\n${result.stderr}`);
+	outcomes.native = JSON.parse(result.stdout.trim().split("\n").pop());
+	const { runScenario } = await import(pathToFileURL(path.join(FIXTURE, "scenario.mjs")).href);
+	outcomes.vite = await runScenario(
+		slothlet,
+		(tag) => import(`${pathToFileURL(path.join(FIXTURE, "api/callee/ops.mjs")).href}?host=${tag}`)
+	);
+}, 240_000);
+
+describe("Permissions > raw leaf imports (#626) > loader paths", () => {
+	it("reports identical outcomes through Node's loader hooks and through vite", () => {
+		expect(outcomes.vite).toEqual(outcomes.native);
+	});
+});
+
+const PATHS = [];
+for (const { key } of CONFIGS) for (const loader of ["native", "vite"]) PATHS.push({ key, loader });
+
+describe.each(PATHS)("Permissions > raw leaf imports (#626) > $loader > $key", ({ key, loader }) => {
+	/**
+	 * This configuration's outcomes on this path.
+	 * @returns {object} The outcomes.
+	 */
+	const r = () => outcomes[loader][key];
+
+	it("denies the guarded call through self, the baseline every raw route must match", () => {
+		expect(r().viaSelf).toBe(DENIED);
+	});
+
+	it("denies a raw import called directly", () => {
+		expect(r().direct).toBe(DENIED);
+	});
+
+	it("denies a raw import handed to a leaf of the callee", () => {
+		expect(r().handoff).toBe(DENIED);
+	});
+
+	it("denies a bound raw import, called directly or handed over", () => {
+		expect(r().boundDirect).toBe(DENIED);
+		expect(r().bound).toBe(DENIED);
+	});
+
+	it("denies a raw import handed over behind a getter or a Proxy", () => {
+		expect(r().getter).toBe(DENIED);
+		expect(r().proxied).toBe(DENIED);
+	});
+
+	it("denies a function of a raw-imported default object", () => {
+		expect(r().defaultObject).toBe(DENIED);
+	});
+
+	it("denies constructing a raw-imported class", () => {
+		expect(r().construct).toBe(DENIED);
+	});
+
+	it("denies a raw import handed out to the host", () => {
+		expect(r().hostLeak).toBe(DENIED);
+	});
+
+	it("denies a method a raw-imported class instance inherits, a function in a raw-imported array, and one in a raw-imported let", () => {
+		expect(r().classMethod).toBe(DENIED);
+		expect(r().arrayFunction).toBe(DENIED);
+		expect(r().letFunction).toBe(DENIED);
+	});
+
+	it("gates leaves that import each other in a cycle", () => {
+		expect(r().cycle).toEqual([DENIED, "open:first"]);
+	});
+
+	it("gates a leaf whose import graph awaits at top level (slothlet's runtime)", () => {
+		expect(r().selfLeaf).toBe(true);
+	});
+
+	it("still runs a raw-imported function the importer may call", () => {
+		expect(r().allowed).toBe("ran");
+	});
+
+	it("gates an import served before the api has built its target", () => {
+		expect(r().early).toBe(DENIED);
+	});
+
+	it("gates a sibling leaf's import of a leaf in the same folder", () => {
+		expect(r().siblingDirect).toBe(DENIED);
+		expect(r().siblingAllowed).toBe("ran");
+	});
+
+	it("gates a CommonJS leaf imported by an ES module, required by a CommonJS sibling, and an ES module leaf required from CommonJS", () => {
+		expect(r().commonJS).toBe(DENIED);
+		expect(r().commonJSAllowed).toBe("open");
+		expect(r().cjsSiblingDirect).toBe(DENIED);
+		expect(r().cjsSiblingAllowed).toBe("open");
+		expect(r().cjsRequiresEsm).toBe(DENIED);
+	});
+
+	it("shares the module instance the api runs, with live bindings for data", () => {
+		expect(r().state).toEqual({ count: 2, limit: 3 });
+	});
+
+	it("keeps a non-leaf helper a real, shared import", () => {
+		expect(r().shared).toEqual([1, 1]);
+	});
+
+	it("gates a helper's import as the leaf calling into the helper", () => {
+		expect(r().viaRelay).toBe(DENIED);
+		expect(r().trustedRelay).toBe("secret:3");
+	});
+
+	it("keeps every leaf that imports a helper as the floor when the helper's copy is handed on", () => {
+		expect(r().relayHandoff).toBe(DENIED);
+	});
+
+	it("leaves a host import of a leaf file alone: the host gets its own plain copy, not the instance's", () => {
+		expect(r().hostImport).toEqual(["secret:1", 3]);
+	});
+
+	it("gates a leaf import inside an api.slothlet.api.add mount, sharing the mount's module instance", () => {
+		expect(r().mount).toEqual([DENIED, "mount-secret", 1]);
+	});
+
+	it("runs every raw route through the api when permissions are off", () => {
+		expect(r().unrestricted).toEqual(["secret:1", "secret:2", ["cjs-secret"], "cjs-secret", "key", "queried", "stepped", "handled"]);
+	});
+
+	it("refuses a leaf called while an eager build loads its importer; a lazy api answers once it has built the target", () => {
+		expect(r().topLevel).toBe(key.startsWith("eager") ? "MODULE_IMPORT_FAILED:LEAF_IMPORT_UNRESOLVED" : "built");
+	});
+
+	it("keeps gating after a full reload", () => {
+		expect(r().afterReload).toEqual([DENIED, "ran"]);
+	});
+});
+
+describe("Permissions > raw leaf imports (#626) > vite plugin ids", () => {
+	const hooks = instanceImportsPluginHooks();
+
+	/**
+	 * Resolve `source` from `importer` through the plugin, with vite's resolver answering `resolvedId`.
+	 * @param {string} source - The specifier.
+	 * @param {string} importer - The importer's id.
+	 * @param {string} resolvedId - What vite resolves the specifier to.
+	 * @returns {Promise<object|null>} The plugin's resolution.
+	 */
+	const resolve = (source, importer, resolvedId) =>
+		hooks.resolveId.call({ resolve: async () => ({ id: resolvedId }) }, source, importer, {});
+
+	it("serves an import of an instance file the shim id: the instance and the importer, as parsed parameters", async () => {
+		const out = await resolve("./b.mjs", "/app/api/a.mjs?slothlet_instance=abc", "/app/api/b.mjs");
+		const [path] = out.id.split("?");
+		const params = queryParams(out.id);
+		expect(path).toBe("/app/api/b.mjs");
+		expect(params.get("slothlet_instance")).toBe("abc");
+		expect(params.get("slothlet_importer")).toBe("/app/api/a.mjs");
+	});
+
+	it("keeps the ids' other parameters and round-trips encoded paths", async () => {
+		const importer = "/app/my api/a&b.mjs?v=1&slothlet_instance=a%26b";
+		const out = await resolve("./c.mjs", importer, "/app/my api/c.mjs?v=9");
+		const params = queryParams(out.id);
+		expect(params.get("v")).toBe("9");
+		expect(params.get("slothlet_instance")).toBe("a&b");
+		expect(params.get("slothlet_importer")).toBe("/app/my api/a&b.mjs");
+	});
+
+	it("reads only the parameters themselves, never a name that merely ends the same way", async () => {
+		expect(await resolve("./b.mjs", "/app/api/a.mjs?xslothlet_instance=abc", "/app/api/b.mjs")).toBeNull();
+		expect(hooks.load("/app/api/b.mjs?slothlet_instance=abc&xslothlet_importer=%2Fapp%2Fa.mjs")).toBeNull();
+	});
+
+	it("never shims a shim's own import of the real module, nor a leaf's own mount URL", async () => {
+		const fromShim = await resolve("./b.mjs", "/app/api/a.mjs?slothlet_instance=abc&slothlet_importer=%2Fapp%2Fx.mjs", "/app/api/b.mjs");
+		expect(queryParams(fromShim.id).has("slothlet_importer")).toBe(false);
+		const mounted = await resolve("./b.mjs", "/app/api/a.mjs?slothlet_instance=abc", "/app/api/b.mjs?slothlet_instance=abc&module=m");
+		expect(queryParams(mounted.id).has("slothlet_importer")).toBe(false);
+	});
+
+	it("loads a shim id as the leaf shim, which falls back to the file's own per-instance copy without the importer", () => {
+		const id = "/app/my api/b.mjs?v=9&slothlet_instance=abc&slothlet_importer=%2Fapp%2Fmy%20api%2Fa.mjs";
+		const loaded = hooks.load(id);
+		expect(loaded.code).toBe(viteLeafShimSource(id));
+		const args = JSON.parse(`[${/leafShim\((.*)\);/.exec(loaded.code)[1]}]`);
+		expect(args.slice(0, 3)).toEqual(["abc", "/app/my api/b.mjs", "/app/my api/a.mjs"]);
+		const fallback = new URL(args[3]);
+		expect(fileURLToPath(fallback)).toBe("/app/my api/b.mjs");
+		expect([...fallback.searchParams]).toEqual([
+			["v", "9"],
+			["slothlet_instance", "abc"]
+		]);
+	});
+
+	it("ships as @cldmv/slothlet-vite: a named plugin around the same hooks", async () => {
+		const file = path.join(REPO_ROOT, existsSync(path.join(REPO_ROOT, "src")) ? "src" : "dist", "vite", "slothlet-vite.mjs");
+		const { default: slothletVite } = await import(pathToFileURL(file).href);
+		const plugin = slothletVite();
+		expect(plugin.name).toBe("slothlet-vite");
+		expect(plugin.enforce).toBe("pre");
+		expect(Object.keys(plugin)).toEqual(["name", "enforce", "resolveId", "transform", "load"]);
+	});
+});

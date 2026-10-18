@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-11T17:01:49-07:00 (1791763309)
+ *	@Last modified time: 2026-10-17T23:18:24-07:00 (1792304304)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -100,6 +100,8 @@ export const TEST_DIRS = {
 	API_TEST_LIFECYCLE_HOOKS_WALK: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_lifecycle_hooks_walk`),
 	// #518 — relative helper imports below a leaf are per instance (the api lives in `api/`, helpers in `lib/`).
 	API_TEST_HELPER_IMPORTS: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_helper_imports/api`),
+	// #626 — a raw import of another leaf's file is gated like `self` (the api lives in `api/`, helpers in `lib/`).
+	API_TEST_RAW_LEAF_IMPORT: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_raw_leaf_import/api`),
 	API_TEST_NESTED_ISOLATION: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_nested_isolation/outer`),
 	API_TEST_ROUTINES: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_routines`),
 	API_TEST_ROUTINES_AUTH1: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_routines_auth1`),
