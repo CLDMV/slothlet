@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T00:59:31-07:00 (1792310371)
+ *	@Last modified time: 2026-10-18T02:26:24-07:00 (1792315584)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,4 +51,20 @@ export function armAsync() {
 		later = secretLate;
 	}, 0);
 	return "arming";
+}
+
+/**
+ * A client set up by {@link init}.
+ * @type {{name: string}|undefined}
+ */
+export let client;
+
+/**
+ * Set up the client on a later turn.
+ * @returns {Promise<string>} "ready".
+ */
+export async function init() {
+	await null;
+	client = { name: "client" };
+	return "ready";
 }

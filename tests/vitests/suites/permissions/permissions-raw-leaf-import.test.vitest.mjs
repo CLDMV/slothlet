@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T01:01:45-07:00 (1792310505)
+ *	@Last modified time: 2026-10-18T02:28:00-07:00 (1792315680)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -250,6 +250,30 @@ describe.each(PATHS)("Permissions > raw leaf imports (#626) > $loader > $key", (
 		expect(r().symlinkedBase).toBe(DENIED);
 	});
 
+	it("refuses a function the importer sets on a view, rather than calling it with the leaf's raw value as this", () => {
+		expect(r().setOnView).toEqual({ thisOfAdded: DENIED, added: DENIED });
+	});
+
+	it("exposes no raw leaf value through slothlet's process-wide state or require.cache", () => {
+		expect(r().processState).toEqual({ namespaces: "not raw", requireCJS: "not raw", requireESM: "not raw", requireCacheNonce: "not raw" });
+	});
+
+	it("hands no replaced built-in the leaf's raw value", () => {
+		expect(r().replacedBuiltins).toBe("not raw");
+	});
+
+	it("answers instanceof for subclasses of an imported class as plain JS does", () => {
+		expect(r().subclasses).toEqual([true, true, true, true, true]);
+	});
+
+	it("refreshes an exported let the leaf sets during a call the host made through the api", () => {
+		expect(r().letAfterHostCall).toBe("client");
+	});
+
+	it("never lets a helper import pinned to another instance reach that instance's leaves ungated", () => {
+		expect(r().crossInstance).toBe("not raw");
+	});
+
 	it("keeps gating after a full reload", () => {
 		expect(r().afterReload).toEqual([DENIED, "ran"]);
 	});
@@ -328,12 +352,25 @@ describe("Permissions > raw leaf imports (#626) > vite plugin ids", () => {
 		]);
 	});
 
+	it("applies to server environments only: a client build is served no SSR shim", async () => {
+		expect(hooks.applyToEnvironment({ config: { consumer: "client" } })).toBe(false);
+		expect(hooks.applyToEnvironment({ config: { consumer: "server" } })).toBe(true);
+		const client = await hooks.resolveId.call(
+			{ resolve: async () => ({ id: "/app/api/b.mjs" }) },
+			"./b.mjs",
+			"/app/api/a.mjs?slothlet_instance=abc",
+			{ ssr: false }
+		);
+		expect(client).toBeNull();
+		expect(hooks.load("/app/api/b.mjs?slothlet_instance=abc&slothlet_importer=%2Fapp%2Fapi%2Fa.mjs", { ssr: false })).toBeNull();
+	});
+
 	it("ships as @cldmv/slothlet-vite: a named plugin around the same hooks", async () => {
 		const file = path.join(REPO_ROOT, existsSync(path.join(REPO_ROOT, "src")) ? "src" : "dist", "vite", "slothlet-vite.mjs");
 		const { default: slothletVite } = await import(pathToFileURL(file).href);
 		const plugin = slothletVite();
 		expect(plugin.name).toBe("slothlet-vite");
 		expect(plugin.enforce).toBe("pre");
-		expect(Object.keys(plugin)).toEqual(["name", "enforce", "resolveId", "transform", "load"]);
+		expect(Object.keys(plugin)).toEqual(["name", "enforce", "applyToEnvironment", "resolveId", "transform", "load"]);
 	});
 });

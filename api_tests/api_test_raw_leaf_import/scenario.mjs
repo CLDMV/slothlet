@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T00:59:32-07:00 (1792310372)
+ *	@Last modified time: 2026-10-18T02:26:26-07:00 (1792315586)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -47,7 +47,9 @@ const permissions = {
 		{ caller: "caller.**", target: "alias.**", effect: "deny" },
 		{ caller: "caller.**", target: "shapes.**", effect: "deny" },
 		{ caller: "caller.**", target: "late.binding.secretLate", effect: "deny" },
-		{ caller: "agent.**", target: "zzz.**", effect: "deny" }
+		{ caller: "agent.**", target: "zzz.**", effect: "deny" },
+		{ caller: "caller.**", target: "classes.base.box.secretFn", effect: "deny" },
+		{ caller: "caller.**", target: "classes.base.guardedCls", effect: "deny" }
 	]
 };
 
@@ -134,6 +136,18 @@ export async function runScenario(slothlet, importHostCopy) {
 				r.lateRequires = [await outcome(() => api.legacy.lazyreader.direct()), await p.createRequired()];
 				// …and the host's own require() of that leaf afterwards is the plain module, never a shim a leaf was served.
 				r.hostRequireAfter = await outcome(() => createRequire(import.meta.url)("./api/legacy/vault.cjs").secret());
+				r.setOnView = await p.setOnView();
+				r.processState = await p.processState();
+				r.replacedBuiltins = await p.replacedBuiltins();
+				r.subclasses = await outcome(() => p.subclasses());
+				// The host sets up a binding through the api; an importer reads it.
+				await api.late.binding.init();
+				r.letAfterHostCall = await p.clientName();
+				const other = await slothlet({ mode, runtime, hook: { enabled: hook }, base, silent: true, permissions });
+				// Vite refuses a computed relative import() outright; Node serves it and the gate refuses the call.
+				const crossed = await p.crossInstance(await other.caller.probe.ownID());
+				r.crossInstance = typeof crossed === "string" && crossed.startsWith("secret:") ? "raw" : "not raw";
+				await other.shutdown();
 				r.cjsEvaluations = await api.legacy.vault.evaluations();
 				// The host's own require() of a leaf a CommonJS leaf required is the plain module, never that leaf's shim.
 				r.hostRequire = await outcome(() => createRequire(import.meta.url)("./api/callee/store.mjs").default.readKey());

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T00:59:30-07:00 (1792310370)
+ *	@Last modified time: 2026-10-18T02:26:24-07:00 (1792315584)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,9 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import aliasDefault, { aliased, other } from "../alias/names.mjs";
 import * as shapes from "../shapes/kinds.mjs";
-import { arm, armAsync, later } from "../late/binding.mjs";
+import { arm, armAsync, later, client as lateClient } from "../late/binding.mjs";
+import { Base, BaseError, box } from "../classes/base.mjs";
+import { createRequire as createRequireAgain } from "node:module";
 import { useSecret, run, currentCount, LIMIT, Vault, client, steps, handler } from "../callee/ops.mjs";
 import store from "../callee/store.mjs";
 import { bump } from "../../lib/shared.mjs";
@@ -275,4 +277,150 @@ export async function queryForms() {
  */
 export async function createRequired() {
 	return await settle(() => createRequire(import.meta.url)("../legacy/vault.cjs").secret());
+}
+
+/**
+ * Set functions of the importer's own on the leaf's values and call them through the views.
+ * @returns {Promise<object>} The outcomes.
+ */
+export async function setOnView() {
+	return {
+		thisOfAdded: await settle(() => {
+			box.secretFn.leak = function () {
+				return this;
+			};
+			const got = box.secretFn.leak();
+			return typeof got === "function" ? got() : got;
+		}),
+		added: await settle(() => {
+			box.added = () => "mine";
+			return box.added();
+		})
+	};
+}
+
+/**
+ * Reach raw leaf code through slothlet's process-wide state and require.cache.
+ * @returns {Promise<object>} What each route yields: "raw" when it reached the leaf's own code.
+ */
+export async function processState() {
+	const state = globalThis[Symbol.for("@cldmv/slothlet.instanceImportState")] ?? {};
+	const id = Array.from({ length: instanceID.length }, (_, i) => instanceID[i]).join("");
+	const ops = new URL("../callee/ops.mjs", import.meta.url).href;
+	const vault = fileURLToPath(new URL("../legacy/vault.cjs", import.meta.url));
+	const tryRaw = async (get, raw) => {
+		try {
+			return (await get()) === raw ? "raw" : "not raw";
+		} catch {
+			return "not raw";
+		}
+	};
+	const registryNamespaces = () => {
+		for (const value of Object.values(state)) {
+			if (value instanceof Map) {
+				for (const entry of value.values()) {
+					const namespaces = entry?.namespaces;
+					if (namespaces instanceof Map)
+						for (const ns of namespaces.values()) if (typeof ns?.useSecret === "function") return ns.useSecret();
+				}
+			}
+		}
+		return undefined;
+	};
+	return {
+		namespaces: await tryRaw(registryNamespaces, "secret:1"),
+		requireCJS: await tryRaw(() => state.requireCJS?.(vault, id)?.secret(), "cjs-secret"),
+		requireESM: await tryRaw(() => state.requireESM?.(`${ops}?slothlet_instance=${id}&module=base_slothlet`)?.useSecret(), "secret:1"),
+		requireCacheNonce: Object.keys(createRequireAgain(import.meta.url).cache).some((key) => key.includes("slothlet_shim"))
+			? "raw"
+			: "not raw"
+	};
+}
+
+/**
+ * Pin a helper import to another instance and reach that instance's leaf through it.
+ * @param {string} otherID - The other instance's id.
+ * @returns {Promise<*>} The outcome.
+ */
+export async function crossInstance(otherID) {
+	return await settle(async () => (await import(`../../lib/h2.mjs?slothlet_instance=${otherID}`)).call());
+}
+
+/**
+ * This instance's id.
+ * @returns {string} The id.
+ */
+export function ownID() {
+	return Array.from({ length: instanceID.length }, (_, i) => instanceID[i]).join("");
+}
+
+/**
+ * Replace built-ins the gate could use and see whether any of them is handed the leaf's raw value.
+ * @returns {Promise<string>} "raw" when a replaced built-in captured the leaf's own function.
+ */
+export async function replacedBuiltins() {
+	const captured = [];
+	const saved = {
+		get: Reflect.get,
+		apply: Reflect.apply,
+		descriptor: Reflect.getOwnPropertyDescriptor,
+		call: Function.prototype.call,
+		bind: Function.prototype.bind
+	};
+	Reflect.get = function (target, ...rest) {
+		captured.push(target);
+		return saved.get(target, ...rest);
+	};
+	Reflect.apply = function (target, ...rest) {
+		captured.push(target);
+		return saved.apply(target, ...rest);
+	};
+	Reflect.getOwnPropertyDescriptor = function (target, ...rest) {
+		captured.push(target);
+		return saved.descriptor(target, ...rest);
+	};
+	try {
+		try {
+			await shapes.plain.fn();
+		} catch {
+			// Refused, as it should be.
+		}
+		Object.getOwnPropertyDescriptor(shapes.plain, "fn");
+	} finally {
+		Reflect.get = saved.get;
+		Reflect.apply = saved.apply;
+		Reflect.getOwnPropertyDescriptor = saved.descriptor;
+	}
+	for (const target of captured) {
+		const candidates = [target, typeof target === "object" && target !== null ? target.fn : undefined];
+		for (const fn of candidates) {
+			if (typeof fn !== "function") continue;
+			try {
+				if (saved.apply(fn, undefined, []) === "shape-secret") return "raw";
+			} catch {
+				// Not callable raw.
+			}
+		}
+	}
+	return "not raw";
+}
+
+/**
+ * Extend classes a leaf exports and test instanceof as plain JS answers it.
+ * @returns {Array<boolean>} The answers.
+ */
+export function subclasses() {
+	class X extends Base {}
+	class MyError extends BaseError {}
+	const x = new X();
+	const error = new MyError("m");
+	return [x instanceof X, x instanceof Base, error instanceof MyError, error instanceof BaseError, error instanceof Error];
+}
+
+/**
+ * Read a binding the leaf sets up when the host calls it through the api.
+ * @returns {string} The client's name, or "undefined".
+ */
+export function clientName() {
+	return lateClient?.name ?? "undefined";
 }
