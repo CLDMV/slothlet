@@ -13,22 +13,35 @@ export class LeafImportGate extends ComponentBase {
      */
     constructor(slothlet: object);
     /**
-     * The function a shim passes each export of `leaf` through, for one importer.
-     * @param {string} leaf - Forward-slash path of the leaf's file.
-     * @param {string} importer - Forward-slash path of the importing file.
-     * @returns {(exportPath: string[], value: *) => *} Returns the gated value (the value itself when it is data).
+     * The function a shim passes each export of `leaf` through, for one importer. It carries `track(fill)`, which
+     * registers the shim's refill function.
+     * @param {string} leaf - Real path of the leaf's file.
+     * @param {string} importer - Real path of the importing file.
+     * @returns {((exportPath: string[], value: *) => *) & {track: (fill: Function) => void}} The gate.
      * @public
      *
      * @example
      * const g = gate.gateFor("/app/api/db/query.mjs", "/app/api/report/build.mjs");
      * const query = g(["query"], realQuery);
      */
-    public gateFor(leaf: string, importer: string): (exportPath: string[], value: any) => any;
+    public gateFor(leaf: string, importer: string): ((exportPath: string[], value: any) => any) & {
+        track: (fill: Function) => void;
+    };
+    /**
+     * Whether a call of this instance is running now: decides which instance a `require()` that names none
+     * belongs to, when several instances share the requiring file.
+     * @returns {boolean} True while a module call of the instance runs.
+     * @public
+     *
+     * @example
+     * gate.running(); // false from the host
+     */
+    public running(): boolean;
     /**
      * Refuse an import of a leaf whose shim could not be built.
      * @param {string} leaf - The leaf's file.
      * @param {string} importer - The importing file.
-     * @param {*} error - Why evaluating the leaf failed.
+     * @param {*} error - Why building it failed.
      * @returns {never}
      * @throws {SlothletError} LEAF_IMPORT_UNLOADABLE.
      * @public

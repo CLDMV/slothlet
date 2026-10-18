@@ -128,14 +128,24 @@ export function instanceCommonJSVersion(instanceID: string): {
  */
 export function releaseInstanceScope(instanceID: string | null | undefined): void;
 /**
+ * A file's real path (symbolic links resolved), forward-slash, without query or hash. A path that does not
+ * exist on disk is returned as it is.
+ * @param {string} ref - A `file:` URL, path or vite id (a vite `/@fs/` prefix is dropped).
+ * @returns {string} The real path.
+ * @internal
+ * @example
+ * realSlashPath("file:///link/api/math.mjs?slothlet_instance=a"); // "/real/api/math.mjs"
+ */
+export function realSlashPath(ref: string): string;
+/**
  * Tell the hooks which files of an instance are leaves (#626), so another file of the instance importing one
  * is served its shim. Called for each scan of a directory the api is built from — the base and each
  * `api.slothlet.api.add()` mount — before any of its files load; a later scan of the same file (a second
- * mount, a partial reload) replaces its URL.
+ * mount, a partial reload) replaces its URL. Files are keyed by their real path.
  * @param {string} instanceID - The instance.
  * @param {Iterable<[string, string]>} files - `[filePath, url]`: each leaf's absolute path and the URL the api
  *   imports it from (`file:` URL with the instance's `slothlet_instance`/`module`/`_reload` query).
- * @param {{gate: Function, fail: Function}} handlers - See {@link LeafRegistry}.
+ * @param {{gate: Function, fail: Function, running?: Function}} handlers - See {@link LeafRegistry}.
  * @returns {void}
  * @internal
  * @example
@@ -144,10 +154,11 @@ export function releaseInstanceScope(instanceID: string | null | undefined): voi
 export function registerLeafFiles(instanceID: string, files: Iterable<[string, string]>, handlers: {
     gate: Function;
     fail: Function;
+    running?: Function;
 }): void;
 /**
  * Record the namespace the api loaded a leaf's URL as (#626), so a shim of the leaf served afterwards takes its
- * export names and their values from the module itself rather than from a scan of its source.
+ * export names from the module itself as well as from a scan of its source.
  * @param {string} instanceID - The instance.
  * @param {string} url - The URL the leaf was imported from.
  * @param {object} namespace - Its module namespace.
@@ -157,6 +168,20 @@ export function registerLeafFiles(instanceID: string, files: Iterable<[string, s
  * recordLeafNamespace("inst-a", url, await import(url));
  */
 export function recordLeafNamespace(instanceID: string, url: string, namespace: object): void;
+/**
+ * The api's side of {@link leafCommonJS} (#626): a CommonJS leaf a shim evaluated before the api loaded it is
+ * taken over by the api's first load of it rather than evaluated again; any other load is recorded as the copy
+ * shims read from.
+ * @param {string} instanceID - The instance.
+ * @param {string} filePath - The leaf's absolute path.
+ * @param {() => *} load - Evaluates the leaf anew and returns its `module.exports`.
+ * @param {boolean} [fresh=false] - A reload: always evaluate anew.
+ * @returns {*} The `module.exports` the api uses.
+ * @internal
+ * @example
+ * const exports = adoptLeafCommonJS(id, file, () => requireInInstance(file, id, { fresh: true }), false);
+ */
+export function adoptLeafCommonJS(instanceID: string, filePath: string, load: () => any, fresh?: boolean): any;
 /**
  * Whether an instance has a file as a leaf (#626).
  * @param {string} instanceID - The instance.
@@ -168,28 +193,25 @@ export function recordLeafNamespace(instanceID: string, url: string, namespace: 
  */
 export function isLeafFile(instanceID: string, file: string): boolean;
 /**
- * Whether a value an importer takes from a leaf is gated by the leaf's shim (#626): a function, or an object
- * holding a function within a few levels. Anything else — data — is re-exported as the leaf's own binding.
+ * Whether a value an importer takes from a leaf is gated by the leaf's shim (#626): any function or object.
+ * Only primitives — which can hold no code — pass as they are.
  * @param {*} value - The exported value.
- * @param {number} [depth=0] - Levels already descended.
  * @returns {boolean} True when the shim replaces it.
  * @internal
  * @example
- * isGatedLeafExport({ query() {} }); // true
+ * isGatedLeafExport({ n: 1 }); // true
  * isGatedLeafExport(42); // false
  */
-export function isGatedLeafExport(value: any, depth?: number): boolean;
+export function isGatedLeafExport(value: any): boolean;
 /**
- * The methods an object inherits from its class (#626): function-valued data members of its prototype chain
- * below `Object.prototype`, read by descriptor so no getter runs, leaving out `constructor` and functions the
- * engine supplies (a `Date`'s or a `Map`'s methods), which are not a module's code.
- * @param {object} value - The object.
- * @returns {string[]} The method names.
+ * Whether a function is supplied by the engine rather than written in JavaScript source (#626).
+ * @param {Function} fn - The function.
+ * @returns {boolean} True for a native function.
  * @internal
  * @example
- * inheritedMethodNames(new (class { query() {} })()); // ["query"]
+ * isEngineFunction(Map.prototype.get); // true
  */
-export function inheritedMethodNames(value: object): string[];
+export function isEngineFunction(fn: Function): boolean;
 /**
  * Source of the ES module that stands in for a CommonJS helper imported by an instance (#534): it
  * runs the file through the instance's private CommonJS cache and exports what Node's own
@@ -254,16 +276,32 @@ export function isCommonJSFile(filePath: string): boolean;
  */
 export function viteLeafShimSource(id: string): string;
 /**
- * The shim id the vite plugin resolves an import to (#626), or null: the import of an instance script file by
- * another file of the instance, where the importer is not itself a shim (its import of the real module).
+ * The shim id the vite plugin resolves an import to (#626), or null. Every import of a script file by a module
+ * that carries an instance is shimmed — the plugin runs in vite's server, which cannot tell a leaf from a
+ * helper, so the shim decides at runtime. Decided from the importer: the child's own slothlet parameters are
+ * dropped and the importer's instance applies. Not shimmed: a file importing itself, and a shim's import of the
+ * module it stands for (an importer carrying the importer parameter whose file is the child).
  * @param {string} importer - The importer's id.
- * @param {string} id - The resolved child id, carrying the instance query.
+ * @param {string} id - The resolved child id.
+ * @param {boolean} [shared=false] - The child's fallback is its shared copy, not the instance's.
  * @returns {string|null} The shim id.
  * @internal
  * @example
- * viteShimId("/app/api/report.mjs?slothlet_instance=a", "/app/api/db/query.mjs?slothlet_instance=a");
+ * viteShimId("/app/api/report.mjs?slothlet_instance=a", "/app/api/db/query.mjs");
  */
-export function viteShimId(importer: string, id: string): string | null;
+export function viteShimId(importer: string, id: string, shared?: boolean): string | null;
+/**
+ * The specifier a vite module's dynamic `import()` is given (#626): for a relative, absolute or `file:`
+ * specifier naming a leaf of the importer's instance, the shim id this importer is served for it; anything else
+ * unchanged. Runs in the process running the module, where the instance's leaves are known.
+ * @param {*} specifier - What the module passed to `import()`.
+ * @param {string} importer - The module's vite id.
+ * @returns {*} The specifier to import.
+ * @internal
+ * @example
+ * viteLeafImportSpecifier("../db/query.mjs?module=x", "/app/api/report.mjs?slothlet_instance=a");
+ */
+export function viteLeafImportSpecifier(specifier: any, importer: string): any;
 /**
  * The hooks of slothlet's vite plugin (#518, #534, #626): the per-instance helper rule and the leaf shims
  * inside a vite module graph — for leaves loaded through vite (under vitest, or a consumer's `import` hook),
