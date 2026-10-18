@@ -133,6 +133,29 @@ export class Loader extends ComponentBase {
      */
     public loadModule(filePath: string, instanceID?: string, moduleID?: string, cacheBust?: number | null): Promise<Object>;
     /**
+     * Tell the loader hooks which files a scan found, so another file of the instance importing one of them is
+     * served its gated shim rather than the leaf's real exports (#626). Each file is recorded with the URL
+     * {@link Loader#loadModule} imports it from, which is the module record the shim re-exports. Node only (the
+     * browser has no loader hooks); a TypeScript leaf runs from a compiled copy and is not recorded.
+     * @param {{files: Array<{path: string, synthetic?: boolean}>, directories: Array<{children: object}>}} structure - The scan.
+     * @param {string} [moduleID] - The mount the files load under.
+     * @param {number|string|null} [cacheBust=null] - Reload stamp of this build.
+     * @returns {void}
+     * @package
+     *
+     * @example
+     * loader.registerLeafFiles(await loader.scanDirectory(dir), moduleID, null);
+     */
+    registerLeafFiles(structure: {
+        files: Array<{
+            path: string;
+            synthetic?: boolean;
+        }>;
+        directories: Array<{
+            children: object;
+        }>;
+    }, moduleID?: string, cacheBust?: number | string | null): void;
+    /**
      * Scan directory for module files
      * @param {string} dir - Directory to scan
      * @param {Object} [options={}] - Scan options

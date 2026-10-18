@@ -1,4 +1,38 @@
 /**
+ * Index just past the string literal starting at `start` (a `'` or `"`).
+ * @param {string} src - Source text.
+ * @param {number} start - Index of the opening quote.
+ * @returns {number} Index after the closing quote (or the end of the text).
+ * @internal
+ */
+export function skipString(src: string, start: number): number;
+/**
+ * Replace every comment with spaces, keeping strings, template literals and regular expressions
+ * intact (so a `//` or `/*` inside them is not mistaken for a comment). Line breaks are preserved.
+ * @param {string} src - Source text.
+ * @returns {string} The source without comments.
+ * @internal
+ */
+export function stripComments(src: string): string;
+/**
+ * Decode the body of a quoted JavaScript string literal (without its quotes), the way the language
+ * does: `\n`-style escapes, `\xHH`, `\uHHHH`, `\u{H…}`, line continuations, and any other escaped
+ * character standing for itself (`\\`, `\'`, `\"`). A malformed `\x` / `\u` escape is a syntax
+ * error in JavaScript, so such a body is returned undecoded.
+ * @param {string} body - The text between the quotes.
+ * @returns {string} The decoded string, or the raw body when it holds a malformed escape.
+ * @internal
+ */
+export function decodeStringBody(body: string): string;
+/**
+ * Index just past a bracketed or quoted construct starting at `start`, or past one other character.
+ * @param {string} src - Comment-free source.
+ * @param {number} start - Index of the construct.
+ * @returns {number} Index after it.
+ * @internal
+ */
+export function skipBalanced(src: string, start: number): number;
+/**
  * Scan CommonJS source for its named exports and re-exported specifiers.
  * @param {string} source - The module source.
  * @returns {{ names: Set<string>, reexports: string[] }} Names it assigns, and the specifiers whose
