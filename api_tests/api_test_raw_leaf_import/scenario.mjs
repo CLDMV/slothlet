@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T02:26:26-07:00 (1792315586)
+ *	@Last modified time: 2026-10-18T09:00:24-07:00 (1792339224)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -49,7 +49,8 @@ const permissions = {
 		{ caller: "caller.**", target: "late.binding.secretLate", effect: "deny" },
 		{ caller: "agent.**", target: "zzz.**", effect: "deny" },
 		{ caller: "caller.**", target: "classes.base.box.secretFn", effect: "deny" },
-		{ caller: "caller.**", target: "classes.base.guardedCls", effect: "deny" }
+		{ caller: "caller.**", target: "classes.base.guardedCls", effect: "deny" },
+		{ caller: "caller.**", target: "classes.base.inst.**", effect: "deny" }
 	]
 };
 
@@ -125,7 +126,7 @@ export async function runScenario(slothlet, importHostCopy) {
 				r.aliases = await p.aliases();
 				r.shapes = await p.shapeCalls();
 				r.lateLet = (await p.lateLet()).map((value) => rawness(value, "late"));
-				r.queryForms = await p.queryForms();
+				r.queryForms = await p.queryForms(api.slothlet.instanceID);
 				r.cycle = [await outcome(() => api.cycle.first.denied()), await outcome(() => api.cycle.first.allowed())];
 				r.selfLeaf = await outcome(() => api.callee.ops.hasSelf());
 				r.siblingDirect = await outcome(() => api.callee.peek.direct());
@@ -137,7 +138,7 @@ export async function runScenario(slothlet, importHostCopy) {
 				// …and the host's own require() of that leaf afterwards is the plain module, never a shim a leaf was served.
 				r.hostRequireAfter = await outcome(() => createRequire(import.meta.url)("./api/legacy/vault.cjs").secret());
 				r.setOnView = await p.setOnView();
-				r.processState = await p.processState();
+				r.processState = await p.processState(api.slothlet.instanceID);
 				r.replacedBuiltins = await p.replacedBuiltins();
 				r.subclasses = await outcome(() => p.subclasses());
 				// The host sets up a binding through the api; an importer reads it.
@@ -145,9 +146,22 @@ export async function runScenario(slothlet, importHostCopy) {
 				r.letAfterHostCall = await p.clientName();
 				const other = await slothlet({ mode, runtime, hook: { enabled: hook }, base, silent: true, permissions });
 				// Vite refuses a computed relative import() outright; Node serves it and the gate refuses the call.
-				const crossed = await p.crossInstance(await other.caller.probe.ownID());
+				const crossed = await p.crossInstance(other.slothlet.instanceID);
 				r.crossInstance = typeof crossed === "string" && crossed.startsWith("secret:") ? "raw" : "not raw";
 				await other.shutdown();
+				r.engineThis = await p.engineThis();
+				r.patchedNative = await p.patchedNative();
+				r.untaggedImports = await p.untaggedImports();
+				for (const [route, value] of Object.entries(r.untaggedImports)) {
+					r.untaggedImports[route] = typeof value === "string" && value.startsWith("secret:") ? "raw" : "not raw";
+				}
+				r.customInstanceof = await outcome(() => p.customInstanceof());
+				r.foreignRoutes = await p.foreignRoutes();
+				r.toStringAtLoad = await api.agent.strtop.loaded();
+				r.toStringNow = await outcome(() => api.agent.strtop.now());
+				// The host constructs through the api; an importer reads the binding the constructor set.
+				new api.late.binding.Maker();
+				r.letAfterHostConstruct = await p.builtValue();
 				r.cjsEvaluations = await api.legacy.vault.evaluations();
 				// The host's own require() of a leaf a CommonJS leaf required is the plain module, never that leaf's shim.
 				r.hostRequire = await outcome(() => createRequire(import.meta.url)("./api/callee/store.mjs").default.readKey());

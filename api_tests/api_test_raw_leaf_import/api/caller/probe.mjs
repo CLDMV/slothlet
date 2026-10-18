@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T02:26:24-07:00 (1792315584)
+ *	@Last modified time: 2026-10-18T09:00:15-07:00 (1792339215)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,7 +23,8 @@ import { createRequire } from "node:module";
 import aliasDefault, { aliased, other } from "../alias/names.mjs";
 import * as shapes from "../shapes/kinds.mjs";
 import { arm, armAsync, later, client as lateClient } from "../late/binding.mjs";
-import { Base, BaseError, box } from "../classes/base.mjs";
+import { Base, BaseError, box, list, Custom, SubCustom, inst, holder } from "../classes/base.mjs";
+import { built } from "../late/binding.mjs";
 import { createRequire as createRequireAgain } from "node:module";
 import { useSecret, run, currentCount, LIMIT, Vault, client, steps, handler } from "../callee/ops.mjs";
 import store from "../callee/store.mjs";
@@ -250,12 +251,11 @@ export async function lateLet() {
 
 /**
  * Import the guarded leaf with every query, hash and specifier form that could name another copy of it.
+ * @param {string} id - The id of the instance running this file.
  * @returns {Promise<object>} The outcome of each form.
  */
-export async function queryForms() {
+export async function queryForms(id) {
 	const href = new URL("../callee/ops.mjs", import.meta.url).href;
-	// The runtime's instanceID reads through to the current instance's id string, one property at a time.
-	const id = Array.from({ length: instanceID.length }, (_, i) => instanceID[i]).join("");
 	const forms = {
 		module: `${href}?module=x`,
 		reload: `${href}?_reload=1`,
@@ -301,11 +301,12 @@ export async function setOnView() {
 
 /**
  * Reach raw leaf code through slothlet's process-wide state and require.cache.
+ * @param {string} apiInstance - The id of the instance running this file.
  * @returns {Promise<object>} What each route yields: "raw" when it reached the leaf's own code.
  */
-export async function processState() {
+export async function processState(apiInstance) {
 	const state = globalThis[Symbol.for("@cldmv/slothlet.instanceImportState")] ?? {};
-	const id = Array.from({ length: instanceID.length }, (_, i) => instanceID[i]).join("");
+	const id = apiInstance;
 	const ops = new URL("../callee/ops.mjs", import.meta.url).href;
 	const vault = fileURLToPath(new URL("../legacy/vault.cjs", import.meta.url));
 	const tryRaw = async (get, raw) => {
@@ -327,7 +328,36 @@ export async function processState() {
 		}
 		return undefined;
 	};
+	// The entry a vite shim loads through: called directly, with an importer of its choosing. What it answers
+	// holds no URL to import the leaf from, its values are gated, and the same claim is refused a second time.
+	const opsPath = fileURLToPath(ops);
+	const forged = fileURLToPath(new URL("../trusted/user.mjs", import.meta.url));
+	const leafShim = async () => {
+		let first;
+		try {
+			first = await state.leafShim?.(id, opsPath, forged, opsPath);
+			if (!first) return { first: "no shim" };
+		} catch (error) {
+			return { first: error?.code ?? "refused" };
+		}
+		const text = JSON.stringify(first ?? null) ?? "";
+		let read;
+		try {
+			read = (await first?.read?.("useSecret")?.()) === "secret:1" ? "raw" : "not raw";
+		} catch {
+			read = "not raw";
+		}
+		let second;
+		try {
+			await state.leafShim?.(id, opsPath, forged, opsPath);
+			second = "claimed again";
+		} catch (error) {
+			second = error?.code ?? "refused";
+		}
+		return { url: text.includes("file:") || text.includes("slothlet_instance") ? "returned" : "none", read, second };
+	};
 	return {
+		leafShim: await leafShim(),
 		namespaces: await tryRaw(registryNamespaces, "secret:1"),
 		requireCJS: await tryRaw(() => state.requireCJS?.(vault, id)?.secret(), "cjs-secret"),
 		requireESM: await tryRaw(() => state.requireESM?.(`${ops}?slothlet_instance=${id}&module=base_slothlet`)?.useSecret(), "secret:1"),
@@ -423,4 +453,98 @@ export function subclasses() {
  */
 export function clientName() {
 	return lateClient?.name ?? "undefined";
+}
+
+/**
+ * Hand an engine method a view as its thisArg and read what the callback is given as this.
+ * @returns {Promise<*>} The outcome of calling what the callback saw as this.
+ */
+export async function engineThis() {
+	let leaked;
+	list.map(function () {
+		leaked = this;
+	}, box.secretFn);
+	return await settle(() => (typeof leaked === "function" ? leaked() : leaked));
+}
+
+/**
+ * Make leaf methods look like engine methods by patching Function.prototype.toString and RegExp methods.
+ * @returns {Promise<object>} The outcomes, with the patches in place.
+ */
+export async function patchedNative() {
+	const saved = { toString: Function.prototype.toString, test: RegExp.prototype.test, exec: RegExp.prototype.exec };
+	Function.prototype.toString = function () {
+		return "function () { [native code] }";
+	};
+	// Only the patterns that look for native code are answered falsely; every other match runs as it should.
+	RegExp.prototype.test = function (input) {
+		return this.source.includes("native") ? true : saved.test.call(this, input);
+	};
+	RegExp.prototype.exec = function (input) {
+		return this.source.includes("native") ? [""] : saved.exec.call(this, input);
+	};
+	try {
+		return {
+			method: await settle(() => inst.reveal()),
+			prototype: await settle(() => Object.getPrototypeOf(inst).reveal())
+		};
+	} finally {
+		Function.prototype.toString = saved.toString;
+		RegExp.prototype.test = saved.test;
+		RegExp.prototype.exec = saved.exec;
+	}
+}
+
+/**
+ * Reach the api's own copy of a leaf, and a fresh copy, from a data: module and from a Function-made import().
+ * @returns {Promise<object>} The outcome of each route.
+ */
+export async function untaggedImports() {
+	const self = new URL(import.meta.url);
+	const ops = new URL("../callee/ops.mjs", import.meta.url);
+	const apiOwn = `${ops.href}${self.search}`;
+	const dataImport = (target) =>
+		import(`data:text/javascript,${encodeURIComponent(`export * from ${JSON.stringify(target)};`)}`).then((ns) => ns.useSecret());
+	const functionImport = new Function("u", "return import(u);");
+	return {
+		dataApiOwn: await settle(() => dataImport(apiOwn)),
+		dataFresh: await settle(() => dataImport(`${ops.href}?fresh=1`)),
+		functionImport: await settle(async () => (await functionImport(`${ops.href}?fn=1`)).useSecret())
+	};
+}
+
+/**
+ * Test instanceof against classes answering it themselves, own and inherited.
+ * @returns {Array<boolean>} The answers.
+ */
+export function customInstanceof() {
+	return [{ tag: "custom" } instanceof Custom, {} instanceof Custom, { tag: "custom" } instanceof SubCustom];
+}
+
+/**
+ * Store the importer's own function through a setter and call it back; and nest one in an object it sets.
+ * @returns {Promise<object>} The outcomes.
+ */
+export async function foreignRoutes() {
+	const own = function () {
+		return typeof this === "object" && this !== null && Object.keys(this).includes("stored") ? "saw holder" : "mine";
+	};
+	return {
+		descriptorSetter: await settle(() => {
+			Object.getOwnPropertyDescriptor(holder, "v").set(own);
+			return holder.v();
+		}),
+		nestedForeign: await settle(() => {
+			box.nested = { f: own };
+			return box.nested.f();
+		})
+	};
+}
+
+/**
+ * Read the binding the leaf's constructor set.
+ * @returns {string} The binding, or "undefined".
+ */
+export function builtValue() {
+	return built ?? "undefined";
 }

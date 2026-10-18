@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T02:26:24-07:00 (1792315584)
+ *	@Last modified time: 2026-10-18T09:00:17-07:00 (1792339217)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -49,3 +49,61 @@ export function guardedCls() {
  * @type {{secretFn: Function}}
  */
 export const box = { secretFn: guardedCls };
+
+/**
+ * Plain data the importer may read.
+ * @type {Array<number>}
+ */
+export const list = [1];
+
+/**
+ * A class answering instanceof itself.
+ */
+export class Custom {
+	/**
+	 * Whether a value is tagged "custom".
+	 * @param {*} value - The value.
+	 * @returns {boolean} True when tagged.
+	 */
+	static [Symbol.hasInstance](value) {
+		return value?.tag === "custom";
+	}
+}
+
+/**
+ * A class inheriting {@link Custom}'s instanceof.
+ */
+export class SubCustom extends Custom {}
+
+/**
+ * A class instance whose method comes from its class.
+ */
+class Holder {
+	/**
+	 * A guarded method.
+	 * @returns {string} "inst-secret".
+	 */
+	reveal() {
+		return "inst-secret";
+	}
+}
+
+/**
+ * An instance of {@link Holder}.
+ * @type {Holder}
+ */
+export const inst = new Holder();
+
+/**
+ * An object with an accessor pair, storing what it is given.
+ * @type {{v: *}}
+ */
+export const holder = {
+	stored: null,
+	get v() {
+		return this.stored;
+	},
+	set v(next) {
+		this.stored = next;
+	}
+};

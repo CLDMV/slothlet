@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T02:26:24-07:00 (1792315584)
+ *	@Last modified time: 2026-10-18T09:00:18-07:00 (1792339218)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -67,4 +67,19 @@ export async function init() {
 	await null;
 	client = { name: "client" };
 	return "ready";
+}
+
+/**
+ * Set by {@link Maker}'s constructor.
+ * @type {string|undefined}
+ */
+export let built;
+
+/**
+ * A class whose construction sets {@link built}.
+ */
+export class Maker {
+	constructor() {
+		built = "made";
+	}
 }

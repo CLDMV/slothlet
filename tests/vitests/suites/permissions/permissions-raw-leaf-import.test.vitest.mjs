@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T02:28:00-07:00 (1792315680)
+ *	@Last modified time: 2026-10-18T09:05:57-07:00 (1792339557)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -255,7 +255,13 @@ describe.each(PATHS)("Permissions > raw leaf imports (#626) > $loader > $key", (
 	});
 
 	it("exposes no raw leaf value through slothlet's process-wide state or require.cache", () => {
-		expect(r().processState).toEqual({ namespaces: "not raw", requireCJS: "not raw", requireESM: "not raw", requireCacheNonce: "not raw" });
+		expect(r().processState).toEqual({
+			leafShim: { url: "none", read: "not raw", second: "LEAF_IMPORT_CLAIMED" },
+			namespaces: "not raw",
+			requireCJS: "not raw",
+			requireESM: "not raw",
+			requireCacheNonce: "not raw"
+		});
 	});
 
 	it("hands no replaced built-in the leaf's raw value", () => {
@@ -272,6 +278,35 @@ describe.each(PATHS)("Permissions > raw leaf imports (#626) > $loader > $key", (
 
 	it("never lets a helper import pinned to another instance reach that instance's leaves ungated", () => {
 		expect(r().crossInstance).toBe("not raw");
+	});
+
+	it("gates the this an engine method hands a callback", () => {
+		expect(r().engineThis).toBe(DENIED);
+	});
+
+	it("decides what is an engine method from built-ins captured at load, not from Function.prototype.toString or RegExp", () => {
+		expect(r().patchedNative).toEqual({ method: DENIED, prototype: DENIED });
+	});
+
+	it("never serves a leaf raw to a data: module or a Function-made import()", () => {
+		expect(r().untaggedImports).toEqual({ dataApiOwn: "not raw", dataFresh: "not raw", functionImport: "not raw" });
+	});
+
+	it("answers instanceof through a class's own or inherited Symbol.hasInstance", () => {
+		expect(r().customInstanceof).toEqual([true, false, true]);
+	});
+
+	it("never calls the importer's own function with the leaf's values, stored through a setter or nested in an object", () => {
+		expect(r().foreignRoutes).toEqual({ descriptorSetter: DENIED, nestedForeign: DENIED });
+	});
+
+	it("refuses a string conversion it cannot make yet rather than returning a promise, and makes it once it can", () => {
+		expect(r().toStringAtLoad).toBe("LEAF_IMPORT_UNRESOLVED");
+		expect(r().toStringNow).toBe("named");
+	});
+
+	it("refreshes an exported let the leaf sets while the host constructs one of its classes", () => {
+		expect(r().letAfterHostConstruct).toBe("made");
 	});
 
 	it("keeps gating after a full reload", () => {
