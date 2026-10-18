@@ -556,7 +556,7 @@ Limits of the rule:
 
 ## Leaf Files Are Not Import Targets
 
-Every file the scan composes into the api is a **leaf**, and leaves reach each other through `self` — a sibling in the same folder included. Code or state that several files share belongs in a **helper**: a file outside the api folder (a `lib/` beside it), a `.`/`__`-prefixed [hidden](#hidden-entries) file or folder inside it, or a package `#imports` entry. Helpers are ordinary imports, [one copy per instance](#helper-modules-are-per-instance).
+Every file the scan composes into the api is a **leaf**, and leaves reach each other through `self` — a sibling in the same folder included. Code or state that several files share belongs in a **helper**: a file outside the api folder (a `lib/` beside it) or a `.`/`__`-prefixed [hidden](#hidden-entries) file or folder inside it — reached by a relative path, [one copy per instance](#helper-modules-are-per-instance) — or a package `#imports` entry, which is a bare specifier and so one copy shared by every instance. A `#imports` entry that points into the api folder names a leaf, and is gated like any import of one.
 
 ```text
 project/
@@ -569,7 +569,7 @@ project/
                          import { run } from "./query.mjs";                  gated like self
 ```
 
-A file of the instance that imports a leaf's file anyway does not get the leaf's own functions: under Node (and under vite with [`@cldmv/slothlet-vite`](https://www.npmjs.com/package/@cldmv/slothlet-vite)) it receives them [gated exactly like `self`](PERMISSIONS.md#leaf-files-are-not-import-targets) — the same permission check, the same hooks, running as the leaf — while the leaf's data exports stay live bindings of the module the api runs. Calling such an import at the importer's module top level, while an eager build is still loading it, is refused (`LEAF_IMPORT_UNRESOLVED`): the api has not built the leaf yet. A browser has no import hooks, so there such an import is the leaf's own, ungated module.
+A file of the instance that imports a leaf's file anyway does not get the leaf's own functions or objects: under Node (and under vite with [`@cldmv/slothlet-vite`](https://www.npmjs.com/package/@cldmv/slothlet-vite)) it receives [gated views of them](PERMISSIONS.md#leaf-files-are-not-import-targets) — every call checked like `self`, running as the leaf, in the module the api runs. Under Node the shim's bindings are refreshed after each call into the leaf rather than live, so read state through a function. Calling such an import at the importer's module top level, while an eager build is still loading it, is refused (`LEAF_IMPORT_UNRESOLVED`): the api has not built the leaf yet. A browser has no import hooks, so there such an import is the leaf's own, ungated module.
 
 ---
 
