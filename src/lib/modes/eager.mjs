@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:53-07:00 (1791090893)
+ *	@Last modified time: 2026-10-17T23:18:15-07:00 (1792304295)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,6 +96,8 @@ export class EagerMode extends ComponentBase {
 		}
 		const structure =
 			preloadedStructure ?? (await loader.scanDirectory(dir, { maxDepth: apiDepth, fileFilter, hidden, scanHiddenFolders }));
+		// Leaves imported by another file of the instance are served a gated shim (#626).
+		if (!preloadedStructure) loader.registerLeafFiles(structure, moduleID, cacheBust);
 
 		const rootDirectory = {
 			name: ".",

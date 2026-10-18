@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-16T21:19:28-07:00 (1792210768)
+ *	@Last modified time: 2026-10-17T23:18:17-07:00 (1792304297)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1214,6 +1214,7 @@ class Slothlet {
 			this.instanceID = `${oldInstanceID}_reload_${Date.now()}`;
 			// The previous instanceID's private CommonJS helper copies (#518, #534) can no longer be served.
 			releaseInstanceScope(oldInstanceID);
+			this.handlers.leafImports?.reset();
 			// The global patches are held under the new ID once load() runs; the old ID's share goes now, or the
 			// patches could never be released. Nothing is unpatched here: the new ID takes the share straight back.
 			boundaryPatchHolders.delete(oldInstanceID);
@@ -1748,8 +1749,9 @@ class Slothlet {
 		// Shutdown event manager (#407) — clears all subscriptions.
 		this.handlers.eventManager?.shutdown();
 
-		// Drop this instance's private CommonJS helper copies (#518, #534).
+		// Drop this instance's private CommonJS helper copies (#518, #534) and its leaf registry (#626).
 		releaseInstanceScope(this.instanceID);
+		this.handlers.leafImports?.reset();
 
 		// Remove on-disk TS transform cache (<projectRoot>/.slothlet-cache/<pid>-<instanceID>/).
 		// Hash-keyed filenames make repeat loads cheap; this keeps the directory bounded

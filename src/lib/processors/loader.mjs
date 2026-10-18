@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-12T15:32:47-07:00 (1791844367)
+ *	@Last modified time: 2026-10-17T23:18:16-07:00 (1792304296)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -40,7 +40,12 @@ import { compilePattern } from "@cldmv/slothlet/helpers/pattern-matcher";
 import { isFrameworkReservedKey, isAwaitableThen, thenableExportError } from "#handlers/unified-wrapper";
 import { SlothletWarning } from "@cldmv/slothlet/errors";
 import { translate } from "@cldmv/slothlet/i18n";
-import { installInstanceImportHooks, requireInInstance } from "@cldmv/slothlet/helpers/instance-imports";
+import {
+	installInstanceImportHooks,
+	recordLeafNamespace,
+	registerLeafFiles,
+	requireInInstance
+} from "@cldmv/slothlet/helpers/instance-imports";
 
 /**
  * Whether a file or folder name is hidden from the api scan by default: it starts with `.` or `__`
@@ -569,6 +574,8 @@ export class Loader extends ComponentBase {
 			byMount.set(moduleID ?? "", String(moduleUrl));
 			this.#importedLocationList = null;
 			const module = customImport ? await customImport(moduleUrl) : await import(moduleUrl);
+			// A shim of this leaf served from now on reads its exports from the module itself (#626).
+			if (!customImport) recordLeafNamespace(instanceID, String(moduleUrl), module);
 			return module;
 		} catch (error) {
 			// A refused `then` export is the module's own error, not a failed import: keep its code, as
@@ -583,6 +590,43 @@ export class Loader extends ComponentBase {
 				error
 			);
 		}
+	}
+
+	/**
+	 * Tell the loader hooks which files a scan found, so another file of the instance importing one of them is
+	 * served its gated shim rather than the leaf's real exports (#626). Each file is recorded with the URL
+	 * {@link Loader#loadModule} imports it from, which is the module record the shim re-exports. Node only (the
+	 * browser has no loader hooks); a TypeScript leaf runs from a compiled copy and is not recorded.
+	 * @param {{files: Array<{path: string, synthetic?: boolean}>, directories: Array<{children: object}>}} structure - The scan.
+	 * @param {string} [moduleID] - The mount the files load under.
+	 * @param {number|string|null} [cacheBust=null] - Reload stamp of this build.
+	 * @returns {void}
+	 * @package
+	 *
+	 * @example
+	 * loader.registerLeafFiles(await loader.scanDirectory(dir), moduleID, null);
+	 */
+	registerLeafFiles(structure, moduleID, cacheBust = null) {
+		if (this.slothlet.envTarget === "browser" || !this.slothlet.instanceID) return;
+		const entries = [];
+		const collect = (node) => {
+			for (const file of node?.files ?? []) {
+				if (file.synthetic || typeof file.path !== "string" || /\.m?ts$/.test(file.path)) continue;
+				let moduleUrl = `${url.pathToFileURL(file.path).href}?slothlet_instance=${this.slothlet.instanceID}`;
+				if (moduleID) moduleUrl += `&module=${runtime_encodeQueryValue(moduleID)}`;
+				if (cacheBust) moduleUrl += `&_reload=${cacheBust}`;
+				entries.push([file.path, moduleUrl]);
+			}
+			for (const dir of node?.directories ?? []) collect(dir.children);
+		};
+		collect(structure);
+		if (entries.length === 0) return;
+		const gate = this.slothlet.handlers?.leafImports;
+		if (!gate) return;
+		registerLeafFiles(this.slothlet.instanceID, entries, {
+			gate: (leaf, importer) => gate.gateFor(leaf, importer),
+			fail: (leaf, importer, error) => gate.refuse(leaf, importer, error)
+		});
 	}
 
 	/**

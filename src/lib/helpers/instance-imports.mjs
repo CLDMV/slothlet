@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-16T21:19:24-07:00 (1792210764)
+ *	@Last modified time: 2026-10-17T23:18:14-07:00 (1792304294)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -58,9 +58,19 @@
  *   active: a relative `require()` from a file of that scope resolving to an ES module is marked, and
  *   the `load` hook answers it with a CommonJS stub that returns the ES module imported under the
  *   instance query — the same module record an ESM leaf of the instance imports.
+ *
+ * Importing a leaf (#626). A file of the api tree is a leaf, reached through `self`, where the permission gate
+ * sees who calls it. When another file of the instance imports a leaf's file, the resolve hook serves it a shim
+ * of that file instead ({@link registerLeafFiles} tells the hook which files are leaves): the shim re-exports
+ * the module instance the api runs, so its state and live bindings stay shared, and replaces each exported
+ * function — and each object holding functions — with one that calls the leaf through the api as the importing
+ * file. Helper files outside the api tree stay real imports. Node only: a vite module graph and the browser have
+ * no hook that knows which files are leaves.
  */
 
 import { commonJSExportNames } from "./cjs-export-names.mjs";
+import { moduleExportNames } from "./esm-export-names.mjs";
+import { SlothletError } from "@cldmv/slothlet/errors";
 
 /**
  * Query parameters copied from a leaf onto its helpers: the instance only. The leaf's `module`
@@ -110,6 +120,16 @@ const ESM_PREFIX = "slothlet-esm:";
 const FACADE_PREFIX = "slothlet-esm-facade:";
 
 /**
+ * Virtual-module prefix: `slothlet-leaf-cjs:<url>` is an ES module whose `"module.exports"` export is the
+ * default export of the leaf shim at `<url>`, so a `require()` of a CommonJS leaf returns the gated
+ * `module.exports` (#626). A virtual id rather than the leaf's own file URL, which `require()` would answer from
+ * its cache by file name, handing out the real `module.exports`.
+ * @type {string}
+ * @private
+ */
+const LEAF_CJS_PREFIX = "slothlet-leaf-cjs:";
+
+/**
  * Global key of the process-wide state shared by every slothlet copy in the process (#534).
  * @type {symbol}
  * @private
@@ -134,6 +154,22 @@ const STATE = Symbol.for("@cldmv/slothlet.instanceImportState");
  *   private cache does not keep (each load evaluates the leaf anew). Created on first use.
  * @property {(instanceID: string, parent: string, children: string[]) => void} [recordImports] - Records a
  *   module's imports; called by the registration the vite plugin appends to each instance module.
+ * @property {Map<string, LeafRegistry>} [leafFiles] - Per instance ID: its leaf files and the gate a shim of
+ *   one calls (#626). Created on first use.
+ * @property {(instanceID: string, leaf: string, importer: string) => Function} [leafGate] - Entry point of a
+ *   leaf shim: the gate for one leaf file as one importer sees it (#626).
+ * @internal
+ */
+
+/**
+ * The leaf files of one instance (#626).
+ * @typedef {object} LeafRegistry
+ * @property {Map<string, string>} files - The URL the api imports each leaf from, by forward-slash path.
+ * @property {Map<string, object>} namespaces - The namespace the api loaded from each such URL, once it has.
+ * @property {(leaf: string, importer: string) => Function} gate - Returns the function a shim passes each
+ *   export through: `(exportPath, value) => gatedValue`.
+ * @property {(leaf: string, importer: string, error: *) => never} fail - Throws the error a leaf that
+ *   cannot be shimmed is refused with.
  * @internal
  */
 
@@ -152,7 +188,37 @@ function sharedState() {
 	state.recordImports ??= (instanceID, parent, children) => {
 		for (const child of children) recordImport(instanceID, parent, child);
 	};
+	// A vite shim's runtime decision (#626): the leaf's own module and its gate when the file is a leaf of the
+	// instance, otherwise the file's ordinary per-instance copy with nothing gated.
+	state.leafShim ??= (instanceID, leaf, importer, fallback) => {
+		const registry = globalThis[STATE].leafFiles?.get(instanceID);
+		const real = leaf === importer ? undefined : registry?.files.get(leaf);
+		if (real === undefined) return { url: fallback, gate: passThrough };
+		return { url: real, gate: registry.gate(leaf, importer) };
+	};
+	state.leafGate ??= (instanceID, leaf, importer) => {
+		const registry = globalThis[STATE].leafFiles?.get(instanceID);
+		// The instance shut down (or reloaded under a new ID) between the shim's load and its evaluation.
+		if (!registry) {
+			throw new SlothletError("CONTEXT_NOT_FOUND", {
+				instanceID,
+				availableInstances: [...(globalThis[STATE].leafFiles?.keys() ?? [])].join(", ")
+			});
+		}
+		return registry.gate(leaf, importer);
+	};
 	return state;
+}
+
+/**
+ * The gate of a file that is not a leaf: every export passes through as it is.
+ * @param {string[]} _exportPath - Unused.
+ * @param {*} value - The export.
+ * @returns {*} The export.
+ * @private
+ */
+function passThrough(_exportPath, value) {
+	return value;
 }
 
 /**
@@ -263,7 +329,7 @@ export function isInstanceScopedFile(child, parent) {
  * // → "file:///app/lib/state.mjs?slothlet_instance=a"
  */
 export function propagateInstanceQuery(specifier, parent, child) {
-	if (typeof parent !== "string" || !parent.includes(MARKER)) return child;
+	if (typeof parent !== "string" || !queryParams(parent).has("slothlet_instance")) return child;
 	if (typeof child !== "string" || !isFileSpecifier(specifier)) return child;
 	if (!(child.startsWith("file:") || child.startsWith("/") || /^[A-Za-z]:[\\/]/.test(child))) return child;
 	const [childBase, childQuery = ""] = splitQuery(child);
@@ -278,6 +344,21 @@ export function propagateInstanceQuery(specifier, parent, child) {
 	const base = hashIdx === -1 ? childBase : childBase.slice(0, hashIdx);
 	const hash = hashIdx === -1 ? "" : childBase.slice(hashIdx);
 	return `${base}?${childParams.toString()}${hash}`;
+}
+
+/**
+ * The query parameters of a URL or vite id, parsed (values decoded); empty when it has no query. Every
+ * reading of slothlet's own parameters (`slothlet_instance`, `slothlet_importer`, …) goes through this rather
+ * than matching text, so another parameter of the same id, or one whose name merely ends the same way, is
+ * never taken for one of them.
+ * @param {string} ref - URL or id.
+ * @returns {URLSearchParams} Its parameters.
+ * @internal
+ * @example
+ * queryParams("/app/a.mjs?v=1&slothlet_instance=abc").get("slothlet_instance"); // "abc"
+ */
+export function queryParams(ref) {
+	return new URLSearchParams(typeof ref === "string" ? (splitQuery(ref)[1] ?? "") : "");
 }
 
 /**
@@ -464,6 +545,248 @@ export function releaseInstanceScope(instanceID) {
 	globalThis[STATE]?.scopes.delete(instanceID);
 	globalThis[STATE]?.graphs?.delete(instanceID);
 	globalThis[STATE]?.leaves?.delete(instanceID);
+	globalThis[STATE]?.leafFiles?.delete(instanceID);
+}
+
+/**
+ * Query parameter naming the file that imports a leaf (#626): a URL carrying it is the shim of that leaf
+ * served to that importer.
+ * @type {string}
+ * @private
+ */
+const IMPORTER_PARAM = "slothlet_importer";
+
+/**
+ * Tell the hooks which files of an instance are leaves (#626), so another file of the instance importing one
+ * is served its shim. Called for each scan of a directory the api is built from — the base and each
+ * `api.slothlet.api.add()` mount — before any of its files load; a later scan of the same file (a second
+ * mount, a partial reload) replaces its URL.
+ * @param {string} instanceID - The instance.
+ * @param {Iterable<[string, string]>} files - `[filePath, url]`: each leaf's absolute path and the URL the api
+ *   imports it from (`file:` URL with the instance's `slothlet_instance`/`module`/`_reload` query).
+ * @param {{gate: Function, fail: Function}} handlers - See {@link LeafRegistry}.
+ * @returns {void}
+ * @internal
+ * @example
+ * registerLeafFiles("inst-a", [["/app/api/math.mjs", "file:///app/api/math.mjs?slothlet_instance=inst-a&module=base"]], handlers);
+ */
+export function registerLeafFiles(instanceID, files, handlers) {
+	const state = sharedState();
+	state.leafFiles ??= new Map();
+	let registry = state.leafFiles.get(instanceID);
+	if (!registry) {
+		registry = { files: new Map(), namespaces: new Map(), gate: handlers.gate, fail: handlers.fail };
+		state.leafFiles.set(instanceID, registry);
+	}
+	for (const [filePath, url] of files) registry.files.set(toSlashPath(filePath), url);
+}
+
+/**
+ * Record the namespace the api loaded a leaf's URL as (#626), so a shim of the leaf served afterwards takes its
+ * export names and their values from the module itself rather than from a scan of its source.
+ * @param {string} instanceID - The instance.
+ * @param {string} url - The URL the leaf was imported from.
+ * @param {object} namespace - Its module namespace.
+ * @returns {void}
+ * @internal
+ * @example
+ * recordLeafNamespace("inst-a", url, await import(url));
+ */
+export function recordLeafNamespace(instanceID, url, namespace) {
+	const registry = globalThis[STATE]?.leafFiles?.get(instanceID);
+	if (registry && namespace !== null && typeof namespace === "object") registry.namespaces.set(url, namespace);
+}
+
+/**
+ * Whether an instance has a file as a leaf (#626).
+ * @param {string} instanceID - The instance.
+ * @param {string} file - The file (`file:` URL or path).
+ * @returns {boolean} True for a leaf.
+ * @internal
+ * @example
+ * isLeafFile("inst-a", "/app/api/math.mjs"); // true
+ */
+export function isLeafFile(instanceID, file) {
+	return globalThis[STATE]?.leafFiles?.get(instanceID)?.files.has(toSlashPath(file)) === true;
+}
+
+/**
+ * Whether a value an importer takes from a leaf is gated by the leaf's shim (#626): a function, or an object
+ * holding a function within a few levels. Anything else — data — is re-exported as the leaf's own binding.
+ * @param {*} value - The exported value.
+ * @param {number} [depth=0] - Levels already descended.
+ * @returns {boolean} True when the shim replaces it.
+ * @internal
+ * @example
+ * isGatedLeafExport({ query() {} }); // true
+ * isGatedLeafExport(42); // false
+ */
+export function isGatedLeafExport(value, depth = 0) {
+	if (typeof value === "function") return true;
+	if (value === null || typeof value !== "object" || depth > 3) return false;
+	for (const key of Object.keys(value)) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor && "value" in descriptor && isGatedLeafExport(descriptor.value, depth + 1)) return true;
+	}
+	return inheritedMethodNames(value).length > 0;
+}
+
+/**
+ * The methods an object inherits from its class (#626): function-valued data members of its prototype chain
+ * below `Object.prototype`, read by descriptor so no getter runs, leaving out `constructor` and functions the
+ * engine supplies (a `Date`'s or a `Map`'s methods), which are not a module's code.
+ * @param {object} value - The object.
+ * @returns {string[]} The method names.
+ * @internal
+ * @example
+ * inheritedMethodNames(new (class { query() {} })()); // ["query"]
+ */
+export function inheritedMethodNames(value) {
+	const names = [];
+	for (
+		let proto = Object.getPrototypeOf(value);
+		proto !== null && proto !== Object.prototype && proto !== Array.prototype;
+		proto = Object.getPrototypeOf(proto)
+	) {
+		for (const key of Object.getOwnPropertyNames(proto)) {
+			if (key === "constructor" || names.includes(key)) continue;
+			const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+			if (descriptor && typeof descriptor.value === "function" && !isEngineFunction(descriptor.value)) names.push(key);
+		}
+	}
+	return names;
+}
+
+/**
+ * Whether a function is supplied by the engine rather than written in JavaScript source.
+ * @param {Function} fn - The function.
+ * @returns {boolean} True for a native function.
+ * @private
+ */
+function isEngineFunction(fn) {
+	try {
+		return /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(fn));
+	} catch {
+		// A revoked Proxy: nothing to call through.
+		return true;
+	}
+}
+
+/**
+ * The shim URL a file of an instance is served for an import of a leaf (#626), or null when the import is not
+ * of a leaf: the child is no leaf of the instance, is the importer itself, or is already a leaf's own URL (the
+ * api's import, and the shim's import of the real module, both name their mount).
+ * @param {string} parentURL - The importer's URL.
+ * @param {string} url - The resolved child URL, carrying the instance query.
+ * @returns {string|null} The shim URL, or null.
+ * @private
+ */
+function leafShimURL(parentURL, url) {
+	const leafFiles = globalThis[STATE]?.leafFiles;
+	if (!leafFiles?.size || !url.startsWith("file:")) return null;
+	const [base, query = ""] = splitQuery(url);
+	const params = new URLSearchParams(query);
+	const instanceID = params.get("slothlet_instance");
+	if (instanceID === null || params.has("module") || params.has("_reload") || params.has(IMPORTER_PARAM)) return null;
+	const childPath = toSlashPath(base);
+	if (!leafFiles.get(instanceID)?.files.has(childPath)) return null;
+	const importer = toSlashPath(parentURL);
+	if (importer === childPath) return null;
+	params.set(IMPORTER_PARAM, importer);
+	const hashIdx = base.indexOf("#");
+	return hashIdx === -1 ? `${base}?${params}` : `${base.slice(0, hashIdx)}?${params}${base.slice(hashIdx)}`;
+}
+
+/**
+ * Source of the shim a leaf is served to one importer (#626).
+ *
+ * An ES module leaf's shim imports the URL the api imports the leaf from — the same module record the api runs,
+ * which is what keeps its state shared — and re-exports every binding (`export *`, live). It then replaces the
+ * exports that can hold functions with what the instance's gate returns for them: decided from the leaf's
+ * namespace when the api has already loaded it (see {@link isGatedLeafExport}), and otherwise from a scan of its
+ * source (see `esm-export-names.mjs`), since the leaf cannot be run here — a top-level `await` anywhere in its
+ * graph rules out loading it synchronously. A CommonJS leaf is the {@link commonJSWrapperSource} wrapper with its
+ * values passed through the gate.
+ * @param {string} url - The shim URL.
+ * @param {object} result - The next load hook's result for it (format and source of the leaf's file).
+ * @returns {object} The load result.
+ * @private
+ */
+function leafShimSource(url, result) {
+	const [base, query = ""] = splitQuery(url);
+	const params = new URLSearchParams(query);
+	const instanceID = params.get("slothlet_instance");
+	const importer = params.get(IMPORTER_PARAM);
+	const leaf = toSlashPath(base);
+	const registry = globalThis[STATE].leafFiles.get(instanceID);
+	const stateKey = `globalThis[Symbol.for(${JSON.stringify(STATE.description)})]`;
+	const gate = `const g = ${stateKey}.leafGate(${JSON.stringify(instanceID)}, ${JSON.stringify(leaf)}, ${JSON.stringify(importer)});`;
+	const filePath = nodeBuiltin("node:url").fileURLToPath(base);
+	if (result?.format === "commonjs") {
+		return { format: "module", shortCircuit: true, source: commonJSWrapperSource(filePath, instanceID, result.source, gate) };
+	}
+	const real = registry.files.get(leaf);
+	// Which exports to replace: from the module itself once the api has loaded it, else from its source.
+	const replaced = [];
+	let hasDefault;
+	const namespace = registry.namespaces.get(real);
+	if (namespace) {
+		hasDefault = "default" in namespace;
+		for (const name of Object.keys(namespace)) if (isGatedLeafExport(namespace[name])) replaced.push(name);
+	} else {
+		const fs = nodeBuiltin("node:fs");
+		const { createRequire } = nodeBuiltin("node:module");
+		let kinds;
+		try {
+			const text =
+				result?.source == null
+					? fs.readFileSync(filePath, "utf8")
+					: typeof result.source === "string"
+						? result.source
+						: new TextDecoder().decode(result.source);
+			kinds = moduleExportNames(filePath, text, {
+				readFile: (file) => fs.readFileSync(file, "utf8"),
+				resolve: (specifier, fromFile) => createRequire(fromFile).resolve(specifier)
+			});
+		} catch (error) {
+			// The leaf's source cannot be read: without its export names no shim can be built, and an unshimmed
+			// leaf is the hole this closes, so the import is refused.
+			registry.fail(leaf, importer, error);
+		}
+		hasDefault = kinds.has("default");
+		for (const [name, kind] of kinds) if (kind !== "live") replaced.push(name);
+	}
+	const target = JSON.stringify(real);
+	const lines = [`import * as real from ${target};`, `export * from ${target};`, gate];
+	if (hasDefault && !replaced.includes("default")) lines.push(`export { default } from ${target};`);
+	// Each replaced export is a binding the shim fills from the leaf. The leaf runs before the shim, except in an
+	// import cycle back through the importer, where a binding is still uninitialized: it is then filled as soon
+	// as the leaf has run.
+	const fills = [];
+	replaced.forEach((name, n) => {
+		lines.push(`let n${n};`, `export { n${n} as ${JSON.stringify(name)} };`);
+		fills.push(`n${n} = g(${JSON.stringify([name])}, real[${JSON.stringify(name)}]);`);
+	});
+	if (fills.length) {
+		lines.push(
+			"const fill = () => {",
+			"\ttry {",
+			...fills.map((line) => `\t\t${line}`),
+			"\t\treturn true;",
+			"\t} catch {",
+			"\t\treturn false;",
+			"\t}",
+			"};",
+			"if (!fill()) {",
+			"\tlet tries = 0;",
+			"\tconst retry = () => {",
+			"\t\tif (!fill() && ++tries < 1000) (tries < 20 ? queueMicrotask : setTimeout)(retry);",
+			"\t};",
+			"\tqueueMicrotask(retry);",
+			"}"
+		);
+	}
+	return { format: "module", shortCircuit: true, source: lines.join("\n") + "\n" };
 }
 
 /**
@@ -477,23 +800,36 @@ export function releaseInstanceScope(instanceID) {
  * @private
  */
 function requireESM(url) {
-	const requireFn = nodeBuiltin("node:module").createRequire(import.meta.url);
-	/**
-	 * Synchronously load one virtual module, without leaving it in `require.cache`.
-	 * @param {string} id - The virtual module id.
-	 * @returns {*} Its `require()` value.
-	 */
-	const requireVirtual = (id) => {
-		try {
-			return requireFn(id);
-		} finally {
-			delete requireFn.cache[id];
-		}
-	};
-	const namespace = requireVirtual(ESM_PREFIX + url);
+	const namespace = requireNamespace(url);
 	if ("module.exports" in namespace) return namespace["module.exports"];
 	if (!("default" in namespace) || "__esModule" in namespace) return namespace;
 	return requireVirtual(FACADE_PREFIX + url);
+}
+
+/**
+ * The namespace of an ES module, loaded (and evaluated, when it has not run yet) synchronously: the module
+ * record an `import` of the same URL yields.
+ * @param {string} url - The module's URL.
+ * @returns {object} Its namespace.
+ * @private
+ */
+function requireNamespace(url) {
+	return requireVirtual(ESM_PREFIX + url);
+}
+
+/**
+ * Synchronously load one virtual module, without leaving it in `require.cache`.
+ * @param {string} id - The virtual module id.
+ * @returns {*} Its `require()` value.
+ * @private
+ */
+function requireVirtual(id) {
+	const requireFn = nodeBuiltin("node:module").createRequire(import.meta.url);
+	try {
+		return requireFn(id);
+	} finally {
+		delete requireFn.cache[id];
+	}
 }
 
 /**
@@ -528,8 +864,34 @@ function markScopedRequire(specifier, context, result, active) {
 	const parent = context.parentURL;
 	if (typeof parent !== "string" || !isInstanceScopedFile(parent, active.anchor) || !isInstanceScopedFile(url, parent)) return result;
 	const query = new URLSearchParams({ slothlet_instance: active.instanceID });
+	// A leaf required by another file of the instance is served its shim (#626).
+	if (isLeafFile(active.instanceID, url) && toSlashPath(url) !== toSlashPath(parent)) query.set(IMPORTER_PARAM, toSlashPath(parent));
 	query.set(REQUIRE_PARAM, "1");
 	return { ...result, url: `${url}?${query}` };
+}
+
+/**
+ * Serve a `require()` of a `.cjs` leaf made inside an instance scope its shim (#626). A CommonJS file is
+ * otherwise served from the scope's private cache, which hands out the leaf's real `module.exports`; the shim
+ * is an ES module whose `"module.exports"` export is the gated `module.exports`, which is what `require()`
+ * of it returns.
+ * @param {string} specifier - The specifier as written.
+ * @param {object} context - Node's resolve context.
+ * @param {ResolveResult} result - The next hook's result.
+ * @param {{ instanceID: string, anchor: string }} active - The active scope.
+ * @returns {ResolveResult|null} The shim's resolution, or null when the rule does not apply.
+ * @private
+ */
+function scopedLeafRequire(specifier, context, result, active) {
+	const url = result?.url;
+	if (typeof url !== "string" || !url.startsWith("file:") || url.includes("?")) return null;
+	if (!isFileSpecifier(specifier) || !hasCondition(context?.conditions, "require")) return null;
+	const parent = context.parentURL;
+	if (typeof parent !== "string" || !isInstanceScopedFile(parent, active.anchor)) return null;
+	if (!url.endsWith(".cjs") || !isLeafFile(active.instanceID, url) || toSlashPath(url) === toSlashPath(parent)) return null;
+	const query = new URLSearchParams({ slothlet_instance: active.instanceID });
+	query.set(IMPORTER_PARAM, toSlashPath(parent));
+	return { url: `${LEAF_CJS_PREFIX}${url}?${query}`, format: "module", shortCircuit: true };
 }
 
 /**
@@ -540,12 +902,14 @@ function markScopedRequire(specifier, context, result, active) {
  * @param {string} filePath - Absolute path of the CommonJS file.
  * @param {string} instanceID - The instance ID.
  * @param {string|null|undefined|Uint8Array} source - Its source, when the loader already read it.
+ * @param {string|null} [gate=null] - For a leaf's shim (#626): a statement declaring `g`, the gate its
+ *   `module.exports` and each named export is passed through.
  * @returns {string} The wrapper's ES module source.
  * @internal
  * @example
  * commonJSWrapperSource("/app/lib/state.cjs", "inst-a", null);
  */
-export function commonJSWrapperSource(filePath, instanceID, source) {
+export function commonJSWrapperSource(filePath, instanceID, source, gate = null) {
 	const fs = nodeBuiltin("node:fs");
 	const { createRequire } = nodeBuiltin("node:module");
 	const text = source == null ? fs.readFileSync(filePath, "utf8") : typeof source === "string" ? source : new TextDecoder().decode(source);
@@ -561,11 +925,10 @@ export function commonJSWrapperSource(filePath, instanceID, source) {
 		for (const key of Object.keys(loaded.exports)) if (key !== "default" && key.isWellFormed()) names.add(key);
 	}
 	names.delete("module.exports");
-	const lines = [
-		`const m = globalThis[Symbol.for(${JSON.stringify(STATE.description)})].requireCJS(${JSON.stringify(filePath)}, ${JSON.stringify(instanceID)});`,
-		"export default m;",
-		'export { m as "module.exports" };'
-	];
+	const required = `globalThis[Symbol.for(${JSON.stringify(STATE.description)})].requireCJS(${JSON.stringify(filePath)}, ${JSON.stringify(instanceID)})`;
+	// A leaf's shim reads every export through the gated module.exports, so each function comes out gated.
+	const lines = gate ? [gate, `const m = g(["default"], ${required});`] : [`const m = ${required};`];
+	lines.push("export default m;", 'export { m as "module.exports" };');
 	let n = 0;
 	for (const name of names) {
 		lines.push(`const n${n} = m == null ? undefined : m[${JSON.stringify(name)}];`, `export { n${n} as ${JSON.stringify(name)} };`);
@@ -587,6 +950,10 @@ function loadInstanceModule(url, context, nextLoad) {
 		const target = JSON.stringify(url.slice(ESM_PREFIX.length));
 		return { format: "module", shortCircuit: true, source: `import * as ns from ${target};\nexport { ns as "module.exports" };\n` };
 	}
+	if (url.startsWith(LEAF_CJS_PREFIX)) {
+		const target = JSON.stringify(url.slice(LEAF_CJS_PREFIX.length));
+		return { format: "module", shortCircuit: true, source: `export { default as "module.exports" } from ${target};\n` };
+	}
 	if (url.startsWith(FACADE_PREFIX)) {
 		const target = JSON.stringify(url.slice(FACADE_PREFIX.length));
 		return {
@@ -599,9 +966,17 @@ function loadInstanceModule(url, context, nextLoad) {
 	if (!url.startsWith("file:")) return result;
 	const [base, query = ""] = splitQuery(url);
 	const params = new URLSearchParams(query);
+	// A leaf imported by another file of the instance (#626). A require() of an ES module leaf takes the
+	// require branch below, which loads this same shim through its ES module stub.
+	if (params.has(IMPORTER_PARAM) && !params.has(REQUIRE_PARAM)) return leafShimSource(url, result);
 	if (params.has(REQUIRE_PARAM)) {
 		// require() of a file in an instance scope: an ES module is served the instance's copy;
-		// anything else is CommonJS (or JSON/addon) and already served by the scope's private cache.
+		// anything else is CommonJS (or JSON/addon) and already served by the scope's private cache — except a
+		// CommonJS leaf another file requires, which is served its shim (#626).
+		if (result?.format === "commonjs" && params.has(IMPORTER_PARAM)) {
+			params.delete(REQUIRE_PARAM);
+			return leafShimSource(`${base}?${params}`, result);
+		}
 		if (result?.format !== "module") return result;
 		params.delete(REQUIRE_PARAM);
 		const target = JSON.stringify(`${base}?${params}`);
@@ -648,17 +1023,25 @@ function loadInstanceModule(url, context, nextLoad) {
  */
 function applyToResult(specifier, context, result) {
 	const parentURL = context?.parentURL;
-	if (typeof parentURL === "string" && parentURL.includes(MARKER)) {
+	if (typeof parentURL === "string" && parentURL.includes(MARKER) && queryParams(parentURL).has("slothlet_instance")) {
 		const url = propagateInstanceQuery(specifier, parentURL, result?.url);
 		// The child is the instance's own copy: an edge of its import graph.
-		if (typeof url === "string" && url.includes(MARKER)) {
+		if (typeof url === "string" && queryParams(url).has("slothlet_instance")) {
 			const instanceID = new URLSearchParams(splitQuery(parentURL)[1] ?? "").get("slothlet_instance");
 			if (instanceID) recordImport(instanceID, parentURL, url);
+			// Another file of the instance importing a leaf is served the leaf's shim (#626).
+			const shim = isFileSpecifier(specifier) ? leafShimURL(parentURL, url) : null;
+			if (shim) return { ...result, url: shim };
 		}
 		return url === result?.url ? result : { ...result, url };
 	}
 	const active = globalThis[STATE]?.active;
 	if (!active) return result;
+	const leafRequire = scopedLeafRequire(specifier, context, result, active);
+	if (leafRequire) {
+		recordImport(active.instanceID, parentURL, result.url);
+		return leafRequire;
+	}
 	// A require inside an instance's CommonJS scope (see requireInInstance): its relative files are the
 	// instance's copies, so the require is an edge of the instance's graph.
 	const url = result?.url;
@@ -697,7 +1080,8 @@ export function installInstanceImportHooks(nodeModule, registry = globalThis) {
 				}
 				return applyToResult(specifier, context, nextResolve(specifier, context));
 			},
-			// Only instance-marked URLs are touched; every other load passes straight through.
+			// Only instance-marked URLs are touched; every other load passes straight through. The text check is a
+			// cheap filter on the hottest path; loadInstanceModule parses the parameters it acts on.
 			load: (url, context, nextLoad) => (url.includes(MARKER) ? loadInstanceModule(url, context, nextLoad) : nextLoad(url, context))
 		});
 	} else {
@@ -748,25 +1132,82 @@ export function isCommonJSFile(filePath) {
 }
 
 /**
- * Vite plugin applying the same rule inside a vite module graph — for leaves a consumer loads
- * through slothlet's `import` hook under vitest (docs/TESTING.md), where Node's resolve hooks
- * never see the leaf's imports. Add it to the consumer's `vitest.config` `plugins`.
+ * Source of the shim the vite plugin serves for an import of an instance file by another file of the instance
+ * (#626). The plugin runs in vite's server, which cannot tell a leaf from a helper — the instance that knows
+ * lives in the process running the modules — so the shim decides there, when it runs: a leaf is imported from
+ * the URL the api runs it from and its exports go through the instance's gate; any other file is imported as
+ * the per-instance copy the import would otherwise have resolved to, and its exports pass through unchanged.
  *
- * A CommonJS helper imported under an instance id (#534) is loaded as the same ES module wrapper the
- * Node load hook generates: the file runs through the instance's private CommonJS cache in the
- * test's own process, so its own `require()`s — CommonJS or ES module — are per instance too, and
- * the copy is shared with the instance's `.cjs` leaves.
- * @returns {object} A vite plugin (`name`, `enforce`, `resolveId`, `load`).
- * @public
+ * A vite module reads another's exports as properties of an exports object at the moment of use rather than as
+ * bindings fixed at link time, so the shim defines one getter per export of the module it imported: the names
+ * are exactly the module's, every binding stays live, and a reassigned function is gated as it is read.
+ * @param {string} id - The shim id (the child's id plus the importer parameter).
+ * @returns {string} The shim's code.
+ * @internal
  * @example
- * // vitest.config.mjs
- * import { slothletInstanceImports } from "@cldmv/slothlet/helpers/instance-imports";
- * export default defineConfig({ plugins: [slothletInstanceImports()] });
+ * viteLeafShimSource("/app/api/db/query.mjs?slothlet_instance=a&slothlet_importer=%2Fapp%2Fapi%2Freport.mjs");
  */
-export function slothletInstanceImports() {
+export function viteLeafShimSource(id) {
+	const [base, query = ""] = splitQuery(id);
+	const params = new URLSearchParams(query);
+	const instanceID = params.get("slothlet_instance");
+	const importer = params.get(IMPORTER_PARAM);
+	params.delete(IMPORTER_PARAM);
+	const leaf = toSlashPath(base);
+	const fallback = `${nodeBuiltin("node:url").pathToFileURL(base).href}?${params}`;
+	const args = [instanceID, leaf, importer, fallback].map((value) => JSON.stringify(value)).join(", ");
+	return [
+		`const shim = globalThis[Symbol.for(${JSON.stringify(STATE.description)})].leafShim(${args});`,
+		"const real = await __vite_ssr_dynamic_import__(shim.url);",
+		"for (const name of Object.keys(real)) {",
+		"\tObject.defineProperty(__vite_ssr_exports__, name, { enumerable: true, configurable: true, get: () => shim.gate([name], real[name]) });",
+		"}",
+		""
+	].join("\n");
+}
+
+/**
+ * The shim id the vite plugin resolves an import to (#626), or null: the import of an instance script file by
+ * another file of the instance, where the importer is not itself a shim (its import of the real module).
+ * @param {string} importer - The importer's id.
+ * @param {string} id - The resolved child id, carrying the instance query.
+ * @returns {string|null} The shim id.
+ * @internal
+ * @example
+ * viteShimId("/app/api/report.mjs?slothlet_instance=a", "/app/api/db/query.mjs?slothlet_instance=a");
+ */
+export function viteShimId(importer, id) {
+	if (typeof id !== "string" || typeof importer !== "string") return null;
+	if (!queryParams(id).has("slothlet_instance") || queryParams(importer).has(IMPORTER_PARAM)) return null;
+	const [base, query = ""] = splitQuery(id);
+	if (!/\.(?:[cm]?[jt]s|[jt]sx)$/.test(base)) return null;
+	const params = new URLSearchParams(query);
+	if (params.has("module") || params.has("_reload") || params.has(IMPORTER_PARAM)) return null;
+	const importerPath = toSlashPath(importer);
+	if (toSlashPath(base) === importerPath) return null;
+	params.set(IMPORTER_PARAM, importerPath);
+	return `${base}?${params}`;
+}
+
+/**
+ * The hooks of slothlet's vite plugin (#518, #534, #626): the per-instance helper rule and the leaf shims
+ * inside a vite module graph — for leaves loaded through vite (under vitest, or a consumer's `import` hook),
+ * where Node's loader hooks never see a leaf's imports. The plugin itself ships as `@cldmv/slothlet-vite`;
+ * {@link slothletInstanceImports} is the deprecated in-core alias. Both are these hooks under a name.
+ *
+ * - `resolveId` copies the importer's instance query onto a relative or `file:` import, and serves an import
+ *   of an instance script file by another file of the instance the leaf shim ({@link viteLeafShimSource}).
+ * - `transform` records each instance module's imports in the process that runs it.
+ * - `load` serves the leaf shims, and loads a CommonJS helper imported under an instance id (#534) as the same
+ *   ES module wrapper the Node load hook generates, so the file runs through the instance's private CommonJS
+ *   cache in the process running the modules.
+ * @returns {{resolveId: Function, transform: object, load: Function}} The hooks, to spread into a vite plugin.
+ * @internal
+ * @example
+ * const plugin = { name: "slothlet-vite", enforce: "pre", ...instanceImportsPluginHooks() };
+ */
+export function instanceImportsPluginHooks() {
 	return {
-		name: "slothlet-instance-imports",
-		enforce: "pre",
 		/**
 		 * Resolve a relative/`file:` import of a slothlet leaf with the leaf's instance query.
 		 * @param {string} source - The specifier as written.
@@ -775,10 +1216,14 @@ export function slothletInstanceImports() {
 		 * @returns {Promise<object|null>} The resolution, or null to defer to other resolvers.
 		 */
 		async resolveId(source, importer, options) {
-			if (typeof importer !== "string" || !importer.includes(MARKER) || !isFileSpecifier(source)) return null;
+			if (typeof importer !== "string" || !queryParams(importer).has("slothlet_instance") || !isFileSpecifier(source)) return null;
 			const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
 			if (!resolved || resolved.external) return resolved;
 			const id = propagateInstanceQuery(source, importer, resolved.id);
+			// Another file of the instance importing an instance file is served the shim that gates it if it
+			// turns out to be a leaf (#626). A shim's own import of the real module is never shimmed again.
+			const shim = viteShimId(importer, id);
+			if (shim) return { ...resolved, id: shim };
 			return id === resolved.id ? resolved : { ...resolved, id };
 		},
 		/**
@@ -795,10 +1240,12 @@ export function slothletInstanceImports() {
 			 * @returns {Promise<object|null>} The code with the registration appended, or null.
 			 */
 			async handler(code, id) {
-				if (typeof id !== "string" || !id.includes(MARKER)) return null;
-				const [base, query = ""] = splitQuery(id);
-				const instanceID = new URLSearchParams(query).get("slothlet_instance");
-				if (instanceID === null || isCommonJSFile(base)) return null;
+				if (typeof id !== "string") return null;
+				const params = queryParams(id);
+				const instanceID = params.get("slothlet_instance");
+				if (instanceID === null || params.has(IMPORTER_PARAM)) return null;
+				const [base] = splitQuery(id);
+				if (isCommonJSFile(base)) return null;
 				let ast;
 				try {
 					ast = this.parse(code);
@@ -824,7 +1271,7 @@ export function slothletInstanceImports() {
 				const children = [];
 				for (const specifier of specifiers) {
 					const resolved = await this.resolve(specifier, id);
-					if (resolved && !resolved.external && resolved.id.includes(MARKER)) children.push(resolved.id);
+					if (resolved && !resolved.external && queryParams(resolved.id).has("slothlet_instance")) children.push(resolved.id);
 				}
 				if (!children.length) return null;
 				const registration = `globalThis[Symbol.for(${JSON.stringify(STATE.description)})]?.recordImports?.(${JSON.stringify(instanceID)}, ${JSON.stringify(id)}, ${JSON.stringify(children)});`;
@@ -837,11 +1284,30 @@ export function slothletInstanceImports() {
 		 * @returns {object|null} The wrapper code, or null to defer to vite's own loading.
 		 */
 		load(id) {
-			if (typeof id !== "string" || !id.includes(MARKER)) return null;
-			const [base, query = ""] = splitQuery(id);
-			const instanceID = new URLSearchParams(query).get("slothlet_instance");
-			if (instanceID === null || !isCommonJSFile(base)) return null;
+			if (typeof id !== "string") return null;
+			const params = queryParams(id);
+			const instanceID = params.get("slothlet_instance");
+			if (instanceID === null) return null;
+			if (params.has(IMPORTER_PARAM)) return { code: viteLeafShimSource(id), map: null };
+			const [base] = splitQuery(id);
+			if (!isCommonJSFile(base)) return null;
 			return { code: commonJSWrapperSource(base, instanceID, null) };
 		}
 	};
+}
+
+/**
+ * Vite plugin applying slothlet's instance rules inside a vite module graph — the same hooks as the
+ * `@cldmv/slothlet-vite` plugin ({@link instanceImportsPluginHooks}).
+ * @deprecated Install `@cldmv/slothlet-vite` and use its default export instead; this alias stays for
+ *   compatibility.
+ * @returns {object} A vite plugin (`name`, `enforce`, `resolveId`, `transform`, `load`).
+ * @public
+ * @example
+ * // vitest.config.mjs
+ * import { slothletInstanceImports } from "@cldmv/slothlet/helpers/instance-imports";
+ * export default defineConfig({ plugins: [slothletInstanceImports()] });
+ */
+export function slothletInstanceImports() {
+	return { name: "slothlet-instance-imports", enforce: "pre", ...instanceImportsPluginHooks() };
 }

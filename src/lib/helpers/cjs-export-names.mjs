@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:12-07:00 (1791091692)
+ *	@Last modified time: 2026-10-17T23:18:12-07:00 (1792304292)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -74,9 +74,9 @@ const REGEX_PREFIX_WORDS = new Set([
  * @param {string} src - Source text.
  * @param {number} start - Index of the opening quote.
  * @returns {number} Index after the closing quote (or the end of the text).
- * @private
+ * @internal
  */
-function skipString(src, start) {
+export function skipString(src, start) {
 	const quote = src[start];
 	let i = start + 1;
 	while (i < src.length) {
@@ -93,9 +93,9 @@ function skipString(src, start) {
  * intact (so a `//` or `/*` inside them is not mistaken for a comment). Line breaks are preserved.
  * @param {string} src - Source text.
  * @returns {string} The source without comments.
- * @private
+ * @internal
  */
-function stripComments(src) {
+export function stripComments(src) {
 	let out = "";
 	let i = 0;
 	let last = "";
@@ -210,9 +210,9 @@ const SIMPLE_ESCAPES = Object.freeze({ b: "\b", f: "\f", n: "\n", r: "\r", t: "\
  * error in JavaScript, so such a body is returned undecoded.
  * @param {string} body - The text between the quotes.
  * @returns {string} The decoded string, or the raw body when it holds a malformed escape.
- * @private
+ * @internal
  */
-function decodeStringBody(body) {
+export function decodeStringBody(body) {
 	if (/\\(?:x(?![\da-f]{2})|u(?![\da-f]{4}|\{[\da-f]{1,6}\}))/i.test(body.replace(/\\\\/g, ""))) return body;
 	// A line continuation is `\` + any line terminator; CRLF and CR count as one, so fold them to LF.
 	body = body.replace(/\r\n?/g, "\n");
@@ -258,9 +258,9 @@ function escapeRegExp(text) {
  * @param {string} src - Comment-free source.
  * @param {number} start - Index of the construct.
  * @returns {number} Index after it.
- * @private
+ * @internal
  */
-function skipBalanced(src, start) {
+export function skipBalanced(src, start) {
 	const ch = src[start];
 	if (ch === "'" || ch === '"') return skipString(src, start);
 	if (ch === "`") {
