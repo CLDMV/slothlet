@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:01-07:00 (1791090901)
+ *	@Last modified time: 2026-10-17T23:19:00-07:00 (1792304340)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -236,9 +236,16 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 			const waiting = api.ext.peer.wait(waitGate);
 			await turn();
 			releaseActivation();
+			// A raw leaf import now behaves like self (#626): under Node, resume.mjs is a leaf, so ext.activate's import
+			// of it calls it through the api as ext.resume — there is no shared file left to tell two callers apart
+			// in. A browser has no loader hooks, so there the import stays raw and the shared file stays ambiguous:
 			// ext.activate and ext.peer.wait may differ in rights and both import resume.mjs, so neither is
 			// chosen. With no caller, `self` itself refuses (reported through the routine that ran the activation).
-			await expect(activation).rejects.toMatchObject({ code: "ROUTINE_FAILED", cause: { code: "RUNTIME_NO_ACTIVE_CONTEXT_SELF" } });
+			if (browser) {
+				await expect(activation).rejects.toMatchObject({ code: "ROUTINE_FAILED", cause: { code: "RUNTIME_NO_ACTIVE_CONTEXT_SELF" } });
+			} else {
+				expect(await activation).toEqual(["rendered:sibling", "subscribed"]);
+			}
 			releaseWait();
 			expect(await waiting).toBe("waited");
 		});
@@ -252,9 +259,16 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 			const waiting = api.ext.peer.wait(waitGate);
 			await turn();
 			releaseActivation();
+			// A raw leaf import now behaves like self (#626): under Node, resume.mjs is a leaf, so ext.activate's import
+			// of it calls it through the api as ext.resume — there is no shared file left to tell two callers apart
+			// in. A browser has no loader hooks, so there the import stays raw and the shared file stays ambiguous:
 			// resume.mjs narrows the caller to ext.activate or ext.peer.wait; run.boot's frame further out is
 			// the flow that awaited it, not a way to settle which of the two is running.
-			await expect(chained).rejects.toMatchObject({ code: "ROUTINE_FAILED", cause: { code: "RUNTIME_NO_ACTIVE_CONTEXT_SELF" } });
+			if (browser) {
+				await expect(chained).rejects.toMatchObject({ code: "ROUTINE_FAILED", cause: { code: "RUNTIME_NO_ACTIVE_CONTEXT_SELF" } });
+			} else {
+				expect(await chained).toEqual(["rendered:sibling", "subscribed"]);
+			}
 			releaseWait();
 			expect(await waiting).toBe("waited");
 		});
@@ -268,12 +282,15 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 			const waiting = api.ext.peer.wait(waitGate);
 			await turn();
 			releaseActivation();
+			// A raw leaf import now behaves like self (#626): under Node, resume.mjs is a leaf, so ext.activate's import
+			// of it calls it through the api as ext.resume — there is no shared file left to tell two callers apart
+			// in. A browser has no loader hooks, so there the import stays raw and the shared file stays ambiguous:
 			// Eager references are the leaves themselves, gated on whoever calls them — unresolved here, so
 			// denied rather than handed the host exemption. A lazy reference to a not-yet-loaded leaf is a
 			// pending value that carries the caller it was taken under (ext.activate), and is gated on that.
 			// The permissions namespace is gated on the live caller in both modes.
-			const expected = config.mode === "lazy" ? ["rendered:sibling", "subscribed", "denied"] : ["denied", "denied", "denied"];
-			expect(await activation).toEqual(expected);
+			const ambiguous = config.mode === "lazy" ? ["rendered:sibling", "subscribed", "denied"] : ["denied", "denied", "denied"];
+			expect(await activation).toEqual(browser ? ambiguous : ["rendered:sibling", "subscribed", "read"]);
 			releaseWait();
 			expect(await waiting).toBe("waited");
 		});

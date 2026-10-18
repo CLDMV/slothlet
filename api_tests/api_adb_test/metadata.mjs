@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:28-07:00 (1791090868)
+ *	@Last modified time: 2026-10-17T23:15:41-07:00 (1792304141)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@
 
 // Slothlet runtime imports for live bindings
 import { self, context } from "@cldmv/slothlet/runtime";
-import { createDefaultsAPI } from "./utils/defaults.mjs";
+import { createDefaultsAPI } from "./__lib/defaults.mjs";
 
 // Internal metadata state
 let metadataState = {

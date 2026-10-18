@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:30-07:00 (1791091710)
+ *	@Last modified time: 2026-10-18T00:11:23-07:00 (1792307483)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -165,7 +165,11 @@ describe("Helpers > instance-imports (#518)", () => {
 		it("adds the importer's instance query to a relative import", async () => {
 			const ctx = { resolve: async (source, importer, options) => ({ id: "/app/lib/s.mjs", seen: options }) };
 			const out = await plugin.resolveId.call(ctx, "../lib/s.mjs", "/app/api/a.mjs?slothlet_instance=abc", { ssr: true });
-			expect(out.id).toBe("/app/lib/s.mjs?slothlet_instance=abc");
+			// Only the instance tag is this case's concern; an import of an instance file also carries the
+			// importer for its leaf shim (#626), covered in permissions-raw-leaf-import.
+			const [path, query = ""] = out.id.split("?");
+			expect(path).toBe("/app/lib/s.mjs");
+			expect(new URLSearchParams(query).get("slothlet_instance")).toBe("abc");
 			expect(out.seen).toEqual({ ssr: true, skipSelf: true });
 		});
 

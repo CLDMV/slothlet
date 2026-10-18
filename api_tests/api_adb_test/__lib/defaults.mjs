@@ -1,7 +1,7 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /api_tests/api_adb_test/utils/defaults.mjs
+ *	@Filename: /api_tests/api_adb_test/__lib/defaults.mjs
  *	@Date: 2025-10-27T11:28:27-07:00 (1761589707)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
@@ -16,7 +16,7 @@
 /**
  * @fileoverview Defaults utility for loading and managing system defaults from JSON files.
  * Used internally by data system modules.
- * @module api_adb_test.utils.defaults
+ * @module api_adb_test.__lib.defaults
  * @memberof module:api_adb_test
  */
 /**
@@ -27,7 +27,7 @@
 /**
  * @namespace defaults
  * @memberof module:api_adb_test.utils
- * @alias module:api_adb_test.utils.defaults
+ * @alias module:api_adb_test.__lib.defaults
  */
 
 import fs from "fs";
@@ -45,30 +45,9 @@ let defaultsCache = null;
  * Auto-scans and loads defaults from JSON files in data/defaults/ directory.
  *	@returns {Object} Loaded defaults organized by data system
  *
- * @example // ESM usage via slothlet API
- * import slothlet from "@cldmv/slothlet";
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.loadDefaultsFromFiles();
- *
- * @example // ESM usage via slothlet API (inside async function)
- * async function example() {
- *   const { default: slothlet } = await import("@cldmv/slothlet");
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.loadDefaultsFromFiles();
- * }
- *
- * @example // CJS usage via slothlet API (top-level)
- * let slothlet;
- * (async () => {
- *   ({ slothlet } = await import("@cldmv/slothlet"));
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.loadDefaultsFromFiles();
- * })();
- *
- * @example // CJS usage via slothlet API (inside async function)
- * const slothlet = require("@cldmv/slothlet");
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.loadDefaultsFromFiles();
+ * @example // A helper of the api's files, imported directly (it is not an api leaf)
+ * import { loadDefaultsFromFiles } from "./__lib/defaults.mjs";
+ * loadDefaultsFromFiles();
  */
 function loadDefaultsFromFiles() {
 	const defaultsDir = path.join(__dirname, "..", "..", "data", "defaults");
@@ -110,30 +89,9 @@ function loadDefaultsFromFiles() {
  *	@param {string} dataSystemName - Name of the data system (config, device, etc.)
  *	@returns {Object} Defaults for the data system
  *
- * @example // ESM usage via slothlet API
- * import slothlet from "@cldmv/slothlet";
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.getDefaults('myName');
- *
- * @example // ESM usage via slothlet API (inside async function)
- * async function example() {
- *   const { default: slothlet } = await import("@cldmv/slothlet");
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.getDefaults('myName');
- * }
- *
- * @example // CJS usage via slothlet API (top-level)
- * let slothlet;
- * (async () => {
- *   ({ slothlet } = await import("@cldmv/slothlet"));
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.getDefaults('myName');
- * })();
- *
- * @example // CJS usage via slothlet API (inside async function)
- * const slothlet = require("@cldmv/slothlet");
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.getDefaults('myName');
+ * @example // A helper of the api's files, imported directly (it is not an api leaf)
+ * import { getDefaults } from "./__lib/defaults.mjs";
+ * getDefaults('myName');
  */
 export function getDefaults(dataSystemName) {
 	// Load defaults if not cached
@@ -148,30 +106,9 @@ export function getDefaults(dataSystemName) {
  * Gets all defaults organized by data system.
  *	@returns {Object} All defaults
  *
- * @example // ESM usage via slothlet API
- * import slothlet from "@cldmv/slothlet";
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.getAllDefaults();
- *
- * @example // ESM usage via slothlet API (inside async function)
- * async function example() {
- *   const { default: slothlet } = await import("@cldmv/slothlet");
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.getAllDefaults();
- * }
- *
- * @example // CJS usage via slothlet API (top-level)
- * let slothlet;
- * (async () => {
- *   ({ slothlet } = await import("@cldmv/slothlet"));
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.getAllDefaults();
- * })();
- *
- * @example // CJS usage via slothlet API (inside async function)
- * const slothlet = require("@cldmv/slothlet");
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.getAllDefaults();
+ * @example // A helper of the api's files, imported directly (it is not an api leaf)
+ * import { getAllDefaults } from "./__lib/defaults.mjs";
+ * getAllDefaults();
  */
 export function getAllDefaults() {
 	// Load defaults if not cached
@@ -186,30 +123,9 @@ export function getAllDefaults() {
  * Reloads defaults from files (clears cache).
  *	@returns {Object} Reloaded defaults
  *
- * @example // ESM usage via slothlet API
- * import slothlet from "@cldmv/slothlet";
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.reloadDefaults();
- *
- * @example // ESM usage via slothlet API (inside async function)
- * async function example() {
- *   const { default: slothlet } = await import("@cldmv/slothlet");
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.reloadDefaults();
- * }
- *
- * @example // CJS usage via slothlet API (top-level)
- * let slothlet;
- * (async () => {
- *   ({ slothlet } = await import("@cldmv/slothlet"));
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.reloadDefaults();
- * })();
- *
- * @example // CJS usage via slothlet API (inside async function)
- * const slothlet = require("@cldmv/slothlet");
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.reloadDefaults();
+ * @example // A helper of the api's files, imported directly (it is not an api leaf)
+ * import { reloadDefaults } from "./__lib/defaults.mjs";
+ * reloadDefaults();
  */
 export function reloadDefaults() {
 	defaultsCache = null;
@@ -223,30 +139,9 @@ export function reloadDefaults() {
  *	@param {Function} setValues - Function to set values in the system
  *	@returns {Object} Defaults API for the data system
  *
- * @example // ESM usage via slothlet API
- * import slothlet from "@cldmv/slothlet";
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.createDefaultsAPI('myName', () => {}, () => {});
- *
- * @example // ESM usage via slothlet API (inside async function)
- * async function example() {
- *   const { default: slothlet } = await import("@cldmv/slothlet");
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.createDefaultsAPI('myName', () => {}, () => {});
- * }
- *
- * @example // CJS usage via slothlet API (top-level)
- * let slothlet;
- * (async () => {
- *   ({ slothlet } = await import("@cldmv/slothlet"));
- *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- *   api_adb_test.utils.defaults.createDefaultsAPI('myName', () => {}, () => {});
- * })();
- *
- * @example // CJS usage via slothlet API (inside async function)
- * const slothlet = require("@cldmv/slothlet");
- * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
- * api_adb_test.utils.defaults.createDefaultsAPI('myName', () => {}, () => {});
+ * @example // A helper of the api's files, imported directly (it is not an api leaf)
+ * import { createDefaultsAPI } from "./__lib/defaults.mjs";
+ * createDefaultsAPI('myName', () => {}, () => {});
  */
 export function createDefaultsAPI(dataSystemName, getCurrentValues, setValues) {
 	const systemDefaults = getDefaults(dataSystemName);
@@ -263,13 +158,13 @@ export function createDefaultsAPI(dataSystemName, getCurrentValues, setValues) {
 		 * @example // ESM usage via slothlet API
 		 * import slothlet from "@cldmv/slothlet";
 		 * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 * api_adb_test.utils.defaults.restore([]);
+		 * restore([]);
 		 *
 		 * @example // ESM usage via slothlet API (inside async function)
 		 * async function example() {
 		 *   const { default: slothlet } = await import("@cldmv/slothlet");
 		 *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 *   api_adb_test.utils.defaults.restore([]);
+		 *   restore([]);
 		 * }
 		 *
 		 * @example // CJS usage via slothlet API (top-level)
@@ -277,13 +172,13 @@ export function createDefaultsAPI(dataSystemName, getCurrentValues, setValues) {
 		 * (async () => {
 		 *   ({ slothlet } = await import("@cldmv/slothlet"));
 		 *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 *   api_adb_test.utils.defaults.restore([]);
+		 *   restore([]);
 		 * })();
 		 *
 		 * @example // CJS usage via slothlet API (inside async function)
 		 * const slothlet = require("@cldmv/slothlet");
 		 * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 * api_adb_test.utils.defaults.restore([]);
+		 * restore([]);
 		 */
 		restore(keys) {
 			const keysArray = Array.isArray(keys) ? keys : [keys];
@@ -311,13 +206,13 @@ export function createDefaultsAPI(dataSystemName, getCurrentValues, setValues) {
 		 * @example // ESM usage via slothlet API
 		 * import slothlet from "@cldmv/slothlet";
 		 * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 * api_adb_test.utils.defaults.isDefault('myKey');
+		 * isDefault('myKey');
 		 *
 		 * @example // ESM usage via slothlet API (inside async function)
 		 * async function example() {
 		 *   const { default: slothlet } = await import("@cldmv/slothlet");
 		 *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 *   api_adb_test.utils.defaults.isDefault('myKey');
+		 *   isDefault('myKey');
 		 * }
 		 *
 		 * @example // CJS usage via slothlet API (top-level)
@@ -325,13 +220,13 @@ export function createDefaultsAPI(dataSystemName, getCurrentValues, setValues) {
 		 * (async () => {
 		 *   ({ slothlet } = await import("@cldmv/slothlet"));
 		 *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 *   api_adb_test.utils.defaults.isDefault('myKey');
+		 *   isDefault('myKey');
 		 * })();
 		 *
 		 * @example // CJS usage via slothlet API (inside async function)
 		 * const slothlet = require("@cldmv/slothlet");
 		 * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 * api_adb_test.utils.defaults.isDefault('myKey');
+		 * isDefault('myKey');
 		 */
 		isDefault(key) {
 			if (!Object.prototype.hasOwnProperty.call(systemDefaults, key)) {
@@ -349,13 +244,13 @@ export function createDefaultsAPI(dataSystemName, getCurrentValues, setValues) {
 		 * @example // ESM usage via slothlet API
 		 * import slothlet from "@cldmv/slothlet";
 		 * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 * api_adb_test.utils.defaults.customized();
+		 * customized();
 		 *
 		 * @example // ESM usage via slothlet API (inside async function)
 		 * async function example() {
 		 *   const { default: slothlet } = await import("@cldmv/slothlet");
 		 *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 *   api_adb_test.utils.defaults.customized();
+		 *   customized();
 		 * }
 		 *
 		 * @example // CJS usage via slothlet API (top-level)
@@ -363,13 +258,13 @@ export function createDefaultsAPI(dataSystemName, getCurrentValues, setValues) {
 		 * (async () => {
 		 *   ({ slothlet } = await import("@cldmv/slothlet"));
 		 *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 *   api_adb_test.utils.defaults.customized();
+		 *   customized();
 		 * })();
 		 *
 		 * @example // CJS usage via slothlet API (inside async function)
 		 * const slothlet = require("@cldmv/slothlet");
 		 * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 * api_adb_test.utils.defaults.customized();
+		 * customized();
 		 */
 		customized() {
 			const currentValues = getCurrentValues ? getCurrentValues() : {};
@@ -395,13 +290,13 @@ export function createDefaultsAPI(dataSystemName, getCurrentValues, setValues) {
 		 * @example // ESM usage via slothlet API
 		 * import slothlet from "@cldmv/slothlet";
 		 * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 * api_adb_test.utils.defaults.resetAll();
+		 * resetAll();
 		 *
 		 * @example // ESM usage via slothlet API (inside async function)
 		 * async function example() {
 		 *   const { default: slothlet } = await import("@cldmv/slothlet");
 		 *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 *   api_adb_test.utils.defaults.resetAll();
+		 *   resetAll();
 		 * }
 		 *
 		 * @example // CJS usage via slothlet API (top-level)
@@ -409,13 +304,13 @@ export function createDefaultsAPI(dataSystemName, getCurrentValues, setValues) {
 		 * (async () => {
 		 *   ({ slothlet } = await import("@cldmv/slothlet"));
 		 *   const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 *   api_adb_test.utils.defaults.resetAll();
+		 *   resetAll();
 		 * })();
 		 *
 		 * @example // CJS usage via slothlet API (inside async function)
 		 * const slothlet = require("@cldmv/slothlet");
 		 * const api_adb_test = await slothlet({ dir: './api_tests/api_adb_test' });
-		 * api_adb_test.utils.defaults.resetAll();
+		 * resetAll();
 		 */
 		resetAll(exclude = []) {
 			const resetValues = {};

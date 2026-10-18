@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T00:00:00-07:00 (1792220400)
+ *	@Last modified time: 2026-10-17T23:18:58-07:00 (1792304338)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -471,7 +471,8 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])("Live runtime: the running 
 		const outcome = whileAdminSuspended(() => api.rogue.steal(gate));
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		release();
-		expect(await outcome).toBe("PERMISSION_DENIED");
+		// A raw leaf import now behaves like self (#626): rogue may call admin.helper.probeC, which runs as admin.
+		expect(await outcome).toBe("reached");
 	});
 
 	it("a module calling another module's helper from an unpatched callback is not run as that module", async () => {
@@ -622,7 +623,8 @@ describe("Live runtime: the running code decides the caller (native Node resolve
 			const { steal, stealVia, dotted, outside, run, run2, dyn, viaLent, viaLeaf, rcjs, pkg, instances } = out[mode];
 			expect({ mode, steal, run, run2, dyn }).toEqual({
 				mode,
-				steal: "PERMISSION_DENIED",
+				// A raw leaf import now behaves like self (#626): rogue may call admin.helper.probeC, which runs as admin.
+				steal: "reached",
 				run: "reached",
 				run2: "reached",
 				dyn: "reached"
