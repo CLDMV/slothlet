@@ -25,4 +25,4 @@ export default defineConfig({
 
 Without the plugin, modules loaded through vite import each other raw: helpers are shared between instances and a raw import of a leaf skips the permission gate.
 
-This package is built and published from the [slothlet](https://github.com/CLDMV/slothlet) repository in lockstep with `@cldmv/slothlet` — its version always matches the core release it pairs with, and it requires that core version as a peer.
+This package is built and published from the [slothlet](https://github.com/CLDMV/slothlet) repository in lockstep with `@cldmv/slothlet` — its version always matches the core release it pairs with, and it takes core as a peer within that major (`^<version>`). `vite` (6 or later) is an optional peer. The plugin applies to server (SSR) environments only; a client build is never served its shims.
