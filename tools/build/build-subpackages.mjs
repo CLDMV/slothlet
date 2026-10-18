@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:21:14-07:00 (1792304474)
+ *	@Last modified time: 2026-10-18T01:02:08-07:00 (1792310528)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -316,9 +316,13 @@ const RULES = {
 					".": { types: "./slothlet-vite.d.mts", import: "./slothlet-vite.mjs" }
 				},
 				files: ["slothlet-vite.mjs", "slothlet-vite.d.mts", "README.md", "LICENSE"],
-				// The plugin runs core's hooks (`@cldmv/slothlet/helpers/instance-imports`), so core is a
-				// required peer, pinned exactly — built in lockstep. vite is the host it plugs into.
-				peerDependencies: { [core.name]: core.version, vite: "^8.0.0" }
+				// The plugin runs core's hooks (`@cldmv/slothlet/helpers/instance-imports`), so core is a required peer,
+				// within the major it is built in lockstep with. vite is the host it plugs into: the shims it serves use
+				// the module runner's exports and dynamic-import names (`__vite_ssr_exports__`,
+				// `__vite_ssr_dynamic_import__`, exported as constants from `vite/module-runner` since vite 6), and the
+				// declaration names `import("vite").Plugin`. Optional, so installing the plugin never forces a vite.
+				peerDependencies: { [core.name]: `^${core.version}`, vite: ">=6.0.0" },
+				peerDependenciesMeta: { vite: { optional: true } }
 			};
 		}
 	},

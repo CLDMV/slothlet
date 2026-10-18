@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:18:17-07:00 (1792304297)
+ *	@Last modified time: 2026-10-18T01:00:49-07:00 (1792310449)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@ import { instanceImportsPluginHooks } from "@cldmv/slothlet/helpers/instance-imp
 
 /**
  * Create the plugin.
- * @returns {object} A vite plugin (`name`, `enforce`, `resolveId`, `transform`, `load`).
+ * @returns {import("vite").Plugin} A vite plugin (`name`, `enforce`, `resolveId`, `transform`, `load`).
  * @public
  * @example
  * // vite.config.mjs / vitest.config.mjs
