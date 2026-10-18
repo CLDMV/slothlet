@@ -227,7 +227,7 @@ export function isEngineFunction(fn: Function): boolean;
  * @example
  * commonJSWrapperSource("/app/lib/state.cjs", "inst-a", null);
  */
-export function commonJSWrapperSource(filePath: string, instanceID: string, source: string | null | undefined | Uint8Array, gate?: string | null): string;
+export function commonJSWrapperSource(filePath: string, instanceID: string, source: string | null | undefined | Uint8Array, claim?: null): string;
 /**
  * Register the resolve and load hooks with Node, once per process (idempotent across slothlet copies).
  * The resolve hook copies a leaf's instance query onto its relative imports and marks relative
@@ -390,15 +390,16 @@ export type InstanceImportState = {
      */
     recordImports?: ((instanceID: string, parent: string, children: string[]) => void) | undefined;
     /**
-     * - Per instance ID: its leaf files and the gate a shim of
-     * one calls (#626). Created on first use.
+     * - Routes a vite module's dynamic
+     * `import()` specifier through the leaf check (#626).
      */
-    leafFiles?: Map<string, LeafRegistry> | undefined;
+    leafImport?: ((specifier: string, importer: string) => string) | undefined;
     /**
-     * - Entry point of a
-     * leaf shim: the gate for one leaf file as one importer sees it (#626).
+     * - A vite
+     * shim's runtime decision (#626). The function entries are fixed (not writable, not configurable); no leaf's own
+     * value, nonce or registry is reachable from this state.
      */
-    leafGate?: ((instanceID: string, leaf: string, importer: string) => Function) | undefined;
+    leafShim?: ((instanceID: string, leaf: string, importer: string, fallback: string) => object) | undefined;
 };
 /**
  * The leaf files of one instance (#626).

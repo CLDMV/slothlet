@@ -28,6 +28,19 @@ export class LeafImportGate extends ComponentBase {
         track: (fill: Function) => void;
     };
     /**
+     * Refill the shims of the leaf a completed api call ran in (#626): the unified wrapper reports each call it
+     * completes, so an `export let` the leaf assigns during a call the host made through the api is seen by its
+     * importers too. Free when no shim of any leaf exists.
+     * @param {string|null} filePath - The file of the wrapper that was called.
+     * @param {*} result - What the call returned.
+     * @returns {*} The result, unchanged.
+     * @public
+     *
+     * @example
+     * return gate.afterCall(wrapper.____slothletInternal.filePath, result);
+     */
+    public afterCall(filePath: string | null, result: any): any;
+    /**
      * Whether a call of this instance is running now: decides which instance a `require()` that names none
      * belongs to, when several instances share the requiring file.
      * @returns {boolean} True while a module call of the instance runs.
