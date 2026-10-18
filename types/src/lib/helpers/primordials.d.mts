@@ -86,7 +86,8 @@ export const StringPrototypeReplace: Function;
 export const StringPrototypeReplaceAll: Function;
 export const StringPrototypeSearch: Function;
 export const StringPrototypeSplit: Function;
-export const RegExpPrototypeTest: Function;
+export const RegExpPrototypeExec: Function;
+export function RegExpPrototypeTest(re: RegExp, input: string): boolean;
 export const URLSearchParamsPrototypeGet: Function;
 export const URLSearchParamsPrototypeHas: Function;
 export const URLSearchParamsPrototypeSet: Function;
@@ -94,6 +95,8 @@ export const URLSearchParamsPrototypeDelete: Function;
 export const URLSearchParamsPrototypeToString: Function;
 export const URLPrototypeGetHref: Function;
 export const PromisePrototypeThen: Function;
+export function isIntrinsicFunction(fn: any): boolean;
+export function isIntrinsicObject(value: any): boolean;
 /**
  * Whether a value is a native promise, by its internal slot rather than anything the value or its prototype says.
  * @type {(value: *) => boolean}

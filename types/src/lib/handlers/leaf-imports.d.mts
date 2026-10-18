@@ -41,15 +41,16 @@ export class LeafImportGate extends ComponentBase {
      */
     public afterCall(filePath: string | null, result: any): any;
     /**
-     * Whether a call of this instance is running now: decides which instance a `require()` that names none
-     * belongs to, when several instances share the requiring file.
-     * @returns {boolean} True while a module call of the instance runs.
+     * The real path of the file of the module whose call of this instance is running now, or null: decides which
+     * instance — and which file — an import with no instance tag of its own answers as (code with no module of its
+     * own, a `require()` that names none).
+     * @returns {string|null} The file, or null when no module call of the instance runs.
      * @public
      *
      * @example
-     * gate.running(); // false from the host
+     * gate.callerFile(); // null from the host
      */
-    public running(): boolean;
+    public callerFile(): string | null;
     /**
      * Refuse an import of a leaf whose shim could not be built.
      * @param {string} leaf - The leaf's file.

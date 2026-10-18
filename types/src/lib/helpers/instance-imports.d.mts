@@ -1,4 +1,16 @@
 /**
+ * Mark a copy of a leaf as being loaded by the api, or done (#626): a vite shim of it served meanwhile does not wait
+ * for it, which in an import cycle would wait for itself.
+ * @param {string} instanceID - The instance.
+ * @param {string} url - The copy's URL.
+ * @param {boolean} loading - Whether the load starts (true) or ended (false).
+ * @returns {void}
+ * @internal
+ * @example
+ * markLeafLoading("abc", "file:///app/api/a.mjs?slothlet_instance=abc", true);
+ */
+export function markLeafLoading(instanceID: string, url: string, loading: boolean): void;
+/**
  * Whether a specifier names a file relative to (or absolute from) its importer, as opposed to a
  * bare package/builtin/subpath-import specifier.
  * @param {string} specifier - The import/require specifier as written.
@@ -144,8 +156,9 @@ export function realSlashPath(ref: string): string;
  * mount, a partial reload) replaces its URL. Files are keyed by their real path.
  * @param {string} instanceID - The instance.
  * @param {Iterable<[string, string]>} files - `[filePath, url]`: each leaf's absolute path and the URL the api
- *   imports it from (`file:` URL with the instance's `slothlet_instance`/`module`/`_reload` query).
- * @param {{gate: Function, fail: Function, running?: Function}} handlers - See {@link LeafRegistry}.
+ *   imports it from (`file:` URL with the instance's `slothlet_instance`/`module`/`_reload` query and the copy's
+ *   random `slothlet_leaf` mark).
+ * @param {{gate: Function, fail: Function, callerFile?: Function, load?: Function}} handlers - See {@link LeafRegistry}.
  * @returns {void}
  * @internal
  * @example
@@ -154,7 +167,8 @@ export function realSlashPath(ref: string): string;
 export function registerLeafFiles(instanceID: string, files: Iterable<[string, string]>, handlers: {
     gate: Function;
     fail: Function;
-    running?: Function;
+    callerFile?: Function;
+    load?: Function;
 }): void;
 /**
  * Record the namespace the api loaded a leaf's URL as (#626), so a shim of the leaf served afterwards takes its
@@ -203,15 +217,6 @@ export function isLeafFile(instanceID: string, file: string): boolean;
  * isGatedLeafExport(42); // false
  */
 export function isGatedLeafExport(value: any): boolean;
-/**
- * Whether a function is supplied by the engine rather than written in JavaScript source (#626).
- * @param {Function} fn - The function.
- * @returns {boolean} True for a native function.
- * @internal
- * @example
- * isEngineFunction(Map.prototype.get); // true
- */
-export function isEngineFunction(fn: Function): boolean;
 /**
  * Source of the ES module that stands in for a CommonJS helper imported by an instance (#534): it
  * runs the file through the instance's private CommonJS cache and exports what Node's own
@@ -347,6 +352,13 @@ export function slothletInstanceImports(): object;
  */
 export const INSTANCE_QUERY_KEYS: ReadonlyArray<string>;
 /**
+ * The query parameter carrying the random mark of the copy the api imports a leaf from (#626). Never carried to a
+ * leaf's own imports, so no module can build the URL of the api's copy from its own.
+ * @type {string}
+ * @internal
+ */
+export const LEAF_COPY_PARAM: string;
+/**
  * Process-wide instance-import state.
  */
 export type InstanceImportState = {
@@ -423,6 +435,15 @@ export type LeafRegistry = {
      * cannot be shimmed is refused with.
      */
     fail: (leaf: string, importer: string, error: any) => never;
+    /**
+     * - The file of the module whose call of the instance runs now, or null.
+     */
+    callerFile: () => string | null;
+    /**
+     * - The api's own import of a leaf's copy (vite's runner under
+     * vite), for a vite shim served before the api loaded the leaf.
+     */
+    load: (url: string) => Promise<object>;
 };
 /**
  * Resolve-result shape shared by Node's resolve hooks.
