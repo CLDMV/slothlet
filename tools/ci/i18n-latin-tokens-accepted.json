@@ -190,7 +190,8 @@
 			"Hook",
 			"data",
 			"then",
-			"thenable"
+			"thenable",
+			"require"
 		],
 		"external_tooling_paths": [
 			"npm",
@@ -521,6 +522,7 @@
 		"Callback",
 		"fork",
 		"workflows",
-		"un"
+		"un",
+		"require"
 	]
 }

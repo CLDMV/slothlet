@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:18:16-07:00 (1792304296)
+ *	@Last modified time: 2026-10-18T01:00:48-07:00 (1792310448)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,6 +41,7 @@ import { isFrameworkReservedKey, isAwaitableThen, thenableExportError } from "#h
 import { SlothletWarning } from "@cldmv/slothlet/errors";
 import { translate } from "@cldmv/slothlet/i18n";
 import {
+	adoptLeafCommonJS,
 	installInstanceImportHooks,
 	recordLeafNamespace,
 	registerLeafFiles,
@@ -380,7 +381,7 @@ export class Loader extends ComponentBase {
 			// The hooks serve its require() of an ES module the instance's copy (#534).
 			if (filePath.endsWith(".cjs") || (filePath.endsWith(".js") && (await this.#isCommonJSFile(filePath)))) {
 				ensureInstanceImportHooks();
-				return this.#loadCJSIsolated(filePath, instanceID);
+				return this.#loadCJSIsolated(filePath, instanceID, cacheBust);
 			}
 
 			// Relative helpers a leaf imports must follow the leaf's per-instance query (#518): the
@@ -625,7 +626,8 @@ export class Loader extends ComponentBase {
 		if (!gate) return;
 		registerLeafFiles(this.slothlet.instanceID, entries, {
 			gate: (leaf, importer) => gate.gateFor(leaf, importer),
-			fail: (leaf, importer, error) => gate.refuse(leaf, importer, error)
+			fail: (leaf, importer, error) => gate.refuse(leaf, importer, error),
+			running: () => gate.running()
 		});
 	}
 
@@ -689,14 +691,17 @@ export class Loader extends ComponentBase {
 	 * the instance's copy of that module (see requireInInstance in helpers/instance-imports).
 	 * @param {string} filePath - Absolute path to the .cjs file
 	 * @param {string} scopeKey - The instance ID whose helper copies the leaf's requires are served from
+	 * @param {number|string|null} [cacheBust=null] - Reload stamp: a reload evaluates the leaf anew
 	 * @returns {Object} Synthetic ESM namespace: { default, ...namedExports }
 	 * @example
 	 * const ns = this.#loadCJSIsolated("/path/to/module.cjs", "inst");
 	 * ns.default; // module.exports
 	 * @private
 	 */
-	#loadCJSIsolated(filePath, scopeKey) {
-		const exports = requireInInstance(filePath, scopeKey, { fresh: true });
+	#loadCJSIsolated(filePath, scopeKey, cacheBust = null) {
+		// A leaf another file imported before the api reached it was evaluated then; that copy is the one the api
+		// takes over, so the leaf runs once (#626). A reload always evaluates it anew.
+		const exports = adoptLeafCommonJS(scopeKey, filePath, () => requireInInstance(filePath, scopeKey, { fresh: true }), Boolean(cacheBust));
 
 		// A callable `then` export (#571): copied onto the namespace below, it makes the namespace thenable,
 		// so returning it from the async loader would call the module's `then` and wait on it, hanging the

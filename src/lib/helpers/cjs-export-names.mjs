@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T23:18:12-07:00 (1792304292)
+ *	@Last modified time: 2026-10-18T01:00:43-07:00 (1792310443)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -102,6 +102,10 @@ export function stripComments(src) {
 	// Brace depth of each open `${` in a template literal, innermost last.
 	const templates = [];
 	let depth = 0;
+	// For each open `(`: whether it follows `if`/`while`/`for`/`with`, after whose `)` a `/` starts a regular
+	// expression (a statement follows), not a division.
+	const parens = [];
+	let afterControlParen = false;
 	/**
 	 * Copy a template literal's text from `i` until its end or its next `${`.
 	 * @returns {void}
@@ -133,6 +137,9 @@ export function stripComments(src) {
 	while (i < src.length) {
 		const ch = src[i];
 		const next = src[i + 1];
+		// Only the very next token after a control statement's `)` can start a statement's regular expression.
+		const wasAfterControlParen = afterControlParen;
+		if (ch === "'" || ch === '"' || ch === "`") afterControlParen = false;
 		if (ch === "/" && next === "/") {
 			while (i < src.length && src[i] !== "\n") {
 				out += " ";
@@ -154,7 +161,13 @@ export function stripComments(src) {
 			templateText();
 		} else if (ch === "/") {
 			const word = /([A-Za-z_$][\w$]*)\s*$/.exec(out);
-			const isRegex = last === "" || REGEX_PREFIX_CHARS.includes(last) || (word !== null && REGEX_PREFIX_WORDS.has(word[1]));
+			// `a++ / 2`: after a postfix increment or decrement the `/` divides.
+			const postfix = /(?:\+\+|--)\s*$/.test(out);
+			afterControlParen = false;
+			const isRegex =
+				wasAfterControlParen ||
+				(!postfix && (last === "" || REGEX_PREFIX_CHARS.includes(last))) ||
+				(word !== null && REGEX_PREFIX_WORDS.has(word[1]));
 			if (isRegex) {
 				let j = i + 1;
 				let inClass = false;
@@ -177,6 +190,9 @@ export function stripComments(src) {
 				last = ch;
 			}
 		} else {
+			if (ch === "(") parens.push(/(?:^|[^\w$.])(?:if|while|for|with)\s*$/.test(out));
+			if (ch === ")") afterControlParen = parens.pop() === true;
+			else if (!/\s/.test(ch)) afterControlParen = false;
 			if (ch === "{") depth++;
 			else if (ch === "}") {
 				depth--;
