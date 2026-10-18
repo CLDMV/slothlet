@@ -115,9 +115,10 @@ jobs:
             # Satellite packages — see docs/conventions/satellite-packages.md (CLDMV/.github).
             # build:subpackages carves dist-packages/<name>/; build-and-test ships them in the artifact
             # and reusable-publishing publishes each. Core ships only type stubs that re-export from
-            # @cldmv/slothlet-types, so both satellites publish in lockstep with core.
+            # @cldmv/slothlet-types, and @cldmv/slothlet-vite (the vite plugin, kept out of core's tarball)
+            # pins core exactly, so all three satellites publish in lockstep with core.
             build_subpackages_command: "npm run build:subpackages"
-            extra_packages: '[{ "name": "@cldmv/slothlet-i18n", "dir": "dist-packages/slothlet-i18n" }, { "name": "@cldmv/slothlet-types", "dir": "dist-packages/slothlet-types" }]'
+            extra_packages: '[{ "name": "@cldmv/slothlet-i18n", "dir": "dist-packages/slothlet-i18n" }, { "name": "@cldmv/slothlet-types", "dir": "dist-packages/slothlet-types" }, { "name": "@cldmv/slothlet-vite", "dir": "dist-packages/slothlet-vite" }]'
             is_prerelease: false
             release_source_only: false
             create_documentation: true

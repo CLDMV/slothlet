@@ -1,0 +1,11 @@
+{
+	"description": "Vite plugin for @cldmv/slothlet — keeps each instance's helper modules per instance and gates a raw import of another leaf's file like `self` when modules load through vite (vitest included).",
+	"keywords": [
+		"slothlet",
+		"vite",
+		"vite-plugin",
+		"vitest",
+		"permissions",
+		"isolation"
+	]
+}

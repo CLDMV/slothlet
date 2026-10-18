@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:27-07:00 (1791090927)
+ *	@Last modified time: 2026-10-17T23:21:14-07:00 (1792304474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,7 +20,7 @@
  * @internal
  * @description
  * The main build emits `dist/` and `types/dist/`. This step slices that output into standalone
- * packages (`@cldmv/slothlet-i18n`, `@cldmv/slothlet-types`), each with a generated `package.json`
+ * packages (`@cldmv/slothlet-i18n`, `@cldmv/slothlet-types`, `@cldmv/slothlet-vite`), each with a generated `package.json`
  * assembled from three layers:
  *
  *   1. inherited — org / legal / marketing fields copied verbatim from the root package.json.
@@ -283,6 +283,45 @@ const RULES = {
 		}
 	},
 
+	"slothlet-vite": {
+		stage(_core, { outDir }) {
+			// The plugin is a few lines around core's own hooks: its built file and its declaration. Neither
+			// ships in core (core's `files` excludes dist/vite/).
+			const sources = [
+				[path.join(projectRoot, "dist", "vite", "slothlet-vite.mjs"), "slothlet-vite.mjs", "build:dist"],
+				[path.join(projectRoot, "types", "src", "vite", "slothlet-vite.d.mts"), "slothlet-vite.d.mts", "build:types"]
+			];
+			let files = 0;
+			let bytes = 0;
+			for (const [src, name, script] of sources) {
+				if (!fs.existsSync(src)) {
+					throw new Error(`missing ${rel(src)} — run "npm run ${script}" first`);
+				}
+				const dst = path.join(outDir, name);
+				let txt = fs.readFileSync(src, "utf8");
+				if (name.endsWith(".d.mts")) {
+					txt = txt.replace(/\r?\n\/\/# sourceMappingURL=[^\r\n]*\s*$/, "");
+					if (!txt.endsWith("\n")) txt += "\n";
+				}
+				fs.writeFileSync(dst, txt);
+				files++;
+				bytes += fs.statSync(dst).size;
+			}
+			return { files, bytes };
+		},
+		compute(core) {
+			return {
+				exports: {
+					"./package.json": "./package.json",
+					".": { types: "./slothlet-vite.d.mts", import: "./slothlet-vite.mjs" }
+				},
+				files: ["slothlet-vite.mjs", "slothlet-vite.d.mts", "README.md", "LICENSE"],
+				// The plugin runs core's hooks (`@cldmv/slothlet/helpers/instance-imports`), so core is a
+				// required peer, pinned exactly — built in lockstep. vite is the host it plugs into.
+				peerDependencies: { [core.name]: core.version, vite: "^8.0.0" }
+			};
+		}
+	},
 	"slothlet-types": {
 		stage(_core, { outDir }) {
 			// Carve from types/src, NOT types/dist: both trees mirror the identical file list and

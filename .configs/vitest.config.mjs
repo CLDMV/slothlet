@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:27:39-07:00 (1791091659)
+ *	@Last modified time: 2026-10-17T23:15:39-07:00 (1792304139)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -101,12 +101,13 @@ const workerNodeOptions = useSourceCondition
 // plugin gives a leaf's relative helpers the leaf's per-instance query inside that graph (#518) —
 // the same step a consumer takes when loading leaves through slothlet's `import` hook.
 // A computed file URL (not a literal specifier) so the config bundler leaves the import to runtime.
-const { slothletInstanceImports } = await import(
-	pathToFileURL(path.resolve(__dirname, srcExists ? "../src" : "../dist", "lib/helpers/instance-imports.mjs")).href
+// The @cldmv/slothlet-vite plugin, loaded from this repository's own build (it is published as its own package).
+const { default: slothletVite } = await import(
+	pathToFileURL(path.resolve(__dirname, srcExists ? "../src" : "../dist", "vite/slothlet-vite.mjs")).href
 );
 
 export default defineConfig({
-	plugins: [slothletInstanceImports()],
+	plugins: [slothletVite()],
 	pool: "forks",
 	// pool: "threads",
 	resolve: {
