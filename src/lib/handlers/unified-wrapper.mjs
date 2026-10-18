@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-16T17:24:05-07:00 (1792196645)
+ *	@Last modified time: 2026-10-18T02:27:14-07:00 (1792315634)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7434,7 +7434,9 @@ export class UnifiedWrapper extends ComponentBase {
 				if (fixed && "value" in fixed && !fixed.configurable && !fixed.writable) return value;
 				return runtime_bindCapturedIdentity(wrapper, prop, value);
 			},
-			apply: applyTrap,
+			// A completed call is reported to the leaf-import gate, which refills the bindings raw importers of this
+			// wrapper's file hold (#626); free when nothing imports a leaf raw.
+			apply: (target, thisArg, args) => runtime_reportLeafCall(wrapper, applyTrap(target, thisArg, args)),
 			construct: constructTrap,
 			has: hasTrap,
 			getOwnPropertyDescriptor: getOwnPropertyDescriptorTrap,
@@ -7600,6 +7602,19 @@ export function isClassInstance(value) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const proto = Object.getPrototypeOf(value);
 	return proto !== null && proto !== Object.prototype;
+}
+
+/**
+ * Report a completed call to the leaf-import gate (#626), so the shims of the called wrapper's file refill their
+ * bindings once it settles.
+ * @param {object} wrapper - The wrapper called.
+ * @param {*} result - What the call returned.
+ * @returns {*} The result, unchanged.
+ * @private
+ */
+function runtime_reportLeafCall(wrapper, result) {
+	const leafImports = wrapper.slothlet.handlers?.leafImports;
+	return leafImports ? leafImports.afterCall(wrapper.____slothletInternal.filePath, result) : result;
 }
 
 /**
