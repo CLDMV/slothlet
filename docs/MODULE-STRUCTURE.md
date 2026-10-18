@@ -19,6 +19,7 @@ Slothlet's module loader automatically transforms your file structure into a cle
 - [Hidden Entries](#hidden-entries)
 - [Utility Modules](#utility-modules)
 - [Helper Modules Are Per Instance](#helper-modules-are-per-instance)
+- [Leaf Files Are Not Import Targets](#leaf-files-are-not-import-targets)
 - [Smart Function Naming](#smart-function-naming)
 - [TypeScript Modules](#typescript-modules)
 
@@ -536,7 +537,7 @@ Shared across instances, never duplicated:
 - **Bare specifiers** — `node_modules` packages, `node:` builtins, subpath `#imports`, and `@cldmv/slothlet` itself (its runtime, `@cldmv/slothlet/runtime`, stays the single live-binding runtime every instance uses).
 - **Files inside another `node_modules` package**, even when reached by a relative path. A leaf that lives inside an installed package (a plugin mounted from `node_modules`) still gets its own package's relative helpers per instance.
 
-How it works: the loader imports each leaf with a per-instance query (`?slothlet_instance=…`, plus `&module=…` for `api.slothlet.api.add` mounts and `&_reload=…` during a reload). Under Node, a resolve hook slothlet registers once per process copies the instance parameter — not the mount or the reload stamp — onto every relative / `file:` import below the leaf. CommonJS code runs through a private `require` cache per instance for the files it reaches. When leaves load through a vite module graph instead — slothlet's `import` hook or `server.deps.inline` under vitest — add the `slothletInstanceImports()` plugin; see [TESTING.md](TESTING.md#per-instance-helpers-under-vitest-slothletinstanceimports).
+How it works: the loader imports each leaf with a per-instance query (`?slothlet_instance=…`, plus `&module=…` for `api.slothlet.api.add` mounts and `&_reload=…` during a reload). Under Node, a resolve hook slothlet registers once per process copies the instance parameter — not the mount or the reload stamp — onto every relative / `file:` import below the leaf. CommonJS code runs through a private `require` cache per instance for the files it reaches. When leaves load through a vite module graph instead — slothlet's `import` hook or `server.deps.inline` under vitest — install [`@cldmv/slothlet-vite`](https://www.npmjs.com/package/@cldmv/slothlet-vite) and add its plugin; see [TESTING.md](TESTING.md#per-instance-helpers-and-leaf-imports-under-vitest-cldmvslothlet-vite).
 
 Node caches CommonJS by file path and loads a `require()`d ES module under its plain file URL, so a query alone cannot separate instances where the two module systems meet. A load hook covers both directions:
 
@@ -550,6 +551,25 @@ Limits of the rule:
 - **Requires that run after a CommonJS module has loaded.** The per-instance `require` cache is in place only while a CommonJS leaf or helper is being loaded. A `require()` — or `import()` — that a CommonJS module makes later, inside a function the api calls, reaches the shared copy. Require helpers at the top of the file.
 - **ES modules required under vitest.** A `.cjs` leaf always loads natively, so an ES module it `require()`s is Node's per-instance copy, while the instance's ES module leaves import their copy through vite's module graph — two copies within one instance (each still separate from other instances). `.cjs` helpers do not have this split: the plugin serves them through the same per-instance CommonJS cache.
 - Browser mode loads leaves from the manifest without a per-instance query, so neither leaves nor their helpers are per instance there.
+
+---
+
+## Leaf Files Are Not Import Targets
+
+Every file the scan composes into the api is a **leaf**, and leaves reach each other through `self` — a sibling in the same folder included. Code or state that several files share belongs in a **helper**: a file outside the api folder (a `lib/` beside it), a `.`/`__`-prefixed [hidden](#hidden-entries) file or folder inside it, or a package `#imports` entry. Helpers are ordinary imports, [one copy per instance](#helper-modules-are-per-instance).
+
+```text
+project/
+├── lib/
+│   └── connection.mjs   shared state: the pool, opened once per instance
+└── api/
+    └── db/
+        ├── query.mjs    import { pool } from "../../lib/connection.mjs";  ✓ helper
+        └── report.mjs   self.db.query.run(…)                               ✓ leaf through self
+                         import { run } from "./query.mjs";                  gated like self
+```
+
+A file of the instance that imports a leaf's file anyway does not get the leaf's own functions: under Node (and under vite with [`@cldmv/slothlet-vite`](https://www.npmjs.com/package/@cldmv/slothlet-vite)) it receives them [gated exactly like `self`](PERMISSIONS.md#leaf-files-are-not-import-targets) — the same permission check, the same hooks, running as the leaf — while the leaf's data exports stay live bindings of the module the api runs. Calling such an import at the importer's module top level, while an eager build is still loading it, is refused (`LEAF_IMPORT_UNRESOLVED`): the api has not built the leaf yet. A browser has no import hooks, so there such an import is the leaf's own, ungated module.
 
 ---
 

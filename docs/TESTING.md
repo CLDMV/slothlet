@@ -131,26 +131,34 @@ npx c8 --include "api/**" --include "**/.slothlet-cache/**" node app-test.mjs
 
 `--enable-source-maps` is not needed for coverage; it only changes stack traces.
 
-## Per-instance helpers under vitest: `slothletInstanceImports()`
+## Per-instance helpers and leaf imports under vitest: `@cldmv/slothlet-vite`
 
-Every relative (or `file:`) module a leaf imports belongs to the leaf's instance: slothlet copies the leaf's instance parameter (`?slothlet_instance=…`) onto those helpers, so module-level state in a helper is never shared between two instances, and a full reload (`api.slothlet.reload()`) gives the instance fresh helpers (see [MODULE-STRUCTURE.md → Helper Modules Are Per Instance](MODULE-STRUCTURE.md#helper-modules-are-per-instance)). Under native Node this happens through a resolve hook slothlet registers itself — nothing to configure.
+<a id="per-instance-helpers-under-vitest-slothletinstanceimports"></a>
 
-Both coverage fixes above move leaf loading into **vitest's** module graph, and Node's resolve hooks never see the imports vite resolves. Without a matching vite plugin, a leaf's relative helpers are resolved by vite without the query and become one module shared by every instance in the test run. Add the plugin slothlet ships for this:
+Every relative (or `file:`) module a leaf imports belongs to the leaf's instance: slothlet copies the leaf's instance parameter (`?slothlet_instance=…`) onto those helpers, so module-level state in a helper is never shared between two instances, and a full reload (`api.slothlet.reload()`) gives the instance fresh helpers (see [MODULE-STRUCTURE.md → Helper Modules Are Per Instance](MODULE-STRUCTURE.md#helper-modules-are-per-instance)). And a file of the instance that imports another leaf's file receives it [gated exactly like `self`](PERMISSIONS.md#leaf-files-are-not-import-targets). Under native Node both happen through loader hooks slothlet registers itself — nothing to configure.
+
+Both coverage fixes above move leaf loading into **vitest's** module graph, and Node's loader hooks never see the imports vite resolves. Without the vite plugin, a leaf's relative helpers are resolved by vite without the query and become one module shared by every instance in the test run, and a raw import of another leaf's file hands out its ungated function. Install the plugin, published alongside slothlet as its own package, and add it:
+
+```sh
+npm install --save-dev @cldmv/slothlet-vite
+```
 
 ```js
 // vitest.config.mjs
 import { defineConfig } from "vitest/config";
-import { slothletInstanceImports } from "@cldmv/slothlet/helpers/instance-imports";
+import slothletVite from "@cldmv/slothlet-vite";
 
 export default defineConfig({
-	plugins: [slothletInstanceImports()],
+	plugins: [slothletVite()],
 	test: {
 		coverage: { provider: "v8", include: ["api/**"] }
 	}
 });
 ```
 
-The plugin applies the same rule as the Node hook: only relative / `file:` specifiers imported by a module that carries a slothlet instance query are rewritten; bare packages, `node:` builtins and `@cldmv/slothlet` itself stay shared. A CommonJS helper imported this way (a `.cjs` file, or a `.js` file Node treats as CommonJS) is loaded as the same per-instance wrapper the Node hook uses, so the helper and everything it `require()`s run natively through the instance's CommonJS cache, shared with the instance's `.cjs` leaves. A plain test run that leaves slothlet externalized and sets no `import` importer does not need the plugin — the leaves then load natively and the Node hook covers them.
+The plugin applies the same rules as the Node hooks: only relative / `file:` specifiers imported by a module that carries a slothlet instance query are rewritten; bare packages, `node:` builtins and `@cldmv/slothlet` itself stay shared. A CommonJS helper imported this way (a `.cjs` file, or a `.js` file Node treats as CommonJS) is loaded as the same per-instance wrapper the Node hook uses, so the helper and everything it `require()`s run natively through the instance's CommonJS cache, shared with the instance's `.cjs` leaves. An import of another instance file is served a small shim that decides, in the test's own process, whether the file is a leaf of that instance: a leaf's exports go through the permission gate, any other file's pass through unchanged. A plain test run that leaves slothlet externalized and sets no `import` importer does not need the plugin — the leaves then load natively and the Node hooks cover them.
+
+`slothletInstanceImports()` from `@cldmv/slothlet/helpers/instance-imports`, the in-core form of this plugin, still works and runs the same hooks; it is deprecated in favour of `@cldmv/slothlet-vite`.
 
 ## Scope
 

@@ -540,6 +540,23 @@ See [LIFECYCLE.md](LIFECYCLE.md) for materialization details.
 
 ---
 
+## Loading Through vite
+
+Slothlet's per-instance helper rule and its [gating of a raw import of another leaf's file](./PERMISSIONS.md#leaf-files-are-not-import-targets) run in Node's loader hooks, which a vite module graph never reaches. When your api's modules load through vite — under vitest, or through slothlet's `import` hook — install the plugin, published alongside slothlet as its own package, and add it to the vite or vitest config. There is no slothlet option to set:
+
+```sh
+npm install --save-dev @cldmv/slothlet-vite
+```
+
+```javascript
+// vite.config.mjs / vitest.config.mjs
+import slothletVite from "@cldmv/slothlet-vite";
+
+export default { plugins: [slothletVite()] };
+```
+
+See [TESTING.md](./TESTING.md#per-instance-helpers-and-leaf-imports-under-vitest-cldmvslothlet-vite) for the vitest setup. A browser page has no loader hooks at all; see [BROWSER.md](./BROWSER.md#runtime-behaviour-in-the-browser).
+
 ## TypeScript
 
 ### `typescript`

@@ -32,6 +32,7 @@ When permissions are enabled, every inter-module call (`self.payments.charge.pro
 - [Evaluation Order](#evaluation-order)
 - [Module-Private Exports](#module-private-exports)
 - [Self-Call Bypass](#self-call-bypass)
+- [Leaf Files Are Not Import Targets](#leaf-files-are-not-import-targets)
 - [Owner Grant](#owner-grant)
 - [Read-Level Gating](#read-level-gating)
 - [Hook Permission Gating](#hook-permission-gating)
@@ -171,7 +172,7 @@ Concretely: the public runtime exports (`self`, `context`, `instanceID` from `@c
 
 This is worth stating outright rather than leaving as an inference: **a browser deployment cannot be made fully safe against adversarial code, and slothlet cannot change that.** Three separate things stand in the way, and none of them is a defect that a future release closes:
 
-1. **Every module is a URL.** Any script on the page can `import()` a leaf — or slothlet's own internals — directly, bypassing the api and its gate entirely. Package-level module privacy has no browser equivalent; hiding a specifier does not hide a file that the page must be able to fetch.
+1. **Every module is a URL.** Any script on the page can `import()` a leaf — or slothlet's own internals — directly, bypassing the api and its gate entirely. Package-level module privacy has no browser equivalent; hiding a specifier does not hide a file that the page must be able to fetch. This includes the instance's own files: under Node (and vite with `@cldmv/slothlet-vite`) a file that imports another leaf's file receives it [gated like `self`](#leaf-files-are-not-import-targets), but a browser has no import hooks to serve that shim, so **a raw import of another leaf's file hands out its ungated function**.
 2. **The page owns the globals.** A leaf can hold a reference to a scheduler captured before slothlet loaded, register a listener by writing an emitter's internal handler list rather than calling `on()`, or reach a second realm — `iframe.contentWindow.setTimeout` is an unpatched scheduler in the same process. Boundary patching is cooperative by nature; code that sets out to avoid it, can.
 3. **There is no `AsyncLocalStorage`.** This is the root of it. In Node the async runtime does not patch anything: the engine carries the store across every `await`, timer and callback, so identity is intrinsic and there is nothing to step around. A browser has no equivalent, so the live runtime has to reconstruct identity at each boundary it knows about — and a reconstructed answer is only as complete as the list of boundaries.
 
@@ -565,6 +566,31 @@ This is critical because multiple API paths can originate from the same file, an
 export const callSelf = () => self.callers.selfCaller.helper();
 export const helper = () => ({ ok: true });
 ```
+
+## Leaf Files Are Not Import Targets
+
+A leaf is reached through `self`, where the gate sees who is calling. A file of the api tree is never an import target for another file of the instance: when one imports another leaf's file directly, it receives that file's exports **gated exactly like `self`**, its siblings in the same folder included.
+
+```javascript
+// api/caller/report.mjs — denied callee.ops.useSecret
+import { useSecret } from "../callee/ops.mjs";
+
+await useSecret(); // PERMISSION_DENIED — the same answer as self.callee.ops.useSecret()
+await self.callee.ops.run(useSecret); // PERMISSION_DENIED — handed on, it still answers to report.mjs
+await self.callee.ops.run(useSecret.bind(null)); // the same, bound, or behind a getter or a Proxy
+```
+
+How it works: under Node, slothlet's loader hooks serve such an import a **shim** of the leaf's file. The shim re-exports the module instance the api runs — so the leaf's state is shared and its data exports stay live bindings — and replaces each export that holds a function (a function or class, an object or array holding functions, the methods a class instance inherits) with one that calls the leaf **through the api**: hooks, context and the permission gate apply, and the call runs as the leaf, exactly as `self.<path>(…)` would. Who it answers to:
+
+- **Called by the importing file's own code** — it is a `self` call by that module, gated against it.
+- **Called by anything else** — a leaf the function was handed to, a timer, the host — the call must be allowed for whoever is calling **and** for the importing file, so handing the function on never lends the holder's rights to it.
+- **Imported by a helper** (a file outside the api tree) — a helper runs as whichever leaf calls into it, so its import answers to the leaf calling it, and when handed on, to every leaf that imports the helper.
+
+**Shared code and state belong in helpers**, outside the api tree — a `lib/` folder beside the api folder, a `.`/`__`-prefixed [hidden](MODULE-STRUCTURE.md#hidden-entries) folder inside it, or a package `#imports` entry. Those stay real, shared imports. A host import of a leaf file (code outside any instance) is not gated: the host is trusted and gets its own plain copy of the file, not the instance's.
+
+What it costs in plain-JS terms: a gated export is not `===` the leaf's own function; a function held in `export let` that the leaf later reassigns keeps the value it held when it was imported (under Node); and a leaf called **while an eager build is still loading** the importer — at the importer's module top level — is refused with `LEAF_IMPORT_UNRESOLVED`, since the api has not built it yet (`self` cannot reach it either). Under lazy composition the call waits for the leaf to materialize. A leaf whose source cannot be read for its export names is refused with `LEAF_IMPORT_UNLOADABLE`.
+
+**Where it applies.** Node, through slothlet's loader hooks (ES modules and CommonJS, either direction); and vite — vitest included — through the [`@cldmv/slothlet-vite`](https://www.npmjs.com/package/@cldmv/slothlet-vite) plugin, which runs the same shims: install it and add `slothletVite()` to your vite or vitest config. A TypeScript leaf runs from a compiled copy and is not gated this way. A browser has no import hooks, so there a raw import of another leaf's file hands out its ungated function — see [Why the browser cannot be made a hard boundary](#why-the-browser-cannot-be-made-a-hard-boundary).
 
 ---
 
