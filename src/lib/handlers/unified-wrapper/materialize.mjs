@@ -1267,12 +1267,10 @@ export function MaterializeLayer(Base) {
 					return this.____slothletInternal.materializationPromise;
 				}
 
-				// Debug block only fires when apiPath === "string" (literal), which never occurs in practice.
-				/* v8 ignore next */
-				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.apiPath === "string") {
+				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_MATERIALIZE_START",
-						apiPath: this.apiPath
+						apiPath: this.____slothletInternal.apiPath
 					});
 				}
 
@@ -2457,7 +2455,7 @@ export function MaterializeLayer(Base) {
 					const keyStr = typeof key === "symbol" ? String(key) : key;
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_WRAP_CHILD_PATH_CHECK",
-						apiPath: this.apiPath,
+						apiPath: this.____slothletInternal.apiPath,
 						propKey: keyStr,
 						has_impl: !!this.____slothletInternal.impl,
 						has__childFilePaths: !!(this.____slothletInternal.impl && this.____slothletInternal.impl.____childFilePaths),
