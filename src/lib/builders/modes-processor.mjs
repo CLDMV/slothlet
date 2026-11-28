@@ -1171,6 +1171,8 @@ export class ModesProcessor extends ComponentBase {
 								// semantics.
 								const modes_case1Existing = api[categoryName];
 								const modes_case1ExistingW = resolveWrapper(modes_case1Existing);
+								// The last || arm ("merge") is unreachable: the normalized collision config always holds an
+								// initial and an api mode.
 								const modes_case1CollisionMode =
 									/* v8 ignore next */
 									collisionModeOverride ||
@@ -2845,7 +2847,8 @@ export class ModesProcessor extends ComponentBase {
 			//       we want children to be 'lookup.config.X', not 'lookup.config.config.X'
 			// So we strip the last segment: 'lookup.config' → 'lookup'
 			const parentPrefix = StringMethods.includes(apiPath, ".") ? ArrayMethods.join(copyList(splitText(apiPath, "."), 0, -1), ".") : "";
-			// dir.children.directories is always populated for test fixtures; the || [] fallback branch is never taken.
+			// The wrapper's construction below reads dir.children.directories unguarded (#folderMemberNames) before this
+			// can run, so the [] arm is unreachable.
 			const subDirs = /* v8 ignore next */ dir.children.directories || [];
 			if (dir.children.files.length === 1 && subDirs.length === 0) {
 				const file = dir.children.files[0];
@@ -3157,9 +3160,9 @@ export class ModesProcessor extends ComponentBase {
 				// and every read pays two trap hops. Unwrap to the composed implementation instead; the
 				// single-key path below already does the same through `____impl`.
 				const mainValueW = resolveWrapper(mainValue);
-				// processFiles wraps every composed module, so a non-wrapper category value would need a
-				// raw-content path none of this materializer's call-sites produce; degrade to no-unwrap
-				// rather than throwing on one.
+				// This branch is entered only for a value #folderModuleValues holds, and only the proxies Case 1 and
+				// Case 2 make are put there, so resolveWrapper always answers with a wrapper and the null arm is
+				// unreachable.
 				const extractedImpl = mainValueW ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(mainValueW) : /* v8 ignore next */ null;
 				const lazy_fromComposed = this.#fromComposedModule(materialized[categoryName], mainValueW, extractedImpl);
 				if (lazy_fromComposed !== null) {
