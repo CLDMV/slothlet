@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:36-08:00 (1795869036)
+ *	@Last modified time: 2026-11-28T14:09:18-08:00 (1795903758)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -317,10 +317,9 @@ export class ModesProcessor extends ComponentBase {
 		// an unmounted candidate's descendant routines can still run (#372/#373 review, suppressed
 		// finding). Only consulted when a wrapper was actually constructed (see revert() below) —
 		// cheap to always take (a filter over already-in-memory state), so no need to defer it.
-		// routineManager is always auto-registered via slothletProperty (see slothlet.mjs), so the
-		// optional-chain never short-circuits and snapshotRawEntries always returns a Map — the
-		// nullish `?.`/`?? new Map()` fallback is a defensive floor no compose path reaches.
-		const priorRawEntries = /* v8 ignore next */ this.slothlet.handlers.routineManager?.snapshotRawEntries(moduleID) ?? new Map();
+		// With no routine handler (an instance it was taken off) there is nothing to snapshot, and the
+		// revert below has nothing to restore.
+		const priorRawEntries = this.slothlet.handlers.routineManager?.snapshotRawEntries(moduleID) ?? new Map();
 		const priorOwnershipEntries = this.slothlet.handlers.ownership?.snapshotModuleEntries(moduleID) ?? new Map();
 		let constructedWrapper = null;
 		const registerWrapper = (wrapper) => {
@@ -375,9 +374,7 @@ export class ModesProcessor extends ComponentBase {
 	 */
 	#revertOwnershipEntry(apiPath, moduleID, priorOwnershipEntry) {
 		const ownership = this.slothlet.handlers.ownership;
-		// ownership is always auto-registered via slothletProperty (see slothlet.mjs); the absence
-		// guard is a defensive floor no compose path reaches.
-		/* v8 ignore if */
+		// With no ownership handler there is no entry to restore or drop.
 		if (!ownership) return;
 		if (priorOwnershipEntry) ownership.restoreEntry(moduleID, apiPath, priorOwnershipEntry);
 		else ownership.removePath(apiPath, moduleID);
@@ -811,27 +808,19 @@ export class ModesProcessor extends ComponentBase {
 					apiPath: levelPath,
 					initialImpl,
 					filePath: directory.path,
-					// moduleID is always provided by callers; || categoryName fallback is unreachable.
-					/* v8 ignore next */
 					moduleID: moduleID || categoryName,
 					sourceFolder
 				});
 				api[categoryName] = wrapper.___createProxy();
 
 				// Tag folder wrapper with system metadata so folders have metadata accessible
-				// metadata handler is always registered in test configurations; FALSE branch is unreachable.
-				/* v8 ignore else */
 				if (this.slothlet.handlers?.metadata) {
 					this.slothlet.handlers.metadata.tagSystemMetadata(
 						wrapper,
 						{
 							filePath: directory.path,
 							apiPath: levelPath,
-							// moduleID is always provided; || "base" fallback is unreachable.
-							/* v8 ignore next */
 							moduleID: moduleID || "base",
-							// sourceFolder is always provided; || directory.path fallback is unreachable.
-							/* v8 ignore next */
 							sourceFolder: sourceFolder || directory.path
 						},
 						getInstanceToken(this.slothlet)
@@ -958,13 +947,9 @@ export class ModesProcessor extends ComponentBase {
 				};
 				listPush(loadedModules, { file, mod: exports, moduleName, moduleKeys, analysis });
 			} catch (error) {
-				// All errors thrown by loadModule are wrapped as SlothletError; the FALSE branch (non-SlothletError) is unreachable.
-				/* v8 ignore else */
 				if (error.name === "SlothletError") throw error;
-				// Unreachable in practice: loader.loadModule() wraps every import failure in
-				// SlothletError("MODULE_IMPORT_FAILED"), so the only errors arriving here are
-				// already SlothletErrors (caught and re-thrown above). Guard kept for safety.
-				/* v8 ignore next */
+				// loader.loadModule() wraps every import failure in a SlothletError, but reading the exports can
+				// still throw (an inline module's `default` getter), and that error is reported as a load failure.
 				throw new this.SlothletError("MODULE_LOAD_FAILED", { file: file.path, module: moduleID || file.moduleID }, { cause: error });
 			}
 		}
@@ -1175,8 +1160,6 @@ export class ModesProcessor extends ComponentBase {
 											? copyForComposition(exportedValue, { addsMembers: true })
 											: exportedValue,
 									filePath: file.path,
-									// moduleID is always provided; || file.moduleID fallback is unreachable.
-									/* v8 ignore next */
 									moduleID: moduleID || file.moduleID,
 									sourceFolder
 								});
@@ -1229,12 +1212,8 @@ export class ModesProcessor extends ComponentBase {
 							// Register each property for ownership tracking
 							for (let ofIndex = 0, ofList = Objects.keys(exportedValue); ofIndex < ofList.length; ofIndex++) {
 								const key = ofList[ofIndex];
-								// ownership handler is always registered in test configurations; FALSE branch is unreachable.
-								/* v8 ignore else */
 								if (this.slothlet.handlers.ownership) {
 									this.slothlet.handlers.ownership.register({
-										// moduleID is always provided; || file.moduleID fallback is unreachable.
-										/* v8 ignore next */
 										moduleID: moduleID || file.moduleID,
 										apiPath: memberPath(key, file.path),
 										source: "core",
@@ -1251,9 +1230,7 @@ export class ModesProcessor extends ComponentBase {
 						// But DON'T continue - allow other files to attach properties later
 						// Example: logger/logger.mjs (default function) + logger/utils.mjs (named exports)
 						// Result: api.logger() callable + api.logger.utils.* from other files
-						// moduleKeys always has items in this code path; the Object.keys fallback is unreachable.
-						const namedKeys =
-							moduleKeys.length > 0 ? moduleKeys : /* v8 ignore next */ filterList(Objects.keys(mod), (key) => key !== "default");
+						const namedKeys = moduleKeys.length > 0 ? moduleKeys : filterList(Objects.keys(mod), (key) => key !== "default");
 						// Members are put on a callable layer over the module's function, never on the function
 						// itself: the layer the module's named exports were composed onto, or a fresh one (#585 review).
 						// A non-function default gets the same treatment when sibling files will attach to it: a plain
@@ -1383,8 +1360,6 @@ export class ModesProcessor extends ComponentBase {
 							}
 						}
 						moduleContent = callableModule;
-						// shouldWrap is always true in tests (effectiveMode=lazy only with populateDirectly=true, and populateDirectly=true never uses lazy mode).
-						/* v8 ignore else */
 						if (shouldWrap) {
 							const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 								mode: effectiveMode,
@@ -1393,8 +1368,6 @@ export class ModesProcessor extends ComponentBase {
 								// A folder's only file whose module value is null or undefined is the folder's value (#792).
 								nullishDefault: callableModule === null || callableModule === undefined ? { value: callableModule } : null,
 								filePath: file.path,
-								// moduleID is always provided; || file.moduleID fallback is unreachable.
-								/* v8 ignore next */
 								moduleID: moduleID || file.moduleID,
 								sourceFolder
 							});
@@ -1407,12 +1380,9 @@ export class ModesProcessor extends ComponentBase {
 							// Update targetApi reference to point to the new function so other files can attach properties
 							targetApi = modes_case2Proxy;
 						} else {
-							// shouldWrap=false requires (effectiveMode==="lazy" && populateDirectly===true).
-							// The only populateDirectly=true call-sites are:
-							//   L1065 (eager-mode transparent folder) — guarded by if(mode!=="lazy")
-							//   L1115 (lazy transparent folder) — hardcodes mode="eager"
-							//   L1469 (lazy materializer) — hardcodes mode="eager"
-							// So effectiveMode can never be "lazy" when populateDirectly is true.
+							// shouldWrap is false only for a lazy level populated directly, which the eager and lazy builds
+							// never ask for (their populateDirectly calls are eager); a direct processFiles() call can. The
+							// level then holds the module's own value.
 							api[categoryName] = moduleContent;
 							targetApi = api[categoryName];
 						}
@@ -1438,14 +1408,11 @@ export class ModesProcessor extends ComponentBase {
 								) {
 									continue;
 								}
-								// moduleID always provided; fallback unreachable.
-								const modes_namedModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+								const modes_namedModuleID = moduleID || file.moduleID;
 								const modes_namedAssigned = await this.#assignWithRoutineRevert(
 									modes_namedApiPath,
 									modes_namedModuleID,
 									(registerWrapper) => {
-										// shouldWrap=false requires populateDirectly=true + lazy mode (never in tests); IF FALSE unreachable.
-										/* v8 ignore else */
 										if (shouldWrap) {
 											const namedWrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 												mode: effectiveMode,
@@ -1463,17 +1430,13 @@ export class ModesProcessor extends ComponentBase {
 												collisionModeOverride: modes_effectiveCollisionMode
 											});
 										}
-										// Same unreachable reason as the outer else: shouldWrap=false only
-										// when effectiveMode="lazy" && populateDirectly=true, but all populateDirectly=true
-										// call-sites use mode="eager" or are gated by if(mode!=="lazy").
-										/* v8 ignore start */
+										// Unwrapped (a lazy level populated directly, see the outer else): the export itself.
 										return this.slothlet.builders.apiAssignment.assignToApiPath(targetApi, key, mod[key], {
 											useCollisionDetection: true,
 											config: this.slothlet.config,
 											collisionContext,
 											collisionModeOverride: modes_effectiveCollisionMode
 										});
-										/* v8 ignore stop */
 									}
 								);
 								// ownership handler is always registered. Gated on
@@ -1481,8 +1444,6 @@ export class ModesProcessor extends ComponentBase {
 								// (#366 review — see #373).
 								if (modes_namedAssigned && this.slothlet.handlers.ownership) {
 									this.slothlet.handlers.ownership.register({
-										// moduleID always provided; fallback unreachable.
-										/* v8 ignore next */
 										moduleID: moduleID || file.moduleID,
 										apiPath: memberPath(key, file.path),
 										source: "core",
@@ -1495,12 +1456,8 @@ export class ModesProcessor extends ComponentBase {
 						// The callable slot itself was assigned unconditionally above, not through
 						// assignToApiPath's collision detection, so there is no rejection case to gate
 						// this specific registration on.
-						// ownership handler is always registered; IF FALSE is unreachable.
-						/* v8 ignore else */
 						if (this.slothlet.handlers.ownership) {
 							this.slothlet.handlers.ownership.register({
-								// moduleID always provided; fallback unreachable.
-								/* v8 ignore next */
 								moduleID: moduleID || file.moduleID,
 								apiPath: levelPath,
 								source: "core",
@@ -1529,14 +1486,11 @@ export class ModesProcessor extends ComponentBase {
 									propKey = ofEntry[0],
 									propValue = ofEntry[1];
 								const modes_hybridApiPath = memberPath(propKey, file.path);
-								// moduleID always provided; fallback unreachable.
-								const modes_hybridModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+								const modes_hybridModuleID = moduleID || file.moduleID;
 								const modes_hybridAssigned = await this.#assignWithRoutineRevert(
 									modes_hybridApiPath,
 									modes_hybridModuleID,
 									(registerWrapper) => {
-										// shouldWrap=false requires populateDirectly=true + lazy mode (never in tests); IF FALSE unreachable.
-										/* v8 ignore else */
 										if (shouldWrap) {
 											const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 												mode: effectiveMode,
@@ -1580,14 +1534,11 @@ export class ModesProcessor extends ComponentBase {
 								const key = ofList[ofIndex];
 								if (key !== moduleName) {
 									const modes_hybridOtherApiPath = memberPath(key, file.path);
-									// moduleID always provided; fallback unreachable.
-									const modes_hybridOtherModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+									const modes_hybridOtherModuleID = moduleID || file.moduleID;
 									const modes_hybridOtherAssigned = await this.#assignWithRoutineRevert(
 										modes_hybridOtherApiPath,
 										modes_hybridOtherModuleID,
 										(registerWrapper) => {
-											// shouldWrap=false requires populateDirectly=true + lazy mode (never in tests); IF FALSE unreachable.
-											/* v8 ignore else */
 											if (shouldWrap) {
 												const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 													mode: effectiveMode,
@@ -1651,14 +1602,11 @@ export class ModesProcessor extends ComponentBase {
 									});
 								}
 								const modes_multiApiPath = memberPath(key, file.path);
-								// moduleID always provided; fallback unreachable.
-								const modes_multiModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+								const modes_multiModuleID = moduleID || file.moduleID;
 								const modes_multiAssigned = await this.#assignWithRoutineRevert(
 									modes_multiApiPath,
 									modes_multiModuleID,
 									async (registerWrapper) => {
-										// shouldWrap=false requires populateDirectly=true + lazy mode (never in tests); IF FALSE unreachable.
-										/* v8 ignore else */
 										if (shouldWrap) {
 											const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 												mode: effectiveMode,
@@ -1740,14 +1688,11 @@ export class ModesProcessor extends ComponentBase {
 							// Prefer the actual export name over sanitized filename (preserves capitalization like parseJSON, getHTTPStatus)
 							const preferredName = key;
 							const modes_preferredApiPath = memberPath(preferredName, file.path);
-							// moduleID always provided; fallback unreachable.
-							const modes_preferredModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+							const modes_preferredModuleID = moduleID || file.moduleID;
 							const modes_preferredAssigned = await this.#assignWithRoutineRevert(
 								modes_preferredApiPath,
 								modes_preferredModuleID,
 								(registerWrapper) => {
-									// shouldWrap=false requires populateDirectly=true + lazy mode (never in tests); IF FALSE unreachable.
-									/* v8 ignore else */
 									if (shouldWrap) {
 										const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 											mode: effectiveMode,
@@ -1808,8 +1753,7 @@ export class ModesProcessor extends ComponentBase {
 						const value = moduleContent[key];
 						// The member is assigned on this directory's own level, under its own name.
 						const modes_hoistedApiPath = memberPath(key, file.path);
-						// moduleID always provided; fallback unreachable.
-						const modes_hoistedModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+						const modes_hoistedModuleID = moduleID || file.moduleID;
 						const modes_hoistedOneAssigned = await this.#assignWithRoutineRevert(
 							modes_hoistedApiPath,
 							modes_hoistedModuleID,
@@ -1843,16 +1787,12 @@ export class ModesProcessor extends ComponentBase {
 					}
 
 					// Register ownership for each hoisted property
-					// ownership handler is always registered when enabled; IF FALSE unreachable.
-					/* v8 ignore else */
 					if (this.slothlet.handlers.ownership) {
 						for (let ofIndex = 0, ofList = Objects.keys(moduleContent); ofIndex < ofList.length; ofIndex++) {
 							const key = ofList[ofIndex];
 							if (!SetMethods.has(modes_hoistedAssigned, key)) continue;
 							const apiPath = memberPath(key, file.path);
 							this.slothlet.handlers.ownership.register({
-								// moduleID always provided; fallback unreachable.
-								/* v8 ignore next */
 								moduleID: moduleID || file.moduleID,
 								apiPath,
 								source: "core",
@@ -1902,8 +1842,7 @@ export class ModesProcessor extends ComponentBase {
 							}
 							const value = member.accessor ? moduleContent[key] : member.value;
 							const modes_addapiApiPath = memberPath(key, file.path);
-							// moduleID always provided; fallback unreachable.
-							const modes_addapiModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+							const modes_addapiModuleID = moduleID || file.moduleID;
 							const modes_addapiOneAssigned = await this.#assignWithRoutineRevert(
 								modes_addapiApiPath,
 								modes_addapiModuleID,
@@ -1937,16 +1876,12 @@ export class ModesProcessor extends ComponentBase {
 						}
 
 						// Register ownership for each merged property
-						// ownership handler is always registered when enabled; IF FALSE unreachable.
-						/* v8 ignore else */
 						if (this.slothlet.handlers.ownership) {
 							for (let ofIndex = 0, ofList = Objects.keys(modes_addapiMembers); ofIndex < ofList.length; ofIndex++) {
 								const key = ofList[ofIndex];
 								if (!SetMethods.has(modes_addapiAssigned, key)) continue;
 								const apiPath = memberPath(key, file.path);
 								this.slothlet.handlers.ownership.register({
-									// moduleID always provided; fallback unreachable.
-									/* v8 ignore next */
 									moduleID: moduleID || file.moduleID,
 									apiPath,
 									source: "core",
@@ -1961,14 +1896,11 @@ export class ModesProcessor extends ComponentBase {
 						// The content is placed on this level under `effectiveCategoryName`. In a transparent folder that
 						// is the mount's last segment, which Rule 13 hoists onto the mount itself (#243).
 						const modes_categoryApiPath = memberPath(effectiveCategoryName, file.path);
-						// moduleID always provided; fallback unreachable.
-						const modes_categoryModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+						const modes_categoryModuleID = moduleID || file.moduleID;
 						const modes_categoryAssigned = await this.#assignWithRoutineRevert(
 							modes_categoryApiPath,
 							modes_categoryModuleID,
 							(registerWrapper) => {
-								// shouldWrap=false requires populateDirectly=true + lazy mode (never in tests); IF FALSE unreachable.
-								/* v8 ignore else */
 								if (shouldWrap) {
 									const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 										mode: effectiveMode,
@@ -1987,11 +1919,8 @@ export class ModesProcessor extends ComponentBase {
 										collisionModeOverride: modes_effectiveCollisionMode
 									});
 								}
-								// Unreachable for the same reason as the `if (shouldWrap)` sibling pragma above:
-								// shouldWrap is false only when effectiveMode==="lazy" && populateDirectly, and a
-								// populateDirectly (transparent-folder) directory never composes in lazy mode
-								// (the shouldWrap invariant, see ~line 735), so this raw fall-through never runs.
-								/* v8 ignore next 6 */
+								// Unwrapped (a lazy level populated directly, which only a direct processFiles() call asks
+								// for): the content itself.
 								return this.slothlet.builders.apiAssignment.assignToApiPath(targetApi, effectiveCategoryName, moduleContent, {
 									useCollisionDetection: true,
 									config: this.slothlet.config,
@@ -2003,12 +1932,9 @@ export class ModesProcessor extends ComponentBase {
 
 						// Register ownership. Gated on modes_categoryAssigned so a skip/warn-rejected
 						// assignment isn't recorded as owned (#366 review — see #373).
-						// ownership handler is always registered when enabled; IF FALSE unreachable.
 						if (modes_categoryAssigned && this.slothlet.handlers.ownership) {
 							const apiPath = modes_categoryApiPath;
 							this.slothlet.handlers.ownership.register({
-								// moduleID always provided; fallback unreachable.
-								/* v8 ignore next */
 								moduleID: moduleID || file.moduleID,
 								apiPath,
 								source: "core",
@@ -2023,14 +1949,11 @@ export class ModesProcessor extends ComponentBase {
 
 				// Wrap in UnifiedWrapper
 				const modes_propertyApiPath = memberPath(propertyName, file.path);
-				// moduleID always provided; fallback unreachable.
-				const modes_propertyModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+				const modes_propertyModuleID = moduleID || file.moduleID;
 				const modes_propertyAssigned = await this.#assignWithRoutineRevert(
 					modes_propertyApiPath,
 					modes_propertyModuleID,
 					(registerWrapper) => {
-						// shouldWrap=false requires populateDirectly=true + lazy mode (never in tests); IF FALSE unreachable.
-						/* v8 ignore else */
 						if (shouldWrap) {
 							const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 								mode: effectiveMode,
@@ -2346,13 +2269,9 @@ export class ModesProcessor extends ComponentBase {
 								if (modes_existingAtKey !== undefined && modes_eagerCollisionMode !== "replace" && modes_eagerCollisionMode !== "skip") {
 									const modes_existingWrapper = resolveWrapper(modes_existingAtKey);
 									if (modes_existingWrapper) {
-										// This block only runs when recursive=true (eager mode). In eager mode,
-										// files are fully materialized before the subDir loop, so materializeFunc
-										// is never set on an eager wrapper. Guard kept as a future-proof fallback.
-										// Eager wrappers never have a pending materializeFunc; IF TRUE unreachable.
-										/* v8 ignore if */
+										// The node at the key can be a lazy folder still to load: a lazy mount builds its transparent
+										// folder eagerly into the level where its own folders already sit as lazy nodes.
 										if (
-											/* v8 ignore next */
 											modes_existingWrapper.____slothletInternal?.materializeFunc &&
 											!modes_existingWrapper.____slothletInternal?.state?.materialized
 										) {
@@ -2424,8 +2343,7 @@ export class ModesProcessor extends ComponentBase {
 
 								// Flatten: put the module content directly at targetApi[subDirName]
 								const modes_subDirApiPath = memberPath(subDirName, file.path);
-								// moduleID always provided; fallback unreachable.
-								const modes_subDirModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+								const modes_subDirModuleID = moduleID || file.moduleID;
 								const modes_subDirAssigned = await this.#assignWithRoutineRevert(
 									modes_subDirApiPath,
 									modes_subDirModuleID,
@@ -2754,8 +2672,6 @@ export class ModesProcessor extends ComponentBase {
 							value: descriptor.value,
 							apiPath: memberPath(key, file.path),
 							filePath: file.path,
-							// moduleID always provided; fallback unreachable.
-							/* v8 ignore next */
 							moduleID: moduleID || file.moduleID,
 							sourceFolder
 						});
@@ -2781,12 +2697,8 @@ export class ModesProcessor extends ComponentBase {
 						message: await t("DEBUG_MODE_ROOT_CONTRIBUTOR", { mode, functionName: defaultFunc.name || "anonymous" })
 					});
 				}
-				// ownership handler is always registered when enabled; IF FALSE unreachable.
-				/* v8 ignore else */
 				if (this.slothlet.handlers.ownership) {
 					this.slothlet.handlers.ownership.register({
-						// moduleID always provided; fallback unreachable.
-						/* v8 ignore next */
 						moduleID: moduleID || file.moduleID,
 						apiPath: memberPath(moduleName, file.path),
 						source: "core",
@@ -2815,12 +2727,9 @@ export class ModesProcessor extends ComponentBase {
 				for (let ofIndex = 0, ofList = rootContributors; ofIndex < ofList.length; ofIndex++) {
 					const { moduleName, file, defaultFunc } = ofList[ofIndex];
 					const modes_rootApiPath = memberPath(moduleName, file.path);
-					// moduleID always provided; fallback unreachable.
-					const modes_rootModuleID = /* v8 ignore next */ moduleID || file.moduleID;
+					const modes_rootModuleID = moduleID || file.moduleID;
 					const modes_rootAssigned = await this.#assignWithRoutineRevert(modes_rootApiPath, modes_rootModuleID, (registerWrapper) => {
 						// Wrap in UnifiedWrapper if needed
-						// shouldWrap=false requires populateDirectly=true + lazy mode (never in tests); IF FALSE unreachable.
-						/* v8 ignore else */
 						if (shouldWrap) {
 							const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 								mode: effectiveMode,
@@ -2838,11 +2747,8 @@ export class ModesProcessor extends ComponentBase {
 								collisionModeOverride: modes_effectiveCollisionMode
 							});
 						}
-						// Unreachable in practice: this block only runs when isRoot=true (root contributors
-						// post-processing). At root level, populateDirectly is always false, so
-						// shouldWrap = !(effectiveMode==="lazy" && false) = true. The else branch
-						// (shouldWrap=false) can never fire here.
-						/* v8 ignore next */
+						// Unwrapped: a root level the builds make is never populated directly, so this runs only for a
+						// direct processFiles() call asking for a lazy root populated directly. The function itself.
 						return this.slothlet.builders.apiAssignment.assignToApiPath(targetApi, moduleName, defaultFunc, {
 							useCollisionDetection: true,
 							config: this.slothlet.config,
@@ -2920,8 +2826,6 @@ export class ModesProcessor extends ComponentBase {
 				this.slothlet.debug("modes", {
 					key: "DEBUG_MODE_MATERIALIZE_FUNCTION_STARTING",
 					dir: dir.name,
-					// dir.children.files is always present; || 0 fallback unreachable.
-					/* v8 ignore next */
 					fileCount: dir.children.files?.length || 0
 				});
 			}
@@ -2931,10 +2835,10 @@ export class ModesProcessor extends ComponentBase {
 			// Compute actual subdirectory sourceFolder path
 			// If parent sourceFolder exists, append this directory name
 			// Otherwise use config dir as base
-			// sourceFolder is always provided by callers; config?.base fallback unreachable.
+			// The builds always pass sourceFolder; a direct call that leaves it out gets the config base.
 			const actualSourceFolder = sourceFolder
 				? regExpReplace(/\\/g, `${sourceFolder}/${dir.sourceName ?? dir.name}`, "/")
-				: /* v8 ignore next */ regExpReplace(/\\/g, `${this.slothlet.config?.base}/${dir.sourceName ?? dir.name}`, "/");
+				: regExpReplace(/\\/g, `${this.slothlet.config?.base}/${dir.sourceName ?? dir.name}`, "/");
 
 			// Compute parent API path prefix - strip the last segment (which is this directory)
 			// e.g., if this wrapper is 'lookup.config', and we're materializing 'config' directory,
@@ -3083,8 +2987,6 @@ export class ModesProcessor extends ComponentBase {
 										moduleID: moduleID,
 										filePath: file.path,
 										exportPath: this.slothlet.handlers.ownership?.resolveExportPath(file.path, value) ?? null,
-										// sourceFolder is always passed by every call site; config?.base fallback is never evaluated.
-										/* v8 ignore next */
 										sourceFolder: sourceFolder || this.slothlet.config?.base
 									});
 								}
@@ -3431,9 +3333,7 @@ export class ModesProcessor extends ComponentBase {
 		});
 
 		// Set collision mode from parent (api.add config or parent wrapper's collision mode)
-		// collisionMode is always provided by the parent buildAPI call; a falsy value would
-		// only occur if invoked directly without a config, which never happens in production.
-		/* v8 ignore else */
+		// The builds always pass one; a direct call given none leaves the wrapper's own default.
 		if (collisionMode) {
 			wrapper.____slothletInternal.state.collisionMode = collisionMode;
 		}
@@ -3453,9 +3353,8 @@ export class ModesProcessor extends ComponentBase {
 				const ofEntry = ofList[ofIndex],
 					k = ofEntry[0],
 					v = ofEntry[1];
-				// Module export keys are always strings and never a framework-reserved name (the loader refuses
-				// one); false branch unreachable. A member named with a leading underscore is the module's own.
-				/* v8 ignore else */
+				// The loader refuses a framework-reserved export name, so the builds never pass one; a direct call
+				// can, and the key is left off the wrapper. A member named with a leading underscore is the module's own.
 				if (typeof k === "string" && !isFrameworkReservedKey(k)) {
 					Objects.defineProperty(wrapper, k, { __proto__: null, value: v, writable: false, enumerable: true, configurable: true });
 				}
