@@ -1146,8 +1146,6 @@ export class ModesProcessor extends ComponentBase {
 								});
 							}
 							// CRITICAL: Wrap the object so all its functions get context wrapping
-							// shouldWrap=false requires populateDirectly=true + lazy mode (never in tests); IF FALSE unreachable.
-							/* v8 ignore else */
 							if (shouldWrap) {
 								// An array node serves its members through its array, so when sibling files will attach, the
 								// array gets a layer to hold them beside its elements, as a self-named array default does; the
@@ -1205,6 +1203,10 @@ export class ModesProcessor extends ComponentBase {
 								api[categoryName] = modes_case1Proxy;
 								targetApi = api[categoryName];
 							} else {
+								// shouldWrap is false only for a lazy level populated directly (a direct processFiles() call): the
+								// level then holds the module's own object, as Case 2 below holds the module's own value.
+								api[categoryName] = exportedValue;
+								targetApi = api[categoryName];
 								this.slothlet.debug("modes", {
 									key: "DEBUG_MODE_SINGLE_FILE_FOLDER_WRAPPED",
 									categoryName,
