@@ -738,8 +738,9 @@ export function MaterializeLayer(Base) {
 				// Skip all framework-reserved keys — user module properties with any prefix are fine.
 				for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
-					// Wrapper own keys are user-facing API names; INTERNAL_KEYS never appear as own enumerable keys.
-					/* v8 ignore next */
+					// Every INTERNAL_KEYS name carries the framework prefix, which adoption and the set trap refuse, so a wrapper's
+					// own enumerable keys hold none of them. Kept as a guard; no test puts one there.
+					/* v8 ignore if */
 					if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) continue;
 					if (key in extractFullImpl_result) continue; // Already from ____impl (not depleted for this key)
 
@@ -830,8 +831,10 @@ export function MaterializeLayer(Base) {
 				// Update wrapper's filePath if not yet set.
 				// This handles lazy folder wrappers that import a file - the file path is
 				// stored on the impl by modes-processor and needs to be promoted to the wrapper.
-				// impl.____filePath is never set by any internal code path; this branch is structurally unreachable.
-				/* v8 ignore next */
+				// Slothlet never writes ____filePath onto an impl, and a named export of that name is refused at load
+				// (MODULE_RESERVED_EXPORT). A default-exported object holding one would still get here on a node with no file
+				// path; the suite builds no such node.
+				/* v8 ignore if */
 				if (!this.____slothletInternal.filePath && this.____slothletInternal.impl && this.____slothletInternal.impl.____filePath) {
 					this.____slothletInternal.filePath = this.____slothletInternal.impl.____filePath;
 					this.____slothlet.debug("wrapper", {
@@ -1050,7 +1053,7 @@ export function MaterializeLayer(Base) {
 				const descriptor = Reflect.getOwnPropertyDescriptor(holder, key);
 				// The callers read this wrapper from the same slot before the load, so it holds one of its proxies as data; the
 				// slot can still change while the node loads (code the load runs writes it), which the suite does not drive.
-				/* v8 ignore next */
+				/* v8 ignore if */
 				if (!descriptor || !("value" in descriptor) || resolveWrapper(descriptor.value) !== this) return;
 				if (descriptor.value === current) return;
 				Objects.defineProperty(holder, key, { __proto__: null, ...descriptor, value: current });
@@ -1195,8 +1198,9 @@ export function MaterializeLayer(Base) {
 				// Invalidate and clear all child wrappers
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
-					// All own properties are user-facing API names; internal state lives in #internal (private field), never in own keys.
-					/* v8 ignore next */
+					// A reserved name among the wrapper's own keys is framework state, not a member, and is left alone. The suite
+					// resets no wrapper holding one.
+					/* v8 ignore if */
 					if (isFrameworkReservedKey(key)) {
 						continue;
 					}
@@ -1206,8 +1210,9 @@ export function MaterializeLayer(Base) {
 						childRaw.___invalidate();
 					}
 					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
-					// Child properties are always set configurable:true; non-configurable branch is unreachable.
-					/* v8 ignore next */
+					// Adoption defines every child configurable. One that isn't is left in place rather than throwing; the suite
+					// resets no node holding one.
+					/* v8 ignore else */
 					if (descriptor?.configurable) {
 						delete this[key];
 					}
@@ -1232,8 +1237,8 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
 
 				// Clear waiting proxy caches - stale references from previous materialization.
-				// waitingProxyCache is always initialized to a Map in the constructor; null check is unreachable.
-				/* v8 ignore next */
+				// Unreachable else: the constructor sets waitingProxyCache to a Map and nothing reassigns it. Kept as a guard.
+				/* v8 ignore else */
 				if (this.____slothletInternal.waitingProxyCache) {
 					MapMethods.clear(this.____slothletInternal.waitingProxyCache);
 				}
@@ -1615,8 +1620,9 @@ export function MaterializeLayer(Base) {
 						continue;
 					}
 					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
-					// ___adoptImplChildren always sets child properties with configurable:true; non-configurable branch is unreachable.
-					/* v8 ignore next */
+					// Adoption defines every child configurable. One that isn't is left in place rather than throwing; the suite
+					// invalidates no node holding one.
+					/* v8 ignore else */
 					if (descriptor?.configurable) {
 						delete this[key];
 					}
@@ -1655,7 +1661,7 @@ export function MaterializeLayer(Base) {
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT_START",
 					apiPath: this.____slothletInternal.apiPath,
-					// Every wrapper is assigned a unique id at construction; "no-id" fallback is unreachable.
+					// The id is a random base-36 slice, empty only when Math.random() returns exactly 0, which the suite never sees.
 					/* v8 ignore next */
 					wrapperId: this.____slothletInternal.id || "no-id",
 					preExistingKeys: ArrayMethods.join(preExistingKeys, ","),
@@ -1840,23 +1846,22 @@ export function MaterializeLayer(Base) {
 					if (skipKeys && typeof key === "string" && SetMethods.has(skipKeys, key)) {
 						continue;
 					}
-					// DEFENSIVE: ____impl might have changed during iteration (shouldn't happen, but safety first)
-					// `impl` does not change during iteration; this guard is structurally unreachable.
-					/* v8 ignore start */
+					// ____impl changes under this loop only if code the loop runs replaces this node's value; the walk then stops.
+					// The suite drives no such case.
+					/* v8 ignore if */
 					if (
 						!this.____slothletInternal.impl ||
 						(typeof this.____slothletInternal.impl !== "object" && typeof this.____slothletInternal.impl !== "function")
 					) {
 						break;
 					}
-					/* v8 ignore stop */
 					const descriptor = Objects.getOwnPropertyDescriptor(this.____slothletInternal.impl, key);
-					// `Object.keys(impl)` only returns own enumerable properties that always have a descriptor; `!descriptor` is unreachable.
-					/* v8 ignore start */
+					// The keys come from the impl's own keys (or a composition layer's held keys), each of which has a descriptor; a
+					// key gone by now means code run above removed it, which the suite does not drive.
+					/* v8 ignore if */
 					if (!descriptor) {
 						continue;
 					}
-					/* v8 ignore stop */
 					// A callable `then` would make the node awaitable (#571); the guard above already refused one the
 					// impl holds or inherits, so this only meets a nested shape's. A `then` holding data (a JSON
 					// Schema `if`/`then`/`else`) is an ordinary member. It runs before the non-enumerable skip
@@ -1922,9 +1927,9 @@ export function MaterializeLayer(Base) {
 					// Use hasOwn to avoid matching ComponentBase prototype getters (config, debug)
 					if (hasOwn(this, key) && !isFrameworkReservedKey(key)) {
 						// Check if this is a collision-merged property (from file)
-						// Skip logging if key is a symbol
-						// Symbol keys are not used as API module names in practice.
-						/* v8 ignore next */
+						// A symbol key has no text for the log line. No test adopts a symbol-keyed member into a node that already
+						// holds that key.
+						/* v8 ignore else */
 						if (typeof key !== "symbol") {
 							this.____slothlet.debug("wrapper", {
 								key: "DEBUG_MODE_ADOPT_CHECK",
@@ -1944,8 +1949,8 @@ export function MaterializeLayer(Base) {
 							// The file's version takes precedence - do NOT update with the folder's version.
 							// Exception: when forceReuseChildren=true (explicit ___setImpl call), the caller
 							// is deliberately overriding - propagate to all child wrappers regardless.
-							// Symbol keys are not used as API module names in practice.
-							/* v8 ignore next */
+							// A symbol key has no text for the log line. No test collision-merges a symbol-keyed member.
+							/* v8 ignore else */
 							if (typeof key !== "symbol") {
 								this.____slothlet.debug("wrapper", {
 									key: "DEBUG_MODE_ADOPT_SKIP_COLLISION_MERGED",
@@ -1953,8 +1958,9 @@ export function MaterializeLayer(Base) {
 									propKey: key
 								});
 							}
-							// `descriptor.configurable` is always true for module-exported properties; non-configurable props are unreachable here.
-							/* v8 ignore next */
+							// The impl is a copy whose members are configurable, so the member comes off it. A non-configurable one (an
+							// impl that isn't a copy) stays; the suite collision-merges none.
+							/* v8 ignore else */
 							if (descriptor.configurable) {
 								delete this.____slothletInternal.impl[key];
 							}
@@ -1963,8 +1969,9 @@ export function MaterializeLayer(Base) {
 						// Property exists but is NOT collision-merged
 						// This could be from a previous materialization or folder children that should coexist
 						// DON'T skip - fall through to add folder child alongside file properties
-						// Symbol keys are not used as API module names in practice.
-						/* v8 ignore next */
+						// A symbol key has no text for the log line. No test adopts a symbol-keyed member into a node that already
+						// holds that key.
+						/* v8 ignore else */
 						if (typeof key !== "symbol") {
 							this.____slothlet.debug("wrapper", {
 								key: "DEBUG_MODE_ADOPT_ALLOW_NOT_COLLISION_MERGED",
@@ -2020,9 +2027,8 @@ export function MaterializeLayer(Base) {
 						if (resolveWrapper(value) !== null) {
 							// Extract the raw impl from the new wrapper proxy or raw wrapper instance.
 							const newWrapper = resolveWrapper(value);
-							// `newWrapper` is always truthy here because the outer guard `resolveWrapper(value) !== null` already passes.
-							/* v8 ignore next */
-							let rawImpl = newWrapper ? newWrapper.____slothletInternal.impl : null;
+							// Unreachable null arm: the outer guard already resolved `value` to a wrapper. Kept as a guard.
+							let rawImpl = newWrapper ? newWrapper.____slothletInternal.impl : /* v8 ignore next */ null;
 
 							// CRITICAL: ____impl may be depleted - ___adoptImplChildren moves children from
 							// ____impl onto the wrapper as own properties and deletes them from ____impl.
@@ -2036,8 +2042,9 @@ export function MaterializeLayer(Base) {
 								filterList(Objects.keys(rawImpl), (k) => !isFrameworkReservedKey(k)).length === 0
 							) {
 								const wrapperOwnKeys = filterList(Objects.keys(newWrapper), (k) => !isFrameworkReservedKey(k));
-								// A depleted impl always means the wrapper has its own keys (those being the "depletees"); `length===0` is unreachable.
-								/* v8 ignore next */
+								// A node over an empty object has no own keys either, and its impl is used as it is. The suite reuses no
+								// child over such a node.
+								/* v8 ignore else */
 								if (wrapperOwnKeys.length > 0) {
 									rawImpl = UnifiedWrapper._extractFullImpl(newWrapper);
 								}
@@ -2063,8 +2070,8 @@ export function MaterializeLayer(Base) {
 								// state using ___resetLazy for proper cleanup (clears stale ____impl,
 								// children, caches, and inFlight flag before swapping materializeFunc).
 								const existingChildWrapper = resolveWrapper(existingChild);
-								// `existingChild` is always a valid wrapper proxy here, so `resolveWrapper` is always non-null.
-								/* v8 ignore next */
+								// Unreachable else: this branch runs only once `existingChild` resolved to a wrapper. Kept as a guard.
+								/* v8 ignore else */
 								if (existingChildWrapper) {
 									existingChildWrapper.___resetLazy(
 										newWrapper.____slothletInternal.materializeFunc,
@@ -2094,8 +2101,8 @@ export function MaterializeLayer(Base) {
 							resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(resolveWrapper(existingChild), value, true);
 							wrapped = existingChild;
 						}
-						// Symbol keys are not used as API module names in practice.
-						/* v8 ignore next */
+						// A symbol key has no text for the log line. No test reuses a child under a symbol key.
+						/* v8 ignore else */
 						if (typeof key !== "symbol") {
 							this.____slothlet.debug("wrapper", {
 								key: "DEBUG_MODE_ADOPT_REUSE_CHILD_WRAPPER",
@@ -2137,8 +2144,8 @@ export function MaterializeLayer(Base) {
 						// existingDescriptor is always null/undefined when existing !== wrapped; the && branch never evaluates.
 						/* v8 ignore next */
 						if (existing === wrapped || (existingDescriptor && !existingDescriptor.configurable)) {
-							// Symbol keys are not used as API module names in practice.
-							/* v8 ignore next */
+							// A symbol key has no text for the log line. No test meets an already-placed child under a symbol key.
+							/* v8 ignore else */
 							if (typeof key !== "symbol") {
 								this.____slothlet.debug("wrapper", {
 									key:
@@ -2176,8 +2183,9 @@ export function MaterializeLayer(Base) {
 								});
 							}
 						}
-						// `keepImplProperties` is always false when called from ___setImpl; this guard is unreachable.
-						/* v8 ignore next */
+						// A function's impl keeps its members (keepImplProperties), as above; no test stores a builtin member of a
+						// function this way.
+						/* v8 ignore else */
 						if (descriptor.configurable && !keepImplProperties && this.____slothletInternal.impl) {
 							delete this.____slothletInternal.impl[key];
 						}
@@ -2263,8 +2271,9 @@ export function MaterializeLayer(Base) {
 						if (!SetMethods.has(observedKeys, key)) {
 							const existing = this[key];
 							const existingRaw = resolveWrapper(existing);
-							// In the cleanup path, `existing` is always a wrapper proxy (it was defined from a prior ___setImpl); `existingRaw` is never null here.
-							/* v8 ignore next */
+							// A key left from the old value that holds a plain value (a primitive or builtin stored as is) has no node
+							// to invalidate. The suite drops no such key on a re-adopt.
+							/* v8 ignore else */
 							if (existingRaw) {
 								existingRaw.___invalidate();
 							}
@@ -2325,7 +2334,7 @@ export function MaterializeLayer(Base) {
 				const descriptor = Reflect.getOwnPropertyDescriptor(source, key);
 				// The caller passes one of the source's own enumerable keys. A module's Proxy function whose traps disagree can
 				// still describe none for it; that case is guarded, and the suite composes no such module.
-				/* v8 ignore next */
+				/* v8 ignore if */
 				if (descriptor === undefined) return;
 				if (!("value" in descriptor)) {
 					defineAdoptedAccessor(this, key, descriptor);
@@ -2601,12 +2610,11 @@ export function MaterializeLayer(Base) {
 				try {
 					nestedWrapper = new UnifiedWrapper(this.____slothlet, {
 						mode: "eager",
-						// `apiPath` is always non-empty for nested wrappers; symbol keys are not used for API paths.
-						/* v8 ignore start */
+						// The one wrapper with an empty apiPath is the root function's leaf (unified-wrapper/root), built with its
+						// children deferred; the suite builds no child below it.
 						apiPath: this.____slothletInternal.apiPath
 							? `${this.____slothletInternal.apiPath}.${typeof key === "symbol" ? String(key) : key}`
-							: String(key),
-						/* v8 ignore stop */
+							: /* v8 ignore next */ String(key),
 						initialImpl: childImpl,
 						isCallable: typeof childImpl === "function",
 						filePath: childFilePath,
