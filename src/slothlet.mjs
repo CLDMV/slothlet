@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T19:02:19-08:00 (1795921339)
+ *	@Last modified time: 2026-11-28T22:11:45-08:00 (1795932705)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4741,11 +4741,13 @@ class Slothlet {
 	/**
 	 * Get current API
 	 * @returns {Object} Bound API object
+	 * @throws {SlothletError} INSTANCE_SHUT_DOWN once the instance has shut down, INSTANCE_NOT_LOADED when it never loaded.
 	 * @public
 	 */
 	getAPI() {
 		if (!this.isLoaded) {
-			throw new SlothletError("INSTANCE_NOT_LOADED", {
+			// A shut-down instance says so; one that never loaded is told to load (#1064).
+			throw new SlothletError(this.____ended === true ? "INSTANCE_SHUT_DOWN" : "INSTANCE_NOT_LOADED", {
 				operation: ["slothlet", "diag", "api"]
 			});
 		}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T14:38:28-08:00 (1795905508)
+ *	@Last modified time: 2026-11-28T22:11:35-08:00 (1795932695)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3605,7 +3605,7 @@ export class ApiManager extends ComponentBase {
 
 		const { metadata = {}, ...restOptions } = effectiveOptions;
 		if (!this.slothlet || !this.slothlet.isLoaded) {
-			throw new this.SlothletError("INSTANCE_NOT_LOADED", {
+			throw new this.SlothletError(this.slothlet?.____ended === true ? "INSTANCE_SHUT_DOWN" : "INSTANCE_NOT_LOADED", {
 				operation: ["slothlet", "api", "add"]
 			});
 		}
@@ -5179,6 +5179,14 @@ export class ApiManager extends ComponentBase {
 			});
 		}
 
+		// Refused before the lookup: a shut-down instance has no ownership records left, so the lookup would answer "not
+		// found" instead of naming the shutdown (#1064).
+		if (!this.slothlet || !this.slothlet.isLoaded) {
+			throw new this.SlothletError(this.slothlet?.____ended === true ? "INSTANCE_SHUT_DOWN" : "INSTANCE_NOT_LOADED", {
+				operation: ["slothlet", "api", "remove"]
+			});
+		}
+
 		// Two-argument form remove(moduleID, apiPath): scope removal to a single node the module owns,
 		// rather than the whole module (by id) or whole subtree (by path). When set, pathOrModuleId is
 		// resolved strictly as a moduleID and only its node at `scopedApiPath` is removed.
@@ -5262,12 +5270,6 @@ export class ApiManager extends ComponentBase {
 			apiPath = isModuleId ? null : pathOrModuleId;
 			moduleID = isModuleId ? splitText(pathOrModuleId, MODULE_ID_SEPARATOR)[0] : null;
 		}
-		if (!this.slothlet || !this.slothlet.isLoaded) {
-			throw new this.SlothletError("INSTANCE_NOT_LOADED", {
-				operation: ["slothlet", "api", "remove"]
-			});
-		}
-
 		// Module code removing writes at every path the removal reaches, all checked before anything changes (#625). A
 		// replay, or the framework undoing its own failed add, records no history and is not the module's.
 		if (recordHistory) {
@@ -5945,7 +5947,7 @@ export class ApiManager extends ComponentBase {
 	async reloadApiComponent(params) {
 		const { apiPath, moduleID, options } = params || {};
 		if (!this.slothlet || !this.slothlet.isLoaded) {
-			throw new this.SlothletError("INSTANCE_NOT_LOADED", {
+			throw new this.SlothletError(this.slothlet?.____ended === true ? "INSTANCE_SHUT_DOWN" : "INSTANCE_NOT_LOADED", {
 				operation: ["slothlet", "api", "reload"]
 			});
 		}
