@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:45-08:00 (1795869045)
+ *	@Last modified time: 2026-11-29T10:44:46-08:00 (1795977886)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,7 +53,9 @@ import {
 	SetMethods,
 	Symbol,
 	WeakMap,
-	WeakMapMethods
+	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 
@@ -132,7 +134,10 @@ const FAMILY = Objects.freeze({
  * one-shot) or is cleared. Object handles (Node's) are kept weakly, number handles (a browser's) until released. `ids`
  * holds the id a held object handle answered when code turned it into a primitive (Node's timers, which a clearing
  * function then takes by that id, see {@link runtime_patchHandleId}), and `idOf` the other way, until it is released.
- * @type {Record<string, {objects: WeakMap<object, Function>, numbers: Map<number, Function>, ids: Map<string, object>|null, idOf: WeakMap<object, string>|null}>}
+ * Both stay while the patch is off: a run kept across a `restart()`, which turns the patch off and on again, still
+ * clears its timers by those ids. `ids` reaches each handle weakly, so a timer cleared while the patch is off is not
+ * kept for it.
+ * @type {Record<string, {objects: WeakMap<object, Function>, numbers: Map<number, Function>, ids: Map<string, WeakRef<object>>|null, idOf: WeakMap<object, string>|null}>}
  * @private
  */
 const HELD = { __proto__: null };
@@ -170,8 +175,11 @@ function runtime_takeHandle(family, handle) {
 		}
 		// Node takes a timer by the id its handle answered as a primitive (`clearTimeout(+timer)`), as a number or a string.
 		if (release === undefined && held.ids !== null) {
-			const object = MapMethods.get(held.ids, "" + handle);
+			const reference = MapMethods.get(held.ids, "" + handle);
+			const object = reference === undefined ? undefined : WeakRefMethods.deref(reference);
 			if (object !== undefined) return runtime_takeHandle(family, object);
+			// A handle collected since: nothing is left to release, and its id says nothing more.
+			if (reference !== undefined) MapMethods.delete(held.ids, "" + handle);
 		}
 	} else if (handle !== null && (typeof handle === "object" || typeof handle === "function")) {
 		release = WeakMapMethods.get(held.objects, handle);
@@ -499,7 +507,7 @@ function runtime_patchHandleId(proto, family) {
 				(held.idOf === null || !WeakMapMethods.has(held.idOf, this))
 			) {
 				const name = "" + id;
-				MapMethods.set((held.ids ??= new Map()), name, this);
+				MapMethods.set((held.ids ??= new Map()), name, new WeakRef(this));
 				WeakMapMethods.set((held.idOf ??= new WeakMap()), this, name);
 			}
 			return id;
@@ -642,13 +650,8 @@ function disableSchedulerPatching() {
 
 	patched.length = 0;
 	SetMethods.clear(patchedHandleTypes);
-	// The ids of handles still held: the unpatched clearing functions release nothing by them any more.
-	for (const family in HELD) {
-		const held = HELD[family];
-		if (held.ids !== null) MapMethods.clear(held.ids);
-		held.ids = null;
-		held.idOf = null;
-	}
+	// The ids of handles still held stay (see HELD): a run kept across a restart, which turns the patch on again, clears
+	// its timers by them.
 	if (TIMERS !== null) SYNC_BUILTIN_ESM_EXPORTS?.();
 	isPatchingEnabled = false;
 }
