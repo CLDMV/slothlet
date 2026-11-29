@@ -314,10 +314,26 @@ api.widget(); // ✅ callable
 api.widget.widget === api.widget; // ✅ self-reference preserved, not re-flattened
 ```
 
+An object that refers to itself, or to an object above it in the same file, keeps that identity the same way:
+
+```javascript
+// File: thing.mjs
+const thing = { a: 1, child: { n: 2 } };
+thing.loop = thing;
+thing.child.up = thing;
+export default thing;
+
+api.thing.loop === api.thing; // ✅ the node itself, not a new node one level down
+api.thing.child.up === api.thing; // ✅ the node further up
+```
+
+Only the node's own path and the paths above it count, so an object that two files both export is not taken for a cycle.
+
 **Technical Implementation**:
 
 - **Self-reference (function)**: [C01](API-RULES/API-RULES-CONDITIONS.md#c01) - `#checkSelfReferential` (`mod[moduleName] === mod`) → `shouldFlatten: false`
 - **Self-reference (non-function)**: [C09a](API-RULES/API-RULES-CONDITIONS.md#c09a) - self-referential non-function handling
+- **Identity of a member that refers back**: `nodeInCycle()` in `src/lib/handlers/unified-wrapper/nodes.mjs` - a function member that is the node's own function or an ancestor's, or an object member that is the module's object behind the node or an ancestor, is that node
 
 **Source Code Location**: `src/lib/processors/flatten.mjs` - `getFlatteningDecision()` (`#checkSelfReferential`)
 
