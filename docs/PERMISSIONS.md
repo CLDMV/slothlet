@@ -407,7 +407,7 @@ Defining a function, storing it, returning it or passing it checks nothing. Wher
   //                                     "precise": allowed; "fast": refused (the stack cannot tell it from made)
   ```
 
-  To lend on purpose, a module pins the function with `self.slothlet.pin(fn)`, which runs as the module that pinned it whoever calls it, or exposes a leaf: calling `self.bag.read()` is a call of `bag`'s, checked as one.
+  To lend on purpose, a module pins the function with `self.slothlet.pin(fn)` (with the host's grant, see [`pin` … — the host's](#pin-pincaller-pinas-and-bind--the-hosts)), which runs as the module that pinned it whoever calls it, or the host pins it with [`pin.as`](HOOKS.md#apislothletpinaspath--a-host-made-pinner), or the module exposes a leaf: calling `self.bag.read()` is a call of `bag`'s, checked as one.
 
 - **A call runs with the callee's rights.** Rules are per hop: a module that may call `bag.read` gets what `bag.read` returns, whatever `bag.read` itself had to reach to produce it. That is what a service is, and it holds however the caller came by the leaf's function. A module's **exported function handed out as it is** counts as a call of that function's api node: whoever runs it has to be allowed to call the leaf, and it then runs with the leaf's rights, exactly as `self.bag.read()` does. Under `"precise"` the function comes back as the node itself; under `"fast"`, and for one nested in returned data, it is recognised when it runs, by where its export is declared. A **private** function (one no export names) is the case above: it lends nothing.
 
@@ -1792,31 +1792,39 @@ As with every built-in call rule, these apply only while the permission system i
 
 ### Other `slothlet.*` Routes Are Gated Too
 
-The entire `slothlet` namespace is wrapped by an internal route proxy, so every `slothlet.*` member a module calls through `self` is a permission-gated route — including the caller-identity utilities `slothlet.pin` and `slothlet.bind` (see [Caller Identity in Callbacks](HOOKS.md#caller-identity-in-callbacks)).
+The entire `slothlet` namespace is wrapped by an internal route proxy, so every `slothlet.*` member a module calls through `self` is a permission-gated route — including the caller-identity utilities `slothlet.pin` and `slothlet.bind`, which are the host's (see below and [Caller Identity in Callbacks](HOOKS.md#caller-identity-in-callbacks)).
 
-`slothlet.pin` and `slothlet.bind` are **allowed by default** via built-in rules — they grant no security-sensitive access, they only pin a callback's caller identity, which _strengthens_ enforcement. So even a `policy: "deny"` configuration can use them without an explicit allow rule:
+`slothlet.node` and `slothlet.same` are allowed by default: the first reports what slothlet knows about a node and checks the read of the target itself, the second only compares two values the caller already holds (see [Telling two values apart](#telling-two-values-apart-slothletsame)).
+
+#### `pin`, `pin.caller`, `pin.as` and `bind` — the host's
+
+The caller-identity utilities are **the host's**. A callback that `slothlet.pin` or `slothlet.pin.caller` pins, or that `slothlet.bind` binds, runs with the standing of whoever made it (its module, or that module's caller) wherever it ends up, so module code may make one only when the host says so. Built-in rules deny all four to every module:
 
 ```javascript
 // Built-in rules registered for every instance:
-{ caller: "**", target: "slothlet.pin",  effect: "allow" }
-{ caller: "**", target: "slothlet.bind", effect: "allow" }
-```
-
-`slothlet.node` and `slothlet.same` are allowed by default the same way: the first reports what slothlet knows about a node and checks the read of the target itself, the second only compares two values the caller already holds (see [Telling two values apart](#telling-two-values-apart-slothletsame)).
-
-A more specific user rule can still deny them for a particular module if needed. The whole point of `pin` is downstream of this: the callback it returns runs with the caller identity set to the **registering** module, so permission rules keyed to that module match instead of failing against whatever module's async context happened to be ambient when the callback fired.
-
-`slothlet.pin.caller` is the exception: it is **denied by default**. It pins the current leaf's _caller_ onto a callback, so the callback acts as another module (or, when the leaf was called from the host, as the host) — a privilege, not a strengthening. The built-in allow on `slothlet.pin` is an exact-path rule and does not cover it. The host grants it to the service modules that run callbacks on their callers' behalf; this holds under both `policy: "allow"` and `"deny"`:
-
-```javascript
-// Built-in rule registered for every instance:
+{ caller: "**", target: "slothlet.pin",        effect: "deny" }
 { caller: "**", target: "slothlet.pin.caller", effect: "deny" }
-
-// Host grant — let the scheduler run jobs as the modules that scheduled them:
-{ caller: "scheduler.**", target: "slothlet.pin.caller", effect: "allow" }
+{ caller: "**", target: "slothlet.pin.as",     effect: "deny" }
+{ caller: "**", target: "slothlet.bind",       effect: "deny" }
 ```
 
-A module without the grant gets `PERMISSION_DENIED`. See [`pin.caller`](HOOKS.md#selfslothletpincallerfn--pin-the-leafs-caller).
+- **Enforced with the permission system off too.** Like the rules on `slothlet.permissions.control.**` and `.principal.**`, these are evaluated under `"off"` (the default, with no `permissions` config), not only under `"on"` and `"strict"`. Only `"disabled"` lifts them.
+- **The host is not gated.** Host code calls `api.slothlet.pin(fn)` and `api.slothlet.bind(fn)` freely. Host code that runs inside a module's call (a function the host handed a module's `activate`, say) is attributed to that module, though, and is refused like the module's own code: pin from host code with [`pin.as`](HOOKS.md#apislothletpinaspath--a-host-made-pinner) instead.
+- **Only the host grants them.** An allow counts only from the host's own rules: the `slothlet()` config, a `rules.add` made by host code, or the `permissions` of an `api.add` host code makes. Name the leaf that pins, and the utility it uses:
+
+  ```javascript
+  // Let the scheduler pin its own jobs, and run its callers' jobs as those callers:
+  { caller: "scheduler.service.every", target: "slothlet.pin.caller", effect: "allow" }
+  { caller: "scheduler.service.everyAsSelf", target: "slothlet.pin", effect: "allow" }
+  ```
+
+- **A rule module code writes cannot grant or change them.** A rule naming one of them by its literal prefix (`slothlet.pin`, `slothlet.pin.caller`, `slothlet.pin.as`, `slothlet.pin.**`, `slothlet.bind`, with or without an access level) in a module's manifest, a `rules.add` module code makes, or the `permissions` of an `api.add` module code makes, is refused with `PERMISSION_RULE_HOST_ONLY`; in a manifest that fails the whole mount, before anything is mounted. A broader rule a module may register (`slothlet.**`, `**`) is kept, but never grants one of these: for them, only host rules decide.
+- **`pin` and `bind` check inside the function too**, as `pin.caller` always has: a plain reference to one that the host hands a module is still refused when that module calls it.
+- **`hook.on` and `event.on` still pin.** A module's hook handler and event listener are pinned to the module that registered them through those managers, not through `slothlet.pin`, so registering one needs no grant. Registration is checked against the registering module, so a handler runs with that module's standing and no more.
+
+`pin.as(path)` is host code only by construction: made while any module call is running, it is refused with `PERMISSION_DENIED` in every mode but `"disabled"`, whatever the rules say. See [`pin.as`](HOOKS.md#apislothletpinaspath--a-host-made-pinner).
+
+A module without a grant gets `PERMISSION_DENIED`. See [Caller Identity in Callbacks](HOOKS.md#caller-identity-in-callbacks).
 
 `slothlet.metadata.caller` and `slothlet.metadata.self` are **allowed by default** for the same reason. They reveal identity only — which module is calling this one, and which module this is — and grant no data or control access; they are what a module needs to [authorize or scope by its caller](./METADATA.md#selfslothletmetadatacaller) under a `policy: "deny"` configuration:
 
@@ -1960,6 +1968,7 @@ A module of one instance that calls into another's api (through a reference the 
 | `PERMISSION_DENIED`               | A call or a module write was blocked by a permission rule. Includes `caller` and `target` in the error context; a write's target carries the `:write` suffix.                                                                                                   |
 | `PERMISSION_SELF_MODIFY`          | A module attempted to remove its own permission rule. Includes `id` and `module` in its details.                                                                                                                                                                |
 | `PERMISSION_RULE_INVALID`         | A malformed rule was passed to `rules.add()`. Includes `reason` and `received`.                                                                                                                                                                                 |
+| `PERMISSION_RULE_HOST_ONLY`       | A rule module code wrote (a manifest's, a module's `rules.add`, or the `permissions` of a module's `api.add`) names `slothlet.pin`, `slothlet.pin.caller`, `slothlet.pin.as` or `slothlet.bind`; only the host grants those. Includes `target`.                 |
 | `PERMISSION_RULE_UNKNOWN_TARGET`  | A rule's target starts with `slothlet.` or `capability:` and names nothing that exists (see [Targets in slothlet's own space are checked](#targets-in-slothlets-own-space-are-checked)). Includes `target` and `capabilities`.                                  |
 | `PERMISSION_CAPABILITY_REFUSED`   | Module code used a [built-in capability](#built-in-capabilities) no rule opens for it, or compiled under a name it may not. Includes `caller`, `capability`, `route`, `reason`, and `reasonCode` (`not-opened`, `unattributed`, `foreign-filename`, `binding`). |
 | `PERMISSION_SEALED`               | A policy-mutating control method (`mode(value)` / `gating.read(value)` / `rules.add` / `rules.remove` / `principal.register` / `principal.unregister`) was called after `control.seal()`.                                                                       |

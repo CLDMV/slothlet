@@ -296,6 +296,29 @@ A rule target's suffix now names which of a call, a read and a write the rule de
 - v4 also refuses, with `PERMISSION_RULE_INVALID` in the same places, a target whose path holds a `:` of its own (`vault.secret:read:write`) or names no path before its suffix (`:write`). Both were accepted before and matched nothing.
 - An `api.add` `permissions` option given as an array or a string, or with an `allow` / `deny` that is not an array, was ignored; v4 refuses it with `INVALID_ARGUMENT` before anything mounts.
 
+### `pin`, `pin.caller` and `bind` are the host's
+
+- v3: `self.slothlet.lockCaller` (now `pin`) and `self.slothlet.bind` were allowed to every module by built-in rules, and a manifest rule could allow `lockCaller.caller` for its own module. With no `permissions` config, none of it was checked.
+- v4: module code calling `self.slothlet.pin`, `pin.caller` or `bind` is refused with `PERMISSION_DENIED`, **with no `permissions` config too** (they are checked under `"off"`, like `control.*` and `principal.*`; only `"disabled"` lifts them). Host code calls them freely.
+- A rule module code writes cannot grant them: a manifest rule, a module's `rules.add`, or the `permissions` of an `api.add` module code makes that names `slothlet.pin`, `slothlet.pin.caller`, `slothlet.pin.as` or `slothlet.bind` is refused with `PERMISSION_RULE_HOST_ONLY` (a manifest's fails the mount). A broad module allow (`slothlet.**`) no longer grants them.
+- Host code that called `api.slothlet.lockCaller(fn)` from inside a module's call (a `register` function handed to an extension's `activate`) is attributed to that module, and is refused too.
+
+To upgrade, do one of these:
+
+```javascript
+// 1. Grant the leaf that pins, in the host's config (works with permissions off too):
+const api = await slothlet({
+	base: "./api",
+	permissions: { mode: "off", rules: [{ caller: "plugins.http.setup", target: "slothlet.pin", effect: "allow" }] }
+});
+
+// 2. Or pin from host code with a pinner bound to the module, and pass the pinned function in:
+const pinHttp = api.slothlet.pin.as("plugins.http");
+await api.plugins.http.setup({ register: (fn) => server.addHook("onRequest", pinHttp(fn)) });
+```
+
+`hook.on` and `event.on` still pin handlers to the registering module with no grant. See [PERMISSIONS.md](./PERMISSIONS.md#pin-pincaller-pinas-and-bind--the-hosts) and [HOOKS.md](./HOOKS.md#apislothletpinaspath--a-host-made-pinner).
+
 ### Code from before `restart()` is refused after it, with permissions on
 
 - v3: a function, bound function, closure or method a module returned before `restart()` kept working afterwards with the rebuilt instance's rights.
@@ -555,7 +578,7 @@ Every method path below hangs off `api.slothlet`, and the permission rule target
 | —                                                      | `api.slothlet.permissions.rules`               | new       | Group, same word as config permissions.rules and event.rules. self.rules() stays under permissions.self.                                                                                                                          |
 | `api.slothlet.permissions.addRule`                     | `api.slothlet.permissions.rules.add`           | moved     | Rule target slothlet.permissions.addRule (built-in reach deny, #625) → slothlet.permissions.rules.add.                                                                                                                            |
 | `api.slothlet.permissions.removeRule`                  | `api.slothlet.permissions.rules.remove`        | moved     |                                                                                                                                                                                                                                   |
-| `api.slothlet.lockCaller`                              | `api.slothlet.pin`                             | renamed   | Rule target slothlet.lockCaller (built-in allow) → slothlet.pin.                                                                                                                                                                  |
+| `api.slothlet.lockCaller`                              | `api.slothlet.pin`                             | renamed   | Rule target slothlet.lockCaller → slothlet.pin, now a built-in deny (host-only).                                                                                                                                                  |
 | `api.slothlet.lockCaller.caller`                       | `api.slothlet.pin.caller`                      | renamed   | Follows lockCaller → pin. Rule target slothlet.lockCaller.caller → slothlet.pin.caller.                                                                                                                                           |
 | `api.slothlet.run`                                     | `api.slothlet.context.run`                     | removed   | Alias removed; use context.run.                                                                                                                                                                                                   |
 | `api.slothlet.scope`                                   | `api.slothlet.context.scope`                   | removed   | Alias removed; use context.scope.                                                                                                                                                                                                 |

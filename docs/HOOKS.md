@@ -819,7 +819,7 @@ Slothlet wraps `EventEmitter` listeners with `AsyncResource` so a listener regis
 
 The failure mode: module B registers an `onRequest` hook. A later request restores module A's async context first (A registered an `upgrade` listener that slothlet pinned to A), the framework then runs the `onRequest` chain, and B's hook executes with the caller identity set to **module A**. A `self.*` call inside B's hook with a permission rule keyed to module B is then denied — the permission system sees module A as the caller.
 
-This is not something slothlet can fix generically: `addHook` is a framework mechanism with no interception point. Instead, two opt-in utilities on `self.slothlet` let a module pin its identity onto a callback.
+This is not something slothlet can fix generically: `addHook` is a framework mechanism with no interception point. Instead, utilities on `slothlet` pin an identity onto a callback. They are **the host's**: module code may use `pin`, `pin.caller` and `bind` only where a host rule grants them, with the permission system off too, and `pin.as` is host code only (see [PERMISSIONS.md](PERMISSIONS.md#pin-pincaller-pinas-and-bind--the-hosts)).
 
 ### `self.slothlet.pin(fn)` — pin caller identity, keep context live
 
@@ -842,6 +842,7 @@ server.addHook(
 - The locked callback's caller identity is frozen, but the request context stays **live** — context set later in the request lifecycle is visible inside it.
 - `this` is forwarded, so framework-supplied `this` (the request/reply or the framework instance) is preserved.
 - Called with no active context (no module wrapper to capture), `pin` is a no-op passthrough — it is meaningful only when called from inside a module.
+- **It needs the host's grant.** Module code calling `pin` is refused with `PERMISSION_DENIED` unless a host rule allows it, for example `{ caller: "b.setup", target: "slothlet.pin", effect: "allow" }`. A module cannot grant it to itself: its manifest, its `rules.add` and the `permissions` of an `api.add` it makes are refused with `PERMISSION_RULE_HOST_ONLY` for a rule naming it. To pin without granting the module anything, the host can make a pinner with [`pin.as`](#apislothletpinaspath--a-host-made-pinner).
 - **Runtime mode matters for async callbacks.** In **async** runtime mode the pinned identity propagates through `AsyncLocalStorage`, so `self.*` calls after an `await` still resolve to the registering module. In **live** runtime mode the pinned caller is held until the callback's promise settles, so `self.*` calls after an `await` resolve to the registering module as well. Live mode carries each `run()` / `scope()` flow across an `await` (in Node, through V8's promise hooks) but not which call picked up, though: while other module calls are suspended at the same time, the resumed callback is attributed from the call stack (see [PERMISSIONS.md → Overlapping calls](./PERMISSIONS.md#runtime-choice--the-permission-boundary)), which holds for cooperative code but is not an enforced guarantee. Use **async** runtime mode for `async` hooks (like the example above) whose locked identity is load-bearing past their first `await`. `bind` is **not** an escape hatch here — it has the same live-mode limitation (see below).
 
 ### `self.slothlet.pin.caller(fn)` — pin the leaf's caller
@@ -870,6 +871,23 @@ self.scheduler.service.every(60_000, () => self.reports.refresh());
 - **Principals compose.** Calls made inside the callback are enforced for the pinned identity, so rules keyed to the caller — including [`requires` principals](PERMISSIONS.md#principals) — resolve exactly as they would for a direct call from that caller.
 - **Runtime mode** carries the same caveat as `pin`: in **async** runtime mode the pinned identity propagates through `AsyncLocalStorage` across every `await`. In **live** runtime mode the caller is not carried per call across an `await`, so while an `async` callback is parked at an `await` alongside other suspended calls (for example the service that fired it and is awaiting it), its resumed calls are attributed from the call stack and can resolve to an awaiting module frame instead of the pin. That fails closed — never to the host — but it is not the pin; use async runtime mode for `async` callbacks that must keep the pinned caller past an `await`.
 
+### `api.slothlet.pin.as(path)` — a host-made pinner
+
+`pin` pins whichever leaf is running, which is why host code that runs inside a module's call (a `register` function the host hands a module's `activate`) can't use it: the call is attributed to that module, and is refused like the module's own. `pin.as(path)` is the host's form. Called by host code with no module call running, it returns a pinner bound to the node at `path`, and `pinner(fn)` returns `fn` pinned to that node, wherever and whenever the pinner is called:
+
+```javascript
+// Host code, while activating extension "ext.chat", before calling into it:
+const pinChat = api.slothlet.pin.as("ext.chat");
+const ctx = { commands: { register: (name, handler) => commands.set(name, pinChat(handler)) } };
+await api.ext.chat.activate(ctx); // the extension's handlers run as ext.chat, whichever module later runs them
+```
+
+- **Host code only.** Made while a module call is running (the module's own code, or host code it called), it is refused with `PERMISSION_DENIED` in every permission mode but `"disabled"`, whatever the rules say. No rule a module writes can name it (`PERMISSION_RULE_HOST_ONLY`).
+- **The node must be in the tree now.** `path` is the api path of a node in a module's tree: a module's mount, a folder, or a leaf. A path in the framework's namespace or a reserved root name (`slothlet`, `shutdown`, `destroy`), a path that names nothing, or a lazy leaf that hasn't loaded is refused with `INVALID_ARGUMENT`. A module's mount is always there, so bind to the mount, or `await` the leaf first.
+- **Code with no module of its own runs as the node.** A callback written in host code, or in a package that is no module, runs as the node. A module's own code still runs as the module that wrote it: pinned, it runs as its definer alone. The module that later calls it no longer has to be allowed what it does, which is what lets an extension's handler read its own private leaves when another module invokes it.
+- **The pinner is the right.** Calling the pinner is not checked again: whoever holds it pins host code as that node. Keep it in host code. A host that hands a pinner to a module lets that module pin host-made callbacks as the node; that module's own code still runs as itself.
+- **Otherwise like `pin`:** `this` and arguments are forwarded, `fn`'s errors propagate unchanged, the wrapper exposes `____slothletOriginal`, and the runtime-mode caveats are the same.
+
 ### `self.slothlet.bind(fn)` — freeze the whole async context
 
 Unlike `pin`, `bind` freezes the **entire** context captured at registration time: slothlet's caller and request context, the running `run()` / `scope()` included. On the **async** runtime it is Node's `AsyncResource.bind`, so every `AsyncLocalStorage` is frozen with it. On the **live** runtime, which uses no `node:async_hooks`, the live context manager binds the flow and caller the callback was bound in, as it does for a function an `AsyncResource` runs; another library's `AsyncLocalStorage` is not part of what it binds there:
@@ -882,7 +900,7 @@ Reach for `pin` when you want the caller pinned but request-scoped context live;
 
 On the live runtime `bind` carries what the live runtime carries for any callback, with the same reach: the bound callback's synchronous code and what it schedules run in the bound flow and as the module that bound it, and the code after an `await` follows the rules in [CONTEXT-PROPAGATION.md](CONTEXT-PROPAGATION.md#concurrent-run-and-scope-flows-in-the-live-runtime). It is not a workaround for the live-mode `pin` caveat above: if an `async` callback must keep slothlet identity across awaits while other calls are suspended, run the instance in **async** runtime mode.
 
-> `slothlet.pin`, `slothlet.pin.caller`, and `slothlet.bind` are permission-gated routes like every other `slothlet.*` member — see [Permissions](PERMISSIONS.md#other-slothlet-routes-are-gated-too). `pin.caller` is denied to modules by default.
+> `slothlet.pin`, `slothlet.pin.caller`, `slothlet.pin.as` and `slothlet.bind` are the host's: denied to module code by built-in rules, with the permission system off too, and granted only by host rules — see [Permissions](PERMISSIONS.md#pin-pincaller-pinas-and-bind--the-hosts).
 
 ---
 
