@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T09:46:51-08:00 (1795974411)
+ *	@Last modified time: 2026-11-29T15:42:39-08:00 (1795995759)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1795,15 +1795,15 @@ const PRINCIPAL_GRACE = Objects.freeze({ principalGrace: true });
  */
 function registerLeafFunction(wrapper, impl) {
 	if (typeof impl === "function") {
-		WeakMapMethods.set(trustedRootOwn.implWrappers, impl, wrapper);
+		trustedRootOwn.recordImplWrapper(impl, wrapper);
 		// A composition layer stands over the module's own function, which is what the module's code holds and hands out.
 		const underlying = layerUnderlying(impl);
-		if (underlying !== impl && typeof underlying === "function") WeakMapMethods.set(trustedRootOwn.implWrappers, underlying, wrapper);
+		if (underlying !== impl && typeof underlying === "function") trustedRootOwn.recordImplWrapper(underlying, wrapper);
 		return;
 	}
 	if (!isNode) return;
 	const fallback = implDefault(impl);
-	if (typeof fallback === "function") WeakMapMethods.set(trustedRootOwn.implWrappers, fallback, wrapper);
+	if (typeof fallback === "function") trustedRootOwn.recordImplWrapper(fallback, wrapper);
 }
 
 /**

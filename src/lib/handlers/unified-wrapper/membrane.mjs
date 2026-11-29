@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:39-08:00 (1795869039)
+ *	@Last modified time: 2026-11-29T15:42:38-08:00 (1795995758)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1910,7 +1910,7 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 	if (!asNode) recordStandInOrigin(standIn);
 	// A leaf's own function stays recognisable as that leaf when it is handed over (see handedLeafFunctions).
 	const leaf = WeakMapMethods.get(trustedRootOwn.implWrappers, original);
-	if (leaf) WeakMapMethods.set(trustedRootOwn.implWrappers, standIn, leaf);
+	if (leaf) trustedRootOwn.recordImplWrapper(standIn, leaf);
 	return standIn;
 }
 
@@ -1979,7 +1979,7 @@ function kindStandIn(maker, owner, original, made = maker.made) {
 	WeakMapMethods.set(STAND_IN_RECORDS, standIn, { maker, owner, original });
 	recordStandInOrigin(standIn);
 	const leaf = WeakMapMethods.get(trustedRootOwn.implWrappers, original);
-	if (leaf) WeakMapMethods.set(trustedRootOwn.implWrappers, standIn, leaf);
+	if (leaf) trustedRootOwn.recordImplWrapper(standIn, leaf);
 	return standIn;
 }
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:38-08:00 (1795869038)
+ *	@Last modified time: 2026-11-29T15:42:38-08:00 (1795995758)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,6 +55,9 @@ import {
 	NumberMethods,
 	Objects,
 	Reflect,
+	Set,
+	SetMethods,
+	setValues,
 	String,
 	StringMethods,
 	Symbol,
@@ -109,6 +112,50 @@ const genuineWrappers = new WeakSet();
  * @internal
  */
 const implWrappers = new WeakMap();
+
+/**
+ * The functions each instance recorded in {@link implWrappers}, so its shutdown can take them out again (#1080). The
+ * functions are a module's own, which Node keeps for as long as the process runs (an ES module is never unloaded): an
+ * entry left in `implWrappers` would hold the wrapper, and through it the instance, for good.
+ * @type {WeakMap<object, Set<Function>>}
+ * @private
+ */
+const implKeysOf = new WeakMap();
+
+/**
+ * Record a leaf function as the function of a wrapper (see {@link implWrappers}), under the wrapper's instance.
+ * @param {Function} impl - The function.
+ * @param {object} wrapper - The wrapper it is the function of.
+ * @returns {void}
+ * @internal
+ */
+function recordImplWrapper(impl, wrapper) {
+	WeakMapMethods.set(implWrappers, impl, wrapper);
+	const owner = wrapper?.____slothlet;
+	if (owner === null || (typeof owner !== "object" && typeof owner !== "function")) return;
+	let keys = WeakMapMethods.get(implKeysOf, owner);
+	if (keys === undefined) {
+		keys = new Set();
+		WeakMapMethods.set(implKeysOf, owner, keys);
+	}
+	SetMethods.add(keys, impl);
+}
+
+/**
+ * Take an instance's leaf functions out of {@link implWrappers} as it shuts down (#1080): its wrappers have no standing
+ * after it, and the entries would otherwise keep the instance alive for as long as the process runs.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function releaseImplWrappers(slothlet) {
+	const keys = WeakMapMethods.get(implKeysOf, slothlet);
+	if (keys === undefined) return;
+	WeakMapMethods.delete(implKeysOf, slothlet);
+	for (const impl of setValues(keys)) {
+		if (WeakMapMethods.get(implWrappers, impl)?.____slothlet === slothlet) WeakMapMethods.delete(implWrappers, impl);
+	}
+}
 
 /**
  * Every ceiling chain {@link combineCeilings} built: a frozen list of the calls code supplied to another call
@@ -597,6 +644,8 @@ export function internals(consumer) {
 		get implWrappers() {
 			return implWrappers;
 		},
+		recordImplWrapper,
+		releaseImplWrappers,
 		readProtectedContextValue,
 		writersOf
 	};
