@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:40-08:00 (1795869040)
+ *	@Last modified time: 2026-11-28T21:53:17-08:00 (1795931597)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -346,8 +346,7 @@ export class VersionManager extends ComponentBase {
 			// Used by #walkApiPath to avoid re-splitting the concatenated versionedPath string,
 			// which would fragment "2.3.0" into ["2","3","0"] and walk the wrong tree nodes.
 			versionedParts: Objects.freeze(concatLists([versionTag], splitText(logicalPath, "."))),
-			// isDefault is always explicitly passed via registerVersion's callers.
-			/* v8 ignore next */
+			// A caller that leaves isDefault out registers a version that is not the explicit default.
 			isDefault: isDefault ?? false,
 			at: this.clock.now()
 		};
@@ -357,8 +356,7 @@ export class VersionManager extends ComponentBase {
 
 		// Store version metadata separately (never merged into regular Metadata)
 		MapMethods.set(this.#versionMetadataByModule, moduleID, {
-			// versionMeta is always an object by the time it reaches here — nullish fallback is unreachable.
-			/* v8 ignore next */
+			// No version metadata given: only the injected fields are stored.
 			...(versionMeta ?? {}), // user fields spread first — injected fields below always win
 			version: versionTag, // always injected; cannot be overridden by versionMeta
 			path: segmentsOf(logicalPath) // always injected (the logical path as segments); cannot be overridden by versionMeta
@@ -388,13 +386,11 @@ export class VersionManager extends ComponentBase {
 	unregisterVersion(logicalPath, versionTag) {
 		const entry = MapMethods.get(this.#registry, logicalPath);
 		// api.slothlet.versioning.remove (api_builder.mjs) checks existence before calling us;
-		// this guard is only reached via a direct internal call with a non-existent path.
-		/* v8 ignore if */
+		// a direct call with a path never registered removes nothing.
 		if (!entry) return false;
 
 		const versionEntry = MapMethods.get(entry.versions, versionTag);
-		// Same as above — the public wrapper ensures versionTag exists before calling unregisterVersion.
-		/* v8 ignore if */
+		// Likewise for a tag the path never registered.
 		if (!versionEntry) return false;
 
 		// Remove module reverse-lookup
@@ -499,8 +495,8 @@ export class VersionManager extends ComponentBase {
 			});
 		}
 		const ve = MapMethods.get(entry.versions, versionTag);
-		// #versionMetadataByModule is always populated at registerVersion time; the ?? {} fallback is defensive.
-		const existing = /* v8 ignore next */ MapMethods.get(this.#versionMetadataByModule, ve.moduleID) ?? {};
+		// The stored metadata is gone when another version registered under the same module id was removed.
+		const existing = MapMethods.get(this.#versionMetadataByModule, ve.moduleID) ?? {};
 		// version and path are injected fields that always take precedence over user-supplied fields.
 		MapMethods.set(this.#versionMetadataByModule, ve.moduleID, {
 			...existing,
@@ -553,8 +549,8 @@ export class VersionManager extends ComponentBase {
 			const tag = ofEntry[0],
 				ve = ofEntry[1];
 			// The same version metadata versioning.metadata.get() and the dispatcher read, with the injected version and path.
-			// #versionMetadataByModule is always populated at registerVersion time; the ?? fallback is defensive.
-			const stored = /* v8 ignore next */ MapMethods.get(this.#versionMetadataByModule, ve.moduleID) ?? {
+			// The stored metadata is gone when another version registered under the same module id was removed.
+			const stored = MapMethods.get(this.#versionMetadataByModule, ve.moduleID) ?? {
 				version: ve.versionTag,
 				path: segmentsOf(logicalPath)
 			};
@@ -622,9 +618,7 @@ export class VersionManager extends ComponentBase {
 	 */
 	getDefaultVersion(logicalPath) {
 		const entry = MapMethods.get(this.#registry, logicalPath);
-		// entry is always populated before getDefaultVersion is called (registered before dispatch);
-		// this null-guard is a defensive fallback.
-		/* v8 ignore if */
+		// A path with no registered versions (never registered, or a dispatcher read after its last version went) has no default.
 		if (!entry || MapMethods.size(entry.versions) === 0) return null;
 
 		// Step 1: explicit default flag
@@ -730,9 +724,7 @@ export class VersionManager extends ComponentBase {
 	 */
 	buildAllVersionsArg(logicalPath) {
 		const entry = MapMethods.get(this.#registry, logicalPath);
-		// Dispatcher is only created after registerVersion, so logicalPath is always
-		// in #registry when buildAllVersionsArg is called — defensive guard.
-		/* v8 ignore if */
+		// A path with no registered versions has none to hand the dispatcher.
 		if (!entry) return {};
 
 		const defaultTag = this.getDefaultVersion(logicalPath);
@@ -745,9 +737,10 @@ export class VersionManager extends ComponentBase {
 			// Use versionedParts (segment array) to avoid re-splitting versionedPath on ".", which
 			// would fragment dotted version tags like "2.3.0" into ["2","3","0"].
 			const mountedWrapper = this.#walkApiPath(ve.versionedParts);
-			// metadata handler and versionMetadataByModule are always present in normal usage.
-			const userMetadata = /* v8 ignore next */ this.slothlet.handlers.metadata?.getMetadata?.(mountedWrapper) ?? {};
-			const versionMetadata = /* v8 ignore next */ MapMethods.get(this.#versionMetadataByModule, ve.moduleID) ?? {};
+			// No metadata handler, or none stored for the node, gives empty user metadata; the version-manager metadata
+			// is gone when another version registered under the same module id was removed.
+			const userMetadata = this.slothlet.handlers.metadata?.getMetadata?.(mountedWrapper) ?? {};
+			const versionMetadata = MapMethods.get(this.#versionMetadataByModule, ve.moduleID) ?? {};
 
 			result[tag] = {
 				metadata: userMetadata,
@@ -779,8 +772,8 @@ export class VersionManager extends ComponentBase {
 		const callerModuleID = internal.moduleID ?? null;
 		const callerVersionEntry = callerModuleID ? this.#findVersionEntryForModule(callerModuleID) : null;
 		const module = system?.baseModuleID ?? (typeof callerModuleID === "string" ? stripComposite(callerModuleID) : null);
-		// metadata handler is always present during normal dispatch.
-		const userMetadata = /* v8 ignore next */ metadataHandler?.getMetadata?.(callerWrapper) ?? {};
+		// No metadata handler, or none stored for the caller, gives empty user metadata.
+		const userMetadata = metadataHandler?.getMetadata?.(callerWrapper) ?? {};
 		const path = Objects.freeze(this.pathSegments(String(internal.apiPath ?? "")));
 
 		if (!callerVersionEntry) {
@@ -887,8 +880,7 @@ export class VersionManager extends ComponentBase {
 		const segments = Arrays.isArray(apiPath) ? apiPath : /* v8 ignore next */ splitText(apiPath, ".");
 		for (let i = 0; i < segments.length; i++) {
 			const segment = segments[i];
-			// node can only be null/undefined if the API tree is partially torn down — defensive guard.
-			/* v8 ignore if */
+			// The tree has no node at this segment (no api yet, or the versioned node is not mounted).
 			if (node == null) return undefined;
 			node = node[segment];
 		}
@@ -955,9 +947,8 @@ export class VersionManager extends ComponentBase {
 			if (tag == null) {
 				// Fall through to default
 				tag = manager.getDefaultVersion(logicalPath);
-				// tag is null only when no versions exist while the dispatcher is live;
-				// it can happen in the window before teardownDispatcher's deletePath runs, which the suite cannot hold open.
-				/* v8 ignore else */
+				// tag is null when no versions are registered while the dispatcher is still reachable (a reference
+				// held past teardownDispatcher, or a dispatcher made before any version).
 				if (tag != null) {
 					manager.slothlet.debug("versioning", {
 						key: "DEBUG_VERSION_DEFAULT_USED",
@@ -973,9 +964,7 @@ export class VersionManager extends ComponentBase {
 		/** Resolve version tag and return the versioned namespace wrapper. */
 		const resolveVersionedWrapper = () => {
 			const versionTag = resolveVersion();
-			// resolveVersion() only returns null when no versions are registered;
-			// teardownDispatcher ensures the dispatcher is removed before that happens.
-			/* v8 ignore if */
+			// resolveVersion() returns null when no versions are registered.
 			if (!versionTag) return null;
 			// Build segment array rather than a dot string so that dotted version tags
 			// (e.g. "2.3.0") are kept atomic and not re-fragmented by #walkApiPath.
@@ -993,8 +982,7 @@ export class VersionManager extends ComponentBase {
 				try {
 					return typeof inspectFn === "function" ? inspectFn(vw, options) : inspect(vw, options);
 				} catch {
-					// inspect() almost never throws on a Proxy; last-resort guard.
-					/* v8 ignore next */
+					// The versioned node's own inspection threw (a custom inspect of its own, say): use the fallback below.
 					void 0;
 				}
 			}
@@ -1023,33 +1011,25 @@ export class VersionManager extends ComponentBase {
 
 				// ── 2. Stable framework accessors → fixed values ─────────────────
 				if (prop === "____isVersionDispatcher") return true;
-				// UnifiedWrapper intercepts these at its own handlers before delegating to impl[prop].
-				/* v8 ignore if */
+				// Through the api, UnifiedWrapper answers these itself; a read on the dispatcher proxy itself lands here.
 				if (prop === "____materializeOnCreate") return false;
-				/* v8 ignore if */
 				if (prop === "____displayName") return displayName;
-				/* v8 ignore if */
 				if (prop === "___materialize") return () => {};
-				/* v8 ignore if */
 				if (prop === "length") return 0;
-				/* v8 ignore if */
 				if (prop === "name") return displayName;
 
 				// ── 3. then → undefined (not a Promise/thenable) ─────────────────
-				// UnifiedWrapper intercepts "then" at L2350 before delegating to impl[prop].
-				/* v8 ignore if */
+				// Through the api, UnifiedWrapper answers "then" itself; a read on the dispatcher proxy itself lands here.
 				if (prop === "then") return undefined;
 
 				// ── 4. constructor ────────────────────────────────────────────
-				// UnifiedWrapper intercepts "constructor" at L2351 before delegating to impl[prop].
-				/* v8 ignore if */
+				// Through the api, UnifiedWrapper answers "constructor" itself; a read on the dispatcher proxy itself lands here.
 				if (prop === "constructor") return NativeObject;
 
 				// ── 5. Symbol.toStringTag → delegate to resolved versioned wrapper ─
 				if (prop === Symbol.toStringTag) {
 					const vw = resolveVersionedWrapper();
-					// vw is null only if no versions remain while dispatcher is live — defensive guard.
-					/* v8 ignore if */
+					// No versions registered: tag as a plain object.
 					if (!vw) return "Object";
 					return vw[Symbol.toStringTag];
 				}
@@ -1067,9 +1047,8 @@ export class VersionManager extends ComponentBase {
 							try {
 								return typeof inspectFn === "function" ? inspectFn(vw, options) : inspect(vw, options);
 							} catch {
-								// inspect() almost never throws on a Proxy; last-resort guard.
-								/* v8 ignore next */
-								void 0; // fallthrough to fallback below
+								// The versioned node's own inspection threw: use the fallback below.
+								void 0;
 							}
 						}
 						// Fallback when no mounted versioned wrapper can be resolved for this dispatcher,
@@ -1095,9 +1074,7 @@ export class VersionManager extends ComponentBase {
 				// ── 12. Inline version override already handled inside resolveVersion ─
 				// ── 13. Version-routing dispatch (user-defined properties) ──────────
 				const versionTag = resolveVersion();
-				// versionTag is null only if no versions exist while dispatcher is live;
-				// it can happen in the window before teardownDispatcher's deletePath runs, which the suite cannot hold open.
-				/* v8 ignore if */
+				// No versions registered while the dispatcher is still reachable: there is nothing to route to.
 				if (!versionTag) {
 					throw new manager.SlothletError("VERSION_NO_DEFAULT", {
 						path: segmentsOf(logicalPath)
@@ -1106,9 +1083,7 @@ export class VersionManager extends ComponentBase {
 
 				// Build segment array to avoid re-fragmenting dotted version tags (e.g. "2.3.0").
 				const versionedWrapper = manager.#walkApiPath(concatLists([versionTag], splitText(logicalPath, ".")));
-				// versionedWrapper can only be missing if the versioned path was removed
-				// outside the VersionManager lifecycle — defensive guard.
-				/* v8 ignore if */
+				// The versioned node is not in the tree (removed outside the VersionManager lifecycle, or not mounted yet).
 				if (!versionedWrapper) return undefined;
 
 				return versionedWrapper[prop];
@@ -1137,21 +1112,15 @@ export class VersionManager extends ComponentBase {
 			 * @returns {boolean}
 			 */
 			has(t, key) {
-				// Reflect.has(target, key) fires when key IS in the frozen target itself;
-				// tests only check user-defined keys (“login” etc.) which are not in the target.
-				/* v8 ignore if */
+				// The dispatcher's own marker keys are on the raw target.
 				if (Reflect.has(t, key)) return true;
 				const entry = MapMethods.get(manager.#registry, logicalPath);
-				// entry is always present when the dispatcher is live — defensive guard.
-				/* v8 ignore if */
+				// No versions registered: no member is present.
 				if (!entry) return false;
 				for (const ve of mapValues(entry.versions)) {
 					const vw = manager.#walkApiPath(ve.versionedParts);
-					// UW’s hasTrap finds child-wrapper properties directly on the auth wrapper
-					// (via ___adoptImplChildren), bypassing prop-in-impl delegation; the true-return
-					// is only reachable by accessing the raw dispatcher directly, which is not
-					// possible through the public API — defensive guard.
-					/* v8 ignore if */
+					// Through the api, UW's hasTrap finds child-wrapper properties on the wrapper itself (via
+					// ___adoptImplChildren); a check on the dispatcher proxy itself reaches the versioned nodes here.
 					if (vw && key in vw) return true;
 				}
 				return false;
@@ -1165,13 +1134,11 @@ export class VersionManager extends ComponentBase {
 			ownKeys(t) {
 				const keySet = setFrom(Reflect.ownKeys(t));
 				const entry = MapMethods.get(manager.#registry, logicalPath);
-				// entry is always present when dispatcher is live — dispatcher is torn down before registry is cleared.
-				/* v8 ignore else */
+				// No versions registered: only the target's own keys.
 				if (entry) {
 					for (const ve of mapValues(entry.versions)) {
 						const vw = manager.#walkApiPath(ve.versionedParts);
-						// vw is always present for registered versioned paths — teardownDispatcher cleans up.
-						/* v8 ignore else */
+						// A version whose node is not in the tree adds no keys.
 						if (vw) {
 							for (let ofIndex = 0, ofList = Reflect.ownKeys(NativeObject(vw)); ofIndex < ofList.length; ofIndex++) {
 								const k = ofList[ofIndex];
@@ -1274,9 +1241,7 @@ export class VersionManager extends ComponentBase {
 			 */
 			defineProperty(t, prop, descriptor) {
 				const vw = resolveVersionedWrapper();
-				// No versioned wrapper — only reachable when no versions are registered while
-				// the dispatcher is still live, in the window before teardownDispatcher's deletePath runs.
-				/* v8 ignore if */
+				// No versioned wrapper (no versions registered while the dispatcher is still reachable): define on the target.
 				if (!vw) return Reflect.defineProperty(t, prop, descriptor);
 				if (descriptor.configurable === false) {
 					// Preflight whether t would accept this descriptor WITHOUT mutating t.
@@ -1369,11 +1334,9 @@ export class VersionManager extends ComponentBase {
 				if (prop === "then" || prop === "constructor" || prop === "toString" || prop === "valueOf" || prop === "toJSON") return true;
 
 				const vw = resolveVersionedWrapper();
-				// No versioned wrapper — only reachable when no versions are registered while
-				// the dispatcher is still live, in the window before teardownDispatcher's deletePath runs.
+				// No versioned wrapper (no versions registered while the dispatcher is still reachable).
 				// Absorb silently: mutating the raw target would make the key visible via ownKeys
 				// while get still throws VERSION_NO_DEFAULT (inconsistent set/get semantics).
-				/* v8 ignore if */
 				if (!vw) return true;
 				// Delegate to the versioned wrapper's set trap (UnifiedWrapper.setTrap),
 				// which performs the correct delete → defineProperty cycle so the property
@@ -1438,8 +1401,7 @@ export class VersionManager extends ComponentBase {
 				// Mount on api, then on boundApi.
 				for (let ofIndex = 0, ofList = [api, boundApi]; ofIndex < ofList.length; ofIndex++) {
 					const root = ofList[ofIndex];
-					// api/boundApi are always set when updateDispatcher is called during normal registration.
-					/* v8 ignore if */
+					// Skip a tree the instance does not have, and stop writing once the dispatcher is no longer the path's.
 					if (!root || !isCurrent()) continue;
 					await apiManager.setValueAtPath(root, parts, dispatcher, mountOptions);
 					listPush(written, root);
@@ -1485,12 +1447,9 @@ export class VersionManager extends ComponentBase {
 		// The removal joins the path's ordering, after any mount in flight, and the path's next mount starts
 		// only once it is done, so a removal that pauses cannot delete a dispatcher registered after it.
 		const remove = async () => {
-			// api/boundApi are null only after shutdown (teardownDispatcher is not called during shutdown) or before
-			// init, and deletePath does not reject here; the hints cover those arms and the .catch() bodies.
-			/* v8 ignore else */
-			if (api) await PromiseMethods.catch(apiManager.deletePath(api, parts), /* v8 ignore next */ () => {});
-			/* v8 ignore else */
-			if (boundApi) await PromiseMethods.catch(apiManager.deletePath(boundApi, parts), /* v8 ignore next */ () => {});
+			// A tree the instance does not have is skipped; a removal that fails does not stop the path's next step.
+			if (api) await PromiseMethods.catch(apiManager.deletePath(api, parts), () => {});
+			if (boundApi) await PromiseMethods.catch(apiManager.deletePath(boundApi, parts), () => {});
 		};
 		const previous = MapMethods.get(this.#dispatcherMounts, logicalPath);
 		const removing = PromiseMethods.then(previous ? PromiseMethods.then(previous, remove, remove) : remove(), () => {
