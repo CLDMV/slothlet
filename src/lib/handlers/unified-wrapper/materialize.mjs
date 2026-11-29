@@ -2232,12 +2232,10 @@ export function MaterializeLayer(Base) {
 								existingRaw.___invalidate();
 							}
 							const descriptor = Objects.getOwnPropertyDescriptor(this, key);
-							// Unreachable in practice: properties that reach this point are
-							// synthesised through the Proxy get-trap from the wrapper's impl,
-							// so they have no own property descriptor on the target object (or
-							// are non-configurable). descriptor?.configurable is therefore always
-							// falsy here, and delete is never executed in any test scenario.
-							/* v8 ignore next */
+							// Unreachable: this sweep runs only when the old keys were none or were cleared by the "replace" block
+							// above, which deletes every configurable one under the same key filter, and every key adopted since is
+							// in observedKeys. A key left here is one that block couldn't delete because it is non-configurable.
+							/* v8 ignore if */
 							if (descriptor?.configurable) {
 								delete this[key];
 							}
