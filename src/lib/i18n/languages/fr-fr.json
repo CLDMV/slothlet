@@ -21,6 +21,8 @@
 		"HINT_INVALID_CONFIG_MODE_INVALID": "Le mode doit être soit 'eager' soit 'lazy'.",
 		"INSTANCE_NOT_LOADED": "Impossible d'effectuer l'opération '{operation}' - instance non chargée. Appelez d'abord load().",
 		"HINT_INSTANCE_NOT_LOADED": "L'instance doit être chargée avant d'effectuer cette opération. Appelez d'abord load().",
+		"INSTANCE_SHUT_DOWN": "Impossible d'effectuer l'opération '{operation}' - l'instance a été arrêtée.",
+		"HINT_INSTANCE_SHUT_DOWN": "L'instance a été arrêtée : son contexte et son API n'existent plus. Créez une nouvelle instance avec slothlet() ou appelez restart() pour relancer celle-ci.",
 		"RELOAD_IN_PROGRESS": "Impossible d'effectuer l'opération '{operation}' - un rechargement complet de cette instance est encore en construction, et cet appel en fait partie.",
 		"HINT_RELOAD_IN_PROGRESS": "Un rechargement ne peut pas démarrer pendant la construction d'un autre (une routine de démarrage, ou le code d'un module pendant son chargement). Rappelez reload() une fois le rechargement en cours terminé.",
 		"LAZY_MATERIALIZATION_FAILED": "Échec de la matérialisation du proxy lazy pour '{path}'. Vérifiez que le module se charge correctement.",

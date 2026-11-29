@@ -324,6 +324,7 @@ api.slothlet.context.get(); // { tenant: "globex", region: "us" }
 - **Reload keeps it.** `api.slothlet.reload()` carries what `set()` made into the rebuilt instance; [`restart()`](RELOAD.md#apislothletrestart) starts again from the config's context.
 - **Host only by default.** A built-in rule denies `slothlet.context.set` to module code while the permission system is on; grant it with a rule on that exact target (see [PERMISSIONS.md](PERMISSIONS.md#contextset--host-only-by-default)).
 - A key named `__proto__`, `constructor` or `prototype`, or anything but a key with a value or one plain object, throws `INVALID_ARGUMENT`.
+- **Not after shutdown.** Once the instance has shut down its context is gone, so `api.slothlet.context.get()` and `set()` throw `INSTANCE_SHUT_DOWN`, on both runtimes, like a call on a closed file handle. That includes a reference to `api.slothlet.context` (or its `get` / `set`) taken before the shutdown, and a read from inside another instance's `run()`. Nothing is read from or written to some other object, and `get()` never answers `undefined` for a shut-down instance. [`restart()`](RELOAD.md#apislothletrestart) gives the instance its context again.
 
 #### api.slothlet.context.scope({ context, fn, args, merge, isolation, protect, owners, self })
 

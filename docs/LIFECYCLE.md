@@ -256,6 +256,8 @@ Four events mark an instance coming up, going down, and being replaced by [`api.
 - Handlers declared in the [`lifecycle` config option](#construction-time-subscription-lifecycle-config-option) receive **all four** — they are subscribed on the old instance and subscribed again on the new one, because the new one is built from the same config. The same handlers receive `init` at the cold start too.
 - Handlers added at runtime with `api.slothlet.lifecycle.on(...)` belong to the old instance: they receive `restart` and `shutdown`, then are dropped with it. They never see `init` or `restarted`, nor any later event.
 
+**After `shutdown`.** A `shutdown` subscriber still runs while the api is up, so it can read the context. Once the teardown finishes, the instance's context is gone: `api.slothlet.context.get()` and `set()` throw `INSTANCE_SHUT_DOWN` (see [CONTEXT-PROPAGATION.md](CONTEXT-PROPAGATION.md#apislothletcontextsetkey-value--setobject)) until a `restart()` brings the instance back.
+
 To act once a restart has completed, either declare a `restarted` (or `init`) handler in the `lifecycle` config option, or simply await the call — `await api.slothlet.restart()` resolves after `restarted` has been emitted.
 
 ```javascript
