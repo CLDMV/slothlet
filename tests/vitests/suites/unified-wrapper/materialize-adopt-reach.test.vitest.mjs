@@ -25,7 +25,7 @@
  *   load-complete debug line on a value with no keys.
  * - A lazy folder whose file throws at load rejects with that error with `debug.wrapper` on, which runs the
  *   load-error debug line.
- * - An eager module reloaded to a null value, with `debug.wrapper` on, runs the set-value debug line on null.
+ * - An eager module reloaded to a null value reads null.
  *
  * The `string` api path matters: the wrapper's debug lines only fire for that path.
  *

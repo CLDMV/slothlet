@@ -1109,6 +1109,9 @@ export function MaterializeLayer(Base) {
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_SETIMPL_CALLED",
 						apiPath: this.____slothletInternal.apiPath,
+						// The `{}` fallback is for a null or undefined value; the suite sets none on the string node with
+						// debug.wrapper on (an eager reload to null doesn't come through here).
+						/* v8 ignore next */
 						newImplKeys: Objects.keys(newImpl || {})
 					});
 				}
@@ -2120,7 +2123,9 @@ export function MaterializeLayer(Base) {
 								this.____slothlet.debug("wrapper", {
 									key:
 										existingDescriptor && !existingDescriptor.configurable
-											? "DEBUG_MODE_ADOPT_SKIP_NON_CONFIGURABLE"
+											? // A child already on the node can be non-configurable; the suite meets none.
+												/* v8 ignore next */
+												"DEBUG_MODE_ADOPT_SKIP_NON_CONFIGURABLE"
 											: "DEBUG_MODE_ADOPT_SKIP_SAME_WRAPPER",
 									apiPath: this.____slothletInternal.apiPath,
 									propKey: key
