@@ -1567,7 +1567,7 @@
 			"kind": "method",
 			"old": "api.slothlet.lockCaller",
 			"new": "api.slothlet.pin",
-			"note": "Rule target slothlet.lockCaller (built-in allow) → slothlet.pin.",
+			"note": "Rule target slothlet.lockCaller → slothlet.pin, now a built-in deny (host-only).",
 			"action": "rename"
 		},
 		{
