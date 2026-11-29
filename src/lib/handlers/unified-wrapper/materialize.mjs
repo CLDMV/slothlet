@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:38-08:00 (1795869038)
+ *	@Last modified time: 2026-11-28T17:12:07-08:00 (1795914727)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -754,8 +754,7 @@ export function MaterializeLayer(Base) {
 			 * Core implementation-application logic shared by ___setImpl and lazy materialization.
 			 * Clones the implementation (protecting the API cache from ___adoptImplChildren's
 			 * delete operations), clears the invalid flag, upgrades callability when a
-			 * callable impl arrives on a configurable wrapper, updates ____filePath for lazy
-			 * folder wrappers, and adopts children.
+			 * callable impl arrives on a configurable wrapper, and adopts children.
 			 *
 			 * @param {*} newImpl - The new implementation value.
 			 * @param {boolean} [forceReuseChildren=false] - When true, always reuse existing child
@@ -821,22 +820,8 @@ export function MaterializeLayer(Base) {
 					}
 				}
 
-				// Update wrapper's filePath if not yet set.
-				// This handles lazy folder wrappers that import a file - the file path is
-				// stored on the impl by modes-processor and needs to be promoted to the wrapper.
-				// Slothlet never writes ____filePath onto an impl, and a named export of that name is refused at load
-				// (MODULE_RESERVED_EXPORT). A default-exported object holding one would still get here on a node with no file
-				// path; the suite builds no such node.
-				/* v8 ignore if */
-				if (!this.____slothletInternal.filePath && this.____slothletInternal.impl && this.____slothletInternal.impl.____filePath) {
-					this.____slothletInternal.filePath = this.____slothletInternal.impl.____filePath;
-					this.____slothlet.debug("wrapper", {
-						key: "DEBUG_MODE_APPLY_IMPL_UPDATE_PATH",
-						apiPath: this.____slothletInternal.apiPath,
-						filePath: this.____slothletInternal.filePath
-					});
-				}
-
+				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
+				// exports must not choose which file the node is attributed to.
 				this.___adoptImplChildren(forceReuseChildren);
 			}
 
