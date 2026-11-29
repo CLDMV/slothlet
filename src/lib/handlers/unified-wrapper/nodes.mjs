@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:39-08:00 (1795869039)
+ *	@Last modified time: 2026-11-28T18:26:37-08:00 (1795919197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -430,6 +430,14 @@ function moduleObjectOf(wrapper, prop = undefined) {
 const RECONSTRUCTED_FROM = new WeakMap();
 
 /**
+ * The node each module object was last built into (#1061), so a member that refers back to the object is that node,
+ * also while a build is adopting the members below it and the node is not in the api yet.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const MODULE_OBJECT_NODES = new WeakMap();
+
+/**
  * The module's own object behind the value a node is built from (#746): the value itself, or what the build's copies
  * of it were copied from (see copySourceOf), when that is a plain object the node's file exports, or (`asMember`) one
  * held inside such an object. A namespace the build composed from a file's exports is no module's object, and neither
@@ -457,6 +465,7 @@ function moduleObjectFor(wrapper, value, asMember) {
 	if (ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
 		moduleObjectKeys(root);
 		WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, { object: root, members: moduleObjectMembers(root) });
+		WeakMapMethods.set(MODULE_OBJECT_NODES, root, wrapper);
 		return root;
 	}
 	return null;
@@ -1158,6 +1167,35 @@ function* prototypeChain(start) {
 }
 
 /**
+ * The node an object member of a node stands for when the object is the module's object behind the node or behind an
+ * ancestor (#1061): in plain JS `o.loop === o`, so `api.thing.loop` is `api.thing`, and a member referring further up
+ * (`tree.child.up = tree`) is the node further up, as {@link nodeInCycle} does for a function. Only the node's own path
+ * and the paths above it count, so an object two files share is never taken for a cycle.
+ * @param {object} wrapper - The node holding the member.
+ * @param {object} member - The member's value.
+ * @param {boolean} walkUp - Look at the nodes the api holds above the node.
+ * @returns {object|null} The node's wrapper, or null.
+ * @private
+ */
+function objectNodeInCycle(wrapper, member, walkUp) {
+	if (wrapper.____slothletInternal.moduleObject === member) return wrapper;
+	const path = String(wrapper.____slothletInternal.apiPath ?? "");
+	const owner = WeakMapMethods.get(MODULE_OBJECT_NODES, member);
+	if (owner !== undefined && owner.____slothlet === wrapper.____slothlet && !owner.____slothletInternal.invalid) {
+		const at = String(owner.____slothletInternal.apiPath ?? "");
+		if (at === path) return wrapper;
+		if (at !== "" && StringMethods.startsWith(path, `${at}.`)) return owner;
+	}
+	if (!walkUp) return null;
+	const segments = splitText(path, ".");
+	for (let depth = segments.length - 1; depth > 0; depth--) {
+		const node = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segments, 0, depth), "."));
+		if (node !== null && node.____slothletInternal.moduleObject === member) return node;
+	}
+	return null;
+}
+
+/**
  * The node a function member of a node stands for when the function is the node's own or an ancestor's: in plain JS
  * `fn.me === fn`, so `api.x.me` is `api.x`, and a member referring further up is the node further up, never a new node
  * below that would open another level on every read. A node's own function is its implementation, or the module's
@@ -1173,6 +1211,7 @@ function* prototypeChain(start) {
  * @private
  */
 function nodeInCycle(wrapper, member, walkUp = true) {
+	if (member !== null && typeof member === "object") return objectNodeInCycle(wrapper, member, walkUp);
 	if (typeof member !== "function") return null;
 	// A layer hands a function of the value under it out bound to that value: the function it stands for is the member.
 	const value = layerMethodOriginal(member) ?? member;
