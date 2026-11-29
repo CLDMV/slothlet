@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T21:54:35-08:00 (1795931675)
+ *	@Last modified time: 2026-11-28T22:46:54-08:00 (1795934814)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,7 +25,7 @@
  * ├── guest/tools.mjs   → pinSelf(), bindSelf(), pinCaller(), addRule(rule), mountWith(allow)
  * ├── target/who.mjs    → me(): the caller's api path
  * ├── hooker/reg.mjs    → register(): a hook on target.who.me and an event listener; taken()
- * └── other/run.mjs     → activate(ctx), useLeaked(pinner), direct(), makePinner(path)
+ * └── other/run.mjs     → activate(ctx), callHost(fn), useLeaked(pinner), direct(), makePinner(path)
  * modules/
  * ├── pin-grant/        → manifest: { caller: "plugins.pin-grant.**", target: "slothlet.pin", effect: "allow" }
  * └── broad-grant/      → manifest: { caller: "plugins.broad-grant.**", target: "slothlet.**", effect: "allow" }
@@ -38,8 +38,9 @@
  * - hook.on / event.on keep pinning the handler to the module that registered it.
  * - They are refused to module code with permissions off too, as control.** and principal.** are; only "disabled"
  *   lifts it.
- * - `pin.as(path)` makes a pinner bound to one module node: host code only, in every mode but "disabled"; the
- *   pinner pins as that node wherever it is called from, a module it was leaked to included.
+ * - `pin.as(path)` makes a pinner bound to one module node: host code only, in every mode but "disabled". It pins
+ *   host code as that node wherever it is called from; a module's own code still runs as the module that wrote it, so a
+ *   leaked pinner never makes that module's code run as the node.
  *
  * @module tests/vitests/suites/permissions/pin-host-only
  */
@@ -155,16 +156,14 @@ describe.each(getMatrixConfigs())("pin, pin.caller and bind are the host's > $na
 
 		it("in a module's manifest refuses the mount with PERMISSION_RULE_HOST_ONLY", async () => {
 			api = await build();
-			const code = await codeOf(() =>
-				api.slothlet.api.modules.add("@local/pin-grant", { discover: { root: path.join(MODULES, "pin-grant") } })
-			);
+			const code = await codeOf(() => api.slothlet.api.modules.add("@local/pin-grant", { discover: { root: MODULES } }));
 			expect(code).toBe("PERMISSION_RULE_HOST_ONLY");
 			expect(api.plugins?.["pin-grant"]).toBeUndefined();
 		});
 
 		it("in a module's manifest that is broad (slothlet.**) mounts but does not grant pin", async () => {
 			api = await build();
-			await api.slothlet.api.modules.add("@local/broad-grant", { discover: { root: path.join(MODULES, "broad-grant") } });
+			await api.slothlet.api.modules.add("@local/broad-grant", { discover: { root: MODULES } });
 			expect(await api.plugins["broad-grant"].tools.pinSelf()).toEqual({ code: "PERMISSION_DENIED" });
 		});
 	});
@@ -199,7 +198,7 @@ describe.each([
 		expect(await api.guest.tools.pinSelf()).toEqual({ code: "PERMISSION_DENIED" });
 		expect(await api.guest.tools.pinCaller()).toEqual({ code: "PERMISSION_DENIED" });
 		expect(await api.guest.tools.bindSelf()).toEqual({ code: "PERMISSION_DENIED" });
-		expect(await api.other.run.makePinner("guest.tools.pinSelf")).toEqual({ code: "PERMISSION_DENIED" });
+		expect(await api.other.run.makePinner("guest")).toEqual({ code: "PERMISSION_DENIED" });
 	});
 
 	it("are the host's to call", async () => {
@@ -230,7 +229,7 @@ describe('pin, pin.caller, bind and pin.as with mode "disabled"', () => {
 		api = await slothlet({ base: BASE, silent: true, permissions: { mode: "disabled" } });
 		expect(await api.guest.tools.pinSelf()).toBe("guest.tools.pinSelf");
 		expect(await api.guest.tools.bindSelf()).toBe("bound");
-		expect(await api.other.run.makePinner("guest.tools.pinSelf")).toBe("made");
+		expect(await api.other.run.makePinner("guest")).toBe("made");
 	});
 });
 
@@ -250,23 +249,31 @@ describe.each(getMatrixConfigs())("pin.as(path): a host-made pinner bound to one
 
 	it("pins a callback as the node it was made for", async () => {
 		api = await build();
-		const pinX = api.slothlet.pin.as("guest.tools.pinSelf");
+		const pinX = api.slothlet.pin.as("guest");
 		expect(typeof pinX).toBe("function");
 		const pinned = pinX(() => api.target.who.me());
-		expect(await pinned()).toBe("guest.tools.pinSelf");
+		expect(await pinned()).toBe("guest");
 	});
 
-	it("used from a host function while another module's leaf runs, pins as its node, never as that module", async () => {
+	it("used from a host function while another module's leaf runs, pins host code as its node, never as that module", async () => {
 		api = await build();
-		const pinX = api.slothlet.pin.as("guest.tools.pinSelf");
+		const pinX = api.slothlet.pin.as("guest");
 		expect(await api.other.run.direct()).toBe("other.run.direct");
-		expect(await api.other.run.activate({ register: (fn) => pinX(fn) })).toBe("guest.tools.pinSelf");
+		const pinned = await api.other.run.callHost(() => pinX(() => api.target.who.me()));
+		expect(await pinned()).toBe("guest");
 	});
 
-	it("leaked to another module, still pins as its node: holding the pinner is the right (the host's responsibility)", async () => {
+	it("never makes a module's own code run as its node: that code still runs as the module that wrote it", async () => {
 		api = await build();
-		const pinX = api.slothlet.pin.as("guest.tools.pinSelf");
-		expect(await api.other.run.useLeaked(pinX)).toBe("guest.tools.pinSelf");
+		const pinX = api.slothlet.pin.as("guest");
+		// A callback the other module wrote, pinned with the host's pinner from inside that module's leaf, runs as its definer.
+		expect(await api.other.run.activate({ register: (fn) => pinX(fn) })).toBe("other.run.activate");
+	});
+
+	it("leaked to another module never makes that module's code run as its node: the host's responsibility is what it pins", async () => {
+		api = await build();
+		const pinX = api.slothlet.pin.as("guest");
+		expect(await api.other.run.useLeaked(pinX)).toBe("other.run.useLeaked");
 	});
 
 	it("is refused to module code with PERMISSION_DENIED, whatever the rules say", async () => {
@@ -276,7 +283,7 @@ describe.each(getMatrixConfigs())("pin.as(path): a host-made pinner bound to one
 			silent: true,
 			permissions: { mode: "on", policy: "allow", rules: [{ caller: "other.**", target: "slothlet.pin.as", effect: "allow" }] }
 		});
-		expect(await api.other.run.makePinner("guest.tools.pinSelf")).toEqual({ code: "PERMISSION_DENIED" });
+		expect(await api.other.run.makePinner("guest")).toEqual({ code: "PERMISSION_DENIED" });
 	});
 
 	it("can't be granted by a rule module code writes (PERMISSION_RULE_HOST_ONLY)", async () => {
@@ -284,6 +291,13 @@ describe.each(getMatrixConfigs())("pin.as(path): a host-made pinner bound to one
 		expect(await api.guest.tools.addRule({ caller: "guest.**", target: "slothlet.pin.as", effect: "allow" })).toEqual({
 			code: "PERMISSION_RULE_HOST_ONLY"
 		});
+	});
+
+	it("binds to a leaf once that leaf is in the tree (a lazy leaf after it has loaded)", async () => {
+		api = await build();
+		await api.guest.tools.pinSelf;
+		const pinLeaf = api.slothlet.pin.as("guest.tools.pinSelf");
+		expect(await pinLeaf(() => api.target.who.me())()).toBe("guest.tools.pinSelf");
 	});
 
 	it.each([["slothlet.pin"], ["slothlet"], ["shutdown"], ["nope.missing"], [""], [42]])(
@@ -296,7 +310,7 @@ describe.each(getMatrixConfigs())("pin.as(path): a host-made pinner bound to one
 
 	it("refuses a pinner call without a function with INVALID_ARGUMENT", async () => {
 		api = await build();
-		const pinX = api.slothlet.pin.as("guest.tools.pinSelf");
+		const pinX = api.slothlet.pin.as("guest");
 		expect(await codeOf(() => pinX("not a function"))).toBe("INVALID_ARGUMENT");
 	});
 });

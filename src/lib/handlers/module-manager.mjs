@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:38-08:00 (1795869038)
+ *	@Last modified time: 2026-11-28T22:44:27-08:00 (1795934667)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -524,6 +524,8 @@ export class ModuleManager extends ComponentBase {
 		const manifestEvents = Arrays.isArray(declaredEvents)
 			? mapList(declaredEvents, (rule) => permissionManager.snapshotEventRule(rule))
 			: [];
+		// A manifest is module-authored, whoever mounts it: it may not name a host-only utility (pin, bind).
+		ArrayMethods.forEach(manifestRules, (rule) => permissionManager.assertNotHostOnlyRule(rule));
 		const rulePlacements = mapList(manifestRules, (rule) => permissionManager.placeModuleRule(rule, writer));
 		const eventPlacements = mapList(manifestEvents, (rule) => permissionManager.placeModuleRule({ target: rule?.event }, writer));
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:00:16-08:00 (1795932016)
+ *	@Last modified time: 2026-11-28T22:42:51-08:00 (1795934571)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,15 @@ import { self } from "@cldmv/slothlet/runtime";
 export async function activate(ctx) {
 	const pinned = ctx.register(() => self.target.who.me());
 	return pinned();
+}
+
+/**
+ * Call a host function while this leaf runs, as an extension calling `ctx.commands.register` does.
+ * @param {() => *} hostFn - A host function.
+ * @returns {Promise<*>} What it returns.
+ */
+export async function callHost(hostFn) {
+	return hostFn();
 }
 
 /**

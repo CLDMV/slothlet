@@ -453,6 +453,8 @@
 		"HINT_PERMISSION_SELF_MODIFY": "Правила разрешений неизменяемы для модуля-владельца. Другой модуль должен удалить это правило.",
 		"PERMISSION_RULE_INVALID": "Недопустимое правило разрешений: {reason} (получено: {received})",
 		"HINT_PERMISSION_RULE_INVALID": "Правила разрешений требуют: caller (string glob), target (string glob) и effect ('allow' или 'deny').",
+		"PERMISSION_RULE_HOST_ONLY": "Правило для '{target}' может задать только хост: манифест модуля, rules.add или permissions в api.add не могут его выдать или изменить.",
+		"HINT_PERMISSION_RULE_HOST_ONLY": "slothlet.pin, slothlet.pin.caller, slothlet.pin.as и slothlet.bind принадлежат хосту. Выдайте их правилом в конфигурации slothlet(), вызовом rules.add из кода хоста или permissions в api.add, который делает код хоста, либо закрепляйте из кода хоста через slothlet.pin.as().",
 		"DEBUG_PERMISSION_DENIED": "Разрешение отклонено: вызывающий '{caller}' -> цель '{target}'",
 		"DEBUG_PERMISSION_ALLOWED": "Разрешение предоставлено: вызывающий '{caller}' -> цель '{target}'",
 		"DEBUG_PERMISSION_SELF_BYPASS": "Самообход разрешений: вызывающий и цель имеют общий moduleID '{moduleID}'",

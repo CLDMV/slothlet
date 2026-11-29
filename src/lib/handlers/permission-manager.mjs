@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:38-08:00 (1795869038)
+ *	@Last modified time: 2026-11-28T22:44:28-08:00 (1795934668)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -193,6 +193,37 @@ const CONDITION_PIN = Symbol("slothlet.permissions.conditionPin");
 const EVENT_RULE_FIELDS = Objects.freeze(["caller", "event", "effect", "condition"]);
 
 const RULE_LAYER_RANK = Objects.freeze({ builtin: 0, manifest: 1, module: 1, manager: 1, instance: 2, runtime: 3 });
+
+/**
+ * The caller-identity utilities that are the host's: module code is refused them by default, with the permission system
+ * off too, and only a host rule (instance config, host `rules.add`, or the `permissions` of an `api.add` host code makes)
+ * grants one. A rule module code writes on one of them is refused; a module-layer allow never grants one.
+ * @type {ReadonlySet<string>}
+ * @private
+ */
+const HOST_ONLY_TARGETS = Objects.freeze(new Set(["slothlet.pin", "slothlet.pin.caller", "slothlet.pin.as", "slothlet.bind"]));
+
+/**
+ * Whether an api path is one of the host-only caller-identity utilities ({@link HOST_ONLY_TARGETS}).
+ * @param {string|null|undefined} targetPath - Dotted api path.
+ * @returns {boolean} True for `slothlet.pin`, `slothlet.pin.caller`, `slothlet.pin.as` and `slothlet.bind`.
+ * @private
+ */
+function isHostOnlyTarget(targetPath) {
+	return typeof targetPath === "string" && SetMethods.has(HOST_ONLY_TARGETS, targetPath);
+}
+
+/**
+ * Whether a rule target pattern names a host-only utility by its literal prefix: `slothlet.pin`, `slothlet.pin.caller`,
+ * `slothlet.pin.**`, `slothlet.bind`, with or without an access level. A broader pattern (`slothlet.**`, `**`) does not
+ * name one; it is kept, and never grants one (see {@link isHostOnlyTarget}).
+ * @param {string[]} prefix - The pattern's literal segments before its first glob segment.
+ * @returns {boolean} True when the prefix starts with `slothlet.pin` or `slothlet.bind`.
+ * @private
+ */
+function namesHostOnlyTarget(prefix) {
+	return prefix.length >= 2 && prefix[0] === "slothlet" && (prefix[1] === "pin" || prefix[1] === "bind");
+}
 
 /**
  * Enforcement options for the call-gate query {@link PermissionManager#checkCall} (#508): the supplied
@@ -909,20 +940,21 @@ export class PermissionManager extends ComponentBase {
 		// same exact target outranks this one (`{ caller: "session.**", target: "slothlet.context.set", effect: "allow" }`).
 		this.addRule({ caller: "**", target: "slothlet.context.set", effect: "deny" }, "__builtin__");
 
-		// Built-in allow rules: the caller-identity utilities `slothlet.pin` and
-		// `slothlet.bind` grant no security-sensitive access — they only pin a callback's
-		// caller identity, which strengthens enforcement. Allowing them by default means a
-		// `policy: "deny"` configuration does not have to allow them explicitly.
-		// A more specific user rule can still deny them for a particular module.
-		this.addRule({ caller: "**", target: "slothlet.pin", effect: "allow" }, "__builtin__");
-		this.addRule({ caller: "**", target: "slothlet.bind", effect: "allow" }, "__builtin__");
+		// Built-in deny rules: the caller-identity utilities are the host's. `slothlet.pin` freezes an identity onto a
+		// callback and `slothlet.bind` carries the current flow (its caller included) into one, so a callback made with
+		// either runs with the standing of whoever made it, wherever it ends up; `slothlet.pin.as` (host code only, see
+		// the api builder) makes a pinner for any module node. Denied to module code with the system off too (see
+		// #resolveAccess), and granted only by a host rule: a rule module code writes on them is refused, and a
+		// module-layer allow never grants them (see HOST_ONLY_TARGETS).
+		this.addRule({ caller: "**", target: "slothlet.pin", effect: "deny" }, "__builtin__");
+		this.addRule({ caller: "**", target: "slothlet.bind", effect: "deny" }, "__builtin__");
+		this.addRule({ caller: "**", target: "slothlet.pin.as", effect: "deny" }, "__builtin__");
 
 		// Built-in deny rule (#477): `slothlet.pin.caller` pins the current leaf's CALLER onto
 		// a callback, so the callback acts as another module — a privilege, unlike `pin`, which
 		// only pins the module itself. Host-only by default; the host grants it to the service modules
 		// that run callbacks on their callers' behalf (e.g. `{ caller: "scheduler.**", target:
-		// "slothlet.pin.caller", effect: "allow" }`). The exact-path allow on `slothlet.pin`
-		// above does not match this deeper path.
+		// "slothlet.pin.caller", effect: "allow" }`).
 		this.addRule({ caller: "**", target: "slothlet.pin.caller", effect: "deny" }, "__builtin__");
 
 		// Built-in allow rules (#468): `slothlet.metadata.caller` / `slothlet.metadata.self` reveal
@@ -2146,6 +2178,27 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * Refuse a rule module code writes — through `rules.add`, the `permissions` of an `api.add` it makes, or a module's
+	 * manifest — that names a host-only caller-identity utility (`slothlet.pin`, `slothlet.pin.caller`,
+	 * `slothlet.pin.as`, `slothlet.bind`) by its literal prefix: only the host grants or changes those. A broader
+	 * pattern (`slothlet.**`, `**`) is not refused; it never grants one either (see {@link #evaluate}).
+	 *
+	 * @param {object} rule - The rule (`{ target, … }`).
+	 * @returns {void}
+	 * @throws {SlothletError} `PERMISSION_RULE_HOST_ONLY` when the rule names one.
+	 * @example
+	 * pm.assertNotHostOnlyRule({ caller: "mod.**", target: "slothlet.pin", effect: "allow" }); // throws
+	 */
+	assertNotHostOnlyRule(rule) {
+		// A malformed target is left to the rule validation, which refuses it.
+		if (typeof rule?.target !== "string") return;
+		const pattern = this.#parseHookTarget(rule.target)?.pathPattern ?? this.#parseLevelTarget(rule.target).pathPattern;
+		if (namesHostOnlyTarget(writeTargetLiteralPrefix(pattern))) {
+			throw new this.SlothletError("PERMISSION_RULE_HOST_ONLY", { target: rule.target });
+		}
+	}
+
+	/**
 	 * Place a rule module code is registering — through `slothlet.permissions.rules.add` / `rules.remove`, or the
 	 * `permissions` option of an `api.add` it makes (#625) — and refuse it when the module may not.
 	 *
@@ -2175,6 +2228,7 @@ export class PermissionManager extends ComponentBase {
 	placeModuleRule(rule, writer) {
 		const module = writer === undefined ? selfModuleReader(this.slothlet) : writer;
 		if (module === null) return { ownerModuleID: null, layer: null, writer: null };
+		this.assertNotHostOnlyRule(rule);
 		const internal = module.____slothletInternal;
 		const refuse = () => {
 			throw new this.SlothletError("PERMISSION_RULE_INVALID", {
@@ -3812,10 +3866,13 @@ export class PermissionManager extends ComponentBase {
 		// (not disabled), so the built-in deny rule protects the toggle surface.
 		// The principal management surface (#459) gets the same always-evaluated treatment, so a module
 		// cannot register or replace a resolver while enforcement happens to be switched off.
+		// The host-only caller-identity utilities (pin, pin.caller, pin.as, bind) are too: a callback pinned or bound by
+		// module code carries its standing wherever it goes, whether or not the system is gating calls right now.
 		const isControlTarget =
 			!this.#disabled &&
 			((targetPath == null ? undefined : StringMethods.startsWith(targetPath, "slothlet.permissions.control.")) ||
-				(targetPath == null ? undefined : StringMethods.startsWith(targetPath, "slothlet.permissions.principal.")));
+				(targetPath == null ? undefined : StringMethods.startsWith(targetPath, "slothlet.permissions.principal.")) ||
+				isHostOnlyTarget(targetPath));
 		if (!this.#enabled && !isControlTarget) return { allowed: true, event: null, payload: null };
 
 		// Module privacy first (#260), ahead of the self-call bypass and every rule: one source file can be composed by
@@ -4096,7 +4153,11 @@ export class PermissionManager extends ComponentBase {
 
 		// Filter out rules whose condition does not match the current runtime context. callMeta (#455) is
 		// forwarded so a function condition can also gate on the call's own args + concrete target.
-		const conditioned = filterList(matches, (entry) => this.#conditionMatches(entry, runtimeContext, callMeta));
+		let conditioned = filterList(matches, (entry) => this.#conditionMatches(entry, runtimeContext, callMeta));
+		// A host-only utility is granted by the host's rules alone: an allow module code wrote (a manifest's, or one it
+		// added) never decides it, however broad or specific.
+		if (isHostOnlyTarget(targetPath))
+			conditioned = filterList(conditioned, (entry) => entry.effect !== "allow" || entry.layerRank >= RULE_LAYER_RANK.instance);
 
 		// No conditioned matches → fall back to default policy
 		if (conditioned.length === 0) {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T21:50:38-08:00 (1795931438)
+ *	@Last modified time: 2026-11-28T22:42:51-08:00 (1795934571)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,5 +25,5 @@ import { self } from "@cldmv/slothlet/runtime";
  */
 export function me() {
 	const caller = self.slothlet.metadata.caller();
-	return caller?.apiPath ?? caller?.path ?? null;
+	return caller ? caller.path.join(".") : null;
 }

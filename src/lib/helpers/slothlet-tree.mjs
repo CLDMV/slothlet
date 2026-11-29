@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:45-08:00 (1795869045)
+ *	@Last modified time: 2026-11-28T22:44:36-08:00 (1795934676)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -149,6 +149,7 @@ export const SLOTHLET_TREE = Objects.freeze([
 	"slothlet.permissions.self.access",
 	"slothlet.permissions.self.rules",
 	"slothlet.pin",
+	"slothlet.pin.as",
 	"slothlet.pin.caller",
 	"slothlet.reload",
 	"slothlet.restart",

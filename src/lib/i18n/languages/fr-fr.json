@@ -453,6 +453,8 @@
 		"HINT_PERMISSION_SELF_MODIFY": "Les règles d'autorisation sont immuables pour le module propriétaire. Un autre module doit supprimer cette règle.",
 		"PERMISSION_RULE_INVALID": "Règle d'autorisation invalide : {reason} (reçu : {received})",
 		"HINT_PERMISSION_RULE_INVALID": "Les règles d'autorisation nécessitent : caller (string glob), target (string glob) et effect ('allow' ou 'deny').",
+		"PERMISSION_RULE_HOST_ONLY": "Une règle sur '{target}' ne peut venir que de l'hôte : le manifeste d'un module, rules.add ou les permissions d'api.add ne peuvent ni l'accorder ni la modifier.",
+		"HINT_PERMISSION_RULE_HOST_ONLY": "slothlet.pin, slothlet.pin.caller, slothlet.pin.as et slothlet.bind appartiennent à l'hôte. Accordez-les par une règle dans la configuration de slothlet(), un rules.add depuis le code de l'hôte ou les permissions d'un api.add fait par le code de l'hôte, ou épinglez depuis le code de l'hôte avec slothlet.pin.as().",
 		"DEBUG_PERMISSION_DENIED": "Autorisation refusée : appelant '{caller}' -> cible '{target}'",
 		"DEBUG_PERMISSION_ALLOWED": "Autorisation accordée : appelant '{caller}' -> cible '{target}'",
 		"DEBUG_PERMISSION_SELF_BYPASS": "Auto-bypass d'autorisation : l'appelant et la cible partagent le moduleID '{moduleID}'",

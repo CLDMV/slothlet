@@ -453,6 +453,8 @@
 		"HINT_PERMISSION_SELF_MODIFY": "Las reglas de permisos son inmutables para el módulo propietario. Otro módulo debe eliminar esta regla.",
 		"PERMISSION_RULE_INVALID": "Regla de permiso inválida: {reason} (recibido: {received})",
 		"HINT_PERMISSION_RULE_INVALID": "Las reglas de permisos requieren: caller (string glob), target (string glob) y effect ('allow' o 'deny').",
+		"PERMISSION_RULE_HOST_ONLY": "Una regla sobre '{target}' solo puede venir del host: el manifiesto de un módulo, rules.add o los permissions de api.add no pueden concederla ni cambiarla.",
+		"HINT_PERMISSION_RULE_HOST_ONLY": "slothlet.pin, slothlet.pin.caller, slothlet.pin.as y slothlet.bind son del host. Concédelos con una regla en la configuración de slothlet(), un rules.add desde código del host o los permissions de un api.add que haga el código del host, o fija desde código del host con slothlet.pin.as().",
 		"DEBUG_PERMISSION_DENIED": "Permiso denegado: llamador '{caller}' -> objetivo '{target}'",
 		"DEBUG_PERMISSION_ALLOWED": "Permiso concedido: llamador '{caller}' -> objetivo '{target}'",
 		"DEBUG_PERMISSION_SELF_BYPASS": "Auto-bypass de permisos: llamador y objetivo comparten moduleID '{moduleID}'",

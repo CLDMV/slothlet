@@ -453,6 +453,8 @@
 		"HINT_PERMISSION_SELF_MODIFY": "Permission rules are immutable for the owning module. Another module must remove this rule.",
 		"PERMISSION_RULE_INVALID": "Invalid permission rule: {reason} (received: {received})",
 		"HINT_PERMISSION_RULE_INVALID": "Permission rules require: caller (string glob), target (string glob), and effect ('allow' or 'deny').",
+		"PERMISSION_RULE_HOST_ONLY": "A rule on '{target}' can only come from the host: a module's manifest, rules.add or api.add permissions cannot grant or change it.",
+		"HINT_PERMISSION_RULE_HOST_ONLY": "slothlet.pin, slothlet.pin.caller, slothlet.pin.as and slothlet.bind are the host's. Grant them with a rule in the slothlet() config, a rules.add from host code, or the permissions of an api.add host code makes, or pin from host code with slothlet.pin.as().",
 		"DEBUG_PERMISSION_DENIED": "Permission denied: caller '{caller}' -> target '{target}'",
 		"DEBUG_PERMISSION_ALLOWED": "Permission allowed: caller '{caller}' -> target '{target}'",
 		"DEBUG_PERMISSION_SELF_BYPASS": "Permission self-bypass: caller and target share moduleID '{moduleID}'",

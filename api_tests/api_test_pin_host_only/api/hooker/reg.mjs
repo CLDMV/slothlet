@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T21:50:38-08:00 (1795931438)
+ *	@Last modified time: 2026-11-28T22:42:50-08:00 (1795934570)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,10 +28,10 @@ const seen = [];
  */
 export function register() {
 	self.slothlet.hook.on("target.who.me:before", () => {
-		seen.push(["hook", self.slothlet.metadata.self()?.apiPath ?? null]);
+		seen.push(["hook", self.slothlet.metadata.self()?.path.join(".") ?? null]);
 	});
 	self.slothlet.event.on("pin-host-only.ping", () => {
-		seen.push(["event", self.slothlet.metadata.self()?.apiPath ?? null]);
+		seen.push(["event", self.slothlet.metadata.self()?.path.join(".") ?? null]);
 	});
 	return "ok";
 }
