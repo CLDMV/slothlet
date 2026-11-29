@@ -236,7 +236,7 @@ Four events mark an instance coming up, going down, and being replaced by [`api.
 | 3     | `init`      | new instance | the new instance has finished building, including `mode: "startup"` routines                                                  |
 | 4     | `restarted` | new instance | the new instance is live behind the same `api` reference and held references have been re-pointed at it                       |
 
-`shutdown` and `init` are not restart-specific: `shutdown` fires on every teardown (`api.shutdown()`, `api.slothlet.shutdown()`, `api.destroy()`), and `init` fires when `slothlet()` finishes the cold start. A `reload()` is the same instance re-reading its modules, so it emits neither.
+`shutdown` and `init` are not restart-specific: `shutdown` fires on every teardown (`api.shutdown()`, `api.slothlet.shutdown()`, `api.destroy()`), and `init` fires when `slothlet()` finishes the cold start. A `reload()` of a live instance is the same instance re-reading its modules, so it emits neither. A `reload()` of an instance that has shut down brings it back: once the new copy is in place it emits `init` with `reload: true`, so subscribers that released what they held at `shutdown` know it is up again. A reload that fails leaves the instance shut down and emits nothing.
 
 **Event data:**
 
@@ -247,6 +247,7 @@ Four events mark an instance coming up, going down, and being replaced by [`api.
 { instance: "slothlet_…", restart: true }                       // restart: false for a plain shutdown
 // init
 { instance: "slothlet_…", restart: true }                       // restart: false for the cold start
+{ instance: "slothlet_…", restart: false, reload: true }         // a reload() that brought a shut-down instance back
 // restarted
 { instance: "slothlet_…", previous: "slothlet_…" }
 ```

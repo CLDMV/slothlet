@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T01:55:31-08:00 (1795946131)
+ *	@Last modified time: 2026-11-29T14:50:45-08:00 (1795992645)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2059,7 +2059,8 @@ class Slothlet {
 
 		// `init` (#504): a new instance finished building — the cold start, and the rebuild inside
 		// restart(). A reload (which always passes an instance ID to preserve or rotate) is the same
-		// instance re-reading its modules, not a new one, so it does not emit this.
+		// instance re-reading its modules, not a new one, so it does not emit this here; reload() emits it
+		// once its swap is done when it brought back an instance that had shut down.
 		if (!preservedInstanceID) {
 			await this.handlers.lifecycle.emit("init", { instance: this.instanceID, restart: this._restarting });
 		}
@@ -2146,6 +2147,7 @@ class Slothlet {
 		// one that fails leaves the instance shut down, and what its modules kept refuses them again.
 		const endedBefore = this.#ended;
 		this.#pendingScope = nextScope;
+		let built;
 		try {
 			// The build is framework work, run as the host even when a module's call asked for the reload (as restart()'s is,
 			// #903): the module's call belongs to the copy being replaced.
@@ -2154,7 +2156,6 @@ class Slothlet {
 				// those writes keep nothing half built for them, and takes the set from before the build once it is done.
 				const token = this.#copy;
 				this.#copy = null;
-				let built;
 				try {
 					built = await this._runAsHost(() => this.#reloadOnto(nextScope, oldInstanceID, null));
 				} catch (error) {
@@ -2162,9 +2163,9 @@ class Slothlet {
 					throw error;
 				}
 				this.#keepCopyForRuns(kept, token);
-				return built;
+			} else {
+				built = await runInReloadBuild(this, window.mark, () => this._runAsHost(() => this.#reloadOnto(nextScope, oldInstanceID, window)));
 			}
-			return await runInReloadBuild(this, window.mark, () => this._runAsHost(() => this.#reloadOnto(nextScope, oldInstanceID, window)));
 		} catch (error) {
 			this.#pendingScope = null;
 			if (window !== null) this.#closeReloadWindow(window, false);
@@ -2187,6 +2188,12 @@ class Slothlet {
 				window.finish();
 			}
 		}
+		// A reload of an instance that had shut down brings it back: its subscribers released what they held at `shutdown`,
+		// and are told it is up again, once the new copy is in place. A reload of a live instance is the same instance
+		// re-reading its modules, and says nothing.
+		if (endedBefore && this.isLoaded)
+			await this.handlers.lifecycle.emit("init", { instance: this.instanceID, restart: false, reload: true });
+		return built;
 	}
 
 	/**
