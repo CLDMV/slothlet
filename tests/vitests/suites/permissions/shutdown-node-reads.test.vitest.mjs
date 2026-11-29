@@ -351,7 +351,8 @@ describe.each(COMBOS)(
 				nsMetadata: "object",
 				nsApiAdd: "function",
 				nsListKeys: "true",
-				nsContextGetCall: "[object Object]",
+				// The context went with the shutdown (#1063): a read of it throws, as a closed handle does.
+				nsContextGetCall: "!INSTANCE_SHUT_DOWN",
 				protoCall: "h",
 				construct: "h",
 				handedRead: "function",
