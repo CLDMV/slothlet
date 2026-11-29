@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T12:14:47-08:00 (1795896887)
+ *	@Last modified time: 2026-11-28T19:12:51-08:00 (1795921971)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -393,6 +393,20 @@ function describeScopeReceived(value) {
 		return "array";
 	}
 	return typeof value;
+}
+
+/**
+ * Refuse a context read or write on an instance that has shut down (#1063): its context went with the shutdown, so
+ * `get` and `set` throw, on both runtimes and through a reference taken before the shutdown, the way a closed handle
+ * does. A restart gives the instance a context again.
+ * @param {object} slothlet - The instance.
+ * @param {string} method - `"get"` or `"set"`.
+ * @returns {void}
+ * @throws {SlothletError} INSTANCE_SHUT_DOWN once the instance has shut down.
+ * @private
+ */
+function refuseShutDownContext(slothlet, method) {
+	if (slothlet.____ended === true) throw new slothlet.SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "context", method] });
 }
 
 /**
@@ -2643,6 +2657,7 @@ export class ApiBuilder extends ComponentBase {
 				 * @public
 				 */
 				get: (key) => {
+					refuseShutDownContext(slothlet, "get");
 					// SIMPLIFIED APPROACH: Just lookup by instance ID
 					// With child instance approach, we always find the right context by current instanceID
 
@@ -2665,17 +2680,8 @@ export class ApiBuilder extends ComponentBase {
 							}
 						}
 
-						// Fallback to base instance
+						// Fallback to base instance. Its record is there until shutdown, which refuseShutDownContext refused above.
 						const store = MapMethods.get(slothlet.contextManager.instances, slothlet.instanceID);
-						// The instance's record is gone after shutdown: answer from its own context.
-						if (!store) {
-							// slothlet.context is set by load() and stays set after shutdown, so `|| {}` guards a read before
-							// load, which no caller can make.
-							/* v8 ignore start */
-							const baseContext = slothlet.context || {};
-							/* v8 ignore stop */
-							return key ? baseContext[key] : { ...baseContext };
-						}
 						return key ? store.context[key] : { ...store.context };
 					}
 
@@ -2686,9 +2692,8 @@ export class ApiBuilder extends ComponentBase {
 						// If we're in a .run() scope, currentStore will be the child instance
 						// If we're not in .run(), get base store for this instance
 						if (!currentStore) {
-							const baseStore = MapMethods.get(slothlet.contextManager.instances, slothlet.instanceID);
-							// The instance's base record; none after shutdown.
-							const baseContext = baseStore?.context || {};
+							// The instance's base record, there until shutdown (refused above).
+							const baseContext = MapMethods.get(slothlet.contextManager.instances, slothlet.instanceID).context;
 							return key ? baseContext[key] : { ...baseContext };
 						}
 
@@ -2707,9 +2712,7 @@ export class ApiBuilder extends ComponentBase {
 						}
 
 						// We're in a different instance's context - return our base context
-						const baseStore = MapMethods.get(slothlet.contextManager.instances, slothlet.instanceID);
-						// None after this instance's shutdown.
-						const baseContext = baseStore?.context || {};
+						const baseContext = MapMethods.get(slothlet.contextManager.instances, slothlet.instanceID).context;
 						return key ? baseContext[key] : { ...baseContext };
 					}
 
@@ -2740,6 +2743,7 @@ export class ApiBuilder extends ComponentBase {
 				 * api.slothlet.context.set({ tenant: "acme", region: "eu" });
 				 */
 				set: (...args) => {
+					refuseShutDownContext(slothlet, "set");
 					const keyOrValues = args[0];
 					let entries;
 					if (typeof keyOrValues === "string" && args.length >= 2) {
@@ -2782,10 +2786,9 @@ export class ApiBuilder extends ComponentBase {
 					if (ours(active)) {
 						for (let i = 0; i < entries.length; i++) trustedRootOwn.enforceContextKeyWrite(active, entries[i][0]);
 					}
-					const base = MapMethods.get(instances, instanceID);
-					// The base context is the instance's own: plain assignment, as on any object. After shutdown the instance
-					// has no record, and its own context takes the write.
-					const baseContext = base ? base.context : slothlet.context;
+					// The base context is the instance's own: plain assignment, as on any object. Its record is there until
+					// shutdown, which refuseShutDownContext refused above.
+					const baseContext = MapMethods.get(instances, instanceID).context;
 					for (let i = 0; i < entries.length; i++) baseContext[entries[i][0]] = entries[i][1];
 					if (slothlet.context !== baseContext && slothlet.context) {
 						for (let i = 0; i < entries.length; i++) slothlet.context[entries[i][0]] = entries[i][1];
