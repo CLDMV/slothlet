@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T08:40:45-08:00 (1795884045)
+ *	@Last modified time: 2026-11-28T19:02:19-08:00 (1795921339)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1189,16 +1189,14 @@ class Slothlet {
 	 * @private
 	 */
 	_setupLifecycleSubscribers() {
-		// Defensive: lifecycle is always auto-registered via slothletProperty; return-guard unreachable.
-		/* v8 ignore start */
+		// Nothing to subscribe to without a lifecycle handler.
 		if (!this.handlers.lifecycle) {
 			return; // Lifecycle handler not available
 		}
-		/* v8 ignore stop */
 
 		// Subscribe metadata system to impl:created and impl:changed events
 		// metadata is always auto-registered via slothletProperty; false arm unreachable.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (this.handlers.metadata) {
 			// #398: the metadata system rides the INTERNAL contribution stream (pre-placement, every
 			// contribution). It tags the same target the pre-#398 `data.impl` field carried on this
@@ -1247,7 +1245,7 @@ class Slothlet {
 		// before it could ever be observed, and a later direct reassignment (`self.auth.shutdown =
 		// fn`), which fires impl:changed rather than impl:created.
 		// routineManager is always auto-registered via slothletProperty; false arm unreachable.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (this.handlers.routineManager) {
 			// #398: the routine manager needs every contribution (merge-losers included, with the raw
 			// fn) BEFORE placement — so it rides the INTERNAL contribution stream. impl:removed stays a
@@ -1270,7 +1268,7 @@ class Slothlet {
 
 		// Subscribe ownership system to impl:created and impl:changed events
 		// ownership is always auto-registered via slothletProperty; false arm unreachable.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (this.handlers.ownership) {
 			// The api node a public impl:created / impl:changed is about. A subscriber a module subscribed is
 			// handed its module's view of it instead of the implementation (#625).
@@ -1557,7 +1555,7 @@ class Slothlet {
 			if (this.config?.loader?.materialize && !this._materializationCompleteEmitted) {
 				this._materializationCompleteEmitted = true;
 				// lifecycle is always auto-registered via slothletProperty; false arm unreachable.
-				/* v8 ignore next */
+				/* v8 ignore else */
 				if (this.handlers?.lifecycle) {
 					this._materializedPayload = { total: this._totalLazyCount, at: this.#clock.now() };
 					this.handlers.lifecycle.emit("materialized:complete", { ...this._materializedPayload });
@@ -1715,7 +1713,7 @@ class Slothlet {
 		// Discard any routine chain state from a previous load() cycle (reload() re-invokes load()
 		// on the same instance) before the fresh cold-start build re-populates it via impl:created.
 		// routineManager is always auto-registered via slothletProperty; false arm unreachable.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (this.handlers.routineManager) {
 			this.handlers.routineManager.reset();
 		}
@@ -1793,13 +1791,11 @@ class Slothlet {
 		// The async runtime's store is made now, before any file of this instance loads; the live runtime has none.
 		if (typeof this.contextManager.openStore === "function") this.contextManager.openStore();
 
-		// Set up a generic fallback EventEmitter context checker. This callback body is
-		// dead code in practice: both AsyncContextManager and LiveContextManager define
-		// registerEventEmitterContextChecker(), which is called a few lines below and
-		// immediately overwrites this checker via a second setApiContextChecker() call.
-		// The callback is registered then discarded synchronously — no EventEmitter
-		// activity occurs between these two calls, so lines below can never execute.
-		// The callback is synchronously overwritten by registerEventEmitterContextChecker(); it can never execute.
+		// Set up a generic fallback EventEmitter context checker. Both AsyncContextManager and LiveContextManager
+		// define registerEventEmitterContextChecker(), which is called further down and replaces this checker. On a
+		// fresh load nothing runs between the two calls. A normal reload awaits #switchToPendingScope() in between,
+		// so a listener that other code adds to an EventEmitter in that gap is checked by this callback. The suite
+		// cannot place a listener in that gap deterministically.
 		/* v8 ignore start */
 		setApiContextChecker(() => {
 			const ctx = this.contextManager.tryGetContext();
@@ -1911,7 +1907,7 @@ class Slothlet {
 
 		// Register context checker for EventEmitter tracking (must be after patching)
 		// registerEventEmitterContextChecker is always defined in both context managers.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (typeof this.contextManager.registerEventEmitterContextChecker === "function") {
 			this.contextManager.registerEventEmitterContextChecker();
 		}
@@ -1948,7 +1944,7 @@ class Slothlet {
 		// NOW store in cache AFTER builtins are attached
 		// Cache stores the complete API tree with builtins
 		// apiCacheManager is always auto-registered via slothletProperty; false arm unreachable.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (this.handlers.apiCacheManager) {
 			this.handlers.apiCacheManager.set(baseModuleId, {
 				endpoint: ".",
@@ -1990,7 +1986,7 @@ class Slothlet {
 		// Register all API paths with ownership manager AFTER building final API
 		// This ensures builtins (slothlet, shutdown, destroy) are also registered
 		// ownership is always auto-registered via slothletProperty; false arm unreachable.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (this.handlers.ownership) {
 			this.handlers.ownership.registerSubtree(apiWithBuiltins, baseModuleId, "");
 			// Base module owns the whole tree — endpoint ".".
@@ -2033,7 +2029,7 @@ class Slothlet {
 		// cascade, then run every `mode: "startup"` routine's cascade as the final awaited step of
 		// composition — `await slothlet(...)` resolves only once this completes.
 		// routineManager is always auto-registered via slothletProperty; false arm unreachable.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (this.handlers.routineManager) {
 			await this.handlers.routineManager.rebuildStacks(this.boundApi);
 			await this.handlers.routineManager.runStartupModeRoutines();
@@ -2803,6 +2799,7 @@ class Slothlet {
 		this.#installCopyFields();
 		token.values = this.#copyOfFields(this.#fields);
 		// The history the runs on it replay, as it is now: what the instance records from here on is not theirs.
+		// The api manager is always among the copied handlers and its state always holds a history; `?? []` is never taken.
 		/* v8 ignore next */
 		token.history = copyList(token.values.handlers.apiManager?.state?.operationHistory ?? []);
 		this.#shareHandlers(token.values.handlers);
@@ -3077,6 +3074,7 @@ class Slothlet {
 	 * @private
 	 */
 	#historyOf(holder, view) {
+		// A set always has an api manager whose state holds a history array, so the final `?? []` is never taken.
 		/* v8 ignore next */
 		return holder.history ?? holder.from?.history ?? view.handlers?.apiManager?.state?.operationHistory ?? [];
 	}
@@ -3250,7 +3248,9 @@ class Slothlet {
 		WeakMapMethods.delete(this.#treeOwners, values.api);
 		MapMethods.delete(this.#treeSets, values._treeEpoch);
 		const handlers = values.handlers;
-		/* v8 ignore next */
+		// A set always carries its handlers, and every runtime the suite runs carries marks. A host whose async runtime
+		// has no AsyncLocalStorage would take this return; the suite has no such host.
+		/* v8 ignore if */
 		if (!carriesMarks(this) || !handlers) return;
 		runInReloadBuild(this, { copyOf: this, next: values }, () => {
 			handlers.ownership?.clear?.();
@@ -3437,7 +3437,8 @@ class Slothlet {
 		});
 		this.api = baseApi;
 		const apiWithBuiltins = await this.buildFinalAPI(this.api);
-		/* v8 ignore next */
+		// _initializeComponents() above always registers apiCacheManager; the false arm is unreachable.
+		/* v8 ignore else */
 		if (handlers.apiCacheManager) {
 			handlers.apiCacheManager.set(baseModuleId, {
 				endpoint: ".",
@@ -3446,6 +3447,7 @@ class Slothlet {
 				folderPath: this.config.base,
 				mode: this.config.mode,
 				sanitizeOptions: this.config.sanitize || {},
+				// config.api.collision.mode.initial is always set after config normalization; "merge" fallback never reached.
 				/* v8 ignore next */
 				collisionMode: this.config.api.collision.mode.initial || "merge",
 				config: { ...this.config },
@@ -3459,7 +3461,8 @@ class Slothlet {
 			}
 			handlers.metadata.registerUserMetadata(baseModuleId, this.config.metadata);
 		}
-		/* v8 ignore next */
+		// _initializeComponents() above always registers ownership; the false arm is unreachable.
+		/* v8 ignore else */
 		if (handlers.ownership) {
 			handlers.ownership.registerSubtree(apiWithBuiltins, baseModuleId, "");
 			handlers.ownership.setModuleEndpoint(baseModuleId, ".");
@@ -3480,9 +3483,11 @@ class Slothlet {
 				// A copy's rules are in its permission manager's fork already; a reload registers them again.
 				if (kind === "reload" || operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
 			}
+			// _initializeComponents() above always registers apiManager, whose state always exists; the false arm is unreachable.
 			/* v8 ignore else */
 			if (handlers.apiManager?.state) {
 				handlers.apiManager.state.operationHistory = copyList(history);
+				// The copied set always has an api manager with an addHistory array; the optional chain never short-circuits.
 				/* v8 ignore next */
 				const addHistory = oldHandlers.apiManager?.state?.addHistory;
 				handlers.apiManager.state.addHistory = addHistory ? copyList(addHistory) : [];
@@ -3506,7 +3511,8 @@ class Slothlet {
 			// Which version is the default and each version's metadata are the copied set's too.
 			handlers.versionManager?.carryState?.(oldHandlers.versionManager);
 		}
-		/* v8 ignore next */
+		// _initializeComponents() above always registers routineManager; the false arm is unreachable.
+		/* v8 ignore else */
 		if (handlers.routineManager) {
 			await handlers.routineManager.rebuildStacks(this.boundApi);
 			// Fresh modules start as they do in a load; a copy's modules are the ones already started.
@@ -3909,6 +3915,7 @@ class Slothlet {
 		//    the new copy takes from them (history, hooks, metadata, the permission state) is read as late as it can be,
 		//    and takes in changes calls made while the reload ran. Without one, load() replaces them on the instance.
 		const oldHandlers = { ...this.handlers };
+		// A loaded instance always has an api manager with state; the `?? null` fallback is never taken.
 		/* v8 ignore next */
 		const oldApiState = oldHandlers.apiManager?.state ?? null;
 
@@ -3947,7 +3954,7 @@ class Slothlet {
 		// savedMetadataState is always truthy (metadata always exports state); metadata handler always present.
 		//     From here the old handler notes what calls write to it until the swap, which hands that over too (step 10).
 		const savedMetadataState = oldHandlers.metadata?.exportUserState?.();
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (savedMetadataState && this.handlers.metadata) {
 			this.handlers.metadata.importUserState(savedMetadataState);
 			oldHandlers.metadata.trackUserChanges();
@@ -3985,6 +3992,7 @@ class Slothlet {
 		let operationHistory;
 		if (carried === null) {
 			operationHistory = [];
+			// oldApiState is always the old api manager's state, whose history is always an array; `?? []` is never taken.
 			/* v8 ignore next */
 			const recorded = () => oldApiState?.operationHistory ?? [];
 			while (operationHistory.length < recorded().length) {
@@ -4003,9 +4011,11 @@ class Slothlet {
 		// The fresh api manager load() built starts with no history, and the replay above records nothing
 		// into it, so the saved history is carried over as it was: without it the next reload would have
 		// nothing to replay, and every add() and remove() would be lost from the second reload on.
+		// load() always registers apiManager, whose state always exists; the false arm is unreachable.
 		/* v8 ignore else */
 		if (this.handlers.apiManager?.state) {
 			this.handlers.apiManager.state.operationHistory = operationHistory;
+			// The old api manager's state always holds an addHistory array; the `: []` arm is never taken.
 			/* v8 ignore next */
 			this.handlers.apiManager.state.addHistory = oldApiState?.addHistory ? copyList(oldApiState.addHistory) : [];
 		}
@@ -4019,7 +4029,8 @@ class Slothlet {
 		//    reload ran come along.
 		if (carried === null) {
 			const savedHooks = oldHandlers.hookManager?.exportHooks?.();
-			// savedHooks always has entries when exported after hooks are registered; hookManager always present.
+			// Only a reload without a window (a runtime that cannot carry marks) gets here; an instance with no hooks exports
+			// none. The suite never runs a reload without a window, so this branch is not measured.
 			/* v8 ignore next */
 			if (savedHooks?.length && this.handlers.hookManager) {
 				this.handlers.hookManager.importHooks(savedHooks);
@@ -4042,7 +4053,7 @@ class Slothlet {
 		//     removed the store. The metadata calls wrote to the instance while the reload built goes into the new copy
 		//     first: nothing awaits between that and the swap, so no write falls between the two.
 		// Defensive: step 4b always sets the tracked handler, and the metadata handler is always present.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (this.#metadataTracked !== null && this.handlers.metadata) this.handlers.metadata.takeUserChanges(this.#metadataTracked);
 		this.#metadataTracked = null;
 		if (window !== null) {
@@ -4141,6 +4152,7 @@ class Slothlet {
 			// recorded resolver is a closure over the module as it was BEFORE the reload, so replaying it
 			// would answer from stale module state; the name is reserved for its owner instead (dormant,
 			// fail-closed) until the reloaded module registers again.
+			// permissionManager is always re-registered by load() before replay (slothletProperty); the absent-manager arm is unreachable.
 			/* v8 ignore else */
 			if (this.handlers.permissionManager) {
 				if (operation.ownerModuleID === null) {
@@ -4150,6 +4162,7 @@ class Slothlet {
 				}
 			}
 		} else if (operation.type === "unregisterPrincipal") {
+			// permissionManager is always re-registered by load() before replay (slothletProperty); the absent-manager arm is unreachable.
 			/* v8 ignore else */
 			if (this.handlers.permissionManager) {
 				this.handlers.permissionManager.unregisterPrincipal(operation.name, operation.callerModuleID);
@@ -4182,14 +4195,18 @@ class Slothlet {
 	 * @private
 	 */
 	#carryIntoBuild(oldHandlers, oldApiState, carried) {
+		// oldApiState is always the old api manager's state, whose history is always an array; the `: []` arm is never taken.
 		/* v8 ignore next */
 		carried.history = oldApiState?.operationHistory ? copyList(oldApiState.operationHistory) : [];
 		const savedMetadataState = oldHandlers.metadata?.exportUserState?.();
+		// The metadata handler always exports a state object, and load() always registers a new one; the false arm is unreachable.
 		/* v8 ignore next */
 		if (savedMetadataState && this.handlers.metadata) this.handlers.metadata.importUserState(savedMetadataState);
 		// The nodes calls run until the reload ends are the copy the instance has, tagged in its handler.
 		this.handlers.metadata?.readThrough?.(oldHandlers.metadata ?? null);
 		const savedHooks = oldHandlers.hookManager?.exportHooks?.();
+		// An instance with no hooks registered exports none; both arms can occur, but the suite never runs a reload without a
+		// window, so this function is not measured.
 		/* v8 ignore next */
 		if (savedHooks?.length && this.handlers.hookManager) this.handlers.hookManager.importHooks(savedHooks);
 		const savedEventStrategy = oldHandlers.eventManager?.exportStrategy?.() ?? null;
@@ -4516,7 +4533,7 @@ class Slothlet {
 	 */
 	async _drainInFlightLoads() {
 		// Only caller shutdown() returns unless isLoaded; load() sets this.api (truthy) before isLoaded, so api-null-while-loaded is unreachable.
-		/* v8 ignore next */
+		/* v8 ignore if */
 		if (!this.api) return;
 
 		const pending = [];
@@ -4663,7 +4680,7 @@ class Slothlet {
 
 		// Clear ownership
 		// ownership is always auto-registered via slothletProperty; false arm unreachable.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (this.handlers.ownership) {
 			this.handlers.ownership.clear();
 		}
