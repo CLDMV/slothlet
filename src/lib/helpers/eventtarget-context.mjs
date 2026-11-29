@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:42-08:00 (1795869042)
+ *	@Last modified time: 2026-11-29T02:37:42-08:00 (1795948662)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -47,7 +47,19 @@ import { anyAsyncInstance } from "#helpers/flow-stores";
 import { holdForCurrentFlow, pinToCurrentCaller } from "#helpers/caller-pinning";
 import { releaseWhenCollected } from "#helpers/flow-stores";
 import { openLayer, closeLayer, holdsValue, markLayer, matchShape } from "#helpers/boundary-patch-layers";
-import { Boolean, EventTarget, FunctionMethods, Map, mapEntries, MapMethods, String, WeakMap, WeakMapMethods } from "#helpers/intrinsics";
+import {
+	Boolean,
+	EventTarget,
+	FinalizationRegistry,
+	FinalizationRegistryMethods,
+	FunctionMethods,
+	Map,
+	mapEntries,
+	MapMethods,
+	String,
+	WeakMap,
+	WeakMapMethods
+} from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 
 /**
@@ -71,6 +83,81 @@ const wrappers = new WeakMap();
  * @private
  */
 const originalMethods = new Map();
+
+/**
+ * The `removeEventListener` patch {@link disableEventTargetPatching} left in place, because listeners it wrapped were
+ * still attached: code that took one on removes it by the listener it passed, so the patch stays until the last of them
+ * is gone, and then puts back what it wrapped (see {@link runtime_forgetWrapper}). Null when there is none.
+ * @type {{layer: {active: boolean, below: Function}, patch: Function}|null}
+ * @private
+ */
+let lingeringRemove = null;
+
+/**
+ * How many wrapped listeners are attached now: each is counted from the registration that made its wrapper until it
+ * is removed, runs as a `once` listener, is taken off by its `signal`, or is collected with its target.
+ * @type {number}
+ * @private
+ */
+let attachedWrappers = 0;
+
+/**
+ * Counts a wrapper as gone when its target is collected with it still attached: nothing can remove it then.
+ * @type {FinalizationRegistry|null}
+ * @private
+ */
+const COLLECTED_WRAPPERS = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(() => runtime_wrapperGone()) : null;
+
+/**
+ * Count a wrapper as attached (see {@link attachedWrappers}).
+ * @param {Function} wrapper - The wrapper, just made.
+ * @returns {void}
+ * @private
+ */
+function runtime_countWrapper(wrapper) {
+	attachedWrappers++;
+	if (COLLECTED_WRAPPERS !== null) FinalizationRegistryMethods.register(COLLECTED_WRAPPERS, wrapper, undefined, wrapper);
+}
+
+/**
+ * One wrapped listener fewer is attached: once none is left, a `removeEventListener` patch left in place after the
+ * patching was turned off puts back what it wrapped (see {@link disableEventTargetPatching}).
+ * @returns {void}
+ * @private
+ */
+function runtime_wrapperGone() {
+	attachedWrappers--;
+	if (attachedWrappers === 0 && lingeringRemove !== null) {
+		const { layer, patch } = lingeringRemove;
+		lingeringRemove = null;
+		const restore = closeLayer(layer);
+		if (holdsValue(EventTarget.prototype, "removeEventListener", patch)) EventTarget.prototype.removeEventListener = restore;
+	}
+}
+
+/**
+ * Take a wrapper off the tracking when it is no longer attached, if it is still the one tracked for its listener.
+ * @param {Map<*, Function>} byListener - The wrappers registered for the listener's type and capture on its target.
+ * @param {Function|object} listener - The listener.
+ * @param {Function} wrapper - Its wrapper.
+ * @returns {void}
+ * @private
+ */
+function runtime_forgetWrapper(byListener, listener, wrapper) {
+	if (MapMethods.get(byListener, listener) !== wrapper) return;
+	MapMethods.delete(byListener, listener);
+	if (COLLECTED_WRAPPERS !== null) FinalizationRegistryMethods.unregister(COLLECTED_WRAPPERS, wrapper);
+	runtime_wrapperGone();
+}
+
+/**
+ * `removeEventListener` as it is under this copy's patch, also while that patch lingers (see {@link lingeringRemove}).
+ * @returns {Function|undefined} The method.
+ * @private
+ */
+function runtime_removeBelow() {
+	return (MapMethods.get(originalMethods, "removeEventListener") ?? lingeringRemove)?.layer.below;
+}
 
 /**
  * The `signal` option of the registration the platform is making right now, if any (see {@link runtime_patchAdd}).
@@ -225,7 +312,7 @@ function runtime_shouldWrap(listener) {
 function runtime_endOnAbort(signal, byListener, listener, wrapper, fresh, add) {
 	if (signal === null || typeof signal !== "object" || typeof wrapper.____slothletDone !== "function") return;
 	const end = () => {
-		if (MapMethods.get(byListener, listener) === wrapper) MapMethods.delete(byListener, listener);
+		runtime_forgetWrapper(byListener, listener, wrapper);
 		wrapper.____slothletDone();
 	};
 	if (signal.aborted === true) {
@@ -238,7 +325,7 @@ function runtime_endOnAbort(signal, byListener, listener, wrapper, fresh, add) {
 	const done = wrapper.____slothletDone;
 	wrapper.____slothletDone = () => {
 		wrapper.____slothletDone = done;
-		const remove = MapMethods.get(originalMethods, "removeEventListener")?.layer.below;
+		const remove = runtime_removeBelow();
 		if (typeof remove === "function") FunctionMethods.call(remove, signal, "abort", onAbort);
 		done();
 	};
@@ -292,11 +379,12 @@ function runtime_patchAdd() {
 				const own = wrapper;
 				const done = own.____slothletDone;
 				own.____slothletDone = () => {
-					if (MapMethods.get(byListener, listener) === own) MapMethods.delete(byListener, listener);
+					runtime_forgetWrapper(byListener, listener, own);
 					done();
 				};
 			}
 			MapMethods.set(byListener, listener, wrapper);
+			runtime_countWrapper(wrapper);
 		}
 
 		const signal = typeof options === "object" && options !== null ? options.signal : undefined;
@@ -337,7 +425,7 @@ function runtime_patchRemove() {
 		const wrapper = byListener == null ? undefined : MapMethods.get(byListener, listener);
 		if (!wrapper) return FunctionMethods.call(original, this, type, listener, options);
 
-		MapMethods.delete(byListener, listener);
+		runtime_forgetWrapper(byListener, listener, wrapper);
 		const result = FunctionMethods.call(original, this, type, wrapper, options);
 		wrapper.____slothletDone?.();
 		return result;
@@ -366,13 +454,22 @@ function enableEventTargetPatching() {
 	if (isPatchingEnabled) return;
 
 	runtime_patchAdd();
-	runtime_patchRemove();
+	// The patch left in place for listeners still attached since the patching was last on serves again: a second one
+	// over it would only pass their removal down to it.
+	if (lingeringRemove !== null) {
+		MapMethods.set(originalMethods, "removeEventListener", lingeringRemove);
+		lingeringRemove = null;
+	} else runtime_patchRemove();
 
 	isPatchingEnabled = true;
 }
 
 /**
  * Restore the original `EventTarget` methods.
+ *
+ * What is in flight is let finish: while listeners added under the patch are still attached (a `fetch` in flight puts
+ * one on its signal, and takes it off when it finishes), the `removeEventListener` patch stays, so they are still
+ * removed by the listener code passed. It puts back what it wrapped once the last of them is gone (#1076).
  *
  * Restores a method only when the patch installed here is still in place, so anything that replaced
  * it afterwards keeps ownership of its own restore. A patch left in place passes through from then
@@ -387,6 +484,11 @@ function disableEventTargetPatching() {
 	for (const ofEntry of mapEntries(originalMethods)) {
 		const name = ofEntry[0];
 		const { layer, patch } = ofEntry[1];
+		// The layer stays active: a patch another copy put over this one still hands it the removals it resolves.
+		if (name === "removeEventListener" && attachedWrappers !== 0) {
+			lingeringRemove = ofEntry[1];
+			continue;
+		}
 		const restore = closeLayer(layer);
 		if (holdsValue(EventTarget.prototype, name, patch)) EventTarget.prototype[name] = restore;
 	}
