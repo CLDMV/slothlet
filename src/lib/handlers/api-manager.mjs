@@ -2913,9 +2913,10 @@ export class ApiManager extends ComponentBase {
 		// Properties are stored in wrapper and ____impl, not on the proxy itself
 		if (resolveWrapper(current)) {
 			const wrapper = resolveWrapper(current);
-			// Delete from wrapper (child properties). The else-arm (an internal `_`/`__` key, or a key
-			// that lives only in ____impl and not on the wrapper) is a defensive location guard for leaf
-			// shapes the test suite does not construct here.
+			// Delete from wrapper (child properties). The else-arm is defensive: a reserved name never gets here (the path
+			// check, `#assertSafeSegments`, refuses `___` / `____` segments), and every member the public api composes
+			// (data, function and nested members, arrays, in both modes) is held on the wrapper, so a key the node lists
+			// that only `____impl` holds is not a shape the suite can build.
 			const isInternal = isFrameworkReservedKey(finalKey);
 			/* v8 ignore else */
 			if (!isInternal && finalKey in wrapper) {
@@ -4407,7 +4408,9 @@ export class ApiManager extends ComponentBase {
 				// Non-wrapper value (plain object/array/function): recurse into its own child properties.
 				for (let ofIndex = 0, ofList = Objects.keys(obj); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
-					// ____slothletInternal is only present on raw wrappers, not proxy wrapper objects; never equal here.
+					// Defensive: a module's member named `____slothletInternal` (in an object, an array or a function) is never
+					// adopted (the framework-name filter in unified-wrapper/materialize.mjs drops every `___` / `____` member), so
+					// no value walked here lists it.
 					/* v8 ignore else */
 					if (key !== "____slothletInternal") {
 						collectPendingMaterializations(dataMemberOf(obj, key), depth + 1);
@@ -7132,8 +7135,9 @@ export class ApiManager extends ComponentBase {
 			// (setValueAtPath/syncWrapper can replace the proxy reference, losing custom props)
 			for (let ofIndex = 0, ofList = Objects.keys(freshApi); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
-				// Skip internal keys from the fresh API proxy's ownKeys trap
-				// Internal keys are always filtered by the proxy's ownKeysTrap before this loop; the startsWith guard never fires.
+				// Defensive: files, folders and exports named with the framework's prefix are refused at load (the loader's
+				// `#isReservedEntryName` and its MODULE_RESERVED_EXPORT check), and such members are never adopted, so a fresh
+				// root api lists no reserved key.
 				/* v8 ignore if */
 				if (isFrameworkReservedKey(key)) continue;
 				// Skip built-in slothlet namespace
