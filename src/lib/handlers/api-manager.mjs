@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T12:35:14-08:00 (1795898114)
+ *	@Last modified time: 2026-11-28T14:38:28-08:00 (1795905508)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4111,7 +4111,20 @@ export class ApiManager extends ComponentBase {
 						// what its value answers (a getter reading a later write, a Proxy's trapped members) stays live
 						// instead of being copied key by key into a new object (#585 review).
 						const dupHasSiblings = ArrayMethods.some(Objects.keys(apiToMerge), (k) => k !== lastPart);
-						if (dupChildKeys.length === 0 || !dupHasSiblings) {
+						// A primitive default (`cfg/cfg.mjs` is `export default 42`) can't carry the other files of the
+						// folder as members: the mount holds it under `default` beside them, as the same folder in the base
+						// does (#1053).
+						const dupImpl = dupWrapper?.____slothletInternal?.impl;
+						const dupIsPrimitive =
+							dupImpl === null || (typeof dupImpl !== "object" && typeof dupImpl !== "function" && dupImpl !== undefined);
+						if (dupIsPrimitive && dupHasSiblings) {
+							const held = { default: dupImpl };
+							for (let ofIndex = 0, ofList = Objects.keys(apiToMerge); ofIndex < ofList.length; ofIndex++) {
+								const k = ofList[ofIndex];
+								if (k !== lastPart) held[k] = apiToMerge[k];
+							}
+							apiToMerge = held;
+						} else if (dupChildKeys.length === 0 || !dupHasSiblings) {
 							// The duplicate value is a leaf with nothing to hoist (e.g. a single self-named
 							// exported function) — it already IS what belongs at the mount path. Rebuilding it
 							// as a fresh plain object below would silently drop its callable nature and impl
