@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:27:42-08:00 (1795868862)
+ *	@Last modified time: 2026-11-28T20:00:35-08:00 (1795924835)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,13 +29,22 @@ import { self } from "@cldmv/slothlet/runtime";
  */
 const captured = [];
 
+/**
+ * Answers still settling (a call to a node that is still loading), awaited before they are read.
+ * @type {Array<Promise<void>>}
+ * @private
+ */
+const pending = [];
+
 try {
 	const answer = self.vault.secret.secret();
 	// A call answered later (a node still loading) records its answer when it settles.
 	if (answer && typeof answer.then === "function")
-		answer.then(
-			(value) => captured.push(value),
-			(error) => captured.push(error?.code ?? String(error))
+		pending.push(
+			answer.then(
+				(value) => captured.push(value),
+				(error) => captured.push(error?.code ?? String(error))
+			)
 		);
 	else captured.push(answer);
 } catch (error) {
@@ -43,12 +52,13 @@ try {
 }
 
 /**
- * What the top level captured, cleared as it is read.
- * @returns {Array<string>} The answers.
+ * What the top level captured, once every answer still settling has settled, cleared as it is read.
+ * @returns {Promise<Array<string>>} The answers.
  * @public
  * @example
- * api.rebuilt.probe.taken();
+ * await api.rebuilt.probe.taken();
  */
-export function taken() {
+export async function taken() {
+	await Promise.all(pending.splice(0));
 	return captured.splice(0);
 }
