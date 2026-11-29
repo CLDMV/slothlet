@@ -43,7 +43,17 @@ const BASE = TEST_DIRS.API_TEST_LOCK_CALLER;
 const PERMISSION_RULES = [
 	{ caller: "consumer.**", target: "id.consumer", effect: "deny" },
 	{ caller: "producer.**", target: "id.producer", effect: "deny" },
-	{ caller: "producer.**", target: "consumer.probe.guarded", effect: "deny" }
+	{ caller: "producer.**", target: "consumer.probe.guarded", effect: "deny" },
+	// Host grants for the consumer leaves that pin or bind their own callbacks.
+	...[
+		"makeLockedIdentityProbe",
+		"makeLockedGuardedCall",
+		"makeLockedContextReader",
+		"makeLockedThisProbe",
+		"makeLockedAsyncIdentityProbe",
+		"registerPreLockedHook"
+	].map((leaf) => ({ caller: `consumer.probe.${leaf}`, target: "slothlet.pin", effect: "allow" })),
+	{ caller: "consumer.probe.makeBoundIdentityProbe", target: "slothlet.bind", effect: "allow" }
 ];
 
 describe.each(getMatrixConfigs())("Runtime > lockCaller/bind > $name", ({ config }) => {

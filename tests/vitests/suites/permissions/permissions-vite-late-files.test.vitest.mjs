@@ -46,7 +46,7 @@ const CONFIGS = ["eager/async", "eager/live", "lazy/async", "lazy/live"];
 
 /** What each call of a host-built context gives when the host's code runs as the module's call. */
 const HOST_ANSWERS = {
-	pin: { ok: true, value: "function" },
+	pin: { ok: false, code: "PERMISSION_DENIED", caller: "runner.activate" },
 	meta: { ok: true, value: null },
 	emit: { ok: true, value: "emitted" },
 	hostLeaf: { ok: true, value: "echo:x" }

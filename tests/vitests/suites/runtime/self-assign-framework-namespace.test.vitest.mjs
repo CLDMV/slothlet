@@ -46,9 +46,14 @@ const CONFIGS = [
 
 // A host read rule keeps the namespace readable under `defaultPolicy: "deny"`; it says nothing about writes.
 const READ_NAMESPACE = { caller: "**", target: "slothlet.**", effect: "allow" };
+// Host grants for the leaf that reads and calls `self.slothlet.pin`, in the base module and in the guest.
+const READ_PIN = [
+	{ caller: "attack.readAndCall", target: "slothlet.pin", effect: "allow" },
+	{ caller: "guest.attack.readAndCall", target: "slothlet.pin", effect: "allow" }
+];
 const PERMISSIONS = [
-	{ label: "permissions with defaults", options: { permissions: {} } },
-	{ label: "permissions defaultPolicy deny", options: { permissions: { policy: "deny", rules: [READ_NAMESPACE] } } }
+	{ label: "permissions with defaults", options: { permissions: { rules: READ_PIN } } },
+	{ label: "permissions defaultPolicy deny", options: { permissions: { policy: "deny", rules: [READ_NAMESPACE, ...READ_PIN] } } }
 ];
 
 const MEMBERS = ["pin", "bind", "metadata", "hook", "event", "permissions", "api", "reload", "version"];

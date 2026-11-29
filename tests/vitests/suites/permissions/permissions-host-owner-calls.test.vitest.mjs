@@ -25,7 +25,8 @@
  *   let `host.records.**` open a store partition, so the leaf's own request for it is answered;
  * - the host's hook on a module leaf is a hook the host registered, so it is not pinned and runs during the call it
  *   intercepts ("Caller Identity in Callbacks"); its helper in another of the host's files is the host's own code
- *   running its own source, so `pin` (a built-in allow) pins the argument;
+ *   running its own source during the module's call, so it runs as that module and its `pin` is refused: `pin` is
+ *   the host's, and module code is denied it by default (`pin.as` is how the host pins there);
  * - a module's helper outside its api folder, imported by its leaf, is that module's code ("Code passed by routes
  *   slothlet does not see": a module's own dependency runs as that module), so it reaches the host leaf the rules let
  *   `ext.**` call.
@@ -76,6 +77,6 @@ describe("Permissions > the host's own leaves and hooks inside a module's call, 
 	});
 
 	it.each(CONFIGS)("runs the host's unpinned hook and its helper file within the call it intercepts — %s", (config) => {
-		expect(out[`${config}/hook`]).toEqual({ ok: true, value: "function" });
+		expect(out[`${config}/hook`]).toEqual({ ok: false, code: "PERMISSION_DENIED", caller: "ext.b.callHooked" });
 	});
 });

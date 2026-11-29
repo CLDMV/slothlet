@@ -85,7 +85,7 @@ const LATE_FIXTURE = path.join(ROOT, "api_tests", "api_test_vite_late_files");
 const LATE_CONFIGS = ["eager/async", "eager/live", "lazy/async", "lazy/live"];
 /** What each call of a host-built context gives when the host's code runs as the module's call. */
 const HOST_ANSWERS = {
-	pin: { ok: true, value: "function" },
+	pin: { ok: false, code: "PERMISSION_DENIED", caller: "runner.activate" },
 	meta: { ok: true, value: null },
 	emit: { ok: true, value: "emitted" },
 	hostLeaf: { ok: true, value: "echo:x" }

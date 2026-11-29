@@ -44,6 +44,9 @@ const RULES = [
 	{ caller: "supplier.**", target: "relay.**", effect: "allow" },
 	{ caller: "callee.**", target: "relay.**", effect: "allow" },
 	{ caller: "relay.**", target: "slothlet.pin.caller", effect: "allow" },
+	// pinnedInside pins inside callee.ops.echo's call, so the callee is the pin's ceiling and needs the grant as well.
+	{ caller: "supplier.probe.pinnedInside", target: "slothlet.pin", effect: "allow" },
+	{ caller: "callee.ops.echo", target: "slothlet.pin", effect: "allow" },
 	{ caller: "**", target: "slothlet.context.run", effect: "allow" }
 ];
 

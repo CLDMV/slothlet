@@ -45,11 +45,11 @@ const CALLS = ["pin", "meta", "emit", "hostLeaf"];
 
 /**
  * What each call of the context gives when the host's code runs as the module's call: `ext.a.activate` may call
- * `pin`, `metadata` and `event` (built-in allows) and the host leaf (the fixture's rule), and `metadata.caller()`
- * inside it is the host, which has no caller path.
+ * `metadata` and `event` (built-in allows) and the host leaf (the fixture's rule) but not `pin`, which is the host's
+ * and denied to module code by default, and `metadata.caller()` inside it is the host, which has no caller path.
  */
 const HOST_ANSWERS = {
-	pin: { ok: true, value: "function" },
+	pin: { ok: false, code: "PERMISSION_DENIED", caller: "ext.a.activate" },
 	meta: { ok: true, value: null },
 	emit: { ok: true, value: "emitted" },
 	hostLeaf: { ok: true, value: "echo:x" }

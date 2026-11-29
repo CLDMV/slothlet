@@ -35,6 +35,9 @@ const BASE = TEST_DIRS.API_TEST_LOCK_CALLER_CALLER;
 /** The host grant that lets the scheduler pin its callers. */
 const GRANT = { caller: "scheduler.**", target: "slothlet.pin.caller", effect: "allow" };
 
+/** The host grant that lets `everyAsSelf` pin its jobs to the service itself. */
+const SELF_PIN_GRANT = { caller: "scheduler.service.everyAsSelf", target: "slothlet.pin", effect: "allow" };
+
 /** `target.probe.guarded` is for the client only. */
 const GUARD_RULES = [
 	{ caller: "scheduler.**", target: "target.probe.guarded", effect: "deny" },
@@ -103,14 +106,14 @@ describe.each(getMatrixConfigs())("Permissions > lockCaller.caller (#477) > $nam
 
 	it("plain pin in the same leaf pins the service itself (the problem pin.caller solves)", async () => {
 		// With provenance off, the client's job code runs as whatever the service pinned.
-		await build([GRANT], "allow", { caller: { provenance: false } });
+		await build([GRANT, SELF_PIN_GRANT], "allow", { caller: { provenance: false } });
 		await api.client.app.scheduleWhoamiAsService();
 		expect(await api.scheduler.service.fire()).toEqual(["scheduler.service.everyAsSelf"]);
 	});
 
 	it("a permission rule keyed to the caller applies inside the pinned job", async () => {
 		// What a plain pin pins decides only with provenance off; with it on, see provenance-native (#597).
-		await build([GRANT, ...GUARD_RULES], "allow", { caller: { provenance: false } });
+		await build([GRANT, SELF_PIN_GRANT, ...GUARD_RULES], "allow", { caller: { provenance: false } });
 		await api.client.app.scheduleGuarded();
 		expect(await api.scheduler.service.fire()).toEqual(["guarded-ok"]);
 
@@ -219,10 +222,10 @@ describe.each(getMatrixConfigs())("Permissions > lockCaller.caller (#477) > $nam
 		await expectDenied(() => api.client.app.pinDirectly());
 	});
 
-	it("the built-in exact allow on slothlet.pin does not cover slothlet.pin.caller", async () => {
+	it("the built-in deny on slothlet.pin and on slothlet.pin.caller are separate", async () => {
 		await build([GRANT], "deny");
 		const global = api.slothlet.permissions.global;
-		expect(global.check.access("client.app", "slothlet.pin")).toBe(true);
+		expect(global.check.access("client.app", "slothlet.pin")).toBe(false);
 		expect(global.check.access("client.app", "slothlet.pin.caller")).toBe(false);
 		expect(global.check.access("scheduler.service", "slothlet.pin.caller")).toBe(true);
 	});
@@ -230,7 +233,7 @@ describe.each(getMatrixConfigs())("Permissions > lockCaller.caller (#477) > $nam
 	it("the built-in deny applies under defaultPolicy allow too", async () => {
 		await build([]);
 		const global = api.slothlet.permissions.global;
-		expect(global.check.access("anyModule", "slothlet.pin")).toBe(true);
+		expect(global.check.access("anyModule", "slothlet.pin")).toBe(false);
 		expect(global.check.access("anyModule", "slothlet.pin.caller")).toBe(false);
 	});
 
@@ -242,6 +245,7 @@ describe.each(getMatrixConfigs())("Permissions > lockCaller.caller (#477) > $nam
 	 */
 	const PRINCIPAL_RULES = [
 		GRANT,
+		SELF_PIN_GRANT,
 		{ caller: "client.**", target: "scheduler.**", effect: "allow" },
 		{ caller: "roles.**", target: "slothlet.permissions.principal.**", effect: "allow" },
 		{

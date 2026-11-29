@@ -113,7 +113,8 @@ describe("warnings are kept per instance at api.slothlet.warnings", () => {
 	it("is the host's by default: modules are refused it while permissions are on", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, permissions: { mode: "on", policy: "allow" } });
 		expect(api.slothlet.permissions.global.check.access("math.add", "slothlet.warnings.get")).toBe(false);
-		expect(api.slothlet.permissions.global.check.access("math.add", "slothlet.bind")).toBe(true);
+		expect(api.slothlet.permissions.global.check.access("math.add", "slothlet.bind")).toBe(false);
+		expect(api.slothlet.permissions.global.check.access("math.add", "slothlet.metadata.caller")).toBe(true);
 	});
 });
 

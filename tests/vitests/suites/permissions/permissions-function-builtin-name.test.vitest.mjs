@@ -55,6 +55,9 @@ const FUNCTIONS = [
 /** The api targets `probe` is refused by the deny-rule policy. */
 const DENIED_TARGETS = ["math.**", "deep.**", "named.**", "mnt.**", "cm", "cm.**"];
 
+/** Host grants for the probe leaves that list and read `self.slothlet.pin`. */
+const PIN_READ = ["probe.listed", "probe.read"].map((caller) => ({ caller, target: "slothlet.pin", effect: "allow" }));
+
 /**
  * The permission setups. `denies` names whether the module's own `named.name` and `named.length` members are refused,
  * `unheld` the functions the module may not read at all (so it holds no function to read the members of), and `listed`
@@ -64,14 +67,17 @@ const DENIED_TARGETS = ["math.**", "deep.**", "named.**", "mnt.**", "cm", "cm.**
 const POLICIES = [
 	{
 		label: "a deny rule on each target",
-		permissions: { policy: "allow", rules: DENIED_TARGETS.map((target) => ({ caller: "probe.**", target, effect: "deny" })) },
+		permissions: {
+			policy: "allow",
+			rules: [...DENIED_TARGETS.map((target) => ({ caller: "probe.**", target, effect: "deny" })), ...PIN_READ]
+		},
 		denies: true,
 		unheld: [],
 		listed: ["slothlet", "slothlet.pin", "slothlet.hook", "slothlet.api"]
 	},
 	{
 		label: "default deny with no rule for the target",
-		permissions: { policy: "deny", rules: [] },
+		permissions: { policy: "deny", rules: [...PIN_READ] },
 		denies: true,
 		unheld: ["slothlet.api.add"],
 		// `slothlet.api` is not the module's to read at all, so it is not listed here.
@@ -79,7 +85,7 @@ const POLICIES = [
 	},
 	{
 		label: "default allow with no rule",
-		permissions: { policy: "allow", rules: [] },
+		permissions: { policy: "allow", rules: [...PIN_READ] },
 		denies: false,
 		unheld: [],
 		listed: ["slothlet", "slothlet.pin", "slothlet.hook", "slothlet.api"]
@@ -302,12 +308,13 @@ describe.each(CONFIGS)(
 	({ config, attribution }) => {
 		/** Default deny, without rules and with rules that leave every `prototype` refused. */
 		const DENIES = [
-			{ label: "default deny with no rule", rules: [] },
+			{ label: "default deny with no rule", rules: [...PIN_READ] },
 			{
 				label: "default deny with rules for other paths",
 				rules: [
 					{ caller: "probe.**", target: "math.**", effect: "allow" },
-					{ caller: "probe.**", target: "slothlet.pin.caller", effect: "allow" }
+					{ caller: "probe.**", target: "slothlet.pin.caller", effect: "allow" },
+					...PIN_READ
 				]
 			}
 		];

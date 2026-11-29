@@ -45,6 +45,9 @@ const CONFIGS = [
 ];
 
 const HOOK_GRANT = { caller: "g.**", target: "victim.**:hook", effect: "allow" };
+/** Host grants that let the guest mounted at `g` pin the code it keeps. */
+const KEEP_REGISTERING_PIN = { caller: "g.x.keepRegistering", target: "slothlet.pin", effect: "allow" };
+const KEEP_CALLER_PIN = { caller: "g.x.keepCaller", target: "slothlet.pin", effect: "allow" };
 
 describe.each(CONFIGS)("a removed module's callbacks (#625) — $mode / $runtime", ({ mode, runtime }) => {
 	let api;
@@ -92,8 +95,8 @@ describe.each(CONFIGS)("a removed module's callbacks (#625) — $mode / $runtime
 	});
 
 	it.each([
-		["on", { permissions: { rules: [HOOK_GRANT] } }],
-		["off", {}]
+		["on", { permissions: { rules: [HOOK_GRANT, KEEP_REGISTERING_PIN] } }],
+		["off", { permissions: { mode: "off", rules: [KEEP_REGISTERING_PIN] } }]
 	])("refuses a removed module's kept code registering callbacks (permissions %s)", async (_label, options) => {
 		await load(options);
 		const late = api.g.x.keepRegistering("victim.v.secret:after", "victim.news");
@@ -110,7 +113,7 @@ describe.each(CONFIGS)("a removed module's callbacks (#625) — $mode / $runtime
 			runtime,
 			silent: true,
 			hook: { enabled: true },
-			permissions: {}
+			permissions: { rules: [KEEP_CALLER_PIN, KEEP_REGISTERING_PIN] }
 		});
 		await api.slothlet.api.add("victim", VICTIM, { id: "victim" });
 		await api.slothlet.api.add("g", GUEST, { id: "gA" });
