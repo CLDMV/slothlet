@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-11-29T17:46:22-08:00 (1796003182)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -316,7 +316,7 @@ export class Lifecycle extends ComponentBase {
 	emitInternal(event, data) {
 		try {
 			this.#logEvent(event, data);
-			return this.#notify(MapMethods.get(this.internalSubscribers, event), event, data);
+			return this.#notify(MapMethods.get(this.internalSubscribers, event), event, data, undefined, undefined, true);
 		} catch (error) {
 			return new SafePromise((resolve, reject) => reject(error));
 		}
@@ -420,16 +420,18 @@ export class Lifecycle extends ComponentBase {
 	 * @param {object} data - Event data.
 	 * @param {Map<Function, object>} [readers] - The module each subscriber was subscribed from (public tier).
 	 * @param {{impl?: object|null}} [nodes] - The node the event's `impl` is about (see {@link Lifecycle#emit}).
+	 * @param {boolean} [internal=false] - Whether these are the framework's own subscribers, the only ones handed the
+	 *   instance's token: every other subscriber, from the config or `api.slothlet.lifecycle.on()`, gets the data alone.
 	 * @returns {Promise<void>}
 	 * @private
 	 */
-	#notify(handlers, event, data, readers, nodes) {
+	#notify(handlers, event, data, readers, nodes, internal = false) {
 		if (!handlers) return settledWith(undefined);
 
 		// Collect all handler promises (both sync and async)
 		const handlerPromises = [];
 
-		const token = getInstanceToken(this.slothlet);
+		const token = internal ? getInstanceToken(this.slothlet) : undefined;
 		for (const handler of setValues(handlers)) {
 			try {
 				const reader = readers == null ? undefined : MapMethods.get(readers, handler);
@@ -441,7 +443,11 @@ export class Lifecycle extends ComponentBase {
 				// What the subscriber returns is settled inside its own call, as an event listener's is: the promise made
 				// there is slothlet's, and settles to `undefined` whatever the subscriber's result resolves to.
 				const settle = (...args) => runAndSettle(handler, args);
-				const settled = reader ? this.#invokeAs(settle, reader, [this.#viewFor(data, reader, nodes)]) : settle(data, token);
+				const settled = reader
+					? this.#invokeAs(settle, reader, [this.#viewFor(data, reader, nodes)])
+					: internal
+						? settle(data, token)
+						: settle(data);
 				if (settled) {
 					listPush(
 						handlerPromises,

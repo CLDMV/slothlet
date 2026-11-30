@@ -383,6 +383,7 @@ Every api path slothlet reports is a segments array: mounts, `path`, `logical`, 
 - `source` names the operation that caused an event in one word: `build`, `add`, `reload`, `materialize`, `mount`, `remove` or `create`. The error hook's object is `origin` and carries `{ at, hook, subset, stack, type }`; its time, like every `at`, is a number from `clock.now()`.
 - One `caller` object appears everywhere (permission entries and audit, around hooks, the version dispatcher): `{ path, module, metadata, version }`, or `null` for a call from outside.
 - Lifecycle, event and audit payloads use the v4 data words (`file`, `folder`, `module`, `path`, `instance`, `at`, `mount`, `found` and so on). `hasError` is dropped from always hooks (use `errors.length > 0`) and `errorType` is `class`.
+- Lifecycle handlers, from the `lifecycle` config option or `api.slothlet.lifecycle.on()`, are called with the event's data only. v3 also passed slothlet's internal lifecycle token as a second argument; it is framework internal and no handler gets it any more. A handler written as `(data, token) => …` gets `undefined` for `token`, so drop the parameter.
 - `diag.inspect()` and `context.diagnostics()` describe this instance only. In both, `context` means the context data and the manager's state sits under `runtime`. `diag.caches.get()` entries are `{ module, path, folder, mode, count, at }`.
 
 The data-key table below lists each rename; the audit command reports every one it finds.
