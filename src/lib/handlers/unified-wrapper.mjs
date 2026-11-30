@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:05:24-08:00 (1796047524)
+ *	@Last modified time: 2026-11-30T06:24:30-08:00 (1796048670)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -313,6 +313,8 @@ setHandedOutCheck(
 
 // A crossing view of the class prototype guard stands for the value too: what the caller handed is what is looked into.
 setInboundOriginal((value) => {
+	// Both readers (frame-placement's argument walk and its hand-out check) pass objects only; a primitive is its own.
+	/* v8 ignore if */
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 	const behind = uncross(value);
 	return typeof behind === "object" && behind !== null ? (WeakMapMethods.get(INBOUND_VIEWS, behind)?.original ?? behind) : behind;
