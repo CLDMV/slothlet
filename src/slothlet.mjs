@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:11:45-08:00 (1795932705)
+ *	@Last modified time: 2026-11-29T01:55:31-08:00 (1795946131)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -287,6 +287,21 @@ function markOf(slothlet, key) {
  */
 function carriesMarks(slothlet) {
 	return liveMarks(slothlet) !== null || AsyncLocalStorage !== null;
+}
+
+/**
+ * Whether a reload's build started now carries its mark (see {@link carriesMarks}). On the live runtime the build's flow
+ * is a store over the instance's own, and an instance that has shut down has none: the live manager then runs the build
+ * with no mark (see LiveContextManager#runMarked), so the reload builds onto the instance's own set, as on a runtime
+ * that carries no marks (#1072).
+ * @param {object} slothlet - The instance.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function buildCarriesMark(slothlet) {
+	const live = liveMarks(slothlet);
+	if (live !== null) return MapMethods.has(live.instances, slothlet.instanceID);
+	return AsyncLocalStorage !== null;
 }
 
 /**
@@ -2125,7 +2140,7 @@ class Slothlet {
 		// carries it with its own flows, so it needs no AsyncLocalStorage for it (a browser). Only a runtime that cannot
 		// carry the mark keeps nothing apart: there the build replaces the instance's own, and what it had is kept to put
 		// back if the reload fails.
-		const window = carriesMarks(this) ? this.#openReloadWindow() : null;
+		const window = buildCarriesMark(this) ? this.#openReloadWindow() : null;
 		const kept = window === null ? this.#keepForFailedReload() : null;
 		// A reload of an instance that has shut down loads a new copy before it knows whether the rest of the rebuild works;
 		// one that fails leaves the instance shut down, and what its modules kept refuses them again.
