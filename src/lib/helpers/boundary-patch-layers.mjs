@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:41-08:00 (1795869041)
+ *	@Last modified time: 2026-11-30T11:55:08-08:00 (1796068508)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,7 +36,8 @@
  *
  * The registry lives on the global object under a `Symbol.for` key, so every copy shares it. The property cannot be
  * replaced, and what a copy puts in it is a frozen view of its layer: code that reaches the registry cannot switch a
- * layer off, and each copy reads its own layers from its own records, never from the registry.
+ * layer off, and each copy reads its own layers from its own records, never from the registry. The view reports what
+ * a layer wraps only once the layer is off, the one case another copy looks through it.
  */
 
 import { Objects, Reflect, Symbols, WeakMap, WeakMapMethods } from "#helpers/intrinsics";
@@ -103,7 +104,8 @@ function runtime_layerOf(marker) {
 
 /**
  * What the registry holds for one of this copy's layers: a frozen view that reads the layer, so code outside slothlet
- * that reaches the registry cannot switch the layer off or point it elsewhere.
+ * that reaches the registry cannot switch the layer off or point it elsewhere. What the layer wraps is in the view
+ * only while the layer is off.
  * @param {{active: boolean, below: *}} layer - The layer.
  * @returns {{active: boolean, below: *}} The view (both members read-only).
  * @private
@@ -114,8 +116,10 @@ function runtime_layerView(layer) {
 		get active() {
 			return layer.active;
 		},
+		// What a layer wraps is reported once it is off, for a copy installed later to look through it; while it is on, what
+		// it wraps is the wrapping copy's own.
 		get below() {
-			return layer.below;
+			return layer.active ? undefined : layer.below;
 		}
 	});
 }
