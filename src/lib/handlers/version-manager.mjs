@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:40-08:00 (1795869040)
+ *	@Last modified time: 2026-11-29T23:00:58-08:00 (1796022058)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -301,6 +301,9 @@ export class VersionManager extends ComponentBase {
 				if (fromVersion === undefined) continue;
 				versionEntry[1].isDefault = fromVersion.isDefault;
 				const metadata = MapMethods.get(from.#versionMetadataByModule, fromVersion.moduleID);
+				// registerVersion records a version's metadata with its registry entry, and both are removed together, so a
+				// version the copied-from manager lists has metadata; the check guards a manager left half-updated.
+				/* v8 ignore else */
 				if (metadata !== undefined) {
 					MapMethods.set(this.#versionMetadataByModule, versionEntry[1].moduleID, { ...metadata, path: copyList(metadata.path) });
 				}
@@ -929,7 +932,8 @@ export class VersionManager extends ComponentBase {
 			const forcedVersion = ctx?.context?.[FORCE_VERSION_SYMBOL];
 			if (forcedVersion) {
 				const entry = MapMethods.get(manager.#registry, logicalPath);
-				if (entry == null ? undefined : MapMethods.has(entry.versions, forcedVersion)) return forcedVersion;
+				// entry is missing only in the window before teardownDispatcher's deletePath runs, which the suite cannot hold open.
+				if (entry == null ? /* v8 ignore next */ undefined : MapMethods.has(entry.versions, forcedVersion)) return forcedVersion;
 			}
 
 			// Build discriminator arguments
@@ -1137,7 +1141,7 @@ export class VersionManager extends ComponentBase {
 			 * @returns {boolean}
 			 */
 			has(t, key) {
-				// A key the frozen target itself has (a function's `name`, `length`) answers as the target does.
+				// A key the target answers itself (its marker keys, Object.prototype's members) answers as the target does.
 				if (Reflect.has(t, key)) return true;
 				const entry = MapMethods.get(manager.#registry, logicalPath);
 				// entry is always present when the dispatcher is live — defensive guard.

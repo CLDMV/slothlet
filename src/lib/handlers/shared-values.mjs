@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:38-08:00 (1795869038)
+ *	@Last modified time: 2026-11-29T23:00:56-08:00 (1796022056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -92,6 +92,9 @@ function recordSharedExports(value) {
 			for (let ofIndex = 0, ofList = keys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				const descriptor = Reflect.getOwnPropertyDescriptor(member, key);
+				// Proxies are skipped above, and a non-Proxy object describes every key it lists; reading a descriptor runs no
+				// code that could remove one. The guard keeps an exotic host object from throwing here.
+				/* v8 ignore if */
 				if (!descriptor) continue;
 				if ("value" in descriptor) listPush(pending, descriptor.value);
 				else listPush(pending, descriptor.get, descriptor.set);
