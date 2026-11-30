@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:39-08:00 (1795869039)
+ *	@Last modified time: 2026-11-29T09:46:51-08:00 (1795974411)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -924,6 +924,23 @@ function resolveEnforcedCaller(wrapper, ctxOverride, kept = null, preResolved = 
 	if (identity?.unresolved) {
 		if (!kept || !identity.unaccounted) return { verdict: "deny", identity, ctx };
 		identity = { currentWrapper: kept.reader };
+	}
+	// The live runtime names no caller for code that picked up after a bare `await` with no call waiting for it: nothing
+	// is entered and nothing is suspended, so the identity is the host's. Code of the instance's own making the access
+	// then is told by its frames, as code run while no call runs is (see hostRunDefiner), and held to its definer and
+	// to every module of the instance (docs/PERMISSIONS.md, "A flow no call waits for"), so a node the host handed a
+	// module answers that code as a read through `self` does. The async runtime carries the call into the flow, and an
+	// identity handed in or read from a snapshot is taken as it is.
+	if (
+		!identity?.currentWrapper &&
+		!identity?.unresolved &&
+		!preResolved &&
+		ctxOverride === undefined &&
+		wrapper.____slothlet.contextManager?.carriesFlowCaller === false
+	) {
+		const held = {};
+		const definer = hostRunDefiner(wrapper.____slothlet, false, null, held);
+		if (definer) identity = { ...identity, currentWrapper: definer, ceiling: held.ceiling ?? undefined };
 	}
 	const callerWrapper = identity?.currentWrapper;
 	if (!callerWrapper) {
