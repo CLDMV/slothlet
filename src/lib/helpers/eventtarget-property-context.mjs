@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:42-08:00 (1795869042)
+ *	@Last modified time: 2026-11-29T10:52:23-08:00 (1795978343)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -65,8 +65,13 @@ import {
 	Objects,
 	PrototypeFunctions,
 	StringMethods,
+	Set,
+	SetMethods,
+	setValues,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -169,6 +174,13 @@ function runtime_patchHandlerAccessor(proto, propName) {
 	const tracked = new WeakMap();
 
 	/**
+	 * The targets {@link tracked} holds an entry for, reached weakly, so the patch can give each its handler back as it
+	 * was assigned when the patching is turned off (see {@link disableEventTargetPropertyPatching}).
+	 * @type {Set<WeakRef<object>>}
+	 */
+	const holders = new Set();
+
+	/**
 	 * Drop a target's entry: the handler it describes is no longer the target's, so the work it was for a run is done.
 	 * @param {object} target - The target.
 	 * @returns {void}
@@ -177,6 +189,7 @@ function runtime_patchHandlerAccessor(proto, propName) {
 		const entry = WeakMapMethods.get(tracked, target);
 		if (entry === undefined) return;
 		WeakMapMethods.delete(tracked, target);
+		SetMethods.delete(holders, entry.holder);
 		if (entry.release !== null) {
 			stopReleaseWhenCollected(entry);
 			entry.release();
@@ -236,8 +249,9 @@ function runtime_patchHandlerAccessor(proto, propName) {
 			throw error;
 		}
 		forget(this);
-		const entry = { original: value, wrapper, release, resource };
+		const entry = { original: value, wrapper, release, resource, holder: new WeakRef(this) };
 		WeakMapMethods.set(tracked, this, entry);
+		SetMethods.add(holders, entry.holder);
 		// A target collected with the handler still assigned can never call it: the work it was for the run is done then.
 		releaseWhenCollected(this, release, entry);
 		return result;
@@ -253,7 +267,32 @@ function runtime_patchHandlerAccessor(proto, propName) {
 	WeakSetMethods.add(installedGetters, wrapperGet);
 	markLayer(wrapperGet, layer);
 
-	listPush(patched, { proto, propName, layer, wrapperGet, wrapperSet });
+	/**
+	 * Give every target still holding a wrapper this accessor installed its handler as it was assigned, through the
+	 * platform's own setter: the handler reads back as assigned and runs as it would with no patch, once the accessor
+	 * is put back (#1081).
+	 * @returns {void}
+	 */
+	const unwrapAll = () => {
+		for (const holder of setValues(holders)) {
+			const target = WeakRefMethods.deref(holder);
+			const entry = target === undefined ? undefined : WeakMapMethods.get(tracked, target);
+			if (entry === undefined) {
+				SetMethods.delete(holders, holder);
+				continue;
+			}
+			// The platform holds something else now (the property was set past this accessor): that stays. A setter that refuses
+			// the handler (a platform's own rule) leaves what it holds, and the patch still comes off.
+			try {
+				if (FunctionMethods.call(originalGet, target) === entry.wrapper) asPlatformRegistration(originalSet, target, entry.original);
+			} catch {
+				// Kept as the platform holds it.
+			}
+			forget(target);
+		}
+	};
+
+	listPush(patched, { proto, propName, layer, wrapperGet, wrapperSet, unwrapAll });
 }
 
 /**
@@ -354,7 +393,9 @@ function disableEventTargetPropertyPatching() {
 	if (!isPatchingEnabled) return;
 
 	for (let ofIndex = 0, ofList = patched; ofIndex < ofList.length; ofIndex++) {
-		const { proto, propName, layer, wrapperGet, wrapperSet } = ofList[ofIndex];
+		const { proto, propName, layer, wrapperGet, wrapperSet, unwrapAll } = ofList[ofIndex];
+		// What is in flight is let finish: a handler assigned under the patch reads back, and runs, as assigned.
+		unwrapAll();
 		const restore = closeLayer(layer, runtime_descriptorGetter);
 		const current = Objects.getOwnPropertyDescriptor(proto, propName);
 		if (current && current.get === wrapperGet && current.set === wrapperSet) {
