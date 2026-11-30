@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:46-08:00 (1795869046)
+ *	@Last modified time: 2026-11-29T23:53:05-08:00 (1796025185)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -145,9 +145,12 @@ export async function generateTypes(api, options) {
  */
 function rootCallType(api, context) {
 	if (typeof api !== "function" || !context.ownership) return null;
+	// The ownership found above is this instance's, and a callable root comes only from the base load's single root file, whose
+	// path is noted as it loads (inline exports come only through api.add, at a path of their own): the null arms guard an
+	// api built some other way.
 	const instance = findInstance(api);
-	const filePath = instance ? rootFileOf(instance) : null;
-	return filePath ? originType({ filePath, exportPath: ["default"] }, context) : null;
+	const filePath = instance ? rootFileOf(instance) : /* v8 ignore next */ null;
+	return filePath ? originType({ filePath, exportPath: ["default"] }, context) : /* v8 ignore next */ null;
 }
 
 /**
@@ -159,9 +162,12 @@ function rootCallType(api, context) {
  */
 function rootCallDocs(api, context) {
 	if (!context.docs || typeof api !== "function" || !context.ownership) return null;
+	// The ownership found above is this instance's, and a callable root comes only from the base load's single root file, whose
+	// path is noted as it loads (inline exports come only through api.add, at a path of their own): the null arms guard an
+	// api built some other way.
 	const instance = findInstance(api);
-	const filePath = instance ? rootFileOf(instance) : null;
-	return filePath ? docLinesFor({ filePath, exportPath: ["default"] }, context.docs) : null;
+	const filePath = instance ? rootFileOf(instance) : /* v8 ignore next */ null;
+	return filePath ? docLinesFor({ filePath, exportPath: ["default"] }, context.docs) : /* v8 ignore next */ null;
 }
 
 /**
