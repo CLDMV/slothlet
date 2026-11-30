@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:38-08:00 (1795869038)
+ *	@Last modified time: 2026-11-29T23:52:56-08:00 (1796025176)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,7 @@
  */
 import { segmentsOf } from "#helpers/segments";
 import { ComponentBase } from "#factories/component-base";
+import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -464,7 +465,7 @@ export class OwnershipManager extends ComponentBase {
 	/**
 	 * Shared lookup for {@link OwnershipManager#resolveExportPath} / {@link OwnershipManager#resolveMemberExportPaths}.
 	 * @param {string|null} filePath - File the value came from.
-	 * @param {*} value - Value to look up; clone links are followed back to the original.
+	 * @param {*} value - Value to look up; clone links, composition layers and copies are followed back to the original.
 	 * @param {"values"|"members"} table - Which index table to read.
 	 * @returns {*} The indexed entry, or `undefined`.
 	 * @private
@@ -480,7 +481,10 @@ export class OwnershipManager extends ComponentBase {
 			const found = WeakMapMethods.get(entry[table], current);
 			if (found) return found;
 			SetMethods.add(seen, current);
-			current = WeakMapMethods.get(this.cloneSources, current);
+			// A node's impl can be the build's version of the export rather than the export: a clone, a composition layer
+			// over it (a callable folder's function with the folder's members added, #1090), or a copy of it.
+			current =
+				WeakMapMethods.get(this.cloneSources, current) ?? (isCompositionLayer(current) ? layerUnderlying(current) : copySourceOf(current));
 		}
 		return undefined;
 	}
