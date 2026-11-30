@@ -1,0 +1,60 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/lazy/lazy-await-folder-value.test.vitest.mjs
+ *	@Date: 2026-11-30T06:52:07-08:00 (1796050327)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-11-30T07:00:55-08:00 (1796050855)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview Awaiting a self-named folder whose file default-exports a primitive, null or undefined (#1059, #798).
+ * @description
+ * `await api.x` on a folder `x/x.mjs` whose default export is `null`, `undefined` or a number resolves to that value, as
+ * `await` of the value does, before the node has loaded as after, in lazy mode as in eager. Every later read gives the
+ * same value.
+ * @module tests/vitests/suites/lazy/lazy-await-folder-value
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import { resolve } from "node:path";
+import slothlet from "@cldmv/slothlet";
+
+const API = resolve("api_tests/api_test_lazy_await_value/api");
+
+const matrix = ["eager", "lazy"].flatMap((mode) =>
+	["async", "live"].flatMap((runtime) =>
+		[
+			{ name: "permissions off", permissions: null },
+			{ name: "permissions on", permissions: { policy: "allow" } }
+		].map((entry) => ({ mode, runtime, ...entry }))
+	)
+);
+
+const VALUES = [
+	{ key: "nothing", value: null },
+	{ key: "missing", value: undefined },
+	{ key: "count", value: 7 }
+];
+
+let api;
+afterEach(async () => {
+	await api?.shutdown?.();
+	api = null;
+});
+
+describe.each(matrix)("awaiting a folder that holds a value ($mode, $runtime, $name)", ({ mode, runtime, permissions }) => {
+	it.each(VALUES)("await api.$key resolves the value, the first time and after", async ({ key, value }) => {
+		api = await slothlet({ base: API, mode, runtime, silent: true, ...(permissions ? { permissions } : {}) });
+		const first = await api[key];
+		expect(first).toBe(await value);
+		expect(api[key]).toBe(value);
+		expect(await api[key]).toBe(value);
+	});
+});
