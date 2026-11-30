@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:41-08:00 (1795869041)
+ *	@Last modified time: 2026-11-30T00:14:21-08:00 (1796026461)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,12 +25,13 @@ import { functionSource, Reflect, RegExpMethods, setFrom, SetMethods } from "#he
  * The language's own prototypes an object or function inherits from.
  * @type {Set<object>}
  */
+// The functions are made only to read their prototypes; none is ever called.
 const BUILTIN_PROTOTYPES = setFrom([
 	Reflect.getPrototypeOf({}),
-	Reflect.getPrototypeOf(function () {}),
-	Reflect.getPrototypeOf(async function () {}),
-	Reflect.getPrototypeOf(function* () {}),
-	Reflect.getPrototypeOf(async function* () {})
+	Reflect.getPrototypeOf(/* v8 ignore next */ function () {}),
+	Reflect.getPrototypeOf(/* v8 ignore next */ async function () {}),
+	Reflect.getPrototypeOf(/* v8 ignore next */ function* () {}),
+	Reflect.getPrototypeOf(/* v8 ignore next */ async function* () {})
 ]);
 
 /**
