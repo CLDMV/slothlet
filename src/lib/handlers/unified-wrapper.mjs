@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T05:50:42-08:00 (1796046642)
+ *	@Last modified time: 2026-11-30T06:05:24-08:00 (1796047524)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -268,6 +268,8 @@ if (isNode)
  * releaseModuleMakers(slothlet, "plugins-core");
  */
 function releaseModuleMakers(slothlet, moduleID) {
+	// Both callers pass their own instance; checked so a missing one is a no-op rather than a throw.
+	/* v8 ignore if */
 	if (!slothlet) return;
 	if (moduleID === undefined) {
 		WeakMapMethods.delete(MAKERS, slothlet);
@@ -597,7 +599,8 @@ class SlothletTypeError extends TypeError {
 	 */
 	static from(error) {
 		const hasCause = error.cause !== null && error.cause !== undefined;
-		const typed = new SlothletTypeError(error.message, hasCause ? { __proto__: null, cause: error.cause } : undefined);
+		// The one refusal made into a TypeError today (PERMISSION_MEMBER_FIXED_OBJECT) has no cause; one that has is kept.
+		const typed = new SlothletTypeError(error.message, hasCause ? /* v8 ignore next */ { __proto__: null, cause: error.cause } : undefined);
 		typed.name = "SlothletTypeError";
 		const keys = ["code", "details", "hint"];
 		for (let index = 0; index < keys.length; index++) {
@@ -1268,7 +1271,8 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.invalid = false;
 		// Restart epoch (#504): the tree this wrapper belongs to. Once a restart() swaps in a newer tree,
 		// the proxy traps forward to the node at this wrapper's path in the live tree instead.
-		internal.epoch = slothlet._buildEpoch ?? 0;
+		// An instance sets `_buildEpoch` as it is made, before any wrapper; the fallback is for one that has not.
+		internal.epoch = slothlet._buildEpoch ?? /* v8 ignore next */ 0;
 		// The lazy-load count of the tree this wrapper belongs to (see Slothlet#_lazyTally): a full reload starts a new
 		// one without a new epoch.
 		internal.lazyTally = slothlet._lazyTally;
@@ -1276,7 +1280,9 @@ class UnifiedWrapper extends TrapsLayer(
 		// the instance a new ID, and code of the copy it replaced still carries this one. A node a kept copy loads later
 		// (a lazy node a run reaches after the instance reloaded or restarted) loads its file under the ID the copy was
 		// loaded under (see Slothlet#loadID), so it is built under that ID too.
-		internal.builtUnder = slothlet.loadID ?? slothlet.instanceID ?? null;
+		// `loadID` always answers an ID on an instance (its own, or a kept copy's); the fallbacks are for one that does not.
+		const loadID = slothlet.loadID;
+		internal.builtUnder = loadID !== undefined && loadID !== null ? loadID : /* v8 ignore next */ (slothlet.instanceID ?? null);
 		internal.state = {
 			materialized: initialImpl !== null,
 			inFlight: false,
