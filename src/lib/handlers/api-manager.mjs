@@ -2266,14 +2266,12 @@ export class ApiManager extends ComponentBase {
 		// same way. Content is never a valid signal for "was this wrapper actually materialized."
 		// existingImplExplicitlyCleared is only ever set inside the same branch the surrounding
 		// if/else-if/else chain already marks unreachable in practice (nextWrapper.impl can never
-		// legitimately be undefined — see that branch's own comment) — kept for the same
-		// future-proofing reason, never exercised by the current test suite.
-		/* v8 ignore start */
+		// legitimately be undefined — see that branch's own comment), so the TRUE arm is unreachable too.
+		/* v8 ignore if */
 		if (existingImplExplicitlyCleared && existingWrapper.____slothletInternal.state) {
 			existingWrapper.____slothletInternal.state.materialized = false;
 			existingWrapper.____slothletInternal.state.inFlight = false;
 		}
-		/* v8 ignore stop */
 
 		return true;
 	}

@@ -1709,7 +1709,7 @@ function selfView(node, reader, from = null, access = null) {
 				// An accessor's functions are plain values the node holds; a fixed one is reported as it is. A node reports
 				// its accessors configurable, and a node frozen through a view reports data members, so the suite has no
 				// node that reports a fixed accessor; the guard keeps the proxy's answer valid if one ever does.
-				/* v8 ignore next */
+				/* v8 ignore if */
 				if (!descriptor.configurable) return descriptor;
 				return { __proto__: null, ...descriptor, get: viewMember(prop, descriptor.get), set: viewMember(prop, descriptor.set) };
 			}
@@ -1888,7 +1888,7 @@ function selfChangeTarget(ctx, prop) {
 		// Unreachable from the runtime traps, which are this function's callers: the live `self` refuses code it
 		// cannot attribute before it resolves a context at all, and the async runtime always attributes. Kept so a
 		// caller that did reach it would fail closed rather than write with the host's standing.
-		/* v8 ignore next 3 */
+		/* v8 ignore if */
 		if (identity?.unresolved) {
 			throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 		}

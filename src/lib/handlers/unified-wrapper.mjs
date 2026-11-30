@@ -1450,9 +1450,7 @@ class UnifiedWrapper extends TrapsLayer(
 					() => {
 						PromiseMethods.catch(this.___materialize(), (err) => {
 							// Silently catch errors - background materialization is best-effort
-							// The FALSE branch (debug off, error silently dropped) requires inducing a background
-							// materialization failure without debug.materialize enabled — not testable deterministically.
-							/* v8 ignore next */
+							// With debug.materialize off a background materialization failure is dropped here.
 							if (slothlet.config?.debug?.materialize) {
 								slothlet.debug("materialize", {
 									key: "DEBUG_MODE_BACKGROUND_MATERIALIZE_ERROR",

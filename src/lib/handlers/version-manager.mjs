@@ -1137,9 +1137,7 @@ export class VersionManager extends ComponentBase {
 			 * @returns {boolean}
 			 */
 			has(t, key) {
-				// Reflect.has(target, key) fires when key IS in the frozen target itself;
-				// tests only check user-defined keys (“login” etc.) which are not in the target.
-				/* v8 ignore if */
+				// A key the frozen target itself has (a function's `name`, `length`) answers as the target does.
 				if (Reflect.has(t, key)) return true;
 				const entry = MapMethods.get(manager.#registry, logicalPath);
 				// entry is always present when the dispatcher is live — defensive guard.

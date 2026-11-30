@@ -795,8 +795,6 @@ function rootListing(slothlet, target, keys) {
  * @internal
  */
 function rootProxy(slothlet, records, instanceApi, closeSelf) {
-	// V8 fork-pool coverage gaps with isCallable cond-expr; proxy trap null guards are defensive dead code.
-	/* v8 ignore start */
 	// Determine proxy target type based on slothlet.api (like UnifiedWrapper does)
 	const isCallable = typeof slothlet.api === "function" || (slothlet.api && typeof slothlet.api.default === "function");
 	// A bound function for a callable root, as an api node's own target is: callable and constructible, with no
@@ -1006,7 +1004,6 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 			}
 		})
 	);
-	/* v8 ignore stop */
 }
 
 /** Whether {@link RootLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */

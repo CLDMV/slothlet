@@ -732,7 +732,7 @@ export function MaterializeLayer(Base) {
 				for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					// Every INTERNAL_KEYS name carries the framework prefix, which adoption and the set trap refuse, so a wrapper's
-					// own enumerable keys hold none of them. Kept as a guard; no test puts one there.
+					// own enumerable keys hold none of them; the check is a guard against a future adoption path that lets one through.
 					/* v8 ignore if */
 					if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) continue;
 					if (key in extractFullImpl_result) continue; // Already from ____impl (not depleted for this key)
@@ -1030,8 +1030,7 @@ export function MaterializeLayer(Base) {
 				const holder = resolveWrapper(container) ?? container;
 				const descriptor = Reflect.getOwnPropertyDescriptor(holder, key);
 				// The callers read this wrapper from the same slot before the load, so it holds one of its proxies as data; the
-				// slot can still change while the node loads (code the load runs writes it), which the suite does not drive.
-				/* v8 ignore if */
+				// slot can still change while the node loads (code the load runs writes it).
 				if (!descriptor || !("value" in descriptor) || resolveWrapper(descriptor.value) !== this) return;
 				if (descriptor.value === current) return;
 				Objects.defineProperty(holder, key, { __proto__: null, ...descriptor, value: current });
@@ -1815,8 +1814,6 @@ export function MaterializeLayer(Base) {
 						continue;
 					}
 					// ____impl changes under this loop only if code the loop runs replaces this node's value; the walk then stops.
-					// The suite drives no such case.
-					/* v8 ignore if */
 					if (
 						!this.____slothletInternal.impl ||
 						(typeof this.____slothletInternal.impl !== "object" && typeof this.____slothletInternal.impl !== "function")
@@ -1825,8 +1822,7 @@ export function MaterializeLayer(Base) {
 					}
 					const descriptor = Objects.getOwnPropertyDescriptor(this.____slothletInternal.impl, key);
 					// The keys come from the impl's own keys (or a composition layer's held keys), each of which has a descriptor; a
-					// key gone by now means code run above removed it, which the suite does not drive.
-					/* v8 ignore if */
+					// key gone by now means code run above removed it.
 					if (!descriptor) {
 						continue;
 					}
@@ -1913,8 +1909,7 @@ export function MaterializeLayer(Base) {
 							// The file's version takes precedence - do NOT update with the folder's version.
 							// Exception: when forceReuseChildren=true (explicit ___setImpl call), the caller
 							// is deliberately overriding - propagate to all child wrappers regardless.
-							// A symbol key has no text for the log line. No test collision-merges a symbol-keyed member.
-							/* v8 ignore else */
+							// A symbol key has no text for the log line.
 							if (typeof key !== "symbol") {
 								this.____slothlet.debug("wrapper", {
 									key: "DEBUG_MODE_ADOPT_SKIP_COLLISION_MERGED",
@@ -1923,8 +1918,7 @@ export function MaterializeLayer(Base) {
 								});
 							}
 							// The impl is a copy whose members are configurable, so the member comes off it. A non-configurable one (an
-							// impl that isn't a copy) stays; the suite collision-merges none.
-							/* v8 ignore else */
+							// impl that isn't a copy) stays.
 							if (descriptor.configurable) {
 								delete this.____slothletInternal.impl[key];
 							}
@@ -2226,8 +2220,7 @@ export function MaterializeLayer(Base) {
 							const existing = this[key];
 							const existingRaw = resolveWrapper(existing);
 							// A key left from the old value that holds a plain value (a primitive or builtin stored as is) has no node
-							// to invalidate. The suite drops no such key on a re-adopt.
-							/* v8 ignore else */
+							// to invalidate.
 							if (existingRaw) {
 								existingRaw.___invalidate();
 							}
@@ -2285,8 +2278,7 @@ export function MaterializeLayer(Base) {
 			___adoptForeignMember(key, source) {
 				const descriptor = Reflect.getOwnPropertyDescriptor(source, key);
 				// The caller passes one of the source's own enumerable keys. A module's Proxy function whose traps disagree can
-				// still describe none for it; that case is guarded, and the suite composes no such module.
-				/* v8 ignore if */
+				// still describe none for it.
 				if (descriptor === undefined) return;
 				if (!("value" in descriptor)) {
 					defineAdoptedAccessor(this, key, descriptor);

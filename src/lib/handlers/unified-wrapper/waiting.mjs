@@ -811,7 +811,7 @@ export function WaitingLayer(Base) {
 									for (let __chainIndex = 0; __chainIndex < propChain.length; __chainIndex++) {
 										const chainProp = propChain[__chainIndex];
 										// `current` is always the raw wrapper initially and only reassigned to `_childW` when truthy; it can never become falsy during the loop.
-										/* v8 ignore next */
+										/* v8 ignore if */
 										if (!current) return undefined;
 
 										// If current wrapper's ____impl is a custom proxy, delegate remaining chain
@@ -920,7 +920,7 @@ export function WaitingLayer(Base) {
 									// __gateParent is always set here: reaching this point means the loop
 									// traversed at least one child wrapper. The guard covers only the
 									// structurally-unreachable empty-propChain case.
-									/* v8 ignore next */
+									/* v8 ignore else */
 									if (__gateParent) {
 										enforceRead(__gateParent, __gateProp, current.____slothletInternal.impl, __readGateCaller);
 									}
@@ -1027,15 +1027,12 @@ export function WaitingLayer(Base) {
 								return waitingTarget;
 							}
 							// If unmaterialized, return waiting proxy target
-							// util.inspect.custom is invoked post-materialization in tests; the unmaterialized guard never fires.
-							/* v8 ignore start */
 							if (!wrapper.____slothletInternal.state.materialized) {
 								return waitingTarget;
 							}
-							/* v8 ignore stop */
 							// Check if property exists after materialization
 							// impl is always non-null when state.materialized is true; missing-impl is a structurally impossible state.
-							/* v8 ignore next */
+							/* v8 ignore else */
 							if (wrapper.____slothletInternal.impl) {
 								// The chain is read through the node, as each of its reads is gated, and what it resolves to is shown as
 								// the node's hook shows a value: never as the module's runnable code to a module (#632).
@@ -1058,8 +1055,7 @@ export function WaitingLayer(Base) {
 							return 0;
 						}
 						// waitingTarget.name is always the non-empty api-path based string; the || fallback is unreachable.
-						/* v8 ignore next */
-						if (prop === "name") return waitingTarget.name || "waitingProxyTarget";
+						if (prop === "name") return /* v8 ignore next */ waitingTarget.name || "waitingProxyTarget";
 						if (prop === "toString") {
 							// For waiting proxies, we can't access impl yet, so use target
 							return FunctionMethods.bind(functionToString, waitingTarget);
@@ -1068,14 +1064,11 @@ export function WaitingLayer(Base) {
 							// For waiting proxies, we can't access impl yet, so use target
 							return FunctionMethods.bind(PrototypeFunctions.Object.valueOf, waitingTarget);
 						}
-						// prop === "toJSON" is never accessed on a lazy unmaterialized property-chain proxy in tests.
-						/* v8 ignore start */
 						if (prop === "toJSON") {
 							// Called by JSON.stringify / util.inspect / pretty-format to serialize objects.
 							// Waiting proxies don't have an impl yet, so return undefined (treated as non-serializable).
 							return () => undefined;
 						}
-						/* v8 ignore stop */
 						// CRITICAL: Check if wrapper.____slothletInternal.impl is already set
 						// This allows property access once ____impl is populated (matches v2 behavior)
 						// Lifecycle events, metadata, and ownership may still be in progress
@@ -1205,9 +1198,6 @@ export function WaitingLayer(Base) {
 						// CRITICAL FIX #2: For collision-merged lazy folders, trigger materialization immediately
 						// This ensures folder children are available on wrapper before returning
 						// Without this, folder properties remain as waiting proxies instead of being accessible
-						// needsImmediateChildAdoption is only ever set inside an already-annotated v8-ignored code
-						// path in api-assignment.mjs, so this branch can never fire in tests.
-						/* v8 ignore start */
 						if (
 							wrapper.____slothletInternal.needsImmediateChildAdoption &&
 							wrapper.____slothletInternal.materializeFunc &&
@@ -1239,7 +1229,6 @@ export function WaitingLayer(Base) {
 								return wrapper[prop];
 							}
 						}
-						/* v8 ignore stop */
 
 						// If materialization is in flight but not complete, return waiting proxy
 						if (wrapper.____slothletInternal.state.inFlight) {
@@ -1359,7 +1348,6 @@ export function WaitingLayer(Base) {
 							// Materialization already in-flight (triggered by the get trap).
 							// We MUST await the existing materialization promise before walking the chain.
 							// materializationPromise is always set when inFlight=true; the else branch is an unreachable defensive fallback.
-							/* v8 ignore next */
 							if (wrapper.____slothletInternal.materializationPromise) {
 								await wrapper.____slothletInternal.materializationPromise;
 								// materializationPromise is always present when inFlight=true; the else path is an unreachable defensive fallback.
@@ -1433,12 +1421,12 @@ export function WaitingLayer(Base) {
 
 							const currentWrapper = resolveWrapper(current);
 							// currentWrapper is always truthy when current resolved from a valid wrapper; the falsy-wrapper else path is unreachable.
-							/* v8 ignore next */
+							/* v8 ignore else */
 							if (currentWrapper) {
 								const state = currentWrapper.____slothletInternal.state;
 								if (!state.materialized) {
 									// ___materialize() is always callable and inFlight is always false here; the else path is dead.
-									/* v8 ignore next 3 */
+									/* v8 ignore else */
 									if (!state.inFlight && typeof current.___materialize === "function") {
 										await current.___materialize();
 									}
@@ -1461,7 +1449,7 @@ export function WaitingLayer(Base) {
 							}
 
 							// current and currentWrapper are always truthy at this point; the false branch is dead.
-							/* v8 ignore next */
+							/* v8 ignore else */
 							if (currentWrapper) {
 								lastWrapper = currentWrapper; // Track the wrapper we're accessing
 								const isInternal = isFrameworkReservedKey(prop);
@@ -1584,9 +1572,7 @@ export function WaitingLayer(Base) {
 									wrapper.____slothlet.contextManager.instances instanceof Map
 										? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
 										: undefined;
-								// False path (store missing or currentWrapper already set) only occurs in
-								// re-entrant scenarios that are not exercised by the test suite.
-								/* v8 ignore next */
+								// False path (store missing or currentWrapper already set) only occurs in re-entrant reads.
 								if (___instanceStore && !___instanceStore.currentWrapper) {
 									// rawErrors: a leaf's own throw is application data — it must reach the caller
 									// unchanged (an async leaf's rejection already does; #252).
@@ -1646,12 +1632,9 @@ export function WaitingLayer(Base) {
 						// returning undefined rather than throwing avoids unhandled rejections when wrappers
 						// don't implement these methods (e.g., lazy interop subdirectory after reload).
 						const _finalChainProp = propChain[propChain.length - 1];
-						// hasAttribute/toJSON are never the final chain prop in any test scenario; this guard is never triggered.
-						/* v8 ignore start */
 						if (_finalChainProp === "hasAttribute" || _finalChainProp === "toJSON") {
 							return undefined;
 						}
-						/* v8 ignore stop */
 
 						// If current is undefined/null after traversing the chain, throw an error
 						// The property doesn't exist after materialization
