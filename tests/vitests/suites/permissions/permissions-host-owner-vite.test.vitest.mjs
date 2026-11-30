@@ -49,7 +49,7 @@ const CALLS = ["pin", "meta", "emit", "hostLeaf"];
 
 /** What each call gives when the host's code runs as the module's call (the plain-Node owner case's answers). */
 const HOST_ANSWERS = {
-	pin: { ok: true, value: "function" },
+	pin: { ok: false, code: "PERMISSION_DENIED", caller: "ext.a.activate" },
 	meta: { ok: true, value: null },
 	emit: { ok: true, value: "emitted" },
 	hostLeaf: { ok: true, value: "echo:x" }

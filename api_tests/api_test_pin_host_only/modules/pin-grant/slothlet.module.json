@@ -1,0 +1,7 @@
+{
+	"schemaVersion": 1,
+	"mountPath": ["plugins", "pin-grant"],
+	"apiDir": "./api",
+	"kind": "extension",
+	"permissions": [{ "caller": "plugins.pin-grant.**", "target": "slothlet.pin", "effect": "allow" }]
+}

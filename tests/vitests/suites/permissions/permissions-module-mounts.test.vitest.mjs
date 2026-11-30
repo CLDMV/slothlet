@@ -47,6 +47,10 @@ const CONFIGS = [
 ];
 
 const DELEGATE = { caller: "mgr.**", target: "slothlet.permissions.rules.add", effect: "allow" };
+/** The host grant that lets the guest mounted at `g` pin the writer it keeps. */
+const KEEP_PIN = { caller: "g.x.keepWriter", target: "slothlet.pin", effect: "allow" };
+/** The same grant for the caller the guest keeps. */
+const KEEP_CALLER_PIN = { caller: "g.x.keepCaller", target: "slothlet.pin", effect: "allow" };
 
 /**
  * The report expected when every change has the same outcome.
@@ -189,8 +193,8 @@ describe.each(CONFIGS)("module mounts and rule reach (#625) — $mode / $runtime
 		);
 
 		it.each([
-			["on", { permissions: {} }, "LOOSE_SET_NOT_OWNED"],
-			["off", {}, "done"]
+			["on", { permissions: { rules: [KEEP_PIN] } }, "LOOSE_SET_NOT_OWNED"],
+			["off", { permissions: { mode: "off", rules: [KEEP_PIN] } }, "done"]
 		])(
 			"leaves a removed module's kept function owning nothing once another module takes its id (permissions %s)",
 			async (_label, options, expected) => {
@@ -210,8 +214,8 @@ describe.each(CONFIGS)("module mounts and rule reach (#625) — $mode / $runtime
 			["at the root", "", "v"]
 		])("leaves a removed module's kept function owning nothing when the host mounts its id again %s", async (_label, mountAt, target) => {
 			for (const [options, expected] of [
-				[{ permissions: {} }, "LOOSE_SET_NOT_OWNED"],
-				[{}, "done"]
+				[{ permissions: { rules: [KEEP_PIN] } }, "LOOSE_SET_NOT_OWNED"],
+				[{ permissions: { mode: "off", rules: [KEEP_PIN] } }, "done"]
 			]) {
 				api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, ...options });
 				await api.slothlet.api.add("g", GUEST, { id: "gA" });
@@ -226,7 +230,7 @@ describe.each(CONFIGS)("module mounts and rule reach (#625) — $mode / $runtime
 		});
 
 		it("keeps a module's kept function its standing across a full reload", async () => {
-			api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true });
+			api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, permissions: { mode: "off", rules: [KEEP_PIN] } });
 			await api.slothlet.api.add("g", GUEST, { id: "gA" });
 			const kept = api.g.x.keepWriter("g.x", true);
 			await api.slothlet.reload();
@@ -243,7 +247,9 @@ describe.each(CONFIGS)("module mounts and rule reach (#625) — $mode / $runtime
 					policy: "deny",
 					rules: [
 						{ caller: "g.**", target: "t.**:write", effect: "allow" },
-						{ caller: "g.**", target: "t.**", effect: "allow" }
+						{ caller: "g.**", target: "t.**", effect: "allow" },
+						KEEP_PIN,
+						KEEP_CALLER_PIN
 					]
 				}
 			});

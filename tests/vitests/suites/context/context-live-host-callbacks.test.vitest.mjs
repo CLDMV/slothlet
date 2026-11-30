@@ -93,7 +93,11 @@ describe.each(PLATFORMS)("Live runtime > a host-registered callback runs as the 
 	 */
 	async function create(dir, manifest) {
 		const base = browser ? makeBrowserConfig(config, dir, manifest) : { ...config, base: dir };
-		const api = await slothlet({ ...base, silent: true });
+		const api = await slothlet({
+			...base,
+			silent: true,
+			permissions: { mode: "off", rules: [{ caller: "c.pinCaller", target: "slothlet.pin.caller", effect: "allow" }] }
+		});
 		instances.push(api);
 		return api;
 	}

@@ -453,6 +453,8 @@
 		"HINT_PERMISSION_SELF_MODIFY": "パーミッションルールは所有モジュールに対して不変です。別のモジュールがこのルールを削除する必要があります。",
 		"PERMISSION_RULE_INVALID": "無効なパーミッションルール: {reason}（受信値: {received}）",
 		"HINT_PERMISSION_RULE_INVALID": "パーミッションルールには caller（string glob）、target（string glob）、および effect（'allow' または 'deny'）が必要です。",
+		"PERMISSION_RULE_HOST_ONLY": "'{target}' に対するルールはホストからのみ指定できます。モジュールのマニフェスト、rules.add、api.add の permissions では付与も変更もできません。",
+		"HINT_PERMISSION_RULE_HOST_ONLY": "slothlet.pin、slothlet.pin.caller、slothlet.pin.as、slothlet.bind はホストのものです。slothlet() の設定のルール、ホストコードからの rules.add、ホストコードが行う api.add の permissions で付与するか、ホストコードから slothlet.pin.as() で固定してください。",
 		"DEBUG_PERMISSION_DENIED": "パーミッション拒否: 呼び出し元 '{caller}' -> ターゲット '{target}'",
 		"DEBUG_PERMISSION_ALLOWED": "パーミッション許可: 呼び出し元 '{caller}' -> ターゲット '{target}'",
 		"DEBUG_PERMISSION_SELF_BYPASS": "パーミッション・セルフバイパス: 呼び出し元とターゲットが moduleID '{moduleID}' を共有しています",

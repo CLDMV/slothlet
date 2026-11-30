@@ -27,7 +27,7 @@ describe.each(getMatrixConfigs())("Permissions > Built-in Allow (lockCaller / bi
 		api = null;
 	});
 
-	it("slothlet.pin and slothlet.bind are allowed under defaultPolicy deny with no rules", async () => {
+	it("slothlet.pin and slothlet.bind are refused to modules under defaultPolicy deny with no rules", async () => {
 		api = await slothlet({
 			...config,
 			base: BASE,
@@ -35,8 +35,8 @@ describe.each(getMatrixConfigs())("Permissions > Built-in Allow (lockCaller / bi
 		});
 
 		const global = api.slothlet.permissions.global;
-		expect(global.check.access("anyModule", "slothlet.pin")).toBe(true);
-		expect(global.check.access("anyModule", "slothlet.bind")).toBe(true);
+		expect(global.check.access("anyModule", "slothlet.pin")).toBe(false);
+		expect(global.check.access("anyModule", "slothlet.bind")).toBe(false);
 	});
 
 	it("other slothlet.* routes stay denied under defaultPolicy deny", async () => {
@@ -65,7 +65,7 @@ describe.each(getMatrixConfigs())("Permissions > Built-in Allow (lockCaller / bi
 		const global = api.slothlet.permissions.global;
 		// Exact caller + exact target outranks the built-in `**` → pin allow.
 		expect(global.check.access("untrusted.plugin", "slothlet.pin")).toBe(false);
-		// Other callers are unaffected — the built-in allow still applies.
-		expect(global.check.access("trusted.module", "slothlet.pin")).toBe(true);
+		// Other callers are refused too: pin is the host's by default.
+		expect(global.check.access("trusted.module", "slothlet.pin")).toBe(false);
 	});
 });

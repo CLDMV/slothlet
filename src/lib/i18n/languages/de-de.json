@@ -453,6 +453,8 @@
 		"HINT_PERMISSION_SELF_MODIFY": "Berechtigungsregeln sind für das besitzende Modul unveränderlich. Ein anderes Modul muss diese Regel entfernen.",
 		"PERMISSION_RULE_INVALID": "Ungültige Berechtigungsregel: {reason} (erhalten: {received})",
 		"HINT_PERMISSION_RULE_INVALID": "Berechtigungsregeln erfordern: caller (String-Glob), target (String-Glob) und effect ('allow' oder 'deny').",
+		"PERMISSION_RULE_HOST_ONLY": "Eine Regel für '{target}' kann nur vom Host kommen: Das Manifest eines Moduls, rules.add oder die permissions von api.add können sie nicht gewähren oder ändern.",
+		"HINT_PERMISSION_RULE_HOST_ONLY": "slothlet.pin, slothlet.pin.caller, slothlet.pin.as und slothlet.bind gehören dem Host. Gewähren Sie sie mit einer Regel in der slothlet()-Konfiguration, einem rules.add aus Host-Code oder den permissions eines api.add aus Host-Code, oder pinnen Sie aus Host-Code mit slothlet.pin.as().",
 		"DEBUG_PERMISSION_DENIED": "Berechtigung verweigert: Aufrufer '{caller}' -> Ziel '{target}'",
 		"DEBUG_PERMISSION_ALLOWED": "Berechtigung erteilt: Aufrufer '{caller}' -> Ziel '{target}'",
 		"DEBUG_PERMISSION_SELF_BYPASS": "Berechtigungs-Self-Bypass: Aufrufer und Ziel teilen sich moduleID '{moduleID}'",

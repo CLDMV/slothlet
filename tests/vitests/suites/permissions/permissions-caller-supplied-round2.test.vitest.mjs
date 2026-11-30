@@ -59,6 +59,9 @@ const RULES = [
 	{ caller: "callee.**", target: "supplier.hooks.**", effect: "allow" },
 	{ caller: "callee.**", target: "supplier.bag.**", effect: "allow" },
 	{ caller: "callee.**", target: "slothlet.pin.caller", effect: "allow" },
+	// nestedPin pins inside callee.ops.run's call, so the callee is the pin's ceiling and needs the grant as well.
+	{ caller: "supplier.probe.nestedPin", target: "slothlet.pin", effect: "allow" },
+	{ caller: "callee.ops.run", target: "slothlet.pin", effect: "allow" },
 	{ caller: "supplier.**", target: "slothlet.permissions.principal.**", effect: "allow" },
 	{ caller: "callee.**", target: "slothlet.permissions.principal.**", effect: "allow" },
 	{ caller: "**", target: "slothlet.context.scope", effect: "allow" },

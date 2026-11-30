@@ -63,6 +63,8 @@ const RULES = [
 	{ caller: "ext.**", target: "ext.**", effect: "allow" },
 	{ caller: "ext.**", target: "registry.**", effect: "allow" },
 	{ caller: "ext.**", target: "slothlet.permissions.**", effect: "allow" },
+	// The host lets the extension's activation pin its own callbacks.
+	{ caller: "ext.activate", target: "slothlet.pin", effect: "allow" },
 	// The host's boot leaves may drive each other, the registry, and the extension's routine and entry
 	// — never its views or caches.
 	{ caller: "run.**", target: "run.**", effect: "allow" },

@@ -51,7 +51,7 @@ const VITEST = path.join(ROOT, "node_modules", "vitest", "vitest.mjs");
 const CONFIGS = ["eager/async", "eager/live", "lazy/async", "lazy/live"];
 const CALLS = ["pin", "meta", "emit", "hostLeaf"];
 const HOST_ANSWERS = {
-	pin: { ok: true, value: "function" },
+	pin: { ok: false, code: "PERMISSION_DENIED", caller: "ext.a.activate" },
 	meta: { ok: true, value: null },
 	emit: { ok: true, value: "emitted" },
 	hostLeaf: { ok: true, value: "echo:x" }
@@ -106,7 +106,7 @@ describe("Permissions > a host like rummage's under vitest, with only server.dep
 	});
 
 	it.each(CONFIGS)("runs the host's unpinned hook and its helper file within the call it intercepts — %s", (config) => {
-		expect(out[`${config}/hook`]).toEqual({ ok: true, value: "function" });
+		expect(out[`${config}/hook`]).toEqual({ ok: false, code: "PERMISSION_DENIED", caller: "ext.b.callHooked" });
 	});
 
 	it.each(CONFIGS)("runs a package the host imported as the module's call, as under Node's own loader — %s", (config) => {

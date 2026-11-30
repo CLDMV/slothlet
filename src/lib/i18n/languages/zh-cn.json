@@ -453,6 +453,8 @@
 		"HINT_PERMISSION_SELF_MODIFY": "权限规则对所属模块是不可变的。必须由另一个模块移除此规则。",
 		"PERMISSION_RULE_INVALID": "无效的权限规则：{reason}（收到：{received}）",
 		"HINT_PERMISSION_RULE_INVALID": "权限规则要求：caller（string glob）、target（string glob）和 effect（'allow' 或 'deny'）。",
+		"PERMISSION_RULE_HOST_ONLY": "'{target}' 上的规则只能来自宿主：模块的清单、rules.add 或 api.add 的 permissions 都不能授予或更改它。",
+		"HINT_PERMISSION_RULE_HOST_ONLY": "slothlet.pin、slothlet.pin.caller、slothlet.pin.as 和 slothlet.bind 属于宿主。请通过 slothlet() 配置中的规则、宿主代码中的 rules.add 或宿主代码执行的 api.add 的 permissions 授予它们，或在宿主代码中用 slothlet.pin.as() 固定。",
 		"DEBUG_PERMISSION_DENIED": "权限被拒绝：调用方 '{caller}' -> 目标 '{target}'",
 		"DEBUG_PERMISSION_ALLOWED": "权限已允许：调用方 '{caller}' -> 目标 '{target}'",
 		"DEBUG_PERMISSION_SELF_BYPASS": "权限自绕过：调用方和目标共享 moduleID '{moduleID}'",

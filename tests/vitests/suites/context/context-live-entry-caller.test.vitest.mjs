@@ -80,7 +80,11 @@ describe.each(PLATFORMS)("Live runtime > caller of a leaf entered after an out-o
 	 */
 	async function boot() {
 		const base = browser ? makeBrowserConfig(config, ROOT, MANIFEST) : { ...config, base: ROOT };
-		api = await slothlet({ ...base, silent: true });
+		api = await slothlet({
+			...base,
+			silent: true,
+			permissions: { mode: "off", rules: [{ caller: "c.pinCaller", target: "slothlet.pin.caller", effect: "allow" }] }
+		});
 		return api;
 	}
 

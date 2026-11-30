@@ -100,7 +100,13 @@ describe.each(PLATFORMS)(
 		 */
 		async function create(dir, manifest, tag) {
 			const base = browser ? makeBrowserConfig(config, dir, manifest) : { ...config, base: dir };
-			const api = await slothlet({ ...base, silent: true, context: { tag }, hook: { enabled: true } });
+			const api = await slothlet({
+				...base,
+				silent: true,
+				context: { tag },
+				hook: { enabled: true },
+				permissions: { mode: "off", rules: [{ caller: "d.resume", target: "slothlet.pin", effect: "allow" }] }
+			});
 			instances.push(api);
 			return api;
 		}

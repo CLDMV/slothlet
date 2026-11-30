@@ -42,7 +42,9 @@ const DATA = "DATA";
 const RULES = [
 	{ caller: "**", target: "vault.**", effect: "deny" },
 	{ caller: "ally.**", target: "vault.**", effect: "allow" },
-	{ caller: "vault.**", target: "vault.**", effect: "allow" }
+	{ caller: "vault.**", target: "vault.**", effect: "allow" },
+	{ caller: "gate.post", target: "slothlet.pin", effect: "allow" },
+	{ caller: "ally.post", target: "slothlet.pin", effect: "allow" }
 ];
 
 const VARIANTS = [

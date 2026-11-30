@@ -453,6 +453,8 @@
 		"HINT_PERMISSION_SELF_MODIFY": "अनुमति नियम स्वामी मॉड्यूल के लिए अपरिवर्तनीय हैं। किसी अन्य मॉड्यूल को यह नियम हटाना होगा।",
 		"PERMISSION_RULE_INVALID": "अमान्य अनुमति नियम: {reason} (प्राप्त: {received})",
 		"HINT_PERMISSION_RULE_INVALID": "अनुमति नियमों के लिए आवश्यक: caller (string glob), target (string glob) और effect ('allow' या 'deny')।",
+		"PERMISSION_RULE_HOST_ONLY": "'{target}' पर नियम केवल होस्ट से आ सकता है: किसी मॉड्यूल का manifest, rules.add या api.add के permissions इसे न दे सकते हैं न बदल सकते हैं।",
+		"HINT_PERMISSION_RULE_HOST_ONLY": "slothlet.pin, slothlet.pin.caller, slothlet.pin.as और slothlet.bind होस्ट के हैं। इन्हें slothlet() config के किसी नियम, होस्ट कोड से rules.add, या होस्ट कोड के api.add के permissions से दें, या होस्ट कोड से slothlet.pin.as() से pin करें।",
 		"DEBUG_PERMISSION_DENIED": "अनुमति अस्वीकृत: कॉलर '{caller}' -> लक्ष्य '{target}'",
 		"DEBUG_PERMISSION_ALLOWED": "अनुमति स्वीकृत: कॉलर '{caller}' -> लक्ष्य '{target}'",
 		"DEBUG_PERMISSION_SELF_BYPASS": "अनुमति सेल्फ-बाइपास: कॉलर और लक्ष्य moduleID '{moduleID}' साझा करते हैं",

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:40-08:00 (1795869040)
+ *	@Last modified time: 2026-11-28T22:44:30-08:00 (1795934670)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1819,6 +1819,8 @@ export function internals(consumer) {
 			return {
 				resolveWrapper,
 				makeRunSelf,
+				// Read when called: the node layer hands nodeAtPath over once the layers are composed.
+				nodeAtPath: (slothlet, apiPath) => nodeAtPath(slothlet, apiPath),
 				frameworkViewCaller,
 				metadataNodeOf,
 				nodeBehind,

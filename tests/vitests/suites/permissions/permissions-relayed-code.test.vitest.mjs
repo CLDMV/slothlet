@@ -46,7 +46,8 @@ const RULES = [
 	{ caller: "bag.**", target: "vault.**", effect: "allow" },
 	{ caller: "runner.**", target: "vault.**", effect: "allow" },
 	{ caller: "relay.**", target: "vault.**", effect: "allow" },
-	{ caller: "host.records.**", target: "vault.**", effect: "allow" }
+	{ caller: "host.records.**", target: "vault.**", effect: "allow" },
+	{ caller: "bag.lend", target: "slothlet.pin", effect: "allow" }
 ];
 
 const MATRIX = [];

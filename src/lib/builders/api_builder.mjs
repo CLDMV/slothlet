@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T19:12:51-08:00 (1795921971)
+ *	@Last modified time: 2026-11-28T22:44:26-08:00 (1795934666)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -97,7 +97,8 @@ const {
 	nodeBehind,
 	nodeReport,
 	unwrapSelfView,
-	makeRunSelf
+	makeRunSelf,
+	nodeAtPath
 } = unifiedWrapperInternals("lib/builders/api_builder");
 const { markCallerLocked } = callerPinningInternals("lib/builders/api_builder");
 const { runtime_codeWritersOnStack } = framePlacementInternals("lib/builders/api_builder");
@@ -2578,6 +2579,9 @@ export class ApiBuilder extends ComponentBase {
 			 * server.addHook("onRequest", self.slothlet.pin(handler));
 			 */
 			pin: function slothlet_pin(fn) {
+				// Enforced here as well as on the route, as pin.caller is: a reference the host hands a module is a plain
+				// function, and the module calling it is still refused.
+				enforceInternalPermission("slothlet.pin");
 				if (typeof fn !== "function") {
 					throw new slothlet.SlothletError("INVALID_ARGUMENT", {
 						argument: "fn",
@@ -2632,6 +2636,8 @@ export class ApiBuilder extends ComponentBase {
 			 * server.addHook("onRequest", self.slothlet.bind(handler));
 			 */
 			bind: function slothlet_bind(fn) {
+				// Enforced here as well as on the route, as pin is.
+				enforceInternalPermission("slothlet.bind");
 				if (typeof fn !== "function") {
 					throw new slothlet.SlothletError("INVALID_ARGUMENT", {
 						argument: "fn",
@@ -4684,6 +4690,72 @@ export class ApiBuilder extends ComponentBase {
 		Objects.defineProperty(namespace.pin, "caller", {
 			__proto__: null,
 			value: pinCaller,
+			enumerable: true,
+			writable: false,
+			configurable: true
+		});
+
+		/**
+		 * Make a pinner bound to one module node: `pin.as(path)(fn)` returns `fn` pinned to the node at `path`, so it
+		 * runs as that node wherever and whenever it is called. Host code only: made while a module call is running (the
+		 * module's own code, or host code that module called), it is refused in every permission mode but "disabled",
+		 * whatever the rules say. The pinner itself is the right: whoever holds it pins as that node, so a host that
+		 * hands it to a module hands that module the node's standing.
+		 * @param {string} path - Dotted api path of a node in a module's tree (never the framework's namespace or a
+		 *   reserved root name).
+		 * @returns {(fn: Function) => Function} The pinner.
+		 * @throws {SlothletError} PERMISSION_DENIED when module code makes it; INVALID_ARGUMENT when `path` names no
+		 *   module node.
+		 * @example
+		 * const pinX = api.slothlet.pin.as("ext.pkg");
+		 * register(pinX(handler)); // handler runs as ext.pkg, whoever calls it
+		 */
+		const pinAs = function slothlet_pin_as(path) {
+			if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled") {
+				const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+				if (identity?.unresolved || identity?.currentWrapper) {
+					const caller = identity?.currentWrapper?.____slothletInternal?.apiPath;
+					throw new slothlet.SlothletError("PERMISSION_DENIED", {
+						caller: caller == null ? null : String(caller),
+						target: ["slothlet", "pin", "as"]
+					});
+				}
+			}
+			const segments = typeof path === "string" && path !== "" ? splitText(path, ".") : null;
+			// The node itself, in the tree now: a lazy leaf that has not loaded is not there yet (await it first); its
+			// module's mount, or a folder above it, is.
+			const found =
+				segments !== null && !ArrayMethods.includes(["slothlet", "shutdown", "destroy"], segments[0])
+					? resolveWrapper(nodeAtPath(slothlet, path))
+					: null;
+			const wrapper = found && String(found.____slothletInternal.apiPath) === path ? found : null;
+			if (!wrapper) {
+				throw new slothlet.SlothletError("INVALID_ARGUMENT", {
+					argument: "path",
+					expected: "the api path of a node in a module's tree (a lazy node that has not loaded: await it first)",
+					received: typeof path === "string" ? path : typeof path
+				});
+			}
+			const pinner = function slothlet_pinner(fn) {
+				if (typeof fn !== "function") {
+					throw new slothlet.SlothletError("INVALID_ARGUMENT", {
+						argument: "fn",
+						expected: "function",
+						received: typeof fn
+					});
+				}
+				const locked = function slothlet_lockedAs(...args) {
+					// rawErrors, and the instance resolved live, as pin's are.
+					return slothlet.contextManager.runInContext(slothlet.instanceID, fn, this, args, wrapper, true, false, null);
+				};
+				locked.____slothletOriginal = fn;
+				return markCallerLocked(locked);
+			};
+			return pinner;
+		};
+		Objects.defineProperty(namespace.pin, "as", {
+			__proto__: null,
+			value: pinAs,
 			enumerable: true,
 			writable: false,
 			configurable: true

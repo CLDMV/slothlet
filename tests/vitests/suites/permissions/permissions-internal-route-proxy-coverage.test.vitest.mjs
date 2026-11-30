@@ -68,7 +68,7 @@ describe.each(getMatrixConfigs())("Permissions > Internal Route Proxy Coverage >
 			base: `${BASE}/callers`,
 			permissions: {
 				policy: "allow",
-				rules: []
+				rules: [{ caller: "internalProxyHelper.constructThroughNamespace", target: "slothlet.bind", effect: "allow" }]
 			}
 		});
 
