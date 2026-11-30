@@ -691,7 +691,7 @@ See [The `api.slothlet.diag.*` Namespace](#the-apislothletdiag-namespace) below 
 **Type**: `Object.<string, Function | Function[]>`
 **Default**: _(none)_
 
-Construction-time lifecycle subscribers, registered on the lifecycle emitter **before** the api builds — so events emitted during the cold-start build (init-time `impl:warning`, `impl:created`, …) are observable. `api.slothlet.lifecycle.on(...)` can only attach _after_ the build, by which point those events have already fired. Maps an event name to a handler `function(data, token)` or an array of handlers; any event name is accepted. The handlers are ordinary subscribers, so they keep receiving runtime events afterward too.
+Construction-time lifecycle subscribers, registered on the lifecycle emitter **before** the api builds — so events emitted during the cold-start build (init-time `impl:warning`, `impl:created`, …) are observable. `api.slothlet.lifecycle.on(...)` can only attach _after_ the build, by which point those events have already fired. Maps an event name to a handler `function(data)` or an array of handlers; any event name is accepted. The handlers are ordinary subscribers, so they keep receiving runtime events afterward too.
 
 ```javascript
 const api = await slothlet({
