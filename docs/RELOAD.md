@@ -473,25 +473,25 @@ See [LIFECYCLE.md](LIFECYCLE.md#instance-events) for the four events and who rec
 
 ### Reload vs restart
 
-|                                                   | full reload (`api.slothlet.reload()`)                   | `restart()`                                             |
-| ------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------- |
-| Rebuilds from                                     | the current config                                      | the **original** `slothlet({...})` config               |
-| Module-scope state                                | fresh (modules re-imported)                             | fresh (modules re-imported)                             |
-| Runtime `add()` / `remove()` history              | replayed                                                | **dropped**                                             |
-| Runtime hooks (`hook.on`)                         | kept                                                    | **dropped**                                             |
-| Runtime permission rules, event rules, principals | replayed                                                | **dropped** (config-declared rules re-applied)          |
-| Runtime event subscriptions (`event.on`)          | dropped                                                 | **dropped**                                             |
-| Runtime lifecycle subscribers (`lifecycle.on`)    | dropped                                                 | **dropped** (config `lifecycle` handlers re-subscribed) |
-| User metadata (`metadata.set` / `global`)         | kept                                                    | **dropped** (config `metadata` re-applied)              |
-| Runtime assignments (`api.x = …`, `self.x = …`)   | cleared (a base `api.slothlet.api.reload()` keeps them) | **dropped**                                             |
-| `control.seal()`                                  | preserved                                               | **dropped** — the new instance starts unsealed          |
-| `api.slothlet.env` snapshot                       | kept                                                    | re-captured (a new instance)                            |
-| Instance ID                                       | rotated (`<id>_reload_<ts>_<random>`)                   | new                                                     |
-| Code the replaced modules handed out              | acts on the reloaded instance                           | refused while the permission system is on (below)       |
-| `api` reference                                   | preserved                                               | preserved                                               |
-| Held child references (`const conn = api.conn`)   | see [Reference Preservation](#reference-preservation)   | re-pointed to the new instance's node at the same path  |
-| Lifecycle events                                  | `impl:changed` per replaced leaf                        | `restart` → `shutdown` → `init` → `restarted`           |
-| Gated by                                          | `api.mutations.reload`                                  | `api.mutations.reload`                                  |
+|                                                   | full reload (`api.slothlet.reload()`)                                                              | `restart()`                                             |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Rebuilds from                                     | the current config                                                                                 | the **original** `slothlet({...})` config               |
+| Module-scope state                                | fresh (modules re-imported)                                                                        | fresh (modules re-imported)                             |
+| Runtime `add()` / `remove()` history              | replayed                                                                                           | **dropped**                                             |
+| Runtime hooks (`hook.on`)                         | kept                                                                                               | **dropped**                                             |
+| Runtime permission rules, event rules, principals | replayed                                                                                           | **dropped** (config-declared rules re-applied)          |
+| Runtime event subscriptions (`event.on`)          | dropped                                                                                            | **dropped**                                             |
+| Runtime lifecycle subscribers (`lifecycle.on`)    | dropped                                                                                            | **dropped** (config `lifecycle` handlers re-subscribed) |
+| User metadata (`metadata.set` / `global`)         | kept                                                                                               | **dropped** (config `metadata` re-applied)              |
+| Runtime assignments (`api.x = …`, `self.x = …`)   | cleared (a base `api.slothlet.api.reload()` keeps them)                                            | **dropped**                                             |
+| `control.seal()`                                  | preserved                                                                                          | **dropped** — the new instance starts unsealed          |
+| `api.slothlet.env` snapshot                       | kept                                                                                               | re-captured (a new instance)                            |
+| Instance ID                                       | rotated (`<id>_reload_<ts>_<random>`)                                                              | new                                                     |
+| Code the replaced modules handed out              | acts on the reloaded instance                                                                      | refused while the permission system is on (below)       |
+| `api` reference                                   | preserved                                                                                          | preserved                                               |
+| Held child references (`const conn = api.conn`)   | see [Reference Preservation](#reference-preservation)                                              | re-pointed to the new instance's node at the same path  |
+| Lifecycle events                                  | `impl:changed` per replaced leaf; `init` (`reload: true`) when it brings back a shut-down instance | `restart` → `shutdown` → `init` → `restarted`           |
+| Gated by                                          | `api.mutations.reload`                                                                             | `api.mutations.reload`                                  |
 
 ### The original config
 
