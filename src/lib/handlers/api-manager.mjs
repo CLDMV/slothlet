@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:11:35-08:00 (1795932695)
+ *	@Last modified time: 2026-11-30T07:42:12-08:00 (1796053332)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5244,7 +5244,22 @@ export class ApiManager extends ComponentBase {
 				return false;
 			} else {
 				// No moduleID match, check if it's a valid API path
-				const owner = this.slothlet.handlers.ownership.getCurrentOwner(pathOrModuleId);
+				let owner = this.slothlet.handlers.ownership.getCurrentOwner(pathOrModuleId);
+				if (!owner) {
+					// A lazy namespace on the way that nothing has read yet has not registered its members: load it, as reading
+					// the path would, and look again (#1101).
+					// A string that is no api path is left to the alias lookup below, which answers it as not found.
+					let along = null;
+					try {
+						along = this.normalizeApiPath(pathOrModuleId).parts;
+					} catch {
+						// Not an api path: `along` stays null.
+					}
+					if (along !== null) {
+						await this.#materializeAlong(along);
+						owner = this.slothlet.handlers.ownership.getCurrentOwner(pathOrModuleId);
+					}
+				}
 				if (owner) {
 					// It's a registered API path
 					apiPath = pathOrModuleId;
