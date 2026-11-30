@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:39-08:00 (1795869039)
+ *	@Last modified time: 2026-11-30T09:43:55-08:00 (1796060635)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2194,7 +2194,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 */
 	const makeFrameworkView = (parts, real, receivers, detached) => {
 		const key = (detached ? "\u0002" : "") + keyOf(parts);
-		const shell = runViewShell(typeof real === "function" ? FunctionMethods.bind(function () {}) : {}, real);
+		// An array's view has an array for its target, so `Array.isArray` answers for it as for the array (#1112).
+		const arrayShell = typeof real !== "function" && Arrays.isArray(real);
+		const shell = runViewShell(typeof real === "function" ? FunctionMethods.bind(function () {}) : arrayShell ? [] : {}, real);
 		const closed = () => !Reflect.isExtensible(shell);
 		// A value a node holds is the instance's in the run's tree too: the view keeps reading it and keeping what the run changes.
 		const forked = () => !detached && run.forked && delegatedRunSink === null;
@@ -2485,10 +2487,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			},
 			getOwnPropertyDescriptor(_t, prop) {
 				if (closed()) return Reflect.getOwnPropertyDescriptor(shell, prop);
+				// An array shell's own `length` is fixed (non-configurable): it is reported so, with the length the view reads.
+				const shellLength = arrayShell && prop === "length";
 				const fixed = Reflect.getOwnPropertyDescriptor(shell, prop);
-				if (fixed && !fixed.configurable) return fixed;
+				if (fixed && !fixed.configurable && !shellLength) return fixed;
 				const held = forked() ? Reflect.getOwnPropertyDescriptor(current(), prop) : attributes(prop);
 				if (held === undefined) return undefined;
+				if (shellLength) return { __proto__: null, ...held, value: forked() ? held.value : read(prop, view), configurable: false };
 				// Reported configurable: the shell holds none of the members, so a fixed one could not be reported (proxy
 				// invariant); a change to it is still refused by the view.
 				if (!("value" in held)) return { __proto__: null, ...held, configurable: true };
