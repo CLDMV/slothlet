@@ -121,7 +121,7 @@ const { markFrameworkInternal, versionDispatcherRecord } = frameworkInternalsInt
 
 const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrapper");
 
-const { setCloneViewReader, setCloneNodeReader } = cloneContextInternals("lib/handlers/unified-wrapper");
+const { setCloneModuleProxyReader, setCloneViewReader, setCloneNodeReader } = cloneContextInternals("lib/handlers/unified-wrapper");
 
 const { setFunctionSourceReader } = functionSourceContextInternals("lib/handlers/unified-wrapper");
 
@@ -370,6 +370,35 @@ setFunctionSourceReader((value) => {
 	const original = WeakMapMethods.get(STAND_IN_RECORDS, behind)?.original ?? (behind !== value ? behind : undefined);
 	return typeof original === "function" ? original : undefined;
 });
+
+// The platform's cloning functions refuse a module's own Proxy wherever it sits in a value (#1096): the reader answers the
+// module's Proxy a value is, or the one a stand-in slothlet handed out stands for (with the permission system on, a
+// module's Proxy reaches another module as a stand-in).
+setCloneModuleProxyReader((value) => {
+	// Before any node is made there is no module value to tell apart.
+	if (isModuleProxy === undefined) return undefined;
+	// A view slothlet made over a module's value (a self member view, a crossing) stands for that value: the module's Proxy
+	// it stands for is refused, anything else is copied through the view as before. A run's view is its own copy.
+	const selfRecord = WeakMapMethods.get(SELF_MEMBER_VIEWS, value);
+	if (selfRecord !== undefined) return moduleProxyIn(selfRecord.value);
+	const crossing = WeakMapMethods.get(CROSSINGS, value);
+	if (crossing !== undefined) return moduleProxyIn(crossing.original);
+	if (WeakMapMethods.has(RUN_VIEWS, value) || isRawRunView(value)) return undefined;
+	return moduleProxyIn(value);
+});
+
+/**
+ * The module's own Proxy a value is, or that a stand-in slothlet handed out for it stands for (#1096).
+ * @param {*} value - The value.
+ * @returns {object|undefined} The module's Proxy, or undefined for anything else.
+ * @private
+ */
+function moduleProxyIn(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
+	if (isModuleProxy(value)) return isCompositionLayer(value) ? layerUnderlying(value) : value;
+	const original = WeakMapMethods.get(STAND_IN_RECORDS, value)?.original;
+	return original !== undefined && isModuleProxy(original) ? original : undefined;
+}
 
 // The platform's cloning functions copy an api node's data too (#751): member by member through the node (or the view
 // of it the caller holds), so each read is the node's own, with its checks, and the module's object is never handed over.
@@ -651,6 +680,7 @@ var M;
 
 /** Bindings of the layers this file's own code uses, taken from the method table when the chain is registered. */
 let isPrototypeHandle,
+	isModuleProxy,
 	RUN_VIEWS,
 	SELF_MEMBER_VIEWS,
 	inherits,
@@ -1108,6 +1138,7 @@ class UnifiedWrapper extends TrapsLayer(
 			implToAdopt = methods.impl.toAdopt;
 			registeredWrapper = methods.values.registeredWrapper;
 			isRegisteredProxy = methods.is.registeredProxy;
+			isModuleProxy = methods.is.moduleProxy;
 			prototypeChain = methods.prototype.chain;
 			isPosition = methods.is.position;
 			elementAt = methods.nodes.elementAt;
