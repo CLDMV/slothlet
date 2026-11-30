@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:41-08:00 (1795869041)
+ *	@Last modified time: 2026-11-30T05:50:44-08:00 (1796046644)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -583,7 +583,10 @@ function runtime_reveal(root) {
 					return copy;
 				}
 				if ("value" in node) {
-					subject = node.value;
+					// A value the platform clones or refuses as it is (a function, a primitive, a module's own Proxy): handed
+					// over unchanged, never copied member by member.
+					apply(mapSet, copies, [value, node.value]);
+					return node.value;
 				} else {
 					// Read as the clone algorithm reads an object: its own enumerable string keys, each through the node.
 					const members = node.list ? [] : {};
