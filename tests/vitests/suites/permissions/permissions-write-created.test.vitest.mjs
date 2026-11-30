@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:45-08:00 (1795869165)
+ *	@Last modified time: 2026-11-30T13:02:09-08:00 (1796072529)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,7 +23,7 @@
  *   refused the same way, so writing is never easier than reading.
  * - A member a module creates is its own, as a member it loads is: it reads, replaces and deletes it under
  *   `policy: "deny"` with the owner grant, another module may not, removing the module removes it, and a full reload
- *   does not keep it.
+ *   keeps it, its creator's still.
  *
  * Fixture: `api_tests/api_test_write_created` — `a/`, `b/`; the base module is `api_test_self_write_reach/api`.
  */
@@ -221,13 +221,14 @@ describe.each(CONFIGS)("writes beneath data, and members a module creates — $m
 			expect(api.p.maker.readMade("mount")).toBe("1");
 		});
 
-		it("keeps no member and no owner across a full reload", async () => {
+		it("keeps the member and its owner across a full reload", async () => {
 			await load(DENY_OWNER);
 			expect(api.p.maker.create("mount", "value")).toBe("done");
 			await api.slothlet.reload();
-			expect(api.p.made).toBeUndefined();
-			expect(api.p.peer.replaceMade("mount")).toBe("done");
-			expect(withSuppressedSlothletErrorOutputSync(() => api.p.maker.readMade("mount"))).toBe("PERMISSION_DENIED");
+			expect(api.p.maker.readMade("mount")).toBe("1");
+			expect(withSuppressedSlothletErrorOutputSync(() => api.p.peer.replaceMade("mount"))).toBe("PERMISSION_DENIED");
+			expect(api.p.maker.replaceMade("mount")).toBe("done");
+			expect(api.p.maker.readMade("mount")).toBe("2");
 		});
 	});
 });
