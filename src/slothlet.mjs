@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T14:50:45-08:00 (1795992645)
+ *	@Last modified time: 2026-11-29T15:42:49-08:00 (1795995769)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -193,7 +193,7 @@ const { enableNodeCallbackPatching, disableNodeCallbackPatching, enableAsyncCall
 const { enableFunctionSourcePatching, disableFunctionSourcePatching } = functionSourceContextInternals("slothlet");
 const { registerCapabilityCheck, releaseCapabilityCheck, assertCapability } = capabilityContextInternals("slothlet");
 const { claimInstanceScope, setInstanceSelfKind, closeInstanceSelf } = instanceImportsInternals("slothlet");
-const { forgetInstanceScripts, recordInstanceOwner, runAsHostWork } = framePlacementInternals("slothlet");
+const { forgetInstanceScripts, recordInstanceOwner, releaseModuleLoads, runAsHostWork } = framePlacementInternals("slothlet");
 const { getContextManager } = contextInternals("slothlet");
 
 /**
@@ -4698,6 +4698,14 @@ class Slothlet {
 			if (MapMethods.has(this.contextManager.instances, this.instanceID))
 				this.contextManager.cleanup(this.instanceID, this._restarting ? { keepFlows: true } : undefined);
 			if (!this._restarting) forgetFlowStores(this);
+		}
+		// Node keeps every module the instance loaded, and the context each load ran in, for as long as the process runs:
+		// what those keep of the instance goes now, so an instance nothing else holds is collected (#1080). A restart keeps
+		// open runs on their copies, which still answer through the loads and leaf functions they had.
+		if (!this._restarting) {
+			releaseModuleLoads(this);
+			trustedRootOwn.releaseImplWrappers(this);
+			this.contextManager?.releaseModuleLoadStores?.(this);
 		}
 
 		// Clear ownership

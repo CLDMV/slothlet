@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-11-29T15:42:36-08:00 (1795995756)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -64,6 +64,9 @@ import {
 	PrototypeFunctions,
 	queueMicrotask,
 	Reflect,
+	Set,
+	SetMethods,
+	setValues,
 	StringMethods,
 	Symbol,
 	WeakMap,
@@ -768,6 +771,13 @@ function storeInstanceID(store) {
  * Uses ALS for full context isolation across async operations
  * @public
  */
+/**
+ * What empties each store an instance's files loaded in (see {@link AsyncContextManager#runModuleLoad}), by instance.
+ * @type {WeakMap<object, Set<Function>>}
+ * @private
+ */
+const MODULE_LOAD_STORES = new WeakMap();
+
 export class AsyncContextManager {
 	constructor() {
 		// Runtime identity, checked instead of the class name (a minified bundle renames classes).
@@ -2082,15 +2092,37 @@ export class AsyncContextManager {
 	runModuleLoad(loading, fn) {
 		const base = MapMethods.get(this.instances, loading.instanceID());
 		if (!base || !this.als) return fn();
-		const current = () => MapMethods.get(this.instances, loading.instanceID()) ?? null;
+		// The instance's own store, until the instance shuts down (see releaseModuleLoadStores): Node keeps the store a
+		// file's load ran in with the file's module for as long as the process runs, so it lets go of the instance then.
+		let held = base;
+		const current = () => (held === null ? null : (MapMethods.get(this.instances, loading.instanceID()) ?? null));
 		const store = { ...base, callerWrapper: null, callerCeiling: null, currentCeiling: null };
 		const live = (name, read) => Objects.defineProperty(store, name, { __proto__: null, get: read, enumerable: true, configurable: true });
-		live("instanceID", () => current()?.instanceID ?? base.instanceID);
+		live("instanceID", () => current()?.instanceID ?? held?.instanceID);
 		live("currentWrapper", () => loading.wrapper());
 		live("record", () => loading.record());
 		// The instance's api and context as they are when read: neither is built yet while the first files load.
 		live("self", () => (loading.wrapper() ? current()?.self : undefined));
-		live("context", () => current()?.context ?? base.context);
+		live("context", () => current()?.context ?? held?.context);
+		// The load's own instance: the base store gets it only once the instance's first files have loaded.
+		const owner = loading.slothlet ?? base.slothlet;
+		if (owner !== null && typeof owner === "object") {
+			let releases = WeakMapMethods.get(MODULE_LOAD_STORES, owner);
+			if (releases === undefined) {
+				releases = new Set();
+				WeakMapMethods.set(MODULE_LOAD_STORES, owner, releases);
+			}
+			SetMethods.add(releases, () => {
+				held = null;
+				// What the store copied from the instance's own goes too: it is read by no code of the instance any more.
+				for (let ofIndex = 0, ofList = Reflect.ownKeys(store); ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					const descriptor = Reflect.getOwnPropertyDescriptor(store, key);
+					if (descriptor.configurable) Reflect.deleteProperty(store, key);
+					else if (descriptor.writable) store[key] = undefined;
+				}
+			});
+		}
 		// Not spread onto the stores of the calls made from it: only this store is the load's.
 		Objects.defineProperty(store, "moduleLoad", { __proto__: null, value: loading, enumerable: false });
 		const outside = this.als.getStore();
@@ -2100,6 +2132,20 @@ export class AsyncContextManager {
 		// the load would see the store of the call that triggered it. The flow is left as it was found: detached.
 		if (outside === undefined && this.als.getStore() !== undefined) this.als.disable();
 		return result;
+	}
+
+	/**
+	 * Empty the stores the instance's files loaded in, as it shuts down (#1080): Node keeps each with its file's module
+	 * for as long as the process runs, and the instance is collected only once none of them holds it.
+	 * @param {object} slothlet - The instance.
+	 * @returns {void}
+	 * @internal
+	 */
+	releaseModuleLoadStores(slothlet) {
+		const releases = WeakMapMethods.get(MODULE_LOAD_STORES, slothlet);
+		if (releases === undefined) return;
+		WeakMapMethods.delete(MODULE_LOAD_STORES, slothlet);
+		for (const release of setValues(releases)) release();
 	}
 
 	/**

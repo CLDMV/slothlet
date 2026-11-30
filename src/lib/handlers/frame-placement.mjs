@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-11-29T15:42:36-08:00 (1795995756)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4276,20 +4276,23 @@ function runtime_fileModuleOf(leaves) {
  */
 function createModuleLoad(slothlet, filePath, moduleID) {
 	let record = null;
+	// The instance, until it shuts down (see releaseModuleLoads): the load outlives it wherever Node keeps the file's
+	// module, which is for as long as the process runs, so the load lets go of it then.
+	let owner = slothlet;
 	const loading = {
 		slothlet,
 		filePath,
 		moduleID: moduleID ?? null,
 		// The context the instance runs in now: a reload moves it to a new ID once that ID's context is set up.
 		instanceID() {
-			const instances = slothlet?.contextManager?.instances;
+			const instances = owner?.contextManager?.instances;
 			if (!instances?.has) return null;
-			const current = slothlet.instanceID;
+			const current = owner.instanceID;
 			return current && MapMethods.has(instances, current) ? current : null;
 		},
 		wrapper() {
-			if (typeof filePath !== "string" || !runtime_instanceRuns(slothlet)) return null;
-			const leaves = runtime_leavesAtFile(slothlet, toComparablePath(filePath), null, moduleID || null);
+			if (typeof filePath !== "string" || owner === null || !runtime_instanceRuns(owner)) return null;
+			const leaves = runtime_leavesAtFile(owner, toComparablePath(filePath), null, moduleID || null);
 			if (!leaves.length) return null;
 			const narrowed = runtime_fileModuleOf(leaves);
 			return narrowed.length === 1 ? narrowed[0] : null;
@@ -4303,7 +4306,39 @@ function createModuleLoad(slothlet, filePath, moduleID) {
 			return record;
 		}
 	};
+	let loads = WeakMapMethods.get(MODULE_LOADS, slothlet);
+	if (loads === undefined) {
+		loads = new Set();
+		WeakMapMethods.set(MODULE_LOADS, slothlet, loads);
+	}
+	SetMethods.add(loads, () => {
+		owner = null;
+		record = null;
+		loading.slothlet = null;
+	});
 	return loading;
+}
+
+/**
+ * What lets each module load an instance made let go of it (see {@link createModuleLoad}), by instance.
+ * @type {WeakMap<object, Set<Function>>}
+ * @private
+ */
+const MODULE_LOADS = new WeakMap();
+
+/**
+ * Let every module load of an instance go of it as it shuts down (#1080). Node keeps a loaded ES module, and with it
+ * the context its load ran in, for as long as the process runs: a load that kept the instance would keep it alive for
+ * good. Code a load started has no standing once the instance has shut down, so the load answers for no one after.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function releaseModuleLoads(slothlet) {
+	const loads = WeakMapMethods.get(MODULE_LOADS, slothlet);
+	if (loads === undefined) return;
+	WeakMapMethods.delete(MODULE_LOADS, slothlet);
+	for (const release of setValues(loads)) release();
 }
 
 /**
@@ -6395,6 +6430,7 @@ export function internals(consumer) {
 		attributeResult,
 		createFramePlacer,
 		createModuleLoad,
+		releaseModuleLoads,
 		describeCall,
 		enterCall,
 		fileNodes,
