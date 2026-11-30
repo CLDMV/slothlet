@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:44:30-08:00 (1795934670)
+ *	@Last modified time: 2026-11-30T05:50:42-08:00 (1796046642)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -394,8 +394,10 @@ setCloneNodeReader((value) => {
 	if (fn) return { value: fn };
 	if (typeof impl !== "object") return { value: impl };
 	if (Arrays.isArray(impl)) return { list: true };
-	// A module's own Proxy is refused by the platform, as it is in plain JavaScript.
-	if (util.types.isProxy(impl) && !isCompositionLayer(impl)) return { value: impl };
+	// A module's own Proxy is refused by the platform, as it is in plain JavaScript. The node holds it under a layer
+	// when the file exports more beside it, so the module's value is the one under the layer.
+	const own = layerUnderlying(impl);
+	if (util.types.isProxy(own) && !isCompositionLayer(own)) return { value: own };
 	// A built-in data object (a `Date`, a `Map`, an error, a boxed primitive) holds its data in internal slots only the
 	// engine reads. While the permission system is on, the copy is made from reads of it, its members read through the
 	// node or view the caller holds; off, the platform clones it as it is.
