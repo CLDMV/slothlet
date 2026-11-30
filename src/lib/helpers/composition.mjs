@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:41-08:00 (1795869041)
+ *	@Last modified time: 2026-11-29T23:18:30-08:00 (1796023110)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -343,7 +343,8 @@ function layerOver(underlying, members = [], hidden = []) {
 	// always extensible, so the layer may report the added keys beside the value's own. A callable shell is
 	// a bound function: it can be called and constructed, and unlike a plain function it has no fixed
 	// `prototype`, which an arrow function or method value does not have either.
-	const shell = isCallable ? FunctionMethods.bind(function () {}) : isArray ? [] : {};
+	// The bound function is only a callable target: the layer's traps answer every call, so it never runs.
+	const shell = isCallable ? FunctionMethods.bind(/* v8 ignore next */ function () {}) : isArray ? [] : {};
 	const shellFixedKeys = filterList(Reflect.ownKeys(shell), (key) => !Reflect.getOwnPropertyDescriptor(shell, key).configurable);
 	// A member held non-configurable must be the shell's own too: a Proxy may report a property
 	// non-configurable only when its target holds it so. The shell's copy is then what the engine checks
