@@ -7,19 +7,20 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:01:09-08:00 (1796047269)
+ *	@Last modified time: 2026-11-30T08:06:43-08:00 (1796054803)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview No test passes a RegExp as a property value to a subset matcher.
+ * @fileoverview No test passes a RegExp to `toMatchObject`.
  * @description
- * Vitest's `toMatchObject` (5.1.1, 5.1.2) treats a RegExp property value as matching anything, so
- * `expect(error).toMatchObject({ message: /x/ })` checks nothing. A pattern goes in `expect.stringMatching(/x/)` or a
- * separate `.toMatch(/x/)`. This scans every test file and fails on a RegExp written as a property value (or array
- * element) inside `toMatchObject`, `toHaveBeenCalledWith`, `expect.objectContaining` or `expect.arrayContaining`.
+ * Vitest's `toMatchObject` (5.1.1, 5.1.2) treats a RegExp as matching anything: as a property value
+ * (`{ message: /x/ }`), as an array element (`{ list: [/x/] }`, `[/x/]`), as the whole expected value, and whether
+ * written as a literal, `new RegExp(…)` or `RegExp(…)`. Such an assertion checks nothing. A pattern goes in
+ * `expect.stringMatching(/x/)` or a separate `.toMatch(/x/)`. `expect.objectContaining` and `expect.arrayContaining`
+ * compare a RegExp correctly, so a pattern inside one is not flagged. This scans every test file.
  * @module tests/vitests/suites/runner/subset-matcher-regex
  */
 
@@ -30,9 +31,8 @@ import { parse } from "acorn";
 
 const ROOT = resolve("tests");
 
-/** The matchers whose object arguments are checked as a subset. */
-const SUBSET_MATCHERS = new Set(["toMatchObject", "toHaveBeenCalledWith", "toHaveBeenLastCalledWith", "toHaveBeenNthCalledWith"]);
-const CONTAINERS = new Set(["objectContaining", "arrayContaining"]);
+/** The matcher that reads a RegExp anywhere in its expected value as a match for anything. */
+const VACUOUS_MATCHER = "toMatchObject";
 
 /**
  * Every test source file under `dir`.
@@ -58,16 +58,20 @@ function testFiles(dir) {
 const calleeName = (node) => (node.callee.type === "MemberExpression" ? node.callee.property?.name : node.callee.name);
 
 /**
- * Whether a node is a RegExp: a literal or `new RegExp(...)`.
+ * Whether a node is a RegExp: a literal, `new RegExp(...)` or `RegExp(...)`.
  * @param {object|null} node - An expression.
  * @returns {boolean} True for one.
  */
 const isRegExp = (node) =>
 	node != null &&
-	((node.type === "Literal" && node.regex !== undefined) || (node.type === "NewExpression" && node.callee.name === "RegExp"));
+	((node.type === "Literal" && node.regex !== undefined) ||
+		((node.type === "NewExpression" || node.type === "CallExpression") &&
+			node.callee.type === "Identifier" &&
+			node.callee.name === "RegExp"));
 
 /**
- * The lines in `source` where a RegExp is a property value or array element of a subset matcher's argument.
+ * The lines in `source` where a RegExp is `toMatchObject`'s expected value, or a property value or array element in it
+ * outside an asymmetric matcher (`expect.objectContaining(…)` and the like, which compare it correctly).
  * @param {string} source - Module source.
  * @returns {number[]} One-based line numbers.
  */
@@ -86,17 +90,18 @@ function regexSubsetValues(source) {
 				if (isRegExp(element)) lines.push(element.loc.start.line);
 				else inspect(element);
 			}
-		} else if (node.type === "CallExpression" && CONTAINERS.has(calleeName(node))) {
-			for (const argument of node.arguments) inspect(argument);
 		}
 	};
 	const walk = (node) => {
 		if (!node || typeof node.type !== "string") return;
 		if (node.type === "CallExpression") {
 			const name = calleeName(node);
-			// A pattern inside `expect.stringMatching(...)` is the safe form.
-			if (name === "stringMatching") return;
-			if (SUBSET_MATCHERS.has(name) || CONTAINERS.has(name)) for (const argument of node.arguments) inspect(argument);
+			if (name === VACUOUS_MATCHER) {
+				for (const argument of node.arguments) {
+					if (isRegExp(argument)) lines.push(argument.loc.start.line);
+					else inspect(argument);
+				}
+			}
 		}
 		for (const key of Object.keys(node)) {
 			if (key === "loc") continue;
@@ -117,12 +122,19 @@ describe("subset matchers take no RegExp property values", () => {
 			"\tcode: 'E',",
 			"\tmessage: new RegExp('y')",
 			"});",
-			"expect(fn).toHaveBeenCalledWith(expect.objectContaining({ id: /z/ }));",
 			"expect(a).toMatchObject({ list: [/w/] });",
+			"expect(a).toMatchObject([/v/]);",
+			"expect(a).toMatchObject({ name: RegExp('u') });",
+			"expect(a).toMatchObject(/t/);",
+			"expect(a).toMatchObject({ nested: { deep: /s/ } });",
 			"expect(a).toMatchObject({ message: expect.stringMatching(/ok/) });",
+			"expect(a).toMatchObject({ inner: expect.objectContaining({ id: /ok/ }) });",
+			"expect(a).toMatchObject({ list: expect.arrayContaining([/ok/]) });",
+			"expect(fn).toHaveBeenCalledWith(expect.objectContaining({ id: /ok/ }));",
+			"expect(a).toEqual({ pattern: /ok/ });",
 			"expect(a.message).toMatch(/ok/);"
 		].join("\n");
-		expect(regexSubsetValues(source)).toEqual([1, 4, 6, 7]);
+		expect(regexSubsetValues(source)).toEqual([1, 4, 6, 7, 8, 9, 10]);
 	});
 
 	it("no test file has one", () => {
