@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:39-08:00 (1795869039)
+ *	@Last modified time: 2026-11-30T06:59:28-08:00 (1796050768)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1535,13 +1535,14 @@ export function TrapsLayer(Base) {
 						// answer with a partial surface. A materialized wrapper stays non-thenable, so awaits on
 						// settled values remain pass-throughs rather than re-entrant loads.
 						if (wrapperInternal.mode === "lazy" && !wrapperInternal.state.materialized) {
-							// A node that loads as a primitive resolves with the value, as an `await` of the value does, and is a
-							// read of the node for whoever awaits it (#797).
+							// A node that loads as a primitive, or as a file's `null` or `undefined`, resolves with the value, as an
+							// `await` of the value does, and is a read of the node for whoever awaits it (#797, #1059).
 							const pinned = pinReader(wrapper, access);
 							return (onFulfilled, onRejected) =>
 								PromiseMethods.catch(
 									PromiseMethods.then(wrapper.___materialize(), () => {
-										const held = nodePrimitive(wrapper);
+										let held = nodePrimitive(wrapper);
+										if (held === NO_NODE_PRIMITIVE && wrapper.___holdsNullish()) held = wrapperInternal.nullish.value;
 										if (held === NO_NODE_PRIMITIVE) return onFulfilled(wrapperInternal.proxy);
 										if (pinned) wrapper.___gateNodeValue(kept, null, pinned);
 										return onFulfilled(held);
