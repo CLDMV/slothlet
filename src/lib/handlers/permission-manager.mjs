@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:44:28-08:00 (1795934668)
+ *	@Last modified time: 2026-11-30T04:45:46-08:00 (1796042746)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -450,6 +450,10 @@ function runtime_patternReaches(pattern, target, beneath = false) {
 			if (j === target.length) return !beneath || i < segments.length;
 			if (i === segments.length) return false;
 			const key = i * (target.length + 1) + j;
+			// A guard against re-walking a state. No state is entered twice today: between two `**` segments the walk is
+			// one diagonal per start, and a `**` state always answers yes once it runs to the end of the path, so the
+			// search stops before any second visit. Kept so a change to either rule cannot make the walk exponential.
+			/* v8 ignore if */
 			if (SetMethods.has(seen, key)) return false;
 			SetMethods.add(seen, key);
 			if (StringMethods.includes(segments[i], "**")) return reaches(i + 1, j) || reaches(i, j + 1);
@@ -1719,6 +1723,9 @@ export class PermissionManager extends ComponentBase {
 		MapMethods.set(record.inflight, identityKey, run);
 		// `run` never rejects (the body catches), so this settle handler never surfaces a rejection.
 		PromiseMethods.finally(run, () => {
+			// Nothing else writes or clears `inflight` while `run` is pending (a second resolve of the pair returns `run`),
+			// so the entry is still this one. Checked so a later change that replaces it never drops another resolve's.
+			/* v8 ignore else */
 			if (MapMethods.get(record.inflight, identityKey) === run) {
 				MapMethods.delete(record.inflight, identityKey);
 				MapMethods.delete(record.keyInvalidations, identityKey);
@@ -1811,6 +1818,9 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#isPrincipalCurrent(record, hit, grace) {
+		// A cached entry is written only at the record's current epoch, and moving the epoch empties the cache (a
+		// replacement starts a new record), so no older entry is left to read. The check stays as the second line.
+		/* v8 ignore if */
 		if (hit.epoch !== record.epoch) return false;
 		if (grace || record.ttl === null) return true;
 		return runtime_withinTtl(this.clock.now() - hit.resolvedAt, record.ttl);
@@ -2233,7 +2243,8 @@ export class PermissionManager extends ComponentBase {
 		const refuse = () => {
 			throw new this.SlothletError("PERMISSION_RULE_INVALID", {
 				reason: translate("PERMISSION_RULE_REASON_TARGET_NOT_OWNED"),
-				received: typeof rule?.target === "string" ? rule.target : typeof rule?.target
+				// Only the unattributed-code refusal below, itself unreachable, can get here with a non-string target.
+				received: typeof rule?.target === "string" ? rule.target : /* v8 ignore next */ typeof rule?.target
 			});
 		};
 		// Code the live runtime cannot attribute has no module to register for. Unreachable through the routes that
@@ -3310,8 +3321,8 @@ export class PermissionManager extends ComponentBase {
 			baseline: baseline
 				? { met: baseline.met, checks: mapList(baseline.checks, (entry) => ({ id: entry.id, met: entry.met, reason: entry.reason })) }
 				: { met: null, checks: [] },
-			// The capabilities and the callers rules open each to, where this copy has them.
-			capabilities: typeof this.capabilityReport === "function" ? this.capabilityReport() : []
+			// The capabilities and the callers rules open each to.
+			capabilities: this.capabilityReport()
 		};
 	}
 
@@ -4260,6 +4271,9 @@ export class PermissionManager extends ComponentBase {
 	 * ownership registry gives both paths the same current module.
 	 */
 	#hookSelfBypassAllowed(callerPath, hookPath) {
+		// The framework surface has no source file, so a caller's file never matches its target file and the bypass
+		// is never asked about it; refused here as well so it never can be.
+		/* v8 ignore if */
 		if (hookPath === "slothlet" || StringMethods.startsWith(hookPath, "slothlet.")) return false;
 		if (!runtime_isPrivateName(hookPath)) return true;
 		return this.#privateScope === "folder" || this.#privateOwner(callerPath, hookPath) !== null;
@@ -4487,6 +4501,9 @@ export class PermissionManager extends ComponentBase {
 			}
 			this.#exactDenyTargets = targets;
 		}
+		// The built-in exact denies (`slothlet.reload`, `slothlet.shutdown`, …) are always registered and no call removes
+		// them, so the set is never empty; checked so the lookup below doesn't rely on that.
+		/* v8 ignore if */
 		if (SetMethods.size(targets) === 0) return NO_PREFIXES;
 		let prefixes = MapMethods.get(this.#exactDenyPrefixes, targetPath);
 		if (prefixes !== undefined) return prefixes;
@@ -4604,6 +4621,8 @@ export class PermissionManager extends ComponentBase {
 			// words, and no conditionMatched (it is `rule.condition != null`).
 			const { conditionMatched: ___conditionMatched, filePath, moduleID, via, target, ...rest } = payload;
 			const audit = { ...rest, at: this.clock.now() };
+			// Every decision and refusal names its target today; an event built without one still emits, without it.
+			/* v8 ignore else */
 			if (target !== undefined) audit.target = segmentsOf(target);
 			if (filePath !== undefined) audit.file = filePath;
 			if (moduleID !== undefined) audit.module = moduleID;
