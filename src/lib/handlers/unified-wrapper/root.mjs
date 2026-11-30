@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:39-08:00 (1795869039)
+ *	@Last modified time: 2026-11-30T08:42:45-08:00 (1796056965)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -401,6 +401,14 @@ function rootMemberRead(slothlet, prop, value) {
 	if (value !== null && (typeof value === "object" || typeof value === "function")) {
 		const node = resolveWrapper(value);
 		if (node !== null) {
+			// A member that is the root's own function (`tool.me = tool` on the root file's default export) is the root, as
+			// `tool.me` is `tool` in plain JS and as the same member one level down is its node (#1060).
+			const api = slothlet.api;
+			const rootFunction = typeof api === "function" ? (isCompositionLayer(api) ? layerUnderlying(api) : api) : null;
+			const impl = node.____slothletInternal.impl;
+			if (rootFunction !== null && typeof impl === "function" && (impl === rootFunction || layerUnderlying(impl) === rootFunction)) {
+				return slothlet.boundApi;
+			}
 			// A node is traversal, as at any node; a file's primitive, null or undefined default export is its value,
 			// read through the gate.
 			if (!node.___holdsValue()) return value;
@@ -616,7 +624,10 @@ function rootInspectShown(slothlet, args) {
 	for (let ofIndex = 0, ofList = Objects.keys(root); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		try {
-			shown[key] = reader ? rootMemberShown(root[key], args, slothlet) : root[key];
+			const member = root[key];
+			// A member that is the root itself (`tool.me = tool`, #1060) is shown as the circular reference it is, as plain JS
+			// shows it, rather than inspected again from the top.
+			shown[key] = member === root || member === slothlet.boundApi ? shown : reader ? rootMemberShown(member, args, slothlet) : member;
 		} catch (error) {
 			if (error?.code !== "PERMISSION_DENIED") throw error;
 		}
