@@ -308,6 +308,8 @@ On next access:     api.math.add    ← materializes fresh, returns fn_v2
 
 If a lazy namespace **has already been materialized** when reload runs, the `___resetLazy` path still applies - the wrapper is reset, children are cleared, and the next access loads fresh content. The previously-materialized function objects are eligible for garbage collection once no other references hold them.
 
+**Runtime writes are kept in both modes.** What code wrote onto a module's nodes at runtime (`api.math.extra = 1`, `self.math.cache = {}`, a value written over one of the module's own members) is there after the reload in eager and lazy mode alike. Eager mode keeps it on the nodes it reuses. Lazy mode records it on the node it resets and writes it back when that node loads again, so it is there from the first access on, next to the freshly loaded members. A write made through a lazy node that had not loaded yet is made before the reload, as eager mode would have made it. A reference held to one of the old child nodes may still stop following the path, as described above; re-read it from the api.
+
 **Root-level files are always eager even in lazy mode.** A `math.mjs` in the root `base` (not inside a subdirectory) is loaded eagerly and follows the eager reload path (`___setImpl`) even when `mode: "lazy"` is configured. Only subdirectory wrappers use the lazy reset path.
 
 ### Summary Table
@@ -321,6 +323,7 @@ If a lazy namespace **has already been materialized** when reload runs, the `___
 | **Root-level files**      | Eager path                                 | Eager path (root files always eager)                |
 | **Subdirectory wrappers** | Eager path                                 | Lazy reset path                                     |
 | **Proxy reference**       | Preserved                                  | Preserved                                           |
+| **Runtime writes**        | Kept                                       | Kept (written back when the node loads again)       |
 
 ---
 
@@ -339,10 +342,10 @@ await api.slothlet.api.reload();
 
 // api is still valid - the same reference
 console.log(typeof api.math.add); // "function" (fresh from disk)
-console.log(api.myProp); // undefined - runtime mutations cleared on reload
+console.log(api.myProp); // "custom" - a reload keeps runtime writes
 ```
 
-Runtime mutations (`api.myProp = ...`) are intentionally cleared on full reload because the wrapper tree is rebuilt. Mutations to properties that belong to loaded modules (e.g. `api.math.add = customFn`) are also cleared - the reload replaces the impl inside those wrappers.
+A reload keeps what was written at runtime: a member set on the api root (`api.myProp = ...`), members written onto a module's nodes, and a value written over one of a module's own members (`api.math.add = customFn` stays `customFn`). This holds for a full reload (`api.slothlet.reload()`) and a reload by path or module ID (`api.slothlet.api.reload(...)`), in eager and lazy mode. A member a module created at runtime stays that module's, so the permission system still answers for it as before the reload. Only [`restart()`](#apislothletrestart) throws runtime writes away.
 
 One case changes the reference at a path: a plain namespace that an `add()`, `reload()` or `remove()` makes callable (a later module's default export flattens onto it). A proxy's callability is fixed when it is created, so `api.<path>` gets a new, callable proxy; a reference taken before keeps reading, writing and enumerating the same namespace but stays non-callable. Re-read `api.<path>` to call it. See [O09](API-RULES/API-COLLISION-CONDITIONS.md#o09-namespace-vs-callable--callable-wins).
 
@@ -483,7 +486,7 @@ See [LIFECYCLE.md](LIFECYCLE.md#instance-events) for the four events and who rec
 | Runtime event subscriptions (`event.on`)          | dropped                                                                                            | **dropped**                                             |
 | Runtime lifecycle subscribers (`lifecycle.on`)    | dropped                                                                                            | **dropped** (config `lifecycle` handlers re-subscribed) |
 | User metadata (`metadata.set` / `global`)         | kept                                                                                               | **dropped** (config `metadata` re-applied)              |
-| Runtime assignments (`api.x = …`, `self.x = …`)   | cleared (a base `api.slothlet.api.reload()` keeps them)                                            | **dropped**                                             |
+| Runtime assignments (`api.x = …`, `self.x = …`)   | kept                                                                                               | **dropped**                                             |
 | `control.seal()`                                  | preserved                                                                                          | **dropped** — the new instance starts unsealed          |
 | `api.slothlet.env` snapshot                       | kept                                                                                               | re-captured (a new instance)                            |
 | Instance ID                                       | rotated (`<id>_reload_<ts>_<random>`)                                                              | new                                                     |

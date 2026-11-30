@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T17:46:33-08:00 (1796003193)
+ *	@Last modified time: 2026-11-30T12:59:44-08:00 (1796072384)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -154,6 +154,7 @@ import {
 	mapEntries,
 	mapList,
 	MapMethods,
+	mapEntriesToArray,
 	NativeProcess,
 	Objects,
 	Promise,
@@ -174,8 +175,17 @@ import {
 	WeakMapMethods
 } from "#helpers/intrinsics";
 import { segmentsOf } from "#helpers/segments";
-const { resolveWrapper, releaseModuleMakers, releaseStandInChanges, frameworkWrite, rootProxy, checkpointLoaded } =
-	unifiedWrapperInternals("slothlet");
+const {
+	resolveWrapper,
+	releaseModuleMakers,
+	releaseStandInChanges,
+	settleStandInChanges,
+	frameworkWrite,
+	rootProxy,
+	rootWrites,
+	keepRootWrites,
+	checkpointLoaded
+} = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
 const { initI18n } = translationsInternals("slothlet");
@@ -3515,6 +3525,12 @@ class Slothlet {
 				handlers.apiManager.state.addHistory = addHistory ? copyList(addHistory) : [];
 			}
 		}
+		// What was written onto the copied tree's nodes at runtime is kept by a reload, as the instance's reload keeps it (#707).
+		if (kind === "reload") {
+			const runtimeWrites = this.#runtimeWritesOf(view.api);
+			this.#keepRuntimeWrites(this.api, runtimeWrites);
+			handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		}
 		if (kind === "reload") {
 			const savedHooks = oldHandlers.hookManager?.exportHooks?.();
 			if (savedHooks?.length && handlers.hookManager) handlers.hookManager.importHooks(savedHooks);
@@ -3916,6 +3932,81 @@ class Slothlet {
 	}
 
 	/**
+	 * What was written at runtime onto the nodes of a tree's root, by the root's keys, for a reload to keep (#707): see
+	 * `___runtimeWrites` in `handlers/unified-wrapper/materialize`.
+	 * @param {object|Function|null} root - The tree's root.
+	 * @returns {{nodes: Map<string, object>, root: Array<Array<*>>}} The writes into the root's nodes, by key, and the
+	 *   members written onto the root itself.
+	 * @private
+	 */
+	#runtimeWritesOf(root) {
+		const nodes = new Map();
+		const writes = { nodes, root: rootWrites(root) };
+		if (root === null || root === undefined) return writes;
+		for (let index = 0, keys = Objects.keys(root); index < keys.length; index++) {
+			const key = keys[index];
+			if (key === "slothlet" || key === "shutdown" || key === "destroy") continue;
+			let value;
+			try {
+				value = root[key];
+			} catch {
+				continue;
+			}
+			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+			if (wrapper === null || wrapper.____slothletInternal?.userAssigned === true) continue;
+			const below = wrapper.___runtimeWrites?.() ?? null;
+			if (below !== null) MapMethods.set(nodes, key, below);
+		}
+		return writes;
+	}
+
+	/**
+	 * Put the writes {@link Slothlet#runtimeWritesOf} kept back onto the nodes at the same keys of a reloaded tree's root
+	 * (#707). A lazy node holds them until it loads.
+	 * @param {object|Function|null} root - The reloaded tree's root.
+	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
+	 * @returns {void}
+	 * @private
+	 */
+	#keepRuntimeWrites(root, writes) {
+		if (root === null || root === undefined) return;
+		// The members written onto the root itself go back first, over what the modules put there; a node one of them
+		// holds is the one written, kept as it was.
+		keepRootWrites(root, writes.root);
+		for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
+			let value;
+			try {
+				value = root[list[index][0]];
+			} catch {
+				continue;
+			}
+			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+			if (wrapper !== null) wrapper.___keepRuntimeWrites?.(list[index][1]);
+		}
+	}
+
+	/**
+	 * The api paths of the members a reload keeps (see {@link Slothlet#runtimeWritesOf}).
+	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
+	 * @returns {string[]} Their paths.
+	 * @private
+	 */
+	#runtimeWritePaths(writes) {
+		const paths = [];
+		for (let index = 0; index < writes.root.length; index++) {
+			if (typeof writes.root[index][0] === "string") listPush(paths, writes.root[index][0]);
+		}
+		const walk = (tree, path) => {
+			for (let index = 0, list = mapEntriesToArray(tree.own); index < list.length; index++)
+				if (typeof list[index][0] === "string") listPush(paths, `${path}.${list[index][0]}`);
+			for (let index = 0, list = mapEntriesToArray(tree.children); index < list.length; index++)
+				if (typeof list[index][0] === "string") walk(list[index][1], `${path}.${list[index][0]}`);
+		};
+		for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) walk(list[index][1], list[index][0]);
+		return paths;
+	}
+
+	/**
 	 * The body of {@link Slothlet#reload}, run once the reload's fresh scope (if any) is claimed: in the reload's build
 	 * flow when the instance has a window open (see {@link Slothlet#openReloadWindow}), where `this` answers with the new
 	 * copy's set while every other caller is answered by the set the instance has.
@@ -3929,8 +4020,10 @@ class Slothlet {
 	async #reloadOnto(nextScope, oldInstanceID, window) {
 		const keepInstanceID = nextScope === null;
 
-		// Changes queued through lazy stand-ins, and refusals of those made, belong to the nodes this reload replaces;
-		// eager mode's changes go with those nodes too (#653).
+		// Changes queued through lazy stand-ins are made first, so the reload keeps them as it keeps any change made on a
+		// node, as in eager mode, where they were made already (#653, #707). What is left (a node that failed to load) and
+		// the refusals of changes made belong to the nodes this reload replaces.
+		await settleStandInChanges(this);
 		releaseStandInChanges(this);
 
 		// 1. The components the instance has. With a window open they keep answering every call until the swap, so what
@@ -3940,6 +4033,9 @@ class Slothlet {
 		// A loaded instance always has an api manager with state; the `?? null` fallback is never taken.
 		/* v8 ignore next */
 		const oldApiState = oldHandlers.apiManager?.state ?? null;
+
+		// What was written onto the tree's nodes at runtime, which the reloaded tree keeps (#707).
+		const runtimeWrites = this.#runtimeWritesOf(this.api);
 
 		// 2. Clear CommonJS module caches to force re-import
 		await this._clearModuleCaches();
@@ -4042,10 +4138,10 @@ class Slothlet {
 			this.handlers.apiManager.state.addHistory = oldApiState?.addHistory ? copyList(oldApiState.addHistory) : [];
 		}
 
-		// Runtime `self.X = …` writes are intentionally NOT replayed: a reload
-		// rebuilds from disk + operation history, and a runtime write is not part
-		// of that history. Module-init writes reappear naturally because the
-		// module body re-executes during the rebuild.
+		// What was written onto the tree's nodes at runtime goes back onto the reloaded tree's nodes at the same paths, over
+		// what the modules export there, as a reload by path keeps it (#707). Only restart() drops it.
+		this.#keepRuntimeWrites(this.api, runtimeWrites);
+		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.

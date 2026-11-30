@@ -179,7 +179,7 @@ Each instance's files get the form of their own instance, even with instances of
 
 `self` is writable. Assigning to `self` from inside a Slothlet module persists the value for the instance's lifetime, makes it visible to other modules through `self.X` and to the outside through `api.X`.
 
-A reload rebuilds the instance from disk and replays its add/remove operation history — a runtime `self.X = …` write is **not** part of that history, so it does **not** survive a reload. (A write a module performs in its module-init body does reappear — because the module body re-executes during the rebuild, not via any replay.)
+A reload rebuilds the instance from disk, replays its add/remove operation history, and keeps what was written at runtime: a `self.X = …` write is there after `reload()` and after `api.slothlet.api.reload(...)`, and a member a module created stays that module's. A write a module performs in its module-init body is made again, as the module body re-executes during the rebuild. Only [`restart()`](RELOAD.md#apislothletrestart) drops runtime writes (see [RELOAD.md](RELOAD.md#reference-preservation)).
 
 ```javascript
 import { self } from "@cldmv/slothlet/runtime";

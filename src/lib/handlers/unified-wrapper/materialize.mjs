@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T07:51:59-08:00 (1796053919)
+ *	@Last modified time: 2026-11-30T12:59:35-08:00 (1796072375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,6 +41,7 @@ import {
 	filterList,
 	Map,
 	MapMethods,
+	mapEntriesToArray,
 	NativeProxy,
 	Objects,
 	Reflect,
@@ -1170,6 +1171,10 @@ export function MaterializeLayer(Base) {
 					hadChildren: filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k)).length
 				});
 
+				// What was written onto this node and the nodes below it at runtime stays, and is back once it loads again, as an
+				// eager reload keeps it (#707).
+				const keptWrites = this.___runtimeWrites();
+
 				// Invalidate and clear all child wrappers
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
@@ -1179,9 +1184,11 @@ export function MaterializeLayer(Base) {
 					if (isFrameworkReservedKey(key)) {
 						continue;
 					}
+					const assigned = this.___isUserAssignedKey(key);
 					const child = this[key];
 					const childRaw = resolveWrapper(child);
-					if (childRaw) {
+					// A node written here at runtime is kept as it is, to go back once this node loads again.
+					if (childRaw && !assigned) {
 						childRaw.___invalidate();
 					}
 					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
@@ -1210,6 +1217,8 @@ export function MaterializeLayer(Base) {
 				// Swap in the fresh materialization function
 				this.____slothletInternal.materializeFunc = newMaterializeFunc;
 				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
+				this.____slothletInternal.userAssignedKeys = null;
+				this.____slothletInternal.keptWrites = keptWrites;
 
 				// Clear waiting proxy caches - stale references from previous materialization.
 				// Unreachable else: the constructor sets waitingProxyCache to a Map and nothing reassigns it. Kept as a guard.
@@ -1326,6 +1335,10 @@ export function MaterializeLayer(Base) {
 									this.____slothletInternal.nullish = { value: result };
 								}
 
+								// What a reload kept from the node this one was before it (#707).
+								const keptWrites = this.____slothletInternal.keptWrites ?? null;
+								this.____slothletInternal.keptWrites = null;
+								this.___keepRuntimeWrites(keptWrites);
 								// Notify Slothlet that this lazy wrapper has materialized (counted once, #588).
 								this.___trackLazyLoad("loaded");
 								// A run open now reads the node as it loaded: saved before the changes made through stand-ins for it are made.
@@ -1611,6 +1624,90 @@ export function MaterializeLayer(Base) {
 				)
 					return true;
 				return resolveWrapper(this[key])?.____slothletInternal?.userAssigned === true;
+			}
+
+			/**
+			 * The members written onto this node and the nodes below it at runtime, for a reload to keep (#707): each
+			 * assigned member's descriptor by key, and the same for each node below by its key. A lazy node that has not
+			 * loaded since the last reload still holds what that reload kept for it, which is included.
+			 * @param {Set<object>} [seen] - Wrappers already walked.
+			 * @returns {{own: Map<string|symbol, PropertyDescriptor>, children: Map<string|symbol, object>}|null} The
+			 *   members, or null when there are none.
+			 * @private
+			 */
+			___runtimeWrites(seen = new Set()) {
+				if (SetMethods.has(seen, this)) return null;
+				SetMethods.add(seen, this);
+				const kept = this.____slothletInternal.keptWrites ?? null;
+				const own = new Map();
+				const children = new Map();
+				if (kept !== null) {
+					for (let index = 0, list = mapEntriesToArray(kept.own); index < list.length; index++)
+						MapMethods.set(own, list[index][0], list[index][1]);
+					for (let index = 0, list = mapEntriesToArray(kept.children); index < list.length; index++)
+						MapMethods.set(children, list[index][0], list[index][1]);
+				}
+				for (let index = 0, keys = Reflect.ownKeys(this); index < keys.length; index++) {
+					const key = keys[index];
+					if (isFrameworkReservedKey(key)) continue;
+					const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
+					const value = "value" in descriptor ? descriptor.value : undefined;
+					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+					// A module's node placed here (an api.add() mount below this node) is the module's, which the reload builds again
+					// from its file: only what was written into it is kept.
+					const moduleNode =
+						child !== null && child.____slothletInternal.userAssigned !== true && child.____slothletInternal.moduleID != null;
+					if (!moduleNode && this.___isUserAssignedKey(key)) {
+						MapMethods.set(own, key, descriptor);
+						MapMethods.delete(children, key);
+						continue;
+					}
+					if (child === null || child.____slothlet !== this.____slothlet) continue;
+					const below = child.___runtimeWrites(seen);
+					if (below !== null) MapMethods.set(children, key, below);
+				}
+				return own.size === 0 && children.size === 0 ? null : { own, children };
+			}
+
+			/**
+			 * Put back the members a reload kept (see {@link UnifiedWrapper#___runtimeWrites}) on this node and the nodes
+			 * below it, as eager mode keeps them on the nodes it reuses (#707). A lazy node that has not loaded holds them
+			 * until it does. A member written over one of the module's own keeps the written value, as in eager mode. The
+			 * nodes below that the module no longer has take theirs with them.
+			 * @param {{own: Map<string|symbol, PropertyDescriptor>, children: Map<string|symbol, object>}|null} writes - The members.
+			 * @returns {void}
+			 * @private
+			 */
+			___keepRuntimeWrites(writes) {
+				if (writes === null || this.____slothletInternal.invalid) return;
+				if (this.____slothletInternal.mode === "lazy" && !this.____slothletInternal.state.materialized) {
+					const kept = this.____slothletInternal.keptWrites;
+					if (kept) {
+						for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
+							MapMethods.set(kept.own, list[index][0], list[index][1]);
+							MapMethods.delete(kept.children, list[index][0]);
+						}
+						for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++)
+							MapMethods.set(kept.children, list[index][0], list[index][1]);
+					} else this.____slothletInternal.keptWrites = writes;
+					return;
+				}
+				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
+					const entry = list[index];
+					const key = entry[0];
+					const current = Reflect.getOwnPropertyDescriptor(this, key);
+					if (current !== undefined && !current.configurable) continue;
+					Reflect.defineProperty(this, key, entry[1]);
+					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
+						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
+				}
+				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
+					const entry = list[index];
+					const descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
+					const value = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+					if (child !== null && child.____slothlet === this.____slothlet) child.___keepRuntimeWrites(entry[1]);
+				}
 			}
 
 			/**
@@ -1971,7 +2068,8 @@ export function MaterializeLayer(Base) {
 					let wrapped;
 
 					// LAZY REFERENCE CONTRACT: In lazy+replace mode (reload), do NOT reuse
-					// existing child wrappers - create fresh ones so references break.
+					// existing child wrappers - create fresh ones so references break. What was written onto the old ones at runtime
+					// is carried onto the new ones below, as an eager reload keeps it (#707).
 					// In merge mode (multi-cache subsequent modules), reuse children from
 					// the current reload cycle so keys from prior modules aren't lost.
 					const skipChildReuse =
@@ -2084,6 +2182,9 @@ export function MaterializeLayer(Base) {
 						const displaced = existingChild ? resolveWrapper(existingChild) : null;
 						if (displaced) displaced.___retireChanges();
 						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt);
+						// What was written onto the node it replaces at runtime goes onto it, as an eager reload keeps it (#707).
+						const replacing = wrapped && displaced && displaced.____slothlet === this.____slothlet ? resolveWrapper(wrapped) : null;
+						if (replacing !== null && replacing !== displaced) replacing.___keepRuntimeWrites(displaced.___runtimeWrites());
 						// A symbol key has no text for the log line.
 						if (typeof key !== "symbol") {
 							this.____slothlet.debug("wrapper", {

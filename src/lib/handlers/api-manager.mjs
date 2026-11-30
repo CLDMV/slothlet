@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T07:42:12-08:00 (1796053332)
+ *	@Last modified time: 2026-11-30T12:59:33-08:00 (1796072373)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1254,8 +1254,8 @@ export class ApiManager extends ComponentBase {
 	 * JavaScript's creator owns what it creates. The entry is an ordinary ownership entry, so removing the module
 	 * removes the member with its other paths, and the owner grant, module privacy, and the write rules read it as they
 	 * read a loaded member's. A node the write built for an object or function registered it already, for the same
-	 * module ({@link ApiManager#writeOwnerOf}); the entry is marked as created either way. A runtime write is not
-	 * replayed by a reload, and neither is its entry: the rebuilt api records only what it loads.
+	 * module ({@link ApiManager#writeOwnerOf}); the entry is marked as created either way. A reload keeps the member
+	 * and this entry with it (see {@link ApiManager#keepCreatedOwners}).
 	 *
 	 * @param {string[]} parts - Segments of the api path created.
 	 * @param {string} moduleID - The creating module.
@@ -1285,6 +1285,34 @@ export class ApiManager extends ComponentBase {
 		});
 		// What a created object holds is created with it, as what a loaded object holds is loaded with it.
 		if (wrapped && typeof value === "object" && !Arrays.isArray(value)) this.#recordCreatedMembers(value, moduleID, apiPath, new WeakSet());
+	}
+
+	/**
+	 * Keep, after a full reload, the owner a module had for the members it created at runtime that the reload keeps
+	 * (#707): each `created` ownership entry the replaced tree's ownership held at one of `paths`, or below one, is
+	 * registered again, so the member stays its creator's as it was before the reload. A lazy node that has not loaded
+	 * yet holds its kept members until it does, and their owner is recorded now.
+	 *
+	 * @param {object|null} fromOwnership - The replaced tree's ownership records.
+	 * @param {string[]} paths - The api paths of the members the reload kept.
+	 * @returns {void}
+	 * @internal
+	 */
+	keepCreatedOwners(fromOwnership, paths) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership || !fromOwnership || paths.length === 0) return;
+		const within = (apiPath) => ArrayMethods.some(paths, (kept) => apiPath === kept || StringMethods.startsWith(apiPath, `${kept}.`));
+		const records = fromOwnership.exportState().pathToModule;
+		for (let index = 0; index < records.length; index++) {
+			const apiPath = records[index][0];
+			const history = records[index][1];
+			if (typeof apiPath !== "string" || !within(apiPath)) continue;
+			for (let at = 0; at < history.length; at++) {
+				const entry = history[at];
+				if (entry?.source !== CREATED_SOURCE || typeof entry.moduleID !== "string") continue;
+				ownership.register({ moduleID: entry.moduleID, apiPath, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" });
+			}
+		}
 	}
 
 	/**

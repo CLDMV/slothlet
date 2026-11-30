@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T08:42:45-08:00 (1796056965)
+ *	@Last modified time: 2026-11-30T12:59:35-08:00 (1796072375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,7 +31,9 @@ import {
 	Objects,
 	PrototypeFunctions,
 	Reflect,
+	Set,
 	SetMethods,
+	setToArray,
 	setValues,
 	String,
 	WeakMap,
@@ -361,6 +363,75 @@ const FUNCTION_INVOKERS = Objects.freeze({
  * @private
  */
 const ROOT_INVOKERS = new WeakMap();
+
+/**
+ * The members code wrote onto an api root at runtime (`api.x = …`, `self.x = …`), by the api object they were written
+ * into, so a full reload keeps them on the reloaded tree (#707). A write the framework makes (a build, the `reference`
+ * object) is not one.
+ * @type {WeakMap<object, Set<string|symbol>>}
+ * @private
+ */
+const ROOT_WRITES = new WeakMap();
+
+/**
+ * Note a member written onto an api root at runtime, or one removed from it (see {@link ROOT_WRITES}).
+ * @param {object} slothlet - The instance.
+ * @param {object|Function} api - The api object written.
+ * @param {string|symbol} prop - The member.
+ * @param {boolean} written - Whether it was written (false: removed).
+ * @returns {void}
+ * @private
+ */
+function noteRootWrite(slothlet, api, prop, written) {
+	if (!written) {
+		const keys = WeakMapMethods.get(ROOT_WRITES, api);
+		if (keys !== undefined) SetMethods.delete(keys, prop);
+		return;
+	}
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	let keys = WeakMapMethods.get(ROOT_WRITES, api);
+	if (keys === undefined) WeakMapMethods.set(ROOT_WRITES, api, (keys = new Set()));
+	SetMethods.add(keys, prop);
+}
+
+/**
+ * Put members a full reload kept (see {@link rootWrites}) onto the reloaded api object, over what its modules put
+ * there, and note them as written, so the next reload keeps them too (#707). A member the reloaded api holds fixed
+ * stays as it is.
+ * @param {object|Function|null} api - The reloaded api object.
+ * @param {Array<Array<string|symbol|PropertyDescriptor>>} writes - `[key, descriptor]` pairs.
+ * @returns {void}
+ * @internal
+ */
+function keepRootWrites(api, writes) {
+	if (api === null || api === undefined) return;
+	for (let index = 0; index < writes.length; index++) {
+		const key = writes[index][0];
+		const current = Reflect.getOwnPropertyDescriptor(api, key);
+		if (current !== undefined && !current.configurable) continue;
+		if (!Reflect.defineProperty(api, key, writes[index][1])) continue;
+		let keys = WeakMapMethods.get(ROOT_WRITES, api);
+		if (keys === undefined) WeakMapMethods.set(ROOT_WRITES, api, (keys = new Set()));
+		SetMethods.add(keys, key);
+	}
+}
+
+/**
+ * The members code wrote onto an api root at runtime and that it still holds, with their descriptors (#707).
+ * @param {object|Function|null} api - The api object.
+ * @returns {Array<Array<string|symbol|PropertyDescriptor>>} `[key, descriptor]` pairs.
+ * @internal
+ */
+function rootWrites(api) {
+	const keys = api === null || api === undefined ? undefined : WeakMapMethods.get(ROOT_WRITES, api);
+	if (keys === undefined) return [];
+	const writes = [];
+	for (let index = 0, list = setToArray(keys); index < list.length; index++) {
+		const descriptor = Reflect.getOwnPropertyDescriptor(api, list[index]);
+		if (descriptor !== undefined) listPush(writes, [list[index], descriptor]);
+	}
+	return writes;
+}
 
 /**
  * The api root's `call`, `apply` or `bind`, where its function inherits the language's: run on the api root, so the
@@ -733,6 +804,7 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) return runSink({ op: "define", descriptor });
 	if (!Reflect.defineProperty(api, prop, descriptor)) return false;
+	noteRootWrite(slothlet, api, prop, true);
 	const held = Reflect.getOwnPropertyDescriptor(api, prop);
 	if (held.configurable && Reflect.isExtensible(target)) return true;
 	return Reflect.defineProperty(target, prop, rootShellDescriptor(held, slothlet, prop));
@@ -759,7 +831,10 @@ function rootAssign(slothlet, target, prop, value) {
 	// A full-isolation run's `self` keeps what it writes on the root in its own record (see runWrite).
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) return runSink({ op: "set", value: stored });
-	return Reflect.set(slothlet.api, prop, stored);
+	const api = slothlet.api;
+	if (!Reflect.set(api, prop, stored)) return false;
+	noteRootWrite(slothlet, api, prop, true);
+	return true;
 }
 
 /**
@@ -944,6 +1019,7 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 				if (runSink !== null) return runSink({ op: "delete" });
 				const held = Objects.hasOwn(slothlet.api, prop);
 				if (!Reflect.deleteProperty(slothlet.api, prop)) return false;
+				noteRootWrite(slothlet, slothlet.api, prop, false);
 				if (!held && Reflect.isExtensible(target)) return true;
 				return Reflect.deleteProperty(target, prop);
 			},
@@ -1038,7 +1114,9 @@ export function RootLayer(Base) {
 					gate: rootGate,
 					fileOf: rootFileOf,
 					noteRootFile,
-					proxy: rootProxy
+					proxy: rootProxy,
+					writes: rootWrites,
+					keepWrites: keepRootWrites
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;

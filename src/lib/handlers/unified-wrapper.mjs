@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:24:30-08:00 (1796048670)
+ *	@Last modified time: 2026-11-30T12:59:36-08:00 (1796072376)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -894,6 +894,24 @@ function selfView(node, reader, from, access) {
  */
 function unwrapSelfView(value) {
 	return M.views.unwrapSelfView(value);
+}
+
+/**
+ * Forwards to the Root layer's `writes`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootWrites(api) {
+	return M.root.writes(api);
+}
+
+/**
+ * Forwards to the Root layer's `keepWrites`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function keepRootWrites(api, writes) {
+	return M.root.keepWrites(api, writes);
 }
 
 /**
@@ -1924,8 +1942,11 @@ export function internals(consumer) {
 				resolveWrapper,
 				releaseModuleMakers,
 				releaseStandInChanges,
+				settleStandInChanges,
 				frameworkWrite,
 				rootProxy,
+				rootWrites,
+				keepRootWrites,
 				checkpointLoaded
 			};
 	}
