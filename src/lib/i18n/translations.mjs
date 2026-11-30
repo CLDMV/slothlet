@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:46-08:00 (1795869046)
+ *	@Last modified time: 2026-11-29T23:34:03-08:00 (1796024043)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -288,9 +288,7 @@ export function registerWarningClass(WarningClass) {
 function i18n_warnLoadFailed(lang, options) {
 	const WarningClass = options?.SlothletWarning ?? processWarningClass;
 	// errors.mjs registers the class when it loads, which is after this module's import-time initialisation. A
-	// failure from that initialisation is held and raised on registration. The suite always has errors.mjs loaded
-	// first, so the held case is not reproducible there.
-	/* v8 ignore if */
+	// failure from that initialisation is held and raised on registration.
 	if (!WarningClass) {
 		listPush(pendingLoadFailures, lang);
 		return;
@@ -314,6 +312,9 @@ function setLanguage(lang, options) {
 		return;
 	}
 
+	// Both callers (setLanguageTo, initI18n) send a browser to setLanguageAsync before this, so the branch guards a direct
+	// call only.
+	/* v8 ignore if */
 	if (!isNode) {
 		// A browser can't read the locale synchronously; kick off the async load and swap it in
 		// when (if) it resolves. setLanguageAsync warns + keeps en-us on a miss.

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:43-08:00 (1795869043)
+ *	@Last modified time: 2026-11-29T23:33:59-08:00 (1796024039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -107,9 +107,13 @@ function enableFunctionSourcePatching() {
 	let descriptor;
 	try {
 		descriptor = getOwnPropertyDescriptor(FunctionPrototype, "toString");
+		// Function.prototype is an ordinary object, so describing a member of it runs no code and cannot throw; the catch
+		// guards an engine whose prototype is exotic.
+		/* v8 ignore start */
 	} catch {
 		return;
 	}
+	/* v8 ignore stop */
 	// A host that froze or replaced the function with something exotic keeps it as it is.
 	if (!descriptor || typeof descriptor.value !== "function" || (!descriptor.configurable && !descriptor.writable)) return;
 	const layer = openLayer(descriptor, runtime_descriptorValue);
@@ -134,10 +138,15 @@ function enableFunctionSourcePatching() {
 	}.toString;
 	try {
 		defineProperty(wrapper, ORIGINAL_TO_STRING, { __proto__: null, value: below });
+		// The member is a data property that is configurable or writable (checked above), so changing its value is allowed and
+		// the definition succeeds; the refusal and the catch guard an exotic prototype.
+		/* v8 ignore if */
 		if (!defineProperty(FunctionPrototype, "toString", { __proto__: null, ...descriptor, value: wrapper })) return;
+		/* v8 ignore start */
 	} catch {
 		return;
 	}
+	/* v8 ignore stop */
 	markLayer(wrapper, layer);
 	WeakSetMethods.add(OWN_WRAPPERS, wrapper);
 	installed = { layer, wrapper };
