@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:40-08:00 (1795869040)
+ *	@Last modified time: 2026-11-30T12:59:00-08:00 (1796072340)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -102,6 +102,9 @@ let runtime_unwrapClassInstance,
 	ACTING_FOR,
 	assertReaderWrite,
 	isEngineMember,
+	engineMemberValue,
+	engineIteratorNext,
+	engineSubarray,
 	holdsDataKind,
 	FRAMEWORK_MEMBER_NAMES,
 	frameworkViewOf,
@@ -739,7 +742,7 @@ function selfDataView(value, reader, slothlet, parts, through) {
 			(resolved) => held(resolved),
 			(reason) => Promises.reject(held(reason))
 		));
-	const sharedBuffer = ArrayBuffers.isView(raw) ? raw.buffer : null;
+	const sharedBuffer = ArrayBuffers.isView(raw) ? engineMemberValue(raw, "buffer") : null;
 	const assertWrite = (prop) => {
 		const target = typeof prop === "string" ? concatLists(parts, [prop]) : parts;
 		const writer = selfRootWriter(slothlet, reader, target);
@@ -803,24 +806,28 @@ function selfDataView(value, reader, slothlet, parts, through) {
 		// A promise a promise's method makes is the caller's: what it settles with comes from the caller's callbacks.
 		if (isPromise) return returned;
 		// An iterator over what it holds yields it viewed.
-		if (holdsValues && typeof returned.next === "function") {
+		// One of the language's own iterators is stepped as the language defines it, whatever a module changed on its
+		// prototype since; any other as it is.
+		const engineNext = holdsValues ? engineIteratorNext(returned) : undefined;
+		const nativeIterator = engineNext !== undefined && engineNext === engineIteratorNext(returned, true);
+		if (holdsValues && typeof engineNext === "function") {
 			// An iterator as the engine's are (its helpers, `toArray()`, `map()`, …, and its tag), yielding viewed values.
 			const iterator = Objects.create(typeof Iterator === "function" ? Iterator.prototype : Objects.prototype);
 			const tag = StringMethods.slice(ObjectMethods.toString(returned), 8, -1);
 			Objects.defineProperties(iterator, {
 				next: {
 					value: (...args) => {
-						const step = Reflect.apply(returned.next, returned, args);
+						const step = Reflect.apply(engineNext, returned, args);
 						return step.done ? step : { value: held(step.value), done: false };
 					}
 				},
 				return: {
-					value: (...args) =>
-						typeof returned.return === "function" ? Reflect.apply(returned.return, returned, args) : { value: args[0], done: true }
+					value: (...args) => iteratorStep(returned, "return", iterator, nativeIterator, args) ?? { value: args[0], done: true }
 				},
 				throw: {
 					value: (...args) => {
-						if (typeof returned.throw === "function") return Reflect.apply(returned.throw, returned, args);
+						const thrown = iteratorStep(returned, "throw", iterator, nativeIterator, args);
+						if (thrown !== undefined) return thrown;
 						throw args[0];
 					}
 				},
@@ -835,7 +842,10 @@ function selfDataView(value, reader, slothlet, parts, through) {
 		}
 		if (holdsValues) return held(returned);
 		// Memory it shares is held to the rule too; a copy it made is the caller's own.
-		if (sharedBuffer !== null && (returned === sharedBuffer || (ArrayBuffers.isView(returned) && returned.buffer === sharedBuffer))) {
+		if (
+			sharedBuffer !== null &&
+			(returned === sharedBuffer || (ArrayBuffers.isView(returned) && engineMemberValue(returned, "buffer") === sharedBuffer))
+		) {
 			return held(returned);
 		}
 		return returned;
@@ -864,6 +874,10 @@ function selfDataView(value, reader, slothlet, parts, through) {
 					return Reflect.apply(unwrapped, this, mapList(values, callbackArg));
 				};
 			});
+			// A typed array's part is built with the constructor the language's own members decide, so a module that changed
+			// a built-in's species or constructor is never handed the object's buffer.
+			if (prop === "subarray" && fn === engineMemberValue(raw, "subarray") && ArrayBuffers.isView(raw))
+				return result(engineSubarray(raw, passed));
 			return result(Reflect.apply(fn, isPromise ? viewedPromise() : raw, passed));
 		};
 		MapMethods.set(methods, prop, { fn, call });
@@ -875,11 +889,14 @@ function selfDataView(value, reader, slothlet, parts, through) {
 			mirrorClosed();
 			const fixed = Reflect.getOwnPropertyDescriptor(shadow, prop);
 			if (fixed && !fixed.configurable && "value" in fixed && !fixed.writable) return fixed.value;
-			const member = Reflect.get(raw, prop, raw);
+			// The language's own member is the one the language defined: a module's change to a built-in's prototype never
+			// runs on the object.
+			const engine = isEngineMember(raw, prop);
+			const member = engine ? engineMemberValue(raw, prop) : Reflect.get(raw, prop, raw);
 			if (sharedBuffer !== null && prop === "buffer") return held(member);
 			if (typeof member === "function" && prop !== "constructor") {
 				// The engine's own method runs on the object; one its module defined runs as a member view's call does.
-				return isEngineMember(raw, prop) ? method(prop, member) : memberAt(prop, member);
+				return engine ? method(prop, member) : memberAt(prop, member);
 			}
 			if (typeof prop === "symbol" && SetMethods.has(PROTOCOL_SYMBOLS, prop)) return member;
 			return memberAt(prop, member);
@@ -919,6 +936,31 @@ function selfDataView(value, reader, slothlet, parts, through) {
 	MapMethods.set(byPath, pathKey, view);
 	WeakMapMethods.set(SELF_MEMBER_VIEWS, view, record);
 	return view;
+}
+
+/**
+ * Call `return` or `throw` on an iterator a data object's method handed out, for the view of it that yields viewed
+ * values. On one of the language's own iterators, which have neither, a member code added to their prototype runs with
+ * the view as `this` (and a getter for it is read on the view), never the iterator itself, which yields the object's own
+ * values. Any other iterator's runs on it as it is.
+ * @param {object} iterator - The iterator the method handed out.
+ * @param {string} key - `"return"` or `"throw"`.
+ * @param {object} view - The view of it.
+ * @param {boolean} native - Whether it is one of the language's own iterators.
+ * @param {Array<*>} args - The arguments.
+ * @returns {*} What the member answered, or undefined when the iterator has none.
+ * @private
+ */
+function iteratorStep(iterator, key, view, native, args) {
+	if (!native) return typeof iterator[key] === "function" ? Reflect.apply(iterator[key], iterator, args) : undefined;
+	for (let proto = Reflect.getPrototypeOf(iterator); proto !== null; proto = Reflect.getPrototypeOf(proto)) {
+		const descriptor = Reflect.getOwnPropertyDescriptor(proto, key);
+		if (descriptor === undefined) continue;
+		const member =
+			"value" in descriptor ? descriptor.value : typeof descriptor.get === "function" ? Reflect.apply(descriptor.get, view, []) : undefined;
+		return typeof member === "function" ? Reflect.apply(member, view, args) : undefined;
+	}
+	return undefined;
 }
 
 /**
@@ -3329,6 +3371,9 @@ export function ViewsLayer(Base) {
 					isArrayMember = methods.is.arrayMember;
 					isConstructor = methods.is.constructor;
 					isEngineMember = methods.is.engineMember;
+					engineMemberValue = methods.is.engineMemberValue;
+					engineIteratorNext = methods.is.engineIteratorNext;
+					engineSubarray = methods.is.engineSubarray;
 					isPrototypeHandle = methods.is.prototypeHandle;
 					isSharedValue = methods.is.sharedValue;
 					isTerminalData = methods.is.terminalData;

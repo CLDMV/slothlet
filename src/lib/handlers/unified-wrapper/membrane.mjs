@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T15:42:38-08:00 (1795995758)
+ *	@Last modified time: 2026-11-30T13:13:30-08:00 (1796073210)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,6 +117,9 @@ let runtime_unwrapClassInstance,
 	isSlothletValue,
 	isModuleProxy,
 	isBuiltinFunction,
+	isEngineMember,
+	engineMemberValue,
+	engineOwnDescriptor,
 	makerOf,
 	runAsMaker,
 	isSlotObject,
@@ -1740,7 +1743,8 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 				if (!isModuleProxy(holder)) return Reflect.get(holder, prop, receiver);
 				return runAs(owner, () => Reflect.get(holder, prop, receiver));
 			}
-			const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
+			// A member of the language's own data prototype is read as the language defined it (see engineOwnDescriptor).
+			const descriptor = engineOwnDescriptor(holder, prop);
 			if (descriptor) {
 				// A member of a value handed to the module from outside (a subclass's prototype) is not the module's.
 				const holderIsMade = holder === original || !WeakSetMethods.has(maker.handedIn, holder);
@@ -3273,7 +3277,13 @@ const CROSSING_HANDLER = {
 		const own = receiver === state.view;
 		// A private member the value inherits from a module's prototype is read as through that prototype.
 		inheritedPrivate(state.slothlet, crossSubject(original), prop)?.refusePrivate(prop);
-		const value = Reflect.get(original, prop, own ? original : receiver);
+		// A member the language defines on a data object is read as the language defined it: one a module put in its place
+		// on the language's prototype never runs on, or is handed, the value itself. A stand-in answers through its own
+		// handler, which reads such a member the same way.
+		const value =
+			own && !util.types.isProxy(original) && isEngineMember(original, prop)
+				? engineMemberValue(original, prop)
+				: Reflect.get(original, prop, own ? original : receiver);
 		if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 		const fixed = Reflect.getOwnPropertyDescriptor(original, prop);
 		if (fixed && !fixed.configurable) crossSync(shadow, state, prop, crossDescribe(state, fixed));
@@ -3528,6 +3538,9 @@ export function MembraneLayer(Base) {
 					inherits = methods.values.inherits;
 					isBindingMethod = methods.is.bindingMethod;
 					isBuiltinFunction = methods.is.builtinFunction;
+					isEngineMember = methods.is.engineMember;
+					engineMemberValue = methods.is.engineMemberValue;
+					engineOwnDescriptor = methods.is.engineOwnDescriptor;
 					isCarrier = methods.is.carrier;
 					isCodeObject = methods.is.codeObject;
 					isConstructor = methods.is.constructor;
