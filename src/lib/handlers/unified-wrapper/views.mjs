@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:07:40-08:00 (1796112460)
+ *	@Last modified time: 2026-12-01T02:00:02-08:00 (1796119202)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,7 +44,6 @@ import {
 	FunctionMethods,
 	functionSource,
 	Iterator,
-	listFromIterable,
 	listPush,
 	Map,
 	mapList,
@@ -59,6 +58,7 @@ import {
 	RegExpMethods,
 	setFrom,
 	SetMethods,
+	setValues,
 	splitText,
 	String,
 	StringMethods,
@@ -879,7 +879,12 @@ function selfDataView(value, reader, slothlet, parts, through) {
 			// A comparison runs on a copy holding what the set holds viewed: the set-like it is handed is the caller's,
 			// and is shown nothing else, and what it makes is the caller's own.
 			// The set-like is handed on as the caller gave it: a view of another object stays that view.
-			if (compares) return Reflect.apply(fn, setFrom(listFromIterable(raw, (entry) => held(entry))), args);
+			// The set is walked with the iterator taken at load: its own members never run on the object.
+			if (compares) {
+				const copy = [];
+				for (const entry of setValues(raw)) listPush(copy, held(entry));
+				return Reflect.apply(fn, setFrom(copy), args);
+			}
 			// A key is looked up as the object holds it, so a view of one is unwrapped; what follows a callback (its
 			// `this`) is handed on as the caller gave it.
 			let afterCallback = false;
