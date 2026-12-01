@@ -39,8 +39,8 @@
  * Wrapped where they exist: `structuredClone`, `v8.serialize` (Node), and `postMessage` of `MessagePort`,
  * `BroadcastChannel`, `Worker` (the browser's and `node:worker_threads`'), and the browser's `window`.
  *
- * Each wrapper carries the function it wraps under a `Symbol.for` key, so a patch is recognisable from any copy of
- * slothlet in the realm, and this copy installs its wrappers once however many instances ask.
+ * Wrappers are recognised by identity, never by a property they carry, and this copy installs its wrappers once
+ * however many instances ask.
  */
 import { isNode } from "#helpers/platform";
 import { openLayer, closeLayer, holdsValue, markLayer } from "#helpers/boundary-patch-layers";
