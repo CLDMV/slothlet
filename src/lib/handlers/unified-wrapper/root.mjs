@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T12:59:35-08:00 (1796072375)
+ *	@Last modified time: 2026-12-01T00:18:49-08:00 (1796113129)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -67,6 +67,8 @@ let trustedRootOwn,
 	SELF_FRAMEWORK_ROOTS,
 	selfRootView,
 	takeRunWrite,
+	hostOnInstance,
+	hostChange,
 	enforceRead,
 	isTerminalData,
 	enforceCodeMember,
@@ -741,15 +743,15 @@ function defineRootInspect(slothlet, target) {
  * @param {object|Function} target - The root proxy's target.
  * @param {boolean} isCallable - Whether the root is a function, whose prototype the root reports as its own.
  * @param {object|Function|null} [prototype] - A function root's prototype, which its target takes.
+ * @param {object|Function} [api] - The api closed: the instance's, also in a run that has a tree of its own.
  * @returns {boolean} Whether the root is closed.
  * @throws {SlothletError} When module code may not change the root (see {@link assertRootChange}).
  * @internal
  */
-function rootClose(slothlet, target, isCallable, prototype) {
+function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) {
 	// Closing a root already closed changes nothing, as on a plain object.
 	if (!Reflect.isExtensible(target)) return true;
 	assertRootChange(slothlet, null);
-	const api = slothlet.api;
 	// The root holds slothlet's namespace and root functions, which closing it would pin with it: module code may not
 	// change them (the built-in write rules), so it may not close the root. Refused before anything closes.
 	for (const name of setValues(SELF_FRAMEWORK_ROOTS)) if (hasOwn(api, name)) assertRootChange(slothlet, name);
@@ -865,6 +867,62 @@ function rootListing(slothlet, target, keys) {
 }
 
 /**
+ * The changes the host makes to the root through `api` that reach the instance in a run that has a tree of its own.
+ * @type {object}
+ * @private
+ */
+const ROOT_HOST_CHANGES = {
+	__proto__: null,
+	set: true,
+	defineProperty: true,
+	deleteProperty: true,
+	setPrototypeOf: true,
+	preventExtensions: true
+};
+
+/** The root's own path. @type {Array<string>} @private */
+const EMPTY_PATH = Objects.freeze([]);
+
+/**
+ * The api root's proxy handler, each change the host makes to the root through `api` in a run that has a tree of its own
+ * (see `hostOnInstance` in the run layer) made on the instance's root and on the run's tree's root alike (see `hostChange`
+ * in the run layer): `api` is the instance's api in a run, so the change reaches the instance, and the host reads and
+ * calls what it changed in the run's tree as well. Reads and calls answer from the run's tree. The framework's own
+ * namespace (`api.slothlet`) is the run's, so the host's `api.slothlet.api.add()` and the like act for the run.
+ * @param {object} slothlet - The instance.
+ * @param {function(): boolean} inRunTree - Whether the root reads a tree a run has of its own.
+ * @param {object} handler - The root's handler.
+ * @returns {object} The handler the root's proxy is built on.
+ * @internal
+ */
+function hostRootTraps(slothlet, inRunTree, handler) {
+	const gate = rootGate(slothlet);
+	const traps = { __proto__: null };
+	for (let index = 0, keys = Reflect.ownKeys(handler); index < keys.length; index++) {
+		const name = keys[index];
+		const trap = handler[name];
+		if (ROOT_HOST_CHANGES[name] !== true) {
+			traps[name] = trap;
+			continue;
+		}
+		traps[name] = function slothlet_rootTrap(a, b, c, d) {
+			if (
+				slothlet.api &&
+				inRunTree() &&
+				(typeof b !== "string" || !SetMethods.has(SELF_FRAMEWORK_ROOTS, b)) &&
+				hostOnInstance(slothlet, gate)
+			) {
+				const change = () => FunctionMethods.call(trap, handler, a, b, c, d);
+				// The root is one proxy over both trees: the change is made through its own trap on each.
+				return hostChange(slothlet, true, change, change, EMPTY_PATH);
+			}
+			return FunctionMethods.call(trap, handler, a, b, c, d);
+		};
+	}
+	return traps;
+}
+
+/**
  * Build an instance's api root: the Proxy `api` is, over a target of its own (a bound function for a callable root, a
  * plain object otherwise), whose traps read and change the instance's current api under the rules a node's do. Called
  * once per instance, on its first load: the root keeps its identity across reloads.
@@ -890,19 +948,22 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	// A function root's prototype, on a record of the root's own as a function node's is on its node's: the root
 	// file's function's until the root is given one (`Object.setPrototypeOf(api, …)`), which the record then holds,
 	// so the function is never changed through the root. A load that gives the root a value starts it again.
-	// One record per api the root reads (the instance's, a run's own tree's), so a run's root keeps its own.
+	// The record is the instance's api's, also in a run that has a tree of its own: the host's `api` is the instance's
+	// api in a run, so a prototype it gives the root there reaches the instance.
+	const ownApi = () => instanceApi() ?? slothlet.api;
 	const rootRecord = () => {
-		let record = WeakMapMethods.get(records, slothlet.api);
+		const api = ownApi();
+		let record = WeakMapMethods.get(records, api);
 		if (record === undefined) {
 			record = { given: false, prototype: null };
-			WeakMapMethods.set(records, slothlet.api, record);
+			WeakMapMethods.set(records, api, record);
 		}
 		return record;
 	};
 	// The root's record, its prototype brought up to date: the root file's function's until the root is given one.
 	const rootRecordNow = () => {
 		const rootPrototype = rootRecord();
-		if (!rootPrototype.given) rootPrototype.prototype = Reflect.getPrototypeOf(slothlet.api);
+		if (!rootPrototype.given) rootPrototype.prototype = Reflect.getPrototypeOf(ownApi());
 		return rootPrototype;
 	};
 	const rootPrototypeNow = () => rootRecordNow().prototype;
@@ -918,7 +979,12 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	};
 	// The root's members as they are, inheriting from the prototype the root has (a function root's is on its record).
 	const rootCapture = (api) => {
-		return shallowCopy(api, rootHeld());
+		return shallowCopy(api, isCallable ? rootPrototypeNow() : Reflect.getPrototypeOf(api));
+	};
+	// A change the host makes to the root itself in a run that has a tree of its own reaches the instance's root: the
+	// instance's root is saved first for the runs open on it, as outside the run.
+	const instanceRootBarrier = () => {
+		if (anyRunOpen() && inRunTree() && ownApi()) beforeChange(domainOf(slothlet), ownApi(), rootCapture);
 	};
 	// Whether a member is read from a prototype the function root was given: one the root does not hold itself.
 	const rootInherits = (prop) => {
@@ -955,141 +1021,148 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	defineRootInspect(slothlet, proxyTarget);
 
 	return registerRoot(
-		new NativeProxy(proxyTarget, {
-			// A member is read as a node reads its own: the same gate, at the member's name (see unified-wrapper.mjs).
-			// A member the target holds fixed is read as the target holds it (proxy invariant).
-			get: (target, prop) => {
-				if (!slothlet.api) return undefined;
-				const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
-				if (fixed && !fixed.configurable) return rootFixedMember(slothlet, prop, fixed, false);
-				// A key only the target holds (its inspect hook, which `util.inspect` reads through the proxy when the root
-				// is the target of another proxy) is the target's.
-				if (fixed && typeof prop === "symbol" && !(prop in slothlet.api)) return fixed.value;
-				// The root's `__proto__` is the prototype it reports, as an object's or a function's is.
-				if (prop === "__proto__" && !Objects.hasOwn(slothlet.api, prop)) {
-					const from = rootHeld();
-					return from === null ? undefined : Reflect.get(from, prop, slothlet.boundApi);
+		new NativeProxy(
+			proxyTarget,
+			hostRootTraps(slothlet, inRunTree, {
+				// A member is read as a node reads its own: the same gate, at the member's name (see unified-wrapper.mjs).
+				// A member the target holds fixed is read as the target holds it (proxy invariant).
+				get: (target, prop) => {
+					if (!slothlet.api) return undefined;
+					const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
+					if (fixed && !fixed.configurable) return rootFixedMember(slothlet, prop, fixed, false);
+					// A key only the target holds (its inspect hook, which `util.inspect` reads through the proxy when the root
+					// is the target of another proxy) is the target's.
+					if (fixed && typeof prop === "symbol" && !(prop in slothlet.api)) return fixed.value;
+					// The root's `__proto__` is the prototype it reports, as an object's or a function's is.
+					if (prop === "__proto__" && !Objects.hasOwn(slothlet.api, prop)) {
+						const from = rootHeld();
+						return from === null ? undefined : Reflect.get(from, prop, slothlet.boundApi);
+					}
+					// A member a function root inherits from a prototype it was given is read from there, on the root, and
+					// one an object root inherits from one through its api: either under the rules a member of the root is.
+					if (rootInherits(prop)) {
+						const from = rootRecord().prototype;
+						if (from === null) return rootMemberRead(slothlet, prop, undefined);
+						return rootInheritedRead(slothlet, rootViews, from, prop, Reflect.get(from, prop, slothlet.boundApi));
+					}
+					if (!isCallable && rootGiven() && !Objects.hasOwn(slothlet.api, prop)) {
+						const from = rootHeld();
+						if (from !== null) return rootInheritedRead(slothlet, rootViews, from, prop, slothlet.api[prop]);
+					}
+					return rootMemberRead(slothlet, prop, slothlet.api[prop]);
+				},
+				// A change to the root is a change to the api, held to the rules the same change at a node is held to.
+				set: (target, prop, value) => {
+					if (!slothlet.api) return true;
+					rootBarrier();
+					return rootAssign(slothlet, target, prop, value);
+				},
+				has: (target, prop) => {
+					if (!slothlet.api) return false;
+					if (rootInherits(prop)) {
+						const from = rootRecord().prototype;
+						if (from !== null && Reflect.has(from, prop)) return true;
+					} else if (prop in slothlet.api) return true;
+					const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
+					return fixed !== undefined && (!fixed.configurable || !Reflect.isExtensible(target));
+				},
+				// The root lists what a node lists of its own: a member the reader may not read is left out. A closed root
+				// lists what it holds, to every reader (proxy invariant).
+				ownKeys: (target) => {
+					if (!slothlet.api) return [];
+					if (!Reflect.isExtensible(target)) return Reflect.ownKeys(target);
+					return rootListing(slothlet, target, Reflect.ownKeys(slothlet.api));
+				},
+				defineProperty: (target, prop, descriptor) => {
+					if (!slothlet.api) return false;
+					rootBarrier();
+					return rootDefine(slothlet, target, prop, descriptor);
+				},
+				deleteProperty: (target, prop) => {
+					if (!slothlet.api) return true;
+					rootBarrier();
+					assertRootChange(slothlet, prop);
+					// A full-isolation run's `self` keeps a removal on the root in its own record (see runWrite).
+					const runSink = takeRunWrite(slothlet.boundApi, prop);
+					if (runSink !== null) return runSink({ op: "delete" });
+					const held = Objects.hasOwn(slothlet.api, prop);
+					if (!Reflect.deleteProperty(slothlet.api, prop)) return false;
+					if (!held && Reflect.isExtensible(target)) return true;
+					return Reflect.deleteProperty(target, prop);
+				},
+				// A call of the root's function is checked as a call of a function node is.
+				apply: (target, thisArg, args) => {
+					if (!slothlet.api) return undefined;
+					rootCallCheck(slothlet, args);
+					return rootCall(slothlet, thisArg, args);
+				},
+				construct: (target, args) => {
+					if (!slothlet.api) return {};
+					rootCallCheck(slothlet, args);
+					return rootCall(slothlet, undefined, args, true);
+				},
+				// The root's function's own prototype (an async function's `AsyncFunction.prototype`), as its api node reports it,
+				// or the one the root was given.
+				getPrototypeOf: (target) => rootReported(target),
+				// A prototype set on an object root is set on the api, whose members inherit from it, and on its target, which
+				// reports it. A function root takes it on its own record, and its function keeps the one it has.
+				setPrototypeOf: (target, proto) => {
+					if (!slothlet.api) return Reflect.setPrototypeOf(target, proto);
+					assertRootChange(slothlet, null);
+					rootBarrier();
+					instanceRootBarrier();
+					if (!Reflect.isExtensible(target)) return Reflect.getPrototypeOf(target) === proto;
+					proto = behindGivenView(unwrapSelfView(proto));
+					if (isCallable) {
+						rootPrototypeNow();
+						const rootPrototype = rootRecord();
+						rootPrototype.given = proto !== Reflect.getPrototypeOf(ownApi());
+						rootPrototype.prototype = proto;
+						return true;
+					}
+					// In a run that has a tree of its own the instance's api takes it as well as the run's tree's, which reads it.
+					if (inRunTree() && !Reflect.setPrototypeOf(ownApi(), proto)) return false;
+					return Reflect.setPrototypeOf(slothlet.api, proto) && Reflect.setPrototypeOf(target, proto);
+				},
+				// Closing the root closes the api (see rootClose).
+				preventExtensions: (target) => {
+					if (!slothlet.api) return Reflect.preventExtensions(target);
+					// In a run that has a tree of its own, closing `api` closes the instance's root, as outside the run: the target
+					// is the instance's.
+					rootBarrier();
+					instanceRootBarrier();
+					const api = ownApi();
+					const held = isCallable ? rootPrototypeNow() : Reflect.getPrototypeOf(api);
+					const closed = rootClose(
+						slothlet,
+						target,
+						isCallable,
+						rootGiven() ? rootPrototypeFor(slothlet, rootViews, held, true) : held,
+						api
+					);
+					// A module's `self` is closed as the root it stands for is (#827).
+					if (closed) closeSelf(target);
+					return closed;
+				},
+				getOwnPropertyDescriptor: (target, prop) => {
+					const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
+					if (fixed && !fixed.configurable) return rootFixedMember(slothlet, prop, fixed, true);
+					if (slothlet.api && prop in slothlet.api) {
+						const desc = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
+						const described = desc ? rootMemberDescriptor(slothlet, prop, desc) : undefined;
+						if (described) return { __proto__: null, ...described, configurable: true };
+					}
+					// A closed root reports every member it holds (proxy invariant): one the reader may not read is described
+					// with its value withheld (#825).
+					if (fixed && !Reflect.isExtensible(target)) {
+						if (rootWithheld(slothlet, prop)) return { __proto__: null, ...fixed, value: undefined };
+						rootMemberRead(slothlet, prop, slothlet.api?.[prop]);
+						return fixed;
+					}
+					return undefined;
 				}
-				// A member a function root inherits from a prototype it was given is read from there, on the root, and
-				// one an object root inherits from one through its api: either under the rules a member of the root is.
-				if (rootInherits(prop)) {
-					const from = rootRecord().prototype;
-					if (from === null) return rootMemberRead(slothlet, prop, undefined);
-					return rootInheritedRead(slothlet, rootViews, from, prop, Reflect.get(from, prop, slothlet.boundApi));
-				}
-				if (!isCallable && rootGiven() && !Objects.hasOwn(slothlet.api, prop)) {
-					const from = rootHeld();
-					if (from !== null) return rootInheritedRead(slothlet, rootViews, from, prop, slothlet.api[prop]);
-				}
-				return rootMemberRead(slothlet, prop, slothlet.api[prop]);
-			},
-			// A change to the root is a change to the api, held to the rules the same change at a node is held to.
-			set: (target, prop, value) => {
-				if (!slothlet.api) return true;
-				rootBarrier();
-				return rootAssign(slothlet, target, prop, value);
-			},
-			has: (target, prop) => {
-				if (!slothlet.api) return false;
-				if (rootInherits(prop)) {
-					const from = rootRecord().prototype;
-					if (from !== null && Reflect.has(from, prop)) return true;
-				} else if (prop in slothlet.api) return true;
-				const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
-				return fixed !== undefined && (!fixed.configurable || !Reflect.isExtensible(target));
-			},
-			// The root lists what a node lists of its own: a member the reader may not read is left out. A closed root
-			// lists what it holds, to every reader (proxy invariant).
-			ownKeys: (target) => {
-				if (!slothlet.api) return [];
-				if (!Reflect.isExtensible(target)) return Reflect.ownKeys(target);
-				return rootListing(slothlet, target, Reflect.ownKeys(slothlet.api));
-			},
-			defineProperty: (target, prop, descriptor) => {
-				if (!slothlet.api) return false;
-				rootBarrier();
-				return rootDefine(slothlet, target, prop, descriptor);
-			},
-			deleteProperty: (target, prop) => {
-				if (!slothlet.api) return true;
-				rootBarrier();
-				assertRootChange(slothlet, prop);
-				// A full-isolation run's `self` keeps a removal on the root in its own record (see runWrite).
-				const runSink = takeRunWrite(slothlet.boundApi, prop);
-				if (runSink !== null) return runSink({ op: "delete" });
-				const held = Objects.hasOwn(slothlet.api, prop);
-				if (!Reflect.deleteProperty(slothlet.api, prop)) return false;
-				noteRootWrite(slothlet, slothlet.api, prop, false);
-				if (!held && Reflect.isExtensible(target)) return true;
-				return Reflect.deleteProperty(target, prop);
-			},
-			// A call of the root's function is checked as a call of a function node is.
-			apply: (target, thisArg, args) => {
-				if (!slothlet.api) return undefined;
-				rootCallCheck(slothlet, args);
-				return rootCall(slothlet, thisArg, args);
-			},
-			construct: (target, args) => {
-				if (!slothlet.api) return {};
-				rootCallCheck(slothlet, args);
-				return rootCall(slothlet, undefined, args, true);
-			},
-			// The root's function's own prototype (an async function's `AsyncFunction.prototype`), as its api node reports it,
-			// or the one the root was given.
-			getPrototypeOf: (target) => rootReported(target),
-			// A prototype set on an object root is set on the api, whose members inherit from it, and on its target, which
-			// reports it. A function root takes it on its own record, and its function keeps the one it has.
-			setPrototypeOf: (target, proto) => {
-				if (!slothlet.api) return Reflect.setPrototypeOf(target, proto);
-				assertRootChange(slothlet, null);
-				rootBarrier();
-				if (!Reflect.isExtensible(target)) return Reflect.getPrototypeOf(target) === proto;
-				proto = behindGivenView(unwrapSelfView(proto));
-				if (isCallable) {
-					rootPrototypeNow();
-					const rootPrototype = rootRecord();
-					rootPrototype.given = proto !== Reflect.getPrototypeOf(slothlet.api);
-					rootPrototype.prototype = proto;
-					return true;
-				}
-				// A run's tree takes it on its own api: the target, which reports it, is the instance's too.
-				if (inRunTree()) return Reflect.setPrototypeOf(slothlet.api, proto);
-				return Reflect.setPrototypeOf(slothlet.api, proto) && Reflect.setPrototypeOf(target, proto);
-			},
-			// Closing the root closes the api (see rootClose).
-			preventExtensions: (target) => {
-				if (!slothlet.api) return Reflect.preventExtensions(target);
-				// The root's target is the instance's as well: a run reading a tree of its own cannot close it.
-				if (inRunTree()) return false;
-				rootBarrier();
-				const closed = rootClose(
-					slothlet,
-					target,
-					isCallable,
-					rootGiven() ? rootPrototypeFor(slothlet, rootViews, rootHeld(), true) : rootHeld()
-				);
-				// A module's `self` is closed as the root it stands for is (#827).
-				if (closed) closeSelf(target);
-				return closed;
-			},
-			getOwnPropertyDescriptor: (target, prop) => {
-				const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
-				if (fixed && !fixed.configurable) return rootFixedMember(slothlet, prop, fixed, true);
-				if (slothlet.api && prop in slothlet.api) {
-					const desc = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
-					const described = desc ? rootMemberDescriptor(slothlet, prop, desc) : undefined;
-					if (described) return { __proto__: null, ...described, configurable: true };
-				}
-				// A closed root reports every member it holds (proxy invariant): one the reader may not read is described
-				// with its value withheld (#825).
-				if (fixed && !Reflect.isExtensible(target)) {
-					if (rootWithheld(slothlet, prop)) return { __proto__: null, ...fixed, value: undefined };
-					rootMemberRead(slothlet, prop, slothlet.api?.[prop]);
-					return fixed;
-				}
-				return undefined;
-			}
-		})
+			})
+		)
 	);
 }
 
@@ -1144,6 +1217,8 @@ export function RootLayer(Base) {
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
+					hostOnInstance = methods.run.hostOnInstance;
+					hostChange = methods.run.hostChange;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					hasOwn = methods.has.own;
 					HOST_READER = methods.views.HOST_READER;

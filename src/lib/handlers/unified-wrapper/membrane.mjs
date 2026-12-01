@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T13:13:30-08:00 (1796073210)
+ *	@Last modified time: 2026-12-01T02:28:04-08:00 (1796120884)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,6 +30,7 @@ import { handsOutAsModule } from "#handlers/frame-placement";
 import { absorbsFrameworkName, isFrameworkInternal } from "#handlers/framework-internals";
 import { isSharedExport } from "#handlers/shared-values";
 import { engineThenOf } from "#helpers/promise-context";
+import { anyRunOpen, declaresPrivate, isRawRunView, rawBehind, rawContent, viewOf } from "#helpers/run-snapshot";
 import { isFunctionSourcePatch } from "#helpers/function-source-context";
 import {
 	ArrayMethods,
@@ -122,6 +123,10 @@ let runtime_unwrapClassInstance,
 	engineOwnDescriptor,
 	makerOf,
 	runAsMaker,
+	snapshotBarrier,
+	selfMemberView,
+	runViewNode,
+	runningRecord,
 	isSlotObject,
 	isNativeIterator,
 	VM_SCRIPT,
@@ -581,6 +586,18 @@ function originOf(standIn) {
  * @private
  */
 const METHOD_RECEIVERS = new WeakMap();
+
+/**
+ * The stand-in of the object a method's stand-in was read through (D1), or undefined for any other value: a call of
+ * the method on that stand-in, or on a view of it, runs on the object behind it.
+ * @param {*} method - The method's stand-in.
+ * @returns {object|undefined} The object's stand-in.
+ * @private
+ */
+function methodHolderOf(method) {
+	if (typeof method !== "function") return undefined;
+	return WeakMapMethods.get(METHOD_RECEIVERS, method)?.holder;
+}
 
 /**
  * The call a stand-in being run was handed to alone, for {@link runAsMaker} (see {@link originOf}). A
@@ -1206,6 +1223,9 @@ function attributeResultTo(owner, value, callerIsHost, caller) {
 		if (knownPrototype(owner.____slothlet, behind) !== undefined) return behind;
 	}
 	const toModule = !callerIsHost && Boolean(caller?.____slothletInternal);
+	// A run's view of an instance reaches the caller as the run's view of what the object itself reaches it as.
+	if (WeakMapMethods.has(RUN_INSTANCE_VIEWS, value))
+		return runInstanceTo(value, (made) => attributeResultTo(owner, made, callerIsHost, caller));
 	// A crossing view the module was handed and hands back stands for another module's value: the host gets that value,
 	// a module gets it as the guard decides for it.
 	if (WeakMapMethods.has(CROSSINGS, value)) return toModule ? crossTo(value, caller, owner.____slothlet, owner) : uncross(value);
@@ -1271,9 +1291,22 @@ function handedArgumentsOf(args) {
  * @private
  */
 function heldForm(held, value) {
+	// A run's view of an instance stands for the object as each reader holds it: the caller's own view of it is the one
+	// it handed.
+	const family = WeakMapMethods.get(RUN_INSTANCE_VIEWS, value)?.family;
+	if (family !== undefined) {
+		for (let index = 0; index < family.length; index++) if (WeakSetMethods.has(held, family[index])) return family[index];
+	}
 	let current = value;
 	for (let depth = 0; depth < 4; depth++) {
 		if (WeakSetMethods.has(held, current)) return current;
+		const viewed = viewedForm(held, current);
+		if (viewed !== undefined) return viewed;
+		if (isRawRunView(current)) {
+			const raw = rawBehind(current);
+			const viewedRaw = viewedForm(held, raw);
+			if (viewedRaw !== undefined) return viewedRaw;
+		}
 		const behind =
 			WeakMapMethods.get(CROSSINGS, current)?.original ??
 			WeakMapMethods.get(INBOUND_VIEWS, current)?.original ??
@@ -1282,6 +1315,137 @@ function heldForm(held, value) {
 		current = behind;
 	}
 	return undefined;
+}
+
+/**
+ * For a value a view of an instance was turned into on its way to the module owning the instance's class (see
+ * {@link classOwnerInstance}), the views it was handed as: a result that is that value is the view again for the caller
+ * that handed it (#1122).
+ * @type {WeakMap<object, Array<object>>}
+ * @private
+ */
+const VIEWED_FORMS = new WeakMap();
+
+/**
+ * Record that `view` was handed on as `value` (see {@link VIEWED_FORMS}).
+ * @param {object} value - What the view was turned into.
+ * @param {object} view - The view.
+ * @returns {void}
+ * @private
+ */
+function noteViewedForm(value, view) {
+	let forms = WeakMapMethods.get(VIEWED_FORMS, value);
+	if (forms === undefined) WeakMapMethods.set(VIEWED_FORMS, value, (forms = []));
+	if (!ArrayMethods.includes(forms, view)) listPush(forms, view);
+}
+
+/**
+ * The view among those `value` was handed as (see {@link VIEWED_FORMS}) that the caller handed the call, if any.
+ * @param {WeakSet<object>} held - What the caller handed the call.
+ * @param {object} value - A form of the result.
+ * @returns {object|undefined} The view, or undefined.
+ * @private
+ */
+function viewedForm(held, value) {
+	const forms = WeakMapMethods.get(VIEWED_FORMS, value);
+	if (forms === undefined) return undefined;
+	for (let index = 0; index < forms.length; index++) {
+		const form = forms[index];
+		if (!WeakSetMethods.has(held, form)) continue;
+		WeakSetMethods.add(CALLER_VIEWS, form);
+		return form;
+	}
+	return undefined;
+}
+
+/**
+ * The views handed back to a caller as the view it handed the call (see {@link viewedForm}): already the caller's, and
+ * handed on as they are.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const CALLER_VIEWS = new WeakSet();
+
+/**
+ * Whether a value is a view handed back to its caller as the view it handed the call (see {@link CALLER_VIEWS}).
+ * @param {*} value - The value.
+ * @returns {boolean} True for such a view.
+ * @private
+ */
+function isCallerView(value) {
+	return value !== null && typeof value === "object" && WeakSetMethods.has(CALLER_VIEWS, value);
+}
+
+/**
+ * Whether the class an object is an instance of (its prototype's own `constructor`, found by descriptors) is fronted
+ * by a node of the module `wrapper` belongs to.
+ * @param {object} slothlet - The instance.
+ * @param {object} value - The object, not a Proxy.
+ * @param {object} wrapper - A wrapper of the module.
+ * @returns {boolean} True when the module owns the class.
+ * @private
+ */
+function ownsClassOf(slothlet, value, wrapper) {
+	const prototype = Reflect.getPrototypeOf(value);
+	if (prototype === null || prototype === Objects.prototype || util.types.isProxy(prototype)) return false;
+	const constructor = Reflect.getOwnPropertyDescriptor(prototype, "constructor")?.value;
+	if (typeof constructor !== "function" || Reflect.getOwnPropertyDescriptor(constructor, "prototype")?.value !== prototype) return false;
+	const node = frontingNode(slothlet, constructor);
+	const classWrapper = node === undefined ? null : resolveWrapper(node);
+	return classWrapper !== null && asOneModule(slothlet, classWrapper, wrapper);
+}
+
+/**
+ * What a module is handed for a view `self` gave its caller of an instance kept at an api path, when the module owns the
+ * instance's class (#1122): the instance as the caller holds it (a stand-in, a crossing view of one, or the object), so
+ * the class's own file gets the instance itself, as it does an instance handed over without being kept on a node. For
+ * a view of a node holding the instance as its value, the instance, which stands for its node when it comes back (#625),
+ * the node saved first for the runs open, as a method running on the instance has it. For a run's view of such a node,
+ * the run's view of the instance (the instance itself for a class declaring `#private` names). Null for any other
+ * value, and for a module that does not own the class: the view is handed on as it is, decided as any value crossing
+ * between modules is.
+ * @param {object} slothlet - The instance.
+ * @param {*} value - The value handed over.
+ * @param {object} wrapper - The wrapper of the module it is handed to.
+ * @returns {object|null} The instance as the caller holds it, or null.
+ * @private
+ */
+function classOwnerInstance(slothlet, value, wrapper) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
+	// A run's view of a node holding the instance: the run's view of the instance, which reads it as the run does and
+	// keeps what is written through it in the run, or the instance itself for a class declaring `#private` names, whose
+	// methods run on the instance.
+	const runNode = runViewNode(value);
+	if (runNode !== null) {
+		const impl = resolveWrapper(runNode)?.____slothletInternal?.impl;
+		if (impl === null || typeof impl !== "object" || util.types.isProxy(impl) || Arrays.isArray(impl)) return null;
+		if (!ownsClassOf(slothlet, impl, wrapper)) return null;
+		const snap = runningRecord(slothlet)?.snap ?? null;
+		return snap === null || snap.closed || declaresPrivate(impl) ? impl : viewOf(snap, impl);
+	}
+	if (WeakMapMethods.has(SELF_VIEW_NODES, value)) {
+		const nodeWrapper = resolveWrapper(value);
+		const internal = nodeWrapper?.____slothletInternal;
+		const impl = internal?.impl;
+		if (!internal || internal.invalid || impl === null || typeof impl !== "object" || util.types.isProxy(impl) || Arrays.isArray(impl))
+			return null;
+		// A node of a run's tree holding members the run gave it over its value stays the node (see runTreeHolds).
+		if (internal.runHeldKeys !== undefined || internal.runHiddenKeys !== undefined) return null;
+		if (!ownsClassOf(slothlet, impl, wrapper)) return null;
+		if (anyRunOpen()) snapshotBarrier(nodeWrapper);
+		WeakMapMethods.set(SELF_INSTANCE_NODES, impl, unwrapSelfView(value));
+		return impl;
+	}
+	if (typeof value !== "object") return null;
+	const record = WeakMapMethods.get(SELF_MEMBER_VIEWS, value);
+	if (record === undefined || record.reader === SEALED_SHELL_READER || record.reader === PROTOTYPE_HANDLE_READER) return null;
+	const held = record.value;
+	if (held === null || typeof held !== "object") return null;
+	const behind = WeakMapMethods.get(CROSSINGS, held)?.original ?? held;
+	const standIn = WeakMapMethods.get(STAND_IN_RECORDS, behind);
+	if (standIn !== undefined) return asOneModule(slothlet, standIn.owner, wrapper) ? held : null;
+	if (util.types.isProxy(behind) || !ownsClassOf(slothlet, behind, wrapper)) return null;
+	return held;
 }
 
 /**
@@ -1366,20 +1530,23 @@ function leafFunctionHandedIn(maker, owner, value) {
  */
 function handIn(maker, value, owner = maker.owner) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	// A run's view of an instance reaches the module as the run's view of what the object itself reaches it as.
+	if (WeakMapMethods.has(RUN_INSTANCE_VIEWS, value)) return runInstanceTo(value, (made) => handIn(maker, made, owner));
 	// A crossing view handed in stands for a value: this module's own comes back as itself, another module's stays a
 	// view, decided for this module.
 	const crossing = WeakMapMethods.get(CROSSINGS, value);
 	if (crossing) {
 		const behind = crossing.original;
 		const own = WeakMapMethods.get(STAND_IN_RECORDS, behind) ?? WeakMapMethods.get(INBOUND_VIEWS, behind);
-		if (own?.maker === maker) return own.original;
+		if (own?.maker === maker) return runHeldOriginal(own);
 		if (WeakMapMethods.has(maker.made, behind)) return behind;
 		noteMoved(value);
 		return crossTo(value, owner, crossing.slothlet, crossing.from);
 	}
 	const record = WeakMapMethods.get(STAND_IN_RECORDS, value) ?? WeakMapMethods.get(INBOUND_VIEWS, value);
 	// Back with the module that made it (a method's receiver, say), a stand-in is its value again: it went nowhere new.
-	if (record?.maker === maker) return record.original;
+	// One a run's tree handed out is the run's view of it, unless its class declares `#private` names (#1122).
+	if (record?.maker === maker) return runHeldOriginal(record);
 	noteMoved(value);
 	if (record) return value;
 	if (isSlothletValue(value) || WeakSetMethods.has(INTRINSICS, value)) return value;
@@ -1508,6 +1675,76 @@ function inboundView(maker, value, owner = maker.owner) {
 const SOURCES = new WeakMap();
 
 /**
+ * The value behind a stand-in, as the module that made it gets it back: the value itself, or, for a stand-in a run's
+ * tree handed out (see {@link runProxyView}) while that run is open, the run's view of it, unless its class declares
+ * `#private` names, whose methods run on the object itself (#1122).
+ * @param {{original: *, snap?: object}} record - The stand-in's record.
+ * @returns {*} The value.
+ * @private
+ */
+function runHeldOriginal(record) {
+	const snap = record.snap;
+	const original = record.original;
+	if (snap === undefined || snap.closed || original === null || typeof original !== "object" || declaresPrivate(original)) return original;
+	return viewOf(snap, original);
+}
+
+/**
+ * The run's views of stand-ins and crossing views its tree handed out, by snapshot (see {@link runProxyView}).
+ * @type {WeakMap<object, {standIns: WeakMap<object, object>, views: WeakMap<object, object>}>}
+ * @private
+ */
+const RUN_PROXY_VIEWS = new WeakMap();
+
+/**
+ * What a run hands out for a stand-in, or a crossing view, of an ordinary object of a module's that its tree holds, or
+ * a reader's view of one (#1122): a stand-in of the same object for the same module that reads it as the run reads it
+ * and writes what is written through it in the run's own copy (see {@link membrane}), behind a crossing view for the
+ * same reader when the tree held one. What it hands out is decided as the stand-in decides it, and a method runs on the
+ * run's view of the object, or on the object itself for a class declaring `#private` names. Any other value is handed
+ * out as it is.
+ * @param {object} snap - The run's snapshot.
+ * @param {*} value - The value the tree holds.
+ * @returns {*} What the run hands out.
+ * @internal
+ */
+function runProxyView(snap, value) {
+	if (snap === null || snap === undefined || value === null || typeof value !== "object") return value;
+	// A reader's view of a member stands for the value: the reader gets its view of what the run hands out for it.
+	const member = WeakMapMethods.get(SELF_MEMBER_VIEWS, value);
+	if (member !== undefined) {
+		if (member.reader === SEALED_SHELL_READER || member.reader === PROTOTYPE_HANDLE_READER) return value;
+		const inner = runProxyView(snap, member.value);
+		return inner === member.value ? value : selfMemberView(inner, member.reader, member.slothlet, member.parts);
+	}
+	const crossing = WeakMapMethods.get(CROSSINGS, value);
+	const behind = crossing ? crossing.original : value;
+	const record = WeakMapMethods.get(STAND_IN_RECORDS, behind);
+	let maker;
+	let owner;
+	let original;
+	if (record !== undefined) {
+		if (record.snap !== undefined) return value;
+		({ maker, owner, original } = record);
+	} else {
+		if (!crossing || crossing.from === null || !crossing.from?.____slothletInternal) return value;
+		owner = crossing.from;
+		maker = makerOf(owner);
+		original = behind;
+	}
+	if (original === null || typeof original !== "object" || util.types.isProxy(original) || Arrays.isArray(original)) return value;
+	if (isSlotObject(original) || isNativeIterator(original) || isSharedValue(original)) return value;
+	let kept = WeakMapMethods.get(RUN_PROXY_VIEWS, snap);
+	if (kept === undefined) WeakMapMethods.set(RUN_PROXY_VIEWS, snap, (kept = { standIns: new WeakMap(), views: new WeakMap() }));
+	const known = WeakMapMethods.get(kept.views, value);
+	if (known !== undefined) return known;
+	const standIn = WeakMapMethods.get(kept.standIns, original) ?? membrane(maker, owner, original, false, kept.standIns, snap);
+	const view = crossing ? crossTo(standIn, crossing.reader, crossing.slothlet, crossing.from) : standIn;
+	WeakMapMethods.set(kept.views, value, view);
+	return view;
+}
+
+/**
  * The stand-in of a module's function, Proxy or object holding code (#597): the value itself to every reflection,
  * a membrane whose code runs as the module that made it (see {@link runAsMaker}) whoever runs it. Calling
  * or constructing it runs the original as the module; reading a member runs the module's getter as the module and
@@ -1525,10 +1762,12 @@ const SOURCES = new WeakMap();
  * @param {boolean} [asNode=false] - Run its code as a call of its node, under no ceiling of its caller (#726).
  * @param {WeakMap<object, object>} [made=maker.made] - Where the stand-in is kept: the module's, or a leaf's own (see
  *   {@link ownStandIns}).
+ * @param {object|null} [inRun=null] - The snapshot of the run whose tree handed the value out (see {@link runProxyView}):
+ *   an ordinary object is then read as that run reads it, and written in the run's own copy of it (#1122).
  * @returns {Function|object} The stand-in, the same one for the same value and module every time.
  * @private
  */
-function membrane(maker, owner, original, asNode = false, made = maker.made) {
+function membrane(maker, owner, original, asNode = false, made = maker.made, inRun = null) {
 	// A node's own value (a Proxy export) is checked as a call of its node, so it runs as one: under no ceiling of its
 	// caller's. A value handed out runs under whoever runs it (#726).
 	const runAs = (who, fn, thisArg = undefined, args = [], attribute = true) => runAsMaker(who, fn, thisArg, args, attribute, asNode);
@@ -1545,6 +1784,12 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 		!isProxy &&
 		!isFunction &&
 		((VM_SCRIPT !== null && inherits(original, VM_SCRIPT)) || (VM_NATIVE_SCRIPT !== null && inherits(original, VM_NATIVE_SCRIPT)));
+	// An ordinary object a run's tree handed out is read as the run reads it, and written in the run's copy (#1122).
+	const ordinary = !isProxy && !isFunction && !isSlot && !isScript;
+	/** The snapshot of the run the stand-in reads the object in, while that run is open, or null. */
+	const runSnap = () => (ordinary && inRun !== null && !inRun.closed ? inRun : null);
+	/** The receiver a member runs with in a run: the run's view of the object, unless its class declares `#private` names. */
+	const runReceiver = (snap, from) => (from === original && !declaresPrivate(original) ? viewOf(snap, original) : from);
 	/**
 	 * The engine's methods as read from the stand-in, the same each read.
 	 * @type {WeakMap<Function, Function>}
@@ -1737,8 +1982,8 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 	 * back as one that runs on the original (see slotMethod), told apart by the holder it was found on, whether or not
 	 * that holder was handed to the module (#708).
 	 */
-	const read = (prop, receiver) => {
-		for (let holder = original, depth = 0; holder !== null && holder !== undefined && depth < 64; depth++) {
+	const read = (prop, receiver, start = original) => {
+		for (let holder = start, depth = 0; holder !== null && holder !== undefined && depth < 64; depth++) {
 			if (util.types.isProxy(holder)) {
 				if (!isModuleProxy(holder)) return Reflect.get(holder, prop, receiver);
 				return runAs(owner, () => Reflect.get(holder, prop, receiver));
@@ -1747,7 +1992,7 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 			const descriptor = engineOwnDescriptor(holder, prop);
 			if (descriptor) {
 				// A member of a value handed to the module from outside (a subclass's prototype) is not the module's.
-				const holderIsMade = holder === original || !WeakSetMethods.has(maker.handedIn, holder);
+				const holderIsMade = holder === original || holder === start || !WeakSetMethods.has(maker.handedIn, holder);
 				if (!("value" in descriptor)) {
 					if (typeof descriptor.get !== "function") return undefined;
 					if (!holderIsMade || isBuiltinFunction(descriptor.get)) {
@@ -1780,8 +2025,8 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 		return undefined;
 	};
 	/** A member written to an ordinary original: a setter it holds or inherits runs as the module. */
-	const write = (prop, value, receiver) => {
-		for (let holder = original, depth = 0; holder !== null && holder !== undefined && depth < 64; depth++) {
+	const write = (prop, value, receiver, start = original, target = original) => {
+		for (let holder = start, depth = 0; holder !== null && holder !== undefined && depth < 64; depth++) {
 			if (util.types.isProxy(holder)) {
 				if (!isModuleProxy(holder)) return Reflect.set(holder, prop, value, receiver);
 				return runAs(owner, () => Reflect.set(holder, prop, value, receiver), undefined, [], false);
@@ -1797,14 +2042,36 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 			}
 			holder = Reflect.getPrototypeOf(holder);
 		}
-		return Reflect.set(original, prop, value, receiver);
+		return target === original ? Reflect.set(original, prop, value, receiver) : Reflect.set(target, prop, value);
 	};
 	const handler = {
 		apply: (_shadow, thisArg, args) => {
 			const receiver = receiverOf(thisArg);
 			gateLeafCopy(owner.____slothlet, original, args, receiver);
 			const handed = handInAll(maker, args);
-			return runAsMaker(owner, original, receiver, handed, true, asNode, callOrigin(standIn, receiver));
+			// Called on an object a run's tree handed out (see runProxyView), the method runs on the run's view of the object,
+			// unless its class declares `#private` names: those run on the object itself (#1122).
+			let runsOn = receiver;
+			const holder = receiver !== thisArg ? uncross(thisArg) : undefined;
+			const runOf = holder === undefined ? undefined : WeakMapMethods.get(STAND_IN_RECORDS, holder)?.snap;
+			if (
+				runOf &&
+				!runOf.closed &&
+				receiver !== null &&
+				typeof receiver === "object" &&
+				!util.types.isProxy(receiver) &&
+				!declaresPrivate(receiver)
+			)
+				runsOn = viewOf(runOf, receiver);
+			const result = runAsMaker(owner, original, runsOn, handed, true, asNode, callOrigin(standIn, receiver));
+			// The object itself returned (`return this`) is what it was called on: the run's stand-in of it, as the caller is
+			// handed it.
+			const returned = runOf && result !== null && typeof result === "object" ? uncross(result) : undefined;
+			if (returned !== undefined && (returned === receiver || returned === WeakMapMethods.get(maker.made, receiver))) {
+				const crossing = WeakMapMethods.get(CROSSINGS, result);
+				return crossing ? crossTo(holder, crossing.reader, crossing.slothlet, crossing.from) : holder;
+			}
+			return result;
 		},
 		construct: (_shadow, args, newTarget) => {
 			gateLeafCopy(owner.____slothlet, original, args, undefined);
@@ -1828,27 +2095,36 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 			if (own && !own.configurable) sync(prop, reported(own));
 			// A private member the instance inherits from a module's prototype is read as through that prototype.
 			inheritedPrivate(owner.____slothlet, original, prop)?.refusePrivate(prop);
+			const snap = runSnap();
+			if (snap !== null) return fixedValue(prop, slotMethod(read(prop, runReceiver(snap, from), rawContent(snap, original)), null));
 			return fixedValue(prop, slotMethod(read(prop, from), null));
 		},
 		set: (_shadow, prop, value, receiver) => {
 			const into = handIn(maker, value);
 			const from = receiverOf(receiver);
+			const snap = from === original ? runSnap() : null;
+			if (snap !== null) return write(prop, into, runReceiver(snap, from), rawContent(snap, original), viewOf(snap, original));
 			const done = isProxy ? asMaker(() => Reflect.set(original, prop, into, from), false) : write(prop, into, from);
 			if (from === original) sync(prop, reported(exec(() => Reflect.getOwnPropertyDescriptor(original, prop))));
 			return done;
 		},
 		has: (_shadow, prop) => {
 			if (inheritedPrivate(owner.____slothlet, original, prop)?.privateHidden(prop)) return false;
+			const snap = runSnap();
+			if (snap !== null) return Reflect.has(rawContent(snap, original), prop);
 			return exec(() => Reflect.has(original, prop));
 		},
 		deleteProperty: (_shadow, prop) => {
+			const snap = runSnap();
+			if (snap !== null) return Reflect.deleteProperty(viewOf(snap, original), prop);
 			const done = exec(() => Reflect.deleteProperty(original, prop));
 			if (done) sync(prop, undefined);
 			return done;
 		},
 		ownKeys: () => {
 			if (!exec(() => Reflect.isExtensible(original))) settle();
-			const keys = exec(() => Reflect.ownKeys(original));
+			const snap = Reflect.isExtensible(shadow) ? runSnap() : null;
+			const keys = snap !== null ? Reflect.ownKeys(rawContent(snap, original)) : exec(() => Reflect.ownKeys(original));
 			// The shadow was just settled to hold exactly these keys; they are listed in the original's order, as the
 			// original lists them, not in the order the shadow came to hold them.
 			if (!Reflect.isExtensible(shadow)) return keys;
@@ -1864,7 +2140,11 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 			return keys;
 		},
 		getOwnPropertyDescriptor: (_shadow, prop) => {
-			const descriptor = exec(() => Reflect.getOwnPropertyDescriptor(original, prop));
+			const snap = runSnap();
+			const descriptor =
+				snap !== null
+					? Reflect.getOwnPropertyDescriptor(rawContent(snap, original), prop)
+					: exec(() => Reflect.getOwnPropertyDescriptor(original, prop));
 			if (!Reflect.isExtensible(shadow) || !exec(() => Reflect.isExtensible(original))) {
 				settle();
 				return Reflect.getOwnPropertyDescriptor(shadow, prop);
@@ -1881,6 +2161,8 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 			if ("value" in descriptor) into.value = handIn(maker, descriptor.value);
 			if ("get" in descriptor) into.get = handIn(maker, descriptor.get);
 			if ("set" in descriptor) into.set = handIn(maker, descriptor.set);
+			const snap = runSnap();
+			if (snap !== null) return Reflect.defineProperty(viewOf(snap, original), prop, into);
 			const done = exec(() => Reflect.defineProperty(original, prop, into));
 			if (done) sync(prop, reported(exec(() => Reflect.getOwnPropertyDescriptor(original, prop))));
 			return done;
@@ -1910,7 +2192,7 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 	};
 	standIn = new NativeProxy(shadow, handler);
 	WeakMapMethods.set(made, original, standIn);
-	WeakMapMethods.set(STAND_IN_RECORDS, standIn, { maker, owner, original });
+	WeakMapMethods.set(STAND_IN_RECORDS, standIn, inRun === null ? { maker, owner, original } : { maker, owner, original, snap: inRun });
 	if (!asNode) recordStandInOrigin(standIn);
 	// A leaf's own function stays recognisable as that leaf when it is handed over (see handedLeafFunctions).
 	const leaf = WeakMapMethods.get(trustedRootOwn.implWrappers, original);
@@ -2161,6 +2443,46 @@ function carryTo(value, reader, slothlet) {
 		// A value that refuses to be described is handed on as it is.
 		return value;
 	}
+}
+
+/**
+ * Each run's view of an object `new` made through a class's view in the run (see `constructedView` in
+ * `handlers/unified-wrapper/run`), with what it reads through and how to make the run's view of that object as another
+ * reader holds it. Such a view reaches another module, or the host, as the run's view of what the object itself would
+ * reach it as: the module that made the object reads its own object behind it (its own class's prototype), another
+ * module its crossing.
+ * @type {WeakMap<object, {made: object, remake: function(object): object, family: Array<object>}>}
+ * @private
+ */
+const RUN_INSTANCE_VIEWS = new WeakMap();
+
+/**
+ * Whether two values stand for one object to one reader: the same value, or crossings of the same object made for
+ * functions that share their views of other modules' values (see {@link crossKey}).
+ * @param {*} a - A value.
+ * @param {*} b - Another.
+ * @returns {boolean} True when they do.
+ * @private
+ */
+function sameCrossing(a, b) {
+	if (a === b) return true;
+	const left = WeakMapMethods.get(CROSSINGS, a);
+	const right = WeakMapMethods.get(CROSSINGS, b);
+	return left !== undefined && right !== undefined && left.original === right.original && crossKey(left.reader) === crossKey(right.reader);
+}
+
+/**
+ * A run's view of an instance ({@link RUN_INSTANCE_VIEWS}) as a reader gets it: the run's view of what the object it
+ * reads through reaches that reader as, by `convert`. The view itself when that is unchanged.
+ * @param {object} value - The run's view.
+ * @param {function(object): *} convert - How the object it reads through reaches the reader.
+ * @returns {*} What the reader gets.
+ * @private
+ */
+function runInstanceTo(value, convert) {
+	const entry = WeakMapMethods.get(RUN_INSTANCE_VIEWS, value);
+	const handed = convert(entry.made);
+	return handed === entry.made ? value : entry.remake(handed);
 }
 
 /**
@@ -2717,6 +3039,8 @@ function needsCrossing(value, slothlet = null) {
  */
 function crossTo(value, reader, slothlet, from = null) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	// A run's view of an instance reaches the reader as the run's view of what the object itself reaches it as.
+	if (WeakMapMethods.has(RUN_INSTANCE_VIEWS, value)) return runInstanceTo(value, (made) => crossTo(made, reader, slothlet, from));
 	const crossing = WeakMapMethods.get(CROSSINGS, value);
 	if (crossing) {
 		value = crossing.original;
@@ -3507,6 +3831,9 @@ export function MembraneLayer(Base) {
 					SEALED_SHELL_READER,
 					behindGivenView,
 					STAND_IN_RECORDS,
+					methodHolderOf,
+					isCallerView,
+					runProxyView,
 					INBOUND_VIEWS,
 					searchDepth,
 					searchBudget,
@@ -3519,6 +3846,8 @@ export function MembraneLayer(Base) {
 					knownPrototype,
 					carryTo,
 					CROSSINGS,
+					RUN_INSTANCE_VIEWS,
+					sameCrossing,
 					guardOn,
 					uncross,
 					CROSSING_ORIGINS,
@@ -3572,6 +3901,10 @@ export function MembraneLayer(Base) {
 					readGateDecision = methods.read.gateDecision;
 					readGateFor = methods.read.gateFor;
 					runAsMaker = methods.run.asMaker;
+					snapshotBarrier = methods.run.snapshotBarrier;
+					selfMemberView = methods.self.memberView;
+					runViewNode = methods.run.runViewNode;
+					runningRecord = methods.run.runningRecord;
 					runningLeafOf = methods.run.runningLeafOf;
 					runsForHander = methods.run.runsForHander;
 					runsNoModuleCode = methods.run.runsNoModuleCode;
@@ -3702,8 +4035,25 @@ export function MembraneLayer(Base) {
 				if (caller !== null && asOneModule(slothlet, caller, wrapper)) return args;
 				let result = args;
 				for (let index = 0; index < args.length; index++) {
-					const value = args[index];
+					let value = args[index];
 					if (value === null || (typeof value !== "object" && typeof value !== "function")) continue;
+					// A view the caller holds of an instance kept on a node reaches the module owning the instance's class as
+					// the instance the view stands for, as the instance itself would (#1122).
+					const instance = caller === null ? null : classOwnerInstance(slothlet, value, wrapper);
+					if (instance !== null) {
+						const view = value;
+						value = instance;
+						noteViewedForm(instance, view);
+						if (isRawRunView(instance)) noteViewedForm(rawBehind(instance), view);
+						const behind = WeakMapMethods.get(CROSSINGS, instance)?.original;
+						if (behind !== undefined) noteViewedForm(behind, view);
+						const original = WeakMapMethods.get(STAND_IN_RECORDS, behind ?? instance)?.original;
+						if (original !== undefined) noteViewedForm(original, view);
+						if (result === args) result = copyList(args);
+						result[index] = value;
+						// The object itself, kept as it is, or the run's view of it, is the module's own instance: it needs no crossing.
+						if (behind === undefined && original === undefined) continue;
+					}
 					let from = caller;
 					if (caller === null) {
 						// The host's own values are handed in as they are. What a module's call returned to the host, passed on as it
@@ -3712,7 +4062,7 @@ export function MembraneLayer(Base) {
 							WeakMapMethods.get(HOST_HANDED, value) ??
 							(typeof value === "object" ? WeakMapMethods.get(HOST_HANDED, runtime_unwrapClassInstance(value)) : null) ??
 							null;
-						if (from === null && !WeakMapMethods.has(CROSSINGS, value)) continue;
+						if (from === null && !WeakMapMethods.has(CROSSINGS, value) && !WeakMapMethods.has(RUN_INSTANCE_VIEWS, value)) continue;
 					} else {
 						// What the caller holds as itself is its own: handed back to it later, it is the value again.
 						recordOrigin(value, caller);

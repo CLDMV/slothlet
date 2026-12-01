@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T12:59:33-08:00 (1796072373)
+ *	@Last modified time: 2026-11-30T23:07:19-08:00 (1796108839)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3054,6 +3054,15 @@ export class ApiManager extends ComponentBase {
 	 * await this.restoreApiPath("plugins", "plugins-core");
 	 */
 	async restoreApiPath(apiPath, moduleID) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#restoreApiPathNow(apiPath, moduleID));
+	}
+
+	/**
+	 * The body of {@link ApiManager#restoreApiPath}.
+	 * @private
+	 */
+	async #restoreApiPathNow(apiPath, moduleID) {
 		// A defensive rollback fallback: its call sites are the "getCurrentValue returned undefined" else in each
 		// removeApiComponent restore path and the reload "zero affected caches" fallback (a reload after the base
 		// module itself was removed). The suite drives it directly.
@@ -3591,6 +3600,15 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+	}
+
+	/**
+	 * The body of {@link ApiManager#addApiComponent}.
+	 * @private
+	 */
+	async #addApiComponentNow(params) {
 		// A call with no params is refused by the path validation below, as one with an empty apiPath is.
 		const { apiPath, folderPath, options = {}, versionConfig = null } = params || {};
 		// The module code making the add, when an entry point captured it before an await lost it: the live runtime
@@ -5196,6 +5214,15 @@ export class ApiManager extends ComponentBase {
 	 * await manager.removeApiComponent("plugins-core", { scopedApiPath: "plugins.tools" }); // just that node
 	 */
 	async removeApiComponent(pathOrModuleId, options = {}) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#removeApiComponentNow(pathOrModuleId, options));
+	}
+
+	/**
+	 * The body of {@link ApiManager#removeApiComponent}.
+	 * @private
+	 */
+	async #removeApiComponentNow(pathOrModuleId, options = {}) {
 		const recordHistory = options.recordHistory !== false;
 		if (typeof pathOrModuleId !== "string" || !pathOrModuleId) {
 			throw new this.SlothletError("INVALID_ARGUMENT", {
@@ -5986,6 +6013,15 @@ export class ApiManager extends ComponentBase {
 	 * await manager.reloadApiComponent({ apiPath: "plugins" });
 	 */
 	async reloadApiComponent(params) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadApiComponentNow(params));
+	}
+
+	/**
+	 * The body of {@link ApiManager#reloadApiComponent}.
+	 * @private
+	 */
+	async #reloadApiComponentNow(params) {
 		const { apiPath, moduleID, options } = params || {};
 		if (!this.slothlet || !this.slothlet.isLoaded) {
 			throw new this.SlothletError(this.slothlet?.____ended === true ? "INSTANCE_SHUT_DOWN" : "INSTANCE_NOT_LOADED", {
@@ -6154,6 +6190,15 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	async _reloadByApiPath(apiPath, options = {}) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadByApiPathNow(apiPath, options));
+	}
+
+	/**
+	 * The body of {@link ApiManager#_reloadByApiPath}.
+	 * @private
+	 */
+	async #reloadByApiPathNow(apiPath, options = {}) {
 		this.slothlet.debug("reload", {
 			key: "DEBUG_MODE_RELOADING_BY_API_PATH",
 			apiPath

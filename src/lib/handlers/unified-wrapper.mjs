@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T12:59:36-08:00 (1796072376)
+ *	@Last modified time: 2026-12-01T02:28:06-08:00 (1796120886)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -308,7 +308,13 @@ setHandedOutCheck(
 	(value) =>
 		value !== null &&
 		(typeof value === "object" || typeof value === "function") &&
-		(WeakMapMethods.has(STAND_IN_RECORDS, value) || WeakMapMethods.has(CROSSINGS, value) || isPrototypeHandle(value))
+		(WeakMapMethods.has(STAND_IN_RECORDS, value) ||
+			WeakMapMethods.has(CROSSINGS, value) ||
+			// A run's view of an instance is handed out as the reader holds the object behind it (see `constructedView`).
+			WeakMapMethods.has(RUN_INSTANCE_VIEWS, value) ||
+			// A view handed back to the caller that handed it is already the caller's (#1122).
+			isCallerView(value) ||
+			isPrototypeHandle(value))
 );
 
 // A crossing view of the class prototype guard stands for the value too: what the caller handed is what is looked into.
@@ -701,6 +707,8 @@ let isPrototypeHandle,
 	implToAdopt,
 	knownPrototype,
 	CROSSINGS,
+	RUN_INSTANCE_VIEWS,
+	isCallerView,
 	uncross,
 	viewedNodeWrapper,
 	holdsSlottedData,
@@ -789,6 +797,15 @@ function nodeBehind(value) {
  */
 function registerFrameworkMember(member, slothlet, name) {
 	return M.rules.registerFrameworkMember(member, slothlet, name);
+}
+
+/**
+ * Forwards to the Run layer's `asFrameworkOp`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function asFrameworkOp(slothlet, operation) {
+	return M.run.asFrameworkOp(slothlet, operation);
 }
 
 /**
@@ -1126,6 +1143,8 @@ class UnifiedWrapper extends TrapsLayer(
 			SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
 			STAND_INS = methods.views.STAND_INS;
 			CROSSINGS = methods.membrane.CROSSINGS;
+			RUN_INSTANCE_VIEWS = methods.membrane.RUN_INSTANCE_VIEWS;
+			isCallerView = methods.membrane.isCallerView;
 			INBOUND_VIEWS = methods.membrane.INBOUND_VIEWS;
 			attributeResult = methods.membrane.attributeResult;
 			handedArgumentsOf = methods.membrane.handedArgumentsOf;
@@ -1912,6 +1931,7 @@ export function internals(consumer) {
 				selfModuleCeilings,
 				selfModuleReader,
 				takeRunWrite,
+				asFrameworkOp,
 				unwrapSelfView,
 				settleStandInChanges,
 				nodeVersion,
