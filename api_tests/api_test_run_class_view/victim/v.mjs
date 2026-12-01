@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T20:46:15-08:00 (1796100375)
+ *	@Last modified time: 2026-12-01T00:53:53-08:00 (1796115233)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -89,4 +89,13 @@ export function tagOf(x) {
  */
 export function isVault(x) {
 	return x instanceof Vault;
+}
+
+/**
+ * Hand a value back as the class's own file holds it.
+ * @param {*} x - The value.
+ * @returns {*} The value.
+ */
+export function echo(x) {
+	return x;
 }
