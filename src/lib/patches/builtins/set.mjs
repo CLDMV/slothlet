@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:49:47-08:00 (1796104187)
+ *	@Last modified time: 2026-12-01T00:46:07-08:00 (1796114767)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,7 +28,7 @@ export default [
 			forEach: "read",
 			values: "read",
 			keys: "read",
-			"[Symbol.iterator]": "read",
+			"Symbol.iterator": "read",
 			union: "read",
 			intersection: "read",
 			difference: "read",
@@ -38,6 +38,6 @@ export default [
 			isDisjointFrom: "read"
 		},
 		getters: { size: "read" },
-		generic: ["[Symbol.toStringTag]"]
+		generic: ["Symbol.toStringTag"]
 	}
 ];
