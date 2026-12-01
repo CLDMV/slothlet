@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:16:38-08:00 (1796116598)
+ *	@Last modified time: 2026-12-01T01:46:52-08:00 (1796118412)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1071,19 +1071,54 @@ function privateCallReceiver(node) {
 }
 
 /**
- * The receiver a method read through a run's view runs with: the view itself, so what it reads and writes is the
+ * The instance a method called on one of a run's views runs on, for a view of a node fronting an instance of a class
+ * that declares `#private` fields (see {@link privateCallReceiver}); null for any other receiver.
+ * @param {*} thisArg - The receiver the method was called with.
+ * @returns {object|null} The instance.
+ * @private
+ */
+function privateCallReceiverOf(thisArg) {
+	if (thisArg === null || (typeof thisArg !== "object" && typeof thisArg !== "function")) return null;
+	if (!WeakMapMethods.has(RUN_VIEW_REALS, thisArg)) return null;
+	return privateCallReceiver(WeakMapMethods.get(RUN_VIEW_REALS, thisArg));
+}
+
+/**
+ * Call a method a run's view hands out. It runs with the view itself as `this`, so what it reads and writes is the
  * run's, except for an instance of a class that declares `#private` fields, whose methods run on the instance itself
  * (the object the node the view reads through fronts), where the private fields are: whichever version of the method
  * the run reads, the one it held at the start included. Its public members still read as of the run's start through
- * the view; what such a method changes through `this` is the instance's.
- * @param {*} thisArg - The receiver the method was called with.
- * @returns {*} The receiver it runs with.
+ * the view; what such a method changes through `this` is the instance's. Run on the instance, the instance itself, as a
+ * method returning `this` hands it back, is the view it was called on, and anything else it returns reaches the caller
+ * as outside a run.
+ * @param {Function} method - The method.
+ * @param {*} thisArg - The receiver it was called with.
+ * @param {Array<*>} args - The arguments.
+ * @returns {*} What the caller gets.
  * @private
  */
-function runViewReceiver(thisArg) {
-	if (thisArg === null || (typeof thisArg !== "object" && typeof thisArg !== "function")) return thisArg;
-	if (!WeakMapMethods.has(RUN_VIEW_REALS, thisArg)) return thisArg;
-	return privateCallReceiver(WeakMapMethods.get(RUN_VIEW_REALS, thisArg)) ?? thisArg;
+function callOnRunView(method, thisArg, args) {
+	const instance = privateCallReceiverOf(thisArg);
+	if (instance === null) return Reflect.apply(method, thisArg, args);
+	return privateCallResult(Reflect.apply(method, instance, args), instance, thisArg);
+}
+
+/**
+ * What a method that ran on the instance behind one of a run's views (see {@link callOnRunView}) hands its caller: the
+ * instance, as the method returned it or as it comes back through its node or the runtime's wrapper of it, is the view
+ * the method was called on; anything else is what the method returned.
+ * @param {*} result - What the method returned.
+ * @param {object} instance - The instance it ran on.
+ * @param {object} thisArg - The view it was called on.
+ * @returns {*} What the caller gets.
+ * @private
+ */
+function privateCallResult(result, instance, thisArg) {
+	if (result === null || (typeof result !== "object" && typeof result !== "function")) return result;
+	if (result === instance) return thisArg;
+	const impl = nodeWrapperOf(result)?.____slothletInternal?.impl;
+	if (impl !== null && impl !== undefined && typeof impl === "object" && layerUnderlying(impl) === instance) return thisArg;
+	return runtime_unwrapClassInstance(result) === instance ? thisArg : result;
 }
 
 /**
@@ -1307,7 +1342,7 @@ function runViewFunction(fn) {
 		// and what it writes stays in the run, as a method called on a copy of an object works on the copy.
 		handed = new NativeProxy(fn, {
 			__proto__: null,
-			apply: (target, thisArg, args) => Reflect.apply(target, runViewReceiver(thisArg), args)
+			apply: (target, thisArg, args) => callOnRunView(target, thisArg, args)
 		});
 		WeakMapMethods.set(RUN_VIEW_FUNCTIONS, fn, handed);
 	}
@@ -2207,12 +2242,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
 						// the run's views is the node that view reads through.
 						if (forked()) {
+							// A `#private` class's method runs on the instance itself there too (see callOnRunView).
+							const instance = privateCallReceiverOf(thisArg);
+							if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
 							const receiver = WeakMapMethods.has(RUN_OF_VIEW, thisArg)
 								? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg)
 								: thisArg;
 							return Reflect.apply(current(), receiver, args);
 						}
-						return runResult(throughRunView(() => Reflect.apply(real, runViewReceiver(thisArg), args)));
+						let instance = null;
+						const result = throughRunView(() => {
+							instance = privateCallReceiverOf(thisArg);
+							return Reflect.apply(real, instance ?? thisArg, args);
+						});
+						// Run on the instance, what it returns reaches the caller as outside a run (see callOnRunView).
+						return instance === null ? runResult(result) : privateCallResult(result, instance, thisArg);
 					},
 					// `new` on the view makes a real instance of the class (the class's own prototype) and hands out the run's view
 					// of it, which reads what the run wrote to the prototype (see constructedView). A subclass's own constructor
