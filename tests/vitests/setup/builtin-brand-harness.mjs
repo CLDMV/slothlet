@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:21:16-08:00 (1796106076)
+ *	@Last modified time: 2026-12-01T00:46:28-08:00 (1796114788)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -216,7 +216,32 @@ export function familySuite(name, rows, options = {}) {
 }
 
 /**
- * Put a recording function in place of every own method and getter of `host`, each calling what it replaced.
+ * Whether the recording function was called by the owner's own code on its own object (its `reset` and `state`, which
+ * the reader routes call around the brand call): plain JavaScript hands the owner's object to those functions too, so
+ * only the other calls are recorded.
+ * @returns {boolean} True when an owner file is on the stack.
+ */
+function byOwner() {
+	// The recording functions may stand on String.prototype itself: read the stack with the natives taken at load, and
+	// answer false while a check is already running.
+	if (checkingOwner) return false;
+	checkingOwner = true;
+	try {
+		const stack = Reflect.get(new NativeError(), "stack");
+		return typeof stack === "string" && Reflect.apply(stringIncludes, stack, ["/owner/owner.mjs"]);
+	} finally {
+		checkingOwner = false;
+	}
+}
+
+/** The natives {@link byOwner} reads with, taken before any recording function is put in place. */
+const NativeError = Error;
+const stringIncludes = String.prototype.includes;
+let checkingOwner = false;
+
+/**
+ * Put a recording function in place of every own method and getter of `host`, each calling what it replaced. Calls
+ * the owner's own code makes on its own object are not recorded (see {@link byOwner}).
  * @param {object} host - A prototype or namespace.
  * @param {Array<*>} seen - Receives every receiver and argument.
  * @returns {() => void} Puts every replaced descriptor back.
@@ -233,7 +258,7 @@ export function recordMembers(host, seen) {
 				...previous,
 				value: {
 					[fn.name](...args) {
-						seen.push(this, ...args);
+						if (!byOwner()) seen.push(this, ...args);
 						return Reflect.apply(fn, this, args);
 					}
 				}[fn.name]
@@ -243,7 +268,7 @@ export function recordMembers(host, seen) {
 			Reflect.defineProperty(host, key, {
 				...previous,
 				get() {
-					seen.push(this);
+					if (!byOwner()) seen.push(this);
 					return Reflect.apply(get, this, []);
 				}
 			});
