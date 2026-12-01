@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:33:26-08:00 (1796103206)
+ *	@Last modified time: 2026-12-01T01:38:38-08:00 (1796117918)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,7 @@
  * @module api_tests/api_test_builtin_brand/lib/caller
  */
 
-import { NODE_ROUTE_SKIPS, brandCall, memberCall, outcome, rawCount, takeCallbackSeen } from "./brand-rows.mjs";
+import { NODE_ROUTE_SKIPS, brandCall, isOpaqueData, memberCall, outcome, rawCount, takeCallbackSeen } from "./brand-rows.mjs";
 
 /**
  * Build a caller's functions over its `self`.
@@ -45,7 +45,7 @@ export function callerFor(self) {
 	 * @param {object} row - The row.
 	 * @param {string} route - `"self"`, `"handed"` or `"frozen"`.
 	 * @param {string} [part] - `"member"` or `"brand"` to run only that half (a run keeps its own copy between them).
-	 * @returns {Promise<object>} `{ member, memberState, brand, brandState, callbackRaw }`.
+	 * @returns {Promise<object>} `{ member, memberState, brand, brandState, callbackRaw, holdsRaw, asIs }`.
 	 */
 	async function brand(row, route, part) {
 		const out = {};
@@ -63,7 +63,10 @@ export function callerFor(self) {
 		// The owner's raw object reaching a callback counts only when the caller doesn't hold it itself.
 		const callbackRaw = rawCount(takeCallbackSeen().filter((value) => value !== target));
 		const brandState = await self.owner.state(row.kind);
-		return { ...out, brand: result, brandState, callbackRaw };
+		// Whether the caller holds the owner's object itself, and whether it is of a kind slothlet passes on as it is
+		// (see isOpaqueData). Both are told by identity and kind here, inside the caller.
+		const holdsRaw = rawCount([target]) === 1;
+		return { ...out, brand: result, brandState, callbackRaw, holdsRaw, asIs: holdsRaw && isOpaqueData(target) };
 	}
 
 	return { brand };
