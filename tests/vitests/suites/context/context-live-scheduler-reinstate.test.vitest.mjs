@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:26-08:00 (1795869086)
+ *	@Last modified time: 2026-11-30T11:55:56-08:00 (1796068556)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,7 +29,8 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 
 const ROOT = path.join(process.cwd(), "tmp", "context-live-scheduler-reinstate");
-const LAYERS = Symbol.for("slothlet.boundaryPatch.layers");
+// The schedulers as they are before any instance patches them, which is what a write-back puts in place.
+const BEFORE = { nextTick: process.nextTick, setImmediate: globalThis.setImmediate };
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
@@ -75,8 +76,8 @@ describe("live runtime: a scheduler written back over the patch", () => {
 		// A module call puts the wrapper back if the test runner has written over it already.
 		await api.probe.noop();
 		const wrapper = process.nextTick;
-		const below = globalThis[LAYERS].get(wrapper)?.below;
-		expect(typeof below).toBe("function");
+		const below = BEFORE.nextTick;
+		expect(wrapper).not.toBe(below);
 		return { wrapper, below };
 	}
 
@@ -97,8 +98,8 @@ describe("live runtime: a scheduler written back over the patch", () => {
 	it("a write-back the host made read-only is left as it is, and the call still runs", async () => {
 		await api.probe.noop();
 		const wrapper = globalThis.setImmediate;
-		const below = globalThis[LAYERS].get(wrapper)?.below;
-		expect(typeof below).toBe("function");
+		const below = BEFORE.setImmediate;
+		expect(wrapper).not.toBe(below);
 		const descriptor = Object.getOwnPropertyDescriptor(globalThis, "setImmediate");
 		Object.defineProperty(globalThis, "setImmediate", { value: below, writable: false, enumerable: true, configurable: true });
 		try {
@@ -112,8 +113,7 @@ describe("live runtime: a scheduler written back over the patch", () => {
 
 	it("a write-back behind a getter is not read through the getter, and the call still runs", async () => {
 		await api.probe.noop();
-		const wrapper = globalThis.setImmediate;
-		const below = globalThis[LAYERS].get(wrapper)?.below;
+		const below = BEFORE.setImmediate;
 		const descriptor = Object.getOwnPropertyDescriptor(globalThis, "setImmediate");
 		let reads = 0;
 		Object.defineProperty(globalThis, "setImmediate", {
