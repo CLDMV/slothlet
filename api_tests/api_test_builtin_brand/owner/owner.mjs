@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:33:26-08:00 (1796103206)
+ *	@Last modified time: 2026-12-01T01:38:38-08:00 (1796117918)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,7 @@
  * @module api_tests/api_test_builtin_brand/owner/owner
  */
 
-import { MAKE, RAW_MARK, resetInPlace, shape } from "../lib/brand-rows.mjs";
+import { MAKE, markRaw, resetInPlace, shape } from "../lib/brand-rows.mjs";
 
 export const map = MAKE.map();
 export const registry = MAKE.registry();
@@ -45,16 +45,8 @@ const VALUES = { map, registry, set, weakMap, weakSet, weakRef, date, ab, sab, u
 /** Every value again, as members of a frozen object: a reader reaches them through stand-ins a closed object holds. */
 export const frozen = Object.freeze({ ...VALUES });
 
-/**
- * Mark a raw object of the owner's, so a function that receives it can tell.
- * @param {object} value - The object.
- * @returns {object} The object.
- */
-function mark(value) {
-	Object.defineProperty(value, RAW_MARK, { value: true });
-	return value;
-}
-for (const value of [...Object.values(VALUES), u8.buffer, dv.buffer, i32.buffer]) mark(value);
+// Note every raw object of the owner's, so a function that receives one can tell (by identity: a copy is not one).
+for (const value of [...Object.values(VALUES), u8.buffer, dv.buffer, i32.buffer]) markRaw(value);
 
 /**
  * Put one value back into its starting state.
@@ -90,7 +82,7 @@ export function hand(kind) {
  * @returns {object} The value.
  */
 export function fresh(kind) {
-	return mark(MAKE[kind]());
+	return markRaw(MAKE[kind]());
 }
 
 /**

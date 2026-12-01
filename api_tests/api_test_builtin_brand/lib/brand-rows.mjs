@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:33:26-08:00 (1796103206)
+ *	@Last modified time: 2026-12-01T01:38:38-08:00 (1796117918)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,8 +29,37 @@ import { types } from "node:util";
 
 const TypedArray = Object.getPrototypeOf(Uint8Array);
 
-/** The own key the owner marks each of its raw objects with, so a function that receives one can tell. */
-export const RAW_MARK = Symbol.for("cldmv.test.builtinBrand.raw");
+/**
+ * The owner's raw objects, told by identity: a `WeakSet` kept on the global object under a `Symbol.for` key, so the
+ * copy of this file slothlet loads for the owner and the copy the harness imports share it. A copy of one of these
+ * objects (a run's own copy, say) is not in it, where an own marker would have been copied with the object. The set's
+ * `add` and `has` are taken by whichever copy makes it first (the harness, before any instance installs anything).
+ * @type {{add: function(object): void, has: function(*): boolean}}
+ */
+const RAW_OBJECTS = (() => {
+	const key = Symbol.for("cldmv.test.builtinBrand.rawObjects");
+	const known = Reflect.get(globalThis, key);
+	if (known !== undefined) return known;
+	const set = new WeakSet();
+	const add = WeakSet.prototype.add;
+	const has = WeakSet.prototype.has;
+	const objects = Object.freeze({
+		add: (value) => void Reflect.apply(add, set, [value]),
+		has: (value) => Reflect.apply(has, set, [value])
+	});
+	Reflect.defineProperty(globalThis, key, { value: objects });
+	return objects;
+})();
+
+/**
+ * Note an object as one of the owner's raw objects.
+ * @param {object} value - The object.
+ * @returns {object} The object.
+ */
+export function markRaw(value) {
+	RAW_OBJECTS.add(value);
+	return value;
+}
 
 /** Values the fixture's callbacks were called with. */
 const CALLBACK_SEEN = [];
@@ -46,7 +75,7 @@ function note(receiver, args) {
 }
 
 /**
- * How many of the given values are an owner's raw object (not a Proxy, carrying {@link RAW_MARK}).
+ * How many of the given values are an owner's raw object (not a Proxy, noted with {@link markRaw}).
  * @param {Array<*>} values - The values.
  * @returns {number} The count.
  */
@@ -55,9 +84,27 @@ export function rawCount(values) {
 	for (const value of values) {
 		if ((typeof value !== "object" && typeof value !== "function") || value === null) continue;
 		if (types.isProxy(value)) continue;
-		if (Object.prototype.hasOwnProperty.call(value, RAW_MARK)) count++;
+		if (RAW_OBJECTS.has(value)) count++;
 	}
 	return count;
+}
+
+/**
+ * Whether a value is of a kind whose internal data holds no reference to another object (a date, a regular expression,
+ * a buffer, a typed array, a `DataView`, a boxed primitive): slothlet passes such a value from one module to another as
+ * it is when it has no member of its own beyond its kind's (the fixture's values have none).
+ * @param {*} value - The value.
+ * @returns {boolean} True for such a kind.
+ */
+export function isOpaqueData(value) {
+	if ((typeof value !== "object" && typeof value !== "function") || value === null || types.isProxy(value)) return false;
+	return (
+		types.isDate(value) ||
+		types.isRegExp(value) ||
+		types.isAnyArrayBuffer(value) ||
+		types.isArrayBufferView(value) ||
+		types.isBoxedPrimitive(value)
+	);
 }
 
 /**
