@@ -46,8 +46,8 @@ const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) => ["full", "partial"].map((isolation) => ({ mode, runtime, isolation })))
 );
 
-// What gives a run a tree of its own, run in the run. `reload(path)` of a path of the base module reads the base again,
-// in or out of a run: its answers are the instance's for the same steps outside any run (see instanceRead).
+// What gives a run a tree of its own, run in the run. `reload(path)` of a path of the base module reads the base again:
+// its answers are those of a run that already had a tree of its own when the change was made (see forkedRead).
 const TRIGGERS = {
 	"api.add": [(api) => api.slothlet.api.add("extra", EXTRA, { id: "extra" }), false],
 	"api.remove": [(api) => api.slothlet.api.remove("other"), false],
@@ -57,9 +57,9 @@ const TRIGGERS = {
 const define = (target, name, value) =>
 	`Object.defineProperty(${target}, '${name}', { value: ${value}, writable: true, enumerable: true, configurable: true })`;
 
-// name → [the host's write through `api`, the read of what it wrote, a write made before the run (optional)]. A Map or
-// Set node is replaced as a member of its module; a member written on the Map or Set itself (`map.label = …`,
-// `map.set(…)`) is a write on the object the node hands out, not through the api, and is not covered here.
+// name → [the host's write through `api`, the read of what it wrote, a write made before the run (optional)]: members,
+// prototypes and closings at the root, on a module's node and below it, and changes made on a built-in object a node
+// hands out (a `Map`, a `Set`, a `Date`, a typed array), through its own methods or on the object itself.
 const WRITES = {
 	rootSet: ["self.hostRoot = { a: 1 }", "self.hostRoot.a"],
 	rootDeep: ["(self.hostRoot = { a: { b: 1 } }, self.hostRoot.a.b = 2)", "self.hostRoot.a.b"],
@@ -81,7 +81,45 @@ const WRITES = {
 	arrayReplace: ["self.data.list = [7]", "[...self.data.list]"],
 	arrayDefine: [define("self.data.list", "tag", 4), "self.data.list.tag"],
 	mapReplace: ["self.data.map = new Map([['k', 2]])", "self.data.map.get('k')"],
-	setNodeReplace: ["self.data.set = new Set([2])", "[...self.data.set]"]
+	setNodeReplace: ["self.data.set = new Set([2])", "[...self.data.set]"],
+	protoRoot: ["Object.setPrototypeOf(self, { inherited: 1 })", "self.inherited"],
+	protoModule: ["Object.setPrototypeOf(self.data, { inherited: 1 })", "self.data.inherited"],
+	protoObject: ["Object.setPrototypeOf(self.data.cfg, { inherited: 1 })", "self.data.cfg.inherited"],
+	protoArray: ["Object.setPrototypeOf(self.data.list, { inherited: 1 })", "self.data.list.inherited"],
+	closeModule: ["Object.preventExtensions(self.data)", "Object.isExtensible(self.data)"],
+	closeObject: ["Object.preventExtensions(self.data.cfg.nested)", "Object.isExtensible(self.data.cfg.nested)"],
+	sealObject: ["Object.seal(self.data.cfg.nested)", "[Object.isSealed(self.data.cfg.nested), Object.isFrozen(self.data.cfg.nested)]"],
+	freezeObject: ["Object.freeze(self.data.cfg.nested)", "Object.isFrozen(self.data.cfg.nested)"],
+	freezeArray: ["Object.freeze(self.data.list)", "Object.isFrozen(self.data.list)"],
+	mapSet: ["self.data.map.set('k', 3)", "[...self.data.map]"],
+	mapDeleteEntry: ["self.data.map.delete('k')", "[...self.data.map]"],
+	mapClear: ["self.data.map.clear()", "self.data.map.size"],
+	mapLabel: ["self.data.map.label = 'x'", "self.data.map.label"],
+	mapDefine: [define("self.data.map", "tag", 4), "self.data.map.tag"],
+	mapDeleteMember: ["delete self.data.map.tag0", "'tag0' in self.data.map"],
+	setAdd: ["self.data.set.add(3)", "[...self.data.set]"],
+	setDeleteEntry: ["self.data.set.delete(1)", "[...self.data.set]"],
+	setLabel: ["self.data.set.label = 'x'", "self.data.set.label"],
+	setDefine: [define("self.data.set", "tag", 4), "self.data.set.tag"],
+	dateSet: ["self.data.date.setTime(5)", "self.data.date.getTime()"],
+	bytesIndex: ["self.data.bytes[0] = 9", "[...self.data.bytes]"],
+	bytesFill: ["self.data.bytes.fill(4)", "[...self.data.bytes]"]
+};
+
+// Changes module code makes through `self` (`writer.change(name)`), name → what `writer.look(name)` then reads, as
+// plain JS reads it, and as it read before the change, and whether a full-isolation run is covered. A full-isolation
+// run keeps them; partial isolation lets them reach the instance. A closing made through a full-isolation run's `self`
+// is not read back through `self` even before the run has a tree of its own, which is not this file's concern.
+const SELF_CHANGES = {
+	proto: [1, undefined, true],
+	preventExtensions: [false, true, false],
+	seal: [true, false, false],
+	freeze: [true, false, false],
+	mapSet: [3, 1, true],
+	mapLabel: ["m", undefined, true],
+	setAdd: [true, false, true],
+	date: [5, 0, true],
+	bytes: [9, 1, true]
 };
 
 /**
@@ -137,22 +175,48 @@ describe.each(CONFIGS)(
 		}
 
 		/**
-		 * What the instance reads after `before`, `write` and `own`, all made outside any run, on an instance of its own.
-		 * @param {string|undefined} before - The write made first.
+		 * What a run reads after `write` and `own` when the run already had a tree of its own before `write` (an
+		 * `api.slothlet.api.add()` first), on an instance of its own: the answer for a trigger that reads the base again.
+		 * @param {string|undefined} before - The write made before the run.
 		 * @param {string} write - The write.
 		 * @param {function(object): Promise<*>} own - The change to the tree.
 		 * @param {string} read - The read.
 		 * @returns {Promise<*>} The read.
 		 */
-		async function instanceRead(before, write, own, read) {
+		async function forkedRead(before, write, own, read) {
 			const other = await slothlet({ base: BASE, mode, runtime, silent: true, scope: { isolation } });
 			try {
 				await other.writer.warm();
 				if (before) evaluate(other, before);
-				evaluate(other, write);
-				await own(other);
-				await other.data.ready();
-				return evaluate(other, read);
+				return await other.slothlet.context.run({}, async () => {
+					await other.slothlet.api.add("extra", EXTRA, { id: "extra" });
+					evaluate(other, write);
+					await own(other);
+					await other.data.ready();
+					return evaluate(other, read);
+				});
+			} finally {
+				await other.slothlet.shutdown();
+			}
+		}
+
+		/**
+		 * What module code reads through `self` after `writer.change(name)` and `own` in a run that already had a tree of
+		 * its own before the change, on an instance of its own (see {@link forkedRead}).
+		 * @param {string} name - The change.
+		 * @param {function(object): Promise<*>} own - The change to the tree.
+		 * @returns {Promise<*>} The read.
+		 */
+		async function forkedSelfRead(name, own) {
+			const other = await slothlet({ base: BASE, mode, runtime, silent: true, scope: { isolation } });
+			try {
+				await other.writer.warm();
+				return await other.slothlet.context.run({}, async () => {
+					await other.slothlet.api.add("extra", EXTRA, { id: "extra" });
+					await other.writer.change(name);
+					await own(other);
+					return other.writer.look(name);
+				});
 			} finally {
 				await other.slothlet.shutdown();
 			}
@@ -164,7 +228,7 @@ describe.each(CONFIGS)(
 					await load();
 					if (before) evaluate(api, before);
 					const expected = plainRead(before, write, read);
-					const inTree = rereads ? await instanceRead(before, write, own, read) : expected;
+					const inTree = rereads ? await forkedRead(before, write, own, read) : expected;
 					const seen = await api.slothlet.context.run({}, async () => {
 						evaluate(api, write);
 						const first = evaluate(api, read);
@@ -220,7 +284,7 @@ describe.each(CONFIGS)(
 				]
 			};
 
-			describe.each(Object.entries(TRIGGERS))("the run's tree made by %s", (_trigger, [own]) => {
+			describe.each(Object.entries(TRIGGERS))("the run's tree made by %s", (_trigger, [own, rereads]) => {
 				it.each(Object.entries(ORDERS))(
 					"%s: the run reads the later write, through api and self",
 					async (_order, [writes, inRun, after]) => {
@@ -236,6 +300,49 @@ describe.each(CONFIGS)(
 						expect(await api.writer.n()).toBe(after);
 					}
 				);
+
+				it.each(Object.entries(SELF_CHANGES).filter(([, [, , full]]) => isolation !== "full" || full))(
+					"%s through self reads back through self once the run has its own tree",
+					async (name, [changed, unchanged]) => {
+						await load();
+						const inTree = rereads ? await forkedSelfRead(name, own) : changed;
+						const seen = await api.slothlet.context.run({}, async () => {
+							await api.writer.change(name);
+							const first = await api.writer.look(name);
+							await own(api);
+							return [first, await api.writer.look(name)];
+						});
+						expect(seen).toEqual([changed, inTree]);
+						expect(await api.writer.look(name)).toEqual(isolation === "full" ? unchanged : changed);
+					}
+				);
+
+				it("a built-in module code read through self and the host then changed reads the host's change, through api and self", async () => {
+					await load();
+					const seen = await api.slothlet.context.run({}, async () => {
+						await api.writer.look("mapSet");
+						api.data.map.set("k", 7);
+						api.data.map.label = "h";
+						await own(api);
+						await loaded();
+						return [api.data.map.get("k"), api.data.map.label, await api.writer.look("mapSet"), await api.writer.look("mapLabel")];
+					});
+					expect(seen).toEqual([7, "h", 7, "h"]);
+					expect([api.data.map.get("k"), api.data.map.label]).toEqual([7, "h"]);
+				});
+
+				it("a built-in the host held from before the run and changed in it reads the change, through api and self", async () => {
+					await load();
+					const held = api.data.map;
+					const seen = await api.slothlet.context.run({}, async () => {
+						held.set("k", 8);
+						await own(api);
+						await loaded();
+						return [api.data.map.get("k"), await api.writer.look("mapSet")];
+					});
+					expect(seen).toEqual([8, 8]);
+					expect(api.data.map.get("k")).toBe(8);
+				});
 
 				it("a module's write alone reads back in the run, and reaches the instance only with partial isolation", async () => {
 					await load();

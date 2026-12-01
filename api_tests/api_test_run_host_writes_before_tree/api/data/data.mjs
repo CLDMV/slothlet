@@ -14,7 +14,7 @@
  */
 
 /**
- * @fileoverview A module exporting a plain object, an array, a `Map` and a `Set` (see `lib/values.mjs`).
+ * @fileoverview A module exporting a plain object, an array, a `Map`, a `Set`, a `Date` and a typed array (see `lib/values.mjs`).
  */
 import { makeValues } from "../../lib/values.mjs";
 
@@ -24,6 +24,8 @@ export const cfg = values.cfg;
 export const list = values.list;
 export const map = values.map;
 export const set = values.set;
+export const date = values.date;
+export const bytes = values.bytes;
 
 /**
  * Load the module.

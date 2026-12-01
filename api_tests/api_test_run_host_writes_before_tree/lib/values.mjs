@@ -31,6 +31,8 @@ export function makeValues() {
 		cfg: { n: 1, m: 1, nested: { a: 1 } },
 		list: [1, 2],
 		map,
-		set
+		set,
+		date: new Date(0),
+		bytes: new Uint8Array([1, 2])
 	};
 }

@@ -45,3 +45,49 @@ export async function setN(value) {
 	self.data.cfg.n = value;
 	return self.data.cfg.n;
 }
+
+/** What {@link change} does through `self`, by name. */
+const CHANGES = {
+	proto: () => Object.setPrototypeOf(self.data.cfg, { inherited: 1 }),
+	preventExtensions: () => Object.preventExtensions(self.data.cfg.nested),
+	seal: () => Object.seal(self.data.cfg.nested),
+	freeze: () => Object.freeze(self.data.cfg.nested),
+	mapSet: () => self.data.map.set("k", 3),
+	mapLabel: () => (self.data.map.label = "m"),
+	setAdd: () => self.data.set.add(3),
+	date: () => self.data.date.setTime(5),
+	bytes: () => (self.data.bytes[0] = 9)
+};
+
+/**
+ * Make one change to `data` through `self`.
+ * @param {string} name - The change.
+ * @returns {Promise<void>}
+ */
+export async function change(name) {
+	await self.data.ready();
+	CHANGES[name]();
+}
+
+/** What {@link look} reads through `self`, by name. */
+const LOOKS = {
+	proto: () => self.data.cfg.inherited,
+	preventExtensions: () => Object.isExtensible(self.data.cfg.nested),
+	seal: () => Object.isSealed(self.data.cfg.nested),
+	freeze: () => Object.isFrozen(self.data.cfg.nested),
+	mapSet: () => self.data.map.get("k"),
+	mapLabel: () => self.data.map.label,
+	setAdd: () => self.data.set.has(3),
+	date: () => self.data.date.getTime(),
+	bytes: () => self.data.bytes[0]
+};
+
+/**
+ * Read what one change made, through `self`.
+ * @param {string} name - The change.
+ * @returns {Promise<*>} The read.
+ */
+export async function look(name) {
+	await self.data.ready();
+	return LOOKS[name]();
+}
