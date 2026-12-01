@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:48:28-08:00 (1796104108)
+ *	@Last modified time: 2026-12-01T03:03:28-08:00 (1796123008)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -181,15 +181,42 @@ function rawOf(declaration) {
 }
 
 /**
+ * The files that take this file's bindings (see {@link internals}): the patch manager, and the declaration files under
+ * `src/lib/patches/`.
+ * @type {ReadonlyArray<string>}
+ * @private
+ */
+const CONSUMERS = Objects.freeze([
+	"lib/helpers/patch-system",
+	"lib/patches/async-callback-serving",
+	"lib/patches/async-resource",
+	"lib/patches/builtins",
+	"lib/patches/clone",
+	"lib/patches/code-capabilities",
+	"lib/patches/event-emitter",
+	"lib/patches/event-handler-attributes",
+	"lib/patches/event-target",
+	"lib/patches/function-source",
+	"lib/patches/node-callbacks",
+	"lib/patches/observers",
+	"lib/patches/promise",
+	"lib/patches/scheduler"
+]);
+
+/**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
- * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
+ * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`). The patch manager
+ * takes {@link rawOf}; each declaration file takes {@link definePatch} itself rather than the exported stand-in, whose
+ * use is placed by the code further out on the stack: a declaration file runs as its copy of slothlet loads, and when
+ * that load is awaited through promises another copy's instance has patched, nothing further out is on the stack.
  * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
  * @returns {object} The bindings.
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["lib/helpers/patch-system"])) throw ownBindingsRefusal("lib/helpers/patch-declaration", import.meta.url);
-	return { rawOf };
+	if (!mayTakeInternals(consumer, CONSUMERS)) throw ownBindingsRefusal("lib/helpers/patch-declaration", import.meta.url);
+	if (consumer === "lib/helpers/patch-system") return { rawOf };
+	return { definePatch };
 }
 
 /**

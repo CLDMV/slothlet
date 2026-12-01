@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:49:13-08:00 (1796111353)
+ *	@Last modified time: 2026-12-01T03:03:33-08:00 (1796123013)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,8 +26,10 @@
  * registered and drops what it captured (#605), so nothing is left that only the patched entry points could undo.
  */
 
-import { definePatch } from "#helpers/patch-declaration";
+import { internals as patchDeclarationInternals } from "#helpers/patch-declaration";
 import { internals as eventEmitterInternals } from "#helpers/eventemitter-context";
+
+const { definePatch } = patchDeclarationInternals("lib/patches/event-emitter");
 
 const { enableEventEmitterPatching, disableEventEmitterPatching, cleanupEventEmitterResources } =
 	eventEmitterInternals("lib/patches/event-emitter");
