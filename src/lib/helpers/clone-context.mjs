@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T05:50:44-08:00 (1796046644)
+ *	@Last modified time: 2026-11-30T08:51:12-08:00 (1796057472)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -333,6 +333,33 @@ function setCloneViewReader(behind) {
 }
 
 /**
+ * Tells the module's own Proxy a value is or stands for, set by the handlers that make the views.
+ * @type {function(*): (object|undefined)}
+ * @private
+ */
+let moduleProxyOf = () => undefined;
+
+/** Whether {@link setCloneModuleProxyReader} has run. @type {boolean} */
+let cloneModuleProxyReaderSet = false;
+
+/**
+ * Set how a module's own Proxy is told from slothlet's (#1096): the platform refuses a Proxy, so one of a module's,
+ * wherever it sits in a value, is handed to it as it is rather than copied through its traps.
+ * @param {function(*): (object|undefined)} proxyOf - Answers the module's Proxy a value is, or that one of slothlet's
+ *   stand-ins stands for; `undefined` for anything else.
+ * @returns {void}
+ * @internal
+ * @example
+ * setCloneModuleProxyReader((value) => (isModuleProxy(value) ? value : undefined));
+ */
+function setCloneModuleProxyReader(proxyOf) {
+	// Set once, by the wrapper as it loads: a second set is refused, so code that sets it first makes slothlet's load fail.
+	if (cloneModuleProxyReaderSet) throw ownBindingsRefusal("lib/helpers/clone-context", import.meta.url);
+	cloneModuleProxyReaderSet = true;
+	moduleProxyOf = proxyOf;
+}
+
+/**
  * Tells how an api node's data is copied, set by the handlers that make the nodes.
  * @type {function(*): ({value: *}|{list: boolean}|{slots: object, members: object}|undefined)}
  * @private
@@ -605,6 +632,14 @@ function runtime_reveal(root) {
 			}
 		}
 		if (subject === null || typeof subject !== "object") return subject;
+		// A module's own Proxy, or one of slothlet's stand-ins for one, is the platform's to refuse, as in plain JavaScript
+		// (#1096): never copied member by member through the module's traps.
+		const ownProxy = moduleProxyOf(subject);
+		if (ownProxy !== undefined) {
+			apply(mapSet, copies, [value, ownProxy]);
+			if (subject !== value) apply(mapSet, copies, [subject, ownProxy]);
+			return ownProxy;
+		}
 		let copy;
 		let kind = "object";
 		if (isArray(subject)) copy = [];
@@ -785,7 +820,7 @@ export function isClonePatched(fn) {
 export function internals(consumer) {
 	if (!mayTakeInternals(consumer, ["lib/handlers/unified-wrapper", "slothlet"]))
 		throw ownBindingsRefusal("lib/helpers/clone-context", import.meta.url);
-	return { disableClonePatching, enableClonePatching, setCloneNodeReader, setCloneViewReader };
+	return { disableClonePatching, enableClonePatching, setCloneModuleProxyReader, setCloneNodeReader, setCloneViewReader };
 }
 
 /**
