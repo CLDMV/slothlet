@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:33:52-08:00 (1796103232)
+ *	@Last modified time: 2026-11-30T23:53:33-08:00 (1796111613)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -626,6 +626,58 @@ function readConstructor(name, constructors) {
 		throw new NativeTypeError("builtins registry: " + NativeString(name) + " is not a constructor the registry swaps");
 	for (let index = 0; index < constructors.length; index++) if (constructors[index] === name) return;
 	append(constructors, name);
+}
+
+/**
+ * The hosts a family table must declare before the registry is made from it: every host the design wraps (B3.2). With
+ * the fourteen constructor units in {@link BINDINGS}, this is the full set; the creator's table is final for the
+ * process (a family a later copy adds is never covered), so a table missing any of them never creates the registry.
+ * @type {Array<string>}
+ * @private
+ */
+const REQUIRED_HOSTS = frozenList([
+	"Map.prototype",
+	"Set.prototype",
+	"WeakMap.prototype",
+	"WeakSet.prototype",
+	"WeakRef.prototype",
+	"Date.prototype",
+	"ArrayBuffer.prototype",
+	"SharedArrayBuffer.prototype",
+	"%TypedArray%.prototype",
+	"Uint8Array.prototype",
+	"DataView.prototype",
+	"RegExp.prototype",
+	"Boolean.prototype",
+	"Number.prototype",
+	"String.prototype",
+	"Symbol.prototype",
+	"BigInt.prototype",
+	"Atomics",
+	"ArrayBuffer",
+	"Error",
+	"Object.prototype"
+]);
+
+/**
+ * Whether a family table, as {@link readFamilies} read it, declares every required host and constructor unit.
+ * @param {{hosts: Array<object>, constructors: Array<string>}} table - The table.
+ * @returns {string|null} The first host or constructor it misses, or null when it has them all.
+ * @private
+ */
+function missingFamily(table) {
+	for (let index = 0; index < REQUIRED_HOSTS.length; index++) {
+		let found = false;
+		for (let at = 0; at < table.hosts.length && !found; at++) found = table.hosts[at].path === REQUIRED_HOSTS[index];
+		if (!found) return REQUIRED_HOSTS[index];
+	}
+	const names = reflectOwnKeys(BINDINGS);
+	for (let index = 0; index < names.length; index++) {
+		let found = false;
+		for (let at = 0; at < table.constructors.length && !found; at++) found = table.constructors[at] === names[index];
+		if (!found) return names[index];
+	}
+	return null;
 }
 
 /**
@@ -1553,11 +1605,12 @@ function validRegistry(descriptor) {
 }
 
 /**
- * Take the realm's registry, creating and publishing it from this copy's family table when there is none.
+ * Take the realm's registry, creating and publishing it from this copy's family table when there is none and the table
+ * declares every family the registry wraps (an empty or partial table creates nothing and returns null).
  * @param {Array<*>} families - This copy's family table (used only when this copy creates the registry).
  * @param {{debug?: function(string): void}} [options] - Where one-line notes go.
- * @returns {object|null} The registry, or null when the one found is not a registry this copy can use (it then runs
- *   with no brand coverage and captures the built-ins live).
+ * @returns {object|null} The registry, or null when the one found is not a registry this copy can use, or there is
+ *   none and this copy's table is incomplete (it then runs with no brand coverage and captures the built-ins live).
  * @internal
  */
 export function joinBuiltinsRegistry(families, options) {
@@ -1572,6 +1625,20 @@ export function joinBuiltinsRegistry(families, options) {
 		if (typeof options?.debug === "function") {
 			try {
 				options.debug("builtins: the registry on the global is not one this copy can use; running without brand patches");
+			} catch {
+				// A sink that throws loses its line.
+			}
+		}
+		return null;
+	}
+	// The creator's table is final for the process (B7): a copy whose table misses a family never creates the registry,
+	// so it can't fix the process at partial coverage. It runs uncovered (plain Proxies, live captures) and publishes
+	// nothing; a later copy with the full table creates it.
+	const missing = missingFamily(readFamilies(families));
+	if (missing !== null) {
+		if (typeof options?.debug === "function") {
+			try {
+				options.debug("builtins: this copy's family table has no " + missing + "; running without brand patches");
 			} catch {
 				// A sink that throws loses its line.
 			}
