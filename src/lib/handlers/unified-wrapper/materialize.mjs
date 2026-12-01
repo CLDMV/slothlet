@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T17:12:07-08:00 (1795914727)
+ *	@Last modified time: 2026-11-30T07:51:59-08:00 (1796053919)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1922,6 +1922,13 @@ export function MaterializeLayer(Base) {
 							if (descriptor.configurable) {
 								delete this.____slothletInternal.impl[key];
 							}
+							continue;
+						}
+						// A value the user wrote at this key before the node loaded (a primitive, null, or anything not a node) is
+						// a write over the module's member, made in the order plain JS makes it: the load does not undo it (#705).
+						// A wrap-on-set node the user assigned is kept by the per-key loop below.
+						if (this.___isUserAssignedKey(key) && resolveWrapper(this[key]) === null) {
+							if (descriptor.configurable) delete this.____slothletInternal.impl[key];
 							continue;
 						}
 						// Property exists but is NOT collision-merged
