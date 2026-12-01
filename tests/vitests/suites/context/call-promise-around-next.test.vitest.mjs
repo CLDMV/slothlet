@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:28:54-08:00 (1796110134)
+ *	@Last modified time: 2026-12-01T00:02:17-08:00 (1796112137)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,16 +18,19 @@
  * (#745).
  *
  * @description
- * In the plain twin `next` returns what the wrapped function returns: the file's own promise. So a hook that drops
- * `next()`'s promise leaves the file's promise to report when nobody handled it, and nothing to report when the file
- * did; a hook that catches it ends the rejection; a hook that hands it on leaves the call's promise to report as
- * without the hook. Each case runs through slothlet and against the twin (the leaves called as plain functions, each
- * hook's twin given `next`), and the counts of `unhandledRejection` and `rejectionHandled` events have to match, in
- * every mode: eager and lazy, async and live runtime, the permission system off and on with `caller.attribution`
- * "precise" and "fast".
+ * The plain twin is the same code with no slothlet in between: each hook is a plain function wrapping the leaf, and
+ * `next` returns what the leaf returns, the file's own promise. So a hook that drops `next()`'s promise leaves the
+ * file's promise to report when nobody handled it, and nothing to report when the file did; a hook that reacts to it
+ * (catches it, awaits it, derives from it) handles it; a plain hook that returns it as it is leaves the caller holding
+ * the file's promise; an `async` hook hands the caller its own promise, which reports when it rejects and the caller
+ * drops it, whatever happened to the file's. Each case runs through slothlet and against the twin, and the counts of
+ * `unhandledRejection` and `rejectionHandled` events have to match, in every mode: eager and lazy, async and live
+ * runtime, the permission system off and on with `caller.attribution` "precise" and "fast".
  *
- * The hooks run twice over: registered by the host, and registered by a file through `self`, whose hooks are handed
- * their payload as that file reads the api (their view of what `next()` returns included). Error and always hooks are
+ * Three kinds of leaf (see the fixture's lib/forms.mjs): a plain leaf with a plain hook, a plain leaf with an `async`
+ * hook, and a leaf declared `async` with a plain hook (the asynchronous pipeline, with a hook that is not `async`). The
+ * hooks run twice over: registered by the host, and registered by a file through `self`, whose hooks are handed their
+ * payload as that file reads the api (their view of what `next()` returns included). Error and always hooks are
  * registered alongside; they run once per call, the error hook only when the call itself rejects.
  * @module tests/vitests/suites/context/call-promise-around-next
  */
@@ -42,17 +45,19 @@ const FIXTURE = path.resolve(ROOT, "api_tests/api_test_handled_promise_around");
 const BASE = path.join(FIXTURE, "api");
 const FORMS_URL = pathToFileURL(path.join(FIXTURE, "lib/forms.mjs")).href;
 
-const SYNC = ["forward", "drop", "catch", "derive"];
-const ASYNC = ["forward", "await", "drop", "catch"];
+/** The forms per kind of leaf, and the forms whose call rejects (as lib/forms.mjs lists them). */
+const FORMS = {
+	sync: ["forward", "drop", "catch", "derive", "observe"],
+	async: ["forward", "await", "drop", "catch", "derive", "observe"],
+	asyncleaf: ["forward", "drop", "catch", "derive", "observe"]
+};
+const REJECTS = ["forward", "await", "derive", "observe"];
 const WHICH = ["handled", "unhandled", "late"];
 
 /** Every case: a group (who registered the hooks), the hook's kind and form, and which leaf it wraps. */
 const CASES = [];
 for (const group of ["host", "module"])
-	for (const [kind, forms] of [
-		["sync", SYNC],
-		["async", ASYNC]
-	])
+	for (const [kind, forms] of Object.entries(FORMS))
 		for (const form of forms)
 			for (const which of WHICH) CASES.push({ name: `${group} ${kind} ${form} ${which}`, group, kind, form, which });
 
@@ -66,15 +71,15 @@ function script(config) {
 	const build =
 		config === null
 			? `
-		const { leavesOf, TWIN_FORMS } = await import(${JSON.stringify(FORMS_URL)});
+		const { leavesOfKind, HOOKS } = await import(${JSON.stringify(FORMS_URL)});
 		const api = {};
 		for (const group of ["host", "module"]) {
 			api[group] = {};
-			for (const kind of ["sync", "async"]) {
-				const leaves = leavesOf(group + "." + kind);
+			for (const kind of ["sync", "async", "asyncleaf"]) {
+				const leaves = leavesOfKind(kind, group + "." + kind);
 				api[group][kind] = {};
 				for (const which of ["handled", "unhandled", "late"]) {
-					api[group][kind][which] = (form) => TWIN_FORMS[kind + "." + form](() => leaves[which]());
+					api[group][kind][which] = (form) => HOOKS[kind]((...args) => leaves[which](...args), form);
 				}
 			}
 		}`
@@ -163,8 +168,17 @@ describe("the plain twin", () => {
 		expect(twin["host async drop late"]).toMatchObject({ unhandled: 1, rejectionHandled: 1 });
 		expect(twin["host async catch unhandled"]).toMatchObject({ unhandled: 0, rejectionHandled: 0 });
 		expect(twin["host async await unhandled"]).toMatchObject({ unhandled: 1, rejectionHandled: 0 });
-		expect(twin["host async await handled"]).toMatchObject({ unhandled: 0, rejectionHandled: 0 });
+		// The `async` hook's own promise rejects and the caller drops it.
+		expect(twin["host async await handled"]).toMatchObject({ unhandled: 1, rejectionHandled: 0 });
+		expect(twin["host async forward handled"]).toMatchObject({ unhandled: 1, rejectionHandled: 0 });
+		expect(twin["host async derive handled"]).toMatchObject({ unhandled: 1, rejectionHandled: 0 });
+		expect(twin["host async observe unhandled"]).toMatchObject({ unhandled: 1, rejectionHandled: 0 });
+		expect(twin["host async drop handled"]).toMatchObject({ unhandled: 0, rejectionHandled: 0 });
 		expect(twin["host sync derive handled"]).toMatchObject({ unhandled: 1, rejectionHandled: 0 });
+		// A plain hook that catches the file's promise and returns it: the caller holds a handled promise.
+		expect(twin["host sync observe unhandled"]).toMatchObject({ unhandled: 0, rejectionHandled: 0 });
+		expect(twin["host asyncleaf observe unhandled"]).toMatchObject({ unhandled: 0, rejectionHandled: 0 });
+		expect(twin["host asyncleaf forward unhandled"]).toMatchObject({ unhandled: 1, rejectionHandled: 0 });
 	});
 });
 
@@ -184,7 +198,7 @@ describe.each(CONFIGS)("an around hook and next()'s promise > $mode $runtime per
 				rejectionHandled: twin[entry.name].rejectionHandled
 			});
 			expect(got.always).toBe(1);
-			expect(got.error).toBe(["forward", "await", "derive"].includes(entry.form) ? 1 : 0);
+			expect(got.error).toBe(REJECTS.includes(entry.form) ? 1 : 0);
 		});
 	}
 });

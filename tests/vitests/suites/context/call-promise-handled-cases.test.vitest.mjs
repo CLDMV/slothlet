@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:35:27-08:00 (1796106927)
+ *	@Last modified time: 2026-12-01T00:02:17-08:00 (1796112137)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,7 +23,9 @@
  * the twin, a `run()` replaced by a plain `async` wrapper, no hooks). The counts of `unhandledRejection` and
  * `rejectionHandled` events through slothlet have to equal the twin's, in every mode: eager and lazy, async and live
  * runtime, the permission system off and on with `caller.attribution` "precise" and "fast", on hooked paths (whose
- * error and always hooks still run once), inside runs, and for a call that waits on a permission principal.
+ * error and always hooks still run once), inside runs, and for a call that waits on a permission principal. An around
+ * hook is a function wrapping the call, so its twin wraps the twin's `source` functions with the same hook as a plain
+ * function (an `async` hook hands the caller its own promise, as it does in plain JavaScript).
  *
  * Every case of a config runs in one Node process, one after the other, each given time for Node to report before the
  * next begins.
@@ -96,6 +98,15 @@ const HOOKED_CASES = [
 	{ name: "an async leaf returns a promise it handled", body: "api.source.asyncHandled();" }
 ];
 
+/**
+ * The plain twin of each around hook: a function wrapping a `source` function with the hook, `next` calling it.
+ * Before and after hooks have none: the twin runs without them.
+ */
+const TWIN_AROUND = {
+	"a synchronous around hook": "(fn) => (...args) => (({ next }) => next())({ next: () => fn(...args) })",
+	"an async around hook": "(fn) => (...args) => (async ({ next }) => next())({ next: () => fn(...args) })"
+};
+
 const HOOKS = {
 	"a synchronous after hook": `api.slothlet.hook.on("source.*:after", () => {});`,
 	"an async before hook (promoted)": `api.slothlet.hook.on("source.*:before", async () => {});`,
@@ -119,15 +130,23 @@ const GATED_CASES = [
  * @param {object|null} config - The slothlet config without `base`, or null for the plain twin.
  * @param {Array<{name: string, body: string}>} cases - The cases.
  * @param {string} [setup=""] - Statements run once the api is built (hook registrations).
+ * @param {string|null} [around=null] - For the twin: the source of a function wrapping each `source` function, the
+ *   twin of an around hook (see {@link TWIN_AROUND}).
  * @returns {string} The script.
  */
-function script(config, cases, setup = "") {
+function script(config, cases, setup = "", around = null) {
 	const build =
 		config === null
 			? `
 		const load = (file) => import(${JSON.stringify(pathToFileURL(BASE).href)} + "/" + file + ".mjs");
 		const { chainOf } = await import(${JSON.stringify(pathToFileURL(path.join(FIXTURE, "lib/cases.mjs")).href)});
 		const api = { source: await load("source"), fresh: await load("fresh"), callable: (await load("callable/reject-once")).default };
+		${
+			around === null
+				? ""
+				: `const wrap = ${around};
+		api.source = Object.fromEntries(Object.entries(api.source).map(([key, value]) => [key, typeof value === "function" ? wrap(value) : value]));`
+		}
 		const boxed = (await load("boxed/boxed")).default;
 		api.boxed = (...args) => boxed.default(...args);
 		api.chain = chainOf(api);
@@ -268,7 +287,12 @@ describe.each(
 	])
 )("a call's promise on a hooked path > $runtime, $hook, suppress:$suppress", ({ runtime, hook, suppress }) => {
 	let counts;
+	let plainOf = (entry) => expectedOf(entry, runtime);
 	beforeAll(() => {
+		if (hook in TWIN_AROUND) {
+			const hookTwin = runCounts(script(null, HOOKED_CASES, "", TWIN_AROUND[hook]));
+			plainOf = (entry) => ({ unhandled: hookTwin[entry.name].unhandled, rejectionHandled: hookTwin[entry.name].rejectionHandled });
+		}
 		const setup = `
 			api.slothlet.hook.on("source.*:error", () => { globalThis.__hookCalls.error++; });
 			api.slothlet.hook.on("source.*:always", () => { globalThis.__hookCalls.always++; });
@@ -284,7 +308,7 @@ describe.each(
 	for (const entry of HOOKED_CASES) {
 		it(`${entry.name}: reported as plain JavaScript reports it, error and always hooks run once`, () => {
 			expect(counts[entry.name].threw).toBeUndefined();
-			const plain = expectedOf(entry, runtime);
+			const plain = plainOf(entry);
 			// With errors suppressed the call settles with undefined: nothing rejects.
 			expect(counts[entry.name].unhandled).toBe(suppress ? 0 : plain.unhandled);
 			expect(counts[entry.name].rejectionHandled).toBe(suppress ? 0 : plain.rejectionHandled);
