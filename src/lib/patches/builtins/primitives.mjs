@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:49:46-08:00 (1796104186)
+ *	@Last modified time: 2026-12-01T00:46:07-08:00 (1796114767)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -97,7 +97,7 @@ export default [
 			"toLocaleUpperCase",
 			"toLowerCase",
 			"toUpperCase",
-			"[Symbol.iterator]"
+			"Symbol.iterator"
 		]
 	},
 	/** Symbol.prototype — brand methods read; description getter read; [Symbol.toStringTag] is data. */
@@ -106,13 +106,13 @@ export default [
 		wrap: {
 			toString: "read",
 			valueOf: "read",
-			"[Symbol.toPrimitive]": "read"
+			"Symbol.toPrimitive": "read"
 		},
 		getters: {
 			description: "read"
 		},
 		// data member, left unwrapped
-		generic: ["[Symbol.toStringTag]"]
+		generic: ["Symbol.toStringTag"]
 	},
 	/** BigInt.prototype — brand methods read; [Symbol.toStringTag] is data. */
 	{
@@ -124,6 +124,6 @@ export default [
 		},
 		getters: {},
 		// data member, left unwrapped
-		generic: ["[Symbol.toStringTag]"]
+		generic: ["Symbol.toStringTag"]
 	}
 ];
