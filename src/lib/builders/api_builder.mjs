@@ -1530,11 +1530,29 @@ export class ApiBuilder extends ComponentBase {
 					return Reflect.construct(target, argArray, newTarget);
 				}
 			};
-			// A brand call on a namespace value that is a built-in data object runs the language's member on it.
+			// A brand call on a namespace value that is a built-in data object runs the language's member on it, held to
+			// what the member path holds it to: the read gate of its path, the namespace's write rules for a member that
+			// changes it, and what comes back (results, iterator steps, what a callback is handed) as route proxies at its
+			// path. A key that is a route proxy is looked up as the object it stands for.
 			const proxy =
 				registryKind(value) === undefined
 					? new NativeProxy(value, routeHandler)
-					: enrollFront(value, routeHandler, () => objectRoute({ raw: () => value }));
+					: enrollFront(value, routeHandler, () =>
+							objectRoute({
+								raw: () => value,
+								gate: (_prop, access) => {
+									enforceInternalPermission(routePath);
+									if (access !== "read" && access !== "arg0-read") assertNamespaceChange(routePath);
+								},
+								crossIn: (args) =>
+									mapList(args, (arg) =>
+										arg !== null && (typeof arg === "object" || typeof arg === "function")
+											? (WeakMapMethods.get(routeProxyTargets, arg) ?? arg)
+											: arg
+									),
+								held: (held) => createInternalRouteProxy(held, routePath, seen)
+							})
+						);
 
 			MapMethods.set(routeCache, routePath, markSlothletProxy(proxy));
 			WeakMapMethods.set(routeProxyTargets, proxy, value);
