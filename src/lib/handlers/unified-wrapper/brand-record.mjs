@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:17:22-08:00 (1796120242)
+ *	@Last modified time: 2026-12-01T08:31:01-08:00 (1796142661)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,10 +30,10 @@
  * - `kind(load)`: the registry kind (`"Map"`, `"Uint8Array"`, …, see {@link registryKind}) of what the front stands for
  *   now, or undefined. `load` is true for a receiver-checked member (which may load an unloaded lazy node, D8) and
  *   false for a classifier (which never does).
- * - `method(prop, fn, access)`: the function the front's own read of the language's method `prop` would hand back,
- *   made to run `fn` (the snapshot's method), or undefined when the front's own read would not answer it as the
+ * - `method(prop, fn, access, callback)`: the function the front's own read of the language's method `prop` would hand
+ *   back, made to run `fn` (the snapshot's method), or undefined when the front's own read would not answer it as the
  *   language's member (the call then gets the language's refusal). It is called with the front as `this` and the
- *   caller's arguments.
+ *   caller's arguments. `callback` is the index of the argument the member calls back, -1 for none.
  * - `getter(prop, get, access)`: what the front's own read of the language's accessor `prop` answers, running `get`
  *   (the snapshot's getter); {@link UNHANDLED} to decline.
  * - `static(entry, args)` (optional): a static whose receiver is argument 0 (`Atomics.*`); declined when absent.
@@ -108,7 +108,16 @@ import {
 } from "#helpers/intrinsics";
 
 // This file's share of builtins-join's internal bindings (taken once, as it loads).
-const { BUILTINS, ACCESS } = builtinsJoinInternals("lib/handlers/unified-wrapper/brand-record");
+const { BUILTINS, ACCESS, CALLBACKS } = builtinsJoinInternals("lib/handlers/unified-wrapper/brand-record");
+
+/**
+ * The index of the argument a member calls back (see `CALLBACKS` in `helpers/builtins-join`), or -1 for a member that
+ * calls nothing back.
+ * @param {string} key - The canonical key.
+ * @returns {number} The index.
+ * @private
+ */
+const callbackAt = (key) => (typeof key === "string" && typeof CALLBACKS[key] === "number" ? CALLBACKS[key] : -1);
 
 /**
  * A record's `call`, run with the record as `this`.
@@ -426,7 +435,8 @@ function recordKit(registry, access) {
 					getter,
 					family,
 					access: accessClass,
-					arg0: StringMethods.startsWith(accessClass, "arg0-")
+					arg0: StringMethods.startsWith(accessClass, "arg0-"),
+					callback: callbackAt(key)
 				});
 			}
 		}
@@ -483,7 +493,7 @@ function recordKit(registry, access) {
 			if (entry === null || typeof current.kind !== "function" || !kindFits(entry.family, current.kind(true))) return declined;
 			if (entry.arg0) return typeof current.static === "function" ? current.static(entry, args) : declined;
 			if (entry.getter) return typeof current.getter === "function" ? current.getter(entry.prop, entry.fn, entry.access) : declined;
-			const method = typeof current.method === "function" ? current.method(entry.prop, entry.fn, entry.access) : undefined;
+			const method = typeof current.method === "function" ? current.method(entry.prop, entry.fn, entry.access, entry.callback) : undefined;
 			return method === undefined ? declined : Reflect.apply(method, self, args);
 		}
 
@@ -616,9 +626,9 @@ function forwardConstruct(front, self, name, args, newTarget) {
  * @param {function(string|symbol, string): void} [parts.barrier] - Run before every method (a run's barrier: a method
  *   can change the object), never before a getter.
  * @param {function(*): *} [parts.hold] - What the caller gets for a result (as it is when absent).
- * @param {function(*): *} [parts.held] - What a value the object holds is handed out as: when given, results, iterator
- *   steps and the values a callback is handed go through it (see {@link heldResult}, {@link heldArguments}), and `hold`
- *   is not used.
+ * @param {function(*): *} [parts.held] - What a value the object holds is handed out as: when given, results the object
+ *   holds, iterator steps and the values a callback is handed go through it (see {@link heldResult},
+ *   {@link heldArguments}), and `hold` is not used.
  * @param {function(Array<*>): Array<*>} [parts.crossIn] - The arguments as the object gets them (as passed when absent).
  * @param {function(function(): *): *} [parts.around] - Runs the member (or the inner front's record) and returns what
  *   it answered: the identity the front's own uses run under (as it is when absent).
@@ -626,13 +636,13 @@ function forwardConstruct(front, self, name, args, newTarget) {
  * @internal
  */
 function objectRoute({ raw, gate, barrier, hold, held, crossIn, around }) {
-	const run = (prop, fn, access, args, getter, front) => {
+	const run = (prop, fn, access, args, getter, front, callback) => {
 		const object = raw(true);
 		if (registryKind(object) === undefined) return UNHANDLED;
 		if (gate !== undefined) gate(prop, access);
 		if (barrier !== undefined && !getter) barrier(prop, access);
 		let passed = crossIn === undefined ? args : crossIn(args);
-		if (held !== undefined) passed = heldArguments(passed, object, front, held);
+		if (held !== undefined) passed = heldArguments(passed, object, front, held, callback);
 		const result = around === undefined ? Reflect.apply(fn, object, passed) : around(() => Reflect.apply(fn, object, passed));
 		if (held !== undefined) return heldResult(result, object, front, held);
 		return hold === undefined ? result : hold(result);
@@ -655,20 +665,20 @@ function objectRoute({ raw, gate, barrier, hold, held, crossIn, around }) {
 			if (gate !== undefined) gate(prop, accessClass);
 			if (barrier !== undefined) barrier(prop, accessClass);
 			let passed = crossIn === undefined ? copyList(args) : crossIn(args);
-			if (held !== undefined) passed = heldArguments(passed, object, front, held);
+			if (held !== undefined) passed = heldArguments(passed, object, front, held, callbackAt(key));
 			const result = around === undefined ? forwardCall(object, front, key, passed) : around(() => forwardCall(object, front, key, passed));
 			if (result === UNHANDLED) return result;
 			if (held !== undefined) return heldResult(result, object, front, held);
 			return hold === undefined ? result : hold(result);
 		},
-		method(prop, fn, access) {
+		method(prop, fn, access, callback = -1) {
 			const object = raw(true);
 			if (registryKind(object) === undefined) return undefined;
 			return function (...args) {
-				return run(prop, fn, access, args, false, this);
+				return run(prop, fn, access, args, false, this, callback);
 			};
 		},
-		getter: (prop, get, access) => run(prop, get, access, [], true, undefined),
+		getter: (prop, get, access) => run(prop, get, access, [], true, undefined, -1),
 		// A typed array or `DataView` built over a buffer the route stands for is built over the buffer itself: memory the
 		// caller then shares, so the construct is gated as a write of the buffer is.
 		construct(name, args, newTarget) {
@@ -708,9 +718,46 @@ const ENGINE_ITERATORS = [
 ];
 
 /**
+ * The kinds whose members hand back what the object holds (a `Map`'s value, a `WeakRef`'s target): every object such a
+ * member returns is held, except the new `Set` a set comparison makes (see {@link heldResult}).
+ * @type {ReadonlySet<string>}
+ * @private
+ */
+const HOLDING_KINDS = new Set(["Map", "Set", "WeakMap", "WeakSet", "WeakRef"]);
+
+/**
+ * The language's `buffer` getters of a typed array and a `DataView`, as slothlet captured them.
+ * @type {{typedArray: (Function|undefined), dataView: (Function|undefined)}}
+ * @private
+ */
+const BUFFER_GETTERS = {
+	typedArray: capturedDescriptor(TypedArray.prototype, "buffer")?.get,
+	dataView: capturedDescriptor(DataView.prototype, "buffer")?.get
+};
+
+/**
+ * The memory a value of the language's own works on: a buffer itself, the buffer a typed array or `DataView` is over;
+ * undefined for anything else, a Proxy included. Read from internal slots only, so none of the value's code runs.
+ * @param {*} value - The value.
+ * @returns {ArrayBuffer|SharedArrayBuffer|undefined} Its memory.
+ * @private
+ */
+function memoryOf(value) {
+	const types = util?.types;
+	if (types === undefined || value === null || typeof value !== "object" || types.isProxy(value)) return undefined;
+	if (types.isArrayBuffer(value) || types.isSharedArrayBuffer(value)) return value;
+	if (types.isTypedArray(value)) return Reflect.apply(BUFFER_GETTERS.typedArray, value, []);
+	if (types.isDataView(value)) return Reflect.apply(BUFFER_GETTERS.dataView, value, []);
+	return undefined;
+}
+
+/**
  * What a brand call on a front hands back, held as the front hands out what its object holds (#981, S5): the object
  * itself as the front, one of the language's own iterators as an iterator that yields each value held, anything else
- * as `held` makes it; a primitive as it is.
+ * the object holds as `held` makes it; a primitive as it is. A copy the call made is the caller's own, as in plain
+ * JavaScript: a typed array, buffer or array that shares no memory with the object (`slice`, `map`, `exec`'s match) is
+ * handed back as it is, and the `Set` a set comparison makes (`union`) is the caller's, holding what came from the
+ * object held. What shares the object's memory (`subarray`, `buffer`) is held.
  * @param {*} result - What the language's member returned.
  * @param {object} raw - The object the front stands for.
  * @param {object|undefined} front - The front the call was made on.
@@ -721,11 +768,11 @@ const ENGINE_ITERATORS = [
 function heldResult(result, raw, front, held) {
 	if (result === raw && front !== undefined) return front;
 	if (result === null || (typeof result !== "object" && typeof result !== "function")) return result;
+	const value = (entry) => (entry === raw && front !== undefined ? front : held(entry));
 	const proto = Reflect.getPrototypeOf(result);
 	for (let index = 0; index < ENGINE_ITERATORS.length; index++) {
 		if (ENGINE_ITERATORS[index].proto !== proto) continue;
 		const next = ENGINE_ITERATORS[index].next;
-		const value = (entry) => (entry === raw && front !== undefined ? front : held(entry));
 		const iterator = Objects.create(Iterator === undefined ? NativeObject.prototype : Iterator.prototype);
 		Objects.defineProperties(iterator, {
 			next: {
@@ -743,31 +790,44 @@ function heldResult(result, raw, front, held) {
 		});
 		return iterator;
 	}
+	const kind = registryKind(raw);
+	if (!SetMethods.has(HOLDING_KINDS, kind)) {
+		const memory = memoryOf(result);
+		return memory !== undefined && memory === memoryOf(raw) ? held(result) : result;
+	}
+	if (kind === "Set" && registryKind(result) === "Set") {
+		const copy = new Set();
+		const values = SetMethods.values(result);
+		for (let step = IteratorMethods.setNext(values); !step.done; step = IteratorMethods.setNext(values)) {
+			SetMethods.add(copy, SetMethods.has(raw, step.value) ? value(step.value) : step.value);
+		}
+		return copy;
+	}
 	return held(result);
 }
 
 /**
- * The arguments of a brand call on a front, as the object gets them: the first function among them (a callback) is
- * run with what the object hands it held (the object itself as the front); what follows it (its `this`) is passed as
- * given.
+ * The arguments of a brand call on a front, as the object gets them: the argument the member calls back (`callback`,
+ * from the family files: `forEach`'s callback, a typed array's mapper or comparator) is run with what the object hands
+ * it held (the object itself as the front). Every other argument is passed as given: a function passed to `set`,
+ * `has`, `get`, `delete` or `add` is a key, a member or a value, stored and looked up as the caller passed it.
  * @param {ArrayLike<*>} args - The arguments.
  * @param {object} raw - The object the front stands for.
  * @param {object|undefined} front - The front the call was made on.
  * @param {function(*): *} held - What a value the object holds is handed out as.
+ * @param {number} callback - The index of the argument the member calls back, -1 for none.
  * @returns {ArrayLike<*>} The arguments to pass.
  * @internal
  */
-function heldArguments(args, raw, front, held) {
-	let at = -1;
-	for (let index = 0; index < args.length && at < 0; index++) if (typeof args[index] === "function") at = index;
-	if (at < 0) return args;
-	const callback = args[at];
+function heldArguments(args, raw, front, held, callback) {
+	if (callback < 0 || callback >= args.length || typeof args[callback] !== "function") return args;
+	const fn = args[callback];
 	const value = (entry) => (entry === raw && front !== undefined ? front : held(entry));
 	const passed = copyList(args);
-	passed[at] = function (...values) {
+	passed[callback] = function (...values) {
 		const shown = copyList(values);
 		for (let index = 0; index < shown.length; index++) shown[index] = value(shown[index]);
-		return Reflect.apply(callback, this, shown);
+		return Reflect.apply(fn, this, shown);
 	};
 	return passed;
 }
