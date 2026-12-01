@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:36:41-08:00 (1796135801)
+ *	@Last modified time: 2026-12-01T11:26:38-08:00 (1796153198)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -129,6 +129,7 @@ let reservedKeysOwn,
 	behindGivenView,
 	prototypeGiven,
 	inRunTree,
+	hostFront,
 	ownRunTreeArray,
 	markRunTreeHeld,
 	runTreeHides,
@@ -1211,6 +1212,7 @@ export function TrapsLayer(Base) {
 					checkpointHandout = methods.checkpoint.handout;
 					guardPromotedResult = methods.run.guardPromotedResult;
 					inRunTree = methods.run.inRunTree;
+					hostFront = methods.run.hostFront;
 					markRunTreeHeld = methods.run.markRunTreeHeld;
 					ownRunTreeArray = methods.run.ownRunTreeArray;
 					runTreeHides = methods.run.treeHides;
@@ -4203,6 +4205,10 @@ export function TrapsLayer(Base) {
 						// carries no view bound to the reader: it is checked against whoever calls or reads it.
 						const fixed = target !== wrapper ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
 						if (fixed && "value" in fixed && !fixed.configurable && !fixed.writable) return value;
+						// The host reads a built-in a run's own tree holds as a front over the run's copy (see hostFront).
+						const internal = wrapper.____slothletInternal;
+						const fronted = hostFront(wrapper.____slothlet, wrapper, inRunTree(wrapper), internal.apiPath ?? "", prop, value);
+						if (fronted !== value) return fronted;
 						return bindCapturedIdentity(wrapper, prop, value, access);
 					},
 					// The generator objects the node's module handed out are matched to their stand-ins around each call (#965).

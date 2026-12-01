@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:13:55-08:00 (1796145235)
+ *	@Last modified time: 2026-12-01T11:26:39-08:00 (1796153199)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -318,9 +318,17 @@ const PROTOTYPE_HANDLE_READER = Objects.freeze({ reader: "prototype handle" });
 const RUN_VIEWS = new WeakMap();
 
 /**
+ * The fronts the host's `api` hands out in a run that has a tree of its own over a built-in the run's tree holds (see
+ * `hostFront` in `handlers/unified-wrapper/run`), each with the run's copy it stands over.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const HOST_FRONTS = new WeakMap();
+
+/**
  * The node behind a value: a view `self` handed out ({@link selfView}), or a member it handed out as the node
- * holds it fixed, stands for its node, which is what is stored when the view is written into the api. Anything
- * else is returned as is.
+ * holds it fixed, stands for its node, which is what is stored when the view is written into the api. The host's
+ * front over a run's copy of a built-in ({@link HOST_FRONTS}) stands for that copy. Anything else is returned as is.
  *
  * @param {*} value - A value about to be stored.
  * @returns {*} The node a view stands for, or `value`.
@@ -334,6 +342,9 @@ function unwrapSelfView(value) {
 	// A full-isolation run's view of a node stands for what it reads through (see registerRunView).
 	while (WeakMapMethods.has(RUN_VIEWS, value)) value = WeakMapMethods.get(RUN_VIEWS, value);
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	// The host's front over a run's copy of a built-in stands for that copy.
+	const hostCopy = WeakMapMethods.get(HOST_FRONTS, value);
+	if (hostCopy !== undefined) return hostCopy;
 	if (WeakSetMethods.has(GUARD_VIEWS, value)) return WeakMapMethods.get(capturedViewTargets, value);
 	return WeakMapMethods.get(SELF_VIEW_NODES, value) ?? WeakMapMethods.get(SELF_MEMBER_VIEWS, value)?.value ?? value;
 }
@@ -3520,6 +3531,7 @@ export function ViewsLayer(Base) {
 					HOST_READER,
 					PROTOTYPE_HANDLE_READER,
 					RUN_VIEWS,
+					HOST_FRONTS,
 					unwrapSelfView,
 					SELF_MEMBER_VIEWS,
 					INTRINSIC_HAS_INSTANCE,

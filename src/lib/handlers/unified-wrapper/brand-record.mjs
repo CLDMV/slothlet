@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:13:53-08:00 (1796145233)
+ *	@Last modified time: 2026-12-01T11:26:37-08:00 (1796153197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -423,7 +423,7 @@ const NOT_ANSWERED = Objects.freeze({ __proto__: null });
  * own (`createBuiltinsRegistry`).
  * @param {object|null} registry - The registry, or null for none (fronts are plain Proxies).
  * @param {Readonly<Record<string, string>>} access - Canonical key → access class.
- * @returns {{enrollFront: Function, delegateFront: Function, recordOf: Function}} The kit.
+ * @returns {{enrollFront: Function, delegateFront: Function, recordOf: Function, memberFor: Function}} The kit.
  * @internal
  */
 function recordKit(registry, access) {
@@ -560,12 +560,12 @@ function recordKit(registry, access) {
 	/** A front that stands for the front `resolve()` answers at call time: every brand call goes to that front's record. */
 	const delegateFront = (target, handler, resolve) => enrollFront(target, handler, { forward: resolve });
 
-	return { enrollFront, delegateFront, recordOf };
+	return { enrollFront, delegateFront, recordOf, memberFor };
 }
 
 /**
  * This copy's kit, over the registry it joined and its own family files.
- * @type {{enrollFront: Function, delegateFront: Function, recordOf: Function}}
+ * @type {{enrollFront: Function, delegateFront: Function, recordOf: Function, memberFor: Function}}
  * @private
  */
 const KIT = recordKit(BUILTINS, ACCESS);
@@ -599,6 +599,17 @@ const delegateFront = KIT.delegateFront;
  * @internal
  */
 const recordOf = KIT.recordOf;
+
+/**
+ * The language's member a canonical key names, as the registry's snapshot holds it, or null when this copy's family
+ * table doesn't list it (or there is no registry): `{ key, prop, fn, getter, family, access, arg0, callback }`.
+ * @type {function(string): (object|null)}
+ * @internal
+ *
+ * @example
+ * brandMember("Map.prototype.set").fn; // the language's Map.prototype.set
+ */
+const brandMember = BUILTINS === null ? () => null : KIT.memberFor;
 
 /**
  * Hand a brand call to the record of `front` (this copy's front), with `front` in place of `self` when `self` is the
@@ -892,6 +903,7 @@ export function internals(consumer) {
 	)
 		throw ownBindingsRefusal("lib/handlers/unified-wrapper/brand-record", import.meta.url);
 	return {
+		brandMember,
 		callbackOfMember,
 		delegateFront,
 		enrollFront,
