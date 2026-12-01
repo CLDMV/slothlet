@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:28:05-08:00 (1796120885)
+ *	@Last modified time: 2026-12-01T07:21:19-08:00 (1796138479)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -99,7 +99,7 @@ import { internals as callerPinningInternals } from "#helpers/caller-pinning";
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/run");
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
-const { delegateFront, enrollFront, forwardCall, forwardConstruct, recordOf, UNHANDLED } =
+const { delegateFront, enrollFront, forwardCall, forwardConstruct, objectRoute, recordOf, standsForData, UNHANDLED } =
 	brandRecordInternals("lib/handlers/unified-wrapper/run");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/handlers/unified-wrapper/run");
 const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/run");
@@ -2202,44 +2202,51 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return prototype === classPrototype || prototype === objectPrototype;
 			};
 			const fromObject = (prop) => !inherits() || Objects.hasOwn(made, prop);
-			const instance = markSlothletProxy(
-				new NativeProxy(made, {
-					__proto__: null,
-					get(_t, prop, receiver) {
-						const value = fromObject(prop) ? Reflect.get(made, prop, receiver) : Reflect.get(prototypeView, prop, receiver);
-						if (!hidden || typeof value !== "function") return value;
-						let handed = WeakMapMethods.get(methods, value);
-						if (handed === undefined) {
-							// The class's own method (one the run did not write), on an object the reader holds through a stand-in or
-							// view: called as the reader calls it on that stand-in, so it runs on the object and what it returns reaches
-							// the reader as it does outside a run.
-							const asReaderHolds = object !== made && WeakMapMethods.has(RUN_VIEW_REALS, value);
-							handed = new NativeProxy(value, {
-								__proto__: null,
-								apply: (target, thisArg, args) => {
-									const result =
-										thisArg !== instance
-											? Reflect.apply(target, thisArg, args)
-											: asReaderHolds
-												? Reflect.apply(Reflect.get(made, prop, made), made, args)
-												: Reflect.apply(target, own, args);
-									// The object itself, as a method returning `this` hands it back, is the run's view of it.
-									return result === own || result === made ? instance : result;
-								}
-							});
-							WeakMapMethods.set(methods, value, handed);
-						}
-						return handed;
-					},
-					set(_t, prop, value, receiver) {
-						if (fromObject(prop)) return Reflect.set(made, prop, value, receiver);
-						return Reflect.set(prototypeView, prop, value, receiver);
-					},
-					has(_t, prop) {
-						if (fromObject(prop)) return prop in made;
-						return prop in prototypeView;
+			const traps = {
+				__proto__: null,
+				get(_t, prop, receiver) {
+					const value = fromObject(prop) ? Reflect.get(made, prop, receiver) : Reflect.get(prototypeView, prop, receiver);
+					if (!hidden || typeof value !== "function") return value;
+					let handed = WeakMapMethods.get(methods, value);
+					if (handed === undefined) {
+						// The class's own method (one the run did not write), on an object the reader holds through a stand-in or
+						// view: called as the reader calls it on that stand-in, so it runs on the object and what it returns reaches
+						// the reader as it does outside a run.
+						const asReaderHolds = object !== made && WeakMapMethods.has(RUN_VIEW_REALS, value);
+						handed = new NativeProxy(value, {
+							__proto__: null,
+							apply: (target, thisArg, args) => {
+								const result =
+									thisArg !== instance
+										? Reflect.apply(target, thisArg, args)
+										: asReaderHolds
+											? Reflect.apply(Reflect.get(made, prop, made), made, args)
+											: Reflect.apply(target, own, args);
+								// The object itself, as a method returning `this` hands it back, is the run's view of it.
+								return result === own || result === made ? instance : result;
+							}
+						});
+						WeakMapMethods.set(methods, value, handed);
 					}
-				})
+					return handed;
+				},
+				set(_t, prop, value, receiver) {
+					if (fromObject(prop)) return Reflect.set(made, prop, value, receiver);
+					return Reflect.set(prototypeView, prop, value, receiver);
+				},
+				has(_t, prop) {
+					if (fromObject(prop)) return prop in made;
+					return prop in prototypeView;
+				}
+			};
+			// An instance of a class extending a built-in data type (`class Box extends Map {}`) answers a brand call
+			// (`Map.prototype.get.call(view, k)`, and its inherited methods run with the view as `this`) on the object the
+			// methods run on (the object itself for a class with `#private` fields), as plain JavaScript answers it: what the
+			// object hands back that is the object itself, or holds it, is the view.
+			const instance = markSlothletProxy(
+				standsForData(own)
+					? enrollFront(made, traps, () => objectRoute({ raw: () => own, held: (value) => value }))
+					: new NativeProxy(made, traps)
 			);
 			WeakMapMethods.set(run.instances, made, instance);
 			listPush(family, instance);
@@ -2748,6 +2755,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (described && !("value" in described)) {
 				return typeof described.get === "function" ? Reflect.apply(described.get, receiver, []) : undefined;
 			}
+			// A member a value a node holds inherits (a class's prototype inheriting a built-in's accessor, `size`), read
+			// through an object inheriting from the view (an instance the run made), runs its getter on that object, as on
+			// an ordinary object.
+			if (described === undefined && detached && receiver !== view) return handOutMember(prop, Reflect.get(held, prop, receiver));
 			return handOutMember(prop, Reflect.get(held, prop));
 		};
 		/**
