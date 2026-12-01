@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:28:06-08:00 (1796120886)
+ *	@Last modified time: 2026-12-01T04:01:55-08:00 (1796126515)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1726,6 +1726,17 @@ function selfView(node, reader, from = null, access = null) {
 	// What a read of a member hands out, the read and the description that follows it made as one access.
 	const readMember = (prop, access) => {
 		const value = readWithAccess(access, node, node, prop, node);
+		// `__proto__` answering the prototype the node reports is handed out as `Object.getPrototypeOf` hands it out (see the
+		// getPrototypeOf trap below), whatever kind of object the prototype is (#1125). One the node holds as a member of
+		// its own is read as any member.
+		if (
+			prop === "__proto__" &&
+			value !== null &&
+			typeof value === "object" &&
+			!hasOwn(node, prop) &&
+			value === Reflect.getPrototypeOf(node)
+		)
+			return Reflect.isExtensible(node) ? shownPrototype(value) : value;
 		// The language's own member of the data object the node holds is handed out as the object's view hands it, once
 		// the node's own read of it has been made (and checked).
 		const dataMember = selfDataMember(inner, reader, slothlet, prop);
@@ -2898,6 +2909,10 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		const leaf = resolved !== undefined && !isTerminalData(resolved) ? resolveWrapper(resolved) : null;
 		const leafValue = leaf?.____slothletInternal.impl;
 		const value = leafValue !== null && leafValue !== undefined && isTerminalData(leafValue) ? leafValue : resolved;
+		// `__proto__` answering the prototype the view reports is no member: it answers what `Object.getPrototypeOf` does
+		// for the same reader, behind that read's checks, though the prototype of an error or a boxed primitive is itself
+		// data of that kind (#1125). Any other value read at `__proto__` is gated as any member.
+		if (prop === "__proto__" && value !== undefined && value === Reflect.getPrototypeOf(view)) return resolved;
 		if (value !== undefined && isMember && isTerminalData(value)) {
 			// Terminal data read off a captured namespace: gate it against the module that captured
 			// it, using the same override the lazy waiting-proxy resolver uses for its own snapshot.
