@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:42:42-08:00 (1796118162)
+ *	@Last modified time: 2026-12-01T02:21:43-08:00 (1796120503)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,6 +46,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { enableOffByDefaultHostsForTests } from "#helpers/builtins-registry";
 import { REPO_ROOT } from "./fixture-packages.mjs";
 
 /** The fixture. */
@@ -95,6 +96,17 @@ export async function loadBrandInstance(config) {
 	return api;
 }
 
+/**
+ * Turn the registry's `Object.prototype.toString` wrapper on or off from the next install cycle. slothlet ships it off
+ * (it changes the engine's error text for every object in the process); the suites that check the wrapped answers turn
+ * it on before their first instance and off after their last one shuts down.
+ * @param {boolean} on - Whether the wrapper installs.
+ * @returns {void}
+ */
+export function setObjectToStringWrap(on) {
+	enableOffByDefaultHostsForTests(on ? ["Object.prototype"] : []);
+}
+
 /** Routes: who calls, and how they reach the value. */
 export const ROUTES = [
 	{ name: "host on the node", who: "host" },
@@ -135,7 +147,7 @@ export async function runRoute(api, rows, row, route) {
 	const brand = await rows.outcome(() => rows.brandCall(row, target));
 	const callbackRaw = rows.rawCount(rows.takeCallbackSeen().filter((value) => value !== target));
 	const brandState = await api.owner.state(row.kind);
-	return { member, memberState, brand, brandState, callbackRaw };
+	return { member, memberState, brand, brandState, callbackRaw, holdsProxy: rows.isProxyValue(target) };
 }
 
 /**
@@ -168,7 +180,11 @@ export function checkRow(result, twin, row, route, config, skipState) {
 	if (route.run && row.access === "write") {
 		// A run keeps its writes apart from the owner's value (copies on write); only the member path decides.
 	} else if (row.access === "read" || mayWrite) {
-		expect(result.brand).toEqual(twin.brand);
+		// `Object.prototype.toString` is the language's own by default (#981 D4): a caller holding a node or a view gets
+		// what it answers for a Proxy, one holding a real object (the owner's, or a run's copy) the plain answer. With the
+		// registry's wrapper turned on (`config.objectToStringWrap`), every caller gets the plain answer.
+		const proxyAnswer = twin.proxyBrand !== undefined && result.holdsProxy && !config.objectToStringWrap;
+		expect(result.brand).toEqual(proxyAnswer ? twin.proxyBrand : twin.brand);
 		if (!skipState) expect(result.brandState).toEqual(twin.state);
 	} else if (FOLLOWS_MEMBER_PATH.has(route.route)) {
 		// A reader's write on these two routes is decided as the node's own member path decides it: when the member path
@@ -196,12 +212,14 @@ export function checkRow(result, twin, row, route, config, skipState) {
  * Declare one family suite: every row of every entry of `SUITES[name]`, on every route, across the matrix.
  * @param {string} name - A key of the fixture's `SUITES`.
  * @param {object} rows - The fixture's row module, already imported.
- * @param {object} [options] - `{ configs }` to narrow the matrix.
+ * @param {object} [options] - `{ configs }` to narrow the matrix, `filter` to keep only some rows, `objectToStringWrap`
+ *   to run with the registry's `Object.prototype.toString` wrapper turned on (see {@link setObjectToStringWrap}).
  * @returns {void}
  */
 export function familySuite(name, rows, options = {}) {
 	const entries = rows.SUITES[name];
-	const all = entries.flatMap((entry) => rows.rowsOf(entry));
+	const wrap = options.objectToStringWrap === true;
+	const all = entries.flatMap((entry) => rows.rowsOf(entry)).filter(options.filter ?? (() => true));
 	const twins = new Map();
 
 	beforeAll(async () => {
@@ -216,16 +234,26 @@ export function familySuite(name, rows, options = {}) {
 			).toBe(true);
 	});
 
-	describe.each(options.configs ?? CONFIGS)(`built-in brand calls, ${name} > $label`, (config) => {
+	const configs = (options.configs ?? CONFIGS).map((config) => (wrap ? { ...config, objectToStringWrap: true } : config));
+	const title = wrap
+		? `built-in brand calls, ${name}, Object.prototype.toString wrapped > $label`
+		: `built-in brand calls, ${name} > $label`;
+	describe.each(configs)(title, (config) => {
 		let api;
 
 		beforeAll(async () => {
+			if (wrap) setObjectToStringWrap(true);
 			api = await loadBrandInstance(config);
 		});
 
 		afterAll(async () => {
 			await api?.slothlet.shutdown();
 			api = null;
+			if (wrap) setObjectToStringWrap(false);
+		});
+
+		it(`has the registry's Object.prototype.toString wrapper ${wrap ? "installed" : "left off"}`, () => {
+			expect(globalThis[Symbol.for("cldmv.slothlet.builtins")].isWrapper(Object.prototype.toString)).toBe(wrap);
 		});
 
 		describe.each(ROUTES)("$name", (route) => {

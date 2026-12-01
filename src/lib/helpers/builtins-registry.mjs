@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:07:42-08:00 (1796112462)
+ *	@Last modified time: 2026-12-01T02:21:15-08:00 (1796120475)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,14 +34,16 @@
  * `families` is an array of the family files' default exports, each an array of entries (one level of nesting is
  * flattened). The registry copies what it reads and keeps no reference to the table.
  *
- * - **Host entry** `{ host, wrap?, getters?, generic?, others? }`. `host` is a dotted path from the global
+ * - **Host entry** `{ host, wrap?, getters?, generic?, others?, enabled? }`. `host` is a dotted path from the global
  *   (`"Map.prototype"`, `"Atomics"`, `"ArrayBuffer"`, `"Object.prototype"`); the typed-array intrinsic is
  *   `"%TypedArray%.prototype"` (`"TypedArray.prototype"` is read the same). `wrap` maps method keys and `getters`
  *   accessor keys to an access class: `"read"`, `"write"`, `"classifier"`, `"arg0-read"` or `"arg0-write"`. Keys are
  *   strings or well-known symbols (a computed `[Symbol.iterator]`, or the strings `"Symbol.iterator"` /
  *   `"@@iterator"`). `generic` lists keys left alone. `others` (`"wrap"` or `"leave"`) says what happens to an own
  *   function or getter of the host no list names: by default `"wrap"` for a host whose path ends in `.prototype`
- *   other than `Object.prototype`, `"leave"` otherwise. `constructor` is never wrapped by a host entry.
+ *   other than `Object.prototype`, `"leave"` otherwise. `constructor` is never wrapped by a host entry. `enabled: false`
+ *   keeps the entry in the table (its originals are taken and its wrappers made) but leaves its members as they are when
+ *   the registry installs; tests turn such a host on with {@link enableOffByDefaultHostsForTests}.
  * - **Constructor entry**: `{ constructor: "Uint8Array" }`, the global binding's name (also a bare string, or
  *   `{ name | binding | global }` with no `host`). The binding and the native's `prototype.constructor` are one
  *   install unit. Only `Date`, `DataView` and the twelve typed arrays are accepted.
@@ -137,6 +139,38 @@ const stringEndsWith = uncurry(reflectDescriptor(StringPrototype, "endsWith").va
  * @internal
  */
 export const REGISTRY_KEY = symbolFor("cldmv.slothlet.builtins");
+
+/**
+ * Hosts a family table ships off (`enabled: false`) that tests have turned on, by path. Read at each install cycle.
+ * @type {object}
+ * @private
+ */
+let hostsOnForTests = { __proto__: null };
+
+/**
+ * Turn on, for tests only, hosts the family table ships off (`enabled: false`), such as `"Object.prototype"`. Takes
+ * effect at the next install cycle of a registry this file made, so call it before the first instance of the process
+ * (or of the cycle) is created; the host is then installed and restored with the other families as the token count
+ * leaves and returns to 0. An empty list turns them all back off from the next cycle. Not part of any public surface.
+ * @param {Array<string>} paths - Host paths, as the family table writes them.
+ * @returns {void}
+ * @internal
+ */
+export function enableOffByDefaultHostsForTests(paths) {
+	const next = { __proto__: null };
+	for (let index = 0; index < paths.length; index++) next[hostPath(paths[index])] = true;
+	hostsOnForTests = next;
+}
+
+/**
+ * Whether tests turned a shipped-off host on.
+ * @param {string} path - The host's path.
+ * @returns {boolean} True when it is on.
+ * @private
+ */
+function onForTests(path) {
+	return objectHasOwn(hostsOnForTests, path);
+}
 
 /**
  * This file's URL: frames from it are framework frames in every copy (S6).
@@ -269,7 +303,8 @@ const TYPED_ARRAYS = frozenList([
 ]);
 
 /**
- * Per kind: the `Object.prototype.toString` answer, `ArrayBuffer.isView`, `Error.isError`, and the typed-array tag.
+ * Per kind: the `Object.prototype.toString` answer (used while that member is installed; slothlet's own table ships it
+ * off), `ArrayBuffer.isView`, `Error.isError`, and the typed-array tag.
  * @type {object}
  * @private
  */
@@ -601,7 +636,8 @@ function readFamilies(families) {
 			wrap: read("wrap"),
 			getters: read("getters"),
 			generic,
-			others: others === "wrap" || others === "leave" ? others : defaultOthers
+			others: others === "wrap" || others === "leave" ? others : defaultOthers,
+			enabled: reflectGet(entry, "enabled") !== false
 		});
 	}
 	return { hosts, constructors };
@@ -648,8 +684,7 @@ const REQUIRED_HOSTS = frozenList([
 	"BigInt.prototype",
 	"Atomics",
 	"ArrayBuffer",
-	"Error",
-	"Object.prototype"
+	"Error"
 ]);
 
 /**
@@ -1334,7 +1369,14 @@ export function createBuiltinsRegistry(families, options) {
 		units = [];
 		for (let index = 0; index < hostUnits.length; index++) {
 			const unit = hostUnits[index];
-			append(units, { name: unit.name, host: unit.host, prototype: true, plan: planHost(unit), journal: [] });
+			append(units, {
+				name: unit.name,
+				host: unit.host,
+				prototype: true,
+				enabled: unit.entry.enabled,
+				plan: planHost(unit),
+				journal: []
+			});
 		}
 		for (let index = 0; index < constructorUnits.length; index++) {
 			const unit = constructorUnits[index];
@@ -1349,7 +1391,7 @@ export function createBuiltinsRegistry(families, options) {
 					original: unit.native,
 					wrapper: W
 				});
-			append(units, { name: unit.name, host: null, prototype: false, whole: true, plan, journal: [] });
+			append(units, { name: unit.name, host: null, prototype: false, whole: true, enabled: true, plan, journal: [] });
 		}
 		return units;
 	};
@@ -1500,6 +1542,8 @@ export function createBuiltinsRegistry(families, options) {
 		unavailable = [];
 		const list = ensureUnits();
 		for (let index = 0; index < list.length; index++) {
+			// A host the table ships off stays as it is, unless a test turned it on before this cycle.
+			if (!list[index].enabled && !onForTests(list[index].name)) continue;
 			try {
 				installUnit(list[index]);
 			} catch {

@@ -720,7 +720,7 @@ Object.isFrozen(await api.other.node); // true once it loads
 
 ### Built-in methods called on a stand-in
 
-A stand-in has no value yet, so the language's own members that check an internal slot (`Map.prototype.get`, `Date.prototype.getTime`, a typed array's methods) throw on it, as they do on any Proxy, and start the load, as reading a member does. Once the node has loaded, the same call answers as on the value ([BUILTINS.md](BUILTINS.md)). Await the node first. A classifier (`ArrayBuffer.isView`, `Error.isError`, `Object.prototype.toString`) never loads it: on a stand-in it answers as for an object of no built-in kind, and once the node has loaded it answers the value's kind.
+A stand-in has no value yet, so the language's own members that check an internal slot (`Map.prototype.get`, `Date.prototype.getTime`, a typed array's methods) throw on it, as they do on any Proxy, and start the load, as reading a member does. Once the node has loaded, the same call answers as on the value ([BUILTINS.md](BUILTINS.md)). Await the node first. A classifier (`ArrayBuffer.isView`, `Error.isError`) never loads it: on a stand-in it answers as for an object of no built-in kind, and once the node has loaded it answers the value's kind.
 
 ```javascript
 const api = await slothlet({ base: "./api", mode: "lazy" }); // api/cache/entries.mjs: export default new Map([["k", 1]])
