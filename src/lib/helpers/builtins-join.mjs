@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:48-08:00 (1796113188)
+ *	@Last modified time: 2026-12-01T08:34:48-08:00 (1796142888)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,7 +16,8 @@
 /**
  * @fileoverview The registry `intrinsics.mjs` joined (`builtinsRegistry`), as the rest of slothlet asks of it: `front`
  * (make a Proxy enrolled with a record), `engineOf` (the language's function behind a registry wrapper),
- * `registryFile` (the file whose frames are framework frames in every copy) and `ACCESS` (this copy's access classes).
+ * `registryFile` (the file whose frames are framework frames in every copy) and `ACCESS` (this copy's access classes);
+ * and, for the host's tests only, `enableOffByDefaultHostsForTests`.
  *
  * @description
  * `intrinsics.mjs` joins the registry, with this copy's family table (`src/lib/patches/builtins/index.mjs`), before it
@@ -27,7 +28,7 @@
  * @internal
  */
 
-import { accessClasses } from "#helpers/builtins-registry";
+import { accessClasses, internals as registryInternals } from "#helpers/builtins-registry";
 import { builtinsRegistry, NativeProxy } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 import FAMILIES from "#patches/builtins/index";
@@ -78,6 +79,14 @@ const engineOf = BUILTINS === null ? (fn) => fn : BUILTINS.engineOf;
  * @internal
  */
 const front = BUILTINS === null ? (target, handler) => new NativeProxy(target, handler) : BUILTINS.front;
+
+/**
+ * Turn on, for tests only, hosts the family table ships off (such as `"Object.prototype"`) from the next install cycle
+ * of a registry this copy's registry file made. Taken from the registry file once, here; the host gets it guarded.
+ * @type {function(Array<string>): void}
+ * @internal
+ */
+const { enableOffByDefaultHostsForTests } = registryInternals("lib/helpers/builtins-join");
 
 /**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
@@ -142,4 +151,16 @@ const guarded_ACCESS = guardInternal(ACCESS, "ACCESS", import.meta.url);
 const guarded_engineOf = guardInternal(engineOf, "engineOf", import.meta.url);
 /** @type {typeof front} */
 const guarded_front = guardInternal(front, "front", import.meta.url);
-export { guarded_BUILTINS as BUILTINS, guarded_ACCESS as ACCESS, guarded_engineOf as engineOf, guarded_front as front };
+/** @type {typeof enableOffByDefaultHostsForTests} */
+const guarded_enableOffByDefaultHostsForTests = guardInternal(
+	enableOffByDefaultHostsForTests,
+	"enableOffByDefaultHostsForTests",
+	import.meta.url
+);
+export {
+	guarded_BUILTINS as BUILTINS,
+	guarded_ACCESS as ACCESS,
+	guarded_engineOf as engineOf,
+	guarded_front as front,
+	guarded_enableOffByDefaultHostsForTests as enableOffByDefaultHostsForTests
+};
