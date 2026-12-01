@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:15:36-08:00 (1796116536)
+ *	@Last modified time: 2026-12-01T01:45:31-08:00 (1796118331)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -119,4 +119,98 @@ export function handOut() {
 export function account() {
 	const v = self.victim.v;
 	return accountAcrossOn(v.Account, { isAccount: v.isAccount, protoIsAccounts: v.protoIsAccounts, tagOf: v.tagOf, echo: v.echo });
+}
+
+/**
+ * Read an `Account` made before the run, hand it to the class's own file, and write a public member on it.
+ * @param {object} x - The instance.
+ * @param {{isAccount: function(*): boolean, protoIsAccounts: function(*): boolean, echo: function(*): *}} checks -
+ *   Checks made by the class's own file, and a function of that file handing the value back.
+ * @returns {object} What was read.
+ */
+export function heldAccountOn(x, checks) {
+	const back = checks.echo(x);
+	const seen = {
+		tag: x.tag,
+		balance: x.balance(),
+		instanceInDefiningFile: checks.isAccount(x),
+		protoInDefiningFile: checks.protoIsAccounts(x),
+		backIsSame: back === x
+	};
+	seen.write = attempt(() => {
+		x.tag = "run";
+	});
+	seen.tagAfterWrite = x.tag;
+	seen.described = x.describe();
+	return seen;
+}
+
+/**
+ * Read a `#private` `Vault` made before the run, hand it to the class's own file, and write a public member on it.
+ * @param {object} x - The instance.
+ * @param {{isVault: function(*): boolean, echo: function(*): *}} checks - A check made by the class's own file, and a
+ *   function of that file handing the value back.
+ * @returns {object} What was read.
+ */
+export function heldVaultOn(x, checks) {
+	const back = checks.echo(x);
+	const seen = {
+		reveal: x.reveal(),
+		meIsSame: x.me() === x,
+		n: x.n,
+		instanceInDefiningFile: checks.isVault(x),
+		backIsSame: back === x,
+		backReveal: back.reveal()
+	};
+	seen.write = attempt(() => {
+		x.n = 5;
+	});
+	seen.nAfterWrite = x.n;
+	seen.counted = x.count();
+	seen.revealAfterWrite = x.reveal();
+	return seen;
+}
+
+/**
+ * Make an `Account` and a `Vault` of the victim's module and keep them on this module's tree.
+ * @returns {string} `"done"`, or the error code the write was refused with.
+ */
+export function keep() {
+	const v = self.victim.v;
+	return attempt(() => {
+		self.maker.box.held.madeAccount = new v.Account();
+		self.maker.box.held.madeVault = new v.Vault();
+	});
+}
+
+/**
+ * {@link heldAccountOn} on the `Account` kept at `key`, read through `self`.
+ * @param {string} key - The key it is kept at.
+ * @returns {object} What was read.
+ */
+export function heldAccount(key) {
+	const v = self.victim.v;
+	return heldAccountOn(self.maker.box.held[key], { isAccount: v.isAccount, protoIsAccounts: v.protoIsAccounts, echo: v.echo });
+}
+
+/**
+ * {@link heldVaultOn} on the `Vault` kept at `key`, read through `self`.
+ * @param {string} key - The key it is kept at.
+ * @returns {object} What was read.
+ */
+export function heldVault(key) {
+	const v = self.victim.v;
+	return heldVaultOn(self.maker.box.held[key], { isVault: v.isVault, echo: v.echo });
+}
+
+/**
+ * What the methods of the `Vault` kept at `key` hand back: whether a method returning `this` returns the object as
+ * held, and whether an object it holds privately (and that object's method) comes as a stand-in.
+ * @param {string} key - The key it is kept at.
+ * @returns {{meIsSame: boolean, box: boolean, boxMember: boolean}} What was handed back.
+ */
+export function handOutHeld(key) {
+	const x = self.maker.box.held[key];
+	const box = x.box();
+	return { meIsSame: x.me() === x, box: types.isProxy(box), boxMember: types.isProxy(box.fn) };
 }

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:15:36-08:00 (1796116536)
+ *	@Last modified time: 2026-12-01T01:45:31-08:00 (1796118331)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -58,6 +58,13 @@ export class Vault {
 	 */
 	reveal() {
 		return this.#secret;
+	}
+
+	/**
+	 * @returns {number} The public count the instance reads.
+	 */
+	count() {
+		return this.n;
 	}
 
 	/**
