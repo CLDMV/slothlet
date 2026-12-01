@@ -123,7 +123,7 @@ There is one set of wrappers in the process, shared by every instance of every c
 While an instance is up:
 
 - **The functions are different objects.** `Map.prototype.get` is not the function a library captured before slothlet loaded. Its `name`, `length` and constructibility are the original's, and `String(Map.prototype.get)` reads `function get() { [native code] }`, as `String(Date)` reads `function Date() { [native code] }`. `util.types.isProxy(Date)` stays `false`.
-- **A constructor's statics are accessors.** `Date.now`, `Uint8Array.from` and the other statics work and can be replaced, but `Object.getOwnPropertyDescriptor(Date, "now")` reports `get` and `set` rather than `value` and `writable`.
+- **A constructor's statics are accessors.** `Date.now`, `Date.UTC` and the other writable statics work and can be replaced, but `Object.getOwnPropertyDescriptor(Date, "now")` reports `get` and `set` rather than `value` and `writable`. A read-only static keeps the language's attributes: `Uint8Array.BYTES_PER_ELEMENT` is a non-writable, non-configurable data property, a strict assignment to it throws and `delete` is refused. A static assigned, added, defined or deleted on the constructor while an instance is up, and a freeze of the constructor, stay on the constructor after the last instance shuts down and show again in the next cycle. Two differences remain on a constructor frozen while an instance is up: an assignment to a writable static throws even in sloppy code, and `Reflect.set` throws rather than returning `false`.
 - **Stack traces carry one more frame** in slothlet's `builtins-registry.mjs` for a call through a wrapped member.
 - **`Object.prototype.toString`** answers as described [above](#objectprototypetostring).
 
@@ -194,12 +194,21 @@ Inside a `run()` or `scope()`, a `Map`, `Set`, `Date`, typed array and the like 
 - **An iterator prototype's `next` called directly on an iterator view** (`MapIteratorPrototype.next.call(it)`). `it.next()` and `for…of` work.
 - **`FinalizationRegistry` and `Intl` objects.**
 - **A member another library replaced** while an instance was up, until it puts the wrapper back.
+- **The text of a wrapper outside `Function.prototype.toString`.** V8 quotes a function's source in some of its own error messages (a strict assignment to `Date.prototype`), and those show the wrapper's source while an instance is up. Once the last instance has shut down, `String()` of a wrapper still in use (a member a library captured while an instance was up, or `Date` put back by fake timers) also reads the wrapper's source.
 - **A lazy node that has not loaded** ([above](#lazy-nodes)).
 - **Another realm's built-ins** ([above](#other-realms)).
 
 ## Cost
 
-While an instance is up, every call of a wrapped member pays one table lookup, on every object in the process, api value or not. On Node 26 that is a few nanoseconds: `map.get(k)` 2.2 → 6.1 ns, `set.has(v)` 1.8 → 5.7 ns, `dataView.getUint8(0)` 0.2 → 3.0 ns, `date.getTime()` 0.2 → 8.9 ns, `new Uint8Array(buffer)` 9.1 → 11.9 ns.
+While an instance is up, every call of a wrapped member pays one table lookup, on every object in the process, api value or not. Measured per call through a shared loop (median of four runs), before the first instance → while one is up:
+
+| Operation                | Node 26        | Node 24        |
+| ------------------------ | -------------- | -------------- |
+| `map.get(k)`             | 4.1 → 6.1 ns   | 4.5 → 6.9 ns   |
+| `set.has(v)`             | 3.8 → 6.2 ns   | 3.7 → 6.2 ns   |
+| `dataView.getUint8(0)`   | 2.6 → 14.2 ns  | 2.6 → 11.7 ns  |
+| `date.getTime()`         | 2.8 → 13.2 ns  | 2.8 → 11.4 ns  |
+| `new Uint8Array(buffer)` | 11.0 → 25.5 ns | 10.6 → 20.5 ns |
 
 Some operations stay slower for the life of the process once any instance has been up, even after every instance has shut down, because V8 does not take back the fast paths it gives up when a built-in is replaced:
 
@@ -219,7 +228,19 @@ Some operations stay slower for the life of the process once any instance has be
 | `typedArray.slice()`          | about 2×                                            |
 | `new Map(entries)`            | about 1.9× (+63 ns)                                 |
 
-A string pattern (`str.replace("-", "+")`) is unaffected, and every other operation returns to its speed once the last instance shuts down.
+A string pattern (`str.replace("-", "+")`) is unaffected.
+
+Every other operation is back at its speed after the last instance shuts down at a call site that first runs after that. A call site that was hot while an instance was up stays slower for the life of the process, because V8 keeps the feedback it gathered there (the wrapper as well as the language's member) and no longer inlines the member. Same loop, timed before the first instance and after the last shutdown, in ms per 3 million calls (median of four runs):
+
+| Operation (call site hot while up) | Node 26     | Node 24     | A new call site after the shutdown |
+| ---------------------------------- | ----------- | ----------- | ---------------------------------- |
+| `map.get(k)`                       | 8.3 → 15.6  | 8.2 → 17.4  | 8.2 (both)                         |
+| `set.has(v)`                       | 7.5 → 13.9  | 7.1 → 15.1  | 7.3 (both)                         |
+| `map.set(k, v)`                    | 10.0 → 12.7 | 10.5 → 15.1 | not measured                       |
+| `number.toFixed(1)` (per 300,000)  | 9.8 → 10.7  | 9.0 → 10.7  | not measured                       |
+| `date.getTime()`                   | 0.7 → 7.6   | 0.7 → 8.8   | 0.7 (both)                         |
+
+`map.size` and `new Uint8Array(8)` recover at the same call site. The `date.getTime()` baseline on Node 26 is the speed with no slothlet loaded; a process that has only imported slothlet runs it at about 18 ms until the first instance comes up (the import leaves `Date.prototype` in V8's slow property mode, and the first install puts it back).
 
 Calls through the api pay a little too, measured with `npm run test:performance` against the 4.0 line before the wrappers were added:
 
@@ -233,3 +254,5 @@ Calls through the api pay a little too, measured with `npm run test:performance`
 The startup cost is structural: more files load, loading makes about 9% more promises, each create and shutdown installs and removes the wrappers, and an instance keeps weak references to what it loaded so it can be collected without a shutdown.
 
 Measured on Node v26.13.1 and v24.23.0 in a Kubernetes pod limited to 8 CPUs and 16 GiB, Ubuntu 24.04.5 LTS (linux 7.0.0-43-generic, x64), AMD Ryzen Threadripper 9970X 32-Cores, host shared with other work. Iterations per run: startup 50, function calls 200, complex 200, per-module 100, realistic 500.
+
+The per-call and call-site tables were measured in the same pod setup on the same two Node versions: two pods, each running every script twice per version. Per-call figures are the median of 7 rounds of 200,000 calls per operation; call-site figures are the best of 5 timed rounds of 3 million calls (300,000 for `toFixed`), with each loop run once first to warm up.
