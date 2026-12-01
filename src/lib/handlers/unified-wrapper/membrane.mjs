@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T13:13:30-08:00 (1796073210)
+ *	@Last modified time: 2026-12-01T00:55:00-08:00 (1796115300)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1206,6 +1206,9 @@ function attributeResultTo(owner, value, callerIsHost, caller) {
 		if (knownPrototype(owner.____slothlet, behind) !== undefined) return behind;
 	}
 	const toModule = !callerIsHost && Boolean(caller?.____slothletInternal);
+	// A run's view of an instance reaches the caller as the run's view of what the object itself reaches it as.
+	if (WeakMapMethods.has(RUN_INSTANCE_VIEWS, value))
+		return runInstanceTo(value, (made) => attributeResultTo(owner, made, callerIsHost, caller));
 	// A crossing view the module was handed and hands back stands for another module's value: the host gets that value,
 	// a module gets it as the guard decides for it.
 	if (WeakMapMethods.has(CROSSINGS, value)) return toModule ? crossTo(value, caller, owner.____slothlet, owner) : uncross(value);
@@ -1271,6 +1274,12 @@ function handedArgumentsOf(args) {
  * @private
  */
 function heldForm(held, value) {
+	// A run's view of an instance stands for the object as each reader holds it: the caller's own view of it is the one
+	// it handed.
+	const family = WeakMapMethods.get(RUN_INSTANCE_VIEWS, value)?.family;
+	if (family !== undefined) {
+		for (let index = 0; index < family.length; index++) if (WeakSetMethods.has(held, family[index])) return family[index];
+	}
 	let current = value;
 	for (let depth = 0; depth < 4; depth++) {
 		if (WeakSetMethods.has(held, current)) return current;
@@ -1366,6 +1375,8 @@ function leafFunctionHandedIn(maker, owner, value) {
  */
 function handIn(maker, value, owner = maker.owner) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	// A run's view of an instance reaches the module as the run's view of what the object itself reaches it as.
+	if (WeakMapMethods.has(RUN_INSTANCE_VIEWS, value)) return runInstanceTo(value, (made) => handIn(maker, made, owner));
 	// A crossing view handed in stands for a value: this module's own comes back as itself, another module's stays a
 	// view, decided for this module.
 	const crossing = WeakMapMethods.get(CROSSINGS, value);
@@ -2164,6 +2175,46 @@ function carryTo(value, reader, slothlet) {
 }
 
 /**
+ * Each run's view of an object `new` made through a class's view in the run (see `constructedView` in
+ * `handlers/unified-wrapper/run`), with what it reads through and how to make the run's view of that object as another
+ * reader holds it. Such a view reaches another module, or the host, as the run's view of what the object itself would
+ * reach it as: the module that made the object reads its own object behind it (its own class's prototype), another
+ * module its crossing.
+ * @type {WeakMap<object, {made: object, remake: function(object): object, family: Array<object>}>}
+ * @private
+ */
+const RUN_INSTANCE_VIEWS = new WeakMap();
+
+/**
+ * Whether two values stand for one object to one reader: the same value, or crossings of the same object made for
+ * functions that share their views of other modules' values (see {@link crossKey}).
+ * @param {*} a - A value.
+ * @param {*} b - Another.
+ * @returns {boolean} True when they do.
+ * @private
+ */
+function sameCrossing(a, b) {
+	if (a === b) return true;
+	const left = WeakMapMethods.get(CROSSINGS, a);
+	const right = WeakMapMethods.get(CROSSINGS, b);
+	return left !== undefined && right !== undefined && left.original === right.original && crossKey(left.reader) === crossKey(right.reader);
+}
+
+/**
+ * A run's view of an instance ({@link RUN_INSTANCE_VIEWS}) as a reader gets it: the run's view of what the object it
+ * reads through reaches that reader as, by `convert`. The view itself when that is unchanged.
+ * @param {object} value - The run's view.
+ * @param {function(object): *} convert - How the object it reads through reaches the reader.
+ * @returns {*} What the reader gets.
+ * @private
+ */
+function runInstanceTo(value, convert) {
+	const entry = WeakMapMethods.get(RUN_INSTANCE_VIEWS, value);
+	const handed = convert(entry.made);
+	return handed === entry.made ? value : entry.remake(handed);
+}
+
+/**
  * Each crossing view (see {@link crossView}), with the value it stands over, who it was handed to, and the
  * module the value came from.
  * @type {WeakMap<object, {original: object, reader: object, from: object|null, slothlet: object}>}
@@ -2717,6 +2768,8 @@ function needsCrossing(value, slothlet = null) {
  */
 function crossTo(value, reader, slothlet, from = null) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	// A run's view of an instance reaches the reader as the run's view of what the object itself reaches it as.
+	if (WeakMapMethods.has(RUN_INSTANCE_VIEWS, value)) return runInstanceTo(value, (made) => crossTo(made, reader, slothlet, from));
 	const crossing = WeakMapMethods.get(CROSSINGS, value);
 	if (crossing) {
 		value = crossing.original;
@@ -3519,6 +3572,8 @@ export function MembraneLayer(Base) {
 					knownPrototype,
 					carryTo,
 					CROSSINGS,
+					RUN_INSTANCE_VIEWS,
+					sameCrossing,
 					guardOn,
 					uncross,
 					CROSSING_ORIGINS,
@@ -3712,7 +3767,7 @@ export function MembraneLayer(Base) {
 							WeakMapMethods.get(HOST_HANDED, value) ??
 							(typeof value === "object" ? WeakMapMethods.get(HOST_HANDED, runtime_unwrapClassInstance(value)) : null) ??
 							null;
-						if (from === null && !WeakMapMethods.has(CROSSINGS, value)) continue;
+						if (from === null && !WeakMapMethods.has(CROSSINGS, value) && !WeakMapMethods.has(RUN_INSTANCE_VIEWS, value)) continue;
 					} else {
 						// What the caller holds as itself is its own: handed back to it later, it is the value again.
 						recordOrigin(value, caller);

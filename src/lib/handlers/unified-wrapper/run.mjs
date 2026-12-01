@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:18:49-08:00 (1796113129)
+ *	@Last modified time: 2026-12-01T00:55:01-08:00 (1796115301)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -140,6 +140,8 @@ let trustedRootOwn,
 	uncross,
 	runtime_unwrapClassInstance,
 	STAND_IN_RECORDS,
+	RUN_INSTANCE_VIEWS,
+	sameCrossing,
 	isHostRead;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
@@ -2110,6 +2112,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const prototypeView = Reflect.get(view, "prototype");
 			if (prototypeView === classPrototype || prototypeView === null || typeof prototypeView !== "object") return made;
 			if (classPrototype !== classPrototypeOf(node) && classPrototype !== WeakMapMethods.get(RUN_VIEW_REALS, prototypeView)) return made;
+			return instanceView(made, prototypeView, []);
+		};
+
+		/**
+		 * The run's view of an object `new` made through the view (see constructedView), as one reader holds the object:
+		 * the object itself, a crossing of it, or a stand-in of it. Handed to another module or the host, the view is the
+		 * run's view of the object as that reader holds it, so its prototype is the one that reader reads for the class;
+		 * each reader holds one view of the object (`family`), so a view handed back is the one it handed on.
+		 * @param {object} made - The object as the reader holds it.
+		 * @param {object} prototypeView - The run's view of the class's prototype.
+		 * @param {Array<object>} family - The run's views of the same object.
+		 * @returns {object} The view.
+		 */
+		const instanceView = (made, prototypeView, family) => {
+			const classPrototype = Reflect.getPrototypeOf(made);
 			const hidden = declaresPrivate(made);
 			// The object itself, where its `#private` fields are: behind the stand-in or view the module boundary or the runtime
 			// made of it.
@@ -2146,6 +2163,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				})
 			);
 			WeakMapMethods.set(run.instances, made, instance);
+			listPush(family, instance);
+			WeakMapMethods.set(RUN_INSTANCE_VIEWS, instance, {
+				made,
+				family,
+				remake: (other) => {
+					const known = WeakMapMethods.get(run.instances, other);
+					if (known !== undefined) return known;
+					for (let index = 0; index < family.length; index++) {
+						if (sameCrossing(WeakMapMethods.get(RUN_INSTANCE_VIEWS, family[index]).made, other)) return family[index];
+					}
+					return instanceView(other, prototypeView, family);
+				}
+			});
 			return instance;
 		};
 
@@ -2968,6 +2998,8 @@ export function RunLayer(Base) {
 					reconcileMade = methods.membrane.reconcileMade;
 					uncross = methods.membrane.uncross;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
+					RUN_INSTANCE_VIEWS = methods.membrane.RUN_INSTANCE_VIEWS;
+					sameCrossing = methods.membrane.sameCrossing;
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
 					originalAccessor = methods.nodes.originalAccessor;
