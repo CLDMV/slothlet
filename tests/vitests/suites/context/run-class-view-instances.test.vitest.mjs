@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:55:55-08:00 (1796115355)
+ *	@Last modified time: 2026-12-01T01:17:29-08:00 (1796116649)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,9 @@
  *
  * An instance another module makes through `self` and hands to the class's own file is an instance of the class there,
  * with the class's own prototype, and comes back to the module that made it as the same object, with permissions off
- * and on (`"precise"` and `"fast"`, with and without a grant to write the class's prototype).
+ * and on (`"precise"` and `"fast"`, with and without a grant to write the class's prototype). Its methods see the
+ * run's write through `this`, and a `#private` class's methods find their fields, return the run's view for `this`, and
+ * hand back no more than they do outside a run.
  *
  * Fixture: `api_tests/api_test_run_class_view`.
  * @module tests/vitests/suites/context/run-class-view-instances
@@ -36,7 +38,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { accountOn, vaultOn } from "../../../../api_tests/api_test_run_class_view/victim/w.mjs";
-import { accountAcrossOn } from "../../../../api_tests/api_test_run_class_view/maker/m.mjs";
+import { accountAcrossOn, vaultAcrossOn } from "../../../../api_tests/api_test_run_class_view/maker/m.mjs";
 
 const ROOT = resolve("api_tests/api_test_run_class_view");
 const EXTRA = join(ROOT, "extra");
@@ -73,6 +75,9 @@ function plainTwin() {
 		reveal() {
 			return this.#secret;
 		}
+		me() {
+			return this;
+		}
 	}
 	return {
 		Account,
@@ -100,6 +105,12 @@ const ACROSS_TWIN = (() => {
 	return accountAcrossOn(twin.Account, { ...twin, echo: (x) => x }).seen;
 })();
 
+// The same steps of another module on the `#private` class, as on plain classes.
+const VAULT_ACROSS_TWIN = (() => {
+	const twin = plainTwin();
+	return vaultAcrossOn(twin.Vault, { ...twin, echo: (x) => x }).seen;
+})();
+
 // Another module may write the class's prototype only with a write grant, in the run as outside it.
 const GRANT = [
 	{ caller: "maker.**", target: "victim.**:write", effect: "allow" },
@@ -107,14 +118,20 @@ const GRANT = [
 ];
 
 // The prototype write refused: nothing the run wrote is there to read.
-const ACROSS_REFUSED = { ...ACROSS_TWIN, write: "LOOSE_SET_NOT_OWNED", tag: undefined, ownerReads: undefined };
+const ACROSS_REFUSED = { ...ACROSS_TWIN, write: "LOOSE_SET_NOT_OWNED", tag: undefined, described: undefined, ownerReads: undefined };
+const VAULT_ACROSS_REFUSED = { ...VAULT_ACROSS_TWIN, write: "LOOSE_SET_NOT_OWNED", tag: undefined };
 
 const ACROSS_PERMISSIONS = [
-	["permissions off", {}, ACROSS_TWIN],
-	["permissions on (precise), a write grant", { permissions: { rules: GRANT } }, ACROSS_TWIN],
-	["permissions on (fast), a write grant", { permissions: { rules: GRANT, caller: { attribution: "fast" } } }, ACROSS_TWIN],
-	["permissions on (precise), no grant", { permissions: {} }, ACROSS_REFUSED],
-	["permissions on (fast), no grant", { permissions: { caller: { attribution: "fast" } } }, ACROSS_REFUSED]
+	["permissions off", {}, ACROSS_TWIN, VAULT_ACROSS_TWIN],
+	["permissions on (precise), a write grant", { permissions: { rules: GRANT } }, ACROSS_TWIN, VAULT_ACROSS_TWIN],
+	[
+		"permissions on (fast), a write grant",
+		{ permissions: { rules: GRANT, caller: { attribution: "fast" } } },
+		ACROSS_TWIN,
+		VAULT_ACROSS_TWIN
+	],
+	["permissions on (precise), no grant", { permissions: {} }, ACROSS_REFUSED, VAULT_ACROSS_REFUSED],
+	["permissions on (fast), no grant", { permissions: { caller: { attribution: "fast" } } }, ACROSS_REFUSED, VAULT_ACROSS_REFUSED]
 ];
 
 let api;
@@ -192,7 +209,7 @@ describe.each(matrix)("an instance a run constructs through its view of a class 
 		});
 	});
 
-	describe.each(ACROSS_PERMISSIONS)("made by another module, %s", (_label, options, expected) => {
+	describe.each(ACROSS_PERMISSIONS)("made by another module, %s", (_label, options, expected, vaultExpected) => {
 		describe.each([
 			["with no tree of its own", false],
 			["with a tree of its own", true]
@@ -205,6 +222,26 @@ describe.each(matrix)("an instance a run constructs through its view of a class 
 				expect(seen).toEqual(expected);
 				expect(instance instanceof api.victim.v.Account).toBe(true);
 				expect(classesAfter(api)).toEqual(UNCHANGED);
+			});
+
+			it("a class with #private fields: its methods find the fields, the instance reads the run's write, and it comes back as itself", async () => {
+				api = await mount({ mode, runtime, ...options });
+				await api.slothlet.api.add("maker", MAKER, { id: "maker" });
+				await api.maker.m;
+				const { seen, instance } = await inRun(api, ownTree, () => api.maker.m.vault());
+				expect(seen).toEqual(vaultExpected);
+				expect(instance instanceof api.victim.v.Vault).toBe(true);
+				expect(classesAfter(api)).toEqual(UNCHANGED);
+			});
+
+			it("a class with #private fields: its methods hand back no more in the run than outside it", async () => {
+				api = await mount({ mode, runtime, ...options });
+				await api.slothlet.api.add("maker", MAKER, { id: "maker" });
+				await api.maker.m;
+				const outside = await api.maker.m.handOut();
+				const inside = await inRun(api, ownTree, () => api.maker.m.handOut());
+				expect(outside.meIsSame).toBe(true);
+				expect(inside).toEqual(outside);
 			});
 		});
 	});
@@ -228,6 +265,7 @@ describe.each(matrix)("an instance a run constructs through its view of a class 
 		expect(ACROSS_TWIN).toEqual({
 			write: "done",
 			tag: "run",
+			described: "run",
 			balance: 100,
 			instanceHere: true,
 			instanceInDefiningFile: true,
@@ -236,6 +274,17 @@ describe.each(matrix)("an instance a run constructs through its view of a class 
 			backIsSame: true,
 			backInstanceHere: true,
 			backProtoSame: true
+		});
+		expect(VAULT_ACROSS_TWIN).toEqual({
+			write: "done",
+			tag: "run",
+			reveal: 7,
+			meIsSame: true,
+			n: 1,
+			instanceHere: true,
+			instanceInDefiningFile: true,
+			backIsSame: true,
+			backReveal: 7
 		});
 	});
 });

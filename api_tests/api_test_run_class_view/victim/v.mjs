@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:53:53-08:00 (1796115233)
+ *	@Last modified time: 2026-12-01T01:15:36-08:00 (1796116536)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,6 +42,12 @@ export class Account {
 /** A class with a `#private` field. */
 export class Vault {
 	#secret = 7;
+	#box = {
+		v: 1,
+		fn() {
+			return 1;
+		}
+	};
 
 	constructor() {
 		this.n = 1;
@@ -52,6 +58,20 @@ export class Vault {
 	 */
 	reveal() {
 		return this.#secret;
+	}
+
+	/**
+	 * @returns {Vault} The instance.
+	 */
+	me() {
+		return this;
+	}
+
+	/**
+	 * @returns {object} An object the instance holds privately.
+	 */
+	box() {
+		return this.#box;
 	}
 }
 
