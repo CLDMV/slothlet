@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:07:40-08:00 (1796112460)
+ *	@Last modified time: 2026-12-01T02:00:01-08:00 (1796119201)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -999,7 +999,9 @@ function sameSnapshotMember(live, held) {
 	if (live === null || (typeof live !== "object" && typeof live !== "function")) return false;
 	if (held === null || (typeof held !== "object" && typeof held !== "function")) return false;
 	const liveWrapper = nodeWrapperOf(live);
-	if (liveWrapper === null) return false;
+	// A member of built-in data is handed to a reader as a view of the object it holds (a `WeakMap`, an `Error`): the
+	// same object viewed is the same member.
+	if (liveWrapper === null) return unwrapSelfView(live) === held;
 	const heldWrapper = nodeWrapperOf(held);
 	if (heldWrapper !== null) return heldWrapper === liveWrapper;
 	const internal = liveWrapper.____slothletInternal;
