@@ -14,20 +14,19 @@
  */
 
 /**
- * @fileoverview `self.X = …` runtime writes do NOT survive a reload.
+ * @fileoverview `self.X = …` runtime writes survive a reload, and only a restart drops them.
  *
  * A reload rebuilds the instance from disk and replays its add/remove
- * operation history — "as if built again up to this point". A runtime
- * `self.X = …` write performed by a function call (or external `.run()` code)
- * is not part of that history, so it must not reappear after a reload. Only
- * writes a module performs in its module-init body survive — because the
- * module body re-executes during the rebuild, not because of any replay.
+ * operation history, and keeps the writes made at runtime: a `self.X = …`
+ * write performed by a function call (or external `.run()` code) is still
+ * there afterwards. A restart is a clean slate from the original config, so
+ * the write is gone after `api.slothlet.restart()`.
  */
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "../../../../index.mjs";
 import { self } from "@cldmv/slothlet/runtime";
 
-describe("self.X = ... does not survive a reload", () => {
+describe("self.X = ... survives a reload, and a restart drops it", () => {
 	let api;
 
 	afterEach(async () => {
@@ -36,7 +35,7 @@ describe("self.X = ... does not survive a reload", () => {
 		}
 	});
 
-	it("a runtime self.X = … primitive write is gone after api.slothlet.reload()", async () => {
+	it("a runtime self.X = … primitive write is kept after api.slothlet.reload()", async () => {
 		api = await slothlet({ base: "./api_tests/api_test", mode: "eager", scope: { isolation: "partial" } });
 
 		await api.slothlet.context.run({}, () => {
@@ -47,11 +46,11 @@ describe("self.X = ... does not survive a reload", () => {
 
 		await api.slothlet.reload();
 
-		// The rebuild does not replay the write — it is gone.
-		expect(api.runtimeKey).toBeUndefined();
+		// The reload keeps the runtime write.
+		expect(api.runtimeKey).toBe("written-at-runtime");
 	});
 
-	it("a runtime self.X = … object write is gone after api.slothlet.reload()", async () => {
+	it("a runtime self.X = … object write is kept after api.slothlet.reload()", async () => {
 		api = await slothlet({ base: "./api_tests/api_test", mode: "eager", scope: { isolation: "partial" } });
 
 		await api.slothlet.context.run({}, () => {
@@ -61,10 +60,10 @@ describe("self.X = ... does not survive a reload", () => {
 
 		await api.slothlet.reload();
 
-		expect(api.runtimeObj).toBeUndefined();
+		expect(api.runtimeObj).toEqual({ count: 42 });
 	});
 
-	it("multiple runtime self.X = … writes are all gone after a full reload", async () => {
+	it("multiple runtime self.X = … writes are all kept after a full reload", async () => {
 		api = await slothlet({ base: "./api_tests/api_test", mode: "eager", scope: { isolation: "partial" } });
 
 		await api.slothlet.context.run({}, () => {
@@ -76,8 +75,19 @@ describe("self.X = ... does not survive a reload", () => {
 
 		await api.slothlet.reload();
 
-		expect(api.first).toBeUndefined();
-		expect(api.second).toBeUndefined();
-		expect(api.third).toBeUndefined();
+		expect([api.first, api.second, api.third]).toEqual([1, 2, 3]);
+	});
+
+	it("a runtime self.X = … write is gone after api.slothlet.restart()", async () => {
+		api = await slothlet({ base: "./api_tests/api_test", mode: "eager", scope: { isolation: "partial" } });
+
+		await api.slothlet.context.run({}, () => {
+			self.runtimeKey = "written-at-runtime";
+		});
+		expect(api.runtimeKey).toBe("written-at-runtime");
+
+		await api.slothlet.restart();
+
+		expect(api.runtimeKey).toBeUndefined();
 	});
 });
