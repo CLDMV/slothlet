@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:01:24-08:00 (1796112084)
+ *	@Last modified time: 2026-12-01T11:08:48-08:00 (1796152128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -692,10 +692,11 @@ function defineOnSealedShell(wrapper, target, prop, descriptor) {
 	// A non-extensible node takes no new key, as on the object itself.
 	if (!current) return false;
 	const impl = wrapper.____slothletInternal.impl;
-	// A node fronting a module's own object defines on that object too, as freezing the object would (#757).
+	// A node fronting a module's own object defines on that object too, as freezing the object would (#757). A node of a
+	// run's tree shares the module's values with the instance: it changes itself alone (#1133).
 	const holder = Arrays.isArray(impl)
 		? arrayKeyHolder(impl, prop)
-		: MapMethods.has(FRAMEWORK_WRITES, wrapper)
+		: MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)
 			? null
 			: moduleObjectOf(wrapper, prop);
 	const mirrors = holder !== null && hasOwn(holder, prop);
