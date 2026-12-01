@@ -215,10 +215,9 @@ describe("Context > clone views > hosts that differ", () => {
 		}
 	});
 
-	it("follows another copy's wrapper down to the platform's function as it loads", async () => {
+	it("wraps a function another copy already put there, and puts that function back when it comes off", async () => {
 		const native = (value) => value;
 		const wrapped = (value) => native(value);
-		wrapped[Symbol.for("slothlet.clone.original")] = native;
 		const v8 = { serialize: wrapped };
 		const copy = await copyWith({ Processes: { getBuiltinModule: (id) => (id === "node:v8" ? v8 : undefined) } });
 		copy.enableClonePatching();
