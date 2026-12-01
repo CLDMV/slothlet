@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:33:59-08:00 (1796024039)
+ *	@Last modified time: 2026-11-30T22:31:43-08:00 (1796106703)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -65,9 +65,60 @@
  * `PrototypeFunctions`, by built-in (`PrototypeFunctions.Promise.then`, `PrototypeFunctions.Object.valueOf`). The lint
  * rule reports a member read off a built-in's `prototype` anywhere else in `src/`.
  *
+ * Every capture reads through {@link capturedDescriptor}: a member of a brand family (the built-ins whose members the
+ * process-wide builtins registry wraps, see helpers/builtins-registry) is taken from the registry's snapshot, so a copy
+ * of slothlet that loads while the registry's wrappers are installed still takes the language's own functions. Every
+ * other member is read as it is, as before.
+ *
  * @module @cldmv/slothlet/helpers/intrinsics
  * @internal
  */
+
+import { joinBuiltinsRegistry } from "#helpers/builtins-registry";
+import BUILTIN_FAMILIES from "#patches/builtins/index";
+
+const describeAtLoad = globalThis.Reflect.getOwnPropertyDescriptor;
+const hasOwnAtStart = globalThis.Object.hasOwn;
+
+/**
+ * The realm's builtins registry: the one the first copy of slothlet created (this copy creates it when it is the first),
+ * or null when the one on the global is not one this copy can use (it then captures every built-in as it is).
+ * @type {object|null}
+ * @internal
+ * @example
+ * import { builtinsRegistry } from "#helpers/intrinsics";
+ * builtinsRegistry?.engineOf(fn); // the function a registry wrapper wraps, or fn itself
+ */
+export const builtinsRegistry = joinBuiltinsRegistry(BUILTIN_FAMILIES);
+
+/**
+ * The descriptor of a built-in's own member as slothlet captures it: the registry's snapshot for a brand-family member
+ * (the language's own, even while the registry's wrappers are installed), the member as it is for every other one,
+ * Part A entry points included.
+ * @param {object|Function} host - The built-in holding the member (a registry constructor wrapper names its native).
+ * @param {PropertyKey} key - The member's key.
+ * @returns {PropertyDescriptor|undefined} The descriptor, or undefined when the host has no such own member.
+ * @internal
+ * @example
+ * capturedDescriptor(Map.prototype, "get").value; // the language's Map.prototype.get
+ */
+export function capturedDescriptor(host, key) {
+	const original = builtinsRegistry === null ? undefined : builtinsRegistry.original(host, key);
+	return original === undefined ? describeAtLoad(host, key) : original;
+}
+
+/**
+ * The value of a built-in's own member as slothlet captures it (see {@link capturedDescriptor}): the snapshot's value
+ * for a brand-family member, the member read as it is otherwise (a global accessor, such as `navigator`, runs).
+ * @param {object|Function} host - The built-in holding the member.
+ * @param {PropertyKey} key - The member's key.
+ * @returns {*} The value.
+ * @private
+ */
+function capturedValue(host, key) {
+	const original = builtinsRegistry === null ? undefined : builtinsRegistry.original(host, key);
+	return original === undefined || !hasOwnAtStart(original, "value") ? host[key] : original.value;
+}
 
 /**
  * The `Object` function, as it was when slothlet loaded, for `NativeObject(value)`. Its static functions are on
@@ -78,24 +129,24 @@
  * import { NativeObject } from "#helpers/intrinsics";
  * NativeObject(value) === value; // whether value is an object
  */
-export const NativeObject = globalThis.Object;
+export const NativeObject = capturedValue(globalThis, "Object");
 
-const NativeReflect = globalThis.Reflect;
-const NativePromise = globalThis.Promise;
-const NativeSymbol = globalThis.Symbol;
+const NativeReflect = capturedValue(globalThis, "Reflect");
+const NativePromise = capturedValue(globalThis, "Promise");
+const NativeSymbol = capturedValue(globalThis, "Symbol");
 const { getOwnPropertyNames, getOwnPropertyDescriptor, freeze, create } = NativeObject;
 const hasOwnAtLoad = NativeObject.hasOwn;
 const { apply } = NativeReflect;
 const getPrototypeOfNative = NativeReflect.getPrototypeOf;
 const ownKeysNative = NativeReflect.ownKeys;
 const defineOwnAtLoad = NativeReflect.defineProperty;
-const globalThisMap = globalThis.Map;
-const globalThisSet = globalThis.Set;
-const ArrayFrom = globalThis.Array.from;
-const globalThisRegExp = globalThis.RegExp;
-const NativeString = globalThis.String;
-const NativeNumber = globalThis.Number;
-const globalThisTypeError = globalThis.TypeError;
+const globalThisMap = capturedValue(globalThis, "Map");
+const globalThisSet = capturedValue(globalThis, "Set");
+const ArrayFrom = capturedValue(globalThis, "Array").from;
+const globalThisRegExp = capturedValue(globalThis, "RegExp");
+const NativeString = capturedValue(globalThis, "String");
+const NativeNumber = capturedValue(globalThis, "Number");
+const globalThisTypeError = capturedValue(globalThis, "TypeError");
 const AsyncGeneratorPrototype = getPrototypeOfNative(getPrototypeOfNative((async function* () {})()));
 const GeneratorPrototype = getPrototypeOfNative(getPrototypeOfNative((function* () {})()));
 
@@ -109,7 +160,7 @@ const GeneratorPrototype = getPrototypeOfNative(getPrototypeOfNative((function* 
 function staticsOf(source) {
 	const copy = create(null);
 	for (const name of getOwnPropertyNames(source)) {
-		const descriptor = getOwnPropertyDescriptor(source, name);
+		const descriptor = capturedDescriptor(source, name);
 		if (descriptor && "value" in descriptor) copy[name] = descriptor.value;
 	}
 	return freeze(copy);
@@ -176,7 +227,7 @@ function withPlainDescriptors(source) {
 	const copy = create(null);
 	const names = getOwnPropertyNames(source);
 	for (let i = 0; i < names.length; i++) {
-		const descriptor = getOwnPropertyDescriptor(source, names[i]);
+		const descriptor = capturedDescriptor(source, names[i]);
 		if (descriptor && "value" in descriptor) copy[names[i]] = descriptor.value;
 	}
 	const describe = copy.getOwnPropertyDescriptor;
@@ -225,7 +276,7 @@ export const Objects = withPlainDescriptors(NativeObject);
  * import { Arrays } from "#helpers/intrinsics";
  * Arrays.isArray(value);
  */
-export const Arrays = staticsOf(globalThis.Array);
+export const Arrays = staticsOf(capturedValue(globalThis, "Array"));
 
 /**
  * The data members of `Function` (its `prototype`), as they were when slothlet loaded.
@@ -235,7 +286,7 @@ export const Arrays = staticsOf(globalThis.Array);
  * import { Functions } from "#helpers/intrinsics";
  * Reflect.getPrototypeOf(value) === Functions.prototype;
  */
-export const Functions = staticsOf(globalThis.Function);
+export const Functions = staticsOf(capturedValue(globalThis, "Function"));
 
 /**
  * The `Function` constructor, as it was when slothlet loaded: for checking whether the host lets code be made from a
@@ -246,41 +297,23 @@ export const Functions = staticsOf(globalThis.Function);
  * import { NativeFunction } from "#helpers/intrinsics";
  * new NativeFunction("return 1"); // throws EvalError where code from strings is refused
  */
-export const NativeFunction = globalThis.Function;
+export const NativeFunction = capturedValue(globalThis, "Function");
 
 /** @type {JSON} */
-const NativeJSON = staticsOf(globalThis.JSON);
+const NativeJSON = staticsOf(capturedValue(globalThis, "JSON"));
 /** @type {Math} */
-const NativeMath = staticsOf(globalThis.Math);
+const NativeMath = staticsOf(capturedValue(globalThis, "Math"));
 
 /**
- * The function under every `toString` wrapper a copy of slothlet installed (see helpers/function-source-context): each
- * holds what it wraps under a registered symbol, so a copy loaded while another's instance is up still takes the
- * language's own function.
- * @param {Function} fn - `Function.prototype.toString` as found.
- * @returns {Function} The function under the wrappers.
- * @private
- */
-function unwrapToString(fn) {
-	const marker = NativeSymbol.for("slothlet.functionSource.original");
-	let current = fn;
-	for (let depth = 0; depth < 16; depth++) {
-		const below = getOwnPropertyDescriptor(current, marker)?.value;
-		if (typeof below !== "function") break;
-		current = below;
-	}
-	return current;
-}
-
-/**
- * `Function.prototype.toString` itself, as it was when slothlet loaded (the language's own, under any wrapper another
- * copy of slothlet had installed then).
+ * `Function.prototype.toString` as it was when slothlet loaded. It is a Part A entry point, so it is taken as it is: a
+ * copy that loads while another copy's `toString` wrapper is installed takes that wrapper, which passes slothlet's calls
+ * through to what it wraps.
  * @type {Function}
  * @internal
  * @example
  * value === functionToString; // whether a member read is the language's own `toString`
  */
-export const functionToString = unwrapToString(globalThis.Function.prototype.toString);
+export const functionToString = capturedDescriptor(Functions.prototype, "toString").value;
 
 /**
  * The source text of a function, by the language's own `Function.prototype.toString` as it was when slothlet loaded.
@@ -302,7 +335,7 @@ export function functionSource(fn) {
  * import { NativeProxy } from "#helpers/intrinsics";
  * const view = new NativeProxy(shadow, handler);
  */
-export const NativeProxy = globalThis.Proxy;
+export const NativeProxy = capturedValue(globalThis, "Proxy");
 
 /**
  * The `Map` constructor, as it was when slothlet loaded.
@@ -312,7 +345,7 @@ export const NativeProxy = globalThis.Proxy;
  * import { Map } from "#helpers/intrinsics";
  * const seen = new Map();
  */
-export const Map = globalThis.Map;
+export const Map = capturedValue(globalThis, "Map");
 
 /**
  * The `Set` constructor, as it was when slothlet loaded.
@@ -322,7 +355,7 @@ export const Map = globalThis.Map;
  * import { Set } from "#helpers/intrinsics";
  * const seen = new Set();
  */
-export const Set = globalThis.Set;
+export const Set = capturedValue(globalThis, "Set");
 
 /**
  * The `WeakMap` constructor, as it was when slothlet loaded.
@@ -332,7 +365,7 @@ export const Set = globalThis.Set;
  * import { WeakMap } from "#helpers/intrinsics";
  * const views = new WeakMap();
  */
-export const WeakMap = globalThis.WeakMap;
+export const WeakMap = capturedValue(globalThis, "WeakMap");
 
 /**
  * The `WeakSet` constructor, as it was when slothlet loaded.
@@ -342,7 +375,7 @@ export const WeakMap = globalThis.WeakMap;
  * import { WeakSet } from "#helpers/intrinsics";
  * const marked = new WeakSet();
  */
-export const WeakSet = globalThis.WeakSet;
+export const WeakSet = capturedValue(globalThis, "WeakSet");
 
 /**
  * The `WeakRef` constructor, as it was when slothlet loaded.
@@ -352,7 +385,7 @@ export const WeakSet = globalThis.WeakSet;
  * import { WeakRef } from "#helpers/intrinsics";
  * const ref = new WeakRef(target);
  */
-export const WeakRef = globalThis.WeakRef;
+export const WeakRef = capturedValue(globalThis, "WeakRef");
 
 /**
  * The `Promise` constructor, as it was when slothlet loaded. Its static functions are on `Promises`.
@@ -402,7 +435,7 @@ function boundStaticsOf(holder, names) {
 function pickedStaticsOf(source, names) {
 	const copy = create(null);
 	for (const name of names) {
-		const descriptor = getOwnPropertyDescriptor(source, name);
+		const descriptor = capturedDescriptor(source, name);
 		if (descriptor && "value" in descriptor) copy[name] = descriptor.value;
 	}
 	return freeze(copy);
@@ -436,7 +469,7 @@ export const Symbols = boundStaticsOf(NativeSymbol, ["for", "keyFor"]);
  * import { URL } from "#helpers/intrinsics";
  * const href = new URL("./a.mjs", import.meta.url).href;
  */
-export const URL = globalThis.URL;
+export const URL = capturedValue(globalThis, "URL");
 
 /**
  * `URL.createObjectURL` and `URL.revokeObjectURL`, as they were when slothlet loaded (absent where the host has none).
@@ -447,7 +480,7 @@ export const URL = globalThis.URL;
  * import { URL, URLs } from "#helpers/intrinsics";
  * const href = Reflect.apply(URLs.createObjectURL, URL, [blob]);
  */
-export const URLs = pickedStaticsOf(globalThis.URL, ["createObjectURL", "revokeObjectURL"]);
+export const URLs = pickedStaticsOf(capturedValue(globalThis, "URL"), ["createObjectURL", "revokeObjectURL"]);
 
 /**
  * The `URLSearchParams` constructor, as it was when slothlet loaded.
@@ -456,7 +489,7 @@ export const URLs = pickedStaticsOf(globalThis.URL, ["createObjectURL", "revokeO
  * import { URLSearchParams } from "#helpers/intrinsics";
  * new URLSearchParams(query).get("slothlet_instance");
  */
-export const URLSearchParams = globalThis.URLSearchParams;
+export const URLSearchParams = capturedValue(globalThis, "URLSearchParams");
 
 /**
  * The `String` function, as it was when slothlet loaded. Its static functions are on `Strings`.
@@ -464,7 +497,7 @@ export const URLSearchParams = globalThis.URLSearchParams;
  * @example
  * String(value); // the language's own conversion
  */
-export const String = globalThis.String;
+export const String = capturedValue(globalThis, "String");
 
 /**
  * The static functions of `String` (`fromCharCode`, `fromCodePoint`, `raw`), as they were when slothlet loaded.
@@ -474,7 +507,7 @@ export const String = globalThis.String;
  * import { Strings } from "#helpers/intrinsics";
  * Strings.fromCharCode(0x41); // "A"
  */
-export const Strings = staticsOf(globalThis.String);
+export const Strings = staticsOf(capturedValue(globalThis, "String"));
 
 /**
  * The `Boolean` function, as it was when slothlet loaded.
@@ -482,7 +515,7 @@ export const Strings = staticsOf(globalThis.String);
  * @example
  * Boolean(value);
  */
-export const Boolean = globalThis.Boolean;
+export const Boolean = capturedValue(globalThis, "Boolean");
 
 /**
  * The `Number` function, as it was when slothlet loaded. Its static functions and constants are on `Numbers`.
@@ -490,7 +523,7 @@ export const Boolean = globalThis.Boolean;
  * @example
  * Number(value);
  */
-export const Number = globalThis.Number;
+export const Number = capturedValue(globalThis, "Number");
 
 /**
  * The static functions and constants of `Number`, as they were when slothlet loaded.
@@ -500,7 +533,7 @@ export const Number = globalThis.Number;
  * import { Numbers } from "#helpers/intrinsics";
  * Numbers.isFinite(value);
  */
-export const Numbers = staticsOf(globalThis.Number);
+export const Numbers = staticsOf(capturedValue(globalThis, "Number"));
 
 /**
  * The `BigInt` function, as it was when slothlet loaded.
@@ -508,7 +541,7 @@ export const Numbers = staticsOf(globalThis.Number);
  * @example
  * BigInt(1);
  */
-export const BigInt = globalThis.BigInt;
+export const BigInt = capturedValue(globalThis, "BigInt");
 
 /**
  * The `Date` constructor, as it was when slothlet loaded. `Date.now` and the other static functions are on `Dates`.
@@ -516,7 +549,7 @@ export const BigInt = globalThis.BigInt;
  * @example
  * new Date(time);
  */
-export const Date = globalThis.Date;
+export const Date = capturedValue(globalThis, "Date");
 
 /**
  * The static functions of `Date` (`now`, `parse`, `UTC`), as they were when slothlet loaded.
@@ -526,7 +559,7 @@ export const Date = globalThis.Date;
  * import { Dates } from "#helpers/intrinsics";
  * const started = Dates.now();
  */
-export const Dates = staticsOf(globalThis.Date);
+export const Dates = staticsOf(capturedValue(globalThis, "Date"));
 
 /**
  * The `RegExp` constructor, as it was when slothlet loaded.
@@ -534,7 +567,7 @@ export const Dates = staticsOf(globalThis.Date);
  * @example
  * new RegExp(pattern, "u");
  */
-export const RegExp = globalThis.RegExp;
+export const RegExp = capturedValue(globalThis, "RegExp");
 
 /**
  * The `Error` constructor, as it was when slothlet loaded: the realm's own, which the engine reads `stackTraceLimit` and
@@ -545,7 +578,7 @@ export const RegExp = globalThis.RegExp;
  * import { Error } from "#helpers/intrinsics";
  * throw new Error("message");
  */
-export const Error = globalThis.Error;
+export const Error = capturedValue(globalThis, "Error");
 
 /**
  * `Error.captureStackTrace` and `Error.isError` (where the engine has them), as they were when slothlet loaded.
@@ -555,7 +588,7 @@ export const Error = globalThis.Error;
  * import { Errors } from "#helpers/intrinsics";
  * Errors.captureStackTrace(error, constructorOpt);
  */
-export const Errors = pickedStaticsOf(globalThis.Error, ["captureStackTrace", "isError"]);
+export const Errors = pickedStaticsOf(capturedValue(globalThis, "Error"), ["captureStackTrace", "isError"]);
 
 /**
  * The `EvalError` constructor, as it was when slothlet loaded.
@@ -563,7 +596,7 @@ export const Errors = pickedStaticsOf(globalThis.Error, ["captureStackTrace", "i
  * @example
  * new EvalError("message");
  */
-export const EvalError = globalThis.EvalError;
+export const EvalError = capturedValue(globalThis, "EvalError");
 
 /**
  * The `RangeError` constructor, as it was when slothlet loaded.
@@ -571,7 +604,7 @@ export const EvalError = globalThis.EvalError;
  * @example
  * new RangeError("message");
  */
-export const RangeError = globalThis.RangeError;
+export const RangeError = capturedValue(globalThis, "RangeError");
 
 /**
  * The `ReferenceError` constructor, as it was when slothlet loaded.
@@ -579,7 +612,7 @@ export const RangeError = globalThis.RangeError;
  * @example
  * new ReferenceError("message");
  */
-export const ReferenceError = globalThis.ReferenceError;
+export const ReferenceError = capturedValue(globalThis, "ReferenceError");
 
 /**
  * The `SyntaxError` constructor, as it was when slothlet loaded.
@@ -587,7 +620,7 @@ export const ReferenceError = globalThis.ReferenceError;
  * @example
  * new SyntaxError("message");
  */
-export const SyntaxError = globalThis.SyntaxError;
+export const SyntaxError = capturedValue(globalThis, "SyntaxError");
 
 /**
  * The `TypeError` constructor, as it was when slothlet loaded.
@@ -595,7 +628,7 @@ export const SyntaxError = globalThis.SyntaxError;
  * @example
  * new TypeError("message");
  */
-export const TypeError = globalThis.TypeError;
+export const TypeError = capturedValue(globalThis, "TypeError");
 
 /**
  * The `URIError` constructor, as it was when slothlet loaded.
@@ -603,7 +636,7 @@ export const TypeError = globalThis.TypeError;
  * @example
  * new URIError("message");
  */
-export const URIError = globalThis.URIError;
+export const URIError = capturedValue(globalThis, "URIError");
 
 /**
  * The `AggregateError` constructor, as it was when slothlet loaded.
@@ -611,7 +644,7 @@ export const URIError = globalThis.URIError;
  * @example
  * new AggregateError("message");
  */
-export const AggregateError = globalThis.AggregateError;
+export const AggregateError = capturedValue(globalThis, "AggregateError");
 
 /**
  * The `ArrayBuffer` constructor, as it was when slothlet loaded. `ArrayBuffer.isView` is on `ArrayBuffers`.
@@ -619,7 +652,7 @@ export const AggregateError = globalThis.AggregateError;
  * @example
  * new ArrayBuffer(8);
  */
-export const ArrayBuffer = globalThis.ArrayBuffer;
+export const ArrayBuffer = capturedValue(globalThis, "ArrayBuffer");
 
 /**
  * The static functions of `ArrayBuffer` (`isView`), as they were when slothlet loaded.
@@ -629,7 +662,7 @@ export const ArrayBuffer = globalThis.ArrayBuffer;
  * import { ArrayBuffers } from "#helpers/intrinsics";
  * ArrayBuffers.isView(value);
  */
-export const ArrayBuffers = staticsOf(globalThis.ArrayBuffer);
+export const ArrayBuffers = staticsOf(capturedValue(globalThis, "ArrayBuffer"));
 
 /**
  * The `SharedArrayBuffer` constructor, or undefined where the host has none (a browser page that is not cross-origin isolated), as it was when slothlet loaded.
@@ -637,7 +670,7 @@ export const ArrayBuffers = staticsOf(globalThis.ArrayBuffer);
  * @example
  * typeof SharedArrayBuffer === "function";
  */
-export const SharedArrayBuffer = globalThis.SharedArrayBuffer;
+export const SharedArrayBuffer = capturedValue(globalThis, "SharedArrayBuffer");
 
 /**
  * The `DataView` constructor, as it was when slothlet loaded.
@@ -645,7 +678,7 @@ export const SharedArrayBuffer = globalThis.SharedArrayBuffer;
  * @example
  * new DataView(buffer);
  */
-export const DataView = globalThis.DataView;
+export const DataView = capturedValue(globalThis, "DataView");
 
 /**
  * The `Int8Array` constructor, as it was when slothlet loaded.
@@ -653,7 +686,7 @@ export const DataView = globalThis.DataView;
  * @example
  * new Int8Array(8);
  */
-export const Int8Array = globalThis.Int8Array;
+export const Int8Array = capturedValue(globalThis, "Int8Array");
 
 /**
  * The `Uint8Array` constructor, as it was when slothlet loaded.
@@ -661,7 +694,7 @@ export const Int8Array = globalThis.Int8Array;
  * @example
  * new Uint8Array(8);
  */
-export const Uint8Array = globalThis.Uint8Array;
+export const Uint8Array = capturedValue(globalThis, "Uint8Array");
 
 /**
  * The `Uint8ClampedArray` constructor, as it was when slothlet loaded.
@@ -669,7 +702,7 @@ export const Uint8Array = globalThis.Uint8Array;
  * @example
  * new Uint8ClampedArray(8);
  */
-export const Uint8ClampedArray = globalThis.Uint8ClampedArray;
+export const Uint8ClampedArray = capturedValue(globalThis, "Uint8ClampedArray");
 
 /**
  * The `Int16Array` constructor, as it was when slothlet loaded.
@@ -677,7 +710,7 @@ export const Uint8ClampedArray = globalThis.Uint8ClampedArray;
  * @example
  * new Int16Array(8);
  */
-export const Int16Array = globalThis.Int16Array;
+export const Int16Array = capturedValue(globalThis, "Int16Array");
 
 /**
  * The `Uint16Array` constructor, as it was when slothlet loaded.
@@ -685,7 +718,7 @@ export const Int16Array = globalThis.Int16Array;
  * @example
  * new Uint16Array(8);
  */
-export const Uint16Array = globalThis.Uint16Array;
+export const Uint16Array = capturedValue(globalThis, "Uint16Array");
 
 /**
  * The `Int32Array` constructor, as it was when slothlet loaded.
@@ -693,7 +726,7 @@ export const Uint16Array = globalThis.Uint16Array;
  * @example
  * new Int32Array(8);
  */
-export const Int32Array = globalThis.Int32Array;
+export const Int32Array = capturedValue(globalThis, "Int32Array");
 
 /**
  * The `Uint32Array` constructor, as it was when slothlet loaded.
@@ -701,7 +734,7 @@ export const Int32Array = globalThis.Int32Array;
  * @example
  * new Uint32Array(8);
  */
-export const Uint32Array = globalThis.Uint32Array;
+export const Uint32Array = capturedValue(globalThis, "Uint32Array");
 
 /**
  * The `Float32Array` constructor, as it was when slothlet loaded.
@@ -709,7 +742,7 @@ export const Uint32Array = globalThis.Uint32Array;
  * @example
  * new Float32Array(8);
  */
-export const Float32Array = globalThis.Float32Array;
+export const Float32Array = capturedValue(globalThis, "Float32Array");
 
 /**
  * The `Float64Array` constructor, as it was when slothlet loaded.
@@ -717,7 +750,7 @@ export const Float32Array = globalThis.Float32Array;
  * @example
  * new Float64Array(8);
  */
-export const Float64Array = globalThis.Float64Array;
+export const Float64Array = capturedValue(globalThis, "Float64Array");
 
 /**
  * The `BigInt64Array` constructor, as it was when slothlet loaded.
@@ -725,7 +758,7 @@ export const Float64Array = globalThis.Float64Array;
  * @example
  * new BigInt64Array(8);
  */
-export const BigInt64Array = globalThis.BigInt64Array;
+export const BigInt64Array = capturedValue(globalThis, "BigInt64Array");
 
 /**
  * The `BigUint64Array` constructor, as it was when slothlet loaded.
@@ -733,7 +766,7 @@ export const BigInt64Array = globalThis.BigInt64Array;
  * @example
  * new BigUint64Array(8);
  */
-export const BigUint64Array = globalThis.BigUint64Array;
+export const BigUint64Array = capturedValue(globalThis, "BigUint64Array");
 
 /**
  * The shape of the `Float16Array` constructor, which the declaration build's library does not know: the same members
@@ -749,7 +782,7 @@ export const BigUint64Array = globalThis.BigUint64Array;
  * typeof Float16Array === "function";
  * @type {Float16ArrayConstructor|undefined}
  */
-export const Float16Array = globalThis.Float16Array;
+export const Float16Array = capturedValue(globalThis, "Float16Array");
 
 /**
  * The `FinalizationRegistry` constructor, as it was when slothlet loaded.
@@ -757,7 +790,7 @@ export const Float16Array = globalThis.Float16Array;
  * @example
  * new FinalizationRegistry(cleanup);
  */
-export const FinalizationRegistry = globalThis.FinalizationRegistry;
+export const FinalizationRegistry = capturedValue(globalThis, "FinalizationRegistry");
 
 /**
  * The shape of the `Iterator` constructor, which the declaration build's library does not know: the members slothlet
@@ -775,7 +808,7 @@ export const FinalizationRegistry = globalThis.FinalizationRegistry;
  * Iterator.prototype;
  * @type {IteratorConstructor|undefined}
  */
-export const Iterator = globalThis.Iterator;
+export const Iterator = capturedValue(globalThis, "Iterator");
 
 /**
  * The static functions of `Iterator` (`from`), as they were when slothlet loaded; empty where the engine has no
@@ -786,7 +819,7 @@ export const Iterator = globalThis.Iterator;
  * import { Iterators } from "#helpers/intrinsics";
  * Iterators.from(iterable);
  */
-export const Iterators = globalThis.Iterator ? staticsOf(globalThis.Iterator) : freeze(create(null));
+export const Iterators = capturedValue(globalThis, "Iterator") ? staticsOf(capturedValue(globalThis, "Iterator")) : freeze(create(null));
 
 /**
  * The members of `Intl` (its constructors, `Intl.Segmenter` among them), as they were when slothlet loaded, shadowing
@@ -797,7 +830,7 @@ export const Iterators = globalThis.Iterator ? staticsOf(globalThis.Iterator) : 
  * import { Intl } from "#helpers/intrinsics";
  * new Intl.Segmenter();
  */
-export const Intl = staticsOf(globalThis.Intl);
+export const Intl = staticsOf(capturedValue(globalThis, "Intl"));
 
 /**
  * The `TextDecoder` constructor, as it was when slothlet loaded.
@@ -805,7 +838,7 @@ export const Intl = staticsOf(globalThis.Intl);
  * @example
  * new TextDecoder().decode(bytes);
  */
-export const TextDecoder = globalThis.TextDecoder;
+export const TextDecoder = capturedValue(globalThis, "TextDecoder");
 
 /**
  * The `TextEncoder` constructor, as it was when slothlet loaded.
@@ -813,7 +846,7 @@ export const TextDecoder = globalThis.TextDecoder;
  * @example
  * new TextEncoder().encode(text);
  */
-export const TextEncoder = globalThis.TextEncoder;
+export const TextEncoder = capturedValue(globalThis, "TextEncoder");
 
 /**
  * The `Blob` constructor, or undefined where the host has none, as it was when slothlet loaded.
@@ -821,7 +854,7 @@ export const TextEncoder = globalThis.TextEncoder;
  * @example
  * new Blob([text]);
  */
-export const Blob = globalThis.Blob;
+export const Blob = capturedValue(globalThis, "Blob");
 
 /**
  * The `EventTarget` constructor, or undefined where the host has none, as it was when slothlet loaded.
@@ -829,7 +862,7 @@ export const Blob = globalThis.Blob;
  * @example
  * EventTarget.prototype.addEventListener;
  */
-export const EventTarget = globalThis.EventTarget;
+export const EventTarget = capturedValue(globalThis, "EventTarget");
 
 /**
  * The `MessageChannel` constructor, or undefined where the host has none, as it was when slothlet loaded.
@@ -837,7 +870,7 @@ export const EventTarget = globalThis.EventTarget;
  * @example
  * new MessageChannel();
  */
-export const MessageChannel = globalThis.MessageChannel;
+export const MessageChannel = capturedValue(globalThis, "MessageChannel");
 
 /**
  * The Web Crypto `CryptoKey` constructor, as it was when slothlet loaded, or undefined where the host has none.
@@ -846,7 +879,7 @@ export const MessageChannel = globalThis.MessageChannel;
  * import { CryptoKey } from "#helpers/intrinsics";
  * typeof CryptoKey === "function";
  */
-export const CryptoKey = globalThis.CryptoKey;
+export const CryptoKey = capturedValue(globalThis, "CryptoKey");
 
 /**
  * `queueMicrotask`, as it was when slothlet loaded: the host's own, under none of the boundary patches.
@@ -855,7 +888,7 @@ export const CryptoKey = globalThis.CryptoKey;
  * import { queueMicrotask } from "#helpers/intrinsics";
  * queueMicrotask(() => settle());
  */
-export const queueMicrotask = globalThis.queueMicrotask;
+export const queueMicrotask = capturedValue(globalThis, "queueMicrotask");
 
 /**
  * `structuredClone`, as it was when slothlet loaded: the host's own, under none of the boundary patches.
@@ -864,7 +897,7 @@ export const queueMicrotask = globalThis.queueMicrotask;
  * import { structuredClone } from "#helpers/intrinsics";
  * structuredClone({ a: 1 });
  */
-export const structuredClone = globalThis.structuredClone;
+export const structuredClone = capturedValue(globalThis, "structuredClone");
 
 /**
  * `setTimeout`, as it was when slothlet loaded: the host's own, under none of the boundary patches.
@@ -873,7 +906,7 @@ export const structuredClone = globalThis.structuredClone;
  * import { setTimeout } from "#helpers/intrinsics";
  * setTimeout(run, 0);
  */
-export const setTimeout = globalThis.setTimeout;
+export const setTimeout = capturedValue(globalThis, "setTimeout");
 
 /**
  * `clearTimeout`, as it was when slothlet loaded: the host's own, under none of the boundary patches.
@@ -882,7 +915,7 @@ export const setTimeout = globalThis.setTimeout;
  * import { setTimeout, clearTimeout } from "#helpers/intrinsics";
  * clearTimeout(setTimeout(run, 1000));
  */
-export const clearTimeout = globalThis.clearTimeout;
+export const clearTimeout = capturedValue(globalThis, "clearTimeout");
 
 /**
  * The shape of `setImmediate`, which the declaration build's library does not know: it takes a callback and the
@@ -899,7 +932,7 @@ export const clearTimeout = globalThis.clearTimeout;
  * setImmediate?.(run);
  * @type {ImmediateScheduler|undefined}
  */
-export const setImmediate = globalThis.setImmediate;
+export const setImmediate = capturedValue(globalThis, "setImmediate");
 
 /**
  * `decodeURIComponent`, as it was when slothlet loaded.
@@ -907,7 +940,7 @@ export const setImmediate = globalThis.setImmediate;
  * @example
  * decodeURIComponent("%20"); // " "
  */
-export const decodeURIComponent = globalThis.decodeURIComponent;
+export const decodeURIComponent = capturedValue(globalThis, "decodeURIComponent");
 
 /**
  * `encodeURIComponent`, as it was when slothlet loaded.
@@ -915,7 +948,7 @@ export const decodeURIComponent = globalThis.decodeURIComponent;
  * @example
  * encodeURIComponent(" "); // "%20"
  */
-export const encodeURIComponent = globalThis.encodeURIComponent;
+export const encodeURIComponent = capturedValue(globalThis, "encodeURIComponent");
 
 /**
  * `parseInt`, as it was when slothlet loaded.
@@ -923,7 +956,7 @@ export const encodeURIComponent = globalThis.encodeURIComponent;
  * @example
  * parseInt("ff", 16); // 255
  */
-export const parseInt = globalThis.parseInt;
+export const parseInt = capturedValue(globalThis, "parseInt");
 
 /**
  * `isNaN`, as it was when slothlet loaded.
@@ -931,7 +964,7 @@ export const parseInt = globalThis.parseInt;
  * @example
  * isNaN(value);
  */
-export const isNaN = globalThis.isNaN;
+export const isNaN = capturedValue(globalThis, "isNaN");
 
 /**
  * The members of the host's `process` object that slothlet reads where they are used.
@@ -954,7 +987,7 @@ export const isNaN = globalThis.isNaN;
  * NativeProcess?.env.SLOTHLET_DEBUG;
  * @type {HostProcess|undefined}
  */
-export const NativeProcess = globalThis.process;
+export const NativeProcess = capturedValue(globalThis, "process");
 
 /**
  * vitest's worker global, as it was when slothlet loaded, or undefined outside vitest: what the permission baseline
@@ -965,7 +998,7 @@ export const NativeProcess = globalThis.process;
  * const underVitest = (VitestWorker ?? null) !== null;
  * @type {object|undefined}
  */
-export const VitestWorker = globalThis.__vitest_worker__;
+export const VitestWorker = capturedValue(globalThis, "__vitest_worker__");
 
 /**
  * The functions of `process` slothlet calls (`cwd`, `getBuiltinModule`, `nextTick`, `binding`, `kill`, `getuid`,
@@ -977,7 +1010,7 @@ export const VitestWorker = globalThis.__vitest_worker__;
  * import { Processes } from "#helpers/intrinsics";
  * const fs = Processes.getBuiltinModule?.("node:fs");
  */
-export const Processes = boundStaticsOf(globalThis.process, [
+export const Processes = boundStaticsOf(capturedValue(globalThis, "process"), [
 	"cwd",
 	"getBuiltinModule",
 	"nextTick",
@@ -1006,7 +1039,7 @@ export const Processes = boundStaticsOf(globalThis.process, [
  * value instanceof Buffer;
  * @type {HostBufferConstructor|undefined}
  */
-export const Buffer = globalThis.Buffer;
+export const Buffer = capturedValue(globalThis, "Buffer");
 
 /**
  * `Buffer.from`, as it was when slothlet loaded, called on that `Buffer`; empty where there is none.
@@ -1016,7 +1049,7 @@ export const Buffer = globalThis.Buffer;
  * import { Buffers } from "#helpers/intrinsics";
  * Buffers.from(text, "utf8");
  */
-export const Buffers = boundStaticsOf(globalThis.Buffer, ["from"]);
+export const Buffers = boundStaticsOf(capturedValue(globalThis, "Buffer"), ["from"]);
 
 /**
  * The host's `navigator` object, as it was when slothlet loaded, or undefined where there is none. Its `language` and
@@ -1026,7 +1059,7 @@ export const Buffers = boundStaticsOf(globalThis.Buffer, ["from"]);
  * import { navigator } from "#helpers/intrinsics";
  * navigator?.languages;
  */
-export const navigator = globalThis.navigator;
+export const navigator = capturedValue(globalThis, "navigator");
 
 /**
  * `Function.prototype.call` bound to a function: called with the receiver first, then the arguments, it runs the
@@ -1034,7 +1067,9 @@ export const navigator = globalThis.navigator;
  * @type {function(Function): Function}
  * @private
  */
-const uncurryThis = apply(globalThis.Function.prototype.bind, globalThis.Function.prototype.bind, [globalThis.Function.prototype.call]);
+const uncurryThis = apply(capturedValue(globalThis, "Function").prototype.bind, capturedValue(globalThis, "Function").prototype.bind, [
+	capturedValue(globalThis, "Function").prototype.call
+]);
 
 /**
  * The functions and accessors a built-in prototype holds under string keys, each taking its receiver first, on a frozen
@@ -1052,14 +1087,14 @@ function methodsOf(proto, symbols) {
 	for (let i = 0; i < names.length; i++) {
 		const name = names[i];
 		if (name === "constructor") continue;
-		const descriptor = getOwnPropertyDescriptor(proto, name);
+		const descriptor = capturedDescriptor(proto, name);
 		if (typeof descriptor.value === "function") copy[name] = uncurryThis(descriptor.value);
 		else if (typeof descriptor.get === "function") copy[name] = uncurryThis(descriptor.get);
 	}
 	if (symbols) {
 		const keys = getOwnPropertyNames(symbols);
 		for (let i = 0; i < keys.length; i++) {
-			const descriptor = getOwnPropertyDescriptor(proto, symbols[keys[i]]);
+			const descriptor = capturedDescriptor(proto, symbols[keys[i]]);
 			// A symbol method a newer engine has and an older one lacks is left out of the copy; the engines the suite runs on
 			// have every one named here.
 			/* v8 ignore else */
@@ -1079,7 +1114,7 @@ function methodsOf(proto, symbols) {
  * import { ArrayMethods } from "#helpers/intrinsics";
  * ArrayMethods.push(list, value);
  */
-export const ArrayMethods = methodsOf(globalThis.Array.prototype);
+export const ArrayMethods = methodsOf(capturedValue(globalThis, "Array").prototype);
 
 /**
  * The methods of `String.prototype`, as they were when slothlet loaded, each taking the string first.
@@ -1089,7 +1124,7 @@ export const ArrayMethods = methodsOf(globalThis.Array.prototype);
  * import { StringMethods } from "#helpers/intrinsics";
  * StringMethods.startsWith(text, "node:");
  */
-export const StringMethods = methodsOf(globalThis.String.prototype);
+export const StringMethods = methodsOf(capturedValue(globalThis, "String").prototype);
 
 /**
  * The methods of `Map.prototype` (and its `size`), as they were when slothlet loaded, each taking the map first.
@@ -1099,7 +1134,7 @@ export const StringMethods = methodsOf(globalThis.String.prototype);
  * import { MapMethods } from "#helpers/intrinsics";
  * MapMethods.get(map, key);
  */
-export const MapMethods = methodsOf(globalThis.Map.prototype);
+export const MapMethods = methodsOf(capturedValue(globalThis, "Map").prototype);
 
 /**
  * The methods of `Set.prototype` (and its `size`), as they were when slothlet loaded, each taking the set first.
@@ -1109,7 +1144,7 @@ export const MapMethods = methodsOf(globalThis.Map.prototype);
  * import { SetMethods } from "#helpers/intrinsics";
  * SetMethods.has(set, value);
  */
-export const SetMethods = methodsOf(globalThis.Set.prototype);
+export const SetMethods = methodsOf(capturedValue(globalThis, "Set").prototype);
 
 /**
  * The methods of `WeakMap.prototype`, as they were when slothlet loaded, each taking the map first.
@@ -1119,7 +1154,7 @@ export const SetMethods = methodsOf(globalThis.Set.prototype);
  * import { WeakMapMethods } from "#helpers/intrinsics";
  * WeakMapMethods.get(views, target);
  */
-export const WeakMapMethods = methodsOf(globalThis.WeakMap.prototype);
+export const WeakMapMethods = methodsOf(capturedValue(globalThis, "WeakMap").prototype);
 
 /**
  * The methods of `WeakSet.prototype`, as they were when slothlet loaded, each taking the set first.
@@ -1129,7 +1164,7 @@ export const WeakMapMethods = methodsOf(globalThis.WeakMap.prototype);
  * import { WeakSetMethods } from "#helpers/intrinsics";
  * WeakSetMethods.has(seen, value);
  */
-export const WeakSetMethods = methodsOf(globalThis.WeakSet.prototype);
+export const WeakSetMethods = methodsOf(capturedValue(globalThis, "WeakSet").prototype);
 
 /**
  * The methods of `EventTarget.prototype`, as they were when slothlet loaded, each taking the target first: below
@@ -1140,7 +1175,7 @@ export const WeakSetMethods = methodsOf(globalThis.WeakSet.prototype);
  * import { EventTargetMethods } from "#helpers/intrinsics";
  * EventTargetMethods.addEventListener(signal, "abort", onAbort, { once: true });
  */
-export const EventTargetMethods = methodsOf(globalThis.EventTarget?.prototype);
+export const EventTargetMethods = methodsOf(capturedValue(globalThis, "EventTarget")?.prototype);
 
 /**
  * The methods of `WeakRef.prototype` (`deref`), as they were when slothlet loaded, each taking the reference first.
@@ -1150,7 +1185,7 @@ export const EventTargetMethods = methodsOf(globalThis.EventTarget?.prototype);
  * import { WeakRefMethods } from "#helpers/intrinsics";
  * WeakRefMethods.deref(ref);
  */
-export const WeakRefMethods = methodsOf(globalThis.WeakRef.prototype);
+export const WeakRefMethods = methodsOf(capturedValue(globalThis, "WeakRef").prototype);
 
 /**
  * The methods and flag accessors of `RegExp.prototype`, as they were when slothlet loaded, each taking the expression
@@ -1162,7 +1197,7 @@ export const WeakRefMethods = methodsOf(globalThis.WeakRef.prototype);
  * import { RegExpMethods } from "#helpers/intrinsics";
  * RegExpMethods.exec(pattern, text) !== null;
  */
-export const RegExpMethods = methodsOf(globalThis.RegExp.prototype, {
+export const RegExpMethods = methodsOf(capturedValue(globalThis, "RegExp").prototype, {
 	symbolReplace: NativeSymbol.replace,
 	symbolSplit: NativeSymbol.split,
 	symbolMatch: NativeSymbol.match,
@@ -1190,7 +1225,7 @@ export const PromiseMethods = methodsOf(NativePromise.prototype);
  * import { FunctionMethods } from "#helpers/intrinsics";
  * FunctionMethods.bind(fn, receiver);
  */
-export const FunctionMethods = methodsOf(globalThis.Function.prototype);
+export const FunctionMethods = methodsOf(capturedValue(globalThis, "Function").prototype);
 
 /**
  * The methods of `Object.prototype` (`hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `toString`, …), as
@@ -1211,7 +1246,7 @@ export const ObjectMethods = methodsOf(NativeObject.prototype);
  * import { NumberMethods } from "#helpers/intrinsics";
  * NumberMethods.toString(255, 16); // "ff"
  */
-export const NumberMethods = methodsOf(globalThis.Number.prototype);
+export const NumberMethods = methodsOf(capturedValue(globalThis, "Number").prototype);
 
 /**
  * The methods of `Date.prototype`, as they were when slothlet loaded, each taking the date first.
@@ -1221,7 +1256,7 @@ export const NumberMethods = methodsOf(globalThis.Number.prototype);
  * import { DateMethods } from "#helpers/intrinsics";
  * DateMethods.toISOString(date);
  */
-export const DateMethods = methodsOf(globalThis.Date.prototype);
+export const DateMethods = methodsOf(capturedValue(globalThis, "Date").prototype);
 
 /**
  * The methods and accessors of `Symbol.prototype` (`description`, `toString`), as they were when slothlet loaded,
@@ -1242,7 +1277,7 @@ export const SymbolMethods = methodsOf(NativeSymbol.prototype);
  * import { ErrorMethods } from "#helpers/intrinsics";
  * ErrorMethods.toString(error);
  */
-export const ErrorMethods = methodsOf(globalThis.Error.prototype);
+export const ErrorMethods = methodsOf(capturedValue(globalThis, "Error").prototype);
 
 /**
  * The methods and accessors the typed arrays share (`length`, `byteLength`, `buffer`, `subarray`, `set`, …), as they
@@ -1253,7 +1288,7 @@ export const ErrorMethods = methodsOf(globalThis.Error.prototype);
  * import { TypedArrayMethods } from "#helpers/intrinsics";
  * TypedArrayMethods.length(bytes);
  */
-export const TypedArrayMethods = methodsOf(getPrototypeOfNative(globalThis.Uint8Array.prototype));
+export const TypedArrayMethods = methodsOf(getPrototypeOfNative(capturedValue(globalThis, "Uint8Array").prototype));
 
 /**
  * The methods and accessors of `ArrayBuffer.prototype` (`byteLength`, `slice`, …), as they were when slothlet loaded,
@@ -1264,7 +1299,7 @@ export const TypedArrayMethods = methodsOf(getPrototypeOfNative(globalThis.Uint8
  * import { ArrayBufferMethods } from "#helpers/intrinsics";
  * ArrayBufferMethods.byteLength(buffer);
  */
-export const ArrayBufferMethods = methodsOf(globalThis.ArrayBuffer.prototype);
+export const ArrayBufferMethods = methodsOf(capturedValue(globalThis, "ArrayBuffer").prototype);
 
 /**
  * The methods and accessors of `URL.prototype` (`href`, `pathname`, `searchParams`, `toString`, …), as they were when
@@ -1275,7 +1310,7 @@ export const ArrayBufferMethods = methodsOf(globalThis.ArrayBuffer.prototype);
  * import { URLMethods } from "#helpers/intrinsics";
  * URLMethods.href(new URL("./a.mjs", base));
  */
-export const URLMethods = methodsOf(globalThis.URL?.prototype);
+export const URLMethods = methodsOf(capturedValue(globalThis, "URL")?.prototype);
 
 /**
  * The methods of `URLSearchParams.prototype`, as they were when slothlet loaded, each taking the parameters first.
@@ -1285,7 +1320,7 @@ export const URLMethods = methodsOf(globalThis.URL?.prototype);
  * import { URLSearchParamsMethods } from "#helpers/intrinsics";
  * URLSearchParamsMethods.get(params, "slothlet_instance");
  */
-export const URLSearchParamsMethods = methodsOf(globalThis.URLSearchParams?.prototype);
+export const URLSearchParamsMethods = methodsOf(capturedValue(globalThis, "URLSearchParams")?.prototype);
 
 /**
  * The methods and accessors of `TextDecoder.prototype` (`decode`, `encoding`, …), as they were when slothlet loaded,
@@ -1296,7 +1331,7 @@ export const URLSearchParamsMethods = methodsOf(globalThis.URLSearchParams?.prot
  * import { TextDecoderMethods } from "#helpers/intrinsics";
  * TextDecoderMethods.decode(new TextDecoder(), bytes);
  */
-export const TextDecoderMethods = methodsOf(globalThis.TextDecoder?.prototype);
+export const TextDecoderMethods = methodsOf(capturedValue(globalThis, "TextDecoder")?.prototype);
 
 /**
  * The methods and accessors of `TextEncoder.prototype` (`encode`, …), as they were when slothlet loaded, each taking
@@ -1307,7 +1342,7 @@ export const TextDecoderMethods = methodsOf(globalThis.TextDecoder?.prototype);
  * import { TextEncoderMethods } from "#helpers/intrinsics";
  * TextEncoderMethods.encode(new TextEncoder(), text);
  */
-export const TextEncoderMethods = methodsOf(globalThis.TextEncoder?.prototype);
+export const TextEncoderMethods = methodsOf(capturedValue(globalThis, "TextEncoder")?.prototype);
 
 /**
  * The methods of Node's `Buffer.prototype` (`toString`, …), as they were when slothlet loaded, each taking the buffer
@@ -1318,7 +1353,7 @@ export const TextEncoderMethods = methodsOf(globalThis.TextEncoder?.prototype);
  * import { BufferMethods } from "#helpers/intrinsics";
  * BufferMethods.toString(chunk, "utf8");
  */
-export const BufferMethods = methodsOf(globalThis.Buffer?.prototype);
+export const BufferMethods = methodsOf(capturedValue(globalThis, "Buffer")?.prototype);
 
 /**
  * The methods of `FinalizationRegistry.prototype` (`register`, `unregister`), as they were when slothlet loaded, each
@@ -1329,7 +1364,7 @@ export const BufferMethods = methodsOf(globalThis.Buffer?.prototype);
  * import { FinalizationRegistryMethods } from "#helpers/intrinsics";
  * FinalizationRegistryMethods.register(registry, target, held);
  */
-export const FinalizationRegistryMethods = methodsOf(globalThis.FinalizationRegistry.prototype);
+export const FinalizationRegistryMethods = methodsOf(capturedValue(globalThis, "FinalizationRegistry").prototype);
 
 /**
  * The `next` (and a generator's `return`) of the iterators the language makes, as they were when slothlet loaded,
@@ -1344,10 +1379,10 @@ export const FinalizationRegistryMethods = methodsOf(globalThis.FinalizationRegi
 export const IteratorMethods = freeze({
 	__proto__: null,
 	arrayNext: uncurryThis(getPrototypeOfNative([][NativeSymbol.iterator]()).next),
-	mapNext: uncurryThis(getPrototypeOfNative(new globalThis.Map()[NativeSymbol.iterator]()).next),
-	setNext: uncurryThis(getPrototypeOfNative(new globalThis.Set()[NativeSymbol.iterator]()).next),
+	mapNext: uncurryThis(getPrototypeOfNative(new (capturedValue(globalThis, "Map"))()[NativeSymbol.iterator]()).next),
+	setNext: uncurryThis(getPrototypeOfNative(new (capturedValue(globalThis, "Set"))()[NativeSymbol.iterator]()).next),
 	stringNext: uncurryThis(getPrototypeOfNative(""[NativeSymbol.iterator]()).next),
-	regExpStringNext: uncurryThis(getPrototypeOfNative(apply(globalThis.String.prototype.matchAll, "", [/(?:)/g])).next),
+	regExpStringNext: uncurryThis(getPrototypeOfNative(apply(capturedValue(globalThis, "String").prototype.matchAll, "", [/(?:)/g])).next),
 	generatorNext: uncurryThis(GeneratorPrototype.next),
 	generatorReturn: uncurryThis(GeneratorPrototype.return),
 	generatorThrow: uncurryThis(GeneratorPrototype.throw)
@@ -1368,14 +1403,14 @@ function functionsOf(proto, symbols) {
 	for (let i = 0; i < names.length; i++) {
 		const name = names[i];
 		if (name === "constructor") continue;
-		const descriptor = getOwnPropertyDescriptor(proto, name);
+		const descriptor = capturedDescriptor(proto, name);
 		if (typeof descriptor.value === "function") copy[name] = descriptor.value;
 		else if (typeof descriptor.get === "function") copy[name] = descriptor.get;
 	}
 	if (symbols) {
 		const keys = getOwnPropertyNames(symbols);
 		for (let i = 0; i < keys.length; i++) {
-			const descriptor = getOwnPropertyDescriptor(proto, symbols[keys[i]]);
+			const descriptor = capturedDescriptor(proto, symbols[keys[i]]);
 			if (descriptor && typeof descriptor.value === "function") copy[keys[i]] = descriptor.value;
 			else if (descriptor && typeof descriptor.get === "function") copy[keys[i]] = descriptor.get;
 		}
@@ -1400,28 +1435,30 @@ function functionsOf(proto, symbols) {
 export const PrototypeFunctions = freeze({
 	__proto__: null,
 	Object: functionsOf(NativeObject.prototype),
-	Function: functionsOf(globalThis.Function.prototype, { hasInstance: NativeSymbol.hasInstance }),
+	Function: functionsOf(capturedValue(globalThis, "Function").prototype, { hasInstance: NativeSymbol.hasInstance }),
 	Promise: functionsOf(NativePromise.prototype),
-	Map: functionsOf(globalThis.Map.prototype),
-	Set: functionsOf(globalThis.Set.prototype),
-	WeakMap: functionsOf(globalThis.WeakMap.prototype),
-	WeakSet: functionsOf(globalThis.WeakSet.prototype),
-	WeakRef: functionsOf(globalThis.WeakRef?.prototype),
-	Date: functionsOf(globalThis.Date.prototype),
+	Map: functionsOf(capturedValue(globalThis, "Map").prototype),
+	Set: functionsOf(capturedValue(globalThis, "Set").prototype),
+	WeakMap: functionsOf(capturedValue(globalThis, "WeakMap").prototype),
+	WeakSet: functionsOf(capturedValue(globalThis, "WeakSet").prototype),
+	WeakRef: functionsOf(capturedValue(globalThis, "WeakRef")?.prototype),
+	Date: functionsOf(capturedValue(globalThis, "Date").prototype),
 	Symbol: functionsOf(NativeSymbol.prototype),
-	TextDecoder: functionsOf(globalThis.TextDecoder?.prototype),
-	URLSearchParams: functionsOf(globalThis.URLSearchParams?.prototype),
-	Iterator: functionsOf(globalThis.Iterator?.prototype),
-	Error: functionsOf(globalThis.Error.prototype),
-	RegExp: functionsOf(globalThis.RegExp.prototype),
-	ArrayBuffer: functionsOf(globalThis.ArrayBuffer.prototype),
-	SharedArrayBuffer: functionsOf(globalThis.SharedArrayBuffer?.prototype),
-	DataView: functionsOf(globalThis.DataView.prototype),
-	TypedArray: functionsOf(getPrototypeOfNative(globalThis.Uint8Array.prototype), { toStringTag: NativeSymbol.toStringTag }),
+	TextDecoder: functionsOf(capturedValue(globalThis, "TextDecoder")?.prototype),
+	URLSearchParams: functionsOf(capturedValue(globalThis, "URLSearchParams")?.prototype),
+	Iterator: functionsOf(capturedValue(globalThis, "Iterator")?.prototype),
+	Error: functionsOf(capturedValue(globalThis, "Error").prototype),
+	RegExp: functionsOf(capturedValue(globalThis, "RegExp").prototype),
+	ArrayBuffer: functionsOf(capturedValue(globalThis, "ArrayBuffer").prototype),
+	SharedArrayBuffer: functionsOf(capturedValue(globalThis, "SharedArrayBuffer")?.prototype),
+	DataView: functionsOf(capturedValue(globalThis, "DataView").prototype),
+	TypedArray: functionsOf(getPrototypeOfNative(capturedValue(globalThis, "Uint8Array").prototype), {
+		toStringTag: NativeSymbol.toStringTag
+	}),
 	Number: functionsOf(NativeNumber.prototype),
 	String: functionsOf(NativeString.prototype),
-	Boolean: functionsOf(globalThis.Boolean.prototype),
-	BigInt: functionsOf(globalThis.BigInt?.prototype)
+	Boolean: functionsOf(capturedValue(globalThis, "Boolean").prototype),
+	BigInt: functionsOf(capturedValue(globalThis, "BigInt")?.prototype)
 });
 
 /**
@@ -1433,7 +1470,7 @@ export const PrototypeFunctions = freeze({
  * import { TypedArrayPrototype } from "#helpers/intrinsics";
  * Reflect.getPrototypeOf(Uint8Array.prototype) === TypedArrayPrototype;
  */
-export const TypedArrayPrototype = getPrototypeOfNative(globalThis.Uint8Array.prototype);
+export const TypedArrayPrototype = getPrototypeOfNative(capturedValue(globalThis, "Uint8Array").prototype);
 
 /**
  * The language's own setter of `Object.prototype.__proto__`, as it was when slothlet loaded (its getter is
@@ -1444,7 +1481,7 @@ export const TypedArrayPrototype = getPrototypeOfNative(globalThis.Uint8Array.pr
  * import { ObjectProtoSetter, Reflect } from "#helpers/intrinsics";
  * Reflect.apply(ObjectProtoSetter, value, [null]);
  */
-export const ObjectProtoSetter = getOwnPropertyDescriptor(NativeObject.prototype, "__proto__").set;
+export const ObjectProtoSetter = capturedDescriptor(NativeObject.prototype, "__proto__").set;
 
 /**
  * The `Array` function, as it was when slothlet loaded, for comparing a value's `constructor` against. Its static
@@ -1455,7 +1492,7 @@ export const ObjectProtoSetter = getOwnPropertyDescriptor(NativeObject.prototype
  * import { NativeArray } from "#helpers/intrinsics";
  * value.constructor === NativeArray;
  */
-export const NativeArray = globalThis.Array;
+export const NativeArray = capturedValue(globalThis, "Array");
 
 /**
  * An iterator over one the language made, stepping it with the `next` taken at load. Its prototype is frozen and has
@@ -1732,7 +1769,7 @@ export function concatLists(...lists) {
 }
 
 /** `Array.prototype` and `Object.prototype` as slothlet loaded with them. */
-const ArrayPrototype = globalThis.Array.prototype;
+const ArrayPrototype = capturedValue(globalThis, "Array").prototype;
 const ObjectPrototype = NativeObject.prototype;
 const defineOwn = NativeReflect.defineProperty;
 const hasOwnNative = uncurryThis(ObjectPrototype.hasOwnProperty);

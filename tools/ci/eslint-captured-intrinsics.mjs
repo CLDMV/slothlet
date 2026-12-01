@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:18-08:00 (1795869198)
+ *	@Last modified time: 2026-11-30T22:34:42-08:00 (1796106882)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,6 +51,14 @@
  *   what it takes and call that. Named imports of a built-in are live bindings for the same reason: one used outside
  *   load is reported. Members of Node's loader state that slothlet patches or reads on purpose as they are
  *   (`KEPT_NODE_MEMBERS`) are left alone;
+ * - a read of a brand-family built-in off the global while the file loads, outside the files that capture through the
+ *   builtins registry (`helpers/intrinsics`, `unified-wrapper/values`, `helpers/builtins-registry`): a property read
+ *   (`globalThis.Uint8Array`, `globalThis.Map.prototype.get`), a descriptor read
+ *   (`getOwnPropertyDescriptor(globalThis, "Date")`) and destructuring (`const { Date } = globalThis`). The registry
+ *   wraps those built-ins' members (and the Date, DataView and typed-array bindings) while any instance is up, so such a
+ *   read made then takes a wrapper, not the language's function; the captures read through `capturedDescriptor`. The
+ *   same destructuring off a captured constructor or its `prototype` (`const { get } = Map.prototype`) is reported as a
+ *   member read is;
  * - a comment that turns this rule off: there are no exemptions.
  *
  * Code that has to reach the current global on purpose reads it as `globalThis.X`, with a one-line reason beside it.
@@ -290,6 +298,47 @@ const PROTOTYPE_READERS = new Set(["getOwnPropertyDescriptor", "getOwnPropertyDe
  */
 const PROTOTYPE_HOLDERS = new Set(["Objects", "Functions", "Arrays", "NativeFunction", "NativeArray"]);
 
+/**
+ * The globals whose own members, prototype members or global binding the builtins registry snapshots and wraps (its
+ * tier 1, see helpers/builtins-registry).
+ * @type {Set<string>}
+ */
+const BRAND_FAMILY_GLOBALS = new Set([
+	"Map",
+	"Set",
+	"WeakMap",
+	"WeakSet",
+	"WeakRef",
+	"Date",
+	"ArrayBuffer",
+	"SharedArrayBuffer",
+	"DataView",
+	"Int8Array",
+	"Uint8Array",
+	"Uint8ClampedArray",
+	"Int16Array",
+	"Uint16Array",
+	"Int32Array",
+	"Uint32Array",
+	"Float16Array",
+	"Float32Array",
+	"Float64Array",
+	"BigInt64Array",
+	"BigUint64Array",
+	"RegExp",
+	"Boolean",
+	"Number",
+	"String",
+	"Symbol",
+	"BigInt",
+	"Error",
+	"Object",
+	"Atomics"
+]);
+
+/** The files that capture through the builtins registry, and the registry itself. */
+const CAPTURE_FILE = /[\\/](?:helpers[\\/]intrinsics|unified-wrapper[\\/]values|helpers[\\/]builtins-registry)\.mjs$/;
+
 /** The import source of the captured copies. */
 const INTRINSICS = "#helpers/intrinsics";
 
@@ -314,6 +363,8 @@ const rule = {
 				"`{{text}}` reads a member module code can replace on the shared prototype. Call the copy taken at load, `{{builtin}}Methods.{{member}}(value, …)`, or take the function itself as `PrototypeFunctions.{{builtin}}.{{member}}`, from #helpers/intrinsics.",
 			prototypeHanded:
 				"`{{text}}` reads the shared prototype's members (or its prototype) when it runs, which module code can replace by then, a file of slothlet's top level included. Take the function or getter from `PrototypeFunctions.{{builtin}}` in #helpers/intrinsics (add it there if it is missing).",
+			brandFamily:
+				"`{{text}}` reads a brand-family built-in off the global as the file loads; while the builtins registry's wrappers are installed that is a wrapper, not the language's function. Import the copy helpers/intrinsics captured (it reads through capturedDescriptor).",
 			directive: "slothlet/captured-intrinsics has no exemptions: import the captured copy, or read the current global as `globalThis.X`.",
 			nodeMember:
 				"`{{name}}` reads a member of a Node built-in module after slothlet loaded, which module code can replace by then. Take it when the file loads (at its top level) and call that copy.",
@@ -323,6 +374,68 @@ const rule = {
 	},
 	create(context) {
 		const sourceCode = context.sourceCode;
+		const captureFile = CAPTURE_FILE.test(context.filename ?? context.getFilename());
+		/**
+		 * The object pattern a value is destructured into, or null: `const { a } = value` or `({ a } = value)`.
+		 * @param {object} node - The value's node.
+		 * @returns {object|null} The pattern.
+		 */
+		const patternOf = (node) => {
+			const parent = node.parent;
+			if (parent?.type === "VariableDeclarator" && parent.init === node && parent.id.type === "ObjectPattern") return parent.id;
+			if (parent?.type === "AssignmentExpression" && parent.right === node && parent.left.type === "ObjectPattern") return parent.left;
+			return null;
+		};
+		/**
+		 * The keys an object pattern names; `null` stands for a computed key or a rest element.
+		 * @param {object} pattern - The pattern.
+		 * @returns {Array<string|null>} The keys.
+		 */
+		const patternKeys = (pattern) =>
+			pattern.properties.map((property) =>
+				property.type !== "Property"
+					? null
+					: !property.computed && property.key.type === "Identifier"
+						? property.key.name
+						: property.key.type === "Literal"
+							? String(property.key.value)
+							: null
+			);
+		/**
+		 * Report a load-time read of a brand-family built-in off `globalThis` (see {@link BRAND_FAMILY_GLOBALS}): a member
+		 * read, a descriptor read by key, or destructuring. A write is not a read.
+		 * @param {object} identifier - The `globalThis` identifier node.
+		 */
+		const checkBrandFamilyRead = (identifier) => {
+			const parent = identifier.parent;
+			const report = (node, text) => {
+				if (isLoadTime(node)) context.report({ node, messageId: "brandFamily", data: { text } });
+			};
+			if (parent?.type === "MemberExpression" && parent.object === identifier) {
+				const key = !parent.computed ? parent.property.name : parent.property.type === "Literal" ? String(parent.property.value) : null;
+				if (key === null || !BRAND_FAMILY_GLOBALS.has(key)) return;
+				if (parent.parent?.type === "AssignmentExpression" && parent.parent.left === parent) return;
+				report(parent, `globalThis.${key}`);
+				return;
+			}
+			const pattern = patternOf(identifier);
+			if (pattern !== null) {
+				if (patternKeys(pattern).some((key) => key === null || BRAND_FAMILY_GLOBALS.has(key))) report(pattern, sourceCode.getText(pattern));
+				return;
+			}
+			if (parent?.type === "CallExpression" && parent.arguments[0] === identifier) {
+				const callee = parent.callee.type === "ChainExpression" ? parent.callee.expression : parent.callee;
+				const name =
+					callee.type === "Identifier" ? callee.name : callee.type === "MemberExpression" && !callee.computed ? callee.property.name : null;
+				if (name === "getOwnPropertyDescriptors") {
+					report(parent, sourceCode.getText(parent).slice(0, 80));
+					return;
+				}
+				if (name !== "getOwnPropertyDescriptor" && name !== "get") return;
+				const key = parent.arguments[1];
+				if (key?.type === "Literal" && BRAND_FAMILY_GLOBALS.has(String(key.value))) report(parent, sourceCode.getText(parent).slice(0, 80));
+			}
+		};
 		/**
 		 * Report a member read off a constructor, other than `prototype` or a member it keeps on purpose.
 		 * @param {object} identifier - The constructor's identifier node.
@@ -330,6 +443,21 @@ const rule = {
 		 */
 		const checkMember = (identifier, name) => {
 			const parent = identifier.parent;
+			const pattern = Object.hasOwn(CONSTRUCTORS, name) ? patternOf(identifier) : null;
+			if (pattern !== null) {
+				for (const member of patternKeys(pattern)) {
+					if (member === "prototype") continue;
+					if (name === "Symbol" && member !== "for" && member !== "keyFor" && member !== null) continue;
+					if (member !== null && KEPT_MEMBERS[name]?.has(member)) continue;
+					const copy = CONSTRUCTORS[name];
+					context.report({
+						node: pattern,
+						messageId: "member",
+						data: { name, member: member ?? "[…]", use: copy ? ` Use ${copy}.${member ?? "[…]"}.` : "" }
+					});
+				}
+				return;
+			}
 			if (parent?.type !== "MemberExpression" || parent.object !== identifier) return;
 			const member = parent.computed ? null : parent.property.name;
 			if (member === "prototype") {
@@ -355,6 +483,27 @@ const rule = {
 		 */
 		const checkPrototypeMember = (prototypeRead, name) => {
 			const read = prototypeRead.parent;
+			const pattern = patternOf(prototypeRead);
+			if (pattern !== null) {
+				const builtin =
+					{
+						Objects: "Object",
+						NativeObject: "Object",
+						Functions: "Function",
+						NativeFunction: "Function",
+						Arrays: "Array",
+						NativeArray: "Array"
+					}[name] ?? name;
+				for (const member of patternKeys(pattern)) {
+					if (member !== null && KEPT_PROTOTYPE_MEMBERS[name]?.has(member)) continue;
+					context.report({
+						node: pattern,
+						messageId: "prototypeMember",
+						data: { text: `${sourceCode.getText(pattern)} = ${sourceCode.getText(prototypeRead)}`, builtin, member: member ?? "[…]" }
+					});
+				}
+				return;
+			}
 			if (read?.type === "CallExpression" && read.arguments.includes(prototypeRead)) {
 				checkPrototypeHanded(read, prototypeRead, name);
 				return;
@@ -573,6 +722,7 @@ const rule = {
 				for (const reference of references) {
 					const identifier = reference.identifier;
 					const name = identifier.name;
+					if (name === "globalThis" && !captureFile) checkBrandFamilyRead(identifier);
 					if (LANGUAGE_CONSTANTS.has(name)) continue;
 					if (Object.hasOwn(CONSTRUCTORS, name)) checkMember(identifier, name);
 					if (Object.hasOwn(RENAMED, name)) {

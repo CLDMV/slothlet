@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:01:02-08:00 (1796022062)
+ *	@Last modified time: 2026-11-30T22:31:45-08:00 (1796106705)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,6 +43,7 @@ import { pinManyForResult, pinManyToCurrentCaller } from "#helpers/caller-pinnin
 import { inheritsFrom, util } from "#helpers/platform";
 import { openLayer, closeLayer, holdsValue, markLayer } from "#helpers/boundary-patch-layers";
 import {
+	builtinsRegistry,
 	FunctionMethods,
 	Objects,
 	Promise,
@@ -50,7 +51,6 @@ import {
 	PrototypeFunctions,
 	Reflect,
 	Symbol,
-	Symbols,
 	TypeError,
 	WeakSet,
 	WeakSetMethods
@@ -58,31 +58,12 @@ import {
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 
 /**
- * Where a patched `then` keeps the function it replaced. Registered globally so a second copy of
- * slothlet in the same realm still finds the engine's own `then` underneath the first copy's patch.
- * @type {symbol}
- * @private
- */
-const ORIGINAL_THEN = Symbols.for("slothlet.promise.originalThen");
-
-/**
- * Follow patched `then` functions down to the one they replaced.
- * @param {Function} then - A `then` implementation.
- * @returns {Function} The innermost, unpatched implementation.
- * @private
- */
-function runtime_unwrapThen(then) {
-	let current = then;
-	while (typeof current?.[ORIGINAL_THEN] === "function") current = current[ORIGINAL_THEN];
-	return current;
-}
-
-/**
- * The engine's `Promise.prototype.then`, captured at load.
+ * `Promise.prototype.then` as it was when slothlet loaded: the engine's own, or another copy's wrapper when this copy
+ * loaded while that one was installed (it passes this copy's calls through to what it wraps).
  * @type {Function}
  * @private
  */
-const NATIVE_THEN = runtime_unwrapThen(PrototypeFunctions.Promise.then);
+const NATIVE_THEN = PrototypeFunctions.Promise.then;
 
 /**
  * Register reactions on a promise through a `then` of the engine's (or this copy's wrapper of it), and hand back a
@@ -260,8 +241,9 @@ export function pinnedResultThen(promise, onFulfilled, onRejected) {
 }
 
 /**
- * The `then` wrappers this copy installed, so a `then` read off a promise can be told to be the engine's own under
- * the patch rather than code of a module's.
+ * The `then` wrappers this copy installed over the engine's own `then` (the builtins registry's `isOriginal`), so a
+ * `then` read off a promise can be told to be the engine's own under the patch rather than code of a module's. A
+ * wrapper born over anything else is not listed: it is judged as code.
  * @type {WeakSet<Function>}
  * @private
  */
@@ -329,8 +311,8 @@ function enablePromisePatching() {
 			return FunctionMethods.call(original, this, fulfilled, rejected);
 		}
 	}.then;
-	Objects.defineProperty(wrapper, ORIGINAL_THEN, { __proto__: null, value: original });
-	WeakSetMethods.add(THEN_WRAPPERS, wrapper);
+	if (builtinsRegistry !== null && builtinsRegistry.isOriginal(Promise.prototype, "then", original))
+		WeakSetMethods.add(THEN_WRAPPERS, wrapper);
 	markLayer(wrapper, layer);
 
 	Objects.defineProperty(Promise.prototype, "then", { __proto__: null, ...descriptor, value: wrapper });
