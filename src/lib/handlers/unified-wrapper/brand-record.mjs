@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:46-08:00 (1796113186)
+ *	@Last modified time: 2026-12-01T02:17:22-08:00 (1796120242)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -320,6 +320,50 @@ function kindFits(family, kind) {
 }
 
 /**
+ * The constructors a brand construct over a buffer-kind front builds with (B4.4), by binding name, as slothlet captured
+ * them: the language's own, never a registry wrapper.
+ * @type {Readonly<Record<string, Function>>}
+ * @private
+ */
+const VIEW_CONSTRUCTORS = Objects.freeze({
+	__proto__: null,
+	Int8Array,
+	Uint8Array,
+	Uint8ClampedArray,
+	Int16Array,
+	Uint16Array,
+	Int32Array,
+	Uint32Array,
+	...(Float16Array === undefined ? {} : { Float16Array }),
+	Float32Array,
+	Float64Array,
+	BigInt64Array,
+	BigUint64Array,
+	DataView
+});
+
+/**
+ * The language's constructor a brand construct names (a typed array's or `DataView`), or undefined for any other name.
+ * @param {string} name - The constructor's binding name.
+ * @returns {Function|undefined} The constructor.
+ * @internal
+ */
+function viewConstructor(name) {
+	return typeof name === "string" ? VIEW_CONSTRUCTORS[name] : undefined;
+}
+
+/**
+ * Whether a registry kind is a buffer's (`ArrayBuffer`, `SharedArrayBuffer`): the only kinds a brand construct builds
+ * over (B4.4).
+ * @param {string|undefined} kind - The kind.
+ * @returns {boolean} True for a buffer.
+ * @internal
+ */
+function isBufferKind(kind) {
+	return kind === "ArrayBuffer" || kind === "SharedArrayBuffer";
+}
+
+/**
  * A copy of `args` with argument 0 replaced.
  * @param {ArrayLike<*>} args - The arguments.
  * @param {*} first - The new argument 0.
@@ -624,7 +668,30 @@ function objectRoute({ raw, gate, barrier, hold, held, crossIn, around }) {
 				return run(prop, fn, access, args, false, this);
 			};
 		},
-		getter: (prop, get, access) => run(prop, get, access, [], true, undefined)
+		getter: (prop, get, access) => run(prop, get, access, [], true, undefined),
+		// A typed array or `DataView` built over a buffer the route stands for is built over the buffer itself: memory the
+		// caller then shares, so the construct is gated as a write of the buffer is.
+		construct(name, args, newTarget) {
+			const object = raw(true);
+			const native = viewConstructor(name);
+			if (native === undefined || !isBufferKind(registryKind(object))) return UNHANDLED;
+			if (gate !== undefined) gate(name, "write");
+			return Reflect.construct(native, withFirst(args, object), newTarget);
+		},
+		// A static whose receiver is argument 0 (`Atomics.*`) runs with the object there, gated and barred as a method of
+		// the object is; the rest of the arguments as a method's are.
+		static(entry, args) {
+			const object = raw(true);
+			if (registryKind(object) === undefined) return UNHANDLED;
+			if (gate !== undefined) gate(entry.prop, entry.access);
+			if (barrier !== undefined && entry.access !== "arg0-read") barrier(entry.prop, entry.access);
+			const rest = copyList(args);
+			rest[0] = object;
+			const result =
+				around === undefined ? Reflect.apply(entry.fn, undefined, rest) : around(() => Reflect.apply(entry.fn, undefined, rest));
+			if (held !== undefined) return heldResult(result, object, args[0], held);
+			return hold === undefined ? result : hold(result);
+		}
 	};
 }
 
@@ -742,11 +809,13 @@ export function internals(consumer) {
 		forwardConstruct,
 		heldArguments,
 		heldResult,
+		isBufferKind,
 		objectRoute,
 		recordKit,
 		recordOf,
 		registryKind,
 		standsForData,
+		viewConstructor,
 		NOT_ANSWERED,
 		UNHANDLED
 	};

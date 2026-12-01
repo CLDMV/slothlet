@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T04:45:53-08:00 (1796042753)
+ *	@Last modified time: 2026-12-01T02:17:32-08:00 (1796120252)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,14 +43,23 @@
  * @internal
  */
 import {
+	ArrayBuffer,
 	ArrayBufferMethods,
 	ArrayMethods,
 	Arrays,
+	BigInt64Array,
+	BigUint64Array,
 	DataView,
 	Date,
 	EventTarget,
+	Float16Array,
+	Float32Array,
+	Float64Array,
 	FunctionMethods,
 	functionSource,
+	Int16Array,
+	Int32Array,
+	Int8Array,
 	IteratorMethods,
 	listPush,
 	Map,
@@ -67,9 +76,14 @@ import {
 	Set,
 	SetMethods,
 	setValues,
+	SharedArrayBuffer,
 	StringMethods,
 	Symbol,
 	TypedArrayMethods,
+	Uint16Array,
+	Uint32Array,
+	Uint8Array,
+	Uint8ClampedArray,
 	WeakMap,
 	WeakMapMethods
 } from "#helpers/intrinsics";
@@ -940,6 +954,91 @@ function inherits(value, ctor) {
 }
 
 /**
+ * The typed array classes by the name a typed array's tag gives (an engine without `Float16Array` has no entry for it).
+ * @type {Readonly<Record<string, Function>>}
+ * @private
+ */
+const TYPED_ARRAYS = Objects.freeze({
+	__proto__: null,
+	Int8Array,
+	Uint8Array,
+	Uint8ClampedArray,
+	Int16Array,
+	Uint16Array,
+	Int32Array,
+	Uint32Array,
+	...(Float16Array === undefined ? {} : { Float16Array }),
+	Float32Array,
+	Float64Array,
+	BigInt64Array,
+	BigUint64Array
+});
+
+/**
+ * Whether a buffer is a `SharedArrayBuffer`, told by its slots.
+ * @param {object} buffer - An `ArrayBuffer` or `SharedArrayBuffer`.
+ * @returns {boolean} True for shared memory.
+ * @private
+ */
+function isSharedBuffer(buffer) {
+	return SharedArrayBuffer !== undefined && brand(PrototypeFunctions.SharedArrayBuffer.byteLength, buffer);
+}
+
+/**
+ * The bytes `start` to `end` of a buffer, in a new buffer of the same kind: shared memory is copied into new shared
+ * memory, as `SharedArrayBuffer.prototype.slice` makes it, so what the language allows only on shared memory (`Atomics.wait`)
+ * still works on a copy of it.
+ * @param {object} buffer - An `ArrayBuffer` or `SharedArrayBuffer`.
+ * @param {number} start - The first byte.
+ * @param {number} end - The byte after the last.
+ * @returns {object} The new buffer.
+ * @private
+ */
+function bytesCopy(buffer, start, end) {
+	return isSharedBuffer(buffer)
+		? FunctionMethods.call(PrototypeFunctions.SharedArrayBuffer.slice, buffer, start, end)
+		: ArrayBufferMethods.slice(buffer, start, end);
+}
+
+/**
+ * A copy of an `ArrayBuffer`, as plain JavaScript would make one to stand for it: a resizable buffer's copy is
+ * resizable to the same `maxByteLength` (the constructor's second argument), any other is `slice(0)`.
+ * @param {ArrayBuffer} raw - The buffer.
+ * @returns {ArrayBuffer} The copy.
+ * @private
+ */
+function bufferCopy(raw) {
+	const resizable = PrototypeFunctions.ArrayBuffer.resizable;
+	const detached = PrototypeFunctions.ArrayBuffer.detached;
+	// A detached buffer is copied as `slice` copies it: refused, with the language's own error.
+	if (
+		typeof resizable !== "function" ||
+		!FunctionMethods.call(resizable, raw) ||
+		(typeof detached === "function" && FunctionMethods.call(detached, raw))
+	)
+		return ArrayBufferMethods.slice(raw, 0);
+	const length = FunctionMethods.call(PrototypeFunctions.ArrayBuffer.byteLength, raw);
+	const copy = new ArrayBuffer(length, { maxByteLength: FunctionMethods.call(PrototypeFunctions.ArrayBuffer.maxByteLength, raw) });
+	TypedArrayMethods.set(new Uint8Array(copy), new Uint8Array(raw));
+	return copy;
+}
+
+/**
+ * A copy of a typed array: `slice()`, except that a view of shared memory is copied into new shared memory (see
+ * {@link bytesCopy}).
+ * @param {object} raw - The typed array.
+ * @returns {object} The copy.
+ * @private
+ */
+function typedCopy(raw) {
+	const buffer = FunctionMethods.call(PrototypeFunctions.TypedArray.buffer, raw);
+	const Kind = TYPED_ARRAYS[FunctionMethods.call(PrototypeFunctions.TypedArray.toStringTag, raw)];
+	if (Kind === undefined || !isSharedBuffer(buffer)) return TypedArrayMethods.slice(raw);
+	const offset = FunctionMethods.call(PrototypeFunctions.TypedArray.byteOffset, raw);
+	return new Kind(bytesCopy(buffer, offset, offset + FunctionMethods.call(PrototypeFunctions.TypedArray.byteLength, raw)));
+}
+
+/**
  * A shallow copy of an object's own state, keeping its prototype: a built-in of the same kind holding the same entries,
  * or an object holding the same own members (data members as values, accessors as they are), each with the attributes
  * it has, and closed to new members when the object is.
@@ -961,12 +1060,12 @@ export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw)) {
 	else if (kind === "regexp") {
 		copy = new RegExp(raw);
 		copy.lastIndex = raw.lastIndex;
-	} else if (kind === "typed") copy = TypedArrayMethods.slice(raw);
-	else if (kind === "buffer") copy = ArrayBufferMethods.slice(raw, 0);
+	} else if (kind === "typed") copy = typedCopy(raw);
+	else if (kind === "buffer") copy = bufferCopy(raw);
 	else if (kind === "dataview") {
 		const offset = FunctionMethods.call(PrototypeFunctions.DataView.byteOffset, raw);
 		const length = FunctionMethods.call(PrototypeFunctions.DataView.byteLength, raw);
-		copy = new DataView(ArrayBufferMethods.slice(FunctionMethods.call(PrototypeFunctions.DataView.buffer, raw), offset, offset + length));
+		copy = new DataView(bytesCopy(FunctionMethods.call(PrototypeFunctions.DataView.buffer, raw), offset, offset + length));
 	} else if (Arrays.isArray(raw)) copy = [];
 	else copy = Objects.create(prototype);
 	if (Reflect.getPrototypeOf(copy) !== prototype) Reflect.setPrototypeOf(copy, prototype);
