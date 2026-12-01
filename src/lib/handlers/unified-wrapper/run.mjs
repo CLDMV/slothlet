@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:55:01-08:00 (1796115301)
+ *	@Last modified time: 2026-12-01T01:16:38-08:00 (1796116598)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2127,14 +2127,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const instanceView = (made, prototypeView, family) => {
 			const classPrototype = Reflect.getPrototypeOf(made);
-			const hidden = declaresPrivate(made);
 			// The object itself, where its `#private` fields are: behind the stand-in or view the module boundary or the runtime
-			// made of it.
-			const crossed = hidden ? uncross(made) : made;
-			const own = hidden ? (WeakMapMethods.get(STAND_IN_RECORDS, crossed)?.original ?? runtime_unwrapClassInstance(crossed)) : made;
+			// made of it. Whether its class declares them is asked of it, not of the stand-in, whose class is the reader's view.
+			const crossed = uncross(made);
+			const object = WeakMapMethods.get(STAND_IN_RECORDS, crossed)?.original ?? runtime_unwrapClassInstance(crossed);
+			const hidden = declaresPrivate(object);
+			const own = hidden ? object : made;
 			const methods = hidden ? new WeakMap() : null;
+			// The class's own prototype, as the object holds it. A stand-in reports the prototype for whoever reads it: the
+			// reader's view of it to the reader the view was made for, the class's own prototype to the class's own file (a
+			// method of the class running with the view as `this`).
+			const objectPrototype = object === made || util.types.isProxy(object) ? classPrototype : Reflect.getPrototypeOf(object);
 			// Whether the object still inherits from the class's prototype (the run may give it another).
-			const inherits = () => Reflect.getPrototypeOf(made) === classPrototype;
+			const inherits = () => {
+				const prototype = Reflect.getPrototypeOf(made);
+				return prototype === classPrototype || prototype === objectPrototype;
+			};
 			const fromObject = (prop) => !inherits() || Objects.hasOwn(made, prop);
 			const instance = markSlothletProxy(
 				new NativeProxy(made, {
@@ -2144,9 +2152,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						if (!hidden || typeof value !== "function") return value;
 						let handed = WeakMapMethods.get(methods, value);
 						if (handed === undefined) {
+							// The class's own method (one the run did not write), on an object the reader holds through a stand-in or
+							// view: called as the reader calls it on that stand-in, so it runs on the object and what it returns reaches
+							// the reader as it does outside a run.
+							const asReaderHolds = object !== made && WeakMapMethods.has(RUN_VIEW_REALS, value);
 							handed = new NativeProxy(value, {
 								__proto__: null,
-								apply: (target, thisArg, args) => Reflect.apply(target, thisArg === instance ? own : thisArg, args)
+								apply: (target, thisArg, args) => {
+									const result =
+										thisArg !== instance
+											? Reflect.apply(target, thisArg, args)
+											: asReaderHolds
+												? Reflect.apply(Reflect.get(made, prop, made), made, args)
+												: Reflect.apply(target, own, args);
+									// The object itself, as a method returning `this` hands it back, is the run's view of it.
+									return result === own || result === made ? instance : result;
+								}
 							});
 							WeakMapMethods.set(methods, value, handed);
 						}
