@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:58-08:00 (1796106598)
+ *	@Last modified time: 2026-12-01T00:19:48-08:00 (1796113188)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,7 @@
 
 import { accessClasses } from "#helpers/builtins-registry";
 import { builtinsRegistry, NativeProxy } from "#helpers/intrinsics";
+import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 import FAMILIES from "#patches/builtins/index";
 
 /**
@@ -36,7 +37,7 @@ import FAMILIES from "#patches/builtins/index";
  * @type {object|null}
  * @internal
  */
-export const BUILTINS = builtinsRegistry;
+const BUILTINS = builtinsRegistry;
 
 /**
  * The URL of the registry's file (the creator's), whose frames are framework frames; null with no registry.
@@ -59,7 +60,7 @@ export const UNHANDLED = BUILTINS === null ? { __proto__: null } : BUILTINS.UNHA
  * @type {Readonly<Record<string, string>>}
  * @internal
  */
-export const ACCESS = accessClasses(FAMILIES);
+const ACCESS = accessClasses(FAMILIES);
 
 /**
  * The language's function behind a registry wrapper (a method, getter or constructor); anything else as it is.
@@ -69,11 +70,76 @@ export const ACCESS = accessClasses(FAMILIES);
  * @example
  * WeakSetMethods.has(INTRINSICS, engineOf(fn));
  */
-export const engineOf = BUILTINS === null ? (fn) => fn : BUILTINS.engineOf;
+const engineOf = BUILTINS === null ? (fn) => fn : BUILTINS.engineOf;
 
 /**
  * Make `new Proxy(target, handler)`, enrolled with `record` when this copy has a registry.
  * @type {function(object, object, object): object}
  * @internal
  */
-export const front = BUILTINS === null ? (target, handler) => new NativeProxy(target, handler) : BUILTINS.front;
+const front = BUILTINS === null ? (target, handler) => new NativeProxy(target, handler) : BUILTINS.front;
+
+/**
+ * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
+ * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
+ * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
+ * @returns {object} The bindings.
+ * @internal
+ */
+export function internals(consumer) {
+	if (
+		!mayTakeInternals(consumer, [
+			"lib/handlers/frame-placement",
+			"lib/handlers/unified-wrapper/brand-record",
+			"lib/handlers/unified-wrapper/membrane",
+			"lib/handlers/unified-wrapper/nodes",
+			"lib/handlers/unified-wrapper/root",
+			"lib/handlers/unified-wrapper/rules",
+			"lib/handlers/unified-wrapper/run",
+			"lib/handlers/unified-wrapper/traps",
+			"lib/handlers/unified-wrapper/values",
+			"lib/handlers/unified-wrapper/views"
+		])
+	)
+		throw ownBindingsRefusal("lib/helpers/builtins-join", import.meta.url);
+	return { ACCESS, BUILTINS, engineOf, front, registryFile, UNHANDLED };
+}
+
+/**
+ * The files of slothlet's own that took this file's bindings (see {@link internals}). A `var` with no initializer, so a
+ * file can take them before this file's top level has run, and that run does not reset what was taken.
+ * @type {object|undefined}
+ * @private
+ */
+var internalsTaken;
+
+/**
+ * Whether a file may take this file's bindings: it is one of those listed, and has not taken them yet.
+ * @param {string} consumer - The file asking.
+ * @param {string[]} consumers - The files that take them.
+ * @returns {boolean} True, once, for each file listed.
+ * @private
+ */
+function mayTakeInternals(consumer, consumers) {
+	if (internalsTaken === undefined) internalsTaken = { __proto__: null };
+	let listed = false;
+	for (let i = 0; i < consumers.length; i++) if (consumers[i] === consumer) listed = true;
+	if (!listed || typeof consumer !== "string") return false;
+	// Taken already: only a second evaluation of that very file, at its own top level, takes them again.
+	if (internalsTaken[consumer] === true) return isOwnTopLevelOf(consumer);
+	internalsTaken[consumer] = true;
+	return true;
+}
+
+// The exports below answer slothlet's own files and the host only (see `guardInternal` in `helpers/instance-imports`).
+// `registryFile` and `UNHANDLED` stay as they are: a URL, and the registry's own sentinel, which callers compare by
+// identity.
+/** @type {object|null} */
+const guarded_BUILTINS = guardInternal(BUILTINS, "BUILTINS", import.meta.url);
+/** @type {Readonly<Record<string, string>>} */
+const guarded_ACCESS = guardInternal(ACCESS, "ACCESS", import.meta.url);
+/** @type {typeof engineOf} */
+const guarded_engineOf = guardInternal(engineOf, "engineOf", import.meta.url);
+/** @type {typeof front} */
+const guarded_front = guardInternal(front, "front", import.meta.url);
+export { guarded_BUILTINS as BUILTINS, guarded_ACCESS as ACCESS, guarded_engineOf as engineOf, guarded_front as front };

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
+ *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,7 +27,7 @@
  * @internal
  */
 import { SlothletError } from "#errors";
-import { delegateFront } from "#handlers/unified-wrapper/brand-record";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	FunctionMethods,
 	MapMethods,
@@ -48,6 +48,9 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { delegateFront } = brandRecordInternals("lib/handlers/unified-wrapper/runtime-bridge");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is

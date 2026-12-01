@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
+ *	@Last modified time: 2026-12-01T00:19:46-08:00 (1796113186)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,8 +22,8 @@
  */
 
 import { util } from "#helpers/platform";
-import { engineOf } from "#helpers/builtins-join";
-import { enrollFront, objectRoute } from "#handlers/unified-wrapper/brand-record";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
@@ -47,6 +47,12 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/root");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-wrapper/root");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is

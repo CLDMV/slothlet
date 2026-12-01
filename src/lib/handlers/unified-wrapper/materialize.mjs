@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:55-08:00 (1796106595)
+ *	@Last modified time: 2026-12-01T00:19:46-08:00 (1796113186)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
-import { enrollFront } from "#handlers/unified-wrapper/brand-record";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
 	isCompositionLayer,
@@ -58,6 +58,9 @@ import { anyRunOpen, domainOf, runsOpen, beforeChange } from "#helpers/run-snaps
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront } = brandRecordInternals("lib/handlers/unified-wrapper/materialize");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
