@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T07:21:19-08:00 (1796138479)
+ *	@Last modified time: 2026-12-01T11:26:38-08:00 (1796153198)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -64,6 +64,7 @@ import {
 	mapEntriesToArray,
 	listUnshift,
 	String,
+	StringMethods,
 	splitText
 } from "#helpers/intrinsics";
 import {
@@ -99,8 +100,18 @@ import { internals as callerPinningInternals } from "#helpers/caller-pinning";
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/run");
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
-const { delegateFront, enrollFront, forwardCall, forwardConstruct, objectRoute, recordOf, standsForData, UNHANDLED } =
-	brandRecordInternals("lib/handlers/unified-wrapper/run");
+const {
+	brandMember,
+	delegateFront,
+	enrollFront,
+	forwardCall,
+	forwardConstruct,
+	objectRoute,
+	recordOf,
+	registryKind,
+	standsForData,
+	UNHANDLED
+} = brandRecordInternals("lib/handlers/unified-wrapper/run");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/handlers/unified-wrapper/run");
 const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/run");
 
@@ -152,7 +163,8 @@ let trustedRootOwn,
 	RUN_INSTANCE_VIEWS,
 	runProxyView,
 	sameCrossing,
-	isHostRead;
+	isHostRead,
+	HOST_FRONTS;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -586,6 +598,213 @@ function hostChange(slothlet, onInstance, here, there, parts) {
 		const node = asInstance(slothlet, () => nodeAtPath(slothlet, parts));
 		if (node !== undefined && !asInstance(slothlet, () => there(node))) return false;
 		return here();
+	} finally {
+		HOST_CHANGE_DEPTH--;
+	}
+}
+
+/**
+ * The kinds of built-in data the host's `api` hands out as a front in a run that has a tree of its own (see
+ * {@link hostFront}).
+ * @type {ReadonlySet<string>}
+ * @private
+ */
+const HOST_FRONT_KINDS = new Set([
+	"Map",
+	"Set",
+	"WeakMap",
+	"WeakSet",
+	"Date",
+	"ArrayBuffer",
+	"DataView",
+	"RegExp",
+	"Int8Array",
+	"Uint8Array",
+	"Uint8ClampedArray",
+	"Int16Array",
+	"Uint16Array",
+	"Int32Array",
+	"Uint32Array",
+	"Float16Array",
+	"Float32Array",
+	"Float64Array",
+	"BigInt64Array",
+	"BigUint64Array"
+]);
+
+/**
+ * The front {@link hostFront} made over each run's copy of a built-in, so the host reads the same front each time.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const HOST_FRONT_OF = new WeakMap();
+
+/**
+ * What the host reads through `api` at a path, in a run that has a tree of its own: a built-in data object (a `Map`,
+ * `Set`, `WeakMap`, `WeakSet`, `Date`, typed array, `ArrayBuffer`, `DataView` or `RegExp`) the run's tree holds there,
+ * as itself or as a node's value, comes back as a front over the run's copy (see {@link makeHostFront}), so the host's
+ * changes to it reach the instance as its other changes through `api` do (see {@link hostChange}). The run's view
+ * (`run.self()`), module code through `self`, and every read before the run has a tree of its own or outside runs get
+ * what the tree holds, unchanged.
+ * @param {object} slothlet - The instance.
+ * @param {object} gate - The wrapper of the node read (or the root's gate), whose caller is resolved.
+ * @param {boolean} runTree - Whether that node is of a run's tree.
+ * @param {Array<string|symbol>|string} path - The node's path, or its api path.
+ * @param {string|symbol} prop - The member read.
+ * @param {*} value - What the read answered.
+ * @returns {*} The front, or `value`.
+ * @internal
+ */
+function hostFront(slothlet, gate, runTree, path, prop, value) {
+	if (!runTree || slothlet._treeCopies === 0 || typeof prop !== "string") return value;
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	if (WeakMapMethods.has(HOST_FRONTS, value)) return value;
+	const copy = builtinBehind(value);
+	if (copy === null || !SetMethods.has(HOST_FRONT_KINDS, registryKind(copy) ?? "")) return value;
+	if (!hostOnInstance(slothlet, gate)) return value;
+	let front = WeakMapMethods.get(HOST_FRONT_OF, copy);
+	if (front === undefined) {
+		const parts = typeof path === "string" ? (path === "" ? [] : splitText(path, ".")) : copyList(path);
+		listPush(parts, prop);
+		front = makeHostFront(slothlet, gate, parts, copy);
+		WeakMapMethods.set(HOST_FRONT_OF, copy, front);
+		WeakMapMethods.set(HOST_FRONTS, front, copy);
+	}
+	return front;
+}
+
+/**
+ * The entry of the language's member a front over `copy` answers for `prop` (see `brandMember` in brand-record): the
+ * kind's own prototype's, or for a typed array `%TypedArray%.prototype`'s; null for a member the family table doesn't
+ * list, or classes as a classifier.
+ * @param {object} copy - The object.
+ * @param {string|symbol} prop - The member.
+ * @returns {object|null} The entry.
+ * @private
+ */
+function hostFrontMember(copy, prop) {
+	const kind = registryKind(copy);
+	const name =
+		typeof prop === "symbol" ? "[" + StringMethods.slice(String(prop), 7, -1) + "]" : typeof prop === "string" ? "." + prop : null;
+	if (name === null) return null;
+	let entry = brandMember(kind + ".prototype" + name);
+	if (entry === null && util.types.isTypedArray(copy)) entry = brandMember("%TypedArray%.prototype" + name);
+	return entry === null || entry.access === "classifier" ? null : entry;
+}
+
+/**
+ * Whether an access class is a write's (`"write"`, `"arg0-write"`).
+ * @param {string} access - The class.
+ * @returns {boolean} True for a write.
+ * @private
+ */
+function isWriteAccess(access) {
+	return access === "write" || access === "arg0-write";
+}
+
+/**
+ * Make the front the host's `api` hands out over a run's copy of a built-in (see {@link hostFront}): a Proxy over the
+ * copy, enrolled with #981's front records, so a brand call on it (`Map.prototype.set.call(front, k, v)`) answers as
+ * the member path does. Reads run on the copy. Every write (a member the family table classes as a write, through the
+ * member path or as a brand call, and a write, definition or deletion of an element, such as `bytes[0] = 5` or
+ * `pattern.lastIndex = 3`) is made on the object the instance holds at the same path first, while the host makes it in
+ * the run whose tree holds the copy (see {@link hostBuiltinWrite}), then on the copy, and the host gets what the
+ * copy answers.
+ * @param {object} slothlet - The instance.
+ * @param {object} gate - The wrapper of the node read (or the root's gate).
+ * @param {Array<string|symbol>} parts - The copy's path.
+ * @param {object} copy - The run's copy.
+ * @returns {object} The front.
+ * @private
+ */
+function makeHostFront(slothlet, gate, parts, copy) {
+	const write = (change) => hostBuiltinWrite(slothlet, gate, parts, copy, change);
+	const base = objectRoute({ raw: () => copy, held: (value) => value });
+	const route = {
+		kind: base.kind,
+		answer: base.answer,
+		getter: base.getter,
+		construct: base.construct,
+		method(prop, fn, access, callback) {
+			const method = base.method(prop, fn, access, callback);
+			if (method === undefined || !isWriteAccess(access)) return method;
+			return function (...args) {
+				write((object) => Reflect.apply(fn, object, args));
+				return Reflect.apply(method, this, args);
+			};
+		},
+		static(entry, args) {
+			if (isWriteAccess(entry.access))
+				write((object) => {
+					const passed = copyList(args);
+					passed[0] = object;
+					return Reflect.apply(entry.fn, undefined, passed);
+				});
+			return base.static(entry, args);
+		}
+	};
+	// The member path hands out what a brand call runs: the same route, per member.
+	const methods = new Map();
+	const handler = {
+		get(target, prop) {
+			const entry = hostFrontMember(copy, prop);
+			if (entry === null || entry.arg0) return Reflect.get(copy, prop, copy);
+			if (entry.getter) return route.getter(entry.prop, entry.fn, entry.access);
+			let method = MapMethods.get(methods, prop);
+			if (method === undefined) {
+				const run = route.method(entry.prop, entry.fn, entry.access, entry.callback);
+				method = run === undefined ? Reflect.get(copy, prop, copy) : run;
+				MapMethods.set(methods, prop, method);
+			}
+			return method;
+		},
+		set(target, prop, value) {
+			const written = unwrapSelfView(value);
+			write((object) => Reflect.set(object, prop, written, object));
+			return Reflect.set(copy, prop, written, copy);
+		},
+		defineProperty(target, prop, descriptor) {
+			write((object) => Reflect.defineProperty(object, prop, descriptor));
+			return Reflect.defineProperty(copy, prop, descriptor);
+		},
+		deleteProperty(target, prop) {
+			write((object) => Reflect.deleteProperty(object, prop));
+			return Reflect.deleteProperty(copy, prop);
+		}
+	};
+	return enrollFront(copy, handler, route);
+}
+
+/**
+ * Make one of the host's writes to a run's copy of a built-in (see {@link makeHostFront}) on the object the instance
+ * holds at the copy's path too: only while the host makes it through `api` in the run whose tree holds the copy there
+ * (a front kept from another run, or used after its run, writes the copy alone), and only when the instance holds an
+ * object of the copy's kind there (not the copy itself, which the host may have written there). The instance's object
+ * is saved for the runs reading it before it changes. A write the instance refuses (throws) is not made on the copy.
+ * @param {object} slothlet - The instance.
+ * @param {object} gate - The wrapper of the node read (or the root's gate), whose caller is resolved.
+ * @param {Array<string|symbol>} parts - The copy's path.
+ * @param {object} copy - The run's copy.
+ * @param {function(object): *} change - The write, made on the object it is given.
+ * @returns {void}
+ * @private
+ */
+function hostBuiltinWrite(slothlet, gate, parts, copy, change) {
+	if (slothlet._treeCopies === 0 || !hostOnInstance(slothlet, gate)) return;
+	HOST_CHANGE_DEPTH++;
+	try {
+		// The copy of the run running now, as its tree holds it at its path: a copy kept from another run is that run's.
+		if (builtinBehind(nodeAtPath(slothlet, parts)) !== copy) return;
+		asInstance(slothlet, () => {
+			const node = nodeAtPath(slothlet, parts);
+			const object = builtinBehind(node);
+			if (object === null || object === copy || registryKind(object) !== registryKind(copy)) return;
+			// Saved for the runs reading it before it changes, as before any change to its node.
+			const holder = resolveWrapper(node) ?? (parts.length > 1 ? resolveWrapper(nodeAtPath(slothlet, copyList(parts, 0, -1))) : null);
+			if (holder !== null) snapshotBarrier(holder);
+			checkpointBuiltin(domainOf(slothlet), object);
+			change(object);
+		});
 	} finally {
 		HOST_CHANGE_DEPTH--;
 	}
@@ -3117,6 +3336,7 @@ export function RunLayer(Base) {
 					RUN_VIEW_ACCESS,
 					hostOnInstance,
 					hostChange,
+					hostFront,
 					asInstance,
 					asFrameworkOp,
 					asRunView,
@@ -3160,6 +3380,7 @@ export function RunLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
 					unwrapSelfView = methods.views.unwrapSelfView;
+					HOST_FRONTS = methods.views.HOST_FRONTS;
 					selfView = methods.self.view;
 					builtinBehind = methods.views.builtinBehind;
 					isApiNode = methods.is.apiNode;
