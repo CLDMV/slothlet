@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:46-08:00 (1796113186)
+ *	@Last modified time: 2026-12-01T01:52:14-08:00 (1796118734)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1225,7 +1225,7 @@ function nodeInCycle(wrapper, member, walkUp = true) {
 	};
 	if (ownFunction(wrapper)) return wrapper;
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
-	let owner = WeakMapMethods.get(trustedRootOwn.implWrappers, value);
+	let owner = trustedRootOwn.implWrapperOf(value);
 	// A node whose implementation is an object recorded the object's `default` as its leaf function (see
 	// registerLeafFunction), the function a call of the node runs. In plain JS that function is a member of
 	// the object, `obj.default !== obj`: the node stands for the object, so the function is no reference back to it.

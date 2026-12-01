@@ -259,6 +259,8 @@ Four events mark an instance coming up, going down, and being replaced by [`api.
 
 **After `shutdown`.** A `shutdown` subscriber still runs while the api is up, so it can read the context. Once the teardown finishes, the instance's context is gone: `api.slothlet.context.get()` and `set()` throw `INSTANCE_SHUT_DOWN` (see [CONTEXT-PROPAGATION.md](CONTEXT-PROPAGATION.md#apislothletcontextsetkey-value--setobject)) until a `restart()` brings the instance back. The calls that need a loaded instance, `api.slothlet.api.add()`, `remove()` and `reload()` and `api.slothlet.diag.api()`, throw `INSTANCE_SHUT_DOWN` too; an instance that never loaded gets `INSTANCE_NOT_LOADED`. `restart()` still runs a shut-down instance again.
 
+**An instance dropped without `shutdown()`.** Once nothing holds its api any more, the instance is garbage collected like any other object, and what slothlet keeps for it process-wide goes with it: its context store is cleared, its capability check stops, and the built-ins patched while it was up are put back once no other instance of any copy holds them. Nothing of the instance runs then: no `shutdown` event, no `shutdown` routine, no root `shutdown` hook. Call `shutdown()` when that teardown matters. When the collection happens is up to the garbage collector.
+
 To act once a restart has completed, either declare a `restarted` (or `init`) handler in the `lifecycle` config option, or simply await the call — `await api.slothlet.restart()` resolves after `restarted` has been emitted.
 
 ```javascript

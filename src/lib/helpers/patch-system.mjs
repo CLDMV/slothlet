@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:48:28-08:00 (1796104108)
+ *	@Last modified time: 2026-12-01T01:52:20-08:00 (1796118740)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,7 +36,16 @@
  * declarations, for tests.
  */
 
-import { Map, MapMethods, Objects, Set, SetMethods, TypeError } from "#helpers/intrinsics";
+import {
+	FinalizationRegistry,
+	FinalizationRegistryMethods,
+	Map,
+	MapMethods,
+	Objects,
+	Set,
+	SetMethods,
+	TypeError
+} from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 import { isNode } from "#helpers/platform";
 import { internals as patchDeclarationInternals } from "#helpers/patch-declaration";
@@ -110,6 +119,26 @@ function buildManager(list) {
 	const held = new Map();
 
 	/**
+	 * What lets each instance holder go when its instance is collected without shutting down, by holder (see
+	 * {@link collected}).
+	 * @type {Map<string, object>}
+	 */
+	const unregisterTokens = new Map();
+
+	/**
+	 * Lets an instance holder go once its instance is collected: an instance dropped without `shutdown()` holds no patch
+	 * after it is gone. What went wrong in the release has no one to answer to by then, so it is not thrown.
+	 * @type {FinalizationRegistry<string>}
+	 */
+	const collected = new FinalizationRegistry((holder) => {
+		try {
+			release(holder);
+		} catch {
+			// The instance is gone: no caller to report to (a drop or uninstall that throws runs again on the next holder).
+		}
+	});
+
+	/**
 	 * A patch kept partly on for things it handed out reports they are gone: its release runs, once, unless a holder came
 	 * back and installed it again first.
 	 * @param {object} entry - The patch.
@@ -174,7 +203,13 @@ function buildManager(list) {
 			const { declaration } = entries[index];
 			if (onThisHost(declaration.hosts) && forRuntime(declaration.runtimes, runtime)) chosen[chosen.length] = entries[index];
 		}
-		add(holder, chosen, options?.instance ?? null);
+		const instance = options?.instance ?? null;
+		if (instance !== null && (typeof instance === "object" || typeof instance === "function")) {
+			const token = Objects.freeze({ __proto__: null });
+			MapMethods.set(unregisterTokens, holder, token);
+			FinalizationRegistryMethods.register(collected, instance, holder, token);
+		}
+		add(holder, chosen, instance);
 	}
 
 	/**
@@ -202,6 +237,11 @@ function buildManager(list) {
 		const chosen = MapMethods.get(held, holder);
 		if (chosen === undefined) return;
 		MapMethods.delete(held, holder);
+		const token = MapMethods.get(unregisterTokens, holder);
+		if (token !== undefined) {
+			MapMethods.delete(unregisterTokens, holder);
+			FinalizationRegistryMethods.unregister(collected, token);
+		}
 		let failed = false;
 		let first;
 		for (let index = chosen.length - 1; index >= 0; index--) {

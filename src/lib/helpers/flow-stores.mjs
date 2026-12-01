@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:42-08:00 (1795869042)
+ *	@Last modified time: 2026-12-01T01:52:19-08:00 (1796118739)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,6 +35,7 @@ import {
 	FinalizationRegistry,
 	FinalizationRegistryMethods,
 	listPush,
+	Objects,
 	queueMicrotask,
 	Reflect,
 	setImmediate,
@@ -792,4 +793,110 @@ export function forgetFlowStores(slothlet) {
 	if (slothlet === null || typeof slothlet !== "object") return;
 	WeakMapMethods.delete(STORES, slothlet);
 	WeakMapMethods.delete(RUN_STORES, slothlet);
+}
+
+/**
+ * The values each instance's own context stores hold of it (its api as `self`), by instance and then by store (see
+ * {@link holdInstanceWeakly}): kept for as long as the instance and the store are, never longer.
+ * @type {WeakMap<object, WeakMap<object, *>>}
+ * @private
+ */
+const PINNED = new WeakMap();
+
+/**
+ * Takes an instance's context store out once the instance is collected without shutting down (see
+ * {@link holdInstanceWeakly}). What went wrong has no caller to report to by then, so it is not thrown.
+ * @type {FinalizationRegistry<function(): void>}
+ * @private
+ */
+// Null on a platform with no FinalizationRegistry or no WeakRef: the stores then hold the instance as before.
+const STORE_OWNERS_COLLECTED =
+	typeof FinalizationRegistry === "function" && typeof WeakRef === "function"
+		? new FinalizationRegistry((release) => {
+				try {
+					release();
+				} catch {
+					// The instance is gone, and its store with it: there is no one to tell.
+				}
+			})
+		: null;
+
+/**
+ * Whether a value can be held weakly.
+ * @param {*} value - The value.
+ * @returns {boolean} True for an object or a function.
+ * @private
+ */
+function isHeldObject(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+/**
+ * Make an instance's own context store (the one a context manager keeps for the instance's ID, for the life of the
+ * process) hold the instance (`slothlet`) and its api (`self`) weakly: the context managers are the process's, and an
+ * instance dropped without `shutdown()` must be collected. Both read and write as before; `self` stays as long as the
+ * instance does, pinned to it, so it never goes while the instance is up. Once the instance is collected, `release`
+ * runs (it takes the store out of its manager), unless {@link forgetInstanceWeakly} ran first. On a platform with no
+ * `FinalizationRegistry` or no `WeakRef` the store is left as it is. Stores made from this one
+ * by spreading it hold what they read, as before: they are the flows' own and last only as long as those.
+ * @param {object} store - The store.
+ * @param {function(): void} release - What takes the store out once its instance is collected.
+ * @returns {object} The store.
+ * @internal
+ */
+export function holdInstanceWeakly(store, release) {
+	// Nothing to hold weakly with on this platform: the store keeps what it is given.
+	if (STORE_OWNERS_COLLECTED === null) return store;
+	let instanceRef = null;
+	let instanceValue = store.slothlet;
+	let selfRef = null;
+	let selfValue = store.self;
+	let watched = false;
+	const instance = () => (instanceRef === null ? instanceValue : WeakRefMethods.deref(instanceRef));
+	const readSelf = () => (selfRef === null ? selfValue : WeakRefMethods.deref(selfRef));
+	const writeSelf = (value) => {
+		const owner = instanceRef === null ? undefined : WeakRefMethods.deref(instanceRef);
+		if (owner === undefined || !isHeldObject(value)) {
+			selfValue = value;
+			selfRef = null;
+			return;
+		}
+		let pins = WeakMapMethods.get(PINNED, owner);
+		if (pins === undefined) {
+			pins = new WeakMap();
+			WeakMapMethods.set(PINNED, owner, pins);
+		}
+		WeakMapMethods.set(pins, store, value);
+		selfRef = new WeakRef(value);
+		selfValue = undefined;
+	};
+	const writeInstance = (value) => {
+		const self = readSelf();
+		if (isHeldObject(value)) {
+			instanceRef = new WeakRef(value);
+			instanceValue = undefined;
+			if (!watched) {
+				watched = true;
+				FinalizationRegistryMethods.register(STORE_OWNERS_COLLECTED, value, release, store);
+			}
+		} else {
+			instanceRef = null;
+			instanceValue = value;
+		}
+		writeSelf(self);
+	};
+	Objects.defineProperty(store, "slothlet", { __proto__: null, get: instance, set: writeInstance, enumerable: true, configurable: true });
+	Objects.defineProperty(store, "self", { __proto__: null, get: readSelf, set: writeSelf, enumerable: true, configurable: true });
+	if (isHeldObject(instanceValue)) writeInstance(instanceValue);
+	return store;
+}
+
+/**
+ * Stop watching for a store's instance to be collected (see {@link holdInstanceWeakly}): the store has been taken out.
+ * @param {object} store - The store.
+ * @returns {void}
+ * @internal
+ */
+export function forgetInstanceWeakly(store) {
+	if (STORE_OWNERS_COLLECTED !== null) FinalizationRegistryMethods.unregister(STORE_OWNERS_COLLECTED, store);
 }
