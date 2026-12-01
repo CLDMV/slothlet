@@ -1,0 +1,1602 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: src/lib/helpers/builtins-registry.mjs
+ *	@Date: 2026-11-30T21:20:57-08:00 (1796102457)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-11-30T21:33:52-08:00 (1796103232)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview The process-wide registry of brand patches: one set of wrappers over the language's brand-checked
+ * members, shared by every copy of slothlet in the realm, installed while any instance of any copy is alive.
+ *
+ * @description
+ * A built-in member that checks its receiver's internal slots (`Map.prototype.get`, the Date getters, typed-array
+ * methods, `ArrayBuffer.isView`) refuses a Proxy, and slothlet hands data out through Proxies (fronts). The registry
+ * owns the only wrappers over those members in the process. A wrapper looks its receiver up in a closure `WeakMap`
+ * first: when the receiver is a front some copy made through `registry.front`, the front's record answers; otherwise
+ * the language's member runs untouched. Nothing is read off the receiver or its prototype chain, no trap of the front
+ * runs inside a brand call, and the original never runs on a front.
+ *
+ * This file imports nothing and reads every built-in it uses from the global once, when it is evaluated. It exports
+ * `joinBuiltinsRegistry(families)`, which the first copy to load uses to create the registry at
+ * `globalThis[Symbol.for("cldmv.slothlet.builtins")]` and every later copy uses to take it.
+ *
+ * ## The family table (`src/lib/patches/builtins/*.mjs`), as read here
+ *
+ * `families` is an array of the family files' default exports, each an array of entries (one level of nesting is
+ * flattened). The registry copies what it reads and keeps no reference to the table.
+ *
+ * - **Host entry** `{ host, wrap?, getters?, generic?, others? }`. `host` is a dotted path from the global
+ *   (`"Map.prototype"`, `"Atomics"`, `"ArrayBuffer"`, `"Object.prototype"`); the typed-array intrinsic is
+ *   `"%TypedArray%.prototype"` (`"TypedArray.prototype"` is read the same). `wrap` maps method keys and `getters`
+ *   accessor keys to an access class: `"read"`, `"write"`, `"classifier"`, `"arg0-read"` or `"arg0-write"`. Keys are
+ *   strings or well-known symbols (a computed `[Symbol.iterator]`, or the strings `"Symbol.iterator"` /
+ *   `"@@iterator"`). `generic` lists keys left alone. `others` (`"wrap"` or `"leave"`) says what happens to an own
+ *   function or getter of the host no list names: by default `"wrap"` for a host whose path ends in `.prototype`
+ *   other than `Object.prototype`, `"leave"` otherwise. `constructor` is never wrapped by a host entry.
+ * - **Constructor entry**: `{ constructor: "Uint8Array" }`, the global binding's name (also a bare string, or
+ *   `{ name | binding | global }` with no `host`). The binding and the native's `prototype.constructor` are one
+ *   install unit. Only `Date`, `DataView` and the twelve typed arrays are accepted.
+ *
+ * ## Canonical keys
+ *
+ * A record's `call(key, args)` receives `"<host>.<key>"` (`"Map.prototype.get"`, `"Map.prototype.size"`,
+ * `"Atomics.load"`) or `"<host>[Symbol.<name>]"` for a symbol key. One function under several keys of a host
+ * (`Map.prototype.entries` and `[Symbol.iterator]`) gets one wrapper, whose canonical key is the first key holding it in
+ * `Reflect.ownKeys(host)` order. `canonicalKey(host, key)` and `accessClasses(families)` give records the same names.
+ *
+ * ## Records
+ *
+ * `registry.front(target, handler, record)` makes `new Proxy(target, handler)` and enrolls it with `record`, whose
+ * `call(key, args)`, `construct(name, args, newTarget)` and `kind()` are read once, there, and must be functions or
+ * absent. They are called with the record as `this`; `registry.UNHANDLED` declines. `kind()` answers one of
+ * `registry.kinds` or `undefined`; classifier answers come from the registry's own table.
+ *
+ * ## The registry object (shape 1)
+ *
+ * `{ shape, file, UNHANDLED, kinds, original(host, key), isOriginal(host, key, fn), engineOf(fn), isWrapper(fn),
+ * front(target, handler, record), acquire(holder?), release(token), status() }`, frozen, null-prototype, every member a
+ * frozen arrow. `original` answers only brand-family keys (tier 1); Part A entry points (tier 2, `TIER2_KEYS`) are
+ * answered only by the `isOriginal` predicate. `status()` is `{ installed, unavailable, cycle, tier2 }`.
+ *
+ * @module @cldmv/slothlet/helpers/builtins-registry
+ * @internal
+ */
+
+// Every built-in this file uses, read from the global once, now. The file imports nothing, so these are what the global
+// holds when the first copy of slothlet evaluates it.
+const NativeReflect = globalThis.Reflect;
+const reflectApply = NativeReflect.apply;
+const reflectConstruct = NativeReflect.construct;
+const reflectDefine = NativeReflect.defineProperty;
+const reflectDescriptor = NativeReflect.getOwnPropertyDescriptor;
+const reflectGetPrototypeOf = NativeReflect.getPrototypeOf;
+const reflectSetPrototypeOf = NativeReflect.setPrototypeOf;
+const reflectOwnKeys = NativeReflect.ownKeys;
+const reflectGet = NativeReflect.get;
+const reflectSet = NativeReflect.set;
+const objectFreeze = globalThis.Object.freeze;
+const objectIsFrozen = globalThis.Object.isFrozen;
+const objectHasOwn = globalThis.Object.hasOwn;
+const NativeProxy = globalThis.Proxy;
+const NativeWeakMap = globalThis.WeakMap;
+const NativeWeakSet = globalThis.WeakSet;
+const NativeFinalizationRegistry = globalThis.FinalizationRegistry;
+const NativeTypeError = globalThis.TypeError;
+const NativeString = globalThis.String;
+const NativeSymbol = globalThis.Symbol;
+const symbolFor = globalThis.Symbol.for;
+const isInteger = globalThis.Number.isInteger;
+const nativeProcess = globalThis.process;
+const getBuiltinModule = typeof nativeProcess?.getBuiltinModule === "function" ? nativeProcess.getBuiltinModule : null;
+const nativeSetTimeout = globalThis.setTimeout;
+const nativeClearTimeout = globalThis.clearTimeout;
+const nativeSetImmediate = globalThis.setImmediate;
+const nativeClearImmediate = globalThis.clearImmediate;
+
+// Prototype methods, taken off an instance's prototype so no member of a constructor is read by name.
+const FunctionPrototype = reflectGetPrototypeOf(function () {});
+const functionCall = reflectDescriptor(FunctionPrototype, "call").value;
+const functionBind = reflectDescriptor(FunctionPrototype, "bind").value;
+
+/**
+ * `fn` called with its receiver first: `uncurry(Map.prototype.get)(map, key)`.
+ * @param {Function} fn - The function.
+ * @returns {Function} The uncurried form.
+ * @private
+ */
+const uncurry = (fn) => reflectApply(functionBind, functionCall, [fn]);
+
+/**
+ * `fn` with `self` as its receiver.
+ * @param {Function} fn - The function.
+ * @param {*} self - The receiver.
+ * @returns {Function} The bound function.
+ * @private
+ */
+const bindTo = (fn, self) => reflectApply(functionBind, fn, [self]);
+
+const WeakMapPrototype = reflectGetPrototypeOf(new NativeWeakMap());
+const weakMapGet = uncurry(reflectDescriptor(WeakMapPrototype, "get").value);
+const weakMapSet = uncurry(reflectDescriptor(WeakMapPrototype, "set").value);
+const WeakSetPrototype = reflectGetPrototypeOf(new NativeWeakSet());
+const weakSetHas = uncurry(reflectDescriptor(WeakSetPrototype, "has").value);
+const weakSetAdd = uncurry(reflectDescriptor(WeakSetPrototype, "add").value);
+const weakSetDelete = uncurry(reflectDescriptor(WeakSetPrototype, "delete").value);
+const FinalizationPrototype = reflectGetPrototypeOf(new NativeFinalizationRegistry(() => {}));
+const finalizationRegister = uncurry(reflectDescriptor(FinalizationPrototype, "register").value);
+const finalizationUnregister = uncurry(reflectDescriptor(FinalizationPrototype, "unregister").value);
+const StringPrototype = reflectGetPrototypeOf(new NativeString(""));
+const stringSplit = uncurry(reflectDescriptor(StringPrototype, "split").value);
+const stringSlice = uncurry(reflectDescriptor(StringPrototype, "slice").value);
+const stringStartsWith = uncurry(reflectDescriptor(StringPrototype, "startsWith").value);
+const stringEndsWith = uncurry(reflectDescriptor(StringPrototype, "endsWith").value);
+
+/**
+ * The key the registry is published under on the global.
+ * @type {symbol}
+ * @internal
+ */
+export const REGISTRY_KEY = symbolFor("cldmv.slothlet.builtins");
+
+/**
+ * This file's URL: frames from it are framework frames in every copy (S6).
+ * @type {string}
+ * @private
+ */
+const FILE = import.meta.url;
+
+/**
+ * A frozen object with no prototype.
+ * @param {object} fields - Its own members.
+ * @returns {object} The object.
+ * @private
+ */
+function frozen(fields) {
+	const out = { __proto__: null };
+	const keys = reflectOwnKeys(fields);
+	for (let index = 0; index < keys.length; index++) out[keys[index]] = fields[keys[index]];
+	return objectFreeze(out);
+}
+
+/**
+ * A frozen array of the items given.
+ * @param {ArrayLike<*>} items - The items.
+ * @returns {Array<*>} The array.
+ * @private
+ */
+function frozenList(items) {
+	const out = [];
+	for (let index = 0; index < items.length; index++) out[index] = items[index];
+	return objectFreeze(out);
+}
+
+/**
+ * Append to a list without reading its `push`.
+ * @param {Array<*>} list - The list.
+ * @param {*} value - The value.
+ * @returns {void}
+ * @private
+ */
+function append(list, value) {
+	list[list.length] = value;
+}
+
+/**
+ * The well-known symbols, by the name after `Symbol.`.
+ * @type {object}
+ * @private
+ */
+const WELL_KNOWN = (() => {
+	const out = { __proto__: null };
+	const names = [
+		"asyncDispose",
+		"asyncIterator",
+		"dispose",
+		"hasInstance",
+		"isConcatSpreadable",
+		"iterator",
+		"match",
+		"matchAll",
+		"replace",
+		"search",
+		"species",
+		"split",
+		"toPrimitive",
+		"toStringTag",
+		"unscopables"
+	];
+	for (let index = 0; index < names.length; index++) {
+		const symbol = reflectGet(NativeSymbol, names[index]);
+		if (typeof symbol === "symbol") out[names[index]] = symbol;
+	}
+	return objectFreeze(out);
+})();
+
+/**
+ * What a record's `kind()` may answer, and what each classifier answers for it.
+ * @type {Array<string>}
+ * @internal
+ */
+export const KINDS = frozenList([
+	"Map",
+	"Set",
+	"WeakMap",
+	"WeakSet",
+	"WeakRef",
+	"Date",
+	"ArrayBuffer",
+	"SharedArrayBuffer",
+	"Int8Array",
+	"Uint8Array",
+	"Uint8ClampedArray",
+	"Int16Array",
+	"Uint16Array",
+	"Int32Array",
+	"Uint32Array",
+	"Float16Array",
+	"Float32Array",
+	"Float64Array",
+	"BigInt64Array",
+	"BigUint64Array",
+	"DataView",
+	"RegExp",
+	"Error",
+	"Boolean",
+	"Number",
+	"String",
+	"Symbol",
+	"BigInt"
+]);
+
+/**
+ * The twelve typed-array constructors.
+ * @type {Array<string>}
+ * @private
+ */
+const TYPED_ARRAYS = frozenList([
+	"Int8Array",
+	"Uint8Array",
+	"Uint8ClampedArray",
+	"Int16Array",
+	"Uint16Array",
+	"Int32Array",
+	"Uint32Array",
+	"Float16Array",
+	"Float32Array",
+	"Float64Array",
+	"BigInt64Array",
+	"BigUint64Array"
+]);
+
+/**
+ * Per kind: the `Object.prototype.toString` answer, `ArrayBuffer.isView`, `Error.isError`, and the typed-array tag.
+ * @type {object}
+ * @private
+ */
+const KIND_TABLE = (() => {
+	const out = { __proto__: null };
+	for (let index = 0; index < KINDS.length; index++) {
+		const kind = KINDS[index];
+		let typed = false;
+		for (let at = 0; at < TYPED_ARRAYS.length; at++) if (TYPED_ARRAYS[at] === kind) typed = true;
+		out[kind] = frozen({
+			tag: "[object " + kind + "]",
+			isView: typed || kind === "DataView",
+			isError: kind === "Error",
+			typed: typed ? kind : undefined
+		});
+	}
+	return objectFreeze(out);
+})();
+
+/**
+ * The classifiers the registry answers from its kind table: on which argument they classify and which field of the
+ * table they answer. A family key marked `"classifier"` that is not here is wrapped as a plain receiver member.
+ * @type {object}
+ * @private
+ */
+const CLASSIFIERS = frozen({
+	"Object.prototype.toString": frozen({ arg0: false, field: "tag" }),
+	"ArrayBuffer.isView": frozen({ arg0: true, field: "isView" }),
+	"Error.isError": frozen({ arg0: true, field: "isError" }),
+	"%TypedArray%.prototype[Symbol.toStringTag]": frozen({ arg0: false, field: "typed" })
+});
+
+/**
+ * Every Part A entry point (tier 2), as `[host, key]` in the declarations' spelling: `"globalThis"`, a dotted path
+ * from the global, a Node builtin by specifier then a dotted path, `"process"`, the timer-handle prototypes, and the
+ * function-constructor prototypes as `"%AsyncFunction.prototype%"` and the like. A well-known symbol is
+ * `"Symbol.<name>"`. The registry answers these only through `isOriginal`, never with the function.
+ * @type {Array<Array<string>>}
+ * @internal
+ */
+export const TIER2_KEYS = (() => {
+	const out = [];
+	const add = (host, keys) => {
+		for (let index = 0; index < keys.length; index++) append(out, frozenList([host, keys[index]]));
+	};
+	// code-capabilities
+	add("Function.prototype", ["constructor"]);
+	add("%AsyncFunction.prototype%", ["constructor"]);
+	add("%GeneratorFunction.prototype%", ["constructor"]);
+	add("%AsyncGeneratorFunction.prototype%", ["constructor"]);
+	add("globalThis", ["Function", "eval"]);
+	add("node:vm", ["runInThisContext", "runInNewContext", "runInContext", "compileFunction", "createScript", "Script", "SourceTextModule"]);
+	add("node:module.Module.prototype", ["_compile"]);
+	add("process", ["binding"]);
+	add("node:module", ["register", "registerHooks"]);
+	// promise, function-source, clone
+	add("Promise.prototype", ["then"]);
+	add("Function.prototype", ["toString"]);
+	add("globalThis", ["structuredClone", "postMessage"]);
+	add("MessagePort.prototype", ["postMessage"]);
+	add("BroadcastChannel.prototype", ["postMessage"]);
+	add("Worker.prototype", ["postMessage"]);
+	add("node:v8", ["serialize"]);
+	add("node:worker_threads.Worker.prototype", ["postMessage"]);
+	// scheduler
+	add("globalThis", [
+		"setTimeout",
+		"setInterval",
+		"setImmediate",
+		"queueMicrotask",
+		"requestAnimationFrame",
+		"requestIdleCallback",
+		"clearTimeout",
+		"clearInterval",
+		"clearImmediate",
+		"cancelAnimationFrame",
+		"cancelIdleCallback"
+	]);
+	add("process", ["nextTick"]);
+	add("scheduler", ["postTask"]);
+	add("node:timers", ["setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "clearImmediate"]);
+	add("%Timeout.prototype%", ["close", "refresh", "Symbol.dispose", "Symbol.toPrimitive"]);
+	add("%Immediate.prototype%", ["Symbol.dispose"]);
+	// event-emitter, event-target, observers
+	add("node:events.EventEmitter.prototype", [
+		"on",
+		"once",
+		"prependListener",
+		"prependOnceListener",
+		"removeListener",
+		"rawListeners",
+		"removeAllListeners"
+	]);
+	add("EventTarget.prototype", ["addEventListener", "removeEventListener"]);
+	add("globalThis", ["MutationObserver", "ResizeObserver", "IntersectionObserver", "PerformanceObserver", "ReportingObserver"]);
+	// async-resource
+	add("node:async_hooks.AsyncLocalStorage", ["snapshot", "bind"]);
+	add("node:async_hooks", ["AsyncResource"]);
+	// node-callbacks, async-callback-serving
+	add("node:fs", [
+		"access",
+		"appendFile",
+		"chmod",
+		"chown",
+		"close",
+		"copyFile",
+		"exists",
+		"fchmod",
+		"fchown",
+		"fdatasync",
+		"fstat",
+		"fsync",
+		"ftruncate",
+		"futimes",
+		"lchmod",
+		"lchown",
+		"link",
+		"lstat",
+		"lutimes",
+		"mkdir",
+		"mkdtemp",
+		"open",
+		"opendir",
+		"read",
+		"readdir",
+		"readFile",
+		"readlink",
+		"readv",
+		"realpath",
+		"rename",
+		"rm",
+		"rmdir",
+		"stat",
+		"statfs",
+		"symlink",
+		"truncate",
+		"unlink",
+		"utimes",
+		"write",
+		"writeFile",
+		"writev"
+	]);
+	add("node:fs.realpath", ["native"]);
+	add("node:fs.Dir.prototype", ["read", "close"]);
+	const resolves = [
+		"resolve",
+		"resolve4",
+		"resolve6",
+		"resolveAny",
+		"resolveCaa",
+		"resolveCname",
+		"resolveMx",
+		"resolveNaptr",
+		"resolveNs",
+		"resolvePtr",
+		"resolveSoa",
+		"resolveSrv",
+		"resolveTlsa",
+		"resolveTxt",
+		"reverse"
+	];
+	add("node:dns", ["lookup", "lookupService"]);
+	add("node:dns", resolves);
+	add("node:dns.Resolver.prototype", resolves);
+	add("node:crypto", [
+		"argon2",
+		"checkPrime",
+		"decapsulate",
+		"diffieHellman",
+		"encapsulate",
+		"generateKey",
+		"generateKeyPair",
+		"generatePrime",
+		"hkdf",
+		"pbkdf2",
+		"randomBytes",
+		"randomFill",
+		"randomInt",
+		"scrypt",
+		"sign",
+		"verify"
+	]);
+	return objectFreeze(out);
+})();
+
+/**
+ * The markers a pre-registry (3.x) copy's wrappers carry, naming what they wrap.
+ * @type {Array<symbol>}
+ * @private
+ */
+const OLDER_MARKERS = frozenList([
+	symbolFor("slothlet.functionSource.original"),
+	symbolFor("slothlet.clone.original"),
+	symbolFor("slothlet.promise.originalThen")
+]);
+
+/**
+ * A function with a 3.x copy's wrappers taken off: each marker followed down to what it wraps.
+ * @param {*} value - The function found.
+ * @returns {*} What the bottom wrapper wraps, or the value.
+ * @private
+ */
+function belowOlderCopies(value) {
+	for (let depth = 0; depth < 16 && typeof value === "function"; depth++) {
+		let below;
+		for (let index = 0; index < OLDER_MARKERS.length && below === undefined; index++) {
+			let descriptor;
+			try {
+				descriptor = reflectDescriptor(value, OLDER_MARKERS[index]);
+			} catch {
+				descriptor = undefined;
+			}
+			if (descriptor !== undefined && typeof descriptor.value === "function") below = descriptor.value;
+		}
+		if (below === undefined) return value;
+		value = below;
+	}
+	return value;
+}
+
+/**
+ * A key as a family file or a declaration writes it, as a property key: `"Symbol.iterator"` and `"@@iterator"` are the
+ * well-known symbol.
+ * @param {string|symbol} key - The key.
+ * @returns {string|symbol} The property key.
+ * @private
+ */
+function propertyKey(key) {
+	if (typeof key !== "string") return key;
+	let name = null;
+	if (stringStartsWith(key, "Symbol.")) name = stringSlice(key, 7);
+	else if (stringStartsWith(key, "@@")) name = stringSlice(key, 2);
+	if (name !== null && objectHasOwn(WELL_KNOWN, name)) return WELL_KNOWN[name];
+	return key;
+}
+
+/**
+ * A host path as the registry spells it.
+ * @param {string} path - The path.
+ * @returns {string} The path, `TypedArray.prototype` read as `%TypedArray%.prototype`.
+ * @private
+ */
+function hostPath(path) {
+	if (path === "TypedArray" || stringStartsWith(path, "TypedArray.")) return "%TypedArray%" + stringSlice(path, 10);
+	return path;
+}
+
+/**
+ * The name a record receives for a member: `"Map.prototype.get"`, `"Map.prototype[Symbol.iterator]"`.
+ * @param {string} host - The host path.
+ * @param {string|symbol} key - The key (a symbol, or its `"Symbol.<name>"` spelling).
+ * @returns {string} The canonical key.
+ * @internal
+ */
+export function canonicalKey(host, key) {
+	const path = hostPath(host);
+	const resolved = propertyKey(key);
+	if (typeof resolved === "symbol") {
+		const text = NativeString(resolved);
+		return path + "[" + stringSlice(text, 7, text.length - 1) + "]";
+	}
+	return path + "." + resolved;
+}
+
+const ACCESS = frozen({ read: true, write: true, classifier: true, "arg0-read": true, "arg0-write": true });
+const BINDINGS = (() => {
+	const out = { __proto__: null, Date: true, DataView: true };
+	for (let index = 0; index < TYPED_ARRAYS.length; index++) out[TYPED_ARRAYS[index]] = true;
+	return objectFreeze(out);
+})();
+
+/**
+ * The family table, read and checked: host entries and constructor names, copied.
+ * @param {Array<*>} families - The table.
+ * @returns {{hosts: Array<object>, constructors: Array<string>}} What it declares.
+ * @private
+ */
+function readFamilies(families) {
+	const hosts = [];
+	const constructors = [];
+	const entries = [];
+	const list = families ?? [];
+	for (let index = 0; index < list.length; index++) {
+		const item = list[index];
+		if (item !== null && typeof item === "object" && reflectGet(item, "length") !== undefined && typeof item !== "string") {
+			for (let at = 0; at < item.length; at++) append(entries, item[at]);
+		} else append(entries, item);
+	}
+	for (let index = 0; index < entries.length; index++) {
+		const entry = entries[index];
+		if (typeof entry === "string") {
+			readConstructor(entry, constructors);
+			continue;
+		}
+		if (entry === null || typeof entry !== "object")
+			throw new NativeTypeError("builtins registry: a family entry must be an object or a string");
+		const host = reflectGet(entry, "host");
+		if (host === undefined) {
+			const name = objectHasOwn(entry, "constructor")
+				? entry.constructor
+				: (reflectGet(entry, "name") ?? reflectGet(entry, "binding") ?? reflectGet(entry, "global"));
+			readConstructor(name, constructors);
+			continue;
+		}
+		if (typeof host !== "string") throw new NativeTypeError("builtins registry: a family entry's host must be a string");
+		const path = hostPath(host);
+		const read = (field) => {
+			const out = { __proto__: null };
+			const source = reflectGet(entry, field);
+			if (source === undefined) return out;
+			const keys = reflectOwnKeys(source);
+			for (let at = 0; at < keys.length; at++) {
+				const access = source[keys[at]];
+				if (typeof access !== "string" || !objectHasOwn(ACCESS, access))
+					throw new NativeTypeError("builtins registry: " + canonicalKey(path, keys[at]) + " has no known access class");
+				out[propertyKey(keys[at])] = access;
+			}
+			return out;
+		};
+		const generic = { __proto__: null };
+		const genericList = reflectGet(entry, "generic") ?? [];
+		for (let at = 0; at < genericList.length; at++) generic[propertyKey(genericList[at])] = true;
+		const others = reflectGet(entry, "others");
+		const defaultOthers = stringEndsWith(path, ".prototype") && path !== "Object.prototype" ? "wrap" : "leave";
+		append(hosts, {
+			path,
+			wrap: read("wrap"),
+			getters: read("getters"),
+			generic,
+			others: others === "wrap" || others === "leave" ? others : defaultOthers
+		});
+	}
+	return { hosts, constructors };
+}
+
+/**
+ * Add one constructor name from the table, checked.
+ * @param {*} name - The global binding's name.
+ * @param {Array<string>} constructors - The names so far.
+ * @returns {void}
+ * @private
+ */
+function readConstructor(name, constructors) {
+	if (typeof name !== "string" || !objectHasOwn(BINDINGS, name))
+		throw new NativeTypeError("builtins registry: " + NativeString(name) + " is not a constructor the registry swaps");
+	for (let index = 0; index < constructors.length; index++) if (constructors[index] === name) return;
+	append(constructors, name);
+}
+
+/**
+ * Every member a family table wraps, by canonical key, with its access class.
+ * @param {Array<*>} families - The table.
+ * @returns {object} `{ [canonical]: class }`, frozen, no prototype.
+ * @internal
+ */
+export function accessClasses(families) {
+	const { hosts } = readFamilies(families);
+	const out = { __proto__: null };
+	for (let index = 0; index < hosts.length; index++) {
+		const { path, wrap, getters } = hosts[index];
+		const add = (map) => {
+			const keys = reflectOwnKeys(map);
+			for (let at = 0; at < keys.length; at++) out[canonicalKey(path, keys[at])] = map[keys[at]];
+		};
+		add(wrap);
+		add(getters);
+	}
+	return objectFreeze(out);
+}
+
+/**
+ * The own data value at `object[key]`, without running a getter.
+ * @param {*} object - The object.
+ * @param {string|symbol} key - The key.
+ * @returns {*} The value, or undefined.
+ * @private
+ */
+function dataOf(object, key) {
+	if (object === null || (typeof object !== "object" && typeof object !== "function")) return undefined;
+	let descriptor;
+	try {
+		descriptor = reflectDescriptor(object, key);
+	} catch {
+		return undefined;
+	}
+	return descriptor !== undefined && objectHasOwn(descriptor, "value") ? descriptor.value : undefined;
+}
+
+/**
+ * A frozen copy of a descriptor with no prototype.
+ * @param {PropertyDescriptor} descriptor - The descriptor.
+ * @returns {object} The copy.
+ * @private
+ */
+function descriptorCopy(descriptor) {
+	if (objectHasOwn(descriptor, "value"))
+		return frozen({
+			__proto__: null,
+			value: descriptor.value,
+			writable: descriptor.writable,
+			enumerable: descriptor.enumerable,
+			configurable: descriptor.configurable
+		});
+	return frozen({
+		__proto__: null,
+		get: descriptor.get,
+		set: descriptor.set,
+		enumerable: descriptor.enumerable,
+		configurable: descriptor.configurable
+	});
+}
+
+/**
+ * Create a registry over `root` (the global by default) from a family table, without publishing it.
+ * @param {Array<*>} families - The family table (see the file's description).
+ * @param {{root?: object, debug?: function(string): void}} [options] - The object host paths start from, and where
+ *   one-line notes go (a host left alone, a key left alone).
+ * @returns {object} The registry.
+ * @internal
+ */
+export function createBuiltinsRegistry(families, options) {
+	const root = options?.root ?? globalThis;
+	const debugSink = typeof options?.debug === "function" ? options.debug : null;
+	const table = readFamilies(families);
+
+	const UNHANDLED = objectFreeze({ __proto__: null });
+	const EMPTY = objectFreeze([]);
+	/** Enrolled fronts → their record's bound members. */
+	const FRONTS = new NativeWeakMap();
+	/** Registry wrappers → the original each wraps. */
+	const ENGINE = new NativeWeakMap();
+	/** Registry wrappers. */
+	const WRAPPERS = new NativeWeakSet();
+	/** Tier 1: host → { key: descriptor }. */
+	const TIER1 = new NativeWeakMap();
+	/** Tier 2: host → { key: descriptor }. */
+	const TIER2 = new NativeWeakMap();
+	/** Live tokens. */
+	const LIVE = new NativeWeakSet();
+	let tier2Count = 0;
+
+	const debug = (message) => {
+		if (debugSink === null) return;
+		try {
+			debugSink("builtins: " + message);
+		} catch {
+			// A sink that throws loses its line; the registry carries on.
+		}
+	};
+
+	// ---- resolving paths ---------------------------------------------------------------------------------------
+
+	const handlePrototype = (make, clear) => {
+		if (root !== globalThis || typeof make !== "function") return null;
+		try {
+			const handle = make(() => {}, 0);
+			const proto = handle !== null && typeof handle === "object" ? reflectGetPrototypeOf(handle) : null;
+			if (typeof handle?.unref === "function") handle.unref();
+			clear(handle);
+			return proto;
+		} catch {
+			return null;
+		}
+	};
+	const iteratorPrototype = (ctorName, make) => {
+		try {
+			const value = make(dataOf(root, ctorName));
+			const proto = value === undefined ? null : reflectGetPrototypeOf(value);
+			return proto ?? null;
+		} catch {
+			return null;
+		}
+	};
+	const SPECIAL = {
+		__proto__: null,
+		"%TypedArray%": () => {
+			const u8 = dataOf(root, "Uint8Array");
+			return typeof u8 === "function" ? reflectGetPrototypeOf(u8) : null;
+		},
+		"%MapIteratorPrototype%": () =>
+			iteratorPrototype("Map", (Ctor) =>
+				typeof Ctor === "function" ? reflectApply(dataOf(Ctor.prototype, "entries"), new Ctor(), []) : undefined
+			),
+		"%SetIteratorPrototype%": () =>
+			iteratorPrototype("Set", (Ctor) =>
+				typeof Ctor === "function" ? reflectApply(dataOf(Ctor.prototype, "values"), new Ctor(), []) : undefined
+			),
+		"%ArrayIteratorPrototype%": () =>
+			iteratorPrototype("Array", (Ctor) =>
+				typeof Ctor === "function" ? reflectApply(dataOf(Ctor.prototype, "values"), [], []) : undefined
+			),
+		"%StringIteratorPrototype%": () =>
+			iteratorPrototype("String", (Ctor) =>
+				typeof Ctor === "function" ? reflectApply(dataOf(Ctor.prototype, WELL_KNOWN.iterator), "", []) : undefined
+			),
+		"%RegExpStringIteratorPrototype%": () =>
+			iteratorPrototype("RegExp", (Ctor) =>
+				typeof Ctor === "function" ? reflectApply(dataOf(Ctor.prototype, WELL_KNOWN.matchAll), new Ctor("x", "g"), [""]) : undefined
+			),
+		"%Timeout.prototype%": () => handlePrototype(nativeSetTimeout, nativeClearTimeout),
+		"%Immediate.prototype%": () => handlePrototype(nativeSetImmediate, nativeClearImmediate),
+		"%AsyncFunction.prototype%": () => (root === globalThis ? reflectGetPrototypeOf(async function () {}) : null),
+		"%GeneratorFunction.prototype%": () => (root === globalThis ? reflectGetPrototypeOf(function* () {}) : null),
+		"%AsyncGeneratorFunction.prototype%": () => (root === globalThis ? reflectGetPrototypeOf(async function* () {}) : null)
+	};
+
+	/**
+	 * The object a host path names, reading data properties only; null when it isn't there.
+	 * @param {string} path - The path.
+	 * @returns {object|null} The host.
+	 */
+	const resolve = (path) => {
+		const segments = stringSplit(path, ".");
+		let at = 0;
+		let value;
+		const first = segments[0];
+		if (first === "globalThis") {
+			value = root;
+			at = 1;
+		} else if (first === "process") {
+			value = dataOf(root, "process");
+			at = 1;
+		} else if (stringStartsWith(first, "node:")) {
+			if (root !== globalThis || getBuiltinModule === null) return null;
+			try {
+				value = reflectApply(getBuiltinModule, nativeProcess, [first]);
+			} catch {
+				return null;
+			}
+			at = 1;
+		} else if (objectHasOwn(SPECIAL, first)) {
+			value = SPECIAL[first]();
+			at = 1;
+		} else if (objectHasOwn(SPECIAL, first + "." + (segments[1] ?? "")) && segments.length >= 2) {
+			value = SPECIAL[first + "." + segments[1]]();
+			at = 2;
+		} else value = root;
+		for (; at < segments.length; at++) {
+			value = dataOf(value, segments[at]);
+			if (value === undefined) return null;
+		}
+		return value !== null && (typeof value === "object" || typeof value === "function") ? value : null;
+	};
+
+	// ---- the snapshot -------------------------------------------------------------------------------------------
+
+	const record = (store, host, key, descriptor) => {
+		let keys = weakMapGet(store, host);
+		if (keys === undefined) {
+			keys = { __proto__: null };
+			weakMapSet(store, host, keys);
+		}
+		if (!objectHasOwn(keys, key)) keys[key] = descriptorCopy(descriptor);
+	};
+	const recordKey = (store, host, key) => {
+		let descriptor;
+		try {
+			descriptor = reflectDescriptor(host, key);
+		} catch {
+			return false;
+		}
+		if (descriptor === undefined) return false;
+		if (store === TIER2 && objectHasOwn(descriptor, "value")) {
+			const below = belowOlderCopies(descriptor.value);
+			if (below !== descriptor.value)
+				descriptor = {
+					__proto__: null,
+					value: below,
+					writable: descriptor.writable,
+					enumerable: descriptor.enumerable,
+					configurable: descriptor.configurable
+				};
+		}
+		record(store, host, key, descriptor);
+		return true;
+	};
+	const recordAll = (host) => {
+		let keys;
+		try {
+			keys = reflectOwnKeys(host);
+		} catch {
+			return;
+		}
+		for (let index = 0; index < keys.length; index++) recordKey(TIER1, host, keys[index]);
+	};
+
+	const hostUnits = [];
+	for (let index = 0; index < table.hosts.length; index++) {
+		const entry = table.hosts[index];
+		const host = resolve(entry.path);
+		if (host === null) continue;
+		if (entry.others === "wrap") recordAll(host);
+		else {
+			const lists = [entry.wrap, entry.getters, entry.generic];
+			for (let at = 0; at < lists.length; at++) {
+				const keys = reflectOwnKeys(lists[at]);
+				for (let k = 0; k < keys.length; k++) recordKey(TIER1, host, keys[k]);
+			}
+		}
+		append(hostUnits, { name: entry.path, entry, host });
+	}
+	const constructorUnits = [];
+	for (let index = 0; index < table.constructors.length; index++) {
+		const name = table.constructors[index];
+		const native = dataOf(root, name);
+		if (typeof native !== "function") continue;
+		recordKey(TIER1, root, name);
+		recordAll(native);
+		const prototype = dataOf(native, "prototype");
+		if (prototype !== undefined && prototype !== null) recordAll(prototype);
+		append(constructorUnits, { name: "globalThis." + name, binding: name, native, prototype });
+	}
+	// Read by slothlet's captures, never patched.
+	const extras = [
+		"Map",
+		"Set",
+		"WeakMap",
+		"WeakSet",
+		"%TypedArray%",
+		"%MapIteratorPrototype%",
+		"%SetIteratorPrototype%",
+		"%ArrayIteratorPrototype%",
+		"%StringIteratorPrototype%",
+		"%RegExpStringIteratorPrototype%"
+	];
+	for (let index = 0; index < TYPED_ARRAYS.length; index++) append(extras, TYPED_ARRAYS[index]);
+	for (let index = 0; index < extras.length; index++) {
+		const host = resolve(extras[index]);
+		if (host !== null) recordAll(host);
+		if (index >= 10 && host !== null) {
+			const prototype = dataOf(host, "prototype");
+			if (prototype !== undefined && prototype !== null) recordAll(prototype);
+		}
+	}
+	for (let index = 0; index < TIER2_KEYS.length; index++) {
+		const host = resolve(TIER2_KEYS[index][0]);
+		if (host === null) continue;
+		const key = propertyKey(TIER2_KEYS[index][1]);
+		const tier1 = weakMapGet(TIER1, host);
+		if (tier1 !== undefined && objectHasOwn(tier1, key)) continue;
+		if (recordKey(TIER2, host, key)) tier2Count++;
+	}
+
+	// ---- recognition ------------------------------------------------------------------------------------------------
+
+	const engineOf = (fn) => {
+		const original = weakMapGet(ENGINE, fn);
+		return original === undefined ? fn : original;
+	};
+	const isWrapper = (fn) => weakSetHas(WRAPPERS, fn);
+	const isPropertyKey = (key) => typeof key === "string" || typeof key === "symbol";
+	const original = (host, key) => {
+		if (!isPropertyKey(key)) return undefined;
+		const keys = weakMapGet(TIER1, engineOf(host));
+		return keys !== undefined && objectHasOwn(keys, key) ? keys[key] : undefined;
+	};
+	const isOriginal = (host, key, fn) => {
+		if (!isPropertyKey(key) || (typeof fn !== "function" && (fn === null || typeof fn !== "object"))) return false;
+		const native = engineOf(host);
+		let keys = weakMapGet(TIER1, native);
+		let descriptor = keys !== undefined && objectHasOwn(keys, key) ? keys[key] : undefined;
+		if (descriptor === undefined) {
+			keys = weakMapGet(TIER2, native);
+			descriptor = keys !== undefined && objectHasOwn(keys, key) ? keys[key] : undefined;
+		}
+		if (descriptor === undefined) return false;
+		return objectHasOwn(descriptor, "value") ? descriptor.value === fn : descriptor.get === fn;
+	};
+
+	// ---- wrappers -----------------------------------------------------------------------------------------------
+
+	const matchShape = (wrapper, native) => {
+		reflectDefine(wrapper, "length", { __proto__: null, value: native.length, writable: false, enumerable: false, configurable: true });
+		reflectDefine(wrapper, "name", { __proto__: null, value: native.name, writable: false, enumerable: false, configurable: true });
+		weakMapSet(ENGINE, wrapper, native);
+		weakSetAdd(WRAPPERS, wrapper);
+		return wrapper;
+	};
+
+	/**
+	 * A wrapper that dispatches on its receiver.
+	 * @param {Function} native - The original.
+	 * @param {string} canonical - Its canonical key.
+	 * @returns {Function} The wrapper.
+	 */
+	const methodWrapper = (native, canonical) => {
+		const call = uncurry(native);
+		let wrapper;
+		switch (native.length) {
+			case 0:
+				wrapper = {
+					m() {
+						const front = weakMapGet(FRONTS, this);
+						if (front !== undefined && front.invoke !== null) {
+							const result = front.invoke(canonical, arguments);
+							if (result !== UNHANDLED) return result;
+						}
+						return arguments.length === 0 ? call(this) : reflectApply(native, this, arguments);
+					}
+				}.m;
+				break;
+			case 1:
+				wrapper = {
+					m(a) {
+						const front = weakMapGet(FRONTS, this);
+						if (front !== undefined && front.invoke !== null) {
+							const result = front.invoke(canonical, arguments);
+							if (result !== UNHANDLED) return result;
+						}
+						return arguments.length === 1 ? call(this, a) : reflectApply(native, this, arguments);
+					}
+				}.m;
+				break;
+			case 2:
+				wrapper = {
+					m(a, b) {
+						const front = weakMapGet(FRONTS, this);
+						if (front !== undefined && front.invoke !== null) {
+							const result = front.invoke(canonical, arguments);
+							if (result !== UNHANDLED) return result;
+						}
+						return arguments.length === 2 ? call(this, a, b) : reflectApply(native, this, arguments);
+					}
+				}.m;
+				break;
+			case 3:
+				wrapper = {
+					m(a, b, c) {
+						const front = weakMapGet(FRONTS, this);
+						if (front !== undefined && front.invoke !== null) {
+							const result = front.invoke(canonical, arguments);
+							if (result !== UNHANDLED) return result;
+						}
+						return arguments.length === 3 ? call(this, a, b, c) : reflectApply(native, this, arguments);
+					}
+				}.m;
+				break;
+			default:
+				wrapper = {
+					m() {
+						const front = weakMapGet(FRONTS, this);
+						if (front !== undefined && front.invoke !== null) {
+							const result = front.invoke(canonical, arguments);
+							if (result !== UNHANDLED) return result;
+						}
+						return reflectApply(native, this, arguments);
+					}
+				}.m;
+		}
+		return matchShape(wrapper, native);
+	};
+
+	/**
+	 * A wrapper that dispatches on its first argument (`Atomics.*`).
+	 * @param {Function} native - The original.
+	 * @param {string} canonical - Its canonical key.
+	 * @returns {Function} The wrapper.
+	 */
+	const argumentWrapper = (native, canonical) =>
+		matchShape(
+			{
+				m(a) {
+					const front = weakMapGet(FRONTS, a);
+					if (front !== undefined && front.invoke !== null) {
+						const result = front.invoke(canonical, arguments);
+						if (result !== UNHANDLED) return result;
+					}
+					return reflectApply(native, this, arguments);
+				}
+			}.m,
+			native
+		);
+
+	/**
+	 * A getter that dispatches on its receiver.
+	 * @param {Function} native - The original getter.
+	 * @param {string} canonical - Its canonical key.
+	 * @returns {Function} The wrapper.
+	 */
+	const getterWrapper = (native, canonical) => {
+		const call = uncurry(native);
+		return matchShape(
+			reflectDescriptor(
+				{
+					get g() {
+						const front = weakMapGet(FRONTS, this);
+						if (front !== undefined && front.invoke !== null) {
+							const result = front.invoke(canonical, EMPTY);
+							if (result !== UNHANDLED) return result;
+						}
+						return call(this);
+					}
+				},
+				"g"
+			).get,
+			native
+		);
+	};
+
+	/**
+	 * The kind a front's record reports, when it is one of {@link KINDS}.
+	 * @param {object} front - The front's bound record members.
+	 * @returns {object|undefined} The kind's table row.
+	 */
+	const kindRow = (front) => {
+		if (front.kind === null) return undefined;
+		const kind = front.kind();
+		return typeof kind === "string" && objectHasOwn(KIND_TABLE, kind) ? KIND_TABLE[kind] : undefined;
+	};
+
+	/**
+	 * A classifier: answers from the kind table for an enrolled front, the native otherwise.
+	 * @param {Function} native - The original.
+	 * @param {{arg0: boolean, field: string}} spec - What it classifies and answers.
+	 * @param {boolean} getter - Whether it is an accessor's getter.
+	 * @returns {Function} The wrapper.
+	 */
+	const classifierWrapper = (native, spec, getter) => {
+		const field = spec.field;
+		if (getter)
+			return matchShape(
+				reflectDescriptor(
+					{
+						get g() {
+							const front = weakMapGet(FRONTS, this);
+							if (front !== undefined) {
+								const row = kindRow(front);
+								if (row !== undefined) return row[field];
+							}
+							return reflectApply(native, this, EMPTY);
+						}
+					},
+					"g"
+				).get,
+				native
+			);
+		if (spec.arg0)
+			return matchShape(
+				{
+					m(a) {
+						const front = weakMapGet(FRONTS, a);
+						if (front !== undefined) {
+							const row = kindRow(front);
+							if (row !== undefined) return row[field];
+						}
+						return reflectApply(native, this, arguments);
+					}
+				}.m,
+				native
+			);
+		return matchShape(
+			{
+				m() {
+					const front = weakMapGet(FRONTS, this);
+					if (front !== undefined) {
+						const row = kindRow(front);
+						if (row !== undefined) return row[field];
+					}
+					return reflectApply(native, this, arguments);
+				}
+			}.m,
+			native
+		);
+	};
+
+	/**
+	 * A constructor wrapper: a plain function whose statics forward to the native (B3.3).
+	 * @param {string} name - The binding's name.
+	 * @param {Function} native - The native constructor.
+	 * @returns {Function} The wrapper.
+	 */
+	const constructorWrapper = (name, native) => {
+		const isDate = name === "Date";
+		const W = function (a, b, c) {
+			if (new.target === undefined) return reflectApply(native, this, arguments);
+			const target = new.target === W ? native : new.target;
+			if (arguments.length !== 0) {
+				const front = weakMapGet(FRONTS, a);
+				if (front !== undefined) {
+					const row = kindRow(front);
+					if (row !== undefined) {
+						if (isDate) {
+							if (row === KIND_TABLE.Date && arguments.length === 1 && front.invoke !== null) {
+								const time = front.invoke("Date.prototype.getTime", EMPTY);
+								if (time !== UNHANDLED) return reflectConstruct(native, [time], target);
+							}
+						} else if ((row === KIND_TABLE.ArrayBuffer || row === KIND_TABLE.SharedArrayBuffer) && front.construct !== null) {
+							const built = front.construct(name, arguments, target);
+							if (built !== UNHANDLED) return built;
+						}
+					}
+				}
+			}
+			if (target === native) {
+				switch (arguments.length) {
+					case 0:
+						return new native();
+					case 1:
+						return new native(a);
+					case 2:
+						return new native(a, b);
+					case 3:
+						return new native(a, b, c);
+				}
+			}
+			return reflectConstruct(native, arguments, target);
+		};
+		reflectDefine(W, "length", { __proto__: null, value: native.length, writable: false, enumerable: false, configurable: true });
+		reflectDefine(W, "name", { __proto__: null, value: native.name, writable: false, enumerable: false, configurable: true });
+		const prototype = reflectDescriptor(native, "prototype");
+		reflectDefine(W, "prototype", {
+			__proto__: null,
+			value: prototype.value,
+			writable: prototype.writable,
+			enumerable: prototype.enumerable,
+			configurable: prototype.configurable
+		});
+		reflectSetPrototypeOf(W, reflectGetPrototypeOf(native));
+		const keys = reflectOwnKeys(native);
+		for (let index = 0; index < keys.length; index++) {
+			const key = keys[index];
+			if (key === "length" || key === "name" || key === "prototype") continue;
+			reflectDefine(W, key, {
+				__proto__: null,
+				get: () => reflectGet(native, key),
+				set: (value) => {
+					reflectSet(native, key, value);
+				},
+				enumerable: false,
+				configurable: true
+			});
+		}
+		weakMapSet(ENGINE, W, native);
+		weakSetAdd(WRAPPERS, W);
+		return W;
+	};
+
+	// ---- fronts ---------------------------------------------------------------------------------------------------
+
+	const front = (target, handler, recordObject) => {
+		if (target === null || (typeof target !== "object" && typeof target !== "function"))
+			throw new NativeTypeError("builtins registry: front() needs an object target");
+		if (recordObject === null || (typeof recordObject !== "object" && typeof recordObject !== "function"))
+			throw new NativeTypeError("builtins registry: front() needs a record object");
+		const take = (name) => {
+			const fn = reflectGet(recordObject, name);
+			if (fn === undefined) return null;
+			if (typeof fn !== "function") throw new NativeTypeError("builtins registry: a record's " + name + " must be a function");
+			return bindTo(fn, recordObject);
+		};
+		const members = objectFreeze({ __proto__: null, invoke: take("call"), construct: take("construct"), kind: take("kind") });
+		const proxy = new NativeProxy(target, handler);
+		weakMapSet(FRONTS, proxy, members);
+		return proxy;
+	};
+
+	// ---- units: what one install writes --------------------------------------------------------------------------
+
+	let units = null;
+
+	/**
+	 * The wrapper plan of one host unit, made from the snapshot.
+	 * @param {{entry: object, host: object, name: string}} unit - The unit.
+	 * @returns {Array<object>} `{ key, slot, original, wrapper }` per key the unit writes.
+	 */
+	const planHost = (unit) => {
+		const { entry, host } = unit;
+		const snapshot = weakMapGet(TIER1, host);
+		if (snapshot === undefined) return [];
+		const plan = [];
+		const made = [];
+		const keys = reflectOwnKeys(snapshot);
+		for (let index = 0; index < keys.length; index++) {
+			const key = keys[index];
+			if (key === "constructor" || objectHasOwn(entry.generic, key)) continue;
+			const descriptor = snapshot[key];
+			const slot = objectHasOwn(descriptor, "value") ? "value" : "get";
+			const fn = descriptor[slot];
+			if (typeof fn !== "function") continue;
+			const access = objectHasOwn(entry.wrap, key) ? entry.wrap[key] : objectHasOwn(entry.getters, key) ? entry.getters[key] : null;
+			if (access === null && entry.others !== "wrap") continue;
+			let wrapper;
+			for (let at = 0; at < made.length; at++) if (made[at].original === fn && made[at].slot === slot) wrapper = made[at].wrapper;
+			if (wrapper === undefined) {
+				const canonical = canonicalKey(entry.path, key);
+				if (access === "classifier" && objectHasOwn(CLASSIFIERS, canonical))
+					wrapper = classifierWrapper(fn, CLASSIFIERS[canonical], slot === "get");
+				else if (slot === "get") wrapper = getterWrapper(fn, canonical);
+				else if (access === "arg0-read" || access === "arg0-write") wrapper = argumentWrapper(fn, canonical);
+				else wrapper = methodWrapper(fn, canonical);
+				append(made, { original: fn, slot, wrapper });
+			}
+			append(plan, { host, key, label: canonicalKey(entry.path, key), slot, original: fn, wrapper });
+		}
+		return plan;
+	};
+
+	const ensureUnits = () => {
+		if (units !== null) return units;
+		units = [];
+		for (let index = 0; index < hostUnits.length; index++) {
+			const unit = hostUnits[index];
+			append(units, { name: unit.name, host: unit.host, prototype: true, plan: planHost(unit), journal: [] });
+		}
+		for (let index = 0; index < constructorUnits.length; index++) {
+			const unit = constructorUnits[index];
+			const W = constructorWrapper(unit.binding, unit.native);
+			const plan = [{ host: root, key: unit.binding, label: unit.name, slot: "value", original: unit.native, wrapper: W }];
+			if (unit.prototype !== undefined && unit.prototype !== null)
+				append(plan, {
+					host: unit.prototype,
+					key: "constructor",
+					label: unit.binding + ".prototype.constructor",
+					slot: "value",
+					original: unit.native,
+					wrapper: W
+				});
+			append(units, { name: unit.name, host: null, prototype: false, whole: true, plan, journal: [] });
+		}
+		return units;
+	};
+
+	/**
+	 * Make V8 take a prototype whose members were redefined as a prototype again (the toFastProperties idiom).
+	 * @param {object} host - The prototype.
+	 * @returns {void}
+	 */
+	const reoptimize = (host) => {
+		try {
+			const Shape = function () {};
+			Shape.prototype = host;
+			new Shape();
+		} catch {
+			// An engine without the effect, or a host that can't be a prototype: nothing to do.
+		}
+	};
+
+	let unavailable = [];
+
+	const undo = (journal) => {
+		for (let index = journal.length - 1; index >= 0; index--) {
+			const { host, key, previous } = journal[index];
+			try {
+				reflectDefine(host, key, previous);
+			} catch {
+				// Nothing more can be done for this key.
+			}
+		}
+		journal.length = 0;
+	};
+
+	const installUnit = (unit) => {
+		const { plan, journal } = unit;
+		// Preflight: read every key, write nothing.
+		const actions = [];
+		let leaveAll = false;
+		for (let index = 0; index < plan.length; index++) {
+			const step = plan[index];
+			let current;
+			try {
+				current = reflectDescriptor(step.host, step.key);
+			} catch {
+				current = undefined;
+			}
+			let action = "leave";
+			if (current !== undefined && objectHasOwn(current, step.slot)) {
+				const found = current[step.slot];
+				if (found === step.wrapper) action = "adopt";
+				else if (found === step.original) {
+					action = "write";
+					if (!current.configurable && (step.slot === "get" || !current.writable)) {
+						append(unavailable, unit.name);
+						debug(unit.name + " is locked; left alone this cycle");
+						return;
+					}
+				}
+			}
+			if (action === "leave") {
+				if (unit.whole) leaveAll = true;
+				else {
+					append(unavailable, step.label);
+					debug(step.label + " holds something else; left alone this cycle");
+				}
+			}
+			append(actions, { step, action, current });
+		}
+		if (leaveAll) {
+			append(unavailable, unit.name);
+			debug(unit.name + " holds something else; left alone this cycle");
+			return;
+		}
+		for (let index = 0; index < actions.length; index++) {
+			const { step, action, current } = actions[index];
+			if (action === "leave") continue;
+			const previous =
+				step.slot === "value"
+					? {
+							__proto__: null,
+							value: step.original,
+							writable: current.writable,
+							enumerable: current.enumerable,
+							configurable: current.configurable
+						}
+					: { __proto__: null, get: step.original, set: current.set, enumerable: current.enumerable, configurable: current.configurable };
+			if (action === "write") {
+				const next =
+					step.slot === "value"
+						? {
+								__proto__: null,
+								value: step.wrapper,
+								writable: current.writable,
+								enumerable: current.enumerable,
+								configurable: current.configurable
+							}
+						: { __proto__: null, get: step.wrapper, set: current.set, enumerable: current.enumerable, configurable: current.configurable };
+				let written;
+				try {
+					written = reflectDefine(step.host, step.key, next);
+				} catch {
+					written = false;
+				}
+				if (!written) {
+					undo(journal);
+					append(unavailable, unit.name);
+					debug(unit.name + " refused a definition; undone and left alone this cycle");
+					return;
+				}
+			}
+			append(journal, { host: step.host, key: step.key, label: step.label, slot: step.slot, previous, installed: step.wrapper });
+		}
+		if (unit.prototype && journal.length !== 0) reoptimize(unit.host);
+	};
+
+	const uninstallUnit = (unit) => {
+		const { journal } = unit;
+		for (let index = journal.length - 1; index >= 0; index--) {
+			const { host, key, label, slot, previous, installed } = journal[index];
+			let current;
+			try {
+				current = reflectDescriptor(host, key);
+			} catch {
+				current = undefined;
+			}
+			if (current !== undefined && objectHasOwn(current, slot) && current[slot] === installed) {
+				try {
+					reflectDefine(host, key, previous);
+				} catch {
+					debug("uninstall could not restore " + label);
+				}
+			} else debug("uninstall left " + label + ": it no longer holds the wrapper");
+		}
+		journal.length = 0;
+		if (unit.prototype) reoptimize(unit.host);
+	};
+
+	// ---- count, tokens, state ---------------------------------------------------------------------------------
+
+	let count = 0;
+	let installed = false;
+	let busy = false;
+	let cycle = 0;
+
+	const installAll = () => {
+		installed = true;
+		cycle++;
+		unavailable = [];
+		const list = ensureUnits();
+		for (let index = 0; index < list.length; index++) {
+			try {
+				installUnit(list[index]);
+			} catch {
+				undo(list[index].journal);
+				append(unavailable, list[index].name);
+			}
+		}
+	};
+	const uninstallAll = () => {
+		const list = ensureUnits();
+		for (let index = list.length - 1; index >= 0; index--) {
+			try {
+				uninstallUnit(list[index]);
+			} catch {
+				list[index].journal.length = 0;
+			}
+		}
+		installed = false;
+	};
+	const settle = () => {
+		if (busy) return;
+		busy = true;
+		try {
+			for (let guard = 0; guard < 64; guard++) {
+				if (count > 0 && !installed) installAll();
+				else if (count === 0 && installed) uninstallAll();
+				else break;
+			}
+		} catch {
+			// Failure never escapes acquire or release.
+		} finally {
+			busy = false;
+		}
+	};
+
+	const releaseToken = (token) => {
+		if (!weakSetHas(LIVE, token)) return false;
+		weakSetDelete(LIVE, token);
+		count--;
+		try {
+			finalizationUnregister(holders, token);
+		} catch {
+			// Not registered.
+		}
+		settle();
+		return true;
+	};
+	const holders = new NativeFinalizationRegistry((token) => {
+		releaseToken(token);
+	});
+	const acquire = (holder) => {
+		const token = objectFreeze({ __proto__: null });
+		weakSetAdd(LIVE, token);
+		count++;
+		if (holder !== null && (typeof holder === "object" || typeof holder === "function")) {
+			try {
+				finalizationRegister(holders, holder, token, token);
+			} catch {
+				// A holder that can't be registered (a registered symbol, the token itself) pins until released.
+			}
+		}
+		settle();
+		return token;
+	};
+	const release = (token) => {
+		if (token === null || typeof token !== "object") return false;
+		return releaseToken(token);
+	};
+	const status = () => frozen({ installed, unavailable: frozenList(unavailable), cycle, tier2: tier2Count });
+
+	return frozen({
+		shape: 1,
+		file: FILE,
+		UNHANDLED,
+		kinds: KINDS,
+		original: objectFreeze((host, key) => original(host, key)),
+		isOriginal: objectFreeze((host, key, fn) => isOriginal(host, key, fn)),
+		engineOf: objectFreeze((fn) => engineOf(fn)),
+		isWrapper: objectFreeze((fn) => isWrapper(fn)),
+		front: objectFreeze((target, handler, recordObject) => front(target, handler, recordObject)),
+		acquire: objectFreeze((holder) => acquire(holder)),
+		release: objectFreeze((token) => release(token)),
+		status: objectFreeze(() => status())
+	});
+}
+
+const MEMBERS = frozenList(["original", "isOriginal", "engineOf", "isWrapper", "front", "acquire", "release", "status"]);
+
+/**
+ * Whether a registry found on the global has shape 1 or later, published as the creator publishes it.
+ * @param {PropertyDescriptor|undefined} descriptor - The global property's descriptor.
+ * @returns {boolean} True for a registry this copy can use.
+ * @private
+ */
+function validRegistry(descriptor) {
+	if (descriptor === undefined || !objectHasOwn(descriptor, "value") || descriptor.writable || descriptor.configurable) return false;
+	const value = descriptor.value;
+	if (value === null || typeof value !== "object" || !objectIsFrozen(value)) return false;
+	const shape = dataOf(value, "shape");
+	if (!isInteger(shape) || shape < 1) return false;
+	for (let index = 0; index < MEMBERS.length; index++) if (typeof dataOf(value, MEMBERS[index]) !== "function") return false;
+	const unhandled = dataOf(value, "UNHANDLED");
+	return unhandled !== null && typeof unhandled === "object" && typeof dataOf(value, "file") === "string";
+}
+
+/**
+ * Take the realm's registry, creating and publishing it from this copy's family table when there is none.
+ * @param {Array<*>} families - This copy's family table (used only when this copy creates the registry).
+ * @param {{debug?: function(string): void}} [options] - Where one-line notes go.
+ * @returns {object|null} The registry, or null when the one found is not a registry this copy can use (it then runs
+ *   with no brand coverage and captures the built-ins live).
+ * @internal
+ */
+export function joinBuiltinsRegistry(families, options) {
+	let descriptor;
+	try {
+		descriptor = reflectDescriptor(globalThis, REGISTRY_KEY);
+	} catch {
+		descriptor = { value: null };
+	}
+	if (descriptor !== undefined) {
+		if (validRegistry(descriptor)) return descriptor.value;
+		if (typeof options?.debug === "function") {
+			try {
+				options.debug("builtins: the registry on the global is not one this copy can use; running without brand patches");
+			} catch {
+				// A sink that throws loses its line.
+			}
+		}
+		return null;
+	}
+	const registry = createBuiltinsRegistry(families, { debug: options?.debug });
+	let published;
+	try {
+		published = reflectDefine(globalThis, REGISTRY_KEY, {
+			__proto__: null,
+			value: registry,
+			writable: false,
+			enumerable: false,
+			configurable: false
+		});
+	} catch {
+		published = false;
+	}
+	if (!published && typeof options?.debug === "function") {
+		try {
+			options.debug("builtins: the registry could not be published on the global; this copy keeps its own");
+		} catch {
+			// A sink that throws loses its line.
+		}
+	}
+	return registry;
+}
