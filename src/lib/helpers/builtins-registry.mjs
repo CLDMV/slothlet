@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:53:33-08:00 (1796111613)
+ *	@Last modified time: 2026-12-01T00:07:42-08:00 (1796112462)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -114,15 +114,6 @@ const functionBind = reflectDescriptor(FunctionPrototype, "bind").value;
  * @private
  */
 const uncurry = (fn) => reflectApply(functionBind, functionCall, [fn]);
-
-/**
- * `fn` with `self` as its receiver.
- * @param {Function} fn - The function.
- * @param {*} self - The receiver.
- * @returns {Function} The bound function.
- * @private
- */
-const bindTo = (fn, self) => reflectApply(functionBind, fn, [self]);
 
 const WeakMapPrototype = reflectGetPrototypeOf(new NativeWeakMap());
 const weakMapGet = uncurry(reflectDescriptor(WeakMapPrototype, "get").value);
@@ -758,7 +749,7 @@ export function createBuiltinsRegistry(families, options) {
 
 	const UNHANDLED = objectFreeze({ __proto__: null });
 	const EMPTY = objectFreeze([]);
-	/** Enrolled fronts → their record's bound members. */
+	/** Enrolled fronts → their record and its members, read once at `front()`. */
 	const FRONTS = new NativeWeakMap();
 	/** Registry wrappers → the original each wraps. */
 	const ENGINE = new NativeWeakMap();
@@ -1025,7 +1016,7 @@ export function createBuiltinsRegistry(families, options) {
 					m() {
 						const front = weakMapGet(FRONTS, this);
 						if (front !== undefined && front.invoke !== null) {
-							const result = front.invoke(canonical, arguments);
+							const result = reflectApply(front.invoke, front.record, [canonical, arguments]);
 							if (result !== UNHANDLED) return result;
 						}
 						return arguments.length === 0 ? call(this) : reflectApply(native, this, arguments);
@@ -1037,7 +1028,7 @@ export function createBuiltinsRegistry(families, options) {
 					m(a) {
 						const front = weakMapGet(FRONTS, this);
 						if (front !== undefined && front.invoke !== null) {
-							const result = front.invoke(canonical, arguments);
+							const result = reflectApply(front.invoke, front.record, [canonical, arguments]);
 							if (result !== UNHANDLED) return result;
 						}
 						return arguments.length === 1 ? call(this, a) : reflectApply(native, this, arguments);
@@ -1049,7 +1040,7 @@ export function createBuiltinsRegistry(families, options) {
 					m(a, b) {
 						const front = weakMapGet(FRONTS, this);
 						if (front !== undefined && front.invoke !== null) {
-							const result = front.invoke(canonical, arguments);
+							const result = reflectApply(front.invoke, front.record, [canonical, arguments]);
 							if (result !== UNHANDLED) return result;
 						}
 						return arguments.length === 2 ? call(this, a, b) : reflectApply(native, this, arguments);
@@ -1061,7 +1052,7 @@ export function createBuiltinsRegistry(families, options) {
 					m(a, b, c) {
 						const front = weakMapGet(FRONTS, this);
 						if (front !== undefined && front.invoke !== null) {
-							const result = front.invoke(canonical, arguments);
+							const result = reflectApply(front.invoke, front.record, [canonical, arguments]);
 							if (result !== UNHANDLED) return result;
 						}
 						return arguments.length === 3 ? call(this, a, b, c) : reflectApply(native, this, arguments);
@@ -1073,7 +1064,7 @@ export function createBuiltinsRegistry(families, options) {
 					m() {
 						const front = weakMapGet(FRONTS, this);
 						if (front !== undefined && front.invoke !== null) {
-							const result = front.invoke(canonical, arguments);
+							const result = reflectApply(front.invoke, front.record, [canonical, arguments]);
 							if (result !== UNHANDLED) return result;
 						}
 						return reflectApply(native, this, arguments);
@@ -1095,7 +1086,7 @@ export function createBuiltinsRegistry(families, options) {
 				m(a) {
 					const front = weakMapGet(FRONTS, a);
 					if (front !== undefined && front.invoke !== null) {
-						const result = front.invoke(canonical, arguments);
+						const result = reflectApply(front.invoke, front.record, [canonical, arguments]);
 						if (result !== UNHANDLED) return result;
 					}
 					return reflectApply(native, this, arguments);
@@ -1118,7 +1109,7 @@ export function createBuiltinsRegistry(families, options) {
 					get g() {
 						const front = weakMapGet(FRONTS, this);
 						if (front !== undefined && front.invoke !== null) {
-							const result = front.invoke(canonical, EMPTY);
+							const result = reflectApply(front.invoke, front.record, [canonical, EMPTY]);
 							if (result !== UNHANDLED) return result;
 						}
 						return call(this);
@@ -1137,7 +1128,7 @@ export function createBuiltinsRegistry(families, options) {
 	 */
 	const kindRow = (front) => {
 		if (front.kind === null) return undefined;
-		const kind = front.kind();
+		const kind = reflectApply(front.kind, front.record, EMPTY);
 		return typeof kind === "string" && objectHasOwn(KIND_TABLE, kind) ? KIND_TABLE[kind] : undefined;
 	};
 
@@ -1214,11 +1205,11 @@ export function createBuiltinsRegistry(families, options) {
 					if (row !== undefined) {
 						if (isDate) {
 							if (row === KIND_TABLE.Date && arguments.length === 1 && front.invoke !== null) {
-								const time = front.invoke("Date.prototype.getTime", EMPTY);
+								const time = reflectApply(front.invoke, front.record, ["Date.prototype.getTime", EMPTY]);
 								if (time !== UNHANDLED) return reflectConstruct(native, [time], target);
 							}
 						} else if ((row === KIND_TABLE.ArrayBuffer || row === KIND_TABLE.SharedArrayBuffer) && front.construct !== null) {
-							const built = front.construct(name, arguments, target);
+							const built = reflectApply(front.construct, front.record, [name, arguments, target]);
 							if (built !== UNHANDLED) return built;
 						}
 					}
@@ -1275,13 +1266,21 @@ export function createBuiltinsRegistry(families, options) {
 			throw new NativeTypeError("builtins registry: front() needs an object target");
 		if (recordObject === null || (typeof recordObject !== "object" && typeof recordObject !== "function"))
 			throw new NativeTypeError("builtins registry: front() needs a record object");
+		// Read once, here, and kept unbound: a wrapper calls them with the record as `this`, so a front costs one small
+		// object rather than three bound functions.
 		const take = (name) => {
 			const fn = reflectGet(recordObject, name);
 			if (fn === undefined) return null;
 			if (typeof fn !== "function") throw new NativeTypeError("builtins registry: a record's " + name + " must be a function");
-			return bindTo(fn, recordObject);
+			return fn;
 		};
-		const members = objectFreeze({ __proto__: null, invoke: take("call"), construct: take("construct"), kind: take("kind") });
+		const members = objectFreeze({
+			__proto__: null,
+			record: recordObject,
+			invoke: take("call"),
+			construct: take("construct"),
+			kind: take("kind")
+		});
 		const proxy = new NativeProxy(target, handler);
 		weakMapSet(FRONTS, proxy, members);
 		return proxy;
