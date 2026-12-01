@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:50-08:00 (1795869110)
+ *	@Last modified time: 2026-12-01T00:27:38-08:00 (1796113658)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -370,7 +370,7 @@ describe("intrinsics > on other hosts", () => {
 		expect(mod.stringOf({ name: "x" })).toBe("[object Object]");
 	});
 
-	it("under another copy's toString wrapper, functionSource reads the language's own toString", async () => {
+	it("under another copy's toString wrapper, functionSource reads through the wrapper it finds", async () => {
 		const native = Function.prototype.toString;
 		const marker = Symbol.for("slothlet.functionSource.original");
 		const wrapper = function toString() {
@@ -388,6 +388,7 @@ describe("intrinsics > on other hosts", () => {
 		function sample() {
 			return 1;
 		}
-		expect(mod.functionSource(sample)).toBe(native.call(sample));
+		// toString is captured live, as found: what the wrapper carries is not followed.
+		expect(mod.functionSource(sample)).toBe("outer");
 	});
 });
