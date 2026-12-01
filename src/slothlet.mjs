@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:26:55-08:00 (1796142415)
+ *	@Last modified time: 2026-12-01T09:37:17-08:00 (1796146637)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -184,7 +184,8 @@ const {
 	rootWrites,
 	keepRootWrites,
 	checkpointLoaded,
-	carryRunChanges
+	carryRunChanges,
+	takeHandedBuiltins
 } = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
@@ -3153,6 +3154,9 @@ class Slothlet {
 			// A reload after a restart of the run seals its CommonJS leaves as that restart did (see `RUN_BUILD_SEAL`).
 			const seal = kind === "reload" ? (holder.restart?.seal ?? null) : null;
 			const start = this.#startOf(holder, view, kind);
+			// A built-in the run's code was handed as itself is taken into the run's tree as it is now (#1129).
+			if (start !== null) takeHandedBuiltins(holder, start);
+			else if (holder.handedBuiltins) holder.handedBuiltins = null;
 			const next = await this.#buildCopy(view, history, kind, kept?.instanceID, seal, start);
 			if (holder.torn === true) {
 				this.#retireTree(next);

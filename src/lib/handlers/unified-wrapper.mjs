@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:26:47-08:00 (1796142407)
+ *	@Last modified time: 2026-12-01T09:37:10-08:00 (1796146630)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -833,6 +833,15 @@ function nodeVersion(node, snap) {
  */
 function sameSnapshotMember(live, held) {
 	return M.run.sameSnapshotMember(live, held);
+}
+
+/**
+ * Forwards to the Run layer's `takeHandedBuiltins`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function takeHandedBuiltins(record, snap) {
+	return M.run.takeHandedBuiltins(record, snap);
 }
 
 /**
@@ -2008,7 +2017,8 @@ export function internals(consumer) {
 				rootWrites,
 				keepRootWrites,
 				checkpointLoaded,
-				carryRunChanges
+				carryRunChanges,
+				takeHandedBuiltins
 			};
 	}
 }

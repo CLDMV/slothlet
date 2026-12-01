@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:26:46-08:00 (1796142406)
+ *	@Last modified time: 2026-12-01T09:37:09-08:00 (1796146629)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -83,6 +83,7 @@ import {
 	CURRENT,
 	shallowCopy,
 	builtinCopy,
+	currentBuiltinCopy,
 	isRawRunView,
 	handOutRaw,
 	handOutSettled,
@@ -424,6 +425,7 @@ function runningRecord(slothlet) {
  */
 function checkpointHandout(slothlet, value) {
 	if (value === null || typeof value !== "object" || RUN_VIEW_ACCESS !== 0) return;
+	noteHandedBuiltin(slothlet, value);
 	const domain = domainOf(slothlet);
 	if (!runsOpen(domain) || savedThisWindow(domain, value) || util.types.isProxy(value)) return;
 	checkpointBuiltin(domain, value);
@@ -547,6 +549,22 @@ let HOST_CHANGE_DEPTH = 0;
 let RUN_CHANGE_TICK = 0;
 
 /**
+ * The changes to the instance's tree a run keeps when it has no tree of its own yet (see {@link noteInstanceChange}),
+ * by the trap that made each, as a {@link RunWrite}: a member set, defined or deleted, and a prototype given to or a
+ * closing of the object itself (`prop` null). Sealing and freezing reach the traps as definitions and a closing.
+ * @type {object}
+ * @private
+ */
+const INSTANCE_CHANGES = {
+	__proto__: null,
+	set: (prop, value) => ({ __proto__: null, op: "set", prop, value }),
+	defineProperty: (prop, descriptor) => ({ __proto__: null, op: "define", prop, descriptor: { __proto__: null, ...descriptor } }),
+	deleteProperty: (prop) => ({ __proto__: null, op: "delete", prop }),
+	setPrototypeOf: (prototype) => ({ __proto__: null, op: "prototype", prop: null, prototype }),
+	preventExtensions: () => ({ __proto__: null, op: "close", prop: null })
+};
+
+/**
  * Keep a change made in a run that has no tree of its own yet and reaching the instance (the host's change through
  * `api`, and with partial isolation module code's through `self`): a tree the run gets later is copied from the instance
  * as of the run's start, which leaves the change out, so the change is written into that tree too (see
@@ -554,21 +572,70 @@ let RUN_CHANGE_TICK = 0;
  * keeps its own changes (see `makeRunSelf`); a build's and the framework's own changes are not the run's.
  * @param {object} slothlet - The instance.
  * @param {Array<string|symbol>} parts - The path of the object changed, from the api root.
- * @param {string|symbol} prop - The member changed.
- * @param {{op: string, value?: *, descriptor?: object}} change - The change, as {@link RunWrite} entries hold it.
+ * @param {string} trap - The trap that made the change (see {@link INSTANCE_CHANGES}); any other is not kept.
+ * @param {*} b - The trap's second argument (the member, or the prototype given).
+ * @param {*} c - The trap's third argument (the value set, or the descriptor defined).
  * @returns {void}
  * @internal
  */
-function noteInstanceChange(slothlet, parts, prop, change) {
+function noteInstanceChange(slothlet, parts, trap, b, c) {
+	const make = INSTANCE_CHANGES[trap];
+	if (make === undefined) return;
 	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
-	const record = runningRecord(slothlet);
-	if (record === null || (record.values !== null && record.values !== undefined) || record.frameworkOps > 0) return;
-	// Only a run that reads the instance as of its start gets a tree copied as of then (see Slothlet#startOf).
-	const snap = record.snap;
-	if (snap === null || snap === undefined || snap.closed) return;
+	const record = preForkRecord(slothlet);
+	if (record === null) return;
 	if (record.instanceChanges === null || record.instanceChanges === undefined) record.instanceChanges = [];
-	listPush(record.instanceChanges, { __proto__: null, ...change, parts: copyList(parts), prop, tick: ++RUN_CHANGE_TICK });
+	listPush(record.instanceChanges, { __proto__: null, ...make(b, c), parts: copyList(parts), tick: ++RUN_CHANGE_TICK });
+}
+
+/**
+ * The record of the run the code running now is in, when that run has no tree of its own yet and reads the instance
+ * as of its start (the runs whose tree is copied as of then, see Slothlet#startOf); null otherwise.
+ * @param {object} slothlet - The instance.
+ * @returns {object|null} The record.
+ * @private
+ */
+function preForkRecord(slothlet) {
+	const record = runningRecord(slothlet);
+	if (record === null || (record.values !== null && record.values !== undefined) || record.frameworkOps > 0) return null;
+	const snap = record.snap;
+	return snap === null || snap === undefined || snap.closed ? null : record;
+}
+
+/**
+ * Keep a built-in object (a `Map`, a `Set`, a `Date`, a typed array) the instance hands out as itself to code in a run
+ * that has no tree of its own yet (the host through `api`, and module code through `self` with partial isolation):
+ * that code changes the object itself, where slothlet sees no change, and reads it as it is. The tree the run gets
+ * later takes the object as it is then, not as of the run's start (see {@link takeHandedBuiltins}, #1129).
+ * @param {object} slothlet - The instance.
+ * @param {object} value - The object handed out.
+ * @returns {void}
+ * @private
+ */
+function noteHandedBuiltin(slothlet, value) {
+	if (VIEW_TRAP_DEPTH !== 0 || builtinKind(value) === null) return;
+	const record = preForkRecord(slothlet);
+	if (record === null) return;
+	if (record.handedBuiltins === null || record.handedBuiltins === undefined) record.handedBuiltins = new Set();
+	SetMethods.add(record.handedBuiltins, value);
+}
+
+/**
+ * Before a run's tree is copied as of the run's start: each built-in object the instance handed out as itself to the
+ * run's code (see {@link noteHandedBuiltin}) is taken into the run as it is now, so the run's tree holds what that code
+ * changed on it. A built-in the run already has a copy of its own of (one its full-isolation `self` read) keeps that
+ * copy.
+ * @param {object} record - The run's record.
+ * @param {object} snap - The run's snapshot.
+ * @returns {void}
+ * @internal
+ */
+function takeHandedBuiltins(record, snap) {
+	const handed = record.handedBuiltins ?? null;
+	record.handedBuiltins = null;
+	if (handed === null) return;
+	for (let index = 0, list = setToArray(handed); index < list.length; index++) currentBuiltinCopy(snap, list[index]);
 }
 
 /**
@@ -2148,6 +2215,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// A run opened in this one reads the prototypes this one gave as they were when it opened.
 					if (snap !== null) beforeChange(snap, run.protos, shallowCopy);
 					MapMethods.set(run.protos, key, made.prototype);
+					// Kept in the order made, for the tree the run gets later (see run.adopted).
+					listPush(run.log, {
+						__proto__: null,
+						op: "prototype",
+						parts: copyList(parts),
+						prop: null,
+						prototype: made.prototype,
+						tick: ++RUN_CHANGE_TICK
+					});
 				}
 				return true;
 			};
@@ -3158,6 +3234,7 @@ export function RunLayer(Base) {
 					hostChange,
 					noteInstanceChange,
 					carryRunChanges,
+					takeHandedBuiltins,
 					asInstance,
 					asFrameworkOp,
 					asRunView,
