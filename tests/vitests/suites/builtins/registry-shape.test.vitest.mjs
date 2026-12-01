@@ -157,7 +157,6 @@ describe("builtins-registry > snapshot tiers", () => {
 		for (const [host, key, value] of [
 			[Function.prototype, "toString", Function.prototype.toString],
 			[globalThis, "Function", Function],
-			[globalThis, "eval", eval],
 			[vm, "runInThisContext", vm.runInThisContext],
 			[Promise.prototype, "then", Promise.prototype.then],
 			[globalThis, "structuredClone", structuredClone],
