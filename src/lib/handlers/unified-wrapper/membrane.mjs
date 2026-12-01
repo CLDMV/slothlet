@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T13:13:30-08:00 (1796073210)
+ *	@Last modified time: 2026-11-30T22:29:55-08:00 (1796106595)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,8 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { engineOf } from "#helpers/builtins-join";
+import { registryKind, enrollFront, objectRoute, UNHANDLED } from "#handlers/unified-wrapper/brand-record";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
 import { isNode, util } from "#helpers/platform";
 import { SlothletError } from "#errors";
@@ -282,7 +284,7 @@ function behindGivenView(value) {
  */
 function givenAsIs(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return true;
-	return WeakSetMethods.has(INTRINSICS, value) || isSlothletValue(value) || WeakMapMethods.has(GIVEN_VIEWS, value);
+	return WeakSetMethods.has(INTRINSICS, engineOf(value)) || isSlothletValue(value) || WeakMapMethods.has(GIVEN_VIEWS, value);
 }
 
 /**
@@ -1076,7 +1078,12 @@ function handOutValue(maker, owner, value) {
 	// deciding each write when it is made, which a holder reading it through `self` gets as reading it would (#667).
 	const prototype = typeof value === "object" ? prototypeHandedTo(value, SEALED_SHELL_READER, owner.____slothlet) : value;
 	if (prototype !== value) return prototype;
-	if (isSlothletValue(value) || WeakSetMethods.has(INTRINSICS, value) || isSharedValue(value) || WeakSetMethods.has(maker.handedIn, value))
+	if (
+		isSlothletValue(value) ||
+		WeakSetMethods.has(INTRINSICS, engineOf(value)) ||
+		isSharedValue(value) ||
+		WeakSetMethods.has(maker.handedIn, value)
+	)
 		return value;
 	// A prototype of a class the module exports is handed out as it is (#597).
 	if (WeakSetMethods.has(maker.exposed, value)) return value;
@@ -1382,7 +1389,7 @@ function handIn(maker, value, owner = maker.owner) {
 	if (record?.maker === maker) return record.original;
 	noteMoved(value);
 	if (record) return value;
-	if (isSlothletValue(value) || WeakSetMethods.has(INTRINSICS, value)) return value;
+	if (isSlothletValue(value) || WeakSetMethods.has(INTRINSICS, engineOf(value))) return value;
 	if (WeakMapMethods.has(maker.made, value)) return value;
 	// A node's own function, or a module's copy of it, reaches another module as a call of the node.
 	if (typeof value === "function") {
@@ -1572,7 +1579,7 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 	const slotMethod = (value, holder) => {
 		if (slotMethods === null || typeof value !== "function" || util.types.isProxy(value)) return value;
 		// The live runtime's `then`, installed over the engine's, is the engine's `then` with its reactions pinned.
-		const engine = engineThenOf(value) ?? value;
+		const engine = engineThenOf(value) ?? engineOf(value);
 		if (!(isSlot || isScript)) {
 			// Any other object: only a binding's method, which reads nothing of the object a module's code could run in.
 			if (!isBindingMethod(engine, holder)) return value;
@@ -1908,7 +1915,19 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 			return done;
 		}
 	};
-	standIn = new NativeProxy(shadow, handler);
+	// A brand call on the stand-in of a built-in data object runs the language's member on the object, as an engine
+	// method read from the stand-in does (slotMethod): arguments handed in to the module, results handed out as its.
+	standIn =
+		registryKind(original) === undefined
+			? new NativeProxy(shadow, handler)
+			: enrollFront(shadow, handler, () => ({
+					kind: () => registryKind(original),
+					method: (prop, fn) => {
+						const method = slotMethod(fn, null);
+						return method === fn ? undefined : method;
+					},
+					getter: (prop, get) => out(Reflect.apply(get, original, []))
+				}));
 	WeakMapMethods.set(made, original, standIn);
 	WeakMapMethods.set(STAND_IN_RECORDS, standIn, { maker, owner, original });
 	if (!asNode) recordStandInOrigin(standIn);
@@ -2090,7 +2109,7 @@ function carrierView(value, reader, slothlet) {
 	} else {
 		// A member held read-only and non-configurable must be reported as it is (proxy invariant).
 		const fixed = (descriptor) => descriptor && "value" in descriptor && !descriptor.configurable && !descriptor.writable;
-		view = new NativeProxy(value, {
+		const carrierHandler = {
 			get: (target, prop, receiver) => {
 				const member = Reflect.get(target, prop, receiver === view ? target : receiver);
 				return fixed(Reflect.getOwnPropertyDescriptor(target, prop)) ? member : carry(member);
@@ -2102,7 +2121,13 @@ function carrierView(value, reader, slothlet) {
 					? descriptor
 					: { __proto__: null, ...descriptor, value: carry(descriptor.value) };
 			}
-		});
+		};
+		// A brand call on a carrier that is a built-in data object runs the language's member on it, what it answers carried
+		// on as a member read is.
+		view =
+			registryKind(value) === undefined
+				? new NativeProxy(value, carrierHandler)
+				: enrollFront(value, carrierHandler, () => objectRoute({ raw: () => value, hold: carry }));
 	}
 	if (!byReader) WeakMapMethods.set(CARRIER_VIEWS, value, (byReader = new WeakMap()));
 	WeakMapMethods.set(byReader, reader, view);
@@ -2417,7 +2442,7 @@ function inheritsPrivateKept(slothlet, reader, value) {
 	const subject = crossSubject(value);
 	if (util.types.isProxy(subject)) return false;
 	for (let holder = Reflect.getPrototypeOf(subject), depth = 0; holder !== null && depth < 64; depth++) {
-		if (util.types.isProxy(holder) || WeakSetMethods.has(INTRINSICS, holder) || isSharedValue(holder)) return false;
+		if (util.types.isProxy(holder) || WeakSetMethods.has(INTRINSICS, engineOf(holder)) || isSharedValue(holder)) return false;
 		if (knownPrototype(slothlet, holder) !== undefined) {
 			const keys = Reflect.ownKeys(holder);
 			for (let ofIndex = 0; ofIndex < keys.length; ofIndex++) {
@@ -2587,7 +2612,7 @@ function asOneModule(slothlet, a, b) {
  */
 function isPristineData(value, slothlet) {
 	const prototype = Reflect.getPrototypeOf(value);
-	if (prototype !== null && !WeakSetMethods.has(INTRINSICS, prototype) && !isSharedValue(prototype)) return false;
+	if (prototype !== null && !WeakSetMethods.has(INTRINSICS, engineOf(prototype)) && !isSharedValue(prototype)) return false;
 	const types = util.types;
 	if (types.isArrayBufferView(value) && !types.isDataView(value)) {
 		if (Objects.getOwnPropertySymbols(value).length !== 0) return false;
@@ -2635,7 +2660,7 @@ function isOpaqueData(value) {
  * @private
  */
 function isWrittenClassPrototype(value) {
-	if (WeakSetMethods.has(INTRINSICS, value) || isSharedValue(value) || isSlothletValue(value)) return false;
+	if (WeakSetMethods.has(INTRINSICS, engineOf(value)) || isSharedValue(value) || isSlothletValue(value)) return false;
 	const constructor = Reflect.getOwnPropertyDescriptor(value, "constructor")?.value;
 	return typeof constructor === "function" && Reflect.getOwnPropertyDescriptor(constructor, "prototype")?.value === value;
 }
@@ -2682,7 +2707,7 @@ function crossPromise(promise, reader, slothlet, from) {
 function needsCrossing(value, slothlet = null) {
 	if (typeof value === "object" && runtime_unwrapClassInstance(value) !== value) return true;
 	if (WeakMapMethods.has(STAND_IN_RECORDS, value)) return true;
-	if (WeakSetMethods.has(INTRINSICS, value) || isSlothletValue(value) || isSharedValue(value)) return false;
+	if (WeakSetMethods.has(INTRINSICS, engineOf(value)) || isSlothletValue(value) || isSharedValue(value)) return false;
 	if (
 		WeakMapMethods.has(SELF_MEMBER_VIEWS, value) ||
 		WeakMapMethods.has(SELF_VIEW_NODES, value) ||
@@ -2826,7 +2851,7 @@ function crossTo(value, reader, slothlet, from = null) {
 function notePrototypes(value) {
 	for (let link = Reflect.getPrototypeOf(value), depth = 0; link !== null && depth < 64; depth++) {
 		if (
-			WeakSetMethods.has(INTRINSICS, link) ||
+			WeakSetMethods.has(INTRINSICS, engineOf(link)) ||
 			WeakSetMethods.has(MODULE_PROTOTYPES, link) ||
 			util.types.isProxy(link) ||
 			isSharedExport(link)
@@ -2897,7 +2922,25 @@ function crossView(original, reader, slothlet, from, handed = false) {
 		decided: null,
 		handed
 	};
-	const view = new NativeProxy(shadow, CROSSING_HANDLER);
+	// A brand call on a crossing view of a built-in data object runs the language's member on the value, as one of the
+	// language's methods read through the view does (crossEngineMethod): arguments crossed in, results crossed out.
+	const view =
+		registryKind(original) === undefined
+			? new NativeProxy(shadow, CROSSING_HANDLER)
+			: enrollFront(shadow, CROSSING_HANDLER, () => ({
+					kind: () => registryKind(original),
+					method: (prop, fn) => crossEngineMethod(state, fn) ?? undefined,
+					getter: (prop, get) => {
+						if (!crossRunsOnOriginal(state)) return UNHANDLED;
+						let answer;
+						try {
+							answer = Reflect.apply(get, original, []);
+						} catch (error) {
+							throw crossOut(state, error);
+						}
+						return crossOut(state, answer);
+					}
+				}));
 	state.view = view;
 	WeakMapMethods.set(CROSSING_STATES, shadow, state);
 	WeakMapMethods.set(CROSSINGS, view, state);
@@ -3002,7 +3045,7 @@ function crossPrototype(state, raw) {
 	if (
 		typeof prototype === "object" &&
 		!util.types.isProxy(prototype) &&
-		!WeakSetMethods.has(INTRINSICS, prototype) &&
+		!WeakSetMethods.has(INTRINSICS, engineOf(prototype)) &&
 		!isSharedValue(prototype) &&
 		!isSlothletValue(prototype)
 	)
@@ -3064,7 +3107,7 @@ function crossRunsOnOriginal(state) {
 		// or a module's subclass of one.
 		for (let link = Reflect.getPrototypeOf(original), depth = 0; !answer && link !== null && depth < 64; depth++) {
 			if (util.types.isProxy(link) || link === Objects.prototype || link === Arrays.prototype) break;
-			if (WeakSetMethods.has(INTRINSICS, link) || isSharedValue(link)) answer = true;
+			if (WeakSetMethods.has(INTRINSICS, engineOf(link)) || isSharedValue(link)) answer = true;
 			link = Reflect.getPrototypeOf(link);
 		}
 	}
@@ -3084,18 +3127,20 @@ function crossRunsOnOriginal(state) {
  */
 function crossEngineMethod(state, fn) {
 	if (typeof fn !== "function" || util.types.isProxy(fn)) return null;
-	if (!(WeakSetMethods.has(INTRINSICS, fn) || isBuiltinFunction(fn) || isSharedExport(fn))) return null;
+	if (!(WeakSetMethods.has(INTRINSICS, engineOf(fn)) || isBuiltinFunction(fn) || isSharedExport(fn))) return null;
 	if (!crossRunsOnOriginal(state)) return null;
 	const { original } = state;
 	state.methods ??= new WeakMap();
 	let method = WeakMapMethods.get(state.methods, fn);
 	if (!method) {
 		const name = fn.name;
-		const callsBack = SetMethods.has(SLOT_CALLBACK_METHODS, engineThenOf(fn) ?? fn);
+		const callsBack = SetMethods.has(SLOT_CALLBACK_METHODS, engineThenOf(fn) ?? engineOf(fn));
+		// The language's member behind a registry wrapper runs, never the wrapper (#981).
+		const engine = engineOf(fn);
 		// A step of one of the language's own iterators answers with an object the engine makes for that step.
 		const steps =
 			(name === "next" || name === "return" || name === "throw") &&
-			(WeakSetMethods.has(INTRINSICS, fn) || isBuiltinFunction(fn)) &&
+			(WeakSetMethods.has(INTRINSICS, engineOf(fn)) || isBuiltinFunction(fn)) &&
 			(isNativeIterator(original) ||
 				util.types.isMapIterator(original) ||
 				util.types.isSetIterator(original) ||
@@ -3119,7 +3164,7 @@ function crossEngineMethod(state, fn) {
 				);
 				let result;
 				try {
-					result = Reflect.apply(fn, receiver, handed);
+					result = Reflect.apply(engine, receiver, handed);
 				} catch (error) {
 					throw crossOut(state, error);
 				}
@@ -3204,7 +3249,7 @@ function crossAssertWrite(state, prop, change) {
 			held = crossIsOwnersCode(state, own) && !(change === "set" && !("value" in own) && typeof own.set === "function");
 		} else if (change !== "delete") {
 			for (let link = Reflect.getPrototypeOf(subject), depth = 0; link !== null && depth < 64; depth++) {
-				if (util.types.isProxy(link) || WeakSetMethods.has(INTRINSICS, link) || isSharedValue(link)) break;
+				if (util.types.isProxy(link) || WeakSetMethods.has(INTRINSICS, engineOf(link)) || isSharedValue(link)) break;
 				const inherited = Reflect.getOwnPropertyDescriptor(link, prop);
 				if (inherited) {
 					const isCode = !("value" in inherited) || typeof inherited.value === "function";
