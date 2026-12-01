@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T12:59:35-08:00 (1796072375)
+ *	@Last modified time: 2026-11-30T20:47:25-08:00 (1796100445)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -741,15 +741,15 @@ function defineRootInspect(slothlet, target) {
  * @param {object|Function} target - The root proxy's target.
  * @param {boolean} isCallable - Whether the root is a function, whose prototype the root reports as its own.
  * @param {object|Function|null} [prototype] - A function root's prototype, which its target takes.
+ * @param {object|Function} [api] - The api closed: the instance's, also in a run that has a tree of its own.
  * @returns {boolean} Whether the root is closed.
  * @throws {SlothletError} When module code may not change the root (see {@link assertRootChange}).
  * @internal
  */
-function rootClose(slothlet, target, isCallable, prototype) {
+function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) {
 	// Closing a root already closed changes nothing, as on a plain object.
 	if (!Reflect.isExtensible(target)) return true;
 	assertRootChange(slothlet, null);
-	const api = slothlet.api;
 	// The root holds slothlet's namespace and root functions, which closing it would pin with it: module code may not
 	// change them (the built-in write rules), so it may not close the root. Refused before anything closes.
 	for (const name of setValues(SELF_FRAMEWORK_ROOTS)) if (hasOwn(api, name)) assertRootChange(slothlet, name);
@@ -890,19 +890,22 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	// A function root's prototype, on a record of the root's own as a function node's is on its node's: the root
 	// file's function's until the root is given one (`Object.setPrototypeOf(api, …)`), which the record then holds,
 	// so the function is never changed through the root. A load that gives the root a value starts it again.
-	// One record per api the root reads (the instance's, a run's own tree's), so a run's root keeps its own.
+	// The record is the instance's api's, also in a run that has a tree of its own: the host's `api` is the instance's
+	// api in a run, so a prototype it gives the root there reaches the instance.
+	const ownApi = () => instanceApi() ?? slothlet.api;
 	const rootRecord = () => {
-		let record = WeakMapMethods.get(records, slothlet.api);
+		const api = ownApi();
+		let record = WeakMapMethods.get(records, api);
 		if (record === undefined) {
 			record = { given: false, prototype: null };
-			WeakMapMethods.set(records, slothlet.api, record);
+			WeakMapMethods.set(records, api, record);
 		}
 		return record;
 	};
 	// The root's record, its prototype brought up to date: the root file's function's until the root is given one.
 	const rootRecordNow = () => {
 		const rootPrototype = rootRecord();
-		if (!rootPrototype.given) rootPrototype.prototype = Reflect.getPrototypeOf(slothlet.api);
+		if (!rootPrototype.given) rootPrototype.prototype = Reflect.getPrototypeOf(ownApi());
 		return rootPrototype;
 	};
 	const rootPrototypeNow = () => rootRecordNow().prototype;
@@ -918,7 +921,12 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	};
 	// The root's members as they are, inheriting from the prototype the root has (a function root's is on its record).
 	const rootCapture = (api) => {
-		return shallowCopy(api, rootHeld());
+		return shallowCopy(api, isCallable ? rootPrototypeNow() : Reflect.getPrototypeOf(api));
+	};
+	// A change the host makes to the root itself in a run that has a tree of its own reaches the instance's root: the
+	// instance's root is saved first for the runs open on it, as outside the run.
+	const instanceRootBarrier = () => {
+		if (anyRunOpen() && inRunTree() && ownApi()) beforeChange(domainOf(slothlet), ownApi(), rootCapture);
 	};
 	// Whether a member is read from a prototype the function root was given: one the root does not hold itself.
 	const rootInherits = (prop) => {
@@ -1043,31 +1051,30 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 				if (!slothlet.api) return Reflect.setPrototypeOf(target, proto);
 				assertRootChange(slothlet, null);
 				rootBarrier();
+				instanceRootBarrier();
 				if (!Reflect.isExtensible(target)) return Reflect.getPrototypeOf(target) === proto;
 				proto = behindGivenView(unwrapSelfView(proto));
 				if (isCallable) {
 					rootPrototypeNow();
 					const rootPrototype = rootRecord();
-					rootPrototype.given = proto !== Reflect.getPrototypeOf(slothlet.api);
+					rootPrototype.given = proto !== Reflect.getPrototypeOf(ownApi());
 					rootPrototype.prototype = proto;
 					return true;
 				}
-				// A run's tree takes it on its own api: the target, which reports it, is the instance's too.
-				if (inRunTree()) return Reflect.setPrototypeOf(slothlet.api, proto);
+				// In a run that has a tree of its own the instance's api takes it as well as the run's tree's, which reads it.
+				if (inRunTree() && !Reflect.setPrototypeOf(ownApi(), proto)) return false;
 				return Reflect.setPrototypeOf(slothlet.api, proto) && Reflect.setPrototypeOf(target, proto);
 			},
 			// Closing the root closes the api (see rootClose).
 			preventExtensions: (target) => {
 				if (!slothlet.api) return Reflect.preventExtensions(target);
-				// The root's target is the instance's as well: a run reading a tree of its own cannot close it.
-				if (inRunTree()) return false;
+				// In a run that has a tree of its own, closing `api` closes the instance's root, as outside the run: the target
+				// is the instance's.
 				rootBarrier();
-				const closed = rootClose(
-					slothlet,
-					target,
-					isCallable,
-					rootGiven() ? rootPrototypeFor(slothlet, rootViews, rootHeld(), true) : rootHeld()
-				);
+				instanceRootBarrier();
+				const api = ownApi();
+				const held = isCallable ? rootPrototypeNow() : Reflect.getPrototypeOf(api);
+				const closed = rootClose(slothlet, target, isCallable, rootGiven() ? rootPrototypeFor(slothlet, rootViews, held, true) : held, api);
 				// A module's `self` is closed as the root it stands for is (#827).
 				if (closed) closeSelf(target);
 				return closed;

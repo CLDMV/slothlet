@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T09:43:55-08:00 (1796060635)
+ *	@Last modified time: 2026-11-30T20:47:25-08:00 (1796100445)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -136,7 +136,10 @@ let trustedRootOwn,
 	WAITING_CHAINS,
 	isWrapper,
 	originalAccessor,
-	reconcileMade;
+	reconcileMade,
+	uncross,
+	runtime_unwrapClassInstance,
+	STAND_IN_RECORDS;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -1144,8 +1147,9 @@ function runViewFunction(fn) {
  * a run that later gets a tree of its own does not change that tree's node either.
  *
  * A class's `prototype` read through a node is handed out as the run's view of it, as the framework's namespace is: a
- * change made to it, or below it, is checked as a write at its path and kept by the run. An instance the run constructs
- * through the class inherits through that view, so it sees what the run wrote, and `instanceof` holds for it.
+ * change made to it, or below it, is checked as a write at its path and kept by the run, also once the run has a tree of
+ * its own, which shares the prototype with the instance. `new` through the class's view makes a real instance of the
+ * class and hands out the run's view of it, which reads what the run wrote to the prototype (see constructedView).
  *
  * @param {object} slothlet - The instance.
  * @param {object} parentSelf - The `self` the run starts from: the instance's bound api, or an outer run's `self`.
@@ -1181,6 +1185,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		arrays: new Map(),
 		// array copy → the tick of the run's clock it was made at (see `outerHeld`)
 		arraysMade: new WeakMap(),
+		// object `new` made through a view → the run's view of it (see constructedView)
+		instances: new WeakMap(),
 		forked: false,
 		parent: WeakMapMethods.get(RUN_OF_VIEW, parentSelf) ?? null
 	};
@@ -1532,7 +1538,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// The run's view of the class's own prototype (read as of the run's start) stands for it too.
 				const classPrototype = classPrototypeOf(real);
 				for (let proto = Reflect.getPrototypeOf(instance); proto !== null; proto = Reflect.getPrototypeOf(proto)) {
-					if (proto === prototype) return true;
+					if (proto === prototype || (classPrototype !== null && proto === classPrototype)) return true;
 					if (classPrototype !== null && isRawRunView(proto) && rawBehind(proto) === classPrototype) return true;
 				}
 				return false;
@@ -1858,14 +1864,116 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			);
 		};
 
+		/**
+		 * A function's own `prototype` read once the run has a tree of its own: the run's view of it, the same one the run
+		 * was handed before (see handOut), since the run's tree shares the prototype with the instance. Anything else is
+		 * handed out as read.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} value - What was read.
+		 * @returns {*} The value handed out.
+		 */
+		const forkedPrototype = (prop, value) => {
+			if (prop !== "prototype" || !callable || local || value === null || typeof value !== "object") return value;
+			return frameworkViewAt(concatLists(parts, [prop]), value, false, true);
+		};
+		/**
+		 * A value read once the run has a tree of its own: a node of that tree as the run's view of it, which reads and
+		 * writes the node as it is (see forked) and hands out a class's `prototype` as the run's view of it (see
+		 * forkedPrototype); an emitter or `EventTarget` as the shared node, as before the run had a tree of its own.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} value - What was read.
+		 * @returns {*} The value handed out.
+		 */
+		const forkedHandOut = (prop, value) => {
+			// A run opened in this one reads through this view and hands out its own views of what it reads (as of its start).
+			if (outerReadAt !== null && outerReadAt.run === run) return value;
+			if (typeof prop === "string" && value !== null && (typeof value === "function" || typeof value === "object")) {
+				if (!(atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) && isApiNode(value) && !frontsSharedLive(value))
+					return viewAt(concatLists(parts, [prop]), value, local || WeakSetMethods.has(run.local, value));
+			}
+			return forkedPrototype(prop, value);
+		};
+
+		/**
+		 * The run's view of an object `new` made through the view: the object is a real instance of the class, with the
+		 * class's own prototype, so `instanceof` holds for it everywhere and `Object.getPrototypeOf` reports that
+		 * prototype. A member it does not hold itself is read from the run's view of the class's prototype, so it reads
+		 * what the run wrote there, and its methods run with the view as `this`. A class with `#private` fields has its
+		 * methods run on the object itself, where the fields are. What `new` hands back that is no instance of the class
+		 * (an object the constructor returned) is handed out as it is.
+		 * @param {*} node - The class's node the object was made through.
+		 * @param {*} made - What `new` made.
+		 * @returns {*} The view, or `made`.
+		 */
+		const constructedView = (node, made) => {
+			if (made === null || typeof made !== "object" || WeakMapMethods.has(RUN_OF_VIEW, made)) return made;
+			const known = WeakMapMethods.get(run.instances, made);
+			if (known !== undefined) return known;
+			const classPrototype = Reflect.getPrototypeOf(made);
+			const prototypeView = Reflect.get(view, "prototype");
+			if (prototypeView === classPrototype || prototypeView === null || typeof prototypeView !== "object") return made;
+			if (classPrototype !== classPrototypeOf(node) && classPrototype !== WeakMapMethods.get(RUN_VIEW_REALS, prototypeView)) return made;
+			const hidden = declaresPrivate(made);
+			// The object itself, where its `#private` fields are: behind the stand-in or view the module boundary or the runtime
+			// made of it.
+			const crossed = hidden ? uncross(made) : made;
+			const own = hidden ? (WeakMapMethods.get(STAND_IN_RECORDS, crossed)?.original ?? runtime_unwrapClassInstance(crossed)) : made;
+			const methods = hidden ? new WeakMap() : null;
+			// Whether the object still inherits from the class's prototype (the run may give it another).
+			const inherits = () => Reflect.getPrototypeOf(made) === classPrototype;
+			const fromObject = (prop) => !inherits() || Objects.hasOwn(made, prop);
+			const instance = markSlothletProxy(
+				new NativeProxy(made, {
+					__proto__: null,
+					get(_t, prop, receiver) {
+						const value = fromObject(prop) ? Reflect.get(made, prop, receiver) : Reflect.get(prototypeView, prop, receiver);
+						if (!hidden || typeof value !== "function") return value;
+						let handed = WeakMapMethods.get(methods, value);
+						if (handed === undefined) {
+							handed = new NativeProxy(value, {
+								__proto__: null,
+								apply: (target, thisArg, args) => Reflect.apply(target, thisArg === instance ? own : thisArg, args)
+							});
+							WeakMapMethods.set(methods, value, handed);
+						}
+						return handed;
+					},
+					set(_t, prop, value, receiver) {
+						if (fromObject(prop)) return Reflect.set(made, prop, value, receiver);
+						return Reflect.set(prototypeView, prop, value, receiver);
+					},
+					has(_t, prop) {
+						if (fromObject(prop)) return prop in made;
+						return prop in prototypeView;
+					}
+				})
+			);
+			WeakMapMethods.set(run.instances, made, instance);
+			return instance;
+		};
+
 		const callTraps = callable
 			? {
 					// Called with one of the run's views as its receiver, the function runs on that view (see runViewFunction).
-					apply: (_t, thisArg, args) =>
-						runResult(throughRunView(() => Reflect.apply(forked() ? current() : real, runViewReceiver(thisArg), args))),
-					// The view is the new target, so an instance inherits through the run's view of the class's prototype, as an
-					// instance of a copy of the class inherits from the copy's prototype; a subclass's own is its own.
-					construct: (_t, args, newTarget) => Reflect.construct(forked() ? current() : real, args, newTarget)
+					apply: (_t, thisArg, args) => {
+						// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
+						// the run's views is the node that view reads through.
+						if (forked()) {
+							const receiver = WeakMapMethods.has(RUN_OF_VIEW, thisArg)
+								? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg)
+								: thisArg;
+							return Reflect.apply(current(), receiver, args);
+						}
+						return runResult(throughRunView(() => Reflect.apply(real, runViewReceiver(thisArg), args)));
+					},
+					// `new` on the view makes a real instance of the class (the class's own prototype) and hands out the run's view
+					// of it, which reads what the run wrote to the prototype (see constructedView). A subclass's own constructor
+					// is its own new target, as before.
+					construct: (_t, args, newTarget) => {
+						const node = forked() ? current() : real;
+						if (newTarget !== view) return Reflect.construct(node, args, newTarget);
+						return constructedView(node, Reflect.construct(node, args));
+					}
 				}
 			: {};
 		const view = markSlothletProxy(
@@ -1894,7 +2002,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 											: undefined;
 						// A member of the root is handed to a reader as `self` hands it, as before the run had a tree of its own: a
 						// view keeping who read it, also for a run opened in this one, which reads it through this view.
-						return parts.length === 0 && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop) ? selfView(value) : value;
+						if (parts.length === 0 && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop))
+							return forkedHandOut(prop, selfView(value));
+						return forkedHandOut(prop, value);
 					}
 					return readMember(prop, receiver);
 				},
@@ -2089,7 +2199,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						return undefined;
 					}
 					if (!("value" in desc)) return { __proto__: null, ...desc, configurable: true };
-					return { __proto__: null, ...desc, value: forked() ? desc.value : readMember(prop, view), configurable: true };
+					return {
+						__proto__: null,
+						...desc,
+						value: forked() ? forkedHandOut(prop, desc.value) : readMember(prop, view),
+						configurable: true
+					};
 				},
 				getPrototypeOf() {
 					if (closed()) return Reflect.getPrototypeOf(shell);
@@ -2639,6 +2754,9 @@ export function RunLayer(Base) {
 				Base.define("is", { callerLocked: isCallerLocked });
 				Base.linkLayer(this, (methods, registered) => {
 					reconcileMade = methods.membrane.reconcileMade;
+					uncross = methods.membrane.uncross;
+					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
+					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					originalAccessor = methods.nodes.originalAccessor;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
