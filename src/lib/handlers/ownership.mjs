@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:52:56-08:00 (1796025176)
+ *	@Last modified time: 2026-11-30T00:05:33-08:00 (1796025933)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1212,6 +1212,9 @@ export class OwnershipManager extends ComponentBase {
 			for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
 				const entry = ofList[ofIndex];
 				const pathSet = MapMethods.get(this.moduleToPath, entry.moduleID);
+				// register(), removePath() and unregister() update pathToModule and moduleToPath together, so a module listed
+				// at a path has that path in its set; the check guards maps left out of step.
+				/* v8 ignore if */
 				if (!pathSet) continue;
 				SetMethods.delete(pathSet, path);
 				if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, entry.moduleID);
@@ -1240,6 +1243,8 @@ export class OwnershipManager extends ComponentBase {
 		if (!stack) return;
 		for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
 			const pathSet = MapMethods.get(this.moduleToPath, ofList[ofIndex].moduleID);
+			// Kept in step with pathToModule, as in removeSubtree above.
+			/* v8 ignore if */
 			if (!pathSet) continue;
 			SetMethods.delete(pathSet, apiPath);
 			if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, ofList[ofIndex].moduleID);
@@ -1494,7 +1499,7 @@ export class OwnershipManager extends ComponentBase {
 		for (const path of setValues(MapMethods.get(this.moduleToPath, moduleID))) {
 			const entry =
 				MapMethods.get(this.pathToModule, path) == null
-					? undefined
+					? /* v8 ignore next */ undefined
 					: ArrayMethods.find(MapMethods.get(this.pathToModule, path), (candidate) => candidate.moduleID === moduleID);
 			// `entry` is always found here: a path present in moduleToPath[moduleID] always has a matching
 			// pathToModule entry, because register(), removePath() and unregister() update both maps in

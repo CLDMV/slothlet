@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:46-08:00 (1795869046)
+ *	@Last modified time: 2026-11-29T23:01:04-08:00 (1796022064)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -70,7 +70,12 @@ const GLOBAL = globalThis;
  * @type {Function|null}
  * @private
  */
-const STACK_GETTER = Objects.getOwnPropertyDescriptor(new RealmError(), "stack")?.get ?? PrototypeFunctions.Error.stack ?? null;
+// The second and third arms are other engines' (SpiderMonkey's prototype getter, an engine with a plain value); the suite
+// runs on V8 only, in Node and in Chromium.
+const STACK_GETTER =
+	Objects.getOwnPropertyDescriptor(new RealmError(), "stack")?.get ??
+	/* v8 ignore next */ PrototypeFunctions.Error.stack ??
+	/* v8 ignore next */ null;
 
 /**
  * The `stack` getter V8 puts on each error of the global realm, as it was when slothlet loaded; undefined elsewhere.
@@ -165,6 +170,8 @@ const HAS_FORMATTER_HOOK = (() => {
 		configurable: true
 	});
 	try {
+		// V8 always has a stack getter (see STACK_GETTER); the else arm is an engine without one.
+		/* v8 ignore else */
 		if (STACK_GETTER) Reflect.apply(STACK_GETTER, probe, []);
 		else Objects.getOwnPropertyDescriptor(probe, "stack");
 	} finally {
@@ -374,11 +381,15 @@ function readGlobal(format, { limit, error, skip }) {
 		reading = target;
 		formatted = null;
 		formatter = format;
-		const stack = STACK_GETTER ? Reflect.apply(STACK_GETTER, target, []) : Objects.getOwnPropertyDescriptor(target, "stack")?.value;
+		// The value arm is an engine without a stack getter; V8 always has one (see STACK_GETTER).
+		const stack = STACK_GETTER
+			? Reflect.apply(STACK_GETTER, target, [])
+			: /* v8 ignore next */ Objects.getOwnPropertyDescriptor(target, "stack")?.value;
 		if (formatted !== null) return formatted.value === stack ? formatted : null;
 		// The formatter did not run. On V8 that means another one did, or the error's stack was read before: nothing is
 		// trusted. An engine with no formatter hook (its errors have no call-site API) formats the text itself.
-		return typeof stack === "string" && !HAS_FORMATTER_HOOK ? { text: stack } : null;
+		// V8 has the formatter hook, so the text arm is only taken on another engine.
+		return typeof stack === "string" && !HAS_FORMATTER_HOOK ? /* v8 ignore next */ { text: stack } : null;
 	} finally {
 		reading = previous.reading;
 		formatted = previous.formatted;

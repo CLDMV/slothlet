@@ -179,10 +179,8 @@ export class Resolver extends ComponentBase {
 					return file;
 				}
 			}
-			// Unreachable in practice: the test runner's own file is always on the V8
-			// stack and is non-internal, so the loop above always finds a candidate and
-			// returns before reaching here. Null would only occur if every frame were a
-			// slothlet-internal path — impossible during test execution.
+			// Null when every frame is a slothlet-internal path (slothlet called from its own code). That can occur,
+			// but not from a test: the test file is always on the stack, so the loop above returns first.
 			/* v8 ignore next */
 			return null;
 		}
@@ -202,10 +200,8 @@ export class Resolver extends ComponentBase {
 		}
 
 		// Fallback: return first non-internal file
-		// Unreachable in practice: slothlet.mjs is always present on the V8 stack in
-		// tests, so slothletIndex is never -1, and the loop above (after slothlet.mjs)
-		// always finds the test file as user code. This fallback only fires if ALL
-		// frames after slothlet.mjs are internal — impossible during test execution.
+		// Reached when slothlet.mjs is not on the stack, or every frame after it is internal. That can occur, but not
+		// from a test: the test file is always on the stack after slothlet.mjs, so the loop above returns first.
 		/* v8 ignore next */
 		for (let ofIndex = 0, ofList = files; ofIndex < ofList.length; ofIndex++) {
 			const file = ofList[ofIndex];
@@ -244,9 +240,8 @@ export class Resolver extends ComponentBase {
 		// Find caller's base directory
 		const callerFile = this.#findCallerBase();
 
-		// Unreachable in practice: #findCallerBase always resolves to the test
-		// file's path because the test runner is always on the V8 stack. callerFile
-		// is only null if the entire stack is slothlet-internal — never in tests.
+		// callerFile is null when the whole stack is slothlet-internal. That can occur, but not from a test, whose own
+		// file is always on the stack.
 		/* v8 ignore if */
 		if (!callerFile) {
 			// Fallback: resolve from current working directory

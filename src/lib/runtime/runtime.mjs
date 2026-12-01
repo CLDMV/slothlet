@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:47-08:00 (1795869047)
+ *	@Last modified time: 2026-11-29T23:01:05-08:00 (1796022065)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -209,7 +209,8 @@ const objectSelf = new NativeProxy(runtime_selfShell(), {
  * @type {Proxy}
  * @private
  */
-const callableSelf = new NativeProxy(runtime_selfShell(function () {}.bind()), {
+// The bound target only makes the proxy callable and constructible; its traps answer every call, so it never runs.
+const callableSelf = new NativeProxy(runtime_selfShell(/* v8 ignore next */ function () {}.bind()), {
 	...selfTraps,
 	apply(_, thisArg, args) {
 		return Reflect.apply(callableSelfOf(getCurrentRuntime()), thisArg, args);

@@ -4052,8 +4052,7 @@ class Slothlet {
 		if (carried === null) {
 			const savedHooks = oldHandlers.hookManager?.exportHooks?.();
 			// Only a reload without a window (a runtime that cannot carry marks) gets here; an instance with no hooks exports
-			// none. The suite never runs a reload without a window, so this branch is not measured.
-			/* v8 ignore next */
+			// none.
 			if (savedHooks?.length && this.handlers.hookManager) {
 				this.handlers.hookManager.importHooks(savedHooks);
 			}
@@ -4222,14 +4221,12 @@ class Slothlet {
 		carried.history = oldApiState?.operationHistory ? copyList(oldApiState.operationHistory) : [];
 		const savedMetadataState = oldHandlers.metadata?.exportUserState?.();
 		// The metadata handler always exports a state object, and load() always registers a new one; the false arm is unreachable.
-		/* v8 ignore next */
+		/* v8 ignore else */
 		if (savedMetadataState && this.handlers.metadata) this.handlers.metadata.importUserState(savedMetadataState);
 		// The nodes calls run until the reload ends are the copy the instance has, tagged in its handler.
 		this.handlers.metadata?.readThrough?.(oldHandlers.metadata ?? null);
 		const savedHooks = oldHandlers.hookManager?.exportHooks?.();
-		// An instance with no hooks registered exports none; both arms can occur, but the suite never runs a reload without a
-		// window, so this function is not measured.
-		/* v8 ignore next */
+		// An instance with no hooks registered exports none; both arms occur.
 		if (savedHooks?.length && this.handlers.hookManager) this.handlers.hookManager.importHooks(savedHooks);
 		const savedEventStrategy = oldHandlers.eventManager?.exportStrategy?.() ?? null;
 		if (savedEventStrategy) this.handlers.eventManager.strategy(savedEventStrategy);

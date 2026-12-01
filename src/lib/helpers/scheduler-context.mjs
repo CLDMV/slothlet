@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T10:44:46-08:00 (1795977886)
+ *	@Last modified time: 2026-11-29T23:18:34-08:00 (1796023114)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -619,6 +619,9 @@ function enableSchedulerPatching() {
 function reinstateSchedulerPatching() {
 	for (let i = 0; i < patched.length; i++) {
 		const { host, name, layer, wrapper } = patched[i];
+		// A layer is closed only by disableSchedulerPatching, which empties the list, so every entry here is active; the check
+		// guards a layer closed some other way.
+		/* v8 ignore if */
 		if (!layer.active) continue;
 		// Read from the own descriptor, never through a getter, and only a writable data property is written: a host that
 		// wrote the function back read-only (or behind an accessor) keeps it, and the call starting here is not made to throw.

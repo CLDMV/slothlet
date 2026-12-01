@@ -1405,7 +1405,7 @@ export function TrapsLayer(Base) {
 							// Non-configurable property on target - must return actual value
 							// But if it's a function target for callable wrapper, redirect to wrapper
 							// No framework-reserved property is ever defined on a function target; defensive redirect.
-							/* v8 ignore next 3 */
+							/* v8 ignore if */
 							if (isFrameworkReservedKey(prop)) {
 								return wrapper[prop];
 							}
@@ -1463,7 +1463,7 @@ export function TrapsLayer(Base) {
 					// Note: "____state", "____impl" are intentionally NOT handled here - blocked from proxy.
 					// A node reports what slothlet knows about it through `slothlet.node(target)`, never through keys of its own.
 					// "____invalid" is not in allowedInternals so the filter above always short-circuits before this line.
-					/* v8 ignore next */
+					/* v8 ignore if */
 					if (prop === "____invalid") return wrapperInternal.invalid;
 					// A loaded node holding a primitive (kept from before its folder loaded as one) answers as the value: its
 					// members are the value's, run on the value, and it serializes as the value (#797). Gated above.
@@ -1727,12 +1727,12 @@ export function TrapsLayer(Base) {
 						// Return name derived from API path, not the internal function name
 						// This ensures consistency: api.logger should report as "logger", not "log"
 						// apiPath is always set for valid wrappers; defensive false branch never taken.
-						/* v8 ignore next */
+						/* v8 ignore else */
 						if (wrapperInternal.apiPath) {
 							const pathParts = splitText(wrapperInternal.apiPath, ".");
 							const lastPart = pathParts[pathParts.length - 1];
 							// lastPart is always non-empty for valid paths; the false branch never falls through.
-							/* v8 ignore next */
+							/* v8 ignore else */
 							if (lastPart) {
 								return lastPart;
 							}
@@ -1948,8 +1948,6 @@ export function TrapsLayer(Base) {
 
 						// For regular objects/functions, check wrapper children or ____impl properties
 						// (reserved names never reach here — see `isInternalProp` above)
-						// In tests, wrapper never holds a prop directly via hasOwn; the true-branch body is never entered.
-						/* v8 ignore start */
 						if (hasOwn(wrapper, prop)) {
 							if (prop === "power" || prop === "add") {
 								this.____slothlet.debug("wrapper", {
@@ -1983,7 +1981,6 @@ export function TrapsLayer(Base) {
 							enforceReadGate(cached);
 							return cached;
 						}
-						/* v8 ignore stop */
 					}
 
 					// If lazy mode is materialized and property doesn't exist in wrapper or ____impl, return undefined
@@ -2013,7 +2010,7 @@ export function TrapsLayer(Base) {
 						// This ensures lazy wrappers start loading when their properties are accessed.
 						// Tests always reach this block via inFlight=true; the !inFlight sub-condition is
 						// never simultaneously true here, so ___materialize() is never called from this path.
-						/* v8 ignore next */
+						/* v8 ignore if */
 						if (!wrapperInternal.state.materialized && !wrapperInternal.state.inFlight) {
 							PromiseMethods.catch(wrapper.___materialize(), () => {});
 						}
@@ -2028,19 +2025,14 @@ export function TrapsLayer(Base) {
 						});
 
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
-						// No test has a native Proxy set as the impl while inFlight; body is unreachable.
-						/* v8 ignore start */
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
 							return wrapper.___readImplMember(prop);
 						}
-						/* v8 ignore stop */
 						return wrapper.___createWaitingProxy([prop]);
 					}
 
 					// If ____impl is a custom Proxy, delegate property access directly to it. A proxy over an array is
 					// an array member, whose member was read above and is wrapped and gated like any other.
-					// No test passes a native non-array Proxy as the impl; entire block is unreachable.
-					/* v8 ignore start */
 					if (
 						!arrayElement &&
 						wrapperInternal.impl &&
@@ -2052,7 +2044,6 @@ export function TrapsLayer(Base) {
 						// A module's own Proxy answers as that module, whoever reads it (#597).
 						return wrapper.___readImplMember(prop);
 					}
-					/* v8 ignore stop */
 
 					// Check if the property exists on impl before caching
 					// This handles property descriptors (getters) correctly
@@ -2074,7 +2065,6 @@ export function TrapsLayer(Base) {
 					// Fallback: value lives directly on the proxy target rather than on impl.
 					// Reached only when impl doesn't have the key but target does (e.g., a property
 					// set directly on the wrapper object before the proxy was created).
-					/* v8 ignore next */
 					if (value === undefined && Objects.hasOwn(target, prop)) {
 						value = target[prop];
 					}
@@ -2102,12 +2092,9 @@ export function TrapsLayer(Base) {
 					}
 
 					// Return built-in objects that require proper 'this' binding directly without wrapping.
-					// No test API method returns Map/Set/Date/RegExp/Promise/Error/ArrayBuffer; block unreachable.
-					/* v8 ignore start */
 					if (dataKind(value) !== null || isErrorValue(value)) {
 						return value;
 					}
-					/* v8 ignore stop */
 
 					// Return custom Proxy objects directly without wrapping
 					// Custom proxies (like LGTVControllers) need direct access for array indices and special get traps
@@ -2682,7 +2669,7 @@ export function TrapsLayer(Base) {
 									} catch (error) {
 										// Error in after hook during async resolution
 										// If hasHooks were false we would have returned before any hooks ran; the catch is only entered when hasHooks=true.
-										/* v8 ignore next */
+										/* v8 ignore else */
 										if (hasHooks) {
 											// A hook's failure, read from its record (see HookManager#failureOf), never in the caller's flow (#599).
 											const originalError = unwrapError(error);
@@ -3029,7 +3016,7 @@ export function TrapsLayer(Base) {
 						const desc = Objects.getOwnPropertyDescriptor(wrapper, prop);
 						// hasOwn() guarantees a descriptor exists; the null guard's false branch is dead code.
 						// Return descriptor if it exists
-						/* v8 ignore next */
+						/* v8 ignore else */
 						if (desc) {
 							// The node keeps a member read-only on its own store, which only its traps write. What it reports is
 							// whether a write through the node is taken, as the module's object reports it (#749).
@@ -3765,7 +3752,7 @@ export function TrapsLayer(Base) {
 						}
 						const descriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
 						// Wrapper-owned props are always configurable; non-configurable descriptor branch is never reached.
-						/* v8 ignore next */
+						/* v8 ignore else */
 						if (descriptor?.configurable) {
 							delete wrapper[prop];
 						}

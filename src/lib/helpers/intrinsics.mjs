@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:43-08:00 (1795869043)
+ *	@Last modified time: 2026-11-29T23:33:59-08:00 (1796024039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1060,6 +1060,9 @@ function methodsOf(proto, symbols) {
 		const keys = getOwnPropertyNames(symbols);
 		for (let i = 0; i < keys.length; i++) {
 			const descriptor = getOwnPropertyDescriptor(proto, symbols[keys[i]]);
+			// A symbol method a newer engine has and an older one lacks is left out of the copy; the engines the suite runs on
+			// have every one named here.
+			/* v8 ignore else */
 			if (descriptor && typeof descriptor.value === "function") copy[keys[i]] = uncurryThis(descriptor.value);
 		}
 	}
@@ -2434,9 +2437,14 @@ export function stringOf(value, depth = 4) {
 	if (typeof value === "function") {
 		try {
 			return functionSource(value);
+			// Function.prototype.toString refuses only a receiver that cannot be called, and every value `typeof` calls a
+			// function can (a Proxy over a function, revoked or not, answers as native code); the catch guards an engine that
+			// refuses more.
+			/* v8 ignore start */
 		} catch {
 			return "function () { [native code] }";
 		}
+		/* v8 ignore stop */
 	}
 	if (Arrays.isArray(value)) {
 		if (depth <= 0) return "";

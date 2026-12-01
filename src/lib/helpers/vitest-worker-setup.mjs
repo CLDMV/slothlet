@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:46-08:00 (1795869046)
+ *	@Last modified time: 2026-11-30T00:05:41-08:00 (1796025941)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -121,16 +121,21 @@ function stackReader(vm) {
  */
 function install() {
 	if (Objects.getOwnPropertyDescriptor(G, SLOT) !== undefined) return;
-	const vm = typeof P?.getBuiltinModule === "function" ? P.getBuiltinModule("node:vm") : null;
-	const fs = typeof P?.getBuiltinModule === "function" ? P.getBuiltinModule("node:fs") : null;
-	const threads = typeof P?.getBuiltinModule === "function" ? P.getBuiltinModule("node:worker_threads") : null;
+	// The arms for a Node without getBuiltinModule, a worker that is not a forks child process, a platform with no vm
+	// contexts and a host without Buffer can occur where the plugin is used; slothlet's own suite runs only in forks
+	// workers (the threads pool is refused) on Node, so it takes none of them.
+	const vm = typeof P?.getBuiltinModule === "function" ? P.getBuiltinModule("node:vm") : /* v8 ignore next */ null;
+	const fs = typeof P?.getBuiltinModule === "function" ? P.getBuiltinModule("node:fs") : /* v8 ignore next */ null;
+	const threads = typeof P?.getBuiltinModule === "function" ? P.getBuiltinModule("node:worker_threads") : /* v8 ignore next */ null;
 	// Only a forks worker: a child process with an IPC channel, on its main thread.
+	/* v8 ignore if */
 	if (!vm || !fs || typeof P.send !== "function" || typeof P.emit !== "function" || threads?.isMainThread !== true) return;
 	const read = stackReader(vm);
+	/* v8 ignore if */
 	if (read === null) return;
 	const readFileSync = fs.readFileSync;
 	const realEmit = P.emit;
-	const bufferToString = typeof G.Buffer?.prototype?.toString === "function" ? G.Buffer.prototype.toString : null;
+	const bufferToString = typeof G.Buffer?.prototype?.toString === "function" ? G.Buffer.prototype.toString : /* v8 ignore next */ null;
 	/** @type {Map<string, {code: string, map: string|null}>} */
 	const records = new Map();
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T15:42:38-08:00 (1795995758)
+ *	@Last modified time: 2026-11-29T23:00:56-08:00 (1796022056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -579,6 +579,8 @@ const ACTING_FOR = [];
  * @private
  */
 function runActingFor(actors, fn, thisArg = undefined, args = []) {
+	// Its caller only wraps a callback when actingForNow() named modules; the empty case guards a direct caller.
+	/* v8 ignore if */
 	if (actors === null || actors.length === 0) return Reflect.apply(fn, thisArg, args);
 	const base = ACTING_FOR.length;
 	for (let i = 0; i < actors.length; i++) listPush(ACTING_FOR, actors[i]);

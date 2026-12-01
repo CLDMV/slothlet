@@ -875,7 +875,7 @@ export class PermissionManager extends ComponentBase {
 		// every field below is present and valid.
 		const permConfig = slothlet.config?.permissions;
 		if (permConfig) {
-			// The "allow" fallback in || is uncovered when all tests supply policy explicitly.
+			// The normalised section always carries a policy; the "allow" fallback guards a hand-built config.
 			this.#defaultPolicy = /* v8 ignore next */ permConfig.policy || "allow";
 			// An absent mode is "on"; `true` and `false` are the boolean forms of "on" and "off".
 			const mode = permConfig.mode === undefined || permConfig.mode === true ? "on" : permConfig.mode === false ? "off" : permConfig.mode;
@@ -3458,9 +3458,6 @@ export class PermissionManager extends ComponentBase {
 	 * @example
 	 * const snapshot = pm.exportRules();
 	 */
-	// exportRules/importRules are reserved for a future bulk-snapshot reload path;
-	// the current reload flow replays operationHistory entries directly and never calls these.
-	/* v8 ignore start */
 	exportRules() {
 		const rules = [];
 		for (const entry of mapValues(this.#rules)) {
@@ -3490,7 +3487,6 @@ export class PermissionManager extends ComponentBase {
 			this.addRule(reg.rule, reg.ownerModuleID);
 		}
 	}
-	/* v8 ignore stop */
 
 	/**
 	 * Cleanup permission manager on shutdown.

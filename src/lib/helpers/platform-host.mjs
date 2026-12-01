@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:44-08:00 (1795869044)
+ *	@Last modified time: 2026-11-30T00:14:24-08:00 (1796026464)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -204,13 +204,22 @@ function useNodeBuiltins(modules) {
  * @internal
  */
 function useBrowserStandIns() {
+	// The platform file calls this once, as it loads; the check keeps a second call from installing twice.
+	/* v8 ignore if */
 	if (installed) return;
 	installed = true;
 	isNode = false;
 	// What every generator object and every async generator object inherits from.
-	const GENERATOR_PROTOTYPES = [Objects.getPrototypeOf(function* () {}).prototype, Objects.getPrototypeOf(async function* () {}).prototype];
+	// The functions below are made only to read their prototypes; none is ever called.
+	const GENERATOR_PROTOTYPES = [
+		Objects.getPrototypeOf(/* v8 ignore next */ function* () {}).prototype,
+		Objects.getPrototypeOf(/* v8 ignore next */ async function* () {}).prototype
+	];
 	// What every generator function and every async generator function inherits from.
-	const GENERATOR_FUNCTION_PROTOTYPES = [Objects.getPrototypeOf(function* () {}), Objects.getPrototypeOf(async function* () {})];
+	const GENERATOR_FUNCTION_PROTOTYPES = [
+		Objects.getPrototypeOf(/* v8 ignore next */ function* () {}),
+		Objects.getPrototypeOf(/* v8 ignore next */ async function* () {})
+	];
 	// What every `Map` iterator and every `Set` iterator inherits from.
 	const MAP_ITERATOR = Objects.getPrototypeOf(new Map()[Symbol.iterator]());
 	const SET_ITERATOR = Objects.getPrototypeOf(new Set()[Symbol.iterator]());
@@ -235,9 +244,11 @@ function useBrowserStandIns() {
 	// The getters and `valueOf`s of the built-in prototypes, as slothlet took them when it loaded.
 	const IS_REGEXP = brand(PrototypeFunctions.RegExp.source);
 	const IS_ARRAY_BUFFER = brand(PrototypeFunctions.ArrayBuffer.byteLength);
+	// A page that is not cross-origin isolated has no SharedArrayBuffer, as the suite's Chromium page has none; an isolated
+	// page takes the brand check.
 	const IS_SHARED_ARRAY_BUFFER =
 		typeof PrototypeFunctions.SharedArrayBuffer.byteLength === "function"
-			? brand(PrototypeFunctions.SharedArrayBuffer.byteLength)
+			? /* v8 ignore next */ brand(PrototypeFunctions.SharedArrayBuffer.byteLength)
 			: () => false;
 	const IS_DATA_VIEW = brand(PrototypeFunctions.DataView.byteLength);
 	const BOXED_BRANDS = mapList(
@@ -311,7 +322,11 @@ function useBrowserStandIns() {
 			isBoxedPrimitive: (value) => value !== null && typeof value === "object" && ArrayMethods.some(BOXED_BRANDS, (is) => is(value)),
 			// `Error.isError` where the engine has it; the prototype chain otherwise, which an object merely inheriting
 			// from `Error.prototype` passes too.
-			isNativeError: typeof Errors.isError === "function" ? (value) => Errors.isError(value) : (value) => inheritsFrom(value, Error),
+			// The suite's Chromium has Error.isError; the chain check is for an engine without it.
+			isNativeError:
+				typeof Errors.isError === "function"
+					? (value) => Errors.isError(value)
+					: /* v8 ignore next */ (value) => inheritsFrom(value, Error),
 			isMapIterator: (value) =>
 				value !== null && typeof value === "object" && FunctionMethods.call(PrototypeFunctions.Object.isPrototypeOf, MAP_ITERATOR, value),
 			isSetIterator: (value) =>

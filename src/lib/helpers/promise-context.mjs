@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:45-08:00 (1795869045)
+ *	@Last modified time: 2026-11-29T23:01:02-08:00 (1796022062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -192,7 +192,8 @@ function runtime_derivesPromise(promise) {
  * @type {Function}
  * @private
  */
-const DERIVED_TARGET = function () {};
+// Only ever a `new.target`: Reflect.construct reads its `prototype` and never calls it.
+const DERIVED_TARGET = /* v8 ignore next */ function () {};
 
 /**
  * Register reactions on a promise without pinning them to the current caller.

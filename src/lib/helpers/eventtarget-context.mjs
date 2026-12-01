@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T02:37:42-08:00 (1795948662)
+ *	@Last modified time: 2026-11-29T23:18:31-08:00 (1796023111)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -106,7 +106,10 @@ let attachedWrappers = 0;
  * @type {FinalizationRegistry|null}
  * @private
  */
-const COLLECTED_WRAPPERS = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(() => runtime_wrapperGone()) : null;
+// slothlet's intrinsics take FinalizationRegistry as they load, so slothlet does not load where it is missing; the null
+// arm guards a copy of this file loaded on its own.
+const COLLECTED_WRAPPERS =
+	typeof FinalizationRegistry === "function" ? new FinalizationRegistry(() => runtime_wrapperGone()) : /* v8 ignore next */ null;
 
 /**
  * Count a wrapper as attached (see {@link attachedWrappers}).
@@ -116,6 +119,8 @@ const COLLECTED_WRAPPERS = typeof FinalizationRegistry === "function" ? new Fina
  */
 function runtime_countWrapper(wrapper) {
 	attachedWrappers++;
+	// Null only without FinalizationRegistry (see COLLECTED_WRAPPERS).
+	/* v8 ignore else */
 	if (COLLECTED_WRAPPERS !== null) FinalizationRegistryMethods.register(COLLECTED_WRAPPERS, wrapper, undefined, wrapper);
 }
 

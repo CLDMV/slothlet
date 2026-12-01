@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:36-08:00 (1795869036)
+ *	@Last modified time: 2026-11-30T00:05:31-08:00 (1796025931)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -585,7 +585,8 @@ export class ApiAssignment extends ComponentBase {
 								existingChildKeys: ArrayMethods.join(existingChildKeys, ","),
 								fromApiPath: existingWrapper.____slothletInternal.apiPath,
 								toApiPath: valueWrapper.____slothletInternal.apiPath,
-								valueWrapperId: valueWrapper.____slothletInternal.id || "no-id"
+								// A wrapper's id is a random base-36 slice, empty only when Math.random() returns exactly 0.
+								valueWrapperId: valueWrapper.____slothletInternal.id || /* v8 ignore next */ "no-id"
 							});
 
 							// Track collision-merged properties so materialization knows these are from file, not folder children
@@ -602,7 +603,8 @@ export class ApiAssignment extends ComponentBase {
 									propKey: key,
 									childName: child?.name,
 									typeOf: typeof child,
-									valueWrapperId: valueWrapper.____slothletInternal.id || "no-id"
+									// A wrapper's id is a random base-36 slice, empty only when Math.random() returns exactly 0.
+									valueWrapperId: valueWrapper.____slothletInternal.id || /* v8 ignore next */ "no-id"
 								});
 								// A getter stays a getter, running on the folder's node (#585 review).
 								unifiedWrapperOwn.UnifiedWrapper._copyMember(existingWrapper, valueWrapper, key);
