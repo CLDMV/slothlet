@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:52:12-08:00 (1796118732)
+ *	@Last modified time: 2026-12-01T04:00:22-08:00 (1796126422)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3085,19 +3085,20 @@ export class LiveContextManager {
 			throw new SlothletError("CONTEXT_ALREADY_EXISTS", { instance: instanceID });
 		}
 
-		const store = {
-			instanceID,
-			self: {},
-			context: {},
-			config: { ...config },
-			createdAt: clock.now()
-		};
-
 		// The manager is the process's: the store holds the instance and its api weakly, and goes once an instance dropped
 		// without shutting down is collected (see holdInstanceWeakly).
-		holdInstanceWeakly(store, () => {
-			if (MapMethods.get(this.instances, instanceID) === store) this.cleanup(instanceID);
-		});
+		const store = holdInstanceWeakly(
+			{
+				instanceID,
+				self: {},
+				context: {},
+				config: { ...config },
+				createdAt: clock.now()
+			},
+			() => {
+				if (MapMethods.get(this.instances, instanceID) === store) this.cleanup(instanceID);
+			}
+		);
 		MapMethods.set(this.instances, instanceID, store);
 		// Every flow is carried across its promise jobs for as long as the instance lives (see holdFlowHooks).
 		store.__holdsFlowHooks = true;
