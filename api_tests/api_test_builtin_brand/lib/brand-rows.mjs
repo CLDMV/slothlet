@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:38:38-08:00 (1796117918)
+ *	@Last modified time: 2026-12-01T02:17:08-08:00 (1796120228)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -722,5 +722,29 @@ export async function twinOf(row) {
 	const value = MAKE[row.kind]();
 	const initial = shape(MAKE[row.kind]());
 	const brand = await outcome(() => brandCall(row, value));
-	return { brand, state: shape(value), initial };
+	const twin = { brand, state: shape(value), initial };
+	if (row.family === "Classifiers" && row.name === "toString") twin.proxyBrand = await outcome(() => proxyTag(value));
+	return twin;
+}
+
+/**
+ * Whether a value is a Proxy (a node or a view, as a caller holds it).
+ * @param {*} value - The value.
+ * @returns {boolean} True for a Proxy.
+ */
+export function isProxyValue(value) {
+	return (typeof value === "object" || typeof value === "function") && value !== null && types.isProxy(value);
+}
+
+/**
+ * What `Object.prototype.toString` answers for a Proxy whose reads give the value's own answers: the language reads
+ * `Symbol.toStringTag` through the Proxy, and a Proxy has no slot of its own, so a kind tagged only by its slot (a date,
+ * an error, a regular expression, a boxed number, string or boolean) answers `[object Object]`. slothlet leaves
+ * `Object.prototype.toString` as the language's own (#981 D4), so this is what a caller holding a node or a view gets.
+ * @param {object} value - The value.
+ * @returns {string} The tag.
+ */
+export function proxyTag(value) {
+	const tag = value[Symbol.toStringTag];
+	return typeof tag === "string" ? `[object ${tag}]` : "[object Object]";
 }

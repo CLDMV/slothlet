@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:49:47-08:00 (1796104187)
+ *	@Last modified time: 2026-12-01T02:21:23-08:00 (1796120483)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -69,6 +69,11 @@ export default [
 	},
 	{
 		host: "Object.prototype",
+		// Shipped off: the engine names a receiver as `#<Map>` in its error messages only while this member is the
+		// language's own, so wrapping it changes error text for every object in the process. While it is off, a node over
+		// a Date, an Error, a RegExp or a boxed primitive answers `[object Object]` here; a Map, a Set or a typed array keeps
+		// its own tag. Removing this line turns the wrapper on.
+		enabled: false,
 		wrap: {
 			/** Classifier — answers its tag without consulting the receiver's traps. */
 			toString: "classifier"
