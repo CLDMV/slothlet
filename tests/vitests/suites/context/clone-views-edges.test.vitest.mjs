@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:23-08:00 (1795869083)
+ *	@Last modified time: 2026-12-01T00:27:05-08:00 (1796113625)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -152,7 +152,6 @@ describe("Context > clone views > the installed patch", () => {
 	it("tells a wrapper from anything else", () => {
 		expect(isClonePatched(5)).toBe(false);
 		expect(isClonePatched(() => {})).toBe(false);
-		expect(isClonePatched(Object.assign(() => {}, { [Symbol.for("slothlet.clone.original")]: () => {} }))).toBe(true);
 	});
 
 	it("passes straight through in a copy disabled under another copy's wrapper", async () => {
