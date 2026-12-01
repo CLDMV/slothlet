@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T17:46:33-08:00 (1796003193)
+ *	@Last modified time: 2026-11-30T21:32:21-08:00 (1796103141)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -126,7 +126,6 @@ import { internals as trustedRootInternals } from "#handlers/trusted-root";
 import { internals as translationsInternals } from "#i18n";
 import { internals as eventemitterContextInternals } from "#helpers/eventemitter-context";
 import { internals as schedulerContextInternals } from "#helpers/scheduler-context";
-import { internals as eventtargetContextInternals } from "#helpers/eventtarget-context";
 import { internals as eventtargetPropertyContextInternals } from "#helpers/eventtarget-property-context";
 import { internals as observerContextInternals } from "#helpers/observer-context";
 import { internals as promiseContextInternals } from "#helpers/promise-context";
@@ -134,7 +133,7 @@ import { internals as cloneContextInternals } from "#helpers/clone-context";
 import { internals as asyncResourceContextInternals } from "#helpers/async-resource-context";
 import { internals as nodeCallbackContextInternals } from "#helpers/node-callback-context";
 import { internals as functionSourceContextInternals } from "#helpers/function-source-context";
-import { internals as capabilityContextInternals } from "#helpers/capability-context";
+import { internals as patchSystemInternals } from "#helpers/patch-system";
 import { DEFAULT_ROUTINES, RESERVED_EXPORTS } from "#helpers/defaults";
 import { dataMemberOf, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { isGuardedInternal, internals as instanceImportsInternals } from "#helpers/instance-imports";
@@ -168,8 +167,6 @@ import {
 	splitText,
 	StringMethods,
 	Symbol,
-	URLSearchParams,
-	URLSearchParamsMethods,
 	WeakMap,
 	WeakMapMethods
 } from "#helpers/intrinsics";
@@ -182,7 +179,6 @@ const { initI18n } = translationsInternals("slothlet");
 const { enableEventEmitterPatching, disableEventEmitterPatching, cleanupEventEmitterResources, setApiContextChecker } =
 	eventemitterContextInternals("slothlet");
 const { enableSchedulerPatching, disableSchedulerPatching } = schedulerContextInternals("slothlet");
-const { enableEventTargetPatching, disableEventTargetPatching } = eventtargetContextInternals("slothlet");
 const { enableEventTargetPropertyPatching, disableEventTargetPropertyPatching } = eventtargetPropertyContextInternals("slothlet");
 const { enableObserverPatching, disableObserverPatching } = observerContextInternals("slothlet");
 const { enablePromisePatching, disablePromisePatching } = promiseContextInternals("slothlet");
@@ -191,7 +187,7 @@ const { enableAsyncResourcePatching, disableAsyncResourcePatching } = asyncResou
 const { enableNodeCallbackPatching, disableNodeCallbackPatching, enableAsyncCallbackServing, disableAsyncCallbackServing } =
 	nodeCallbackContextInternals("slothlet");
 const { enableFunctionSourcePatching, disableFunctionSourcePatching } = functionSourceContextInternals("slothlet");
-const { registerCapabilityCheck, releaseCapabilityCheck, assertCapability } = capabilityContextInternals("slothlet");
+const { holdPatches, releasePatches, retainPatches } = patchSystemInternals("slothlet");
 const { claimInstanceScope, setInstanceSelfKind, closeInstanceSelf } = instanceImportsInternals("slothlet");
 const { forgetInstanceScripts, recordInstanceOwner, releaseModuleLoads, runAsHostWork } = framePlacementInternals("slothlet");
 const { getContextManager } = contextInternals("slothlet");
@@ -578,31 +574,12 @@ class Slothlet {
 	#importScope = null;
 
 	/**
-	 * The id this instance's capability check was registered under (see helpers/capability-context), or null.
+	 * The id this instance holds the process-wide patches under (see helpers/patch-system), or null. A plain reload
+	 * holds the new ID before it lets this one go (in load()); a reload window hands the old ID to #retireScope.
 	 * @type {string|null}
 	 * @private
 	 */
-	#capabilityHolder = null;
-
-	/**
-	 * Whether a URL is one of this instance's own files: it carries this instance's tag, or that of the instance it was
-	 * reloaded from.
-	 * @param {string|null} url - An importer's URL.
-	 * @returns {boolean} True for this instance's file.
-	 * @private
-	 */
-	#importsAsOwnFile(url) {
-		if (typeof url !== "string") return false;
-		const tag = URLSearchParamsMethods.get(
-			new URLSearchParams(StringMethods.includes(url, "?") ? StringMethods.slice(url, StringMethods.indexOf(url, "?") + 1) : ""),
-			"slothlet_instance"
-		);
-		if (!tag) return false;
-		const own = `${this.instanceID ?? ""}`;
-		return (
-			tag === own || StringMethods.startsWith(own, `${tag}_reload_`) || StringMethods.startsWith(tag, `${splitText(own, "_reload_")[0]}`)
-		);
-	}
+	#patchHolder = null;
 
 	/**
 	 * The clock this instance reads the time and schedules its deferred work with (the `clock` option): held here alone,
@@ -1858,10 +1835,6 @@ class Slothlet {
 		// returned, so the identity has to be captured while it still exists.
 		enableSchedulerPatching();
 
-		// Same for DOM-style events, the boundary a browser reaches for. Also restores the async store,
-		// which `EventTarget` drops entirely — `self` was unusable inside a listener.
-		enableEventTargetPatching();
-
 		// `addEventListener` only covers listener registration; assigning `thing.onmessage = fn` writes
 		// straight to the interface's own IDL accessor and bypasses it entirely.
 		enableEventTargetPropertyPatching();
@@ -1899,23 +1872,19 @@ class Slothlet {
 		// one: the patch answers the function's source, as `node.toString()` does (#750).
 		enableFunctionSourcePatching();
 
-		// Built-in capabilities (code from strings, `data:`/`blob:` imports, module hooks): refused to module code while
-		// the permission system is on, unless a rule opens one. The entry points are wrapped while any instance is up, in
-		// every permission mode, and unwrapped with the last: with the permission system off or disabled nothing is
-		// refused, but code a module compiles is still marked as the module's, so the leaf-file and internal-file import
-		// refusals, which hold in every mode, hold for it too, whoever calls it and whatever file name it is compiled under.
-		// A reload loads again under a new instanceID: the check held under the previous one goes once the new one is
-		// registered, so the instance is checked once per call and the entry points are not unwrapped in between.
-		const previousCapabilityHolder = this.#capabilityHolder;
-		this.#capabilityHolder = null;
-		const instanceID = this.instanceID;
-		registerCapabilityCheck(instanceID, (name, route, importer, filename, runnerCompile) =>
-			assertCapability(this, name, route, this.#importsAsOwnFile(importer) ? importer : null, filename, runnerCompile)
-		);
-		this.#capabilityHolder = instanceID;
-		if (previousCapabilityHolder !== null && previousCapabilityHolder !== this.#capabilityHolder) {
-			releaseCapabilityCheck(previousCapabilityHolder);
-		}
+		// The patches declared in src/lib/patches/ (see helpers/patch-system): each installs with its first holder and comes
+		// off with its last. Among them the built-in capabilities (code from strings, `data:`/`blob:` imports, module
+		// hooks), whose entry points are wrapped while any instance is up, in every permission mode, and whose check is
+		// registered per holder. A plain reload loads again under a new instanceID: the new ID is held (and its check
+		// registered) before the previous one goes, so nothing is unwrapped in between and the instance is checked once per
+		// call. A reload window keeps the old ID held until #retireScope, while the old copy can still answer.
+		const previousPatchHolder = this.#patchHolder;
+		this.#patchHolder = this.instanceID;
+		holdPatches(this.instanceID, {
+			runtime: typeof this.contextManager.runRegisteredAsHost === "function" ? "live" : "async",
+			instance: this
+		});
+		if (previousPatchHolder !== null && previousPatchHolder !== this.instanceID) releasePatches(previousPatchHolder);
 
 		// Claim a share in the global patches, released on this instance's shutdown.
 		SetMethods.add(boundaryPatchHolders, this.instanceID);
@@ -3755,6 +3724,8 @@ class Slothlet {
 		if (window !== null) {
 			// The copy the instance has keeps answering calls until the swap: what slothlet keeps about its files (its
 			// import graph, its CommonJS copies, its share of the global patches, its TS transform cache) stays until then.
+			// The old ID's share of the patches goes with the rest, in #retireScope.
+			if (this.#patchHolder === oldInstanceID) this.#patchHolder = null;
 			window.replaced = {
 				instanceID: oldInstanceID,
 				scope: oldScope,
@@ -3817,6 +3788,7 @@ class Slothlet {
 		SetMethods.delete(boundaryPatchHolders, instanceID);
 		SetMethods.delete(promisePatchHolders, instanceID);
 		SetMethods.delete(asyncCallbackHolders, instanceID);
+		releasePatches(instanceID);
 		// The TS transform cache dirs of the previous instanceID are stale (see switchToPendingScope).
 		if (isNode && replaced.typescriptCacheDirs.length) {
 			await promiseAllSettled(mapList(replaced.typescriptCacheDirs, (dir) => fsp.rm(dir, { recursive: true, force: true })));
@@ -4370,6 +4342,11 @@ class Slothlet {
 		const previousInstanceID = this.instanceID;
 		let teardownError = null;
 		this._restarting = true;
+		// The patches stay on through the teardown and the rebuild: a token holds what the instance holds now, and goes
+		// once the rebuild's load() has held the new ID (or the rebuild failed). It registers no capability check, so
+		// between the two none of this instance's is registered (see docs/LIFECYCLE.md).
+		const patchToken = this.#patchHolder === null ? null : `restart:${this.#patchHolder}`;
+		if (patchToken !== null) retainPatches(patchToken, this.#patchHolder);
 		try {
 			// 1. `restart` — before anything is torn down.
 			await this.handlers.lifecycle.emit("restart", { instance: previousInstanceID });
@@ -4438,6 +4415,7 @@ class Slothlet {
 			this._treeEpoch = this._liveEpoch;
 		} finally {
 			this._restarting = false;
+			if (patchToken !== null) releasePatches(patchToken);
 			// The runs open across the restart, kept by the teardown, run on under the instance's ID now. A rebuild that
 			// failed has moved the instance to its new ID too (load() claims it before any module loads): without the move,
 			// those runs would name an ID with no store, and be read as no flow of the instance.
@@ -4655,10 +4633,12 @@ class Slothlet {
 		// them. Unpatching while another instance is live would leave its deferred work unattributed —
 		// which fails closed rather than leaking, but still refuses reads that should have succeeded.
 		SetMethods.delete(boundaryPatchHolders, this.instanceID);
-		if (this.#capabilityHolder !== null) {
-			releaseCapabilityCheck(this.#capabilityHolder);
-			this.#capabilityHolder = null;
-		}
+		// The declared patches (see helpers/patch-system): what this instance holds goes, and each patch comes off once no
+		// instance or restart token holds it.
+		const patchHolder = this.#patchHolder;
+		this.#patchHolder = null;
+		if (patchHolder !== null) releasePatches(patchHolder);
+		if (typeof this.instanceID === "string" && this.instanceID !== patchHolder) releasePatches(this.instanceID);
 		if (SetMethods.delete(promisePatchHolders, this.instanceID) && SetMethods.size(promisePatchHolders) === 0) {
 			disablePromisePatching();
 			disableAsyncResourcePatching();
@@ -4670,7 +4650,6 @@ class Slothlet {
 		if (SetMethods.size(boundaryPatchHolders) === 0) {
 			disableEventEmitterPatching();
 			disableSchedulerPatching();
-			disableEventTargetPatching();
 			disableEventTargetPropertyPatching();
 			disableObserverPatching();
 			disableClonePatching();
