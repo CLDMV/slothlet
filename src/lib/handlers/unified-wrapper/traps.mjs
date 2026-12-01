@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
+ *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,7 @@
  */
 
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
-import { engineOf } from "#helpers/builtins-join";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
@@ -67,11 +67,17 @@ import {
 	Map
 } from "#helpers/intrinsics";
 import { anyRunOpen, runsOpen, domainOf } from "#helpers/run-snapshot";
-import { enrollFront, objectRoute } from "#handlers/unified-wrapper/brand-record";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { handsOutAsModule } from "#handlers/frame-placement";
 import { absorbsFrameworkName, isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/traps");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-wrapper/traps");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is

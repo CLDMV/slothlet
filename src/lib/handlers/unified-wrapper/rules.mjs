@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
+ *	@Last modified time: 2026-12-01T00:19:46-08:00 (1796113186)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,8 +29,8 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { engineOf } from "#helpers/builtins-join";
-import { enrollFront, registryKind } from "#handlers/unified-wrapper/brand-record";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -67,6 +67,12 @@ import {
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/rules");
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
 
 /**
@@ -390,20 +396,21 @@ function frameworkViewOf(member, slothlet, reader, path) {
 	// to module code.
 	const refuseEnded = () => refuseEndedAccess(slothlet, reader);
 	// A brand call on a view of a namespace member that is a built-in data object runs the language's member on it as
-	// the reader, as a use of the view does; a member that changes it is a change to the namespace at its path.
-	const brandUse = (fn, access, args) => {
-		refuseEnded();
-		if (access !== "read" && access !== "arg0-read") refuseChange(null);
-		return asReader(() => Reflect.apply(fn, member, args));
-	};
-	const brandRoute = () => ({
-		kind: () => registryKind(member),
-		method: (prop, fn, access) =>
-			function (...args) {
-				return brandUse(fn, access, args);
+	// the reader, as a use of the view does; a member that changes it is a change to the namespace at its path. What it
+	// hands back (a result, an iterator's steps, what a callback is handed) is a view at the member's path, as the view's
+	// own reads hand out what the member holds, and the member itself is the view; a view passed in is the member it
+	// stands for.
+	const brandRoute = () =>
+		objectRoute({
+			raw: () => member,
+			gate: (_prop, access) => {
+				refuseEnded();
+				if (access !== "read" && access !== "arg0-read") refuseChange(null);
 			},
-		getter: (prop, get, access) => brandUse(get, access, [])
-	});
+			crossIn: (args) => mapList(args, unwrap),
+			held: (value) => frameworkViewOf(value, slothlet, reader, path),
+			around: asReader
+		});
 	const viewHandler = {
 		get(target, prop) {
 			refuseEnded();
@@ -491,7 +498,7 @@ function frameworkViewOf(member, slothlet, reader, path) {
 			return Reflect.isExtensible(target);
 		}
 	};
-	const view = registryKind(member) === undefined ? new NativeProxy(member, viewHandler) : enrollFront(member, viewHandler, brandRoute);
+	const view = standsForData(member) ? enrollFront(member, viewHandler, brandRoute) : new NativeProxy(member, viewHandler);
 	WeakMapMethods.set(byReader, reader, view);
 	WeakMapMethods.set(FRAMEWORK_VIEW_TARGETS, view, member);
 	return view;

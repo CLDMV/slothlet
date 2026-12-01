@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
+ *	@Last modified time: 2026-12-01T00:07:40-08:00 (1796112460)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,8 +24,8 @@
  */
 
 import { util } from "#helpers/platform";
-import { engineOf } from "#helpers/builtins-join";
-import { delegateFront, enrollFront, forwardCall, forwardConstruct, recordOf, UNHANDLED } from "#handlers/unified-wrapper/brand-record";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
@@ -94,6 +94,13 @@ import { RUN_COPY, RUN_SELF } from "#helpers/flow-stores";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/run");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { delegateFront, enrollFront, forwardCall, forwardConstruct, recordOf, UNHANDLED } =
+	brandRecordInternals("lib/handlers/unified-wrapper/run");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/handlers/unified-wrapper/run");
 const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/run");
 
@@ -1877,9 +1884,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const through = (call) => (WeakMapMethods.has(RUN_OF_VIEW, real) ? readThroughOuter(call) : throughRunView(call));
 			return {
 				kind: () => recordOf(to())?.kind(),
+				// What the call hands back is held as a call through the view holds it (runResult), so the route equals the
+				// member path by construction: a run with a snapshot is never handed the live object.
 				answer: (key, args) => {
 					const node = to();
-					return recordOf(node) === undefined ? UNHANDLED : through(() => forwardCall(node, view, key, args));
+					if (recordOf(node) === undefined) return UNHANDLED;
+					const answered = through(() => forwardCall(node, view, key, args));
+					return answered === UNHANDLED ? answered : runResult(answered);
 				},
 				construct: (name, args, newTarget) => {
 					const node = to();

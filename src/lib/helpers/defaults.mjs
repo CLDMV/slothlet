@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:59-08:00 (1796106599)
+ *	@Last modified time: 2026-12-01T00:19:50-08:00 (1796113190)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,9 +30,12 @@
 // synchronous require(esm), so this module's import graph must stay free of top-level await
 // (the wrapper classes reach `helpers/platform`, which uses it).
 import { internals as reservedKeysInternals } from "#helpers/reserved-keys";
-import { enrollFront } from "#handlers/unified-wrapper/brand-record";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { concatLists, FunctionMethods, Objects, Reflect, setFrom, setToArray, TypeError } from "#helpers/intrinsics";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront } = brandRecordInternals("lib/helpers/defaults");
 const reservedKeysOwn = reservedKeysInternals("lib/helpers/defaults");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/helpers/defaults");
 
