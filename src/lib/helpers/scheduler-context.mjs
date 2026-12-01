@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:18:34-08:00 (1796023114)
+ *	@Last modified time: 2026-11-30T23:49:10-08:00 (1796111350)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -667,8 +667,9 @@ function disableSchedulerPatching() {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["slothlet", "lib/handlers/context-live"]))
+	if (!mayTakeInternals(consumer, ["slothlet", "lib/handlers/context-live", "lib/patches/scheduler"]))
 		throw ownBindingsRefusal("lib/helpers/scheduler-context", import.meta.url);
+	if (consumer === "lib/patches/scheduler") return { disableSchedulerPatching, enableSchedulerPatching };
 	return { disableSchedulerPatching, enableSchedulerPatching, reinstateSchedulerPatching };
 }
 

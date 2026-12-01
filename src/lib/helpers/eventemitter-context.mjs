@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:42-08:00 (1795869042)
+ *	@Last modified time: 2026-11-30T23:49:06-08:00 (1796111346)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1043,8 +1043,10 @@ function cleanupEventEmitterResources() {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["lib/handlers/context-async", "lib/handlers/context-live", "slothlet"]))
+	if (!mayTakeInternals(consumer, ["lib/handlers/context-async", "lib/handlers/context-live", "slothlet", "lib/patches/event-emitter"]))
 		throw ownBindingsRefusal("lib/helpers/eventemitter-context", import.meta.url);
+	if (consumer === "lib/patches/event-emitter")
+		return { cleanupEventEmitterResources, disableEventEmitterPatching, enableEventEmitterPatching };
 	return { cleanupEventEmitterResources, disableEventEmitterPatching, enableEventEmitterPatching, setApiContextChecker, setListenerFlow };
 }
 

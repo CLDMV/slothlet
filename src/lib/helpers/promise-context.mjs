@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:31:45-08:00 (1796106705)
+ *	@Last modified time: 2026-11-30T23:49:09-08:00 (1796111349)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -345,7 +345,8 @@ function disablePromisePatching() {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["slothlet"])) throw ownBindingsRefusal("lib/helpers/promise-context", import.meta.url);
+	if (!mayTakeInternals(consumer, ["slothlet", "lib/patches/promise"]))
+		throw ownBindingsRefusal("lib/helpers/promise-context", import.meta.url);
 	return { disablePromisePatching, enablePromisePatching };
 }
 
