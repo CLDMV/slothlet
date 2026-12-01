@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:46:52-08:00 (1796118412)
+ *	@Last modified time: 2026-12-01T02:28:05-08:00 (1796120885)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -141,6 +141,7 @@ let trustedRootOwn,
 	runtime_unwrapClassInstance,
 	STAND_IN_RECORDS,
 	RUN_INSTANCE_VIEWS,
+	runProxyView,
 	sameCrossing,
 	isHostRead;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
@@ -1713,6 +1714,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (snap !== null && !childLocal && member) {
 				const builtin = builtinBehind(value);
 				if (builtin !== null) return builtinCopy(snap, builtin);
+				// A stand-in, or a crossing view, of an ordinary object of a module's reads the object as the run does, and
+				// what is written through it stays in the run (#1122).
+				if (typeof value === "object" && util.types.isProxy(value)) {
+					const viewed = runProxyView(snap, value);
+					if (viewed !== value) return viewed;
+				}
 			}
 			// A stand-in for a node not loaded yet is the run's view of it too, so what it settles with is read through the
 			// run's views once the node has loaded (see standInThen).
@@ -2124,6 +2131,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (typeof prop === "string" && value !== null && (typeof value === "function" || typeof value === "object")) {
 				if (!(atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) && isApiNode(value) && !frontsSharedLive(value))
 					return viewAt(concatLists(parts, [prop]), value, local || WeakSetMethods.has(run.local, value));
+				// A stand-in, or a crossing view, of an ordinary object of a module's, as before the run had a tree of its own.
+				if (snap !== null && !local && typeof value === "object" && util.types.isProxy(value)) {
+					const viewed = runProxyView(snap, value);
+					if (viewed !== value) return viewed;
+				}
 			}
 			return forkedPrototype(prop, value);
 		};
@@ -3009,6 +3021,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	return root;
 }
 
+/**
+ * The node a run's view reads through, when `value` is one of the views a run's `self` hands out, or null (#1122).
+ * @param {*} value - A value.
+ * @returns {*} The node, or null.
+ * @private
+ */
+function runViewNode(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function") || !WeakMapMethods.has(RUN_OF_VIEW, value)) return null;
+	return WeakMapMethods.get(RUN_VIEW_REALS, value) ?? null;
+}
+
 /** Whether {@link RunLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */
 let built = false;
 
@@ -3050,6 +3073,7 @@ export function RunLayer(Base) {
 					asInstance,
 					asFrameworkOp,
 					asRunView,
+					runViewNode,
 					SETTLED_CHECKPOINTS,
 					captureNode
 				});
@@ -3064,6 +3088,7 @@ export function RunLayer(Base) {
 					uncross = methods.membrane.uncross;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					RUN_INSTANCE_VIEWS = methods.membrane.RUN_INSTANCE_VIEWS;
+					runProxyView = methods.membrane.runProxyView;
 					sameCrossing = methods.membrane.sameCrossing;
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
