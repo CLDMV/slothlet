@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:08:14-08:00 (1796108894)
+ *	@Last modified time: 2026-12-01T00:19:48-08:00 (1796113188)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,9 @@
  * Inside a run, `api` is the instance's api, and a host that uses it there chooses not to be isolated: a member it sets,
  * defines or deletes through `api`, at the root or at any depth, reaches the instance and is kept after the run, also
  * once the run has a tree of its own (an `api.slothlet.api.add()` in the run), and also on a lazy node nothing has
- * loaded yet. A read through `api` in the run reads the instance, as plain JS reads an object nothing isolates.
+ * loaded yet. The write is made in the run's tree too, at the same path: reads and calls through `api` in the run answer
+ * from the run's tree, so they see the host's write as plain JS does, and a module the run mounted or removed is seen
+ * through `api` in the run.
  *
  * Module code's `self`, and the run's own view the host gets from `run.self()`, stay isolated: what they change stays in
  * the run.
@@ -64,6 +66,7 @@ const WRITES = {
 	],
 	deleteNested: ["(delete self.data.cfg.nested.a, ['a' in self.data.cfg.nested, self.data.cfg.nested.a])", "'a' in self.data.cfg.nested"],
 	objectMember: ["(self.data.obj.x = 8, [self.data.obj.x, self.data.obj.twice])", "self.data.obj.x"],
+	methodSeesWrite: ["(self.data.obj.x = 8, [self.data.obj.x, self.data.obj.method(), self.data.obj.twice])", "self.data.obj.x"],
 	instanceField: ["(self.data.inst.field = 5, [self.data.inst.field, self.data.inst.label()])", "self.data.inst.field"],
 	instanceDelete: ["(delete self.data.inst.size, ['size' in self.data.inst, self.data.inst.size])", "self.data.inst.size"],
 	arrayPush: ["(self.data.cfg.list.push(3), [self.data.cfg.list.length, [...self.data.cfg.list]])", "self.data.cfg.list.length"],
@@ -163,10 +166,11 @@ describe.each(CONFIGS)(
 				expect(await api.data.raw()).toEqual(after.state);
 			});
 
-			it("reaches the instance through a node the host held before the run", async () => {
+			it("reaches the instance through a node the host held before the run, and reads back as plain JS in the run", async () => {
 				await load();
 				const data = api.data;
-				await inOwnTree(() => asHost({ data }, write));
+				const seen = await inOwnTree(() => asHost({ data }, write));
+				expect(seen).toEqual(plain(write));
 				const after = plainAfter(write, read);
 				expect(await api.writer.read(name)).toEqual(after.read);
 				expect(await api.data.raw()).toEqual(after.state);
@@ -213,16 +217,53 @@ describe.each(CONFIGS)(
 			});
 		});
 
-		describe("reads through api in the run", () => {
-			it("read the instance, not what module code wrote through self in the run", async () => {
+		describe("reads and calls through api in the run", () => {
+			it("read the run's tree, what module code wrote through self in the run included", async () => {
 				await load();
 				const seen = await inOwnTree(async () => {
 					const mine = await api.writer.setN(5);
 					return [mine, api.data.cfg.n, (await api.writer.both())[0]];
 				});
-				expect(seen).toEqual([5, 1, 5]);
+				expect(seen).toEqual([5, 5, 5]);
 				expect(api.data.cfg.n).toBe(1);
 				expect((await api.writer.both())[0]).toBe(1);
+			});
+
+			it("module code reads the host's write through self in the run", async () => {
+				await load();
+				const seen = await inOwnTree(async () => {
+					api.data.cfg.nested.a = 4;
+					return api.writer.both();
+				});
+				expect(seen).toEqual([1, 4]);
+				expect(await api.writer.both()).toEqual([1, 4]);
+			});
+
+			it("reach a module the run mounted, and the instance never has it", async () => {
+				await load();
+				const seen = await inOwnTree(async () => [typeof api.extra, await api.extra.hello(), "extra" in api]);
+				expect(seen).toEqual(["object", "extra", true]);
+				expect("extra" in api).toBe(false);
+			});
+
+			it("see a removal made in the run, and the instance keeps the module", async () => {
+				await load();
+				const seen = await inOwnTree(async () => {
+					await api.slothlet.api.remove("data");
+					return typeof api.data;
+				});
+				expect(seen).toBe("undefined");
+				expect(await api.data.raw()).toEqual(stateOf(makeValues()));
+			});
+
+			it("a member the host sets on a module the run mounted stays with the run's module", async () => {
+				await load();
+				const seen = await inOwnTree(() => {
+					api.extra.flag = 1;
+					return api.extra.flag;
+				});
+				expect(seen).toBe(1);
+				expect("extra" in api).toBe(false);
 			});
 
 			it("read a write the instance holds from before the run", async () => {
@@ -256,7 +297,7 @@ describe.each(CONFIGS)(
 					api.data.cfg.nested.a = 7;
 					return [view.data.cfg.n, "viewMember" in view, api.data.cfg.n, api.data.cfg.nested.a];
 				});
-				expect(seen).toEqual([6, true, 1, 7]);
+				expect(seen).toEqual([6, true, 6, 7]);
 				expect("viewMember" in api).toBe(false);
 				expect(api.data.cfg.n).toBe(1);
 				expect(api.data.cfg.nested.a).toBe(7);
@@ -278,10 +319,12 @@ describe.each(CONFIGS)(
 			(name, [write, read]) => {
 				it("reaches the instance", async () => {
 					await load(false);
-					await inOwnTree(() => {
-						asHost(api, write);
-					});
 					const after = plainAfter(write, read);
+					const seen = await inOwnTree(async () => {
+						asHost(api, write);
+						return api.writer.read(name);
+					});
+					expect(seen).toEqual(after.read);
 					expect(await api.writer.read(name)).toEqual(after.read);
 					expect(await api.data.raw()).toEqual(after.state);
 				});

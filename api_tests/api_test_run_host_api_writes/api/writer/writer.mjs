@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:06:22-08:00 (1796108782)
+ *	@Last modified time: 2026-12-01T00:17:37-08:00 (1796113057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,7 @@ const READS = {
 	define: () => self.data.cfg.d,
 	deleteNested: () => "a" in self.data.cfg.nested,
 	objectMember: () => self.data.obj.x,
+	methodSeesWrite: () => self.data.obj.x,
 	instanceField: () => self.data.inst.field,
 	instanceDelete: () => self.data.inst.size,
 	arrayPush: () => self.data.cfg.list.length,
