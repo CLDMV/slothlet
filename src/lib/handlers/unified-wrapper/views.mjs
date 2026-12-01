@@ -328,8 +328,9 @@ const HOST_FRONTS = new WeakMap();
 /**
  * The node behind a value: a view `self` handed out ({@link selfView}), or a member it handed out as the node
  * holds it fixed, stands for its node, which is what is stored when the view is written into the api. The host's
- * front over a run's copy of a built-in ({@link HOST_FRONTS}) stands for that copy, or, while the host's change stores
- * it on the instance, for the instance's object it stands for there. Anything else is returned as is.
+ * front over a run's copy of a built-in ({@link HOST_FRONTS}) stands for what it stands for now: the run's copy in its own run,
+ * the instance's object at its place (or a run's copy of that) outside it, and, while the host's change stores it on
+ * the instance, the instance's object. Anything else is returned as is.
  *
  * @param {*} value - A value about to be stored.
  * @returns {*} The node a view stands for, or `value`.
@@ -347,7 +348,8 @@ function unwrapSelfView(value) {
 	const hostCopy = WeakMapMethods.get(HOST_FRONTS, value);
 	if (hostCopy !== undefined) {
 		const instead = viewsShared.instanceFronts;
-		return instead !== null && MapMethods.has(instead, value) ? MapMethods.get(instead, value) : hostCopy;
+		if (instead !== null && MapMethods.has(instead, value)) return MapMethods.get(instead, value);
+		return viewsShared.frontTarget?.(value) ?? hostCopy;
 	}
 	if (WeakSetMethods.has(GUARD_VIEWS, value)) return WeakMapMethods.get(capturedViewTargets, value);
 	return WeakMapMethods.get(SELF_VIEW_NODES, value) ?? WeakMapMethods.get(SELF_MEMBER_VIEWS, value)?.value ?? value;
@@ -2494,7 +2496,10 @@ const viewsShared = {
 	// The objects of the instance's the host's fronts over a run's copies stand for, while the host's change stores them
 	// on the instance (see `hostChange` in the run layer): each front is stored as the instance's object, never as the
 	// run's copy.
-	instanceFronts: null
+	instanceFronts: null,
+	// What one of the host's fronts stands for now, to the code storing or passing it on (see `frontNow` in the run
+	// layer): the run's copy in its run, the instance's object (or a run's copy of it) outside it.
+	frontTarget: null
 };
 
 /**
