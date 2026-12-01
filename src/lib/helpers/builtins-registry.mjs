@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:21:15-08:00 (1796120475)
+ *	@Last modified time: 2026-12-01T08:34:48-08:00 (1796142888)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,10 +43,11 @@
  *   function or getter of the host no list names: by default `"wrap"` for a host whose path ends in `.prototype`
  *   other than `Object.prototype`, `"leave"` otherwise. `constructor` is never wrapped by a host entry. `enabled: false`
  *   keeps the entry in the table (its originals are taken and its wrappers made) but leaves its members as they are when
- *   the registry installs; tests turn such a host on with {@link enableOffByDefaultHostsForTests}.
+ *   the registry installs; tests turn such a host on through `helpers/builtins-join`, which takes the switch from this
+ *   file's {@link internals}.
  * - **Constructor entry**: `{ constructor: "Uint8Array" }`, the global binding's name (also a bare string, or
  *   `{ name | binding | global }` with no `host`). The binding and the native's `prototype.constructor` are one
- *   install unit. Only `Date`, `DataView` and the twelve typed arrays are accepted.
+ *   install unit, and come off as one. Only `Date`, `DataView` and the twelve typed arrays are accepted.
  *
  * ## Canonical keys
  *
@@ -85,9 +86,13 @@ const reflectSetPrototypeOf = NativeReflect.setPrototypeOf;
 const reflectOwnKeys = NativeReflect.ownKeys;
 const reflectGet = NativeReflect.get;
 const reflectSet = NativeReflect.set;
+const reflectDeleteProperty = NativeReflect.deleteProperty;
+const reflectPreventExtensions = NativeReflect.preventExtensions;
+const reflectIsExtensible = NativeReflect.isExtensible;
 const objectFreeze = globalThis.Object.freeze;
 const objectIsFrozen = globalThis.Object.isFrozen;
 const objectHasOwn = globalThis.Object.hasOwn;
+const objectIs = globalThis.Object.is;
 const NativeProxy = globalThis.Proxy;
 const NativeWeakMap = globalThis.WeakMap;
 const NativeWeakSet = globalThis.WeakSet;
@@ -108,6 +113,7 @@ const nativeClearImmediate = globalThis.clearImmediate;
 const FunctionPrototype = reflectGetPrototypeOf(function () {});
 const functionCall = reflectDescriptor(FunctionPrototype, "call").value;
 const functionBind = reflectDescriptor(FunctionPrototype, "bind").value;
+const functionToString = reflectDescriptor(FunctionPrototype, "toString").value;
 
 /**
  * `fn` called with its receiver first: `uncurry(Map.prototype.get)(map, key)`.
@@ -151,15 +157,40 @@ let hostsOnForTests = { __proto__: null };
  * Turn on, for tests only, hosts the family table ships off (`enabled: false`), such as `"Object.prototype"`. Takes
  * effect at the next install cycle of a registry this file made, so call it before the first instance of the process
  * (or of the cycle) is created; the host is then installed and restored with the other families as the token count
- * leaves and returns to 0. An empty list turns them all back off from the next cycle. Not part of any public surface.
+ * leaves and returns to 0. An empty list turns them all back off from the next cycle. Not exported: it reaches the host
+ * through `helpers/builtins-join` (see {@link internals}), guarded like slothlet's other internal exports, so module
+ * code that imports this file by URL can't turn a shipped-off host on for the process.
  * @param {Array<string>} paths - Host paths, as the family table writes them.
  * @returns {void}
- * @internal
+ * @private
  */
-export function enableOffByDefaultHostsForTests(paths) {
+function enableOffByDefaultHostsForTests(paths) {
 	const next = { __proto__: null };
 	for (let index = 0; index < paths.length; index++) next[hostPath(paths[index])] = true;
 	hostsOnForTests = next;
+}
+
+/**
+ * Whether `helpers/builtins-join` took this file's bindings. A `var` with no initializer, as in slothlet's other files
+ * with internals, so a take before this file's top level ran is not reset by that run.
+ * @type {boolean|undefined}
+ * @private
+ */
+var internalsTaken;
+
+/**
+ * This file's internal bindings, for `helpers/builtins-join` only, which takes them once as it loads and hands the host a
+ * guarded copy. Anyone else, and a second take, is refused. This file imports nothing, so the refusal is a plain
+ * `TypeError` rather than slothlet's own error.
+ * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
+ * @returns {{enableOffByDefaultHostsForTests: function(Array<string>): void}} The bindings.
+ * @internal
+ */
+export function internals(consumer) {
+	if (consumer !== "lib/helpers/builtins-join" || internalsTaken === true)
+		throw new NativeTypeError("builtins registry: these bindings are slothlet's own");
+	internalsTaken = true;
+	return { enableOffByDefaultHostsForTests };
 }
 
 /**
@@ -1224,11 +1255,236 @@ export function createBuiltinsRegistry(families, options) {
 		);
 	};
 
+	// ---- constructor statics ---------------------------------------------------------------------------------------
+	//
+	// A constructor wrapper W stands in for the native as the global binding while installed, so code reads and changes
+	// the statics on W. W's statics are kept to what the native's would answer:
+	//
+	// - a non-configurable static (`BYTES_PER_ELEMENT`) is copied exactly: it can never change on either side;
+	// - a configurable one is an accessor that reads and writes the native's, so a write through W, and a write to the
+	//   native by code that captured it, are seen on both sides at once;
+	// - what an accessor can't forward (a static added, defined or deleted on W, W frozen or made non-extensible) is
+	//   carried to the native when W comes off (`carryStatics`), and W is rebuilt from the native when it next goes on
+	//   (`syncStatics`).
+	//
+	// A getter another party put over one of W's forwarding statics (a `vi.spyOn(Date, "now")` while installed) is W's
+	// own: it stays on W across cycles and is not carried, so the party restoring it on W restores what it found.
+
+	/** Own keys of a constructor that are not statics. */
+	const NOT_STATICS = frozen({ length: true, name: true, prototype: true });
+	const isStatic = (key) => !objectHasOwn(NOT_STATICS, key);
+
 	/**
-	 * A constructor wrapper: a plain function whose statics forward to the native (B3.3).
+	 * Whether two descriptors describe the same property.
+	 * @param {PropertyDescriptor|undefined} a - One.
+	 * @param {PropertyDescriptor|undefined} b - The other.
+	 * @returns {boolean} True when they match.
+	 */
+	const sameDescriptor = (a, b) => {
+		if (a === undefined || b === undefined) return a === b;
+		if (a.enumerable !== b.enumerable || a.configurable !== b.configurable) return false;
+		const data = objectHasOwn(a, "value");
+		if (data !== objectHasOwn(b, "value")) return false;
+		return data ? a.writable === b.writable && objectIs(a.value, b.value) : a.get === b.get && a.set === b.set;
+	};
+
+	/**
+	 * A plain copy of a descriptor, for a definition.
+	 * @param {PropertyDescriptor} descriptor - The descriptor.
+	 * @returns {PropertyDescriptor} The copy.
+	 */
+	const plainDescriptor = (descriptor) =>
+		objectHasOwn(descriptor, "value")
+			? {
+					__proto__: null,
+					value: descriptor.value,
+					writable: descriptor.writable,
+					enumerable: descriptor.enumerable,
+					configurable: descriptor.configurable
+				}
+			: {
+					__proto__: null,
+					get: descriptor.get,
+					set: descriptor.set,
+					enumerable: descriptor.enumerable,
+					configurable: descriptor.configurable
+				};
+
+	const tryDefine = (host, key, descriptor) => {
+		try {
+			return reflectDefine(host, key, descriptor);
+		} catch {
+			return false;
+		}
+	};
+	const tryDelete = (host, key) => {
+		try {
+			return reflectDeleteProperty(host, key);
+		} catch {
+			return false;
+		}
+	};
+
+	/**
+	 * The error the language throws for a strict assignment to a read-only static of the native.
+	 * @param {object} statics - The constructor's statics state.
+	 * @param {PropertyKey} key - The static.
+	 * @returns {TypeError} The error.
+	 */
+	const readOnly = (statics, key) =>
+		new NativeTypeError(
+			"Cannot assign to read only property '" +
+				NativeString(key) +
+				"' of function '" +
+				reflectApply(functionToString, statics.native, EMPTY) +
+				"'"
+		);
+
+	/**
+	 * The accessor pair through which W reads and writes one of the native's statics: made once per key.
+	 * @param {object} statics - The constructor's statics state.
+	 * @param {PropertyKey} key - The static.
+	 * @returns {{get: Function, set: Function}} The pair.
+	 */
+	const forwarderOf = (statics, key) => {
+		let pair = statics.forwarders[key];
+		if (pair !== undefined) return pair;
+		const { native, W } = statics;
+		pair = {
+			__proto__: null,
+			get: () => reflectGet(native, key),
+			set: (value) => {
+				// W frozen while installed: its statics are read-only, as on a frozen constructor. (An accessor can't tell a
+				// freeze from a seal; a freeze is taken.)
+				if (!reflectIsExtensible(W)) {
+					const own = reflectDescriptor(W, key);
+					if (own !== undefined && !own.configurable) throw readOnly(statics, key);
+				}
+				if (!reflectSet(native, key, value)) throw readOnly(statics, key);
+			}
+		};
+		statics.forwarders[key] = pair;
+		return pair;
+	};
+
+	/**
+	 * Whether a descriptor of W is one of W's own forwarding accessors, or a getter put over one (a spy): both belong to
+	 * W and are never carried to the native.
+	 * @param {object} statics - The constructor's statics state.
+	 * @param {PropertyKey} key - The static.
+	 * @param {PropertyDescriptor} descriptor - W's descriptor of it.
+	 * @returns {"forwarding"|"over"|null} What it is.
+	 */
+	const forwardingKind = (statics, key, descriptor) => {
+		if (objectHasOwn(descriptor, "value")) return null;
+		const pair = statics.forwarders[key];
+		if (pair === undefined) return null;
+		if (descriptor.get === pair.get) return "forwarding";
+		return descriptor.set === pair.set ? "over" : null;
+	};
+
+	/**
+	 * Rebuild W's statics from the native's, as W is about to become the global binding.
+	 * @param {object} statics - The constructor's statics state.
+	 * @returns {void}
+	 */
+	const syncStatics = (statics) => {
+		const { native, W } = statics;
+		const keys = reflectOwnKeys(native);
+		for (let index = 0; index < keys.length; index++) {
+			const key = keys[index];
+			if (!isStatic(key)) continue;
+			const nativeDescriptor = reflectDescriptor(native, key);
+			const own = reflectDescriptor(W, key);
+			let next;
+			if (!nativeDescriptor.configurable) next = plainDescriptor(nativeDescriptor);
+			else {
+				if (own !== undefined && forwardingKind(statics, key, own) === "over") continue;
+				const pair = forwarderOf(statics, key);
+				next = { __proto__: null, get: pair.get, set: pair.set, enumerable: nativeDescriptor.enumerable, configurable: true };
+			}
+			if (!sameDescriptor(own, next)) tryDefine(W, key, next);
+		}
+		const own = reflectOwnKeys(W);
+		for (let index = 0; index < own.length; index++) {
+			const key = own[index];
+			if (isStatic(key) && !objectHasOwn(native, key)) tryDelete(W, key);
+		}
+		if (!reflectIsExtensible(native) && reflectIsExtensible(W)) {
+			try {
+				reflectPreventExtensions(W);
+			} catch {
+				// Nothing more can be done.
+			}
+		}
+	};
+
+	/**
+	 * Record W's statics as they are when it goes on, so what changes on W while installed can be told at uninstall.
+	 * @param {object} statics - The constructor's statics state.
+	 * @returns {void}
+	 */
+	const snapshotStatics = (statics) => {
+		const { W } = statics;
+		const snapshot = { __proto__: null };
+		const keys = reflectOwnKeys(W);
+		for (let index = 0; index < keys.length; index++) if (isStatic(keys[index])) snapshot[keys[index]] = reflectDescriptor(W, keys[index]);
+		statics.snapshot = snapshot;
+		statics.extensible = reflectIsExtensible(W);
+	};
+
+	/**
+	 * Carry to the native what changed on W's statics while installed and an accessor couldn't forward: a static added,
+	 * defined over or deleted, a forwarding static made enumerable or not, and W frozen or made non-extensible.
+	 * @param {object} statics - The constructor's statics state.
+	 * @returns {void}
+	 */
+	const carryStatics = (statics) => {
+		const { native, W, snapshot } = statics;
+		if (snapshot === null) return;
+		statics.snapshot = null;
+		const keys = reflectOwnKeys(W);
+		const locked = [];
+		let allLocked = true;
+		let writableData = false;
+		for (let index = 0; index < keys.length; index++) {
+			const key = keys[index];
+			if (!isStatic(key)) continue;
+			const own = reflectDescriptor(W, key);
+			if (own.configurable) allLocked = false;
+			const kind = forwardingKind(statics, key, own);
+			if (kind === "forwarding") {
+				const nativeDescriptor = reflectDescriptor(native, key);
+				if (nativeDescriptor !== undefined && nativeDescriptor.enumerable !== own.enumerable)
+					tryDefine(native, key, { __proto__: null, enumerable: own.enumerable });
+				if (!own.configurable) append(locked, key);
+				continue;
+			}
+			if (kind === "over") continue;
+			if (objectHasOwn(own, "value") && own.writable) writableData = true;
+			if (sameDescriptor(own, snapshot[key])) continue;
+			if (!tryDefine(native, key, plainDescriptor(own))) debug("uninstall could not carry " + NativeString(key) + " to the native");
+		}
+		const before = reflectOwnKeys(snapshot);
+		for (let index = 0; index < before.length; index++) if (!objectHasOwn(W, before[index])) tryDelete(native, before[index]);
+		if (statics.extensible && !reflectIsExtensible(W)) {
+			try {
+				if (allLocked && !writableData) objectFreeze(native);
+				else {
+					for (let index = 0; index < locked.length; index++) tryDefine(native, locked[index], { __proto__: null, configurable: false });
+					reflectPreventExtensions(native);
+				}
+			} catch {
+				debug("uninstall could not carry a freeze to the native");
+			}
+		}
+	};
+
+	/**
+	 * A constructor wrapper: a plain function whose statics answer as the native's (see "constructor statics" above).
 	 * @param {string} name - The binding's name.
 	 * @param {Function} native - The native constructor.
-	 * @returns {Function} The wrapper.
+	 * @returns {{W: Function, statics: object}} The wrapper and its statics state.
 	 */
 	const constructorWrapper = (name, native) => {
 		const isDate = name === "Date";
@@ -1277,23 +1533,11 @@ export function createBuiltinsRegistry(families, options) {
 			configurable: prototype.configurable
 		});
 		reflectSetPrototypeOf(W, reflectGetPrototypeOf(native));
-		const keys = reflectOwnKeys(native);
-		for (let index = 0; index < keys.length; index++) {
-			const key = keys[index];
-			if (key === "length" || key === "name" || key === "prototype") continue;
-			reflectDefine(W, key, {
-				__proto__: null,
-				get: () => reflectGet(native, key),
-				set: (value) => {
-					reflectSet(native, key, value);
-				},
-				enumerable: false,
-				configurable: true
-			});
-		}
+		const statics = { __proto__: null, native, W, forwarders: { __proto__: null }, snapshot: null, extensible: true };
+		syncStatics(statics);
 		weakMapSet(ENGINE, W, native);
 		weakSetAdd(WRAPPERS, W);
-		return W;
+		return { W, statics };
 	};
 
 	// ---- fronts ---------------------------------------------------------------------------------------------------
@@ -1380,7 +1624,7 @@ export function createBuiltinsRegistry(families, options) {
 		}
 		for (let index = 0; index < constructorUnits.length; index++) {
 			const unit = constructorUnits[index];
-			const W = constructorWrapper(unit.binding, unit.native);
+			const { W, statics } = constructorWrapper(unit.binding, unit.native);
 			const plan = [{ host: root, key: unit.binding, label: unit.name, slot: "value", original: unit.native, wrapper: W }];
 			if (unit.prototype !== undefined && unit.prototype !== null)
 				append(plan, {
@@ -1391,7 +1635,7 @@ export function createBuiltinsRegistry(families, options) {
 					original: unit.native,
 					wrapper: W
 				});
-			append(units, { name: unit.name, host: null, prototype: false, whole: true, enabled: true, plan, journal: [] });
+			append(units, { name: unit.name, host: null, prototype: false, whole: true, enabled: true, plan, journal: [], statics });
 		}
 		return units;
 	};
@@ -1465,6 +1709,12 @@ export function createBuiltinsRegistry(families, options) {
 			debug(unit.name + " holds something else; left alone this cycle");
 			return;
 		}
+		if (unit.whole) {
+			// The binding is the plan's first step. Holding the native, W is rebuilt from it before it goes on; holding W
+			// already (put back by a third party), W is what code has been using, and is taken as it is.
+			if (actions[0].action === "write") syncStatics(unit.statics);
+			snapshotStatics(unit.statics);
+		}
 		for (let index = 0; index < actions.length; index++) {
 			const { step, action, current } = actions[index];
 			if (action === "leave") continue;
@@ -1497,6 +1747,7 @@ export function createBuiltinsRegistry(families, options) {
 				}
 				if (!written) {
 					undo(journal);
+					if (unit.whole) unit.statics.snapshot = null;
 					append(unavailable, unit.name);
 					debug(unit.name + " refused a definition; undone and left alone this cycle");
 					return;
@@ -1507,24 +1758,61 @@ export function createBuiltinsRegistry(families, options) {
 		if (unit.prototype && journal.length !== 0) reoptimize(unit.host);
 	};
 
-	const uninstallUnit = (unit) => {
-		const { journal } = unit;
-		for (let index = journal.length - 1; index >= 0; index--) {
-			const { host, key, label, slot, previous, installed } = journal[index];
-			let current;
-			try {
-				current = reflectDescriptor(host, key);
-			} catch {
-				current = undefined;
-			}
-			if (current !== undefined && objectHasOwn(current, slot) && current[slot] === installed) {
-				try {
-					reflectDefine(host, key, previous);
-				} catch {
-					debug("uninstall could not restore " + label);
-				}
-			} else debug("uninstall left " + label + ": it no longer holds the wrapper");
+	/**
+	 * Whether a journal entry's key still holds the wrapper that was installed there.
+	 * @param {object} entry - The journal entry.
+	 * @returns {boolean} True when it does.
+	 */
+	const stillHolds = (entry) => {
+		let current;
+		try {
+			current = reflectDescriptor(entry.host, entry.key);
+		} catch {
+			current = undefined;
 		}
+		return current !== undefined && objectHasOwn(current, entry.slot) && current[entry.slot] === entry.installed;
+	};
+	const restore = (entry) => {
+		if (!stillHolds(entry)) {
+			debug("uninstall left " + entry.label + ": it no longer holds the wrapper");
+			return;
+		}
+		try {
+			reflectDefine(entry.host, entry.key, entry.previous);
+		} catch {
+			debug("uninstall could not restore " + entry.label);
+		}
+	};
+
+	/**
+	 * Take a constructor unit down as one: its global binding and `prototype.constructor` come back to the native together,
+	 * or both stay. A binding that holds something else (a fake-timers `Date` that captured W) may get W back from that
+	 * party after this cycle; restoring `prototype.constructor` alone would then leave `new Date().constructor !== Date`.
+	 * So the pair stays, the next cycle adopts W where it finds it, and takes both down at its end.
+	 * @param {object} unit - The unit.
+	 * @returns {void}
+	 */
+	const uninstallConstructor = (unit) => {
+		const { journal } = unit;
+		if (journal.length === 0) return;
+		if (!stillHolds(journal[0])) {
+			debug("uninstall left " + unit.name + ": its binding no longer holds the wrapper, so the unit stays as a pair");
+			unit.statics.snapshot = null;
+			journal.length = 0;
+			return;
+		}
+		carryStatics(unit.statics);
+		for (let index = journal.length - 1; index >= 0; index--) restore(journal[index]);
+		journal.length = 0;
+	};
+
+	const uninstallUnit = (unit) => {
+		if (unit.whole) {
+			uninstallConstructor(unit);
+			return;
+		}
+		const { journal } = unit;
+		for (let index = journal.length - 1; index >= 0; index--) restore(journal[index]);
 		journal.length = 0;
 		if (unit.prototype) reoptimize(unit.host);
 	};
