@@ -29,12 +29,15 @@ import { describe, it, expect } from "vitest";
 // Node-built (filesystem) fixture manifest, injected by the browser config.
 import { manifest, fixtureRel } from "virtual:browser-fixture-manifest";
 
+/** Host grant for the viewer leaf that reads `self.slothlet.pin`, which is the host's by default. */
+const PIN_READ = [{ caller: "viewer.readable", target: "slothlet.pin", effect: "allow" }];
+
 const POLICIES = [
 	{
 		label: "a deny rule on the target",
-		permissions: { policy: "allow", rules: [{ caller: "viewer.**", target: "math.**", effect: "deny" }] }
+		permissions: { policy: "allow", rules: [{ caller: "viewer.**", target: "math.**", effect: "deny" }, ...PIN_READ] }
 	},
-	{ label: "default deny with no rule for the target", permissions: { policy: "deny", rules: [] } }
+	{ label: "default deny with no rule for the target", permissions: { policy: "deny", rules: [...PIN_READ] } }
 ];
 
 describe.each(["eager", "lazy"])("a function's built-in name and length in a browser > %s", (mode) => {
