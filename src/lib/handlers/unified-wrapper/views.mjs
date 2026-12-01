@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:07:40-08:00 (1796112460)
+ *	@Last modified time: 2026-12-01T02:17:24-08:00 (1796120244)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -83,8 +83,19 @@ import { absorbsFrameworkName, isFrameworkInternal } from "#handlers/framework-i
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/views");
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
-const { registryKind, delegateFront, enrollFront, forwardCall, forwardConstruct, objectRoute, recordOf, UNHANDLED, standsForData } =
-	brandRecordInternals("lib/handlers/unified-wrapper/views");
+const {
+	registryKind,
+	delegateFront,
+	enrollFront,
+	forwardCall,
+	forwardConstruct,
+	isBufferKind,
+	objectRoute,
+	recordOf,
+	UNHANDLED,
+	standsForData,
+	viewConstructor
+} = brandRecordInternals("lib/handlers/unified-wrapper/views");
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/views");
 const { markCallerLocked, isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/views");
 
@@ -649,6 +660,31 @@ const SET_COMPARISONS = setFrom([
 const DATA_VIEW_ROUTES = new WeakMap();
 
 /**
+ * The element a static that takes its receiver as argument 0 (`Atomics.*`) names with its index (argument 1), as a
+ * property key: the member that reading or writing the element through the view would name. Null for an index that is
+ * not a number (the language converts it, running the caller's code; the static itself refuses or answers for it).
+ * @param {*} index - The index argument.
+ * @returns {string|null} The key.
+ * @private
+ */
+function elementKey(index) {
+	return typeof index === "number" ? String(index) : null;
+}
+
+/**
+ * A static's arguments with `receiver` as argument 0.
+ * @param {ArrayLike<*>} args - The arguments.
+ * @param {object} receiver - The object the static runs on.
+ * @returns {Array<*>} The arguments to pass.
+ * @private
+ */
+function withReceiver(args, receiver) {
+	const passed = copyList(args);
+	passed[0] = receiver;
+	return passed;
+}
+
+/**
  * The data views {@link selfDataView} built: per value, per reader, per api path.
  * @type {WeakMap<object, WeakMap<object, Map<string, object>>>}
  * @private
@@ -911,6 +947,25 @@ function selfDataView(value, reader, slothlet, parts, through) {
 			const member = Reflect.apply(get, raw, []);
 			if (sharedBuffer !== null && prop === "buffer") return held(member);
 			return memberAt(prop, member);
+		},
+		// A static whose receiver is argument 0 (`Atomics.*`) is, through the view, a read or a write of the element it
+		// names: one that changes it is refused as writing that element through the view is; it runs on the object.
+		static: (entry, args) => {
+			if (entry.access !== "arg0-read") assertWrite(elementKey(args[1]));
+			return result(Reflect.apply(entry.fn, undefined, withReceiver(args, raw)));
+		},
+		// A typed array or `DataView` built over the buffer (D1): the view's reader may not write the buffer, so it is
+		// handed a held view of the one built, which reads the buffer live and refuses every write as this view does.
+		// A subclass or a foreign `new.target` would get an object of its own over the memory, so it is refused as a
+		// write; anyone the write rule lets through gets the language's construct.
+		construct: (name, args, newTarget) => {
+			const native = viewConstructor(name);
+			if (native === undefined || !isBufferKind(registryKind(raw))) return UNHANDLED;
+			if (newTarget !== native) {
+				assertWrite(null);
+				return Reflect.construct(native, withReceiver(args, raw), newTarget);
+			}
+			return selfDataView(Reflect.construct(native, withReceiver(args, raw), native), reader, slothlet, parts);
 		}
 	};
 	view = enrollFront(
@@ -1818,7 +1873,27 @@ function selfView(node, reader, from = null, access = null) {
 						return answer === UNHANDLED ? undefined : answer;
 					},
 					getter: (prop, get, access) =>
-						brandMember(prop, (impl, dataRoute) => (dataRoute ? dataRoute.getter(prop, get, access) : Reflect.apply(get, impl, [])))
+						brandMember(prop, (impl, dataRoute) => (dataRoute ? dataRoute.getter(prop, get, access) : Reflect.apply(get, impl, []))),
+					// A typed array or `DataView` built over the buffer the node holds: as the reader's data view builds it (a held
+					// view for a reader that may not write the buffer, D1), the language's construct for one that may.
+					construct: (name, args, newTarget) => {
+						refuseEnded();
+						if (inner === null) return UNHANDLED;
+						const impl = inner.____slothletInternal.impl;
+						const native = viewConstructor(name);
+						if (native === undefined || !isBufferKind(registryKind(impl))) return UNHANDLED;
+						const dataView = reader === HOST_READER ? impl : selfDataView(impl, reader, slothlet, apiPathParts(inner));
+						const dataRoute = dataView === impl ? undefined : WeakMapMethods.get(DATA_VIEW_ROUTES, dataView);
+						if (dataRoute !== undefined) return dataRoute.construct(name, args, newTarget);
+						return Reflect.construct(native, withReceiver(args, impl), newTarget);
+					},
+					// A static whose receiver is argument 0 (`Atomics.*`): the read of the element it names, then as a method.
+					static: (entry, args) =>
+						brandMember(elementKey(args[1]) ?? entry.prop, (impl, dataRoute) => {
+							if (dataRoute) return dataRoute.static(entry, args);
+							if (entry.access !== "arg0-read" && anyRunOpen()) snapshotBarrier(inner);
+							return Reflect.apply(entry.fn, undefined, withReceiver(args, impl));
+						})
 				};
 	const view = enrollFront(
 		WeakMapMethods.get(capturedViewShadows, node) ?? node,
