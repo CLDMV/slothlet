@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:54-08:00 (1796106594)
+ *	@Last modified time: 2026-11-30T23:53:27-08:00 (1796111607)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -705,12 +705,18 @@ function* runtime_siteFrames(callSites, lean, skip = 0) {
 		const sourceURL = site.getScriptNameOrSourceURL?.() ?? null;
 		const fileName = site.getFileName?.() ?? null;
 		const location = sourceURL ?? fileName;
+		// A registry wrapper's frame stands for the built-in member it wraps: passed over as a builtin's is (MF-1).
+		const builtinWrapper = Boolean(location) && isRegistryPath(runtime_comparableLocation(location).path);
 		if (skip > 0) {
 			// A frame the walk would yield, passed over: whether a site has a location (or an eval origin) alone says that.
-			if (location || (site.isEval?.() && String(site.getEvalOrigin?.() ?? ""))) {
+			if (!builtinWrapper && (location || (site.isEval?.() && String(site.getEvalOrigin?.() ?? "")))) {
 				skip--;
 				gap = false;
 			} else gap = true;
+			continue;
+		}
+		if (builtinWrapper) {
+			gap = true;
 			continue;
 		}
 		if (lean && location) {
@@ -761,13 +767,15 @@ function* runtime_siteFrames(callSites, lean, skip = 0) {
 
 /**
  * Whether a V8 call site is a builtin's (`Reflect.get`, a bound function's target): it has no location and was not
- * evaluated.
+ * evaluated, or it is a brand-patch registry wrapper's, which stands for the built-in it wraps.
  * @param {object} site - A V8 call site.
  * @returns {boolean} True for a builtin's.
  * @private
  */
 function runtime_isBuiltinSite(site) {
-	return !(site.getScriptNameOrSourceURL?.() ?? site.getFileName?.()) && !site.isEval?.();
+	const location = site.getScriptNameOrSourceURL?.() ?? site.getFileName?.();
+	if (location) return isRegistryPath(runtime_comparableLocation(location).path);
+	return !site.isEval?.();
 }
 
 /**
@@ -1313,22 +1321,60 @@ export const FRAMEWORK_DIR = toComparablePath(URLMethods.href(new URL("../../", 
 const FRAMEWORK_PREFIX = FRAMEWORK_DIR + "/";
 
 /**
- * The path of the brand-patch registry's file (#981, S6), when it is another copy's: a brand call made through that
- * copy's wrapper adds a frame from it, which is the framework's, never host code. Null with no registry.
- * @type {string|null}
- * @private
- */
-const REGISTRY_PATH = registryFile === null ? null : toComparablePath(registryFile);
-
-/**
- * Whether a frame's path is slothlet's own code: this copy's sources, or the brand-patch registry's file wherever the
- * copy that made it lives.
+ * Whether a frame's path is slothlet's own code: this copy's sources. A frame of the brand-patch registry's file is not
+ * one: it stands for the built-in member it wraps (see {@link isRegistryPath}).
  * @param {string} path - The frame's comparable path.
  * @returns {boolean} True for a framework frame.
  * @internal
  */
 export function isFrameworkPath(path) {
-	return StringMethods.startsWith(path, FRAMEWORK_PREFIX) || (REGISTRY_PATH !== null && path === REGISTRY_PATH);
+	return StringMethods.startsWith(path, FRAMEWORK_PREFIX) && !isRegistryPath(path);
+}
+
+/**
+ * What a registry's `file` must end with: the registry is always slothlet's own `lib/helpers/builtins-registry.mjs`.
+ * @type {string}
+ * @private
+ */
+const REGISTRY_SUFFIX = "/lib/helpers/builtins-registry.mjs";
+
+/**
+ * The comparable path a registry's `file` names, when it is a file frames may be read as built-in frames from: this
+ * copy's own registry file, or another copy's, inside a package whose `package.json` names `@cldmv/slothlet` (#981,
+ * SF-7). A registry found on the global is trusted for its answers (R8), but never to make an arbitrary file's frames
+ * invisible: any other `file` gives null, and that copy's wrapper frames then read as the file they are in.
+ * @param {*} file - The registry's `file` (a URL or path).
+ * @returns {string|null} Its comparable path, or null.
+ * @private
+ */
+function runtime_acceptedRegistryPath(file) {
+	if (typeof file !== "string" || file === "") return null;
+	const path = toComparablePath(file);
+	if (path === FRAMEWORK_DIR + REGISTRY_SUFFIX) return path;
+	if (!isNode || !StringMethods.endsWith(path, REGISTRY_SUFFIX)) return null;
+	const root = runtime_packageRootOf(path);
+	return root !== null && runtime_packageName(root) === "@cldmv/slothlet" ? path : null;
+}
+
+/**
+ * The registry file's comparable path as {@link runtime_acceptedRegistryPath} accepts it: decided at its first use
+ * (the package lookups it needs are declared further down this file), then kept. `undefined` until then.
+ * @type {string|null|undefined}
+ * @private
+ */
+let registryPath;
+
+/**
+ * Whether a frame's path is the brand-patch registry's file (#981, MF-1): a wrapper's frame stands for the built-in it
+ * wraps, which has no location, so a walk treats it as it treats a builtin's (passed over, marking a gap). Never a
+ * framework frame, or an engine-only chain a module queues through a wrapper would read as slothlet's own work.
+ * @param {string} path - The frame's comparable path.
+ * @returns {boolean} True for a registry frame.
+ * @internal
+ */
+export function isRegistryPath(path) {
+	if (registryPath === undefined) registryPath = runtime_acceptedRegistryPath(registryFile);
+	return registryPath !== null && path === registryPath;
 }
 
 /**
@@ -6553,6 +6599,8 @@ const guarded_isLeafFileFunction = guardInternal(isLeafFileFunction, "isLeafFile
 const guarded_registerLeafFile = guardInternal(registerLeafFile, "registerLeafFile", import.meta.url);
 /** @type {typeof runtime_loadingFileRunning} */
 const guarded_runtime_loadingFileRunning = guardInternal(runtime_loadingFileRunning, "runtime_loadingFileRunning", import.meta.url);
+/** @type {typeof runtime_acceptedRegistryPath} */
+const guarded_runtime_acceptedRegistryPath = guardInternal(runtime_acceptedRegistryPath, "runtime_acceptedRegistryPath", import.meta.url);
 /** @type {typeof runtime_codeWritersOnStack} */
 const guarded_runtime_codeWritersOnStack = guardInternal(runtime_codeWritersOnStack, "runtime_codeWritersOnStack", import.meta.url);
 export {
@@ -6586,6 +6634,7 @@ export {
 	guarded_frameDefiner as frameDefiner,
 	guarded_isLeafFileFunction as isLeafFileFunction,
 	guarded_registerLeafFile as registerLeafFile,
+	guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath,
 	guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack,
 	guarded_runtime_loadingFileRunning as runtime_loadingFileRunning
 };
