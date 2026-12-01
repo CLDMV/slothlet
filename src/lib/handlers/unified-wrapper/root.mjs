@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:07:21-08:00 (1796108841)
+ *	@Last modified time: 2026-12-01T00:18:49-08:00 (1796113129)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -68,7 +68,7 @@ let trustedRootOwn,
 	selfRootView,
 	takeRunWrite,
 	hostOnInstance,
-	asInstance,
+	hostChange,
 	enforceRead,
 	isTerminalData,
 	enforceCodeMember,
@@ -867,11 +867,28 @@ function rootListing(slothlet, target, keys) {
 }
 
 /**
- * The api root's proxy handler, each trap but a call answering as the instance when the host reaches the root through
- * `api` in a run that has a tree of its own (see `hostOnInstance` in the run layer): `api` is the instance's api in a
- * run, so what the host reads and changes through it there is the instance's, at the root and below it. The framework's
- * own namespace (`api.slothlet`) is read as the run reads it, so the host's `api.slothlet.api.add()` and the like act
- * for the run.
+ * The changes the host makes to the root through `api` that reach the instance in a run that has a tree of its own.
+ * @type {object}
+ * @private
+ */
+const ROOT_HOST_CHANGES = {
+	__proto__: null,
+	set: true,
+	defineProperty: true,
+	deleteProperty: true,
+	setPrototypeOf: true,
+	preventExtensions: true
+};
+
+/** The root's own path. @type {Array<string>} @private */
+const EMPTY_PATH = Objects.freeze([]);
+
+/**
+ * The api root's proxy handler, each change the host makes to the root through `api` in a run that has a tree of its own
+ * (see `hostOnInstance` in the run layer) made on the instance's root and on the run's tree's root alike (see `hostChange`
+ * in the run layer): `api` is the instance's api in a run, so the change reaches the instance, and the host reads and
+ * calls what it changed in the run's tree as well. Reads and calls answer from the run's tree. The framework's own
+ * namespace (`api.slothlet`) is the run's, so the host's `api.slothlet.api.add()` and the like act for the run.
  * @param {object} slothlet - The instance.
  * @param {function(): boolean} inRunTree - Whether the root reads a tree a run has of its own.
  * @param {object} handler - The root's handler.
@@ -884,7 +901,7 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 	for (let index = 0, keys = Reflect.ownKeys(handler); index < keys.length; index++) {
 		const name = keys[index];
 		const trap = handler[name];
-		if (name === "apply" || name === "construct") {
+		if (ROOT_HOST_CHANGES[name] !== true) {
 			traps[name] = trap;
 			continue;
 		}
@@ -895,7 +912,9 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 				(typeof b !== "string" || !SetMethods.has(SELF_FRAMEWORK_ROOTS, b)) &&
 				hostOnInstance(slothlet, gate)
 			) {
-				return asInstance(slothlet, () => FunctionMethods.call(trap, handler, a, b, c, d));
+				const change = () => FunctionMethods.call(trap, handler, a, b, c, d);
+				// The root is one proxy over both trees: the change is made through its own trap on each.
+				return hostChange(slothlet, true, change, change, EMPTY_PATH);
 			}
 			return FunctionMethods.call(trap, handler, a, b, c, d);
 		};
@@ -1199,7 +1218,7 @@ export function RootLayer(Base) {
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
 					hostOnInstance = methods.run.hostOnInstance;
-					asInstance = methods.run.asInstance;
+					hostChange = methods.run.hostChange;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					hasOwn = methods.has.own;
 					HOST_READER = methods.views.HOST_READER;

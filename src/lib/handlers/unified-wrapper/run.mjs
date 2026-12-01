@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:07:21-08:00 (1796108841)
+ *	@Last modified time: 2026-12-01T00:18:49-08:00 (1796113129)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -511,7 +511,7 @@ function asRunView(access) {
  * @internal
  */
 function hostOnInstance(slothlet, gate) {
-	if (VIEW_TRAP_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
+	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
 	// A build (the run's tree being made, and what the run kept written into it) and the framework's own changes are not
 	// the host's.
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return false;
@@ -521,6 +521,62 @@ function hostOnInstance(slothlet, gate) {
 	// root, as `api.slothlet.api.add()` does (see asFrameworkOp).
 	if (record.frameworkOps > 0) return false;
 	return isHostRead(gate);
+}
+
+/**
+ * How deep in one of the host's changes through `api` the code running is (see {@link hostChange}): the change is made
+ * on each tree as it is made there, never handed on again.
+ * @type {number}
+ * @private
+ */
+let HOST_CHANGE_DEPTH = 0;
+
+/**
+ * The node at a path of the tree the code running now reads: the api root's member at the path's first name, and each
+ * member below it at the next.
+ * @param {object} slothlet - The instance.
+ * @param {Array<string|symbol>} parts - The path.
+ * @returns {object|Function|undefined} The node, or undefined when the tree has nothing there.
+ * @private
+ */
+function nodeAtPath(slothlet, parts) {
+	let node = slothlet.boundApi;
+	for (let index = 0; index < parts.length; index++) {
+		if (node === null || (typeof node !== "object" && typeof node !== "function")) return undefined;
+		node = node[parts[index]];
+	}
+	return node === null || (typeof node !== "object" && typeof node !== "function") ? undefined : node;
+}
+
+/**
+ * Make one of the host's changes through `api` (a write, a definition, a deletion, a prototype or a closing) in a run
+ * that has a tree of its own, the way the host's `api` answers there: the change goes to the instance, and is made in
+ * the run's tree too, at the same path, when the run's tree has it, so the host reads and calls what it changed in the
+ * run as well. A change the instance refuses is not made in the run.
+ * @param {object} slothlet - The instance.
+ * @param {boolean} onInstance - Whether the node changed is the instance's (else the run's tree's).
+ * @param {function(): boolean} here - The change on the node itself.
+ * @param {function(object): boolean} there - The same change on the other tree's node at the node's path.
+ * @param {Array<string|symbol>} parts - The node's path.
+ * @returns {boolean} What the change on the node itself answered.
+ * @internal
+ */
+function hostChange(slothlet, onInstance, here, there, parts) {
+	HOST_CHANGE_DEPTH++;
+	try {
+		if (onInstance) {
+			const done = asInstance(slothlet, here);
+			if (!done) return done;
+			const node = nodeAtPath(slothlet, parts);
+			if (node !== undefined) there(node);
+			return done;
+		}
+		const node = asInstance(slothlet, () => nodeAtPath(slothlet, parts));
+		if (node !== undefined && !asInstance(slothlet, () => there(node))) return false;
+		return here();
+	} finally {
+		HOST_CHANGE_DEPTH--;
+	}
 }
 
 /**
@@ -2895,6 +2951,7 @@ export function RunLayer(Base) {
 					makeRunSelf,
 					RUN_VIEW_ACCESS,
 					hostOnInstance,
+					hostChange,
 					asInstance,
 					asFrameworkOp,
 					asRunView,
