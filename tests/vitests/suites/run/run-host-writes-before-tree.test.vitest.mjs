@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T10:34:12-08:00 (1796150052)
+ *	@Last modified time: 2026-12-01T11:11:29-08:00 (1796152289)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,10 +37,13 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
 import { makeValues } from "../../../../api_tests/api_test_run_host_writes_before_tree/lib/values.mjs";
+import { READ } from "../../../../api_tests/api_test_run_host_writes_before_tree/lib/closings.mjs";
 
 const FIXTURES = path.resolve(TEST_DIRS.API_TEST_SELF_WRITE_REACH, "..");
 const BASE = path.join(FIXTURES, "api_test_run_host_writes_before_tree", "api");
 const EXTRA = path.join(FIXTURES, "api_test_run_write_copies_extra", "api");
+// A module of its own that closes and reads `data.cfg.nested` through its `self` (mounted before the run).
+const LOOKER = path.join(FIXTURES, "api_test_run_host_writes_before_tree", "looker");
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) => ["full", "partial"].map((isolation) => ({ mode, runtime, isolation })))
@@ -133,6 +136,11 @@ const SELF_CHANGES = {
 	date: [5, 0],
 	bytes: [9, 1]
 };
+
+// The closings `lib/closings.mjs` makes, name → what is read after it, as plain JS reads it, and as it read before it.
+const CLOSINGS = Object.fromEntries(
+	["preventExtensions", "seal", "freeze", "preventExtensionsWrite", "sealWrite", "freezeWrite"].map((name) => [name, SELF_CHANGES[name]])
+);
 
 /**
  * Run `src` with `self` bound to `root`.
@@ -326,6 +334,24 @@ describe.each(CONFIGS)(
 						});
 						expect(seen).toEqual([changed, inTree]);
 						expect(await api.writer.look(name)).toEqual(isolation === "full" ? unchanged : changed);
+					}
+				);
+
+				it.each(Object.entries(CLOSINGS))(
+					"%s through self once the run has its own tree reads back for the same file, another file, another module and the host",
+					async (name, [changed, unchanged]) => {
+						await load();
+						await api.slothlet.api.add("looker", LOOKER, { id: "looker" });
+						const seen = await api.slothlet.context.run({}, async () => {
+							await own(api);
+							await loaded();
+							await api.reader.close(name);
+							return [await api.reader.read(name), await api.writer.read(name), await api.looker.read(name), READ[name](api)];
+						});
+						expect(seen).toEqual([changed, changed, changed, changed]);
+						// The closing is made on the run's tree, which module code from the run writes into instead of the
+						// instance in both modes: the instance's node stays open.
+						expect(await api.reader.read(name)).toEqual(unchanged);
 					}
 				);
 

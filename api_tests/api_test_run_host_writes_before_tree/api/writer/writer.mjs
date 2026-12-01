@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T10:30:56-08:00 (1796149856)
+ *	@Last modified time: 2026-12-01T11:07:34-08:00 (1796152054)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,6 +17,7 @@
  * @fileoverview Module code that reads and writes the `data` module through its own `self`.
  */
 import { self } from "@cldmv/slothlet/runtime";
+import { READ } from "../../lib/closings.mjs";
 
 /**
  * Load the `data` module.
@@ -111,4 +112,14 @@ const LOOKS = {
 export async function look(name) {
 	await self.data.ready();
 	return LOOKS[name]();
+}
+
+/**
+ * Read what a closing of `data.cfg.nested` made, through `self` (see `lib/closings.mjs`).
+ * @param {string} name - The closing.
+ * @returns {Promise<*>} The read.
+ */
+export async function read(name) {
+	await self.data.ready();
+	return READ[name](self);
 }
