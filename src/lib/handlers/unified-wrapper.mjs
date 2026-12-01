@@ -962,21 +962,21 @@ function unwrapSelfView(value) {
 }
 
 /**
- * Forwards to the Root layer's `writes`: this file hands it out (see {@link internals}) before the chain may exist.
+ * Forwards to the Root layer's `treeWrites`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
  */
-function rootWrites(api) {
-	return M.root.writes(api);
+function treeWrites(root) {
+	return M.root.treeWrites(root);
 }
 
 /**
- * Forwards to the Root layer's `keepWrites`: this file hands it out (see {@link internals}) before the chain may exist.
+ * Forwards to the Root layer's `keepTreeWrites`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
  */
-function keepRootWrites(api, writes) {
-	return M.root.keepWrites(api, writes);
+function keepTreeWrites(root, writes) {
+	return M.root.keepTreeWrites(root, writes);
 }
 
 /**
@@ -1952,6 +1952,8 @@ export function internals(consumer) {
 				asFrameworkOp,
 				unwrapSelfView,
 				settleStandInChanges,
+				treeWrites,
+				keepTreeWrites,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind
@@ -2014,8 +2016,8 @@ export function internals(consumer) {
 				settleStandInChanges,
 				frameworkWrite,
 				rootProxy,
-				rootWrites,
-				keepRootWrites,
+				treeWrites,
+				keepTreeWrites,
 				checkpointLoaded,
 				carryRunChanges,
 				takeHandedBuiltins

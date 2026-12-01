@@ -6037,15 +6037,15 @@ export class ApiManager extends ComponentBase {
 		const scope = moduleID ? (cacheManager?.has(moduleID) ? cacheManager.get(moduleID).endpoint : undefined) : apiPath;
 		if (scope !== undefined) await settleStandInChanges(this.slothlet, scope);
 
-		// ModuleID-based reload: rebuild single cache and restore all paths
-		if (moduleID) {
-			await this._reloadByModuleID(moduleID);
-			return;
-		}
-
-		// ApiPath-based reload: rebuild all contributing caches
-		if (apiPath) {
-			await this._reloadByApiPath(apiPath, options);
+		if (moduleID || apiPath) {
+			// What was changed in the tree at runtime stays (#707, #1132): a module's path reloads every file of the module
+			// that holds it, which builds its members again from those files, so the changes made since go back on after.
+			const runtimeWrites = unifiedWrapperOwn.treeWrites(this.slothlet.api);
+			// ModuleID-based reload: rebuild single cache and restore all paths
+			if (moduleID) await this._reloadByModuleID(moduleID);
+			// ApiPath-based reload: rebuild all contributing caches
+			else await this._reloadByApiPath(apiPath, options);
+			unifiedWrapperOwn.keepTreeWrites(this.slothlet.api, runtimeWrites);
 			return;
 		}
 
