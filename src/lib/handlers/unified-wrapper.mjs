@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T12:59:36-08:00 (1796072376)
+ *	@Last modified time: 2026-11-30T23:07:22-08:00 (1796108842)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -759,6 +759,15 @@ function nodeBehind(value) {
  */
 function registerFrameworkMember(member, slothlet, name) {
 	return M.rules.registerFrameworkMember(member, slothlet, name);
+}
+
+/**
+ * Forwards to the Run layer's `asFrameworkOp`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function asFrameworkOp(slothlet, operation) {
+	return M.run.asFrameworkOp(slothlet, operation);
 }
 
 /**
@@ -1881,6 +1890,7 @@ export function internals(consumer) {
 				selfModuleCeilings,
 				selfModuleReader,
 				takeRunWrite,
+				asFrameworkOp,
 				unwrapSelfView,
 				settleStandInChanges,
 				nodeVersion,

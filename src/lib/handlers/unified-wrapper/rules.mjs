@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T15:42:39-08:00 (1795995759)
+ *	@Last modified time: 2026-11-30T23:07:21-08:00 (1796108841)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -63,6 +63,7 @@ import {
 } from "#helpers/intrinsics";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+import { INSTANCE_FIELD } from "#helpers/flow-stores";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
@@ -129,7 +130,9 @@ let trustedRootOwn,
 	isWrapper,
 	isClassInstance,
 	inherits,
-	isPrivateFunctionMember;
+	isPrivateFunctionMember,
+	hostOnInstance,
+	asInstance;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -2015,6 +2018,24 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 }
 
 /**
+ * Whether the code running now is the host's reaching a node of the instance's own tree in a run that has a tree of its
+ * own (see `hostOnInstance` in the run layer): a node of the run's tree, or of a tree the instance no longer has, is not.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @returns {boolean} True when the node answers the access as the instance's.
+ * @private
+ */
+function hostOnInstanceNode(wrapper) {
+	const slothlet = wrapper.____slothlet;
+	const internal = wrapper.____slothletInternal;
+	if (internal.invalid === true || internal.removed === true) return false;
+	if (internal.epoch !== slothlet[INSTANCE_FIELD]("_treeEpoch")) return false;
+	// The framework's own namespace (`api.slothlet`) is the run's, as the root reads it (see hostRootTraps).
+	const apiPath = internal.apiPath;
+	if (typeof apiPath === "string" && (apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet."))) return false;
+	return hostOnInstance(slothlet, wrapper);
+}
+
+/**
  * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
  * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
  * original traps run unchanged; the check is one epoch comparison per trap.
@@ -2037,7 +2058,7 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 		const forward = RESTART_FORWARD_TRAPS[trap];
 		// Fixed arity (no rest/spread): these traps sit on every property access and call, so the
 		// common, non-stale path must not allocate. No trap takes more than four arguments.
-		wrapped[trap] = function slothlet_restartForwardingTrap(a, b, c, d) {
+		const answer = function slothlet_restartForwardingAnswer(a, b, c, d) {
 			if (isRestartStale(wrapper)) {
 				// An access or a caller identity handed to this node is not handed on to the node it forwards to.
 				handedAccessKey = null;
@@ -2046,6 +2067,16 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				return forward(wrapper.___resolveRestartTarget(propChain), a, b, c, d);
 			}
 			return FunctionMethods.call(original, handler, a, b, c, d);
+		};
+		// A call runs where the code calling it runs: in a run that has a tree of its own, on that tree's node.
+		const reachesInstance = trap !== "apply" && trap !== "construct";
+		wrapped[trap] = function slothlet_restartForwardingTrap(a, b, c, d) {
+			// The host reaching a node of the instance's tree through `api` in a run that has a tree of its own reaches the
+			// instance: the node answers as the instance's, and does not forward to the run's tree (see hostOnInstance).
+			if (reachesInstance && wrapper.____slothlet._treeCopies !== 0 && hostOnInstanceNode(wrapper)) {
+				return asInstance(wrapper.____slothlet, () => answer(a, b, c, d));
+			}
+			return answer(a, b, c, d);
 		};
 	}
 	return wrapped;
@@ -2191,6 +2222,8 @@ export function RulesLayer(Base) {
 					nodeAtPath = methods.node.atPath;
 					prototypeGiven = methods.prototype.given;
 					runAsMaker = methods.run.asMaker;
+					hostOnInstance = methods.run.hostOnInstance;
+					asInstance = methods.run.asInstance;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					hasOwn = methods.has.own;
