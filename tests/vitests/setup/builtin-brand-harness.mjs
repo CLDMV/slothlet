@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:46:28-08:00 (1796114788)
+ *	@Last modified time: 2026-12-01T01:42:42-08:00 (1796118162)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,7 +27,8 @@
  * - the member path: the same answer, or the same refusal with the same error;
  * - the plain twin (the row run on a fresh value made by the same table, no slothlet): for every read, and for writes
  *   by a caller who may write (the host, the writer, anyone with permissions off);
- * - the owner's value: unchanged after a write by a caller who may not write;
+ * - the owner's value: unchanged after a write by a caller who may not write (on a handed value and on a member of a
+ *   frozen object, a reader's write follows the member path instead: see `FOLLOWS_MEMBER_PATH`);
  * - the callbacks the row passes: never called with the owner's raw object unless the caller holds it itself.
  * Inside a run, a write is checked against the member path only: a run keeps its writes apart from the owner's value.
  *
@@ -110,7 +111,8 @@ export const ROUTES = [
  * @param {object} rows - The fixture's row module (for the host route).
  * @param {object} row - The row.
  * @param {object} route - A {@link ROUTES} entry.
- * @returns {Promise<object>} `{ member, memberState, brand, brandState, callbackRaw }`.
+ * @returns {Promise<object>} `{ member, memberState, brand, brandState, callbackRaw, holdsRaw, asIs }` (the last
+ *   two on the reader routes only).
  */
 export async function runRoute(api, rows, row, route) {
 	if (route.who !== "host") {
@@ -137,6 +139,16 @@ export async function runRoute(api, rows, row, route) {
 }
 
 /**
+ * Routes on which a reader's write follows the node's own member path rather than a fixed refusal: a value the owner
+ * hands over from a call (a date, regular expression, buffer, typed array, `DataView` or boxed primitive with no member
+ * of its own beyond its kind's is passed on as it is), and a member of the owner's frozen object (the language makes a
+ * frozen object's non-configurable data property answer its own value through any Proxy, so the reader holds the
+ * owner's object itself there). The brand call answers as the member path does on both (B4.3).
+ * @type {ReadonlySet<string>}
+ */
+const FOLLOWS_MEMBER_PATH = new Set(["handed", "frozen"]);
+
+/**
  * Check one row's outcome on one route.
  * @param {object} result - From {@link runRoute}.
  * @param {object} twin - The plain twin's `{ brand, state, initial }`.
@@ -158,6 +170,18 @@ export function checkRow(result, twin, row, route, config, skipState) {
 	} else if (row.access === "read" || mayWrite) {
 		expect(result.brand).toEqual(twin.brand);
 		if (!skipState) expect(result.brandState).toEqual(twin.state);
+	} else if (FOLLOWS_MEMBER_PATH.has(route.route)) {
+		// A reader's write on these two routes is decided as the node's own member path decides it: when the member path
+		// carries the write out, the brand call answers as the plain twin; when it refuses, the brand call refuses too.
+		if (result.member.threw) {
+			expect(result.brand.threw).toBeTruthy();
+			expect(result.brand.code).toBeTruthy();
+			if (row.call === "arg0") expect(result.brand).toEqual(result.member);
+			if (!skipState) expect(result.brandState).toEqual(twin.initial);
+		} else {
+			expect(result.brand).toEqual(twin.brand);
+			if (!skipState) expect(result.brandState).toEqual(twin.state);
+		}
 	} else {
 		expect(result.brand.threw).toBeTruthy();
 		expect(result.brand.code).toBeTruthy();
@@ -323,7 +347,12 @@ export function rawRoutesSuite(names, rows) {
 				} finally {
 					restore();
 				}
-				expect(rows.rawCount(seen)).toBe(0);
+				// Where the reader holds the owner's object itself, its own calls on it are the reader's, as in plain JavaScript,
+				// and are not counted: a member of a frozen object (see FOLLOWS_MEMBER_PATH), and a value of a kind slothlet
+				// passes from one module to another as it is (`asIs`: a date, buffer, boxed primitive and the like with no
+				// member of its own). Any other route on which the reader holds the owner's object is counted.
+				const ownObject = result.holdsRaw && (route.route === "frozen" || result.asIs);
+				if (!ownObject) expect(rows.rawCount(seen)).toBe(0);
 				const skipState = route.route === "handed" && Boolean(rows.NODE_ROUTE_SKIPS[`${row.label}.${row.name}`]);
 				checkRow(result, twins.get(row.id), row, route, config, skipState);
 			});
