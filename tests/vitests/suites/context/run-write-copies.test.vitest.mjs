@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:53-08:00 (1796113193)
+ *	@Last modified time: 2026-12-01T00:56:00-08:00 (1796115360)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,7 +20,8 @@
  * an array, a method or getter sees the run's write and its own writes stay in the run), and once the run ends the
  * instance, and the module's own values, are as they were. The same holds once the run has a tree of its own
  * (`api.slothlet.api.add()` in the run), and in lazy mode for a node the run is the first to reach. Under
- * `isolation: "partial"` and outside any run the writes are kept, as before.
+ * `isolation: "partial"` and outside any run the writes are kept, as before. The host's own changes through `api` in a
+ * run with a tree of its own reach the instance too (#1111), except a write a call makes (`bump()`), which runs in the run.
  *
  * Emitters and EventTargets are shared live objects: a run's changes to them reach the instance.
  *
@@ -106,6 +107,30 @@ function plain(src) {
 }
 
 /**
+ * The writes of the host's code through `api` in a run with a tree of its own that the instance does not get: one made
+ * by a call (`bump()`), which runs in the run, and the ones that change nothing on a plain-JS twin either.
+ * @type {Set<string>}
+ */
+const HOST_WRITES_KEPT_IN_RUN = new Set(["methodWrites", "isArray", "frozenRefused"]);
+
+/**
+ * What the instance answers after the host's code through `api` made `write` in a run with a tree of its own: a fresh
+ * plain-JS twin with the write applied, read with `read`, and that twin's state. A member set on a function node is
+ * kept on the node, as outside a run, so the module's own function keeps its value.
+ * @param {string} name - The write's name.
+ * @param {string} write - The write.
+ * @param {string} read - The read made after the run.
+ * @returns {{read: *, state: object}} The expected read and state.
+ */
+function plainAfterHostWrite(name, write, read) {
+	const values = makeValues();
+	if (!HOST_WRITES_KEPT_IN_RUN.has(name)) new Function("self", `return (${write});`)({ data: values });
+	const state = stateOf(values);
+	if (name === "functionMember") state.fnExtra = stateOf(makeValues()).fnExtra;
+	return { read: new Function("self", `return (${read});`)({ data: values }), state };
+}
+
+/**
  * Run `src` as the host's code with `api` in scope.
  * @param {object} api - The api.
  * @param {string} src - The expression.
@@ -144,7 +169,7 @@ describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — 
 		expect(await api.data.raw()).toEqual(stateOf(makeValues()));
 	}
 
-	describe.each(Object.entries(WRITES))("%s", (_name, [write, read]) => {
+	describe.each(Object.entries(WRITES))("%s", (name, [write, read]) => {
 		it("module code in a run reads its write as plain JS does, and the instance keeps its values", async () => {
 			await load();
 			const seen = await api.slothlet.context.run({}, () => api.writer.evalIn(write));
@@ -162,7 +187,7 @@ describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — 
 			await expectInstanceUnchanged(read);
 		});
 
-		it("the host's code through api in a run with a tree of its own reads its write as plain JS does, and the instance keeps its values", async () => {
+		it("the host's code through api in a run with a tree of its own reads its write as plain JS does, and the write reaches the instance", async () => {
 			await load();
 			const seen = await api.slothlet.context.run({}, async () => {
 				await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
@@ -170,7 +195,11 @@ describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — 
 				return asHost(api, write);
 			});
 			expect(seen).toEqual(plain(write));
-			await expectInstanceUnchanged(read);
+			// The host's change through api goes to the instance as well: after the run it reads as a plain-JS twin with
+			// the write applied.
+			const expected = plainAfterHostWrite(name, write, read);
+			expect(await api.writer.evalIn(read)).toEqual(expected.read);
+			expect(await api.data.raw()).toEqual(expected.state);
 		});
 
 		it("a later run starts from the instance's values", async () => {
