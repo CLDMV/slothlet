@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T18:26:37-08:00 (1795919197)
+ *	@Last modified time: 2026-11-30T22:29:55-08:00 (1796106595)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
+import { engineOf } from "#helpers/builtins-join";
 import { copySourceOf, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
@@ -844,7 +845,7 @@ function prototypeForReader(wrapper, prototype, prop) {
  */
 function prototypeHandleAt(slothlet, prototype, site) {
 	if (!slothlet || prototype === null || typeof prototype !== "object") return prototype;
-	if (util.types.isProxy(prototype) || WeakSetMethods.has(INTRINSICS, prototype) || isSharedValue(prototype)) return prototype;
+	if (util.types.isProxy(prototype) || WeakSetMethods.has(INTRINSICS, engineOf(prototype)) || isSharedValue(prototype)) return prototype;
 	// A prototype no class a node exports owns and holding none of a module's code (an object the host gave a node as
 	// its prototype) is data, and is handed out as it is.
 	if (
@@ -994,7 +995,7 @@ function recordPrototypePath(slothlet, prototype, site) {
 	if (!slothlet || prototype === null || typeof prototype !== "object") return;
 	let record = WeakMapMethods.get(PROTOTYPE_PATHS, prototype);
 	if (record == null ? undefined : MapMethods.has(record.sites, site.key)) return;
-	if (WeakSetMethods.has(INTRINSICS, prototype) || isSharedValue(prototype)) return;
+	if (WeakSetMethods.has(INTRINSICS, engineOf(prototype)) || isSharedValue(prototype)) return;
 	if (record === undefined) WeakMapMethods.set(PROTOTYPE_PATHS, prototype, (record = { slothlet, sites: new Map() }));
 	MapMethods.set(record.sites, site.key, site);
 }

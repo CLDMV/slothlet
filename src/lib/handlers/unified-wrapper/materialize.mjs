@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T07:51:59-08:00 (1796053919)
+ *	@Last modified time: 2026-11-30T22:29:55-08:00 (1796106595)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
+import { enrollFront } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
 	isCompositionLayer,
@@ -41,7 +42,6 @@ import {
 	filterList,
 	Map,
 	MapMethods,
-	NativeProxy,
 	Objects,
 	Reflect,
 	Set,
@@ -909,7 +909,7 @@ export function MaterializeLayer(Base) {
 
 				const target = createNamedProxyTarget(internal.apiPath, "callableProxy");
 				defineProxyInspect(wrapper, target);
-				const newProxy = new NativeProxy(target, withRestartForwarding(internal.proxyHandler, wrapper));
+				const newProxy = enrollFront(target, withRestartForwarding(internal.proxyHandler, wrapper), () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
@@ -958,7 +958,7 @@ export function MaterializeLayer(Base) {
 				const target = Arrays.isArray(internal.impl) ? [] : Objects.create(null);
 				defineProxyInspect(wrapper, target);
 				const traps = withRestartForwarding(handler, wrapper);
-				const newProxy = new NativeProxy(target, traps);
+				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
 				registerProxy(newProxy, wrapper);

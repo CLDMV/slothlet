@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:44:26-08:00 (1795934666)
+ *	@Last modified time: 2026-11-30T22:29:53-08:00 (1796106593)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,6 +31,7 @@
 // browser graph (#123). AsyncResource.bind only captures ALS context under Node — in a browser
 // (live context) bind is identity. loadJson reads package.json for the version (Node only).
 import { segmentsOf } from "#helpers/segments";
+import { enrollFront, objectRoute, registryKind } from "#handlers/unified-wrapper/brand-record";
 import { isNode, AsyncResource, loadJson, util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { TYPE_STATES, isCallableValue, internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
@@ -1266,7 +1267,7 @@ export class ApiBuilder extends ComponentBase {
 				return MapMethods.get(routeCache, routePath);
 			}
 
-			const proxy = new NativeProxy(value, {
+			const routeHandler = {
 				get(target, prop, receiver) {
 					if (typeof prop !== "string") {
 						const result = Reflect.get(target, prop, receiver);
@@ -1528,7 +1529,12 @@ export class ApiBuilder extends ComponentBase {
 					enforceInternalPermission(routePath);
 					return Reflect.construct(target, argArray, newTarget);
 				}
-			});
+			};
+			// A brand call on a namespace value that is a built-in data object runs the language's member on it.
+			const proxy =
+				registryKind(value) === undefined
+					? new NativeProxy(value, routeHandler)
+					: enrollFront(value, routeHandler, () => objectRoute({ raw: () => value }));
 
 			MapMethods.set(routeCache, routePath, markSlothletProxy(proxy));
 			WeakMapMethods.set(routeProxyTargets, proxy, value);

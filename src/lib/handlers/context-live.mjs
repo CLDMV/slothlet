@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-11-30T22:29:53-08:00 (1796106593)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,7 +37,7 @@ import { nativeThen } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { runtime_isClassInstance, internals as classInstanceWrapperInternals } from "#helpers/class-instance-wrapper";
 import {
-	FRAMEWORK_DIR,
+	isFrameworkPath,
 	callerHeldCode,
 	carriesCallerCode,
 	handsOutAsModule,
@@ -1796,7 +1796,7 @@ export class LiveContextManager {
 			let below = [];
 			// Slothlet's own frames are passed over by their path alone, so they are read no further than that.
 			for (const frame of framesOf(frames)) {
-				if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) continue;
+				if (isFrameworkPath(frame.path)) continue;
 				// Code compiled under another module's location runs in a script of its own: it places on nothing (#597).
 				if (isForeignScript(frame)) continue;
 				if (frame.async) syncEnded = true;
@@ -2935,7 +2935,7 @@ export class LiveContextManager {
 		const walk = Arrays.isArray(frames) ? listSteps(frames) : frames[Symbol.iterator]();
 		for (let step = walk.next(); !step.done; step = walk.next()) {
 			const frame = step.value;
-			if (!StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) continue;
+			if (!isFrameworkPath(frame.path)) continue;
 			if (StringMethods.includes(frame.head ?? "", "slothlet_liveRunBody")) return true;
 		}
 		return false;
