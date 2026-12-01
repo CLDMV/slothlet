@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:01:30-08:00 (1796112090)
+ *	@Last modified time: 2026-12-01T08:42:59-08:00 (1796143379)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -441,13 +441,13 @@ function runtime_classStateOf(promise) {
  * yet; otherwise it is one more member, which never reports.
  * @param {Promise<*>} source - A promise, or one of slothlet's views over one.
  * @param {Promise<*>} member - The promise slothlet hands on.
- * @returns {PromiseClassState|undefined} The member's state; undefined when either is not a promise that can be
- *   stamped.
+ * @returns {PromiseClassState|undefined} The member's state; undefined when `source` is not a promise of a class, or
+ *   `member` cannot be stamped.
  * @private
  */
 function runtime_join(source, member) {
 	const from = runtime_classOf(source);
-	if (from === null || member === null || typeof member !== "object") return undefined;
+	if (from === null) return undefined;
 	const existing = runtime_stateOf(member);
 	if (existing !== undefined && !existing.root) return existing;
 	const sourceState = runtime_classStateOf(from);
