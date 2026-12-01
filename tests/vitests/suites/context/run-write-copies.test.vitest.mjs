@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:34-08:00 (1795869094)
+ *	@Last modified time: 2026-12-01T00:19:53-08:00 (1796113193)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -243,21 +243,21 @@ describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — 
 			return api;
 		}
 
-		it.each(["full", "partial"])("closing api in a run (isolation %s) leaves the instance's root open", async (isolation) => {
+		it.each(["full", "partial"])("closing api in a run (isolation %s) closes the instance's root, and the run's", async (isolation) => {
 			await loadRoot();
-			await api.slothlet.context.scope({
+			const seen = await api.slothlet.context.scope({
 				context: {},
 				isolation,
 				fn: async () => {
 					await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
 					Reflect.preventExtensions(api);
+					return [Object.isExtensible(api), Reflect.set(api, "inRun", 1), "inRun" in api];
 				}
 			});
-			expect(Object.isExtensible(api)).toBe(true);
-			api.hostMember = 1;
-			expect(api.hostMember).toBe(1);
-			await api.slothlet.api.add("later", EXTRA, { id: "later" });
-			expect("later" in api).toBe(true);
+			expect(seen).toEqual([false, false, false]);
+			expect(Object.isExtensible(api)).toBe(false);
+			expect(Reflect.set(api, "hostMember", 1)).toBe(false);
+			expect("hostMember" in api).toBe(false);
 		});
 
 		it("a prototype the instance's root was given is kept by the run's copy and by the instance", async () => {
