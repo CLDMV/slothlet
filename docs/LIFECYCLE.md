@@ -259,6 +259,8 @@ Four events mark an instance coming up, going down, and being replaced by [`api.
 
 **After `shutdown`.** A `shutdown` subscriber still runs while the api is up, so it can read the context. Once the teardown finishes, the instance's context is gone: `api.slothlet.context.get()` and `set()` throw `INSTANCE_SHUT_DOWN` (see [CONTEXT-PROPAGATION.md](CONTEXT-PROPAGATION.md#apislothletcontextsetkey-value--setobject)) until a `restart()` brings the instance back. The calls that need a loaded instance, `api.slothlet.api.add()`, `remove()` and `reload()` and `api.slothlet.diag.api()`, throw `INSTANCE_SHUT_DOWN` too; an instance that never loaded gets `INSTANCE_NOT_LOADED`. `restart()` still runs a shut-down instance again.
 
+**Memory after `shutdown`.** A shut-down instance is garbage collected once nothing in your own code holds its `api`. Each instance does leave about 0.8 MB behind in Node's module cache: every instance imports its own copy of the api files (as `?slothlet_instance=…` URLs) so their module-level state stays separate, and Node never unloads an ES module. That cost is per instance created, not a leak, and only matters to a process that creates and drops many instances.
+
 To act once a restart has completed, either declare a `restarted` (or `init`) handler in the `lifecycle` config option, or simply await the call — `await api.slothlet.restart()` resolves after `restarted` has been emitted.
 
 ```javascript
