@@ -401,6 +401,7 @@ try {
 - **[Performance Analysis](https://github.com/CLDMV/slothlet/blob/master/docs/PERFORMANCE.md)** — startup vs runtime benchmarks, memory analysis, materialization cost breakdown
 - **[Hook System](https://github.com/CLDMV/slothlet/blob/master/docs/HOOKS.md)** — 4 types, three-phase subsets, pattern matching, management API
 - **[Permission System](https://github.com/CLDMV/slothlet/blob/master/docs/PERMISSIONS.md)** — rules, glob patterns, self-call bypass, read gating, runtime management
+- **[Built-ins on API Values](https://github.com/CLDMV/slothlet/blob/master/docs/BUILTINS.md)** — `Map.prototype.get.call(node)`, `ArrayBuffer.isView`, typed-array constructors and the other brand-checked built-ins on api nodes and views, and what the process-wide wrappers change
 - **[Permission Conditions](https://github.com/CLDMV/slothlet/blob/master/docs/PERMISSIONS-CONDITIONS.md)** — `condition` field syntax: deep object matching, functions, OR arrays
 - **[Context Propagation](https://github.com/CLDMV/slothlet/blob/master/docs/CONTEXT-PROPAGATION.md)** — per-request isolation, EventEmitter / class propagation, merge strategies
 - **[Lifecycle Events](https://github.com/CLDMV/slothlet/blob/master/docs/LIFECYCLE.md)** — `materialized:complete`, `impl:*` events, subscription API
