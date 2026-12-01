@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:43-08:00 (1795869043)
+ *	@Last modified time: 2026-11-30T08:59:27-08:00 (1796057967)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1129,6 +1129,26 @@ const SELF_BINDINGS = new Map();
 const SELF_CLOSED = new Map();
 
 /**
+ * Whether defining `descriptor` at `prop` on `holder` would change nothing: the member is there, and every attribute
+ * the descriptor gives matches what it holds (a value by `Object.is`, accessors by identity).
+ * @param {object|Function} holder - The object defined on.
+ * @param {PropertyKey} prop - The member.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @returns {boolean} True when the definition changes nothing.
+ * @private
+ */
+function definesNothingNew(holder, prop, descriptor) {
+	const held = Reflect.getOwnPropertyDescriptor(holder, prop);
+	if (held === undefined) return false;
+	const fields = ["configurable", "enumerable", "writable", "get", "set"];
+	for (let index = 0; index < fields.length; index++) {
+		const field = fields[index];
+		if (field in descriptor && descriptor[field] !== held[field]) return false;
+	}
+	return !("value" in descriptor) || ("value" in held && Objects.is(descriptor.value, held.value));
+}
+
+/**
  * The form of `self` an instance's files are given for one runtime file once the instance's api root is closed (#827):
  * a Proxy over the closed root's own target, whose every operation goes through the runtime file's form of `self` (so
  * each read and change is decided as through `self` before), and which answers what the language requires of a closed
@@ -1164,7 +1184,10 @@ function closedSelfForm(form, target) {
 			return Reflect.isExtensible(t) ? keys : Reflect.ownKeys(t);
 		},
 		getOwnPropertyDescriptor: (_, prop) => describe(prop, Reflect.getOwnPropertyDescriptor(form, prop)),
-		defineProperty: (_, prop, descriptor) => Reflect.defineProperty(form, prop, descriptor),
+		// A definition that changes nothing the closed root holds fixed (sealing or freezing `self` once the host has done the
+		// same to `api`) is no change, as on any object already closed that way (#828).
+		defineProperty: (t, prop, descriptor) =>
+			(!Reflect.isExtensible(t) && definesNothingNew(t, prop, descriptor)) || Reflect.defineProperty(form, prop, descriptor),
 		deleteProperty: (_, prop) => Reflect.deleteProperty(form, prop),
 		set: (_, prop, value) => Reflect.set(form, prop, value),
 		getPrototypeOf: (t) => (Reflect.isExtensible(t) ? Reflect.getPrototypeOf(form) : Reflect.getPrototypeOf(t)),
