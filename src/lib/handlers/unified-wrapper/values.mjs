@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:40-08:00 (1795869040)
+ *	@Last modified time: 2026-11-30T12:59:00-08:00 (1796072340)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -536,6 +536,192 @@ const ENGINE_DATA_PROTOTYPES = setFrom(
 );
 
 /**
+ * The members of each of {@link ENGINE_DATA_PROTOTYPES} as the language defines them, taken when this file loads, before
+ * any module's code runs: a node answers an engine member of the object it fronts from these, so a module that changes
+ * a built-in's method or getter on its prototype never has its function run on another module's object.
+ * @type {WeakMap<object, Map<string|symbol, PropertyDescriptor>>}
+ * @private
+ */
+const ENGINE_MEMBERS = new WeakMap();
+
+/**
+ * The iterator prototypes the language's data objects hand out, with their `next` as the language defines it, taken
+ * when this file loads (see {@link ENGINE_MEMBERS}).
+ * @type {WeakMap<object, Function>}
+ * @private
+ */
+const ENGINE_ITERATOR_NEXT = new WeakMap();
+
+/**
+ * The language's own `Symbol.species` getters of its constructors, by constructor, taken when this file loads.
+ * @type {WeakMap<Function, PropertyDescriptor>}
+ * @private
+ */
+const ENGINE_SPECIES = new WeakMap();
+
+/**
+ * The language's own constructors of {@link ENGINE_DATA_PROTOTYPES}, and the typed arrays' shared one: a
+ * `Symbol.species` one of them did not have when this file loaded is a module's addition.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const ENGINE_CONSTRUCTORS = new WeakSet();
+
+{
+	for (let index = 0, list = setToArray(ENGINE_DATA_PROTOTYPES); index < list.length; index++) {
+		const proto = list[index];
+		const members = new Map();
+		for (let at = 0, keys = Reflect.ownKeys(proto); at < keys.length; at++)
+			MapMethods.set(members, keys[at], Reflect.getOwnPropertyDescriptor(proto, keys[at]));
+		WeakMapMethods.set(ENGINE_MEMBERS, proto, members);
+		const ctor = MapMethods.get(members, "constructor")?.value;
+		if (typeof ctor === "function") WeakSetMethods.add(ENGINE_CONSTRUCTORS, ctor);
+		const species = typeof ctor === "function" ? Reflect.getOwnPropertyDescriptor(ctor, Symbol.species) : undefined;
+		if (species !== undefined) WeakMapMethods.set(ENGINE_SPECIES, ctor, species);
+	}
+	const typedArray = Reflect.getPrototypeOf(Uint8Array);
+	WeakSetMethods.add(ENGINE_CONSTRUCTORS, typedArray);
+	const typedSpecies = Reflect.getOwnPropertyDescriptor(typedArray, Symbol.species);
+	if (typedSpecies !== undefined) WeakMapMethods.set(ENGINE_SPECIES, typedArray, typedSpecies);
+	const iterators = [
+		Reflect.getPrototypeOf(new Map()[Symbol.iterator]()),
+		Reflect.getPrototypeOf(new Set()[Symbol.iterator]()),
+		Reflect.getPrototypeOf(new Uint8Array(0)[Symbol.iterator]())
+	];
+	for (let index = 0; index < iterators.length; index++) {
+		const next = Reflect.getOwnPropertyDescriptor(iterators[index], "next")?.value;
+		if (typeof next === "function") WeakMapMethods.set(ENGINE_ITERATOR_NEXT, iterators[index], next);
+	}
+}
+
+/**
+ * Where a member a data object answers comes from, along its chain: the descriptor the language gave it when the
+ * prototype holding it is one of {@link ENGINE_DATA_PROTOTYPES}, `null` for a member that prototype did not have then (a
+ * module's addition), and `undefined` when no such prototype holds it.
+ * @param {object} value - The data object.
+ * @param {PropertyKey} prop - The member's key.
+ * @returns {PropertyDescriptor|null|undefined} The descriptor, null, or undefined.
+ * @private
+ */
+function engineDescriptor(value, prop) {
+	for (let proto = value; proto !== null; proto = Reflect.getPrototypeOf(proto)) {
+		if (!hasOwn(proto, prop)) continue;
+		const members = WeakMapMethods.get(ENGINE_MEMBERS, proto);
+		if (members === undefined) return undefined;
+		return MapMethods.get(members, prop) ?? null;
+	}
+	return undefined;
+}
+
+/**
+ * The descriptor of the member `prop` a holder along a value's chain has, read as the language defined it when the
+ * holder is one of {@link ENGINE_DATA_PROTOTYPES} and the language defined `prop` there: a member a module put in its
+ * place is answered as the language's own. Any other holder's member, and one the language's prototype no longer holds,
+ * is its own descriptor.
+ * @param {object} holder - The holder.
+ * @param {PropertyKey} prop - The member's key.
+ * @returns {PropertyDescriptor|undefined} The descriptor.
+ * @internal
+ */
+function engineOwnDescriptor(holder, prop) {
+	const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
+	if (descriptor === undefined) return undefined;
+	const members = WeakMapMethods.get(ENGINE_MEMBERS, holder);
+	return (members === undefined ? undefined : MapMethods.get(members, prop)) ?? descriptor;
+}
+
+/**
+ * The value of an engine member of a data object as the language defines it (see {@link ENGINE_MEMBERS}): its
+ * method, or what its getter answers run on the object. A member another realm's prototype holds is read as it is.
+ * @param {object} value - The data object.
+ * @param {PropertyKey} prop - The member's key, one {@link isEngineMember} answers true for.
+ * @returns {*} The member.
+ * @internal
+ */
+function engineMemberValue(value, prop) {
+	const descriptor = engineDescriptor(value, prop);
+	if (descriptor === undefined || descriptor === null) return Reflect.get(value, prop, value);
+	if ("value" in descriptor) return descriptor.value;
+	return typeof descriptor.get === "function" ? Reflect.apply(descriptor.get, value, []) : undefined;
+}
+
+/**
+ * The `next` of an iterator a data object's method handed out, as the language defines it for the language's own
+ * iterators (see {@link ENGINE_ITERATOR_NEXT}); any other iterator's own.
+ * @param {object} iterator - The iterator.
+ * @param {boolean} [engineOnly=false] - Answer only the language's own `next`, undefined for any other iterator.
+ * @returns {*} Its `next`.
+ * @internal
+ */
+function engineIteratorNext(iterator, engineOnly = false) {
+	for (let proto = iterator; proto !== null; proto = Reflect.getPrototypeOf(proto)) {
+		const next = WeakMapMethods.get(ENGINE_ITERATOR_NEXT, proto);
+		if (next !== undefined) return next;
+		if (!hasOwn(proto, "next")) continue;
+		return engineOnly ? undefined : Reflect.get(iterator, "next", iterator);
+	}
+	return undefined;
+}
+
+/**
+ * The constructor a typed array's `subarray` builds its part with, as the language's own members decide it: the
+ * array's `constructor` and that constructor's `Symbol.species`, each read from what the language defined when the
+ * member is the language's, and as it is when the array's own class defines it.
+ * @param {object} array - The typed array.
+ * @returns {Function|undefined} The constructor, or undefined when it is not one.
+ * @private
+ */
+function engineSpeciesOf(array) {
+	const ctorDescriptor = engineDescriptor(array, "constructor");
+	const ctor = ctorDescriptor === undefined || ctorDescriptor === null ? Reflect.get(array, "constructor", array) : ctorDescriptor.value;
+	if (typeof ctor !== "function") return undefined;
+	for (let holder = ctor; holder !== null; holder = Reflect.getPrototypeOf(holder)) {
+		// The language's constructor answers with its own species, whatever a module put on it since.
+		const engine = WeakSetMethods.has(ENGINE_CONSTRUCTORS, holder);
+		const species = engine
+			? WeakMapMethods.get(ENGINE_SPECIES, holder)
+			: hasOwn(holder, Symbol.species)
+				? Reflect.getOwnPropertyDescriptor(holder, Symbol.species)
+				: undefined;
+		if (species === undefined) continue;
+		const answer =
+			"value" in species ? species.value : typeof species.get === "function" ? Reflect.apply(species.get, ctor, []) : undefined;
+		return answer === undefined || answer === null ? ctor : answer;
+	}
+	return ctor;
+}
+
+/**
+ * A typed array's `subarray`, built with the constructor the language's own members decide (see
+ * {@link engineSpeciesOf}), as the language's `subarray` builds it: a module that changed `Symbol.species` or a
+ * `constructor` on the language's constructors is never handed another module's buffer.
+ * @param {object} array - The typed array.
+ * @param {Array<*>} args - `begin` and `end`.
+ * @returns {object} The part, over the same buffer.
+ * @internal
+ */
+function engineSubarray(array, args) {
+	const Species = engineSpeciesOf(array);
+	const length = engineMemberValue(array, "length");
+	// An index as the language reads one: a whole number, counted from the end when negative, kept within the array.
+	const relative = (value, fallback) => {
+		if (value === undefined) return fallback;
+		const number = Number(value);
+		if (number !== number) return 0;
+		if (number === Infinity) return length;
+		if (number === -Infinity) return 0;
+		const whole = number - (number % 1);
+		if (whole < 0) return length + whole > 0 ? length + whole : 0;
+		return whole < length ? whole : length;
+	};
+	const begin = relative(args[0], 0);
+	const end = relative(args[1], length);
+	const size = engineMemberValue(array, "BYTES_PER_ELEMENT");
+	const offset = engineMemberValue(array, "byteOffset") + begin * size;
+	return Reflect.construct(Species, [engineMemberValue(array, "buffer"), offset, end > begin ? end - begin : 0]);
+}
+
+/**
  * Whether `fn` is one of the engine's own functions: its source is not code, and it is no bound function, which
  * reports itself the same way.
  * @param {Function} fn - A function.
@@ -562,7 +748,9 @@ function isNativeFunction(fn) {
 function isEngineMember(value, prop) {
 	for (let proto = value; proto !== null; proto = Reflect.getPrototypeOf(proto)) {
 		if (!hasOwn(proto, prop)) continue;
-		if (SetMethods.has(ENGINE_DATA_PROTOTYPES, proto)) return true;
+		// A member the language's prototype holds is the language's only if the language defined it there: one a module
+		// added since is the module's code.
+		if (SetMethods.has(ENGINE_DATA_PROTOTYPES, proto)) return MapMethods.has(WeakMapMethods.get(ENGINE_MEMBERS, proto), prop);
 		// Another realm's own prototype: its constructor is the engine's, never code a module wrote.
 		const ctor = Reflect.getOwnPropertyDescriptor(proto, "constructor")?.value;
 		return proto !== value && typeof ctor === "function" && ctor.prototype === proto && isNativeFunction(ctor);
@@ -667,7 +855,7 @@ function frontedDataMember(wrapper, prop) {
 	let holder = impl;
 	while (holder !== null && !hasOwn(holder, prop)) holder = Reflect.getPrototypeOf(holder);
 	if (holder === null || holder === impl || holder === Objects.prototype || !isEngineMember(impl, prop)) return NODE_MEMBER;
-	const member = Reflect.get(impl, prop, impl);
+	const member = engineMemberValue(impl, prop);
 	if (typeof member !== "function") return member;
 	let byObject = WeakMapMethods.get(SELF_DATA_METHODS, impl);
 	if (!byObject) {
@@ -2631,6 +2819,10 @@ export function ValuesLayer(Base) {
 					enginePromise: isEnginePromise,
 					errorValue: isErrorValue,
 					engineMember: isEngineMember,
+					engineMemberValue,
+					engineOwnDescriptor,
+					engineIteratorNext,
+					engineSubarray,
 					apiNode: isApiNode,
 					terminalData: isTerminalData,
 					privateFunctionMember: isPrivateFunctionMember,
