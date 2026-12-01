@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T07:16:06-08:00 (1796051766)
+ *	@Last modified time: 2026-12-01T03:42:30-08:00 (1796125350)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1647,6 +1647,18 @@ export function TrapsLayer(Base) {
 							if (typeof answered !== "function") return wrapper.___createChildWrapper(prop, answered) ?? answered;
 							if (nodeRefOf(FUNCTION_NODES, wrapper.____slothlet, answered) !== undefined) return wrapper.___functionNodeFor(answered);
 							return instanceClassNode(wrapper, answered) ?? answered;
+						}
+						// A built-in data object, or an object a module's file exports, answers the `constructor` its prototype holds,
+						// as the value does (#1124): read off the prototype the node reports to this reader, so it hands out nothing
+						// a read of that prototype does not. One with no prototype has none, as the value has none.
+						if (
+							constructorImpl !== null &&
+							typeof constructorImpl === "object" &&
+							!ownsPrototype(wrapper) &&
+							(holdsDataKind(constructorImpl) || moduleObjectOf(wrapper) !== null)
+						) {
+							const reported = reportedPrototype(target, () => kept);
+							return reported === null ? undefined : Reflect.get(reported, prop, reported);
 						}
 						// A namespace given another prototype reads its `constructor` from there, through the member read below.
 						const constructorFrom = wrapper.___nodeInherits(prop);
