@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:36:40-08:00 (1796135800)
+ *	@Last modified time: 2026-12-01T07:18:23-08:00 (1796138303)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1094,6 +1094,7 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					if (runSink !== null) return runSink({ op: "delete" });
 					const held = Objects.hasOwn(slothlet.api, prop);
 					if (!Reflect.deleteProperty(slothlet.api, prop)) return false;
+					noteRootWrite(slothlet, slothlet.api, prop, false);
 					if (!held && Reflect.isExtensible(target)) return true;
 					return Reflect.deleteProperty(target, prop);
 				},
