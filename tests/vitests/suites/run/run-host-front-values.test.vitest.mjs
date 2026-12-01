@@ -236,6 +236,86 @@ describe.each(CONFIGS)(
 			expect([...api.data.map.keys()]).toEqual(["a"]);
 		});
 
+		// Outside the run whose tree holds its copy, a front stands for the instance's object at its path: read as the code
+		// using it reads that object (the instance's itself outside runs, a run's own copy of it in a run).
+		it("a front stored inside a value the host writes reads the instance's object after the run", async () => {
+			const api = await load();
+			await inOwnTree(api, async () => {
+				api.data.x = { m: api.data.map };
+				api.data.map.set("h", 1);
+				await api.writer.write("map", "modw");
+			});
+			const h = makeValues();
+			h.x = { m: h.map };
+			h.map.set("h", 1);
+			expect([...api.data.x.m.keys()]).toEqual([...h.x.m.keys()]);
+			api.data.x.m.set("late", 1);
+			h.x.m.set("late", 1);
+			expect([...api.data.map.keys()]).toEqual([...h.map.keys()]);
+			expect([...api.data.x.m.keys()]).toEqual([...h.map.keys()]);
+			expect(api.data.x.m.has("modw")).toBe(false);
+		});
+
+		it("a front the host keeps reads and writes the instance's object after the run", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, async () => {
+				const map = api.data.map;
+				await api.writer.write("map", "modw");
+				return map;
+			});
+			expect([...kept.keys()]).toEqual(["a"]);
+			expect(kept.set("z", 1) === kept).toBe(true);
+			expect(Map.prototype.set.call(kept, "y", 2) === kept).toBe(true);
+			expect([...api.data.map.keys()]).toEqual(["a", "z", "y"]);
+			expect([...kept.keys()]).toEqual(["a", "z", "y"]);
+			expect([kept.size, kept.has("y"), Object.keys(kept), "size" in kept]).toEqual([3, true, [], true]);
+		});
+
+		it("a front the host keeps, used in another run with a tree of its own, writes the instance and that run's copy", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => api.data.map);
+			const seen = await inOwnTree(api, async () => {
+				kept.set("r2", 1);
+				return { host: [...api.data.map.keys()], self: await api.writer.keys(), kept: [...kept.keys()] };
+			});
+			expect(seen).toEqual({ host: ["a", "r2"], self: ["a", "r2"], kept: ["a", "r2"] });
+			expect([...api.data.map.keys()]).toEqual(["a", "r2"]);
+		});
+
+		it("a front the host keeps, used in another run without a tree of its own, writes the instance", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => api.data.map);
+			const seen = await api.slothlet.context.run({}, () => {
+				kept.set("r2", 1);
+				return [...api.data.map.keys()];
+			});
+			expect(seen).toEqual(["a", "r2"]);
+			expect([...api.data.map.keys()]).toEqual(["a", "r2"]);
+		});
+
+		it("a front module code keeps writes its run's copy in another run, and the instance outside runs", async () => {
+			const api = await load();
+			await inOwnTree(api, () => api.writer.keep(api.data.map));
+			const inRun = await inOwnTree(api, () => api.writer.useKept("inRun"));
+			expect(inRun).toEqual(["a", "inRun"]);
+			expect([...api.data.map.keys()]).toEqual(["a"]);
+			expect(await api.writer.useKept("outside")).toEqual(["a", "outside"]);
+			expect([...api.data.map.keys()]).toEqual(["a", "outside"]);
+		});
+
+		it("a front over a value only the run held reads as an empty one after the run", async () => {
+			const api = await load();
+			const fresh = await inOwnTree(api, async () => {
+				await api.writer.writeFresh("m");
+				const front = api.data.fresh;
+				return { front, inside: [...front.keys()] };
+			});
+			expect(fresh.inside).toEqual(["m"]);
+			expect([...fresh.front.keys()]).toEqual([]);
+			expect(fresh.front instanceof Map).toBe(true);
+			expect("fresh" in api.data).toBe(false);
+		});
+
 		it("module code's writes in a nested run with a tree of its own, opened in a run without one, stay in that run", async () => {
 			const api = await load();
 			const seen = await api.slothlet.context.run({}, async () => {

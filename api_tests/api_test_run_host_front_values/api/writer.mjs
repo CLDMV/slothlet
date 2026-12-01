@@ -60,3 +60,35 @@ export function put(map, key) {
 	map.set(key, 1);
 	return true;
 }
+
+let kept = null;
+
+/**
+ * Keep a value the caller hands over, for {@link useKept}.
+ * @param {*} value - The value.
+ * @returns {boolean} True.
+ */
+export function keep(value) {
+	kept = value;
+	return true;
+}
+
+/**
+ * Add a key to the `Map` {@link keep} kept, and read its keys.
+ * @param {string} key - The key.
+ * @returns {Array<*>} The keys.
+ */
+export function useKept(key) {
+	kept.set(key, 1);
+	return [...kept.keys()];
+}
+
+/**
+ * Write a new `Map` holding `key` at `data.fresh` through `self`.
+ * @param {string} key - The key.
+ * @returns {boolean} True.
+ */
+export function writeFresh(key) {
+	self.data.fresh = new Map([[key, 1]]);
+	return true;
+}
