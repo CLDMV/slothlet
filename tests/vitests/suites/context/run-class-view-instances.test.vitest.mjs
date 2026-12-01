@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:47:58-08:00 (1796118478)
+ *	@Last modified time: 2026-12-01T02:03:07-08:00 (1796119387)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -137,22 +137,16 @@ const HELD_VAULT_EXPECTED = { ...HELD_VAULT_TWIN, counted: 1 };
 
 /**
  * What a read of an instance made before the run is checked on, leaving out what differs from plain JavaScript outside
- * any run as well. In the async runtime an instance handed to its class's own file and back is not the same object
- * (#1121). With the permission system on, the class's own file handed an instance another module's node holds reads it
- * as no instance of the class (`instanceof`, its prototype).
+ * any run as well: in the async runtime an instance handed to its class's own file and back is not the same object
+ * (#1121).
  * @param {object} seen - What was read.
  * @param {string} runtime - The runtime.
- * @param {boolean} permissionsOn - Whether the permission system is on.
  * @returns {object} What is compared.
  */
-const comparedHeld = (seen, runtime, permissionsOn) => {
+const comparedHeld = (seen, runtime) => {
 	if (seen === null || typeof seen !== "object") return seen;
 	const rest = { ...seen };
 	if (runtime === "async") delete rest.backIsSame;
-	if (permissionsOn) {
-		delete rest.instanceInDefiningFile;
-		delete rest.protoInDefiningFile;
-	}
 	return rest;
 };
 
@@ -179,17 +173,13 @@ const ACROSS_PERMISSIONS = [
 	["permissions on (fast), no grant", { permissions: { caller: { attribution: "fast" } } }, ACROSS_REFUSED, VAULT_ACROSS_REFUSED]
 ];
 
-// The permission configurations for an instance made before the run. The last entry says for which maker of the
-// instance the node holds the instance itself. With "precise" attribution, and with "fast" for an instance a module set
-// without a grant to write the class's module, the node holds the stand-in or view the module was handed instead: a
-// `#private` method called through it throws outside any run, and a run's write through it reaches the instance. Those
-// rows are left out until that is fixed.
+// The permission configurations for an instance made before the run.
 const HELD_PERMISSIONS = [
-	["permissions off", {}, () => true],
-	["permissions on (precise), a write grant", { permissions: { rules: GRANT } }, () => false],
-	["permissions on (fast), a write grant", { permissions: { rules: GRANT, caller: { attribution: "fast" } } }, () => true],
-	["permissions on (precise), no grant", { permissions: {} }, () => false],
-	["permissions on (fast), no grant", { permissions: { caller: { attribution: "fast" } } }, (by) => by === "host"]
+	["permissions off", {}],
+	["permissions on (precise), a write grant", { permissions: { rules: GRANT } }],
+	["permissions on (fast), a write grant", { permissions: { rules: GRANT, caller: { attribution: "fast" } } }],
+	["permissions on (precise), no grant", { permissions: {} }],
+	["permissions on (fast), no grant", { permissions: { caller: { attribution: "fast" } } }]
 ];
 
 let api;
@@ -304,8 +294,7 @@ describe.each(matrix)("an instance a run constructs through its view of a class 
 		});
 	});
 
-	describe.each(HELD_PERMISSIONS)("made before the run, %s", (_label, options, heldItself) => {
-		const permissionsOn = options.permissions !== undefined;
+	describe.each(HELD_PERMISSIONS)("made before the run, %s", (_label, options) => {
 		describe.each([
 			["by the host through api", "host"],
 			["by another module", "maker"]
@@ -332,36 +321,30 @@ describe.each(matrix)("an instance a run constructs through its view of a class 
 					return { account: "madeAccount", vault: "madeVault" };
 				}
 
-				it.skipIf(!heldItself(by))(
-					"an Account: its methods work, the class's own file sees it, and a public write stays in the run",
-					async () => {
-						const keys = await keep();
-						const seen = await inRun(api, ownTree, () => api.maker.m.heldAccount(keys.account));
-						expect(comparedHeld(seen, runtime, permissionsOn)).toEqual(comparedHeld(HELD_ACCOUNT_TWIN, runtime, permissionsOn));
-						const after = api.maker.box.held[keys.account];
-						expect(after.tag).toBeUndefined();
-						expect(after.describe()).toBeUndefined();
-						expect(after instanceof api.victim.v.Account).toBe(true);
-						expect(classesAfter(api)).toEqual(UNCHANGED);
-					}
-				);
+				it("an Account: its methods work, the class's own file sees it, and a public write stays in the run", async () => {
+					const keys = await keep();
+					const seen = await inRun(api, ownTree, () => api.maker.m.heldAccount(keys.account));
+					expect(comparedHeld(seen, runtime)).toEqual(comparedHeld(HELD_ACCOUNT_TWIN, runtime));
+					const after = api.maker.box.held[keys.account];
+					expect(after.tag).toBeUndefined();
+					expect(after.describe()).toBeUndefined();
+					expect(after instanceof api.victim.v.Account).toBe(true);
+					expect(classesAfter(api)).toEqual(UNCHANGED);
+				});
 
-				it.skipIf(!heldItself(by))(
-					"a class with #private fields: its methods find the fields, me() is the run's view, and a public write stays in the run",
-					async () => {
-						const keys = await keep();
-						const seen = await inRun(api, ownTree, () => api.maker.m.heldVault(keys.vault));
-						expect(comparedHeld(seen, runtime, permissionsOn)).toEqual(comparedHeld(HELD_VAULT_EXPECTED, runtime, permissionsOn));
-						const after = api.maker.box.held[keys.vault];
-						expect(after.n).toBe(1);
-						expect(after.count()).toBe(1);
-						expect(after.reveal()).toBe(7);
-						expect(after instanceof api.victim.v.Vault).toBe(true);
-						expect(classesAfter(api)).toEqual(UNCHANGED);
-					}
-				);
+				it("a class with #private fields: its methods find the fields, me() is the run's view, and a public write stays in the run", async () => {
+					const keys = await keep();
+					const seen = await inRun(api, ownTree, () => api.maker.m.heldVault(keys.vault));
+					expect(comparedHeld(seen, runtime)).toEqual(comparedHeld(HELD_VAULT_EXPECTED, runtime));
+					const after = api.maker.box.held[keys.vault];
+					expect(after.n).toBe(1);
+					expect(after.count()).toBe(1);
+					expect(after.reveal()).toBe(7);
+					expect(after instanceof api.victim.v.Vault).toBe(true);
+					expect(classesAfter(api)).toEqual(UNCHANGED);
+				});
 
-				it.skipIf(!heldItself(by))("a class with #private fields: its methods hand back no more in the run than outside it", async () => {
+				it("a class with #private fields: its methods hand back no more in the run than outside it", async () => {
 					const keys = await keep();
 					const outside = await api.maker.m.handOutHeld(keys.vault);
 					const inside = await inRun(api, ownTree, () => api.maker.m.handOutHeld(keys.vault));
