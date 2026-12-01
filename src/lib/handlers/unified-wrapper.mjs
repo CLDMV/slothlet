@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:24:30-08:00 (1796048670)
+ *	@Last modified time: 2026-12-01T02:28:06-08:00 (1796120886)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -121,7 +121,7 @@ const { markFrameworkInternal, versionDispatcherRecord } = frameworkInternalsInt
 
 const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrapper");
 
-const { setCloneViewReader, setCloneNodeReader } = cloneContextInternals("lib/handlers/unified-wrapper");
+const { setCloneModuleProxyReader, setCloneViewReader, setCloneNodeReader } = cloneContextInternals("lib/handlers/unified-wrapper");
 
 const { setFunctionSourceReader } = functionSourceContextInternals("lib/handlers/unified-wrapper");
 
@@ -308,7 +308,13 @@ setHandedOutCheck(
 	(value) =>
 		value !== null &&
 		(typeof value === "object" || typeof value === "function") &&
-		(WeakMapMethods.has(STAND_IN_RECORDS, value) || WeakMapMethods.has(CROSSINGS, value) || isPrototypeHandle(value))
+		(WeakMapMethods.has(STAND_IN_RECORDS, value) ||
+			WeakMapMethods.has(CROSSINGS, value) ||
+			// A run's view of an instance is handed out as the reader holds the object behind it (see `constructedView`).
+			WeakMapMethods.has(RUN_INSTANCE_VIEWS, value) ||
+			// A view handed back to the caller that handed it is already the caller's (#1122).
+			isCallerView(value) ||
+			isPrototypeHandle(value))
 );
 
 // A crossing view of the class prototype guard stands for the value too: what the caller handed is what is looked into.
@@ -370,6 +376,35 @@ setFunctionSourceReader((value) => {
 	const original = WeakMapMethods.get(STAND_IN_RECORDS, behind)?.original ?? (behind !== value ? behind : undefined);
 	return typeof original === "function" ? original : undefined;
 });
+
+// The platform's cloning functions refuse a module's own Proxy wherever it sits in a value (#1096): the reader answers the
+// module's Proxy a value is, or the one a stand-in slothlet handed out stands for (with the permission system on, a
+// module's Proxy reaches another module as a stand-in).
+setCloneModuleProxyReader((value) => {
+	// Before any node is made there is no module value to tell apart.
+	if (isModuleProxy === undefined) return undefined;
+	// A view slothlet made over a module's value (a self member view, a crossing) stands for that value: the module's Proxy
+	// it stands for is refused, anything else is copied through the view as before. A run's view is its own copy.
+	const selfRecord = WeakMapMethods.get(SELF_MEMBER_VIEWS, value);
+	if (selfRecord !== undefined) return moduleProxyIn(selfRecord.value);
+	const crossing = WeakMapMethods.get(CROSSINGS, value);
+	if (crossing !== undefined) return moduleProxyIn(crossing.original);
+	if (WeakMapMethods.has(RUN_VIEWS, value) || isRawRunView(value)) return undefined;
+	return moduleProxyIn(value);
+});
+
+/**
+ * The module's own Proxy a value is, or that a stand-in slothlet handed out for it stands for (#1096).
+ * @param {*} value - The value.
+ * @returns {object|undefined} The module's Proxy, or undefined for anything else.
+ * @private
+ */
+function moduleProxyIn(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
+	if (isModuleProxy(value)) return isCompositionLayer(value) ? layerUnderlying(value) : value;
+	const original = WeakMapMethods.get(STAND_IN_RECORDS, value)?.original;
+	return original !== undefined && isModuleProxy(original) ? original : undefined;
+}
 
 // The platform's cloning functions copy an api node's data too (#751): member by member through the node (or the view
 // of it the caller holds), so each read is the node's own, with its checks, and the module's object is never handed over.
@@ -651,6 +686,7 @@ var M;
 
 /** Bindings of the layers this file's own code uses, taken from the method table when the chain is registered. */
 let isPrototypeHandle,
+	isModuleProxy,
 	RUN_VIEWS,
 	SELF_MEMBER_VIEWS,
 	inherits,
@@ -671,6 +707,8 @@ let isPrototypeHandle,
 	implToAdopt,
 	knownPrototype,
 	CROSSINGS,
+	RUN_INSTANCE_VIEWS,
+	isCallerView,
 	uncross,
 	viewedNodeWrapper,
 	holdsSlottedData,
@@ -759,6 +797,15 @@ function nodeBehind(value) {
  */
 function registerFrameworkMember(member, slothlet, name) {
 	return M.rules.registerFrameworkMember(member, slothlet, name);
+}
+
+/**
+ * Forwards to the Run layer's `asFrameworkOp`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function asFrameworkOp(slothlet, operation) {
+	return M.run.asFrameworkOp(slothlet, operation);
 }
 
 /**
@@ -894,6 +941,24 @@ function selfView(node, reader, from, access) {
  */
 function unwrapSelfView(value) {
 	return M.views.unwrapSelfView(value);
+}
+
+/**
+ * Forwards to the Root layer's `writes`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootWrites(api) {
+	return M.root.writes(api);
+}
+
+/**
+ * Forwards to the Root layer's `keepWrites`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function keepRootWrites(api, writes) {
+	return M.root.keepWrites(api, writes);
 }
 
 /**
@@ -1078,6 +1143,8 @@ class UnifiedWrapper extends TrapsLayer(
 			SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
 			STAND_INS = methods.views.STAND_INS;
 			CROSSINGS = methods.membrane.CROSSINGS;
+			RUN_INSTANCE_VIEWS = methods.membrane.RUN_INSTANCE_VIEWS;
+			isCallerView = methods.membrane.isCallerView;
 			INBOUND_VIEWS = methods.membrane.INBOUND_VIEWS;
 			attributeResult = methods.membrane.attributeResult;
 			handedArgumentsOf = methods.membrane.handedArgumentsOf;
@@ -1090,6 +1157,7 @@ class UnifiedWrapper extends TrapsLayer(
 			implToAdopt = methods.impl.toAdopt;
 			registeredWrapper = methods.values.registeredWrapper;
 			isRegisteredProxy = methods.is.registeredProxy;
+			isModuleProxy = methods.is.moduleProxy;
 			prototypeChain = methods.prototype.chain;
 			isPosition = methods.is.position;
 			elementAt = methods.nodes.elementAt;
@@ -1863,6 +1931,7 @@ export function internals(consumer) {
 				selfModuleCeilings,
 				selfModuleReader,
 				takeRunWrite,
+				asFrameworkOp,
 				unwrapSelfView,
 				settleStandInChanges,
 				nodeVersion,
@@ -1924,8 +1993,11 @@ export function internals(consumer) {
 				resolveWrapper,
 				releaseModuleMakers,
 				releaseStandInChanges,
+				settleStandInChanges,
 				frameworkWrite,
 				rootProxy,
+				rootWrites,
+				keepRootWrites,
 				checkpointLoaded
 			};
 	}

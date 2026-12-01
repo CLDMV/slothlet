@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:17:24-08:00 (1796120244)
+ *	@Last modified time: 2026-12-01T06:36:41-08:00 (1796135801)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,7 @@
  * Upward services (from layers above this one, reached through the method table): CROSSINGS (membrane),
  *  CROSSING_ORIGINS (membrane), HOST_HANDED (membrane), INSPECT_CUSTOM (membrane), SEALED_SHELL_READER (membrane),
  *  STAND_IN_RECORDS (membrane), checkedStandIn (waiting), crossTo (membrane), frontingNodeNow (membrane),
- *  knownPrototype (membrane), ownArguments (membrane), recordOrigin (membrane).
+ *  knownPrototype (membrane), methodHolderOf (membrane), ownArguments (membrane), recordOrigin (membrane).
  * @module @cldmv/slothlet/handlers/unified-wrapper/views
  * @internal
  */
@@ -143,6 +143,7 @@ let runtime_unwrapClassInstance,
 	checkedStandIn,
 	ownsPrototype,
 	STAND_IN_RECORDS,
+	methodHolderOf,
 	INTRINSICS,
 	isSharedValue,
 	makerOf,
@@ -1508,8 +1509,28 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 			// The call runs on the value it was read from: a view of that value as `this` is the value, and a view of any
 			// other value stays the view (#625), so a method cannot be pointed at another value to run on it as is.
 			const record = WeakMapMethods.get(SELF_MEMBER_VIEWS, thisArg);
-			const receiver = record && holdsMember(record.value, raw) ? record.value : thisArg;
-			return selfViewResult(Reflect.apply(raw, receiver, args), who());
+			// A method read through a stand-in of an object a module made (#726), or through the crossing view the reader
+			// holds that object or stand-in through, belongs to it as well: a view of it runs the method on the object, as
+			// the stand-in and the crossing view do (#1122).
+			const behind = record ? (WeakMapMethods.get(CROSSINGS, record.value)?.original ?? record.value) : undefined;
+			const method = record ? (WeakMapMethods.get(CROSSINGS, raw)?.original ?? raw) : undefined;
+			const holder = record ? methodHolderOf(method) : undefined;
+			const receiver =
+				record &&
+				((holder !== undefined && holder === behind) ||
+					holdsMember(record.value, raw) ||
+					(behind !== record.value && method !== raw && holdsMember(behind, method)))
+					? record.value
+					: thisArg;
+			const result = Reflect.apply(raw, receiver, args);
+			// A method returning `this` returns what it was called on: the reader's view of it (#1122).
+			if (
+				receiver !== thisArg &&
+				result !== null &&
+				(result === receiver || (WeakMapMethods.get(CROSSINGS, result)?.original ?? result) === behind)
+			)
+				return thisArg;
+			return selfViewResult(result, who());
 		},
 		construct(_, args, newTarget) {
 			refuseEnded();
@@ -3610,6 +3631,7 @@ export function ViewsLayer(Base) {
 					recordOrigin = methods.membrane.recordOrigin;
 					SEALED_SHELL_READER = methods.membrane.SEALED_SHELL_READER;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
+					methodHolderOf = methods.membrane.methodHolderOf;
 					checkedStandIn = methods.waiting.checkedStandIn;
 					ACTING_FOR = methods.uw.ACTING_FOR;
 					frameDefiner = methods.uw.frameDefiner;

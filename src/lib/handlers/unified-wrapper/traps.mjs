@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
+ *	@Last modified time: 2026-12-01T06:36:41-08:00 (1796135801)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,7 +25,7 @@ import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper"
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
-import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
+import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
 import { pinnedResultThen, pinnedThen } from "#helpers/promise-context";
@@ -1978,6 +1978,27 @@ export function TrapsLayer(Base) {
 							// own, so the module's code among it — a method of a class instance behind a composition layer — is checked
 							// as a call of the node before it is handed out (#632).
 							const proxied = wrapper.___readImplMember(prop);
+							// A function the file exports beside a built-in data default (a `Map`, a `Date`) is held by the layer
+							// itself, and is a node as it is beside a plain-object default (#980). What the layer forwards to the
+							// value under it (the `Map`'s own `get`) stays as it is, below.
+							if (
+								typeof proxied === "function" &&
+								isCompositionLayer(wrapperInternal.impl) &&
+								!layerForwards(wrapperInternal.impl, prop) &&
+								resolveWrapper(proxied) === null
+							) {
+								const named = wrapper.___createChildWrapper(prop, proxied, null, wrapperInternal.deferChildAdopt);
+								if (named) {
+									Objects.defineProperty(wrapper, prop, {
+										__proto__: null,
+										value: named,
+										writable: false,
+										enumerable: true,
+										configurable: true
+									});
+									return named;
+								}
+							}
 							// A layer hands a method of the value under it out bound to that value: the method is what decides, so
 							// a built-in's (a Map's `get`) is the language's, not the module's.
 							enforceCodeMember(wrapper, layerMethodOriginal(proxied) ?? proxied, kept);

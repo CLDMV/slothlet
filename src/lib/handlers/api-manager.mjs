@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T07:42:12-08:00 (1796053332)
+ *	@Last modified time: 2026-11-30T23:07:19-08:00 (1796108839)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1254,8 +1254,8 @@ export class ApiManager extends ComponentBase {
 	 * JavaScript's creator owns what it creates. The entry is an ordinary ownership entry, so removing the module
 	 * removes the member with its other paths, and the owner grant, module privacy, and the write rules read it as they
 	 * read a loaded member's. A node the write built for an object or function registered it already, for the same
-	 * module ({@link ApiManager#writeOwnerOf}); the entry is marked as created either way. A runtime write is not
-	 * replayed by a reload, and neither is its entry: the rebuilt api records only what it loads.
+	 * module ({@link ApiManager#writeOwnerOf}); the entry is marked as created either way. A reload keeps the member
+	 * and this entry with it (see {@link ApiManager#keepCreatedOwners}).
 	 *
 	 * @param {string[]} parts - Segments of the api path created.
 	 * @param {string} moduleID - The creating module.
@@ -1285,6 +1285,34 @@ export class ApiManager extends ComponentBase {
 		});
 		// What a created object holds is created with it, as what a loaded object holds is loaded with it.
 		if (wrapped && typeof value === "object" && !Arrays.isArray(value)) this.#recordCreatedMembers(value, moduleID, apiPath, new WeakSet());
+	}
+
+	/**
+	 * Keep, after a full reload, the owner a module had for the members it created at runtime that the reload keeps
+	 * (#707): each `created` ownership entry the replaced tree's ownership held at one of `paths`, or below one, is
+	 * registered again, so the member stays its creator's as it was before the reload. A lazy node that has not loaded
+	 * yet holds its kept members until it does, and their owner is recorded now.
+	 *
+	 * @param {object|null} fromOwnership - The replaced tree's ownership records.
+	 * @param {string[]} paths - The api paths of the members the reload kept.
+	 * @returns {void}
+	 * @internal
+	 */
+	keepCreatedOwners(fromOwnership, paths) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership || !fromOwnership || paths.length === 0) return;
+		const within = (apiPath) => ArrayMethods.some(paths, (kept) => apiPath === kept || StringMethods.startsWith(apiPath, `${kept}.`));
+		const records = fromOwnership.exportState().pathToModule;
+		for (let index = 0; index < records.length; index++) {
+			const apiPath = records[index][0];
+			const history = records[index][1];
+			if (typeof apiPath !== "string" || !within(apiPath)) continue;
+			for (let at = 0; at < history.length; at++) {
+				const entry = history[at];
+				if (entry?.source !== CREATED_SOURCE || typeof entry.moduleID !== "string") continue;
+				ownership.register({ moduleID: entry.moduleID, apiPath, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" });
+			}
+		}
 	}
 
 	/**
@@ -3026,6 +3054,15 @@ export class ApiManager extends ComponentBase {
 	 * await this.restoreApiPath("plugins", "plugins-core");
 	 */
 	async restoreApiPath(apiPath, moduleID) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#restoreApiPathNow(apiPath, moduleID));
+	}
+
+	/**
+	 * The body of {@link ApiManager#restoreApiPath}.
+	 * @private
+	 */
+	async #restoreApiPathNow(apiPath, moduleID) {
 		// A defensive rollback fallback: its call sites are the "getCurrentValue returned undefined" else in each
 		// removeApiComponent restore path and the reload "zero affected caches" fallback (a reload after the base
 		// module itself was removed). The suite drives it directly.
@@ -3563,6 +3600,15 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+	}
+
+	/**
+	 * The body of {@link ApiManager#addApiComponent}.
+	 * @private
+	 */
+	async #addApiComponentNow(params) {
 		// A call with no params is refused by the path validation below, as one with an empty apiPath is.
 		const { apiPath, folderPath, options = {}, versionConfig = null } = params || {};
 		// The module code making the add, when an entry point captured it before an await lost it: the live runtime
@@ -5168,6 +5214,15 @@ export class ApiManager extends ComponentBase {
 	 * await manager.removeApiComponent("plugins-core", { scopedApiPath: "plugins.tools" }); // just that node
 	 */
 	async removeApiComponent(pathOrModuleId, options = {}) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#removeApiComponentNow(pathOrModuleId, options));
+	}
+
+	/**
+	 * The body of {@link ApiManager#removeApiComponent}.
+	 * @private
+	 */
+	async #removeApiComponentNow(pathOrModuleId, options = {}) {
 		const recordHistory = options.recordHistory !== false;
 		if (typeof pathOrModuleId !== "string" || !pathOrModuleId) {
 			throw new this.SlothletError("INVALID_ARGUMENT", {
@@ -5958,6 +6013,15 @@ export class ApiManager extends ComponentBase {
 	 * await manager.reloadApiComponent({ apiPath: "plugins" });
 	 */
 	async reloadApiComponent(params) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadApiComponentNow(params));
+	}
+
+	/**
+	 * The body of {@link ApiManager#reloadApiComponent}.
+	 * @private
+	 */
+	async #reloadApiComponentNow(params) {
 		const { apiPath, moduleID, options } = params || {};
 		if (!this.slothlet || !this.slothlet.isLoaded) {
 			throw new this.SlothletError(this.slothlet?.____ended === true ? "INSTANCE_SHUT_DOWN" : "INSTANCE_NOT_LOADED", {
@@ -6126,6 +6190,15 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	async _reloadByApiPath(apiPath, options = {}) {
+		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadByApiPathNow(apiPath, options));
+	}
+
+	/**
+	 * The body of {@link ApiManager#_reloadByApiPath}.
+	 * @private
+	 */
+	async #reloadByApiPathNow(apiPath, options = {}) {
 		this.slothlet.debug("reload", {
 			key: "DEBUG_MODE_RELOADING_BY_API_PATH",
 			apiPath

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:52:14-08:00 (1796118734)
+ *	@Last modified time: 2026-12-01T06:36:40-08:00 (1796135800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -65,6 +65,7 @@ import {
 } from "#helpers/intrinsics";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+import { INSTANCE_FIELD } from "#helpers/flow-stores";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 
@@ -137,7 +138,9 @@ let trustedRootOwn,
 	isWrapper,
 	isClassInstance,
 	inherits,
-	isPrivateFunctionMember;
+	isPrivateFunctionMember,
+	hostOnInstance,
+	hostChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -2040,6 +2043,43 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 }
 
 /**
+ * The changes the host makes through `api` that reach the instance in a run that has a tree of its own (see
+ * `hostChange` in the run layer): reads and calls stay on the run's tree.
+ * @type {object}
+ * @private
+ */
+const HOST_CHANGE_TRAPS = {
+	__proto__: null,
+	set: true,
+	defineProperty: true,
+	deleteProperty: true,
+	setPrototypeOf: true,
+	preventExtensions: true
+};
+
+/**
+ * Whether the code running now is the host's changing a node through `api` in a run that has a tree of its own (see
+ * `hostOnInstance` in the run layer), and which tree the node is of: the instance's, or the run's own.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @returns {number} 1 for a node of the instance's tree, 2 for one of the run's tree, 0 when the change is not the host's
+ *   (or the node is of neither tree, or is the framework's own namespace).
+ * @private
+ */
+function hostChangeNode(wrapper) {
+	const slothlet = wrapper.____slothlet;
+	const internal = wrapper.____slothletInternal;
+	if (internal.invalid === true || internal.removed === true) return 0;
+	// The framework's own namespace (`api.slothlet`) is the run's, as the root reads it (see hostRootTraps).
+	const apiPath = internal.apiPath;
+	if (typeof apiPath !== "string" || apiPath === "" || apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet.")) return 0;
+	const epoch = internal.epoch;
+	const instanceEpoch = slothlet[INSTANCE_FIELD]("_treeEpoch");
+	if (epoch !== instanceEpoch && epoch !== slothlet._treeEpoch) return 0;
+	if (!hostOnInstance(slothlet, wrapper)) return 0;
+	return epoch === instanceEpoch ? 1 : 2;
+}
+
+/**
  * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
  * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
  * original traps run unchanged; the check is one epoch comparison per trap.
@@ -2062,7 +2102,7 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 		const forward = RESTART_FORWARD_TRAPS[trap];
 		// Fixed arity (no rest/spread): these traps sit on every property access and call, so the
 		// common, non-stale path must not allocate. No trap takes more than four arguments.
-		wrapped[trap] = function slothlet_restartForwardingTrap(a, b, c, d) {
+		const answer = function slothlet_restartForwardingAnswer(a, b, c, d) {
 			if (isRestartStale(wrapper)) {
 				// An access or a caller identity handed to this node is not handed on to the node it forwards to.
 				handedAccessKey = null;
@@ -2071,6 +2111,27 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				return forward(wrapper.___resolveRestartTarget(propChain), a, b, c, d);
 			}
 			return FunctionMethods.call(original, handler, a, b, c, d);
+		};
+		// Reads and calls answer for the tree of the code reading (the run's, in a run that has a tree of its own).
+		if (HOST_CHANGE_TRAPS[trap] !== true) {
+			wrapped[trap] = answer;
+			continue;
+		}
+		wrapped[trap] = function slothlet_restartForwardingTrap(a, b, c, d) {
+			// The host's change through `api` in a run that has a tree of its own reaches the instance and is made in the
+			// run's tree too, at the node's path (see hostChange): the host reads what it changed in the run as well.
+			const slothlet = wrapper.____slothlet;
+			if (slothlet._treeCopies === 0) return answer(a, b, c, d);
+			const kind = hostChangeNode(wrapper);
+			if (kind === 0) return answer(a, b, c, d);
+			const parts = concatLists(splitText(wrapper.____slothletInternal.apiPath, "."), propChain);
+			return hostChange(
+				slothlet,
+				kind === 1,
+				() => answer(a, b, c, d),
+				(node) => Reflect[trap](node, b, c),
+				parts
+			);
 		};
 	}
 	return wrapped;
@@ -2216,6 +2277,8 @@ export function RulesLayer(Base) {
 					nodeAtPath = methods.node.atPath;
 					prototypeGiven = methods.prototype.given;
 					runAsMaker = methods.run.asMaker;
+					hostOnInstance = methods.run.hostOnInstance;
+					hostChange = methods.run.hostChange;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					hasOwn = methods.has.own;
