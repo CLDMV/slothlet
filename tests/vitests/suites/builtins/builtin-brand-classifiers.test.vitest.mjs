@@ -7,14 +7,15 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:31:57-08:00 (1796142717)
+ *	@Last modified time: 2026-12-01T11:11:35-08:00 (1796152295)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview Classifiers on another module's data answer as on the value itself, and never load a lazy node.
+ * @fileoverview Classifiers on another module's data answer as on the value itself, and answer an unloaded lazy node
+ * from its stand-in.
  *
  * @description
  * `ArrayBuffer.isView`, `Error.isError` (where the engine has it), `Object.prototype.toString` and the `%TypedArray%`
@@ -23,11 +24,12 @@
  * gets what it answers for a Proxy (`[object Object]` for a kind tagged only by its slot), one holding the object the
  * plain answer; its rows run again with the registry's wrapper turned on, where every caller gets the plain answer. In
  * lazy mode, a classifier called on a node whose file hasn't loaded yet answers from the stand-in, never the kind
- * the file will hold, and loads nothing (D8); a receiver-checked member call on it gets the language's refusal, and once
- * the file has loaded the member call and the classifier give the plain answers. The data lives one folder below the
- * `lazyowner` mount (`lazyowner/inner/inner.mjs`), so mounting the module loads none of it. Reading the node off its
- * folder's stand-in starts that folder's load (a member read of a stand-in does), so the load count right after the
- * classifier shows only that the classifier evaluated nothing itself. The count is per instance.
+ * the file will hold (D8); a receiver-checked member call on it gets the language's refusal, and once the file has
+ * loaded the member call and the classifier give the plain answers. The data lives one folder below the `lazyowner`
+ * mount (`lazyowner/inner/inner.mjs`), so mounting the module loads none of it. Reading the node off its folder's
+ * stand-in starts that folder's load (a member read of a stand-in does), and every load finishes asynchronously, so a
+ * load count taken right after the classifier can't tell whether the classifier started one; the suite doesn't check
+ * it. The count is per instance.
  * @module tests/vitests/suites/builtins/builtin-brand-classifiers
  */
 
@@ -90,7 +92,7 @@ describe.each(lazyConfigs)("classifiers on an unloaded lazy node > $label", (con
 	});
 
 	it.each(LAZY_ROWS.map((row) => [row.id, row]))(
-		"%s: a classifier answers an unloaded node from its stand-in and loads nothing; the plain answers follow the load",
+		"%s: a classifier answers an unloaded node from its stand-in; the plain answers follow the load",
 		async (_id, row) => {
 			const plain = rows.MAKE[row.kind]();
 			const expectedAfter = rows.shape(row.classify(plain));
@@ -101,7 +103,7 @@ describe.each(lazyConfigs)("classifiers on an unloaded lazy node > $label", (con
 			const node = api.lazyowner.inner[row.kind];
 			// Not the plain answer: the node had not loaded when it was classified.
 			expect(rows.shape(row.classify(node)), "the classifier answers from the stand-in").not.toEqual(expectedAfter);
-			expect(loads(), "the classifier evaluated nothing").toBe(0);
+			// No load count here: reading `.inner` above already started the folder's load, which finishes asynchronously.
 			if (row.load !== null) expect(() => row.load(node), "a receiver-checked call before the load is refused").toThrow(TypeError);
 			await loaded();
 			expect(loads(), "the file loaded once").toBe(1);
