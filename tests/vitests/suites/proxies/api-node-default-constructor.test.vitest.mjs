@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T03:51:20-08:00 (1796125880)
+ *	@Last modified time: 2026-12-01T04:04:09-08:00 (1796126649)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,7 +15,8 @@
 
 /**
  * @fileoverview A node of a file whose default export is built-in data answers `constructor` as the value does (#1124):
- * a typed array's node reads `Uint8Array`, not `Object`, as its prototype already says.
+ * a typed array's node reads `Uint8Array`, not `Object`, as its prototype already says; and `__proto__` answers the
+ * prototype `Object.getPrototypeOf` does, to the same reader (#1125).
  *
  * @description
  * The fixture's `single/` folder holds one file per kind of value, each the file's default export: a typed array of each
@@ -23,7 +24,8 @@
  * a plain object, an instance of a class written in the file and an object with no prototype. The host reads each node
  * through `api` and the `reader` module reads it through `self`, in eager and lazy mode, the async and live runtime, with
  * the permission system on (both attributions) and off. Both must answer what the value imported as plain JavaScript
- * answers: its `constructor` and that constructor's name, its prototype, and `instanceof` against both.
+ * answers: its `constructor` and that constructor's name, its prototype, `instanceof` against both, and whether
+ * `__proto__` is the prototype `Object.getPrototypeOf` gives.
  * @module tests/vitests/suites/proxies/api-node-default-constructor
  */
 
@@ -31,7 +33,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
-import { ask } from "../../../../api_tests/api_test_api_node_default_constructor/lib/ask.mjs";
+import { ask, askProto } from "../../../../api_tests/api_test_api_node_default_constructor/lib/ask.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_api_node_default_constructor");
 
@@ -118,5 +120,15 @@ describe.each(configs)(
 			expect(ask(api.single[key])).toEqual(expected);
 			expect(await api.reader.constructorOf("single", key)).toEqual(expected);
 		});
+
+		it.each(VALUES)(
+			"__proto__ answers what Object.getPrototypeOf does, through api and through self from another module: %s",
+			async (key) => {
+				const expected = askProto(await twin(key));
+				api = await mount({ mode, runtime, permissions }, key);
+				expect(askProto(api.single[key])).toEqual(expected);
+				expect(await api.reader.protoOf("single", key)).toEqual(expected);
+			}
+		);
 	}
 );

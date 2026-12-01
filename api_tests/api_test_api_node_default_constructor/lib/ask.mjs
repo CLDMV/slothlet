@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T03:51:20-08:00 (1796125880)
+ *	@Last modified time: 2026-12-01T03:58:24-08:00 (1796126304)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -67,5 +67,19 @@ export function ask(node) {
 		instanceOfObject: answer(() => node instanceof Object),
 		has: answer(() => "constructor" in node),
 		own: answer(() => Object.hasOwn(node, "constructor"))
+	};
+}
+
+/**
+ * What a value answers through `__proto__`: whether it is the prototype `Object.getPrototypeOf` gives, and that
+ * prototype's class name.
+ * @param {*} node - The value or its node.
+ * @returns {object} The answers.
+ */
+export function askProto(node) {
+	return {
+		same: answer(() => node.__proto__ === Object.getPrototypeOf(node)),
+		name: answer(() => node.__proto__?.constructor?.name ?? null),
+		type: answer(() => (node.__proto__ === null ? "null" : typeof node.__proto__))
 	};
 }
