@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:14:51-08:00 (1796102091)
+ *	@Last modified time: 2026-12-01T01:58:29-08:00 (1796119109)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,9 +27,11 @@
  * owner's counters and `lastIndex` afterwards must equal the twin's.
  *
  * For the reader with permissions on, `RegExp.prototype[Symbol.replace].call(re, …)` writes `lastIndex` on the node:
- * it gets the same error the reader's own `lastIndex` write gets (the first error; the owner is unchanged). `exec` called
- * with `.call`, and the replace `String.prototype.replace` hands to the node's own `Symbol.replace`, get what the node's
- * own member call gets (`re.exec("aaa")`, `re[Symbol.replace](…)`): the same rule and error (design B4.3).
+ * it gets the same error the reader's own `lastIndex` write gets (the first error; the owner is unchanged). The replace
+ * `String.prototype.replace` hands to the node's own `Symbol.replace` gets what the node's own member call gets
+ * (`re[Symbol.replace](…)`): the same rule and error (design B4.3). `RegExp.prototype.exec.call(re, …)` runs the
+ * language's `exec`, never the subclass's own `exec` (which `re.exec(…)` would run), and the node's member path runs the
+ * language's `exec` of a regular expression as a read, so the reader's answer is the plain twin's.
  *
  * Contract assumptions: none beyond the design; the rows touch no registry member directly.
  * @module tests/vitests/suites/builtins/dispatch-once
@@ -70,8 +72,12 @@ beforeAll(async () => {
 });
 
 const ROW_NAMES = ["exec", "toJSON", "slice", "replaceThrows", "symbolReplace"];
-/** Rows whose expected answer for a reader is the node's own member call: `exec` and the replace `String.prototype.replace` hands to the node's `Symbol.replace`. */
-const OWN_MEMBER = new Set(["exec", "replaceThrows"]);
+/**
+ * Rows whose expected answer for a reader is the node's own member call: the replace `String.prototype.replace` hands to
+ * the node's `Symbol.replace`. `exec` is not one: `.call` runs the language's `exec`, where `re.exec(…)` runs the
+ * subclass's.
+ */
+const OWN_MEMBER = new Set(["replaceThrows"]);
 /** The row that writes `lastIndex` with the native `Symbol.replace` run on the node itself. */
 const WRITES_LAST_INDEX = new Set(["symbolReplace"]);
 
