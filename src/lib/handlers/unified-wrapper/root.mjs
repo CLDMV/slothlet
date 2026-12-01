@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T07:18:23-08:00 (1796138303)
+ *	@Last modified time: 2026-12-01T11:26:38-08:00 (1796153198)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -76,6 +76,7 @@ let trustedRootOwn,
 	takeRunWrite,
 	hostOnInstance,
 	hostChange,
+	hostFront,
 	enforceRead,
 	isTerminalData,
 	enforceCodeMember,
@@ -895,7 +896,8 @@ const EMPTY_PATH = Objects.freeze([]);
  * (see `hostOnInstance` in the run layer) made on the instance's root and on the run's tree's root alike (see `hostChange`
  * in the run layer): `api` is the instance's api in a run, so the change reaches the instance, and the host reads and
  * calls what it changed in the run's tree as well. Reads and calls answer from the run's tree. The framework's own
- * namespace (`api.slothlet`) is the run's, so the host's `api.slothlet.api.add()` and the like act for the run.
+ * namespace (`api.slothlet`) is the run's, so the host's `api.slothlet.api.add()` and the like act for the run. A
+ * built-in data object the run's tree holds at the root is read as a front over the run's copy (see `hostFront`).
  * @param {object} slothlet - The instance.
  * @param {function(): boolean} inRunTree - Whether the root reads a tree a run has of its own.
  * @param {object} handler - The root's handler.
@@ -908,6 +910,20 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 	for (let index = 0, keys = Reflect.ownKeys(handler); index < keys.length; index++) {
 		const name = keys[index];
 		const trap = handler[name];
+		// The host reads a built-in a run's own tree holds at the root as a front over the run's copy (see `hostFront` in
+		// the run layer).
+		if (name === "get") {
+			traps[name] = function slothlet_rootGet(a, b, c) {
+				const value = FunctionMethods.call(trap, handler, a, b, c);
+				if (!slothlet.api) return value;
+				const fronted = hostFront(slothlet, gate, inRunTree(), "", b, value);
+				if (fronted === value) return value;
+				// A member the target holds fixed read-only is read as the target holds it (proxy invariant).
+				const fixed = Reflect.getOwnPropertyDescriptor(a, b);
+				return fixed && "value" in fixed && !fixed.configurable && !fixed.writable ? value : fronted;
+			};
+			continue;
+		}
 		if (ROOT_HOST_CHANGES[name] !== true) {
 			traps[name] = trap;
 			continue;
@@ -1231,6 +1247,7 @@ export function RootLayer(Base) {
 					takeRunWrite = methods.run.takeRunWrite;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
+					hostFront = methods.run.hostFront;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					hasOwn = methods.has.own;
 					HOST_READER = methods.views.HOST_READER;

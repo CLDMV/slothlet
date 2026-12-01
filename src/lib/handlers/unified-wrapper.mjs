@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:28:06-08:00 (1796120886)
+ *	@Last modified time: 2026-12-01T11:26:39-08:00 (1796153199)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -350,8 +350,11 @@ setKindCheck((value) => SNAPSHOT_KINDS[dataKind(value) ?? ""] ?? null);
 setProxyCheck((value) => value !== null && (typeof value === "object" || typeof value === "function") && util.types.isProxy(value));
 
 // The platform's cloning functions copy the data behind a crossing view (see helpers/clone-context): the value a
-// stand-in or the async runtime's context wrapper stands for, where the view is of one.
+// stand-in or the async runtime's context wrapper stands for, where the view is of one. The host's front over a run's
+// copy of a built-in (see `hostFront` in the run layer) stands for that copy.
 setCloneViewReader((value) => {
+	const hostCopy = HOST_FRONTS === undefined ? undefined : WeakMapMethods.get(HOST_FRONTS, value);
+	if (hostCopy !== undefined) return hostCopy;
 	const crossing = WeakMapMethods.get(CROSSINGS, value);
 	if (crossing === undefined) return undefined;
 	const behind = crossing.original;
@@ -688,6 +691,7 @@ var M;
 let isPrototypeHandle,
 	isModuleProxy,
 	RUN_VIEWS,
+	HOST_FRONTS,
 	SELF_MEMBER_VIEWS,
 	inherits,
 	dataKind,
@@ -1138,6 +1142,7 @@ class UnifiedWrapper extends TrapsLayer(
 			fillPrototype = methods.run.fillPrototype;
 			capturedViewTargets = methods.captured.viewTargets;
 			RUN_VIEWS = methods.views.RUN_VIEWS;
+			HOST_FRONTS = methods.views.HOST_FRONTS;
 			behindMemberView = methods.views.behindMemberView;
 			functionOf = methods.function.of;
 			SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
