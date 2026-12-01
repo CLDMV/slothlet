@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-11-30T23:28:10-08:00 (1796110090)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { ownDerive, ownReaction } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { compilePattern, unsafeSegmentOf } from "#helpers/pattern-matcher";
@@ -124,6 +125,8 @@ const DEFAULT_HOOK_SUBSET = "primary";
  * @property {function(object): void} onUnobserved - Names the stage to report a rejection nothing recorded as: one
  *   whose thenable could not be given a recording view (see {@link HookManager#observeThenable}). Called for each
  *   such stage, inner first, so the last call names the outermost.
+ * @property {function(*): void} [passOn] - On the asynchronous pipeline: told what each `next()` hands its hook, which
+ *   stands for the call's promise (#745).
  */
 
 /**
@@ -1681,6 +1684,12 @@ export class HookManager extends ComponentBase {
 			record(error);
 			throw error;
 		};
+		// A promise (a hook handler's, or one standing for the call's) is reacted to through its own `then`, once, as one
+		// of slothlet's own reactions: what is handed on stands for it (#745).
+		if (util.types.isPromise(thenable)) {
+			const then = thenable.then;
+			return ownDerive(thenable, onFulfilled, fail, (source, fulfilled, rejected) => ownReaction(then, source, fulfilled, rejected));
+		}
 		const observed = settleThenable(thenable, onFulfilled, fail);
 		if (inheritsFrom(observed, Promise)) return observed.then(undefined, fail);
 		return this.recordRejections(observed, record, onUnviewable);
@@ -1782,7 +1791,7 @@ export class HookManager extends ComponentBase {
 	 * and suppression are the caller's concern, since they observe only what escapes the whole chain.
 	 */
 	executeAroundChain(hooks, path, args, api, ctx, options) {
-		const { core, isAsync, caller, entry, errorSink, runInCallerFlow, onUnobserved } = options;
+		const { core, isAsync, caller, entry, errorSink, runInCallerFlow, onUnobserved, passOn } = options;
 		const count = hooks.length;
 
 		// The stack is read from the failure's record, as the code it belongs to (#599).
@@ -1824,6 +1833,8 @@ export class HookManager extends ComponentBase {
 			// A pinned handler runs as the module that registered it. The rest of the pipeline belongs
 			// to the call being intercepted, so the target must see the call's own caller again.
 			state.returned = runInCallerFlow && isCallerLocked(hook.handler) ? runInCallerFlow(rest) : rest();
+			// What the hook holds in place of the call's promise follows it (#745).
+			if (passOn) passOn(state.returned);
 			return state.returned;
 		};
 

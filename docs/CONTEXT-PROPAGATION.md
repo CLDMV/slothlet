@@ -249,7 +249,20 @@ export function load() {
 self.owner.load(); // result dropped: nothing is reported, as in plain JavaScript
 ```
 
-This holds in every mode: eager and lazy (a first call that arrives before the file has loaded included), both runtimes, with the permission system off or on under either `caller.attribution`, for a call that waits on a [principal](./PERMISSIONS.md#principals), and for a call made inside a `run()` / `scope()`. On a hooked path, `error` and `always` hooks still run once when the call rejects; they observe the rejection, they don't handle it. With `hook.errors: "suppress"` the call settles with `undefined` and nothing is reported. What an around hook does with the promise `next()` hands it is the hook's own code: a hook that drops it and returns something else ends the rejection there.
+This holds in every mode: eager and lazy (a first call that arrives before the file has loaded included), both runtimes, with the permission system off or on under either `caller.attribution`, for a call that waits on a [principal](./PERMISSIONS.md#principals), and for a call made inside a `run()` / `scope()`. On a hooked path, `error` and `always` hooks still run once when the call rejects; they observe the rejection, they don't handle it. With `hook.errors: "suppress"` the call settles with `undefined` and nothing is reported.
+
+**Around hooks.** The promise an around hook's `next()` hands it stands for the file's promise, as `next()` returns what the wrapped function returns in plain JavaScript. Whether the hook was registered by the host or by a file through `self` (which hands the hook its own view of that promise):
+
+- **A hook that hands it on** (returns it, returns a promise derived from it, or awaits it and returns the value or lets the rejection through) leaves the call's promise to report as it would without the hook. An `async` hook that awaits it counts as that layer of the call, not as a handler.
+- **A hook that drops it** and returns something else: the call fulfills with what the hook returned, and the dropped promise is reported only when nobody handled the file's promise, once, and not at all when the file did.
+- **A hook that catches it** (`.catch()` on it, or `try { await next() } catch {}`) handles the rejection, as in plain JavaScript.
+
+```js
+api.slothlet.hook.on("store.load:around", async ({ next }) => {
+	next(); // dropped: reported only when the file did not handle its promise
+	return "cached";
+});
+```
 
 **A run's promise is its own.** `api.slothlet.context.run()` and `scope()` await what their callback returns and hand back a promise of the run's. A run whose callback returns a call's rejected promise rejects with it, and a caller that drops the run's promise has that reported, even when the file handled its own promise. That is what plain JavaScript does with an equivalent wrapper:
 
