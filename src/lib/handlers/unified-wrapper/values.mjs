@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T12:59:00-08:00 (1796072340)
+ *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,6 +30,7 @@
  */
 
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
+import { engineOf } from "#helpers/builtins-join";
 import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -608,9 +609,28 @@ function engineDescriptor(value, prop) {
 		if (!hasOwn(proto, prop)) continue;
 		const members = WeakMapMethods.get(ENGINE_MEMBERS, proto);
 		if (members === undefined) return undefined;
-		return MapMethods.get(members, prop) ?? null;
+		return liveConstructor(proto, prop, MapMethods.get(members, prop)) ?? null;
 	}
 	return undefined;
+}
+
+/**
+ * A language prototype's `constructor` as it is now when it is the language's constructor behind a registry wrapper
+ * (#981, S2): while the brand patches are installed `Uint8Array.prototype.constructor` holds the wrapper the global
+ * binding holds too, so `node.constructor === Uint8Array` answers as `raw.constructor === Uint8Array` does. Any other
+ * member, and a `constructor` a module replaced, answers from the capture.
+ * @param {object} holder - The language's prototype holding the member.
+ * @param {PropertyKey} prop - The member's key.
+ * @param {PropertyDescriptor|undefined} captured - The member as captured.
+ * @returns {PropertyDescriptor|undefined} The descriptor to answer with.
+ * @private
+ */
+function liveConstructor(holder, prop, captured) {
+	if (prop !== "constructor" || captured === undefined || !("value" in captured)) return captured;
+	const live = Reflect.getOwnPropertyDescriptor(holder, prop);
+	return live !== undefined && "value" in live && live.value !== captured.value && engineOf(live.value) === captured.value
+		? live
+		: captured;
 }
 
 /**
@@ -627,7 +647,7 @@ function engineOwnDescriptor(holder, prop) {
 	const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
 	if (descriptor === undefined) return undefined;
 	const members = WeakMapMethods.get(ENGINE_MEMBERS, holder);
-	return (members === undefined ? undefined : MapMethods.get(members, prop)) ?? descriptor;
+	return (members === undefined ? undefined : liveConstructor(holder, prop, MapMethods.get(members, prop))) ?? descriptor;
 }
 
 /**
@@ -677,9 +697,9 @@ function engineSpeciesOf(array) {
 	if (typeof ctor !== "function") return undefined;
 	for (let holder = ctor; holder !== null; holder = Reflect.getPrototypeOf(holder)) {
 		// The language's constructor answers with its own species, whatever a module put on it since.
-		const engine = WeakSetMethods.has(ENGINE_CONSTRUCTORS, holder);
+		const engine = WeakSetMethods.has(ENGINE_CONSTRUCTORS, engineOf(holder));
 		const species = engine
-			? WeakMapMethods.get(ENGINE_SPECIES, holder)
+			? WeakMapMethods.get(ENGINE_SPECIES, engineOf(holder))
 			: hasOwn(holder, Symbol.species)
 				? Reflect.getOwnPropertyDescriptor(holder, Symbol.species)
 				: undefined;
@@ -729,6 +749,7 @@ function engineSubarray(array, args) {
  * @private
  */
 function isNativeFunction(fn) {
+	fn = engineOf(fn);
 	try {
 		const source = functionSource(fn);
 		return RegExpMethods.exec(/\{\s*\[native code\]\s*\}$/, source) !== null && !StringMethods.startsWith(String(fn.name), "bound ");
@@ -907,7 +928,7 @@ function inheritedPrivate(slothlet, value, prop) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || util.types.isProxy(value) || hasOwn(value, prop))
 		return null;
 	for (let holder = Reflect.getPrototypeOf(value), depth = 0; holder !== null && depth < 64; depth++) {
-		if (util.types.isProxy(holder) || WeakSetMethods.has(INTRINSICS, holder) || isSharedValue(holder)) return null;
+		if (util.types.isProxy(holder) || WeakSetMethods.has(INTRINSICS, engineOf(holder)) || isSharedValue(holder)) return null;
 		if (hasOwn(holder, prop)) {
 			const record = WeakMapMethods.get(SELF_MEMBER_VIEWS, prototypeHandleOf(slothlet, holder));
 			return record?.reader === PROTOTYPE_HANDLE_READER && record.refusePrivate ? record : null;
@@ -1351,14 +1372,15 @@ const INTRINSICS = (() => {
  * @private
  */
 function isBindingMethod(fn, holder) {
-	if (holder === null || typeof holder !== "object" || WeakSetMethods.has(INTRINSICS, holder) || util.types.isProxy(holder)) return false;
+	if (holder === null || typeof holder !== "object" || WeakSetMethods.has(INTRINSICS, engineOf(holder)) || util.types.isProxy(holder))
+		return false;
 	if (!isBuiltinFunction(fn)) return false;
 	const constructor = Reflect.getOwnPropertyDescriptor(holder, "constructor")?.value;
 	return (
 		typeof constructor === "function" &&
 		constructor !== fn &&
 		!util.types.isProxy(constructor) &&
-		!WeakSetMethods.has(INTRINSICS, constructor) &&
+		!WeakSetMethods.has(INTRINSICS, engineOf(constructor)) &&
 		isBuiltinFunction(constructor) &&
 		Reflect.getOwnPropertyDescriptor(constructor, "prototype")?.value === holder
 	);
@@ -1419,7 +1441,7 @@ function recordNodeObjectPrototypes() {
 		const sample = ofList[ofIndex];
 		for (
 			let link = Objects.getPrototypeOf(sample);
-			link !== null && !WeakSetMethods.has(INTRINSICS, link);
+			link !== null && !WeakSetMethods.has(INTRINSICS, engineOf(link));
 			link = Objects.getPrototypeOf(link)
 		) {
 			recordSharedExports(link);
@@ -1483,7 +1505,8 @@ function recordNodeStreamState() {
 			const member = Reflect.getOwnPropertyDescriptor(sample, key)?.value;
 			if (member === null || typeof member !== "object" || util.types.isProxy(member)) continue;
 			const prototype = Objects.getPrototypeOf(member);
-			if (prototype !== null && !WeakSetMethods.has(INTRINSICS, prototype)) WeakSetMethods.add(NODE_STREAM_STATE_PROTOTYPES, prototype);
+			if (prototype !== null && !WeakSetMethods.has(INTRINSICS, engineOf(prototype)))
+				WeakSetMethods.add(NODE_STREAM_STATE_PROTOTYPES, prototype);
 		}
 	}
 	socket.destroy();
@@ -1510,7 +1533,7 @@ function holdsOnlySharedCode(value, budget, seen) {
 			const member = ArrayMethods.pop(pending);
 			if (member === null || (typeof member !== "object" && typeof member !== "function") || SetMethods.has(seen, member)) continue;
 			SetMethods.add(seen, member);
-			if (WeakSetMethods.has(INTRINSICS, member) || isSlothletValue(member)) continue;
+			if (WeakSetMethods.has(INTRINSICS, engineOf(member)) || isSlothletValue(member)) continue;
 			if (util.types.isProxy(member)) return false;
 			if (typeof member === "function" && !isBuiltinFunction(member) && !isSharedExport(member)) return false;
 			const keys = Reflect.ownKeys(member);
@@ -1625,6 +1648,8 @@ const THROW_TYPE_ERROR = Reflect.getOwnPropertyDescriptor(
  * @private
  */
 function isBuiltinFunction(fn) {
+	// A registry wrapper over one of the language's members is that member (#981).
+	fn = engineOf(fn);
 	// The language's own thrower behind a strict arguments object's `callee` reports native code with no name, as a bound
 	// function does; it is told by identity.
 	if (fn === THROW_TYPE_ERROR) return true;
@@ -1783,7 +1808,7 @@ function isNodeStreamState(member) {
 function slotHoldsCode(value, depth, budget) {
 	for (
 		let link = Reflect.getPrototypeOf(value);
-		link !== null && !WeakSetMethods.has(INTRINSICS, link);
+		link !== null && !WeakSetMethods.has(INTRINSICS, engineOf(link));
 		link = Reflect.getPrototypeOf(link)
 	) {
 		if (util.types.isProxy(link) || !isSharedValue(link)) return true;
@@ -1983,7 +2008,7 @@ function holdsCode(value, depth, budget) {
 		// still read below.
 		if (
 			prototype !== null &&
-			!WeakSetMethods.has(INTRINSICS, prototype) &&
+			!WeakSetMethods.has(INTRINSICS, engineOf(prototype)) &&
 			!(WeakSetMethods.has(NODE_DATA_PROTOTYPES, prototype) && isSharedValue(prototype))
 		)
 			return true;
@@ -2004,7 +2029,7 @@ function holdsCode(value, depth, budget) {
 			}
 			const member = descriptor.value;
 			if (member === null || (typeof member !== "object" && typeof member !== "function")) continue;
-			if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, member) || isSharedValue(member)) continue;
+			if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, engineOf(member)) || isSharedValue(member)) continue;
 			if (util.types.isProxy(member)) return true;
 			if (typeof member === "function") {
 				if (!isBuiltinFunction(member)) return true;
@@ -2014,7 +2039,11 @@ function holdsCode(value, depth, budget) {
 		}
 		// One of the language's own objects given the prototype of plain data (an array's iterator, an iterator helper)
 		// keeps what it holds where no member shows it.
-		if (!Arrays.isArray(value) && (prototype === null || WeakSetMethods.has(INTRINSICS, prototype)) && keepsHiddenState(value, depth))
+		if (
+			!Arrays.isArray(value) &&
+			(prototype === null || WeakSetMethods.has(INTRINSICS, engineOf(prototype))) &&
+			keepsHiddenState(value, depth)
+		)
 			return true;
 		return false;
 	} catch {
@@ -2079,7 +2108,7 @@ function isCodeObject(value) {
 	try {
 		for (
 			let link = Reflect.getPrototypeOf(value);
-			link !== null && !WeakSetMethods.has(INTRINSICS, link);
+			link !== null && !WeakSetMethods.has(INTRINSICS, engineOf(link));
 			link = Reflect.getPrototypeOf(link)
 		) {
 			if (util.types.isProxy(link) || !isSharedValue(link)) return true;
@@ -2108,7 +2137,7 @@ function isCodeObject(value) {
  * @private
  */
 function isShared(value) {
-	if (WeakSetMethods.has(INTRINSICS, value) || isSharedValue(value)) return true;
+	if (WeakSetMethods.has(INTRINSICS, engineOf(value)) || isSharedValue(value)) return true;
 	return !WeakMapMethods.has(STAND_IN_RECORDS, value) && isSlothletValue(value);
 }
 

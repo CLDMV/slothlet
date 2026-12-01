@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:41-08:00 (1795869041)
+ *	@Last modified time: 2026-11-30T22:29:58-08:00 (1796106598)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,7 @@
 // Node-only EventEmitter resolved in the platform module so node:events stays out of the
 // browser static graph (#123).
 import { EventEmitter, inheritsFrom } from "#helpers/platform";
+import { enrollFront, registryKind } from "#handlers/unified-wrapper/brand-record";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { internals as framePlacementInternals } from "#handlers/frame-placement";
 import {
@@ -308,7 +309,24 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 	// Cache for wrapped methods to avoid creating new function instances on repeated access
 	const methodCache = new Map();
 
-	const wrappedInstance = new NativeProxy(instance, {
+	// A brand call on the wrapped instance of a built-in's subclass (`class Registry extends Map`) runs the language's
+	// member on the instance in its context binding, as one of its methods called through the wrapper runs.
+	const runBrand = (fn, args) => {
+		const ceiling = capturedWrapper ? outerCallerCeiling(contextManager, instanceID, capturedWrapper.____slothlet) : null;
+		const result = contextManager.runInContext(instanceID, fn, instance, args, capturedWrapper, true, false, ceiling);
+		if (result != null && runtime_isClassInstance(result))
+			return runtime_wrapClassInstance(result, contextManager, instanceID, instanceCache, capturedWrapper);
+		return result;
+	};
+	const brandRoute = () => ({
+		kind: () => registryKind(instance),
+		method: (prop, fn) =>
+			function (...args) {
+				return runBrand(fn, args);
+			},
+		getter: (prop, get) => runBrand(get, [])
+	});
+	const instanceHandler = {
 		get(target, prop) {
 			// Sentinel probe: identify Proxies we created so re-wrap stays idempotent (#124).
 			if (prop === SLOTHLET_CLASS_WRAPPED) {
@@ -370,7 +388,9 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 			// Written on the instance itself, as it is read: a setter over a private field works only on the object.
 			return Reflect.set(target, prop, value, target);
 		}
-	});
+	};
+	const wrappedInstance =
+		registryKind(instance) === undefined ? new NativeProxy(instance, instanceHandler) : enrollFront(instance, instanceHandler, brandRoute);
 
 	WeakMapMethods.set(instanceCache, instance, wrappedInstance);
 	WeakMapMethods.set(WRAPPED_INSTANCES, wrappedInstance, instance);

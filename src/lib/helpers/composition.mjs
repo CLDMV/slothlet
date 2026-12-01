@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:18:30-08:00 (1796023110)
+ *	@Last modified time: 2026-11-30T22:29:59-08:00 (1796106599)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,6 +45,7 @@
  * write to the value would.
  */
 import { util } from "#helpers/platform";
+import { enrollFront, objectRoute, registryKind } from "#handlers/unified-wrapper/brand-record";
 import {
 	ArrayMethods,
 	Arrays,
@@ -368,7 +369,7 @@ function layerOver(underlying, members = [], hidden = []) {
 			descriptor = ofEntry[1];
 		hold(key, layerMember(undefined, descriptor), descriptor.configurable === false);
 	}
-	const layer = new NativeProxy(shell, {
+	const layerHandler = {
 		__proto__: null,
 		get(_shell, key, receiver) {
 			if (!MapMethods.has(added, key)) return forwards(key) ? read(key) : undefined;
@@ -486,7 +487,13 @@ function layerOver(underlying, members = [], hidden = []) {
 			apply: (_shell, thisArg, args) => Reflect.apply(underlying, thisArg, args),
 			construct: (_shell, args, newTarget) => Reflect.construct(underlying, args, newTarget === layer ? underlying : newTarget)
 		})
-	});
+	};
+	// A brand call on a layer over a built-in data object runs the language's member on the value under it, as the methods
+	// the layer hands out run there.
+	const layer =
+		registryKind(underlying) === undefined
+			? new NativeProxy(shell, layerHandler)
+			: enrollFront(shell, layerHandler, () => objectRoute({ raw: () => underlying }));
 	WeakMapMethods.set(LAYERS, layer, { underlying, added, removed });
 	return layer;
 }

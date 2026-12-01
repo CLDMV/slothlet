@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:00:58-08:00 (1796022058)
+ *	@Last modified time: 2026-11-30T22:29:57-08:00 (1796106597)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,7 @@
 
 import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
+import { delegateFront } from "#handlers/unified-wrapper/brand-record";
 import { ComponentBase } from "#factories/component-base";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { identityCeilings } from "#handlers/trusted-root";
@@ -46,7 +47,6 @@ import {
 	MapMethods,
 	mapValues,
 	NativeObject,
-	NativeProxy,
 	Objects,
 	parseInt,
 	promiseAll,
@@ -1385,7 +1385,8 @@ export class VersionManager extends ComponentBase {
 		};
 
 		let dispatcherProxy;
-		dispatcherProxy = new NativeProxy(target, handlers);
+		// A brand call on the dispatcher goes to the node of the version it resolves to now, as every other access does.
+		dispatcherProxy = delegateFront(target, handlers, () => resolveVersionedWrapper() ?? undefined);
 		// The mounted value is the proxy; brand it too so a merge/detection recognizes the dispatcher
 		// by identity (#283) rather than by reading its marker through the gated getTrap.
 		markFrameworkInternal(dispatcherProxy);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T12:59:00-08:00 (1796072340)
+ *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,17 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { engineOf } from "#helpers/builtins-join";
+import {
+	registryKind,
+	delegateFront,
+	enrollFront,
+	forwardCall,
+	forwardConstruct,
+	objectRoute,
+	recordOf,
+	UNHANDLED
+} from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -70,7 +81,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { builtinKind } from "#helpers/run-snapshot";
+import { anyRunOpen, builtinKind } from "#helpers/run-snapshot";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
@@ -106,6 +117,7 @@ let runtime_unwrapClassInstance,
 	engineIteratorNext,
 	engineSubarray,
 	holdsDataKind,
+	snapshotBarrier,
 	FRAMEWORK_MEMBER_NAMES,
 	frameworkViewOf,
 	nodeWrapperOf,
@@ -631,6 +643,14 @@ const SET_COMPARISONS = setFrom([
 ]);
 
 /**
+ * The brand-call route of each view {@link selfDataView} built (see `brand-record.mjs`): a reader's view of a node
+ * holding the same object answers a brand call through it, as its member read does through {@link selfDataMember}.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const DATA_VIEW_ROUTES = new WeakMap();
+
+/**
  * The data views {@link selfDataView} built: per value, per reader, per api path.
  * @type {WeakMap<object, WeakMap<object, Map<string, object>>>}
  * @private
@@ -883,56 +903,73 @@ function selfDataView(value, reader, slothlet, parts, through) {
 		MapMethods.set(methods, prop, { fn, call });
 		return call;
 	};
-	view = new NativeProxy(shadow, {
-		__proto__: null,
-		get(_, prop) {
-			mirrorClosed();
-			const fixed = Reflect.getOwnPropertyDescriptor(shadow, prop);
-			if (fixed && !fixed.configurable && "value" in fixed && !fixed.writable) return fixed.value;
-			// The language's own member is the one the language defined: a module's change to a built-in's prototype never
-			// runs on the object.
-			const engine = isEngineMember(raw, prop);
-			const member = engine ? engineMemberValue(raw, prop) : Reflect.get(raw, prop, raw);
+	// A brand call on the view runs the language's member as the view's own member read hands it out: a method through
+	// `method` (a write at the path unless it only reads, arguments and results held as the view holds them), a getter's
+	// answer as the view hands that member out.
+	const brandRoute = {
+		kind: () => registryKind(raw),
+		method: (prop, fn) => method(prop, fn),
+		getter: (prop, get) => {
+			const member = Reflect.apply(get, raw, []);
 			if (sharedBuffer !== null && prop === "buffer") return held(member);
-			if (typeof member === "function" && prop !== "constructor") {
-				// The engine's own method runs on the object; one its module defined runs as a member view's call does.
-				return engine ? method(prop, member) : memberAt(prop, member);
-			}
-			if (typeof prop === "symbol" && SetMethods.has(PROTOCOL_SYMBOLS, prop)) return member;
 			return memberAt(prop, member);
+		}
+	};
+	view = enrollFront(
+		shadow,
+		{
+			__proto__: null,
+			get(_, prop) {
+				mirrorClosed();
+				const fixed = Reflect.getOwnPropertyDescriptor(shadow, prop);
+				if (fixed && !fixed.configurable && "value" in fixed && !fixed.writable) return fixed.value;
+				// The language's own member is the one the language defined: a module's change to a built-in's prototype never
+				// runs on the object.
+				const engine = isEngineMember(raw, prop);
+				const member = engine ? engineMemberValue(raw, prop) : Reflect.get(raw, prop, raw);
+				if (sharedBuffer !== null && prop === "buffer") return held(member);
+				if (typeof member === "function" && prop !== "constructor") {
+					// The engine's own method runs on the object; one its module defined runs as a member view's call does.
+					return engine ? method(prop, member) : memberAt(prop, member);
+				}
+				if (typeof prop === "symbol" && SetMethods.has(PROTOCOL_SYMBOLS, prop)) return member;
+				return memberAt(prop, member);
+			},
+			getOwnPropertyDescriptor(_, prop) {
+				mirrorClosed();
+				return mirror(prop);
+			},
+			has(_, prop) {
+				mirrorClosed();
+				return Reflect.has(raw, prop);
+			},
+			ownKeys() {
+				mirrorClosed();
+				return Reflect.ownKeys(raw);
+			},
+			getPrototypeOf() {
+				mirrorClosed();
+				if (!Reflect.isExtensible(shadow)) return Reflect.getPrototypeOf(shadow);
+				return viewedProto();
+			},
+			isExtensible() {
+				mirrorClosed();
+				return Reflect.isExtensible(shadow);
+			},
+			set(_, prop, written, receiver) {
+				// A write reaching the view from an object that inherits from it lands on that object, as plain JS has it.
+				if (receiver !== view) return Reflect.set(raw, prop, written, receiver);
+				assertWrite(prop);
+				const done = Reflect.set(raw, prop, unwrapSelfView(written), raw);
+				if (done) mirror(prop);
+				return done;
+			},
+			...selfViewWriteTraps(raw, shadow, assertWrite, mirror, mirrorClosed)
 		},
-		getOwnPropertyDescriptor(_, prop) {
-			mirrorClosed();
-			return mirror(prop);
-		},
-		has(_, prop) {
-			mirrorClosed();
-			return Reflect.has(raw, prop);
-		},
-		ownKeys() {
-			mirrorClosed();
-			return Reflect.ownKeys(raw);
-		},
-		getPrototypeOf() {
-			mirrorClosed();
-			if (!Reflect.isExtensible(shadow)) return Reflect.getPrototypeOf(shadow);
-			return viewedProto();
-		},
-		isExtensible() {
-			mirrorClosed();
-			return Reflect.isExtensible(shadow);
-		},
-		set(_, prop, written, receiver) {
-			// A write reaching the view from an object that inherits from it lands on that object, as plain JS has it.
-			if (receiver !== view) return Reflect.set(raw, prop, written, receiver);
-			assertWrite(prop);
-			const done = Reflect.set(raw, prop, unwrapSelfView(written), raw);
-			if (done) mirror(prop);
-			return done;
-		},
-		...selfViewWriteTraps(raw, shadow, assertWrite, mirror, mirrorClosed)
-	});
+		brandRoute
+	);
 	record.view = view;
+	WeakMapMethods.set(DATA_VIEW_ROUTES, view, brandRoute);
 	MapMethods.set(byPath, pathKey, view);
 	WeakMapMethods.set(SELF_MEMBER_VIEWS, view, record);
 	return view;
@@ -1247,7 +1284,8 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 			let holder = raw;
 			for (let depth = 0; holder !== null && depth < 64 && !util.types.isProxy(holder) && !hasOwn(holder, prop); depth++)
 				holder = Reflect.getPrototypeOf(holder);
-			if (holder === null || util.types.isProxy(holder) || WeakSetMethods.has(INTRINSICS, holder) || isSharedValue(holder)) return null;
+			if (holder === null || util.types.isProxy(holder) || WeakSetMethods.has(INTRINSICS, engineOf(holder)) || isSharedValue(holder))
+				return null;
 			const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
 			if (!permissionManager.isReadGatingEnabled() && descriptor && "value" in descriptor && isTerminalData(descriptor.value)) return null;
 		}
@@ -1343,7 +1381,20 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 		refuseEnded();
 		assertWrite(prop);
 	};
-	const view = new NativeProxy(shadow, {
+	// A brand call on a view of a built-in data object runs the language's member on the value, refused as the view's own
+	// use is once the instance has ended, a method that changes it a write at the path.
+	const brandRoute =
+		registryKind(raw) === undefined
+			? null
+			: () =>
+					objectRoute({
+						raw: () => raw,
+						gate: (prop, access) => {
+							refuseEnded();
+							if (access !== "read" && access !== "arg0-read") assertWrite(null);
+						}
+					});
+	const viewHandler = {
 		__proto__: null,
 		get(_, prop, receiver) {
 			refuseEnded();
@@ -1417,7 +1468,8 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 			return done;
 		},
 		...selfViewWriteTraps(raw, shadow, assertLiveWrite, mirror, mirrorClosed)
-	});
+	};
+	const view = brandRoute === null ? new NativeProxy(shadow, viewHandler) : enrollFront(shadow, viewHandler, brandRoute);
 	record.view = view;
 	// A handle's privacy is decided for an instance's reads of what it inherits, too ({@link inheritedPrivate}).
 	if (handle) {
@@ -1732,120 +1784,152 @@ function selfView(node, reader, from = null, access = null) {
 	// refuses a fixed member its reader may not read. Every trap works on the node itself (#625, #655).
 	// Once the instance has shut down, the view reads, lists, describes, calls and changes nothing for a module.
 	const refuseEnded = () => refuseEndedAccess(slothlet, reader);
-	const view = new NativeProxy(WeakMapMethods.get(capturedViewShadows, node) ?? node, {
-		get(_, prop) {
-			refuseEnded();
-			// The read, and the description of the member that follows it, are one access by the same code.
-			const access = WeakMapMethods.has(capturedViewShadows, node) ? beginAccess() : null;
-			try {
-				return readMember(prop, access);
-			} finally {
-				endAccess(access);
-			}
+	// A brand call on the view is the member read the view makes (the node's own read, gated for the reader), then the
+	// language's member as the reader is handed it (see selfDataMember): run on the object for a reader that may change
+	// it, through the reader's data view otherwise.
+	const brandMember = (prop, run) => {
+		refuseEnded();
+		if (inner === null) return UNHANDLED;
+		readWithAccess(null, node, node, prop, node);
+		const impl = inner.____slothletInternal.impl;
+		if (!holdsDataKind(impl)) return UNHANDLED;
+		const dataView = reader === HOST_READER ? impl : selfDataView(impl, reader, slothlet, apiPathParts(inner));
+		return run(impl, dataView === impl ? null : WeakMapMethods.get(DATA_VIEW_ROUTES, dataView));
+	};
+	const brandRoute = () => ({
+		kind: () => registryKind(inner?.____slothletInternal.impl),
+		method: (prop, fn, access) => {
+			const answer = brandMember(prop, (impl, dataRoute) =>
+				dataRoute
+					? dataRoute.method(prop, fn, access)
+					: function (...args) {
+							if (anyRunOpen()) snapshotBarrier(inner);
+							return Reflect.apply(fn, impl, args);
+						}
+			);
+			return answer === UNHANDLED ? undefined : answer;
 		},
-		getOwnPropertyDescriptor(_, prop) {
-			refuseEnded();
-			const descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
-			if (!descriptor || isFixed(descriptor)) return descriptor;
-			if (!("value" in descriptor)) {
-				// An accessor's functions are plain values the node holds; a fixed one is reported as it is. A node reports
-				// its accessors configurable, and a node frozen through a view reports data members, so the suite has no
-				// node that reports a fixed accessor; the guard keeps the proxy's answer valid if one ever does.
-				/* v8 ignore if */
-				if (!descriptor.configurable) return descriptor;
-				return { __proto__: null, ...descriptor, get: viewMember(prop, descriptor.get), set: viewMember(prop, descriptor.set) };
-			}
-			return { __proto__: null, ...descriptor, value: viewMember(prop, descriptor.value) };
-		},
-		ownKeys(_) {
-			refuseEnded();
-			return Reflect.ownKeys(node);
-		},
-		// A call reaches the node as one made on it would. The method runs as its own module: called on the
-		// node it was read from, it gets that module's view of the node as its receiver, the one it reads
-		// through `self` itself. Any other receiver (`.call()` / `.apply()` onto some other node) and every
-		// argument reach it exactly as the caller passed them, so a method that keeps or returns them hands
-		// back what it was given, and nothing it is handed carries its module's standing. What it returns is
-		// viewed for the reader that called it. Construction never sees the view as the new target.
-		// While the permission system is on, what the call throws or rejects with reaches the reader as values crossing
-		// between modules do (#667).
-		apply(_, thisArg, args) {
-			refuseEnded();
-			const ownThis = inner && selfIsMethodNode(thisArg, inner) ? selfViewFor(thisArg, inner) : thisArg;
-			let result;
-			try {
-				result = Reflect.apply(node, ownThis, args);
-			} catch (error) {
-				throw crossTo(error, reader, slothlet, inner);
-			}
-			return selfViewResult(result, reader, slothlet, inner);
-		},
-		construct(_, args, newTarget) {
-			refuseEnded();
-			// A class the reader constructs for is its own: what it makes the instance's prototype comes back as it is.
-			if (newTarget !== view && WeakSetMethods.has(trustedRootOwn.genuineWrappers, reader)) {
-				recordOrigin(newTarget, reader);
-				const prototype = typeof newTarget === "function" ? Reflect.getOwnPropertyDescriptor(newTarget, "prototype")?.value : null;
-				if (prototype !== null && typeof prototype === "object") recordOrigin(prototype, reader);
-			}
-			let made;
-			try {
-				made = Reflect.construct(node, args, newTarget === view ? held : newTarget);
-			} catch (error) {
-				throw crossTo(error, reader, slothlet, inner);
-			}
-			return crossTo(made, reader, slothlet, inner);
-		},
-		set(_, prop, value) {
-			refuseEnded();
-			refuseWithoutStanding(prop);
-			return vouched(() => Reflect.set(node, prop, unwrapSelfView(value)));
-		},
-		defineProperty(_, prop, descriptor) {
-			refuseEnded();
-			// A definition that changes nothing (freezing an already frozen node) is no write of the reader's (#667): it goes
-			// on to the node, which decides whether it changes what the node holds.
-			if (Reflect.isExtensible(node) || !isUnchangingDefinition(WeakMapMethods.get(capturedViewShadows, node) ?? node, prop, descriptor))
-				refuseWithoutStanding(prop);
-			if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
-			const defined = vouched(() => Reflect.defineProperty(node, prop, descriptor));
-			// The engine now reads the node's descriptor to check the definition (freezing a node through its view
-			// fixes each member): that read is no reader's, so the node answers it ungated.
-			if (defined && inner && node === inner.____slothletInternal.proxy) PENDING_INVARIANT_READ = { wrapper: inner, prop };
-			return defined;
-		},
-		deleteProperty(_, prop) {
-			refuseEnded();
-			refuseWithoutStanding(prop);
-			return vouched(() => Reflect.deleteProperty(node, prop));
-		},
-		setPrototypeOf(_, proto) {
-			refuseEnded();
-			refuseWithoutStanding(null);
-			return vouched(() => Reflect.setPrototypeOf(node, proto));
-		},
-		preventExtensions(_) {
-			refuseEnded();
-			// Closing a node already closed is no write of the reader's (#667): the node answers it.
-			if (Reflect.isExtensible(node)) refuseWithoutStanding(null);
-			return vouched(() => Reflect.preventExtensions(node));
-		},
-		has(_, prop) {
-			refuseEnded();
-			return Reflect.has(node, prop);
-		},
-		getPrototypeOf(_) {
-			refuseEnded();
-			const prototype = Reflect.getPrototypeOf(node);
-			// A closed node reports what its target holds (proxy invariant).
-			if (prototype === null || !Reflect.isExtensible(node)) return prototype;
-			return shownPrototype(prototype);
-		},
-		isExtensible(_) {
-			refuseEnded();
-			return Reflect.isExtensible(node);
-		}
+		getter: (prop, get, access) =>
+			brandMember(prop, (impl, dataRoute) => (dataRoute ? dataRoute.getter(prop, get, access) : Reflect.apply(get, impl, [])))
 	});
+	const view = enrollFront(
+		WeakMapMethods.get(capturedViewShadows, node) ?? node,
+		{
+			get(_, prop) {
+				refuseEnded();
+				// The read, and the description of the member that follows it, are one access by the same code.
+				const access = WeakMapMethods.has(capturedViewShadows, node) ? beginAccess() : null;
+				try {
+					return readMember(prop, access);
+				} finally {
+					endAccess(access);
+				}
+			},
+			getOwnPropertyDescriptor(_, prop) {
+				refuseEnded();
+				const descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
+				if (!descriptor || isFixed(descriptor)) return descriptor;
+				if (!("value" in descriptor)) {
+					// An accessor's functions are plain values the node holds; a fixed one is reported as it is. A node reports
+					// its accessors configurable, and a node frozen through a view reports data members, so the suite has no
+					// node that reports a fixed accessor; the guard keeps the proxy's answer valid if one ever does.
+					/* v8 ignore if */
+					if (!descriptor.configurable) return descriptor;
+					return { __proto__: null, ...descriptor, get: viewMember(prop, descriptor.get), set: viewMember(prop, descriptor.set) };
+				}
+				return { __proto__: null, ...descriptor, value: viewMember(prop, descriptor.value) };
+			},
+			ownKeys(_) {
+				refuseEnded();
+				return Reflect.ownKeys(node);
+			},
+			// A call reaches the node as one made on it would. The method runs as its own module: called on the
+			// node it was read from, it gets that module's view of the node as its receiver, the one it reads
+			// through `self` itself. Any other receiver (`.call()` / `.apply()` onto some other node) and every
+			// argument reach it exactly as the caller passed them, so a method that keeps or returns them hands
+			// back what it was given, and nothing it is handed carries its module's standing. What it returns is
+			// viewed for the reader that called it. Construction never sees the view as the new target.
+			// While the permission system is on, what the call throws or rejects with reaches the reader as values crossing
+			// between modules do (#667).
+			apply(_, thisArg, args) {
+				refuseEnded();
+				const ownThis = inner && selfIsMethodNode(thisArg, inner) ? selfViewFor(thisArg, inner) : thisArg;
+				let result;
+				try {
+					result = Reflect.apply(node, ownThis, args);
+				} catch (error) {
+					throw crossTo(error, reader, slothlet, inner);
+				}
+				return selfViewResult(result, reader, slothlet, inner);
+			},
+			construct(_, args, newTarget) {
+				refuseEnded();
+				// A class the reader constructs for is its own: what it makes the instance's prototype comes back as it is.
+				if (newTarget !== view && WeakSetMethods.has(trustedRootOwn.genuineWrappers, reader)) {
+					recordOrigin(newTarget, reader);
+					const prototype = typeof newTarget === "function" ? Reflect.getOwnPropertyDescriptor(newTarget, "prototype")?.value : null;
+					if (prototype !== null && typeof prototype === "object") recordOrigin(prototype, reader);
+				}
+				let made;
+				try {
+					made = Reflect.construct(node, args, newTarget === view ? held : newTarget);
+				} catch (error) {
+					throw crossTo(error, reader, slothlet, inner);
+				}
+				return crossTo(made, reader, slothlet, inner);
+			},
+			set(_, prop, value) {
+				refuseEnded();
+				refuseWithoutStanding(prop);
+				return vouched(() => Reflect.set(node, prop, unwrapSelfView(value)));
+			},
+			defineProperty(_, prop, descriptor) {
+				refuseEnded();
+				// A definition that changes nothing (freezing an already frozen node) is no write of the reader's (#667): it goes
+				// on to the node, which decides whether it changes what the node holds.
+				if (Reflect.isExtensible(node) || !isUnchangingDefinition(WeakMapMethods.get(capturedViewShadows, node) ?? node, prop, descriptor))
+					refuseWithoutStanding(prop);
+				if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
+				const defined = vouched(() => Reflect.defineProperty(node, prop, descriptor));
+				// The engine now reads the node's descriptor to check the definition (freezing a node through its view
+				// fixes each member): that read is no reader's, so the node answers it ungated.
+				if (defined && inner && node === inner.____slothletInternal.proxy) PENDING_INVARIANT_READ = { wrapper: inner, prop };
+				return defined;
+			},
+			deleteProperty(_, prop) {
+				refuseEnded();
+				refuseWithoutStanding(prop);
+				return vouched(() => Reflect.deleteProperty(node, prop));
+			},
+			setPrototypeOf(_, proto) {
+				refuseEnded();
+				refuseWithoutStanding(null);
+				return vouched(() => Reflect.setPrototypeOf(node, proto));
+			},
+			preventExtensions(_) {
+				refuseEnded();
+				// Closing a node already closed is no write of the reader's (#667): the node answers it.
+				if (Reflect.isExtensible(node)) refuseWithoutStanding(null);
+				return vouched(() => Reflect.preventExtensions(node));
+			},
+			has(_, prop) {
+				refuseEnded();
+				return Reflect.has(node, prop);
+			},
+			getPrototypeOf(_) {
+				refuseEnded();
+				const prototype = Reflect.getPrototypeOf(node);
+				// A closed node reports what its target holds (proxy invariant).
+				if (prototype === null || !Reflect.isExtensible(node)) return prototype;
+				return shownPrototype(prototype);
+			},
+			isExtensible(_) {
+				refuseEnded();
+				return Reflect.isExtensible(node);
+			}
+		},
+		brandRoute
+	);
 	WeakMapMethods.set(byReader, reader, view);
 	WeakMapMethods.set(SELF_VIEW_NODES, view, held);
 	WeakMapMethods.set(SELF_VIEW_READERS, view, reader);
@@ -2044,44 +2128,49 @@ function selfRootView(slothlet, reader) {
 		// A reserved name is refused whoever changes it, as an assignment to it is.
 		if (SetMethods.has(SELF_FRAMEWORK_ROOTS, prop)) slothlet.handlers.apiManager.normalizeApiPath([prop]);
 	};
-	const view = new NativeProxy(root, {
-		get(target, prop) {
-			return member(prop, Reflect.get(target, prop));
-		},
-		getOwnPropertyDescriptor(target, prop) {
-			const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-			if (!descriptor || !("value" in descriptor) || !descriptor.configurable) return descriptor;
-			return { __proto__: null, ...descriptor, value: member(prop, descriptor.value) };
-		},
-		set(target, prop, value) {
-			value = unwrapSelfView(value);
-			if (typeof prop === "symbol") {
+	// A brand call on the view goes to the root's own record: the root never holds a built-in data object.
+	const view = delegateFront(
+		root,
+		{
+			get(target, prop) {
+				return member(prop, Reflect.get(target, prop));
+			},
+			getOwnPropertyDescriptor(target, prop) {
+				const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+				if (!descriptor || !("value" in descriptor) || !descriptor.configurable) return descriptor;
+				return { __proto__: null, ...descriptor, value: member(prop, descriptor.value) };
+			},
+			set(target, prop, value) {
+				value = unwrapSelfView(value);
+				if (typeof prop === "symbol") {
+					assertChange(prop);
+					return Reflect.set(target, prop, value);
+				}
+				return slothlet.handlers.apiManager.setOwnedProperty(prop, value, selfRootWriter(slothlet, reader, [prop]));
+			},
+			defineProperty(target, prop, descriptor) {
 				assertChange(prop);
-				return Reflect.set(target, prop, value);
+				// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
+				const absorbed = absorbsFrameworkName(target, prop, descriptor);
+				if (absorbed !== undefined) return absorbed;
+				if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
+				return Reflect.defineProperty(target, prop, descriptor);
+			},
+			deleteProperty(target, prop) {
+				assertChange(prop);
+				return Reflect.deleteProperty(target, prop);
+			},
+			setPrototypeOf(target, proto) {
+				assertChange(null);
+				return Reflect.setPrototypeOf(target, proto);
+			},
+			preventExtensions(target) {
+				assertChange(null);
+				return Reflect.preventExtensions(target);
 			}
-			return slothlet.handlers.apiManager.setOwnedProperty(prop, value, selfRootWriter(slothlet, reader, [prop]));
 		},
-		defineProperty(target, prop, descriptor) {
-			assertChange(prop);
-			// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
-			const absorbed = absorbsFrameworkName(target, prop, descriptor);
-			if (absorbed !== undefined) return absorbed;
-			if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
-			return Reflect.defineProperty(target, prop, descriptor);
-		},
-		deleteProperty(target, prop) {
-			assertChange(prop);
-			return Reflect.deleteProperty(target, prop);
-		},
-		setPrototypeOf(target, proto) {
-			assertChange(null);
-			return Reflect.setPrototypeOf(target, proto);
-		},
-		preventExtensions(target) {
-			assertChange(null);
-			return Reflect.preventExtensions(target);
-		}
-	});
+		() => root
+	);
 	WeakMapMethods.set(byReader, reader, view);
 	return view;
 }
@@ -3034,164 +3123,176 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		}
 	};
 
-	view = new NativeProxy(shadow, {
-		apply(_, thisArg, args) {
-			// What the call hands back is the reader's, as what a call through its view of `self` hands back is: a member
-			// handed out fixed is called with no view of `self` over it.
-			if (!gated) return selfViewResult(Reflect.apply(child, thisArg, args), capturedCaller, null, inner);
-			// A stand-in a held view read was made for its reader, and checks the reader against the node it resolves
-			// to when called; a check here could only be made against the stand-in's base.
-			if (gated === "held" && WeakSetMethods.has(STAND_INS, child))
-				return selfViewResult(Reflect.apply(child, thisArg, args), capturedCaller, null, inner);
-			if (deferToStandIn())
-				return callAsDefiner(inner, () =>
+	// A brand call on the view is the child's, made inside the view's reader's access as the view's own reads are: the
+	// child's record (a node's) gates it for that reader. A receiver passed as argument 0 is the child.
+	const brandRoute = {
+		kind: () => recordOf(child)?.kind(),
+		answer: (key, args) => (recordOf(child) === undefined ? UNHANDLED : readKept(() => forwardCall(child, view, key, args))),
+		construct: (name, args, newTarget) =>
+			recordOf(child) === undefined ? UNHANDLED : readKept(() => forwardConstruct(child, view, name, args, newTarget))
+	};
+	view = enrollFront(
+		shadow,
+		{
+			apply(_, thisArg, args) {
+				// What the call hands back is the reader's, as what a call through its view of `self` hands back is: a member
+				// handed out fixed is called with no view of `self` over it.
+				if (!gated) return selfViewResult(Reflect.apply(child, thisArg, args), capturedCaller, null, inner);
+				// A stand-in a held view read was made for its reader, and checks the reader against the node it resolves
+				// to when called; a check here could only be made against the stand-in's base.
+				if (gated === "held" && WeakSetMethods.has(STAND_INS, child))
+					return selfViewResult(Reflect.apply(child, thisArg, args), capturedCaller, null, inner);
+				if (deferToStandIn())
+					return callAsDefiner(inner, () =>
+						selfViewResult(
+							throughStandIn(() => Reflect.apply(child, thisArg, args)),
+							capturedCaller,
+							null,
+							inner
+						)
+					)();
+				// A stale principal defers the captured check (#459); the live caller is still enforced by the
+				// child's own applyTrap once the call proceeds.
+				const pending = inner.___enforceCapturedPair(capturedCaller, ceiling, calledPath(), args, true);
+				const call = callAsDefiner(inner, () =>
 					selfViewResult(
-						throughStandIn(() => Reflect.apply(child, thisArg, args)),
+						asKept(() => Reflect.apply(child, thisArg, args)),
 						capturedCaller,
 						null,
 						inner
 					)
-				)();
-			// A stale principal defers the captured check (#459); the live caller is still enforced by the
-			// child's own applyTrap once the call proceeds.
-			const pending = inner.___enforceCapturedPair(capturedCaller, ceiling, calledPath(), args, true);
-			const call = callAsDefiner(inner, () =>
-				selfViewResult(
-					asKept(() => Reflect.apply(child, thisArg, args)),
-					capturedCaller,
-					null,
-					inner
-				)
-			);
-			if (pending) {
-				// The live caller is read now: once the gate's await settles, the stack no longer holds it.
-				const entry = inner.___liveEntry();
-				return inner.___runAfterPrincipalGate(pending, () => inner.___applyWithEntry(entry, call));
-			}
-			return call();
-		},
-		construct(_, args, newTarget) {
-			// `new view(...)` makes the view itself the newTarget, which downstream would use to derive the
-			// instance's prototype and to decide how to wrap it. Hand the child through instead, so
-			// construction sees exactly what it saw before a view was interposed.
-			const construct = () => Reflect.construct(child, args, newTarget === view ? child : newTarget);
-			if (gated && !(gated === "held" && WeakSetMethods.has(STAND_INS, child))) {
-				if (deferToStandIn()) return throughStandIn(construct);
-				inner.___enforceCapturedPair(capturedCaller, ceiling, calledPath(), args);
-			}
-			return asKept(construct);
-		},
-		get(_, prop, receiver) {
-			// The access a view of `self` over this one is making, taken as the trap starts; a read made on this view
-			// itself is an access of its own. Its checks of the node ask who is reading once (see beginAccess).
-			const handed = takeAccess(view);
-			const access = handed ?? beginAccess();
-			try {
-				mirrorClosed();
-				if (prop === util.inspect.custom && !Reflect.isExtensible(shadow)) return Reflect.get(shadow, prop);
-				const descriptor = rawDescriptor(prop, access);
-				if (descriptor && !descriptor.configurable && "value" in descriptor && !descriptor.writable) {
-					// Read through the child, so its own read rules run, then gated against the reader; what is handed out
-					// is what the shadow holds, as the engine requires.
-					handOut(
-						prop,
-						asKept(() => readWithAccess(access, inner, child, prop, child))
-					);
-					return mirror(prop, true, access).value;
-				}
-				return handOut(
-					prop,
-					readKept(() => readWithAccess(access, inner, child, prop, receiver === view ? child : receiver))
 				);
-			} finally {
-				if (handed === null) endAccess(access);
+				if (pending) {
+					// The live caller is read now: once the gate's await settles, the stack no longer holds it.
+					const entry = inner.___liveEntry();
+					return inner.___runAfterPrincipalGate(pending, () => inner.___applyWithEntry(entry, call));
+				}
+				return call();
+			},
+			construct(_, args, newTarget) {
+				// `new view(...)` makes the view itself the newTarget, which downstream would use to derive the
+				// instance's prototype and to decide how to wrap it. Hand the child through instead, so
+				// construction sees exactly what it saw before a view was interposed.
+				const construct = () => Reflect.construct(child, args, newTarget === view ? child : newTarget);
+				if (gated && !(gated === "held" && WeakSetMethods.has(STAND_INS, child))) {
+					if (deferToStandIn()) return throughStandIn(construct);
+					inner.___enforceCapturedPair(capturedCaller, ceiling, calledPath(), args);
+				}
+				return asKept(construct);
+			},
+			get(_, prop, receiver) {
+				// The access a view of `self` over this one is making, taken as the trap starts; a read made on this view
+				// itself is an access of its own. Its checks of the node ask who is reading once (see beginAccess).
+				const handed = takeAccess(view);
+				const access = handed ?? beginAccess();
+				try {
+					mirrorClosed();
+					if (prop === util.inspect.custom && !Reflect.isExtensible(shadow)) return Reflect.get(shadow, prop);
+					const descriptor = rawDescriptor(prop, access);
+					if (descriptor && !descriptor.configurable && "value" in descriptor && !descriptor.writable) {
+						// Read through the child, so its own read rules run, then gated against the reader; what is handed out
+						// is what the shadow holds, as the engine requires.
+						handOut(
+							prop,
+							asKept(() => readWithAccess(access, inner, child, prop, child))
+						);
+						return mirror(prop, true, access).value;
+					}
+					return handOut(
+						prop,
+						readKept(() => readWithAccess(access, inner, child, prop, receiver === view ? child : receiver))
+					);
+				} finally {
+					if (handed === null) endAccess(access);
+				}
+			},
+			getOwnPropertyDescriptor(_, prop) {
+				const handed = takeAccess(view);
+				const access = handed ?? beginAccess();
+				try {
+					return describeMember(prop, access);
+				} finally {
+					if (handed === null) endAccess(access);
+				}
+			},
+			has(_, prop) {
+				mirrorClosed();
+				pruneClosed();
+				// `in` decides no read: it is asked as it is, never for the view's reader, so code the node runs to answer
+				// (a Proxy among its prototypes) has no reader to take (#661).
+				return Reflect.has(child, prop);
+			},
+			ownKeys() {
+				mirrorClosed();
+				pruneClosed();
+				const keys = asKept(() => Reflect.ownKeys(child));
+				// An open view lists what its reader may read, as it is listed in a call; a closed one lists every member,
+				// as the engine requires, and refuses those the reader may not read when they are read, and its inspect hook.
+				if (!Reflect.isExtensible(shadow))
+					return ArrayMethods.includes(keys, util.inspect.custom) ? keys : concatLists(keys, [util.inspect.custom]);
+				return filterList(keys, (key) => readable(key) || Reflect.getOwnPropertyDescriptor(shadow, key)?.configurable === false);
+			},
+			getPrototypeOf() {
+				mirrorClosed();
+				if (Reflect.isExtensible(shadow)) return shownValue(Reflect.getPrototypeOf(child));
+				// A closed view reports what its shadow holds, the module's own prototype for an emitter of its own: reaching it
+				// is checked as a call of the node, for the module holding the view (#632).
+				const fixed = Reflect.getPrototypeOf(shadow);
+				// Checked for whoever reads it now, as the view's other traps and its open branch are: a view handed on to another
+				// module answers that module as the node would, never as the module that kept it.
+				// A view of a prototype the node was given checks each read made through it itself.
+				if (inner && !WeakMapMethods.has(GIVEN_VIEWS, fixed)) {
+					const behind = behindMemberView(fixed);
+					enforceCodeMember(inner.___prototypeCheckedBy(behind), behind);
+				}
+				return fixed;
+			},
+			isExtensible() {
+				mirrorClosed();
+				return Reflect.isExtensible(shadow);
+			},
+			set(_, prop, value, receiver) {
+				refuseWithoutStanding(prop);
+				return Reflect.set(child, prop, value, receiver === view ? child : receiver);
+			},
+			defineProperty(_, prop, descriptor) {
+				// A definition that changes nothing (freezing an already frozen node) is no write of the reader's (#667): it goes
+				// on to the node, which decides whether it changes what the node holds.
+				mirrorClosed();
+				if (Reflect.isExtensible(shadow) || !isUnchangingDefinition(shadow, prop, descriptor)) refuseWithoutStanding(prop);
+				// A closed shadow lists an inspect hook even for a child that holds none (see ownKeys), such as a lazy node
+				// not loaded yet, which could not define one: freezing the view fixes the shadow's own there.
+				if (prop === util.inspect.custom && !Reflect.isExtensible(shadow) && !rawDescriptor(prop)) {
+					return Reflect.defineProperty(shadow, prop, descriptor);
+				}
+				if (!Reflect.defineProperty(child, prop, descriptor)) return false;
+				// A member made fixed, or made read-only where the shadow already holds it fixed, is mirrored as it is now.
+				mirror(prop, false);
+				return true;
+			},
+			deleteProperty(_, prop) {
+				refuseWithoutStanding(prop);
+				if (!Reflect.deleteProperty(child, prop)) return false;
+				mirror(prop, false);
+				return true;
+			},
+			setPrototypeOf(_, proto) {
+				refuseWithoutStanding(null);
+				if (!Reflect.setPrototypeOf(child, proto)) return false;
+				if (!Reflect.isExtensible(shadow)) return Reflect.getPrototypeOf(shadow) === proto;
+				return true;
+			},
+			preventExtensions() {
+				// Closing a node already closed is no write of the reader's (#667): the node answers it.
+				mirrorClosed();
+				if (Reflect.isExtensible(shadow)) refuseWithoutStanding(null);
+				if (!Reflect.preventExtensions(child)) return false;
+				mirrorClosed();
+				return true;
 			}
 		},
-		getOwnPropertyDescriptor(_, prop) {
-			const handed = takeAccess(view);
-			const access = handed ?? beginAccess();
-			try {
-				return describeMember(prop, access);
-			} finally {
-				if (handed === null) endAccess(access);
-			}
-		},
-		has(_, prop) {
-			mirrorClosed();
-			pruneClosed();
-			// `in` decides no read: it is asked as it is, never for the view's reader, so code the node runs to answer
-			// (a Proxy among its prototypes) has no reader to take (#661).
-			return Reflect.has(child, prop);
-		},
-		ownKeys() {
-			mirrorClosed();
-			pruneClosed();
-			const keys = asKept(() => Reflect.ownKeys(child));
-			// An open view lists what its reader may read, as it is listed in a call; a closed one lists every member,
-			// as the engine requires, and refuses those the reader may not read when they are read, and its inspect hook.
-			if (!Reflect.isExtensible(shadow))
-				return ArrayMethods.includes(keys, util.inspect.custom) ? keys : concatLists(keys, [util.inspect.custom]);
-			return filterList(keys, (key) => readable(key) || Reflect.getOwnPropertyDescriptor(shadow, key)?.configurable === false);
-		},
-		getPrototypeOf() {
-			mirrorClosed();
-			if (Reflect.isExtensible(shadow)) return shownValue(Reflect.getPrototypeOf(child));
-			// A closed view reports what its shadow holds, the module's own prototype for an emitter of its own: reaching it
-			// is checked as a call of the node, for the module holding the view (#632).
-			const fixed = Reflect.getPrototypeOf(shadow);
-			// Checked for whoever reads it now, as the view's other traps and its open branch are: a view handed on to another
-			// module answers that module as the node would, never as the module that kept it.
-			// A view of a prototype the node was given checks each read made through it itself.
-			if (inner && !WeakMapMethods.has(GIVEN_VIEWS, fixed)) {
-				const behind = behindMemberView(fixed);
-				enforceCodeMember(inner.___prototypeCheckedBy(behind), behind);
-			}
-			return fixed;
-		},
-		isExtensible() {
-			mirrorClosed();
-			return Reflect.isExtensible(shadow);
-		},
-		set(_, prop, value, receiver) {
-			refuseWithoutStanding(prop);
-			return Reflect.set(child, prop, value, receiver === view ? child : receiver);
-		},
-		defineProperty(_, prop, descriptor) {
-			// A definition that changes nothing (freezing an already frozen node) is no write of the reader's (#667): it goes
-			// on to the node, which decides whether it changes what the node holds.
-			mirrorClosed();
-			if (Reflect.isExtensible(shadow) || !isUnchangingDefinition(shadow, prop, descriptor)) refuseWithoutStanding(prop);
-			// A closed shadow lists an inspect hook even for a child that holds none (see ownKeys), such as a lazy node
-			// not loaded yet, which could not define one: freezing the view fixes the shadow's own there.
-			if (prop === util.inspect.custom && !Reflect.isExtensible(shadow) && !rawDescriptor(prop)) {
-				return Reflect.defineProperty(shadow, prop, descriptor);
-			}
-			if (!Reflect.defineProperty(child, prop, descriptor)) return false;
-			// A member made fixed, or made read-only where the shadow already holds it fixed, is mirrored as it is now.
-			mirror(prop, false);
-			return true;
-		},
-		deleteProperty(_, prop) {
-			refuseWithoutStanding(prop);
-			if (!Reflect.deleteProperty(child, prop)) return false;
-			mirror(prop, false);
-			return true;
-		},
-		setPrototypeOf(_, proto) {
-			refuseWithoutStanding(null);
-			if (!Reflect.setPrototypeOf(child, proto)) return false;
-			if (!Reflect.isExtensible(shadow)) return Reflect.getPrototypeOf(shadow) === proto;
-			return true;
-		},
-		preventExtensions() {
-			// Closing a node already closed is no write of the reader's (#667): the node answers it.
-			mirrorClosed();
-			if (Reflect.isExtensible(shadow)) refuseWithoutStanding(null);
-			if (!Reflect.preventExtensions(child)) return false;
-			mirrorClosed();
-			return true;
-		}
-	});
+		brandRoute
+	);
 
 	WeakMapMethods.set(byChild, child, view);
 	WeakMapMethods.set(capturedViewChildren, view, inner);
@@ -3367,6 +3468,7 @@ export function ViewsLayer(Base) {
 					dataKind = methods.values.dataKind;
 					hasInternalSlots = methods.has.internalSlots;
 					holdsDataKind = methods.holds.dataKind;
+					snapshotBarrier = methods.run.snapshotBarrier;
 					inherits = methods.values.inherits;
 					isArrayMember = methods.is.arrayMember;
 					isConstructor = methods.is.constructor;
