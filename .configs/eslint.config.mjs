@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:27:10-08:00 (1795868830)
+ *	@Last modified time: 2026-11-30T23:24:37-08:00 (1796109877)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,7 @@ import markdown from "@eslint/markdown";
 import css from "@eslint/css";
 import { defineConfig } from "eslint/config";
 import capturedIntrinsics from "../tools/ci/eslint-captured-intrinsics.mjs";
+import { FILES as CALL_PROMISE_FILES } from "../tools/ci/call-promise-reactions.mjs";
 
 export default defineConfig([
 	// Global ignores - applies to all configurations
@@ -98,6 +99,12 @@ export default defineConfig([
 			// a stack capture that steps its generator with those copies.
 			"slothlet/captured-prototype-methods": ["error", { safeIterators: ["framesOf"] }]
 		}
+	},
+	// The files that hand a call's promise on react to it only as slothlet's own, outside a reviewed list (#745).
+	{
+		files: CALL_PROMISE_FILES.map((file) => `src/lib/${file}`),
+		plugins: { slothlet: capturedIntrinsics },
+		rules: { "slothlet/call-promise-reactions": "error" }
 	},
 	{
 		files: ["**/test/**/*test.js"],
