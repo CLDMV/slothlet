@@ -7,22 +7,25 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:35:42-08:00 (1796142942)
+ *	@Last modified time: 2026-12-01T11:11:37-08:00 (1796152297)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview What code does to a swapped constructor's statics while an instance is up stays on the constructor after
- * the last shutdown, as in plain JS, and the next instance's constructor shows what the native holds by then.
+ * @fileoverview What code adds, defines or deletes on a swapped constructor's statics while an instance is up answers as
+ * in plain JS while that constructor is the global binding, and is never carried to the native: after the last shutdown
+ * the native's statics are as they were, and the next cycle's constructor shows the change again. A change made on the
+ * native between cycles shows through the next cycle's constructor.
  *
  * @description
  * While an instance is up, `globalThis.Date`, `globalThis.DataView` and the typed-array bindings are the registry's
- * wrappers. A library loaded then may add a static (a polyfill), define one, or delete one. Plain JS keeps each change
- * on the constructor. Each case runs the same steps with no instance first (the plain answer), puts the natives back,
- * then runs them with an instance up, shuts it down, and compares; the next cycle must answer the same through the
- * wrapper. A change made on the native between cycles must show through the wrapper of the next cycle.
+ * wrappers. A library loaded then may add a static (a polyfill), define one, or delete one. The change lands on the
+ * wrapper, and stays there: a library that made it may undo it on the object it read after the last shutdown, and a
+ * change carried to the native would outlive that undo (`constructor-statics-restore`). This is the documented limit in
+ * BUILTINS.md ("A constructor's statics are accessors"). Each case runs the same steps with no instance first (the plain
+ * answer), and the native's own answer before the steps, puts the natives back, then runs them with an instance up.
  * @module tests/vitests/suites/builtins/constructor-statics-carry
  */
 
@@ -108,7 +111,8 @@ describe("builtins > statics changed on a swapped constructor while an instance 
 		restoreNatives();
 	});
 
-	it("added, defined and deleted statics stay on the constructor after the last shutdown, as in plain JS", async () => {
+	it("added, defined and deleted statics answer as in plain JS while up, and never reach the native", async () => {
+		const untouched = probe();
 		act();
 		const plain = probe();
 		restoreNatives();
@@ -119,10 +123,11 @@ describe("builtins > statics changed on a swapped constructor while an instance 
 		expect(probe()).toEqual(plain);
 		await shutdown(api);
 		expect(globalThis.Date).toBe(NATIVE_DATE);
-		expect(probe()).toEqual(plain);
+		expect(probe()).toEqual(untouched);
 	});
 
-	it("the next cycle's constructor shows the same statics, and keeps them after its own shutdown", async () => {
+	it("the next cycle's constructor shows the same statics again; the native still has none of them after it", async () => {
+		const untouched = probe();
 		act();
 		const plain = probe();
 		restoreNatives();
@@ -130,11 +135,12 @@ describe("builtins > statics changed on a swapped constructor while an instance 
 		const first = await load();
 		act();
 		await shutdown(first);
+		expect(probe()).toEqual(untouched);
 		const second = await load();
 		expect(globalThis[REGISTRY].isWrapper(globalThis.Uint8Array)).toBe(true);
 		expect(probe()).toEqual(plain);
 		await shutdown(second);
-		expect(probe()).toEqual(plain);
+		expect(probe()).toEqual(untouched);
 	});
 
 	it("statics changed on the native between cycles show through the next cycle's constructor", async () => {
