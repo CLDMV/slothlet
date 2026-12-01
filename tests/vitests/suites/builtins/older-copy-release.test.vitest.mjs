@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:39:02-08:00 (1796103542)
+ *	@Last modified time: 2026-12-01T03:04:12-08:00 (1796123052)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,8 @@
  * the registry is `globalThis[Symbol.for("cldmv.slothlet.builtins")]` and `status()` returns `{ installed, … }`.
  *
  * The 3.x copy is the published `@cldmv/slothlet@3.24.0`, installed as the `slothlet-v3` npm alias and copied into a
- * scratch directory with the fixture inside it (so the fixture's runtime import is that copy's). Each row runs in a
+ * scratch directory's `node_modules/@cldmv/slothlet`, with the fixture beside it (so the fixture's runtime import is
+ * that copy's, as in an app with 3.x installed). Each row runs in a
  * child process (`api_test_builtin_brand_copies/lib/older-release.child.mjs`): the 3.x instance's node read
  * (`api.owner.map.get`), a reader walking a map the owner hands out (`forEach` on a crossing), and a reader call inside
  * `api.slothlet.context.run()` are checked at each phase against the owner's file imported as a plain module. The

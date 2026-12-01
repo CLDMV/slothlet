@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:49:14-08:00 (1796111354)
+ *	@Last modified time: 2026-12-01T03:03:34-08:00 (1796123014)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,8 +27,10 @@
  * the wrapper is inert where nothing stands for a function.
  */
 
-import { definePatch } from "#helpers/patch-declaration";
+import { internals as patchDeclarationInternals } from "#helpers/patch-declaration";
 import { internals as functionSourceInternals } from "#helpers/function-source-context";
+
+const { definePatch } = patchDeclarationInternals("lib/patches/function-source");
 
 const { disableFunctionSourcePatching, enableFunctionSourcePatching } = functionSourceInternals("lib/patches/function-source");
 

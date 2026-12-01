@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:48:31-08:00 (1796104111)
+ *	@Last modified time: 2026-12-01T03:03:34-08:00 (1796123014)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,8 +25,10 @@
  * that one method in place and calls `settled()` once the last of them is gone (#1076).
  */
 
-import { definePatch } from "#helpers/patch-declaration";
+import { internals as patchDeclarationInternals } from "#helpers/patch-declaration";
 import { internals as eventTargetInternals } from "#helpers/eventtarget-context";
+
+const { definePatch } = patchDeclarationInternals("lib/patches/event-target");
 
 const { enableEventTargetPatching, disableEventTargetPatching, eventTargetPending } = eventTargetInternals("lib/patches/event-target");
 
