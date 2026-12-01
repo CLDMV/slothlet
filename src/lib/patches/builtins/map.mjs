@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:46:06-08:00 (1796114766)
+ *	@Last modified time: 2026-12-01T09:14:04-08:00 (1796145244)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,11 +29,13 @@ export default [
 			forEach: "read",
 			keys: "read",
 			values: "read",
-			getOrInsert: "read",
-			getOrInsertComputed: "read",
+			getOrInsert: "write",
+			getOrInsertComputed: "write",
 			"Symbol.iterator": "read"
 		},
 		getters: { size: "read" },
+		// The argument a member calls back: every other function argument is a key or a value, stored as passed.
+		callbacks: { forEach: 0, getOrInsertComputed: 1 },
 		generic: ["Symbol.toStringTag"]
 	}
 ];

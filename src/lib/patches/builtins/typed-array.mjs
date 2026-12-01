@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:46:07-08:00 (1796114767)
+ *	@Last modified time: 2026-12-01T08:31:15-08:00 (1796142675)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,6 +57,22 @@ export default [
 			length: "read",
 			// answers-classified: returns without consulting the receiver, wrapped as a classifier
 			"Symbol.toStringTag": "classifier"
+		},
+		// The argument a member calls back (a predicate, a mapper, a reducer, a comparator).
+		callbacks: {
+			every: 0,
+			filter: 0,
+			find: 0,
+			findIndex: 0,
+			findLast: 0,
+			findLastIndex: 0,
+			forEach: 0,
+			map: 0,
+			reduce: 0,
+			reduceRight: 0,
+			some: 0,
+			sort: 0,
+			toSorted: 0
 		},
 		// generic-throws(get:join): it is Array.prototype.toString and reads the receiver's join through its traps
 		generic: ["toString"]

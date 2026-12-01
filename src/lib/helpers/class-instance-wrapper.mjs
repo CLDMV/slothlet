@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:49-08:00 (1796113189)
+ *	@Last modified time: 2026-12-01T08:31:04-08:00 (1796142664)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,6 +33,7 @@ import { internals as framePlacementInternals } from "#handlers/frame-placement"
 import {
 	ArrayBuffer,
 	Boolean,
+	copyList,
 	DataView,
 	Date,
 	Error,
@@ -58,7 +59,7 @@ import {
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
-const { enrollFront, registryKind } = brandRecordInternals("lib/helpers/class-instance-wrapper");
+const { enrollFront, isBufferKind, registryKind, viewConstructor, UNHANDLED } = brandRecordInternals("lib/helpers/class-instance-wrapper");
 const { outerCallerCeiling } = framePlacementInternals("lib/helpers/class-instance-wrapper");
 
 /**
@@ -321,13 +322,23 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 			return runtime_wrapClassInstance(result, contextManager, instanceID, instanceCache, capturedWrapper);
 		return result;
 	};
+	// A typed array or `DataView` built over the instance of a buffer's subclass (`class Pool extends SharedArrayBuffer`)
+	// is built over the instance itself, as in plain JavaScript: none of its code runs. A typed array is never wrapped, so
+	// no static (`Atomics.*`) takes one here.
 	const brandRoute = () => ({
 		kind: () => registryKind(instance),
 		method: (prop, fn) =>
 			function (...args) {
 				return runBrand(fn, args);
 			},
-		getter: (prop, get) => runBrand(get, [])
+		getter: (prop, get) => runBrand(get, []),
+		construct: (name, args, newTarget) => {
+			const native = viewConstructor(name);
+			if (native === undefined || !isBufferKind(registryKind(instance))) return UNHANDLED;
+			const passed = copyList(args);
+			passed[0] = instance;
+			return Reflect.construct(native, passed, newTarget);
+		}
 	});
 	const instanceHandler = {
 		get(target, prop) {
