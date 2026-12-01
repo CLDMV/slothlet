@@ -63,7 +63,7 @@ The members covered, by kind of object:
 | Typed arrays                       | every method of `%TypedArray%.prototype` and its getters (`buffer`, `byteLength`, `byteOffset`, `length`), `Uint8Array`'s base64 and hex methods                                                                                              |
 | `DataView`                         | every `get…` / `set…` method and its getters                                                                                                                                                                                                  |
 | `Atomics`                          | every function that takes a typed array, decided by that argument                                                                                                                                                                             |
-| Classifiers                        | `ArrayBuffer.isView`, `Error.isError`, the typed-array `[Symbol.toStringTag]` getter, `Object.prototype.toString` (see [below](#objectprototypetostring))                                                                                     |
+| Classifiers                        | `ArrayBuffer.isView`, `Error.isError`, the typed-array `[Symbol.toStringTag]` getter (`Object.prototype.toString` is not wrapped, see [below](#objectprototypetostring))                                                                      |
 | Constructors                       | `Date`, `DataView` and the twelve typed-array constructors (see [Constructors over api values](#constructors-over-api-values))                                                                                                                |
 
 Members that read the object through its own members already work on a Proxy and are left as they are: the `String.prototype` methods other than `toString` and `valueOf`, `RegExp.prototype.test`, `flags`, `toString` and the `Symbol.match` family, `Date.prototype.toJSON` and `[Symbol.toPrimitive]`, the typed arrays' `toString`. `Array.isArray` sees through a Proxy by itself. `Map`, `Set`, `WeakMap`, `WeakSet` and `RegExp` are not wrapped as constructors: `new Map(node)` and `new Set(node)` read the node through its iterator, which now answers.
@@ -86,7 +86,7 @@ await api.cache.entries;
 Map.prototype.get.call(api.cache.entries, "k"); // 1
 ```
 
-Plain JavaScript has no unloaded state, so this is the one place a lazy node answers differently from an eager one. A classifier never loads anything: on an unloaded node `ArrayBuffer.isView(node)` is `false` and `Object.prototype.toString.call(node)` is not the value's tag, and once the node has loaded both answer as for the value. See [LIFECYCLE.md](./LIFECYCLE.md#built-in-methods-called-on-a-stand-in).
+Plain JavaScript has no unloaded state, so this is the one place a lazy node answers differently from an eager one. A classifier never loads anything: on an unloaded node `ArrayBuffer.isView(node)` is `false`, and once the node has loaded it answers as for the value. See [LIFECYCLE.md](./LIFECYCLE.md#built-in-methods-called-on-a-stand-in).
 
 ## Constructors over api values
 
@@ -103,19 +103,9 @@ A `SharedArrayBuffer` behaves as an `ArrayBuffer` here. A subclass (`class Bytes
 
 ## `Object.prototype.toString`
 
-<!-- S-B pending: variant (a), Object.prototype.toString wrapped. Keep (a) or (b) and delete the other. -->
-
-`Object.prototype.toString` is wrapped as a classifier. On an api value it answers the tag of what the value is, so a node of a date reads `[object Date]`, of an error `[object Error]`, of a boxed string `[object String]`, of a typed array `[object Uint8Array]`, and of a `Map` `[object Map]`, as on the values. On every other object it answers as the language does.
-
-One thing changes for every object in the process while an instance is up: V8 writes the object in its own error messages as `#<Map>` only when `Object.prototype.toString` is the language's own, and as `[object Map]` otherwise. So while an instance is up, `Map.prototype.get.call(new Set())` throws `Method Map.prototype.get called on incompatible receiver [object Set]` instead of `… receiver #<Set>`. A test that compares such a message word for word sees the difference; the error's class is unchanged.
-
-<!-- S-B pending: end of variant (a) -->
-
-<!-- S-B pending: variant (b), Object.prototype.toString not wrapped. Keep (a) or (b) and delete the other. -->
-
 `Object.prototype.toString` is not wrapped. A `Map`, a `Set`, a typed array and the other kinds whose prototype carries a `Symbol.toStringTag` read their tag through the node, so a node of a `Map` reads `[object Map]` and of a typed array `[object Uint8Array]`, as on the values. A date, an error and a boxed primitive take their tag from an internal slot, which a Proxy does not have, so a node of one reads `[object Object]`, as in 3.x. Use `Error.isError(node)`, `node instanceof Date` or a brand call to tell them apart. V8's error messages are unchanged.
 
-<!-- S-B pending: end of variant (b) -->
+A wrapper for `Object.prototype.toString` exists but is off, because it changes V8's error text for the whole process (`#<Map>` becomes `[object Map]` in every message that names an object).
 
 ## How the wrappers are installed
 
@@ -231,4 +221,15 @@ Some operations stay slower for the life of the process once any instance has be
 
 A string pattern (`str.replace("-", "+")`) is unaffected, and every other operation returns to its speed once the last instance shuts down.
 
-<!-- Node 24 figures, and the cost gate's Node 26 figures, replace or join this table before release. -->
+Calls through the api pay a little too, measured with `npm run test:performance` against the 4.0 line before the wrappers were added:
+
+| Workload                                                        | Change                      |
+| --------------------------------------------------------------- | --------------------------- |
+| A plain function call (`math.add`), eager or a loaded lazy node | +0.1–0.3 µs per call (3–8%) |
+| Complex, nested, string and callable modules                    | within ±6%                  |
+| The first call on a lazy node (materialization)                 | unchanged                   |
+| Startup (create plus shutdown)                                  | +2–5 ms                     |
+
+The startup cost is structural: more files load, loading makes about 9% more promises, each create and shutdown installs and removes the wrappers, and an instance keeps weak references to what it loaded so it can be collected without a shutdown.
+
+Measured on Node v26.13.1 and v24.23.0 in a Kubernetes pod limited to 8 CPUs and 16 GiB, Ubuntu 24.04.5 LTS (linux 7.0.0-43-generic, x64), AMD Ryzen Threadripper 9970X 32-Cores, host shared with other work. Iterations per run: startup 50, function calls 200, complex 200, per-module 100, realistic 500.
