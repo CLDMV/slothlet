@@ -13,32 +13,30 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
-
 /**
  * WeakMap / WeakSet / WeakRef prototypes — brand methods are wrapped; `[Symbol.toStringTag]` is data (non-function own property) and left generic on each.
  */
-export default Objects.freeze([
-	Objects.freeze({
+export default [
+	{
 		host: "WeakMap.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			get: "read",
 			set: "write",
 			has: "read",
 			delete: "write",
 			getOrInsert: "read",
 			getOrInsertComputed: "read"
-		}),
-		generic: Objects.freeze(["[Symbol.toStringTag]"])
-	}),
-	Objects.freeze({
+		},
+		generic: ["[Symbol.toStringTag]"]
+	},
+	{
 		host: "WeakSet.prototype",
-		wrap: Objects.freeze({ has: "read", add: "write", delete: "write" }),
-		generic: Objects.freeze(["[Symbol.toStringTag]"])
-	}),
-	Objects.freeze({
+		wrap: { has: "read", add: "write", delete: "write" },
+		generic: ["[Symbol.toStringTag]"]
+	},
+	{
 		host: "WeakRef.prototype",
-		wrap: Objects.freeze({ deref: "read" }),
-		generic: Objects.freeze(["[Symbol.toStringTag]"])
-	})
-]);
+		wrap: { deref: "read" },
+		generic: ["[Symbol.toStringTag]"]
+	}
+];

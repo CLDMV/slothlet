@@ -13,15 +13,13 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
-
 /**
  * Date.prototype — every own brand method is wrapped; `toJSON` is generic (reads the receiver through its traps, so it already works on a fronted Date).
  */
-export default Objects.freeze([
-	Objects.freeze({
+export default [
+	{
 		host: "Date.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			toString: "read",
 			toDateString: "read",
 			toTimeString: "read",
@@ -69,7 +67,7 @@ export default Objects.freeze([
 			toLocaleTimeString: "read",
 			toTemporalInstant: "read",
 			"[Symbol.toPrimitive]": "read"
-		}),
-		generic: Objects.freeze(["toJSON"])
-	})
-]);
+		},
+		generic: ["toJSON"]
+	}
+];

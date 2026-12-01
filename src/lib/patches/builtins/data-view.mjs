@@ -13,12 +13,11 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
-export default Objects.freeze([
+export default [
 	/** DataView.prototype — every get and set accessor wrapped (get read, set write); getters read; tag is data. */
-	Objects.freeze({
+	{
 		host: "DataView.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			getInt8: "read",
 			setInt8: "write",
 			getUint8: "read",
@@ -41,13 +40,13 @@ export default Objects.freeze([
 			setBigInt64: "write",
 			getBigUint64: "read",
 			setBigUint64: "write"
-		}),
-		getters: Objects.freeze({
+		},
+		getters: {
 			buffer: "read",
 			byteLength: "read",
 			byteOffset: "read"
-		}),
+		},
 		// data member, left unwrapped
-		generic: Objects.freeze(["[Symbol.toStringTag]"])
-	})
-]);
+		generic: ["[Symbol.toStringTag]"]
+	}
+];

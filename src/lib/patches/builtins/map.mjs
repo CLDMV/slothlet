@@ -13,15 +13,13 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
-
 /**
  * Map.prototype — brand methods are wrapped; `size` is a wrapped getter; `[Symbol.toStringTag]` is data (non-function own property) and left generic.
  */
-export default Objects.freeze([
-	Objects.freeze({
+export default [
+	{
 		host: "Map.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			get: "read",
 			set: "write",
 			has: "read",
@@ -34,8 +32,8 @@ export default Objects.freeze([
 			getOrInsert: "read",
 			getOrInsertComputed: "read",
 			"[Symbol.iterator]": "read"
-		}),
-		getters: Objects.freeze({ size: "read" }),
-		generic: Objects.freeze(["[Symbol.toStringTag]"])
-	})
-]);
+		},
+		getters: { size: "read" },
+		generic: ["[Symbol.toStringTag]"]
+	}
+];

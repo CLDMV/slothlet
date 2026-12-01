@@ -13,12 +13,11 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
-export default Objects.freeze([
+export default [
 	/** %TypedArray%.prototype — every own method wrapped except toString (generic: it is Array.prototype.toString); getters read, [Symbol.toStringTag] classifier. */
-	Objects.freeze({
+	{
 		host: "%TypedArray%.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			entries: "read",
 			keys: "read",
 			values: "read",
@@ -50,29 +49,29 @@ export default Objects.freeze([
 			with: "read",
 			toLocaleString: "read",
 			"[Symbol.iterator]": "read"
-		}),
-		getters: Objects.freeze({
+		},
+		getters: {
 			buffer: "read",
 			byteLength: "read",
 			byteOffset: "read",
 			length: "read",
 			// answers-classified: returns without consulting the receiver, wrapped as a classifier
 			"[Symbol.toStringTag]": "classifier"
-		}),
+		},
 		// generic-throws(get:join): it is Array.prototype.toString and reads the receiver's join through its traps
-		generic: Objects.freeze(["toString"])
-	}),
+		generic: ["toString"]
+	},
 	/** Uint8Array.prototype — base64/hex codecs wrapped (set* mutate the receiver); BYTES_PER_ELEMENT is a data member. */
-	Objects.freeze({
+	{
 		host: "Uint8Array.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			toBase64: "read",
 			setFromBase64: "write",
 			toHex: "read",
 			setFromHex: "write"
-		}),
-		getters: Objects.freeze({}),
+		},
+		getters: {},
 		// data member, left unwrapped
-		generic: Objects.freeze(["BYTES_PER_ELEMENT"])
-	})
-]);
+		generic: ["BYTES_PER_ELEMENT"]
+	}
+];

@@ -13,21 +13,20 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
 /** Constructor binding names to wrap (global binding and prototype.constructor, per B3.3); the registry builds the entries. */
-export default Objects.freeze([
-	Objects.freeze({ constructor: "Date" }),
-	Objects.freeze({ constructor: "DataView" }),
-	Objects.freeze({ constructor: "Int8Array" }),
-	Objects.freeze({ constructor: "Uint8Array" }),
-	Objects.freeze({ constructor: "Uint8ClampedArray" }),
-	Objects.freeze({ constructor: "Int16Array" }),
-	Objects.freeze({ constructor: "Uint16Array" }),
-	Objects.freeze({ constructor: "Int32Array" }),
-	Objects.freeze({ constructor: "Uint32Array" }),
-	Objects.freeze({ constructor: "Float16Array" }),
-	Objects.freeze({ constructor: "Float32Array" }),
-	Objects.freeze({ constructor: "Float64Array" }),
-	Objects.freeze({ constructor: "BigInt64Array" }),
-	Objects.freeze({ constructor: "BigUint64Array" })
-]);
+export default [
+	{ constructor: "Date" },
+	{ constructor: "DataView" },
+	{ constructor: "Int8Array" },
+	{ constructor: "Uint8Array" },
+	{ constructor: "Uint8ClampedArray" },
+	{ constructor: "Int16Array" },
+	{ constructor: "Uint16Array" },
+	{ constructor: "Int32Array" },
+	{ constructor: "Uint32Array" },
+	{ constructor: "Float16Array" },
+	{ constructor: "Float32Array" },
+	{ constructor: "Float64Array" },
+	{ constructor: "BigInt64Array" },
+	{ constructor: "BigUint64Array" }
+];
