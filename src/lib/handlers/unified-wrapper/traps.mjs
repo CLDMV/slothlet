@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:01:24-08:00 (1796112084)
+ *	@Last modified time: 2026-12-01T09:13:51-08:00 (1796145231)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -795,6 +795,32 @@ function pinReader(wrapper, access) {
 	return {
 		store: contextManager?.tryGetContext?.(instanceID),
 		identity: contextManager?.getCallerIdentity?.(instanceID)
+	};
+}
+
+/**
+ * A node's `set`, `defineProperty` or `deleteProperty` trap that notes the member it changed, when code changed it at
+ * runtime, so a reload keeps the change (#1132): an assignment, a definition and a deletion alike, on any node, an
+ * array's elements and `length` included. The framework's own writes (a build, a mount, a sibling file merged on) are
+ * not noted, and neither is a write a full-isolation run keeps in its own record instead of on the node. What the
+ * reload keeps is the member as the node holds it then (see `___runtimeWrites` in `unified-wrapper/materialize`).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {Function} trap - The trap.
+ * @returns {Function} The trap, noting what it changed.
+ * @private
+ */
+function notingTrap(wrapper, trap) {
+	return (...args) => {
+		const prop = args[1];
+		const pending = runShared.RUN_WRITE;
+		const noted =
+			!isFrameworkReservedKey(prop) &&
+			!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
+			wrapper.____slothlet.____buildDepth === 0 &&
+			!MapMethods.has(FRAMEWORK_WRITES, wrapper);
+		const changed = FunctionMethods.apply(trap, undefined, args);
+		if (changed && noted) SetMethods.add((wrapper.____slothletInternal.runtimeKeys ??= new Set()), prop);
+		return changed;
 	};
 }
 
@@ -4521,6 +4547,10 @@ export function TrapsLayer(Base) {
 						return reportedPrototype(target, () => takeCapturedAccess(wrapper));
 					}
 				};
+				// What code changes on the node at runtime is noted, so a reload keeps it (#1132).
+				proxyHandler.set = notingTrap(wrapper, proxyHandler.set);
+				proxyHandler.defineProperty = notingTrap(wrapper, proxyHandler.defineProperty);
+				proxyHandler.deleteProperty = notingTrap(wrapper, proxyHandler.deleteProperty);
 				// A run that started before a change reads the node as it was (see helpers/run-snapshot): every trap that changes
 				// the node saves it first, once per window, while a run is open.
 				{
