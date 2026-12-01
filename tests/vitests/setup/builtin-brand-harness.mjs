@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:21:43-08:00 (1796120503)
+ *	@Last modified time: 2026-12-01T08:35:20-08:00 (1796142920)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,7 +46,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { enableOffByDefaultHostsForTests } from "#helpers/builtins-registry";
+import { enableOffByDefaultHostsForTests } from "#helpers/builtins-join";
 import { REPO_ROOT } from "./fixture-packages.mjs";
 
 /** The fixture. */
