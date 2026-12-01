@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T18:26:37-08:00 (1795919197)
+ *	@Last modified time: 2026-11-30T23:41:22-08:00 (1796110882)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -431,11 +431,30 @@ const RECONSTRUCTED_FROM = new WeakMap();
 
 /**
  * The node each module object was last built into (#1061), so a member that refers back to the object is that node,
- * also while a build is adopting the members below it and the node is not in the api yet.
- * @type {WeakMap<object, object>}
+ * also while a build is adopting the members below it and the node is not in the api yet. Kept per instance: a module
+ * object lives as long as the process (Node never unloads an ES module), so a map keyed by it alone would hold every
+ * instance that ever built a node from it, shut down or not (#1120). Keyed by the instance first, an entry goes when
+ * its instance does.
+ * @type {WeakMap<object, WeakMap<object, object>>}
  * @private
  */
 const MODULE_OBJECT_NODES = new WeakMap();
+
+/**
+ * The map of module objects to nodes for one instance, made on first use when `create` is set.
+ * @param {object} instance - The instance the nodes belong to.
+ * @param {boolean} create - Make the map when the instance has none.
+ * @returns {WeakMap<object, object>|undefined} The instance's map, or undefined.
+ * @private
+ */
+function moduleObjectNodesOf(instance, create) {
+	let nodes = WeakMapMethods.get(MODULE_OBJECT_NODES, instance);
+	if (nodes === undefined && create) {
+		nodes = new WeakMap();
+		WeakMapMethods.set(MODULE_OBJECT_NODES, instance, nodes);
+	}
+	return nodes;
+}
 
 /**
  * The module's own object behind the value a node is built from (#746): the value itself, or what the build's copies
@@ -465,7 +484,7 @@ function moduleObjectFor(wrapper, value, asMember) {
 	if (ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
 		moduleObjectKeys(root);
 		WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, { object: root, members: moduleObjectMembers(root) });
-		WeakMapMethods.set(MODULE_OBJECT_NODES, root, wrapper);
+		WeakMapMethods.set(moduleObjectNodesOf(wrapper.____slothlet, true), root, wrapper);
 		return root;
 	}
 	return null;
@@ -1180,7 +1199,8 @@ function* prototypeChain(start) {
 function objectNodeInCycle(wrapper, member, walkUp) {
 	if (wrapper.____slothletInternal.moduleObject === member) return wrapper;
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
-	const owner = WeakMapMethods.get(MODULE_OBJECT_NODES, member);
+	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
+	const owner = nodes === undefined ? undefined : WeakMapMethods.get(nodes, member);
 	if (owner !== undefined && owner.____slothlet === wrapper.____slothlet && !owner.____slothletInternal.invalid) {
 		const at = String(owner.____slothletInternal.apiPath ?? "");
 		if (at === path) return wrapper;
