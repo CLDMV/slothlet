@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:49:14-08:00 (1796111354)
+ *	@Last modified time: 2026-12-01T03:03:35-08:00 (1796123015)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,8 +28,10 @@
  * its timers by them (see `HELD` in the helper). Every entry point is restored at `uninstall`, so no `pending`.
  */
 
-import { definePatch } from "#helpers/patch-declaration";
+import { internals as patchDeclarationInternals } from "#helpers/patch-declaration";
 import { internals as schedulerInternals } from "#helpers/scheduler-context";
+
+const { definePatch } = patchDeclarationInternals("lib/patches/scheduler");
 
 const { enableSchedulerPatching, disableSchedulerPatching } = schedulerInternals("lib/patches/scheduler");
 

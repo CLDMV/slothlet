@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:00:00-08:00 (1796112000)
+ *	@Last modified time: 2026-12-01T03:03:33-08:00 (1796123013)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,8 +33,10 @@
  * instance, with no switch (design D3). A copy that runs with no registry (none it can use) holds nothing here.
  */
 
-import { definePatch } from "#helpers/patch-declaration";
+import { internals as patchDeclarationInternals } from "#helpers/patch-declaration";
 import { builtinsRegistry, Map, MapMethods } from "#helpers/intrinsics";
+
+const { definePatch } = patchDeclarationInternals("lib/patches/builtins");
 
 /**
  * Each holder's registry token.
