@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:28:12-08:00 (1796110092)
+ *	@Last modified time: 2026-12-01T00:01:24-08:00 (1796112084)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,19 +27,7 @@ import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
-import {
-	handOn,
-	linkPassedOn,
-	ownAwaitable,
-	ownDerive,
-	ownReaction,
-	passOn,
-	passedOnGroup,
-	passedOnRejects,
-	pinnedResultThen,
-	pinnedThen,
-	rejectsWith
-} from "#helpers/promise-context";
+import { handOn, ownAwaitable, ownDerive, ownReaction, pinnedResultThen, pinnedThen, rejectsWith } from "#helpers/promise-context";
 import {
 	ArrayMethods,
 	Arrays,
@@ -529,51 +517,35 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 	const options = { caller, entry, errorSink, runInCallerFlow, onUnobserved };
 
 	if (promoted || leafIsAsync || lazyPending) {
-		// The promise handed out is joined to the class of the call's own promise once the call has returned it, so it
-		// counts as handled whenever that promise does (#745). The promises `next()` hands the around hooks stand for the
-		// call's promise too: dropped by a hook, each reports only while nobody handled the call's promise.
-		const cell = { outer: undefined };
-		const passed = passedOnGroup();
-		const core = async (coreArgs) => {
+		// Every stage's promise stands for what it awaits (#745): core's for the call's own promise, a hook's for what the
+		// hook returned (see HookManager#executeAroundChain), and the promise handed out for the outermost stage. So the
+		// promise handed out is of the call's promise's class while each hook hands on what `next()` gave it as it is, and
+		// of the class of the promise a hook returned in its place otherwise, as a plain wrapper function's caller holds.
+		const core = async (coreArgs, cell) => {
 			const beforeResult = await hookManager.executeBeforeHooksAsync(path, coreArgs, api, ctx, errorSink);
 			if (beforeResult.shortCircuit) return beforeResult.value;
 			coreArgs = beforeResult.args;
 			let settled;
-			let awaiting = false;
 			try {
 				if (internal.mode === "lazy" && !internal.state.materialized) {
 					await wrapper.___materialize();
 				}
 				const raw = invokeTarget(coreArgs);
-				linkPassedOn(passed, raw);
-				awaiting = true;
-				settled = raw && typeof raw === "object" && typeof raw.then === "function" ? await ownAwaitable(raw, cell.outer) : raw;
+				settled = raw && typeof raw === "object" && typeof raw.then === "function" ? await ownAwaitable(raw, () => cell.outer) : raw;
 			} catch (error) {
-				if (awaiting) passedOnRejects(passed, error);
 				errorSink(error, functionSource(error));
+				rejectsWith(cell.outer, error);
 				throw error;
 			}
 			const afterResult = await hookManager.executeAfterHooksAsync(path, settled, coreArgs, api, ctx, errorSink);
 			return afterResult.modified ? afterResult.result : settled;
 		};
-		const run = pinnedThen(
-			hookManager.executeAroundChain(arounds, path, callArgs, api, ctx, {
-				...options,
-				core,
-				isAsync: true,
-				passOn: (promise) => passOn(passed, promise)
-			}),
+		const run = ownDerive(
+			hookManager.executeAroundChain(arounds, path, callArgs, api, ctx, { ...options, core, isAsync: true }),
 			settleValue,
-			(error) => {
-				try {
-					return settleError(error);
-				} catch (thrown) {
-					rejectsWith(cell.outer, thrown);
-					throw thrown;
-				}
-			}
+			settleError,
+			pinnedThen
 		);
-		cell.outer = run;
 		// Same contract as a call promoted by an async before/after hook: a target declared `async`
 		// already hands its callers a Promise; a promoted synchronous one hands back a guarded one.
 		return promoted && !leafIsAsync ? guardPromotedResult(run, path, wrapper.____SlothletError) : run;

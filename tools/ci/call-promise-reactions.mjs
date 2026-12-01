@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:30:56-08:00 (1796110256)
+ *	@Last modified time: 2026-12-01T00:05:01-08:00 (1796112301)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,7 @@
  * A reaction slothlet registers on a call's promise without saying it is its own reads, to the engine's promise hook
  * (and the browser's `then` patch), as a handler of the caller's, and would hide a rejection nobody handled. In these
  * files slothlet's reactions to a call's promise go through `ownDerive` / `ownReaction` / `handOn` / `handBack` /
- * `ownAwaitable` / `derivePassedOn` in `src/lib/helpers/promise-context.mjs`. Every other `then` / `catch` / `finally`
+ * `ownAwaitable` in `src/lib/helpers/promise-context.mjs`. Every other `then` / `catch` / `finally`
  * and every `await` there is on a promise that is not a call's, and is listed here, matched on its line, with why.
  *
  * The source of truth for the `slothlet/call-promise-reactions` lint rule (tools/ci/eslint-captured-intrinsics.mjs).
@@ -53,8 +53,9 @@ export const OWN_HELPERS = ["ownAwaitable", "handBack"];
 
 const LOAD = "a lazy node's own load";
 const RUN_BODY = "a run's body: awaited as a plain async wrapper awaits its callback (docs/CONTEXT-PROPAGATION.md, A Call's Promise)";
-const HOOK_RESULT =
-	"a hook handler's own result, or what next() handed it (a promise handed to hooks, whose reactions do not make the call's promise handled)";
+const HOOK_RESULT = "a before or after hook handler's own result, not the call's";
+const SUBCLASS_RESULT =
+	"a hook handler's own result of a module's Promise subclass: awaited through its own then, and its stage stands for nothing";
 const HOOK_STAGE = "the before / after hooks of the call, not its result";
 const GATE = "a permission gate, not the call's result";
 const THENABLE = "a hand-written thenable, reacted to as await would";
@@ -94,7 +95,8 @@ export const ALLOWED = {
 		{ line: /PromiseMethods\.then\(adopted, undefined, \(\) => \{\}\)/, why: "a hand-written thenable's adoption" },
 		{ line: /^observed = thenable\.then\($/, why: THENABLE },
 		{ line: /^if \(inheritsFrom\(observed, Promise\)\) return observed\.then\(undefined, fail\);$/, why: THENABLE },
-		{ line: /\? await raw : raw;$/, why: HOOK_RESULT }
+		{ line: /\? await raw : raw;$/, why: HOOK_RESULT },
+		{ line: /Reflect\.getPrototypeOf\(raw\) !== Promise\.prototype\) return await raw;$/, why: SUBCLASS_RESULT }
 	],
 	"handlers/unified-wrapper/views.mjs": [
 		{

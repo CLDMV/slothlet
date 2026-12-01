@@ -251,18 +251,25 @@ self.owner.load(); // result dropped: nothing is reported, as in plain JavaScrip
 
 This holds in every mode: eager and lazy (a first call that arrives before the file has loaded included), both runtimes, with the permission system off or on under either `caller.attribution`, for a call that waits on a [principal](./PERMISSIONS.md#principals), and for a call made inside a `run()` / `scope()`. On a hooked path, `error` and `always` hooks still run once when the call rejects; they observe the rejection, they don't handle it. With `hook.errors: "suppress"` the call settles with `undefined` and nothing is reported.
 
-**Around hooks.** The promise an around hook's `next()` hands it stands for the file's promise, as `next()` returns what the wrapped function returns in plain JavaScript. Whether the hook was registered by the host or by a file through `self` (which hands the hook its own view of that promise):
+**Around hooks.** An around hook is a function wrapping the call, and what it does with the promise is reported as the same code written as a plain wrapper function would report it. `next()` hands the hook a promise that stands for the file's promise, as `next()` returns what the wrapped function returns in plain JavaScript; whether the hook was registered by the host or by a file through `self` (which hands the hook its own view of that promise):
 
-- **A hook that hands it on** (returns it, returns a promise derived from it, or awaits it and returns the value or lets the rejection through) leaves the call's promise to report as it would without the hook. An `async` hook that awaits it counts as that layer of the call, not as a handler.
-- **A hook that drops it** and returns something else: the call fulfills with what the hook returned, and the dropped promise is reported only when nobody handled the file's promise, once, and not at all when the file did.
-- **A hook that catches it** (`.catch()` on it, or `try { await next() } catch {}`) handles the rejection, as in plain JavaScript.
+- **What the hook does with `next()`'s promise is its own code.** A reaction to it (`.catch()`, `.then()`, `await next()`, returning it from an `async` hook) handles the file's promise, as a reaction to the file's own would. A hook that drops it leaves the file's promise to report once when nobody handled it, and not at all when the file did.
+- **The caller holds what the hook returned.** A hook that is not `async` and returns `next()`'s promise as it is hands the caller the call's promise: it reports as it would without the hook. Anything else the hook returns is a promise of its own, and the caller's promise stands for it: an `async` hook's own promise (even one that returns `next()` or awaits it), a promise derived from `next()`'s (`next().then(check)`). When that promise rejects and the caller drops the call's promise, that is reported once, even when the file handled its own promise.
 
 ```js
-api.slothlet.hook.on("store.load:around", async ({ next }) => {
+api.slothlet.hook.on("store.load:around", ({ next }) => next()); // the caller holds the call's promise
+api.slothlet.hook.on("store.load:around", ({ next }) => {
 	next(); // dropped: reported only when the file did not handle its promise
 	return "cached";
 });
+api.slothlet.hook.on("store.load:around", async ({ next }) => {
+	const n = next();
+	n.catch(log); // handles the file's promise
+	return n; // the hook's own promise rejects with it: reported if the caller drops the call's promise
+});
 ```
+
+The same code without slothlet reports the same: `async (next) => { const n = next(); n.catch(log); return n; }` around the file's function hands its caller the `async` function's promise, which rejects.
 
 **A run's promise is its own.** `api.slothlet.context.run()` and `scope()` await what their callback returns and hand back a promise of the run's. A run whose callback returns a call's rejected promise rejects with it, and a caller that drops the run's promise has that reported, even when the file handled its own promise. That is what plain JavaScript does with an equivalent wrapper:
 

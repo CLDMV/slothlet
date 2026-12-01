@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:28:12-08:00 (1796110092)
+ *	@Last modified time: 2026-12-01T00:01:24-08:00 (1796112084)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@ import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
-import { derivePassedOn, ownDerive, ownReaction, pinnedThen } from "#helpers/promise-context";
+import { ownDerive, ownReaction, pinnedThen } from "#helpers/promise-context";
 import {
 	ArrayBuffers,
 	ArrayMethods,
@@ -2188,12 +2188,18 @@ function selfHookHandler(handler, slothlet, reader) {
 			if (view !== value) MapMethods.set(originals, view, value);
 			return view;
 		};
-		// A promise of a node settles to the view. Its rejection is still the call's: the viewed promise takes the place of
-		// the one it views, as one of slothlet's own reactions (#745), so a handler that drops it reports only what dropping
-		// the call's promise reports, and a handler that never awaits it reports nothing the call did not.
+		// A promise of a node settles to the view. The view stands for the promise it views, as one of slothlet's own
+		// reactions (#745): the handler's reactions to it are reactions to that promise, and a handler that drops it
+		// leaves it to report as that promise would, dropped there.
 		const viewValue = (value) => {
 			if (!inherits(value, Promise)) return toView(value, called);
-			const view = derivePassedOn(value, (settled) => toView(settled, called));
+			const then = value.then;
+			const view = ownDerive(
+				value,
+				(settled) => toView(settled, called),
+				undefined,
+				(source, onFulfilled, onRejected) => ownReaction(then, source, onFulfilled, onRejected)
+			);
 			MapMethods.set(originals, view, value);
 			return view;
 		};

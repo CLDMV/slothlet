@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:28:17-08:00 (1796110097)
+ *	@Last modified time: 2026-12-01T00:01:30-08:00 (1796112090)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,8 +57,7 @@ import {
 	WeakMap,
 	WeakMapMethods,
 	WeakSet,
-	WeakSetMethods,
-	listPush
+	WeakSetMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 
@@ -310,8 +309,6 @@ class ForeignReaction extends Adopt {
  * @property {Promise<*>|null} reporter - The one member left to report, while the class is unhandled and unsettled.
  * @property {boolean} done - The root fulfilled: no member rejects with the class's rejection.
  * @property {PromiseClassRecord} [forward] - The class this one was merged into (see {@link runtime_join}).
- * @property {Array<{promise: Promise<*>, group: PassedOnGroup}>|null} [passedOn] - Promises handed to hooks in place of
- *   a member (see {@link passOn}), quieted when the class is handled, while it is unhandled and unsettled.
  * @private
  */
 
@@ -464,9 +461,6 @@ function runtime_join(source, member) {
 		own.forward = record;
 		existing.root = false;
 		if (!record.handled && !record.done && (record.reporter === null || record.reporter === from)) record.reporter = own.reporter ?? member;
-		const moved = own.passedOn;
-		own.passedOn = null;
-		if (moved) for (let i = 0; i < moved.length; i++) runtime_passOnTo(record, moved[i]);
 		if (own.handled) runtime_classHandled(record, null);
 		return existing;
 	}
@@ -528,9 +522,6 @@ function runtime_classHandled(record, parent) {
 	record.handled = true;
 	const reporter = record.reporter;
 	record.reporter = null;
-	const passed = record.passedOn;
-	record.passedOn = null;
-	if (passed) queueMicrotask(() => runtime_quietPassedOn(passed));
 	if (reporter === null || reporter === parent) return;
 	const state = runtime_stateOf(reporter);
 	if (state !== undefined && state.rejected && state.fromClass) queueMicrotask(() => runtime_quiet(reporter));
@@ -602,7 +593,6 @@ function runtime_sourceFulfilled(source) {
 	const record = runtime_record(state);
 	record.done = true;
 	record.reporter = null;
-	record.passedOn = null;
 }
 
 /**
@@ -739,20 +729,27 @@ export function handBack(source, outerOf) {
 }
 
 /**
- * Join a promise slothlet made with `async` code of its own (a hook pipeline) to the class of a call's promise it
- * awaits, and hand back what to `await` in its place: a promise slothlet derives as its own reaction, so the `await`
- * reacts to a promise of slothlet's only. The `async` code tells {@link rejectsWith} what it rejects with.
- * @param {*} source - The call's result. Anything but a promise or one of slothlet's views over one is handed back as
+ * Join a promise slothlet made with `async` code of its own (a hook pipeline) to the class of a promise it awaits (the
+ * call's, or what an around hook returned), and hand back what to `await` in its place: a promise slothlet derives as
+ * its own reaction, so the `await` reacts to a promise of slothlet's only. The `async` code tells {@link rejectsWith}
+ * what it rejects with.
+ * @param {*} source - The promise awaited. Anything but a promise or one of slothlet's views over one is handed back as
  *   it is, to be awaited as before.
- * @param {Promise<*>|undefined} outer - The promise the `async` code makes, or undefined while not yet known.
+ * @param {Promise<*>|undefined|function(): (Promise<*>|undefined)} outer - The promise the `async` code makes, or a
+ *   function giving it once it is known (the `async` code awaits before its caller has its promise); joined as soon as
+ *   it is known, and at the latest when `source` rejects.
  * @returns {*} What to await.
  * @internal
  * @example
- * settled = await ownAwaitable(raw, cell.outer);
+ * settled = await ownAwaitable(raw, () => cell.outer);
  */
 export function ownAwaitable(source, outer) {
 	if (runtime_classOf(source) === null) return source;
-	const state = outer === undefined ? undefined : runtime_join(source, outer);
+	const join = () => {
+		const promise = typeof outer === "function" ? outer() : outer;
+		return promise === undefined ? undefined : runtime_join(source, promise);
+	};
+	join();
 	try {
 		return runtime_derive(
 			NATIVE_THEN,
@@ -762,6 +759,7 @@ export function ownAwaitable(source, outer) {
 				return value;
 			},
 			(reason) => {
+				const state = join();
 				if (state !== undefined && runtime_rejectedFromClass(source, reason)) state.classReason = { reason };
 				throw reason;
 			}
@@ -770,6 +768,22 @@ export function ownAwaitable(source, outer) {
 		/* v8 ignore next 2 -- defensive: runtime_classOf found a promise, which the engine's then always takes */
 		return source;
 	}
+}
+
+/**
+ * Make a promise slothlet made stand for another: `member` joins the class of `source` (made a class of its own when it
+ * has none), as {@link ownAwaitable} joins it once it knows `member`. For `async` code of slothlet's whose own promise
+ * is known only once the code has started awaiting `source`.
+ * @param {*} source - A promise, or one of slothlet's views over one; anything else is left alone.
+ * @param {*} member - The promise that stands for it.
+ * @returns {void}
+ * @internal
+ * @example
+ * joinClass(cell.source, promise);
+ */
+export function joinClass(source, member) {
+	if (typeof IS_PROMISE !== "function" || !IS_PROMISE(member)) return;
+	runtime_join(source, member);
 }
 
 /**
@@ -786,177 +800,6 @@ export function rejectsWith(outer, error) {
 	const state = runtime_stateOf(outer);
 	if (state === undefined || state.root) return;
 	runtime_memberRejects(outer, state.classReason !== undefined && Objects.is(state.classReason.reason, error));
-}
-
-/*
- * Promises handed to hooks in place of a call's promise (#745).
- *
- * An around hook's `next()` hands it a promise standing for the call's own: in plain JavaScript it would be the file's
- * promise itself. On the asynchronous pipeline it is a promise of slothlet's `async` code, made before the call has
- * returned its promise, so it cannot be a member when it is handed out. What the hook does with it is the hook's own
- * code, and a reaction of the hook's to it does not make the class handled (a hook that awaits it and lets the
- * rejection through hands the rejection on to the caller, who then holds the call's promise). The promise follows the
- * class the other way: while nobody has handled the class it reports as any promise does when the hook drops it, and
- * once the class is handled it is quieted, so a hook that drops it reports only what plain JavaScript reports for the
- * file's promise dropped there.
- */
-
-/**
- * The promises handed to hooks for one call, and the call's promise once it is known.
- * @typedef {object} PassedOnGroup
- * @property {PromiseClassRecord|null} record - The class of the call's promise, once linked.
- * @property {boolean} linked - Whether {@link linkPassedOn} ran.
- * @property {{reason: *}|undefined} reason - The class's rejection as it reached slothlet's code, once it did.
- * @property {Array<Promise<*>>} pending - Promises handed out before the group was linked.
- * @private
- */
-
-/**
- * The group a promise handed to a hook belongs to.
- * @type {WeakMap<Promise<*>, PassedOnGroup>}
- * @private
- */
-const PASSED_ON = new WeakMap();
-
-/**
- * A new group for one call's promises handed to hooks.
- * @returns {PassedOnGroup} The group.
- * @internal
- */
-export function passedOnGroup() {
-	return { record: null, linked: false, reason: undefined, pending: [] };
-}
-
-/**
- * Record a promise handed to a hook in place of the call's promise (what `next()` returns).
- * @param {PassedOnGroup} group - The call's group.
- * @param {*} promise - What was handed out; anything but a promise is left alone.
- * @returns {void}
- * @internal
- */
-export function passOn(group, promise) {
-	if (typeof IS_PROMISE !== "function" || !IS_PROMISE(promise)) return;
-	WeakMapMethods.set(PASSED_ON, promise, group);
-	if (!group.linked) {
-		listPush(group.pending, promise);
-		return;
-	}
-	if (group.record !== null) runtime_passOnTo(runtime_followRecord(group.record), { promise, group });
-}
-
-/**
- * The call's promise is known: the promises its hooks were handed follow its class.
- * @param {PassedOnGroup} group - The call's group.
- * @param {*} source - The call's result.
- * @returns {void}
- * @internal
- */
-export function linkPassedOn(group, source) {
-	if (group.linked) return;
-	group.linked = true;
-	const from = runtime_classOf(source);
-	const state = from === null ? undefined : runtime_classStateOf(from);
-	const pending = group.pending;
-	group.pending = [];
-	if (state === undefined) return;
-	group.record = runtime_record(state);
-	for (let i = 0; i < pending.length; i++) runtime_passOnTo(group.record, { promise: pending[i], group });
-}
-
-/**
- * The call's promise rejected, and slothlet's code is about to hand that rejection on: the promises its hooks were
- * handed that reject with it reject with the class's rejection.
- * @param {PassedOnGroup} group - The call's group.
- * @param {*} reason - The rejection.
- * @returns {void}
- * @internal
- */
-export function passedOnRejects(group, reason) {
-	if (group.reason === undefined) group.reason = { reason };
-}
-
-/**
- * A promise handed to a hook derived from `source` (a hook handler's view of what `next()` returned), as one of
- * slothlet's own reactions. It takes `source`'s place: a member's role in its class (see {@link ownDerive}), or a place
- * in the group of the promises handed to hooks. Anything else is derived as one of slothlet's own reactions and quieted:
- * it reports nothing `source` would not.
- * @param {*} source - The promise (a promise of the engine's own, or one inheriting from it).
- * @param {Function} onFulfilled - Fulfillment reaction.
- * @returns {Promise<*>} The derived promise.
- * @internal
- * @example
- * const view = derivePassedOn(value, (settled) => toView(settled));
- */
-export function derivePassedOn(source, onFulfilled) {
-	// Through the promise's own `then`, read once, as before: only now as one of slothlet's own reactions.
-	const then = source.then;
-	const derive = (promise, fulfilled, rejected) => ownReaction(then, promise, fulfilled, rejected);
-	const from = runtime_classOf(source);
-	const state = from === null ? undefined : runtime_stateOf(from);
-	if (state !== undefined) return ownDerive(source, onFulfilled, undefined, derive);
-	const group = WeakMapMethods.get(PASSED_ON, source);
-	const derived = derive(source, onFulfilled);
-	if (group !== undefined) passOn(group, derived);
-	else runtime_quiet(derived);
-	return derived;
-}
-
-/**
- * The class a record was merged into, if it was.
- * @param {PromiseClassRecord} record - The record.
- * @returns {PromiseClassRecord} The class.
- * @private
- */
-function runtime_followRecord(record) {
-	while (record.forward !== undefined) record = record.forward;
-	return record;
-}
-
-/**
- * Put a promise handed to a hook under its class: nothing once the class fulfilled, quieted once it is handled,
- * otherwise kept to be quieted when it is.
- * @param {PromiseClassRecord} record - The class.
- * @param {{promise: Promise<*>, group: PassedOnGroup}} entry - The promise and its group.
- * @returns {void}
- * @private
- */
-function runtime_passOnTo(record, entry) {
-	if (record.done) return;
-	if (record.handled) {
-		runtime_quietPassedOn([entry]);
-		return;
-	}
-	if (record.passedOn == null) record.passedOn = [];
-	listPush(record.passedOn, entry);
-}
-
-/**
- * Quiet promises handed to hooks: slothlet's own reaction takes the class's rejection. Any other rejection (a hook's own
- * failure, a promise only derived from the call's) is left as it was: handed on to a promise that reports it once when
- * nothing else reacted to the promise, as it would have reported.
- * @param {Array<{promise: Promise<*>, group: PassedOnGroup}>} entries - The promises.
- * @returns {void}
- * @private
- */
-function runtime_quietPassedOn(entries) {
-	for (let i = 0; i < entries.length; i++) {
-		const { promise, group } = entries[i];
-		try {
-			runtime_derive(NATIVE_THEN, promise, undefined, (reason) => {
-				if (group.reason !== undefined && Objects.is(group.reason.reason, reason)) return;
-				let reacted;
-				try {
-					reacted = ForeignReaction.seen(promise);
-				} catch {
-					/* v8 ignore next -- defensive: see runtime_stateOf */
-					reacted = false;
-				}
-				if (!reacted) throw reason;
-			});
-		} catch {
-			/* v8 ignore next -- defensive: a promise handed to a hook is always one of the engine's own */
-		}
-	}
 }
 
 /**

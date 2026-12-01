@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:30:56-08:00 (1796110256)
+ *	@Last modified time: 2026-12-01T00:05:01-08:00 (1796112301)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -874,7 +874,7 @@ const REACTION_NAMES = new Set(["then", "catch", "finally"]);
  * `Reflect.apply`) and an `await` are reported unless their line is in that file's reviewed list. A reaction slothlet
  * registers on a call's promise without saying it is its own reads as a handler of the caller's and hides a rejection
  * nobody handled (#745): it goes through the helpers of `helpers/promise-context` instead (`ownDerive`, `ownReaction`,
- * `handOn`, `handBack`, `ownAwaitable`, `derivePassedOn`). An `await` of `ownAwaitable(…)` / `handBack(…)` is one of
+ * `handOn`, `handBack`, `ownAwaitable`). An `await` of `ownAwaitable(…)` / `handBack(…)` is one of
  * those. The list is the single source of truth, so the rule and the reviewed reactions can't drift.
  */
 const callPromiseRule = {
@@ -884,7 +884,7 @@ const callPromiseRule = {
 		schema: [],
 		messages: {
 			reaction:
-				"`{{text}}` in a file that hands a call's promise on: react to a call's promise through helpers/promise-context (ownDerive, ownReaction, handOn, handBack, ownAwaitable, derivePassedOn), or, for a promise that is not a call's, list the line in tools/ci/call-promise-reactions.mjs with why."
+				"`{{text}}` in a file that hands a call's promise on: react to a call's promise through helpers/promise-context (ownDerive, ownReaction, handOn, handBack, ownAwaitable), or, for a promise that is not a call's, list the line in tools/ci/call-promise-reactions.mjs with why."
 		}
 	},
 	create(context) {

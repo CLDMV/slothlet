@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:28:10-08:00 (1796110090)
+ *	@Last modified time: 2026-12-01T00:01:21-08:00 (1796112081)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,7 +20,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { ownDerive, ownReaction } from "#helpers/promise-context";
+import { joinClass, ownAwaitable, ownDerive, ownReaction, rejectsWith } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { compilePattern, unsafeSegmentOf } from "#helpers/pattern-matcher";
@@ -125,8 +125,6 @@ const DEFAULT_HOOK_SUBSET = "primary";
  * @property {function(object): void} onUnobserved - Names the stage to report a rejection nothing recorded as: one
  *   whose thenable could not be given a recording view (see {@link HookManager#observeThenable}). Called for each
  *   such stage, inner first, so the last call names the outermost.
- * @property {function(*): void} [passOn] - On the asynchronous pipeline: told what each `next()` hands its hook, which
- *   stands for the call's promise (#745).
  */
 
 /**
@@ -1791,7 +1789,7 @@ export class HookManager extends ComponentBase {
 	 * and suppression are the caller's concern, since they observe only what escapes the whole chain.
 	 */
 	executeAroundChain(hooks, path, args, api, ctx, options) {
-		const { core, isAsync, caller, entry, errorSink, runInCallerFlow, onUnobserved, passOn } = options;
+		const { core, isAsync, caller, entry, errorSink, runInCallerFlow, onUnobserved } = options;
 		const count = hooks.length;
 
 		// The stack is read from the failure's record, as the code it belongs to (#599).
@@ -1833,22 +1831,38 @@ export class HookManager extends ComponentBase {
 			// A pinned handler runs as the module that registered it. The rest of the pipeline belongs
 			// to the call being intercepted, so the target must see the call's own caller again.
 			state.returned = runInCallerFlow && isCallerLocked(hook.handler) ? runInCallerFlow(rest) : rest();
-			// What the hook holds in place of the call's promise follows it (#745).
-			if (passOn) passOn(state.returned);
 			return state.returned;
 		};
 
 		if (isAsync) {
-			const invokeAsync = async (index, currentArgs) => {
-				if (index === count) return core(currentArgs);
+			// Each stage's promise stands for what it awaits, as a plain wrapper function's would (#745): the promise core
+			// makes for the file's promise, and a hook's stage for what the hook returned. A hook that returns what
+			// `next()` gave it as it is leaves its stage standing for the call's promise; one that returns anything else
+			// (an `async` hook's own promise, a promise derived from `next()`'s) makes its stage, and the caller's
+			// promise above it, stand for that promise instead. What a hook does with `next()`'s promise is its own
+			// code: a reaction to it handles the call's promise, as a reaction to the file's own would.
+			const invokeAsync = (index, currentArgs) => {
+				const cell = { outer: undefined, source: undefined };
+				const promise = index === count ? core(currentArgs, cell) : invokeHookAsync(index, currentArgs, cell);
+				cell.outer = promise;
+				if (cell.source !== undefined) joinClass(cell.source, promise);
+				return promise;
+			};
+			const invokeHookAsync = async (index, currentArgs, cell) => {
 				const hook = hooks[index];
 				const state = { called: false, returned: undefined };
 				const next = makeNext(hook, index, currentArgs, state, invokeAsync);
 				try {
 					const raw = runtime_callHookHandler(hook, { path, args: currentArgs, next, caller, entry, api, ctx, version: hook.version });
-					return raw && typeof raw === "object" && typeof raw.then === "function" ? await raw : raw;
+					if (!(raw && typeof raw === "object" && typeof raw.then === "function")) return raw;
+					// A promise of a module's `Promise` subclass is awaited through its own `then`, as before, and stands for
+					// nothing: the caller's promise is its stage's own.
+					if (util.types.isPromise(raw) && Reflect.getPrototypeOf(raw) !== Promise.prototype) return await raw;
+					cell.source = raw;
+					return await ownAwaitable(raw, () => cell.outer);
 				} catch (error) {
 					sinkAround(hook, error);
+					rejectsWith(cell.outer, error);
 					throw error;
 				}
 			};
