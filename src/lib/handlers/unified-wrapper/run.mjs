@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:28:05-08:00 (1796120885)
+ *	@Last modified time: 2026-11-30T22:34:44-08:00 (1796106884)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,6 +24,7 @@
  */
 
 import { util } from "#helpers/platform";
+import { handOn, markPromiseView, ownReaction } from "#helpers/promise-context";
 import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
@@ -39,7 +40,9 @@ import {
 	MapMethods,
 	NativeProxy,
 	Objects,
+	Promise,
 	PromiseMethods,
+	PrototypeFunctions,
 	Reflect,
 	RegExpMethods,
 	Set,
@@ -941,7 +944,8 @@ function guardPromotedResult(promise, path, SlothletErrorCtor) {
 			return value;
 		}
 	});
-	return guarded;
+	// The guard stands for the promise: deriving from it joins the promise's class (#745).
+	return markPromiseView(guarded, promise);
 }
 
 /**
@@ -3303,7 +3307,26 @@ export function RunLayer(Base) {
 			___runAfterPrincipalGate(gate, run) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/run", import.meta.url);
 				const wrapper = this;
-				const promoted = PromiseMethods.then(gate, run);
+				// Once the gate passes, the call's result is handed on into `promoted` by one of slothlet's own reactions, never
+				// by adopting it in a job of the engine's, which would read as the caller handling it (#745).
+				let settle;
+				let fail;
+				const promoted = new Promise((resolve, reject) => {
+					settle = resolve;
+					fail = reject;
+				});
+				ownReaction(
+					PrototypeFunctions.Promise.then,
+					gate,
+					() => {
+						try {
+							handOn(run(), () => promoted, settle, fail);
+						} catch (error) {
+							fail(error);
+						}
+					},
+					fail
+				);
 				const impl = wrapper.____slothletInternal.impl;
 				const leafIsAsync = util.types.isAsyncFunction(impl) || util.types.isAsyncFunction(impl?.default);
 				return leafIsAsync ? promoted : guardPromotedResult(promoted, wrapper.____slothletInternal.apiPath, wrapper.____SlothletError);

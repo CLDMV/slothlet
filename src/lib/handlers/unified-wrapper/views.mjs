@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T04:01:55-08:00 (1796126515)
+ *	@Last modified time: 2026-11-30T22:34:44-08:00 (1796106884)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@ import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
-import { pinnedThen } from "#helpers/promise-context";
+import { ownDerive, pinnedThen } from "#helpers/promise-context";
 import {
 	ArrayBuffers,
 	ArrayMethods,
@@ -464,7 +464,12 @@ function selfViewResult(result, reader, slothlet = null, from = null) {
 	if (inherits(result, Promise) && Objects.getPrototypeOf(result) === Promise.prototype) {
 		// A promise of the engine's own is reacted to with the language's `then`, never one read off it; a Proxy that
 		// reports the promise prototype through its own `then`, as before.
-		const then = util.types.isPromise(result) ? FunctionMethods.bind(pinnedThen, null, result) : FunctionMethods.bind(result.then, result);
+		// Either is slothlet's own reaction, and what it hands back counts as handled whenever the call's promise does (#745).
+		const readThen = util.types.isPromise(result) ? pinnedThen : result.then;
+		const derive = util.types.isPromise(result)
+			? pinnedThen
+			: (source, onFulfilled, onRejected) => FunctionMethods.call(readThen, source, onFulfilled, onRejected);
+		const then = (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, derive);
 		if (slothlet === null) return then((value) => selfView(value, reader, from));
 		// What it rejects with reaches the reader as values crossing between modules do (#667).
 		return then(
