@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:45-08:00 (1795869045)
+ *	@Last modified time: 2026-11-30T04:45:53-08:00 (1796042753)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -261,12 +261,21 @@ function addStart(domain, start) {
 	domain.live++;
 	if (start > domain.newest) domain.newest = start;
 	if (held !== 0) return;
-	// A new start is the newest nearly always (the clock only goes up): it goes at the end.
+	// A new start is the newest: the clock only goes up, and the start a nested run adds on the instance is its outermost
+	// run's, which that run holds while the nested one is open, so it is never new here. It goes at the end.
 	const list = domain.sorted;
-	const at = list.length === 0 || list[list.length - 1] < start ? list.length : lowerBound(list, start);
+	/* v8 ignore else */
+	if (list.length === 0 || list[list.length - 1] < start) {
+		listPush(list, start);
+		return;
+	}
+	/* v8 ignore start */
+	// Kept sorted should a start ever come in out of order.
+	const at = lowerBound(list, start);
 	listPush(list, start);
 	for (let index = list.length - 1; index > at; index--) list[index] = list[index - 1];
 	list[at] = start;
+	/* v8 ignore stop */
 }
 
 /**
@@ -277,11 +286,14 @@ function addStart(domain, start) {
  * @private
  */
 function dropStart(domain, start) {
-	const held = MapMethods.get(domain.starts, start) ?? 0;
+	// A run drops only the starts it added, so the start is held and in the sorted list; the fallbacks keep a mismatch
+	// from corrupting the counts.
+	const held = MapMethods.get(domain.starts, start) ?? /* v8 ignore next */ 0;
 	let below = 0;
 	if (held <= 1) {
 		MapMethods.delete(domain.starts, start);
 		const at = lowerBound(domain.sorted, start);
+		/* v8 ignore else */
 		if (domain.sorted[at] === start) removeAt(domain.sorted, at);
 		if (at > 0) below = domain.sorted[at - 1];
 	} else MapMethods.set(domain.starts, start, held - 1);
@@ -299,7 +311,8 @@ function dropStart(domain, start) {
 	}
 	// Another run still started on it: every version it reads is still read.
 	if (held > 1) return;
-	domain.newest = domain.sorted.length === 0 ? 0 : domain.sorted[domain.sorted.length - 1];
+	// A run is still open on the domain (`live` is above 0), so its start is still listed.
+	domain.newest = domain.sorted.length === 0 ? /* v8 ignore next */ 0 : domain.sorted[domain.sorted.length - 1];
 	// Only the versions the start that went was the newest reader of can have lost their last reader: the rest have a
 	// newer one still open. A group whose oldest reader is at or below the open start just below it is read by that start
 	// now, whole; the others are read by no open run any more, and go (see keep).
@@ -585,10 +598,14 @@ export function versionAt(domain, subject, start) {
 	const stamp = WeakMapMethods.get(domain.stamps, subject);
 	if (stamp === undefined || start > stamp) return CURRENT;
 	const list = WeakMapMethods.get(domain.versions, subject);
+	// An object's stamp and its versions are written together, and its last version always ends at its stamp, so with a
+	// stamp at or after the start there is a list and a version in it that ends at or after the start. Checked anyway.
+	/* v8 ignore if */
 	if (list === undefined) return CURRENT;
 	// The spans follow each other without overlapping: the first that ends at or after the start is the one it falls in,
 	// if any.
 	const index = lowerBound(list, start, toOf);
+	/* v8 ignore else */
 	if (index < list.length) {
 		const version = list[index];
 		if (version.from < start) {
@@ -703,6 +720,8 @@ export function setKindCheck(check) {
  * @private
  */
 function brand(fn, value, args = []) {
+	// A platform without that built-in's method answers no; every runtime the suite runs on has them all.
+	/* v8 ignore if */
 	if (typeof fn !== "function") return false;
 	try {
 		Reflect.apply(fn, value, args);
@@ -739,6 +758,9 @@ export function declaresPrivate(value) {
 			try {
 				source = functionSource(ctor);
 			} catch {
+				// The language's toString answers for every callable (a Proxy, revoked or not, as native code), so this does
+				// not throw; kept so a source it cannot read counts as no private names.
+				/* v8 ignore next */
 				source = "";
 			}
 			has = RegExpMethods.exec(/^class[\s{]/, source) !== null && scanPrivate(source);
@@ -789,6 +811,8 @@ function scanPrivate(source) {
 			continue;
 		} else if (char === "/" && source[index + 1] === "*") {
 			const end = StringMethods.indexOf(source, "*/", index + 2);
+			// The engine hands back the class's whole source, whose comments all close; checked so a cut source ends the scan.
+			/* v8 ignore if */
 			if (end < 0) return false;
 			index = end + 1;
 			continue;
@@ -801,7 +825,8 @@ function scanPrivate(source) {
 				else if (at === "]") inClass = false;
 				else if ((at === "/" && !inClass) || at === "\n") break;
 			}
-		} else if (char === "#" && RegExpMethods.exec(/[A-Za-z_$\u0080-\uffff]/, source[index + 1] ?? "") !== null) return true;
+		} else if (char === "#" && RegExpMethods.exec(/[A-Za-z_$\u0080-\uffff]/, source[index + 1] ?? /* v8 ignore next */ "") !== null)
+			return true; // A class's source ends in its closing brace, never in a `#`: the fallback is for a cut source.
 		else if (char === "{") depth++;
 		else if (char === "}") depth--;
 		if (char === " " || char === "\t" || char === "\n" || char === "\r") continue;
@@ -1069,7 +1094,13 @@ function lastCopy(domain, raw) {
 	const list = WeakMapMethods.get(domain.versions, raw);
 	if (list === undefined || list.length === 0) return null;
 	const last = list[list.length - 1];
-	if (last.to !== (WeakMapMethods.get(domain.stamps, raw) ?? 0) || last.content === null || typeof last.content !== "object") return null;
+	// An object with versions has a stamp (they are written together).
+	if (
+		last.to !== (WeakMapMethods.get(domain.stamps, raw) ?? /* v8 ignore next */ 0) ||
+		last.content === null ||
+		typeof last.content !== "object"
+	)
+		return null;
 	return last;
 }
 
@@ -1177,6 +1208,8 @@ function keepUnchanged(domain, raw, kind) {
  */
 function sameContent(raw, content, kind) {
 	if (Reflect.getPrototypeOf(raw) !== Reflect.getPrototypeOf(content)) return false;
+	// The content is a copy shallowCopy made of this object, so it is of the same kind; checked so a mismatch reads as changed.
+	/* v8 ignore if */
 	if (Arrays.isArray(raw) !== Arrays.isArray(content) || knownKind(content) !== kind) return false;
 	if (kind === "map") {
 		if (MapMethods.size(raw) !== MapMethods.size(content)) return false;
@@ -1189,7 +1222,8 @@ function sameContent(raw, content, kind) {
 		if (SetMethods.size(raw) !== SetMethods.size(content)) return false;
 		const held = SetMethods.values(content);
 		for (const member of setValues(raw)) if (!Objects.is(member, IteratorMethods.setNext(held).value)) return false;
-	} else if (kind === "date") {
+	} else {
+		// A Date: the only kinds this is called for are a Map, a Set and a Date (see keepUnchanged).
 		const time = FunctionMethods.call(PrototypeFunctions.Date.getTime, raw);
 		if (!Objects.is(time, FunctionMethods.call(PrototypeFunctions.Date.getTime, content))) return false;
 	}
@@ -1234,6 +1268,8 @@ export function isLanguagePrototype(prototype) {
 				try {
 					source = functionSource(ctor);
 				} catch {
+					// Does not throw for a callable (see declaresPrivate); kept so an unreadable source counts as not native.
+					/* v8 ignore next */
 					source = "";
 				}
 				held = RegExpMethods.exec(/\{\s*\[native code\]\s*\}\s*$/, source) !== null;
@@ -1525,6 +1561,9 @@ export function viewOf(snap, raw) {
 			),
 		ownKeys: (target) => {
 			const keys = Reflect.ownKeys(rawContent(snap, raw));
+			// The shell is an array only for an array, whose content (it or a copy of it) always holds `length`; added
+			// should it not, since a Proxy over an array must report it.
+			/* v8 ignore if */
 			if (Arrays.isArray(target) && !ArrayMethods.includes(keys, "length")) listPush(keys, "length");
 			return keys;
 		},
