@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:49:16-08:00 (1796111356)
+ *	@Last modified time: 2026-12-01T00:46:10-08:00 (1796114770)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -181,6 +181,14 @@ const { getContextManager } = contextInternals("slothlet");
  * @private
  */
 let typescriptInternals = null;
+
+/**
+ * Let go of the patches an instance whose first load failed holds (set by a static block of {@link Slothlet}, which
+ * reads its private holder).
+ * @type {function(Slothlet): void}
+ * @private
+ */
+let releaseFailedFirstLoad;
 
 /**
  * The mark of the build a reload, a restart or a run's copy is under way in (see {@link Slothlet#reload}): while a
@@ -530,6 +538,21 @@ class Slothlet {
 	 * @private
 	 */
 	#patchHolder = null;
+
+	static {
+		// The first load of an instance failed: the patches it held (its brand-patch registry token among them) go, as
+		// they would at its shutdown, so a failed `slothlet({...})` leaves nothing installed (#981).
+		releaseFailedFirstLoad = (instance) => {
+			const holder = instance.#patchHolder;
+			instance.#patchHolder = null;
+			if (holder === null) return;
+			try {
+				releasePatches(holder);
+			} catch {
+				// The load's own error is what the caller gets.
+			}
+		};
+	}
 
 	/**
 	 * The clock this instance reads the time and schedules its deferred work with (the `clock` option): held here alone,
@@ -4744,7 +4767,13 @@ export async function slothlet(config) {
 	recordInstanceOwner(instance);
 	// Retain the config as passed, before anything reads it, so restart() can rebuild from it (#504).
 	instance._retainOriginalConfig(config);
-	const api = await instance.load(config);
+	let api;
+	try {
+		api = await instance.load(config);
+	} catch (error) {
+		releaseFailedFirstLoad(instance);
+		throw error;
+	}
 
 	// API already has builtins attached from load()
 	return api;
