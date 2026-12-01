@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:59:28-08:00 (1796050768)
+ *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  */
 
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
+import { engineOf } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
@@ -66,6 +67,7 @@ import {
 	Map
 } from "#helpers/intrinsics";
 import { anyRunOpen, runsOpen, domainOf } from "#helpers/run-snapshot";
+import { enrollFront, objectRoute } from "#handlers/unified-wrapper/brand-record";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { handsOutAsModule } from "#handlers/frame-placement";
@@ -109,6 +111,7 @@ let reservedKeysOwn,
 	snapshotBarrier,
 	takeCapturedAccess,
 	withKeptAccessorRead,
+	isRestartStale,
 	takeAccess,
 	enforceRead,
 	WRAPPER_ANSWERED_PROPS,
@@ -881,7 +884,7 @@ function instanceShellPrototype(wrapper) {
 	const site = wrapper.___instancePrototypeSite();
 	if (site === undefined) return undefined;
 	const { prototype, checked } = site;
-	if (prototype === null || WeakSetMethods.has(INTRINSICS, prototype) || isSharedValue(prototype) || !wrapper.____slothlet)
+	if (prototype === null || WeakSetMethods.has(INTRINSICS, engineOf(prototype)) || isSharedValue(prototype) || !wrapper.____slothlet)
 		return prototype;
 	recordPrototypePath(wrapper.____slothlet, checked.___exposePrototype(prototype), site.site);
 	return prototypeHandleOf(wrapper.____slothlet, prototype);
@@ -899,7 +902,7 @@ function instanceShellPrototype(wrapper) {
  * @private
  */
 function sealedShellPrototype(wrapper, prototype) {
-	if (!wrapper.____slothlet || WeakSetMethods.has(INTRINSICS, prototype) || isSharedValue(prototype)) return prototype;
+	if (!wrapper.____slothlet || WeakSetMethods.has(INTRINSICS, engineOf(prototype)) || isSharedValue(prototype)) return prototype;
 	recordPrototypePath(wrapper.____slothlet, prototype, prototypeSiteOf(wrapper, null));
 	return prototypeHandleOf(wrapper.____slothlet, prototype);
 }
@@ -960,7 +963,7 @@ function recordFunctionNode(wrapper) {
 function markWritten(wrapper, value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
 	if (!wrapper?.____slothlet?.instanceID || !wrapper.____slothlet.contextManager?.runInContext || !handsOutAsModule(wrapper)) return;
-	if (isSlothletValue(value) || WeakSetMethods.has(INTRINSICS, value)) return;
+	if (isSlothletValue(value) || WeakSetMethods.has(INTRINSICS, engineOf(value))) return;
 	const maker = makerOf(wrapper);
 	if (WeakMapMethods.has(maker.made, value)) return;
 	const writer = wrapper.____slothlet.contextManager.tryGetContext?.(wrapper.____slothlet.instanceID)?.currentWrapper ?? null;
@@ -1196,6 +1199,7 @@ export function TrapsLayer(Base) {
 					takeAccess = methods.rules.takeAccess;
 					takeCapturedAccess = methods.rules.takeCapturedAccess;
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
+					isRestartStale = methods.is.restartStale;
 					withRestartForwarding = methods.rules.withRestartForwarding;
 					runShared = methods.run.shared;
 					checkpointHandout = methods.checkpoint.handout;
@@ -1288,6 +1292,34 @@ export function TrapsLayer(Base) {
 			constructor(slothlet) {
 				if (new.target !== realClass) throw ownBindingsRefusal("lib/handlers/unified-wrapper/traps", import.meta.url);
 				super(slothlet);
+			}
+
+			/**
+			 * The route a brand call on this node's proxy takes (#981, see `brand-record.mjs`): the language's member of the
+			 * built-in data object the node holds, run on that object as the node's own member read hands it out
+			 * (`frontedDataMember`): the read gate a member of built-in data is (`gateDataNodeMember`), the run barrier
+			 * before a method, and the result as it is. A node a restart left behind answers as the live node it forwards
+			 * to. An unloaded lazy node holds no object yet: the call gets the language's refusal.
+			 *
+			 * @returns {object} The route.
+			 * @internal
+			 */
+			___brandRoute() {
+				const wrapper = this;
+				const route = objectRoute({
+					raw: () => wrapper.____slothletInternal.impl,
+					gate: (prop) => {
+						const kept = takeCapturedAccess(wrapper);
+						if (kept) withKeptAccessorRead(kept, () => gateDataNodeMember(wrapper, prop, kept, null));
+						else gateDataNodeMember(wrapper, prop, null, null);
+					},
+					barrier: () => {
+						if (anyRunOpen()) snapshotBarrier(wrapper);
+					}
+				});
+				// A node a restart replaced forwards every operation to the live tree (#504), brand calls included.
+				route.forward = () => (isRestartStale(wrapper) ? wrapper.___resolveRestartTarget([]) : null);
+				return route;
 			}
 
 			/**
@@ -4463,7 +4495,7 @@ export function TrapsLayer(Base) {
 				}
 				// Once a restart() replaces this wrapper's tree, every trap forwards to the live tree (#504).
 				const proxyTraps = withRestartForwarding(proxyHandler, wrapper);
-				wrapper.____slothletInternal.proxy = new NativeProxy(proxyTarget, proxyTraps);
+				wrapper.____slothletInternal.proxy = enrollFront(proxyTarget, proxyTraps, () => wrapper.___brandRoute());
 				WeakMapMethods.set(NODE_TARGETS, wrapper, proxyTarget);
 				if (Arrays.isArray(proxyTarget)) adoptArrayIntegrity(wrapper);
 				else adoptObjectIntegrity(wrapper);

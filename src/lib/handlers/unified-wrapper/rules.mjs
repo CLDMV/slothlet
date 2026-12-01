@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T15:42:39-08:00 (1795995759)
+ *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,8 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { engineOf } from "#helpers/builtins-join";
+import { enrollFront, registryKind } from "#handlers/unified-wrapper/brand-record";
 import { isNode, util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -387,7 +389,22 @@ function frameworkViewOf(member, slothlet, reader, path) {
 	// Once the instance has shut down, the view reads, lists, describes, calls and changes nothing: it is only ever handed
 	// to module code.
 	const refuseEnded = () => refuseEndedAccess(slothlet, reader);
-	const view = new NativeProxy(member, {
+	// A brand call on a view of a namespace member that is a built-in data object runs the language's member on it as
+	// the reader, as a use of the view does; a member that changes it is a change to the namespace at its path.
+	const brandUse = (fn, access, args) => {
+		refuseEnded();
+		if (access !== "read" && access !== "arg0-read") refuseChange(null);
+		return asReader(() => Reflect.apply(fn, member, args));
+	};
+	const brandRoute = () => ({
+		kind: () => registryKind(member),
+		method: (prop, fn, access) =>
+			function (...args) {
+				return brandUse(fn, access, args);
+			},
+		getter: (prop, get, access) => brandUse(get, access, [])
+	});
+	const viewHandler = {
 		get(target, prop) {
 			refuseEnded();
 			return asReader(() => {
@@ -473,7 +490,8 @@ function frameworkViewOf(member, slothlet, reader, path) {
 			refuseEnded();
 			return Reflect.isExtensible(target);
 		}
-	});
+	};
+	const view = registryKind(member) === undefined ? new NativeProxy(member, viewHandler) : enrollFront(member, viewHandler, brandRoute);
 	WeakMapMethods.set(byReader, reader, view);
 	WeakMapMethods.set(FRAMEWORK_VIEW_TARGETS, view, member);
 	return view;
@@ -1332,7 +1350,7 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
  */
 function memberHoldsCode(member, depth, budget) {
 	if (member === null || (typeof member !== "object" && typeof member !== "function")) return false;
-	if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, member) || isSharedValue(member)) return false;
+	if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, engineOf(member)) || isSharedValue(member)) return false;
 	if (util.types.isProxy(member)) return true;
 	if (typeof member === "function") return !isBuiltinFunction(member);
 	return holdsCode(member, depth - 1, budget);

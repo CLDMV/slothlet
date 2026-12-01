@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:40-08:00 (1795869040)
+ *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { registryKind, delegateFront, enrollFront, objectRoute } from "#handlers/unified-wrapper/brand-record";
 import { util, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -265,7 +266,11 @@ function checkedStandIn(check, value) {
 		const trap = ofList[ofIndex];
 		handler[trap] = checked(trap);
 	}
-	const standIn = new NativeProxy(value, handler);
+	// A brand call on the stand-in runs the language's member on the value, after the same check every use runs.
+	const standIn =
+		registryKind(value) === undefined
+			? new NativeProxy(value, handler)
+			: enrollFront(value, handler, () => objectRoute({ raw: () => value, gate: () => check() }));
 	WeakMapMethods.set(PINNED_CODE_MEMBERS, standIn, value);
 	return standIn;
 }
@@ -1671,7 +1676,12 @@ export function WaitingLayer(Base) {
 					}
 				};
 				// Once a restart() replaces this wrapper's tree, the waiting proxy forwards to the live tree too (#504).
-				const waitingProxy = new NativeProxy(waitingTarget, withRestartForwarding(waitingHandler, wrapper, propChain));
+				// A brand call on the stand-in goes to what it stands for once the node has loaded, read as a read of the same
+				// path reads it; before that it gets the language's refusal (a brand call answers now, and a load does not).
+				const waitingProxy = delegateFront(waitingTarget, withRestartForwarding(waitingHandler, wrapper, propChain), () => {
+					const node = standInNode(wrapper, propChain);
+					return node === STAND_IN_UNLOADED ? undefined : node;
+				});
 
 				// Register waiting proxy in the global registry so resolveWrapper() can find the
 				// root wrapper from it - mirrors the old .____slothletInternal.wrapper path that
