@@ -237,21 +237,22 @@ describe.each(["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime
 			});
 		}
 
-		it("a run's map the host keeps and writes after the run takes the write alone", async () => {
+		it("a run's map the host keeps and writes after the run writes the instance's map", async () => {
 			const api = await load();
 			const kept = await inOwnTree(api, () => api.data.map);
 			expect(kept.set("z", 1) === kept).toBe(true);
 			expect(Map.prototype.set.call(kept, "y", 2) === kept).toBe(true);
-			expect([...kept]).toEqual([
+			const written = [
 				["a", 1],
 				["z", 1],
 				["y", 2]
-			]);
-			expect([...api.data.map]).toEqual([["a", 1]]);
-			expect((await api.data.state()).map).toEqual([["a", 1]]);
+			];
+			expect([...kept]).toEqual(written);
+			expect([...api.data.map]).toEqual(written);
+			expect((await api.data.state()).map).toEqual(written);
 		});
 
-		it("a map kept from one run and written in another run with a tree of its own reaches neither the instance nor that run", async () => {
+		it("a map kept from one run and written in another run with a tree of its own reaches the instance and that run", async () => {
 			const api = await load();
 			const kept = await inOwnTree(api, () => api.data.map);
 			const seen = await inOwnTree(api, () => {
@@ -259,10 +260,15 @@ describe.each(["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime
 				kept.set("y", 2);
 				return [...api.data.map];
 			});
-			expect(seen).toEqual([["a", 1]]);
+			const written = [
+				["a", 1],
+				["z", 1],
+				["y", 2]
+			];
+			expect(seen).toEqual(written);
 			expect(kept.get("z")).toBe(1);
 			expect(kept.get("y")).toBe(2);
-			expect([...api.data.map]).toEqual([["a", 1]]);
+			expect([...api.data.map]).toEqual(written);
 		});
 
 		it("a write made after the instance's member became another kind is the run's alone", async () => {
