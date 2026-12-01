@@ -99,6 +99,8 @@ import {
 	BigInt64Array,
 	BigUint64Array,
 	WeakRef,
+	Iterator,
+	IteratorMethods,
 	capturedDescriptor
 } from "#helpers/intrinsics";
 
@@ -519,18 +521,23 @@ export function forwardConstruct(front, self, name, args, newTarget) {
  * @param {function(string|symbol, string): void} [parts.barrier] - Run before every method (a run's barrier: a method
  *   can change the object), never before a getter.
  * @param {function(*): *} [parts.hold] - What the caller gets for a result (as it is when absent).
+ * @param {function(*): *} [parts.held] - What a value the object holds is handed out as: when given, results, iterator
+ *   steps and the values a callback is handed go through it (see {@link heldResult}, {@link heldArguments}), and `hold`
+ *   is not used.
  * @param {function(Array<*>): Array<*>} [parts.crossIn] - The arguments as the object gets them (as passed when absent).
  * @returns {object} The route.
  * @internal
  */
-export function objectRoute({ raw, gate, barrier, hold, crossIn }) {
-	const run = (prop, fn, access, args, getter) => {
+export function objectRoute({ raw, gate, barrier, hold, held, crossIn }) {
+	const run = (prop, fn, access, args, getter, front) => {
 		const object = raw(true);
 		if (registryKind(object) === undefined) return UNHANDLED;
 		if (gate !== undefined) gate(prop, access);
 		if (barrier !== undefined && !getter) barrier(prop, access);
-		const passed = crossIn === undefined ? args : crossIn(args);
+		let passed = crossIn === undefined ? args : crossIn(args);
+		if (held !== undefined) passed = heldArguments(passed, object, front, held);
 		const result = Reflect.apply(fn, object, passed);
+		if (held !== undefined) return heldResult(result, object, front, held);
 		return hold === undefined ? result : hold(result);
 	};
 	return {
@@ -539,11 +546,88 @@ export function objectRoute({ raw, gate, barrier, hold, crossIn }) {
 			const object = raw(true);
 			if (registryKind(object) === undefined) return undefined;
 			return function (...args) {
-				return run(prop, fn, access, args, false);
+				return run(prop, fn, access, args, false, this);
 			};
 		},
-		getter: (prop, get, access) => run(prop, get, access, [], true)
+		getter: (prop, get, access) => run(prop, get, access, [], true, undefined)
 	};
+}
+
+/**
+ * The prototypes of the language's own iterators a brand call can hand back (a map's, a set's, an array's, the last
+ * from a typed array's `entries`/`keys`/`values`), with their `next` as slothlet captured it.
+ * @type {ReadonlyArray<{proto: object, next: function(object): object}>}
+ * @private
+ */
+const ENGINE_ITERATORS = [
+	{ proto: Reflect.getPrototypeOf(new Map()[Symbol.iterator]()), next: IteratorMethods.mapNext },
+	{ proto: Reflect.getPrototypeOf(new Set()[Symbol.iterator]()), next: IteratorMethods.setNext },
+	{ proto: Reflect.getPrototypeOf([][Symbol.iterator]()), next: IteratorMethods.arrayNext }
+];
+
+/**
+ * What a brand call on a front hands back, held as the front hands out what its object holds (#981, S5): the object
+ * itself as the front, one of the language's own iterators as an iterator that yields each value held, anything else
+ * as `held` makes it; a primitive as it is.
+ * @param {*} result - What the language's member returned.
+ * @param {object} raw - The object the front stands for.
+ * @param {object|undefined} front - The front the call was made on.
+ * @param {function(*): *} held - What a value the object holds is handed out as.
+ * @returns {*} The result as the caller gets it.
+ * @internal
+ */
+export function heldResult(result, raw, front, held) {
+	if (result === raw && front !== undefined) return front;
+	if (result === null || (typeof result !== "object" && typeof result !== "function")) return result;
+	const proto = Reflect.getPrototypeOf(result);
+	for (let index = 0; index < ENGINE_ITERATORS.length; index++) {
+		if (ENGINE_ITERATORS[index].proto !== proto) continue;
+		const next = ENGINE_ITERATORS[index].next;
+		const value = (entry) => (entry === raw && front !== undefined ? front : held(entry));
+		const iterator = Objects.create(Iterator === undefined ? NativeObject.prototype : Iterator.prototype);
+		Objects.defineProperties(iterator, {
+			next: {
+				value() {
+					const step = next(result);
+					return step.done ? step : { value: value(step.value), done: false };
+				}
+			},
+			[Symbol.iterator]: {
+				value() {
+					return this;
+				}
+			},
+			[Symbol.toStringTag]: { value: Reflect.get(proto, Symbol.toStringTag) }
+		});
+		return iterator;
+	}
+	return held(result);
+}
+
+/**
+ * The arguments of a brand call on a front, as the object gets them: the first function among them (a callback) is
+ * run with what the object hands it held (the object itself as the front); what follows it (its `this`) is passed as
+ * given.
+ * @param {ArrayLike<*>} args - The arguments.
+ * @param {object} raw - The object the front stands for.
+ * @param {object|undefined} front - The front the call was made on.
+ * @param {function(*): *} held - What a value the object holds is handed out as.
+ * @returns {ArrayLike<*>} The arguments to pass.
+ * @internal
+ */
+export function heldArguments(args, raw, front, held) {
+	let at = -1;
+	for (let index = 0; index < args.length && at < 0; index++) if (typeof args[index] === "function") at = index;
+	if (at < 0) return args;
+	const callback = args[at];
+	const value = (entry) => (entry === raw && front !== undefined ? front : held(entry));
+	const passed = copyList(args);
+	passed[at] = function (...values) {
+		const shown = copyList(values);
+		for (let index = 0; index < shown.length; index++) shown[index] = value(shown[index]);
+		return Reflect.apply(callback, this, shown);
+	};
+	return passed;
 }
 
 export { UNHANDLED };

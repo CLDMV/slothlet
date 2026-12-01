@@ -30,7 +30,7 @@
 
 import { segmentsOf } from "#helpers/segments";
 import { engineOf } from "#helpers/builtins-join";
-import { enrollFront, registryKind } from "#handlers/unified-wrapper/brand-record";
+import { enrollFront, heldArguments, heldResult, registryKind } from "#handlers/unified-wrapper/brand-record";
 import { isNode, util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -390,11 +390,16 @@ function frameworkViewOf(member, slothlet, reader, path) {
 	// to module code.
 	const refuseEnded = () => refuseEndedAccess(slothlet, reader);
 	// A brand call on a view of a namespace member that is a built-in data object runs the language's member on it as
-	// the reader, as a use of the view does; a member that changes it is a change to the namespace at its path.
+	// the reader, as a use of the view does; a member that changes it is a change to the namespace at its path. What it
+	// hands back (a result, an iterator's steps, what a callback is handed) is a view at the member's path, as the view's
+	// own reads hand out what the member holds, and the member itself is the view; a view passed in is the member it
+	// stands for.
+	const heldValue = (value) => frameworkViewOf(value, slothlet, reader, path);
 	const brandUse = (fn, access, args) => {
 		refuseEnded();
 		if (access !== "read" && access !== "arg0-read") refuseChange(null);
-		return asReader(() => Reflect.apply(fn, member, args));
+		const passed = heldArguments(mapList(args, unwrap), member, view, heldValue);
+		return asReader(() => heldResult(Reflect.apply(fn, member, passed), member, view, heldValue));
 	};
 	const brandRoute = () => ({
 		kind: () => registryKind(member),
