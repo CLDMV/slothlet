@@ -329,7 +329,7 @@ export const TIER2_KEYS = (() => {
 	add("%AsyncFunction.prototype%", ["constructor"]);
 	add("%GeneratorFunction.prototype%", ["constructor"]);
 	add("%AsyncGeneratorFunction.prototype%", ["constructor"]);
-	add("globalThis", ["Function", "eval"]);
+	add("globalThis", ["Function"]);
 	add("node:vm", ["runInThisContext", "runInNewContext", "runInContext", "compileFunction", "createScript", "Script", "SourceTextModule"]);
 	add("node:module.Module.prototype", ["_compile"]);
 	add("process", ["binding"]);
@@ -365,10 +365,12 @@ export const TIER2_KEYS = (() => {
 	// event-emitter, event-target, observers
 	add("node:events.EventEmitter.prototype", [
 		"on",
+		"addListener",
 		"once",
 		"prependListener",
 		"prependOnceListener",
 		"removeListener",
+		"off",
 		"rawListeners",
 		"removeAllListeners"
 	]);

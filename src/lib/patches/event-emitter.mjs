@@ -39,10 +39,12 @@ export default definePatch({
 	hosts: "every",
 	keys: [
 		["node:events.EventEmitter.prototype", "on"],
+		["node:events.EventEmitter.prototype", "addListener"],
 		["node:events.EventEmitter.prototype", "once"],
 		["node:events.EventEmitter.prototype", "prependListener"],
 		["node:events.EventEmitter.prototype", "prependOnceListener"],
 		["node:events.EventEmitter.prototype", "removeListener"],
+		["node:events.EventEmitter.prototype", "off"],
 		["node:events.EventEmitter.prototype", "rawListeners"],
 		["node:events.EventEmitter.prototype", "removeAllListeners"]
 	],
