@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:31:01-08:00 (1796142661)
+ *	@Last modified time: 2026-12-01T09:13:53-08:00 (1796145233)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -118,6 +118,30 @@ const { BUILTINS, ACCESS, CALLBACKS } = builtinsJoinInternals("lib/handlers/unif
  * @private
  */
 const callbackAt = (key) => (typeof key === "string" && typeof CALLBACKS[key] === "number" ? CALLBACKS[key] : -1);
+
+/**
+ * The index of the argument the language's member `prop` of an object of `object`'s kind calls back (see
+ * {@link callbackAt}): -1 for a member that calls nothing back (every function passed to it is a key, a member or a
+ * value), undefined for an object of no kind the family files list (a `Promise`), whose caller decides.
+ * @param {*} object - The object the member runs on.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {number|undefined} The index.
+ * @internal
+ *
+ * @example
+ * callbackOfMember(new Map(), "forEach"); // 0
+ * callbackOfMember(new Map(), "has"); // -1
+ */
+function callbackOfMember(object, prop) {
+	const kind = registryKind(object);
+	if (kind === undefined) return undefined;
+	// No member under a symbol calls back.
+	if (typeof prop !== "string") return -1;
+	const own = callbackAt(kind + ".prototype." + prop);
+	if (own >= 0 || !StringMethods.endsWith(kind, "Array")) return own;
+	// A typed array's members are its constructor's prototype's and the shared `%TypedArray%.prototype`'s.
+	return callbackAt("%TypedArray%.prototype." + prop);
+}
 
 /**
  * A record's `call`, run with the record as `this`.
@@ -868,6 +892,7 @@ export function internals(consumer) {
 	)
 		throw ownBindingsRefusal("lib/handlers/unified-wrapper/brand-record", import.meta.url);
 	return {
+		callbackOfMember,
 		delegateFront,
 		enrollFront,
 		forwardCall,
