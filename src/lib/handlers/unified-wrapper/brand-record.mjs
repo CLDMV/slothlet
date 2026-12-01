@@ -58,12 +58,13 @@
  * @internal
  */
 
-import { BUILTINS, ACCESS, UNHANDLED, front } from "#helpers/builtins-join";
+import { BUILTINS, ACCESS, UNHANDLED } from "#helpers/builtins-join";
 import { util } from "#helpers/platform";
 import {
 	Reflect,
 	Objects,
 	NativeObject,
+	NativeProxy,
 	PrototypeFunctions,
 	copyList,
 	Map,
@@ -422,7 +423,7 @@ export function recordKit(registry, access) {
 	 * plain Proxy otherwise. `route` may be a function returning the route, made at the first brand call.
 	 */
 	const enrollFront = (target, handler, route) => {
-		if (registry === null) return front(target, handler);
+		if (registry === null) return new NativeProxy(target, handler);
 		const { record, bind } = makeRecord(route);
 		const proxy = registry.front(target, handler, record);
 		bind(proxy);
