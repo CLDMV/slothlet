@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:30:05-08:00 (1796106605)
+ *	@Last modified time: 2026-12-01T00:19:59-08:00 (1796113199)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,12 +42,15 @@ import { internals as sharedValuesInternals } from "#handlers/shared-values";
 // This module's own namespace, recorded below as made by no module.
 import * as runtimeNamespace from "./runtime.mjs";
 import { Reflect, NativeProxy, Objects, Symbols } from "#helpers/intrinsics";
-import { delegateFront } from "#handlers/unified-wrapper/brand-record";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { internals as instanceImportsInternals } from "#helpers/instance-imports";
 // Both runtime modules, imported statically: nothing in slothlet's graph awaits at its top level (#1034). Each is read
 // only inside the functions below, so the import order between them and this file does not matter.
 import * as asyncRuntimeModule from "#runtime/async";
 import * as liveRuntimeModule from "#runtime/live";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { delegateFront } = brandRecordInternals("lib/runtime/runtime");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/runtime/runtime");
 const { recordSharedExports } = sharedValuesInternals("lib/runtime/runtime");
 const { registerOwnModule, registerSelfForms, callableSelfOf, bindInstanceSelf, SELF_BIND_KEY } =

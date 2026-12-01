@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:55-08:00 (1796106595)
+ *	@Last modified time: 2026-12-01T00:19:46-08:00 (1796113186)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,6 +44,8 @@
  * - `forward()` (optional): the front this one stands for now, whose record answers every call instead; null to answer
  *   itself; anything that is no front of this copy declines. A front that only stands for another (the root through
  *   `self`, a version dispatcher, the runtime's `self`) has a route with nothing but `forward` ({@link delegateFront}).
+ *   A route with both `forward` and `kind` answers `kind()` (classifiers) from its own `kind`, without resolving the
+ *   front it forwards to (the lazy stand-in, whose resolution reads through gates).
  *
  * `access` is the key's access class from the family files (`"read"`, `"write"`, `"arg0-read"`, `"arg0-write"`); a
  * route that has a rule of its own for which members change the object (a data view's `isDataReader`) keeps it.
@@ -58,7 +60,8 @@
  * @internal
  */
 
-import { BUILTINS, ACCESS, UNHANDLED } from "#helpers/builtins-join";
+import { internals as builtinsJoinInternals, UNHANDLED } from "#helpers/builtins-join";
+import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 import { util } from "#helpers/platform";
 import {
 	Reflect,
@@ -103,6 +106,9 @@ import {
 	IteratorMethods,
 	capturedDescriptor
 } from "#helpers/intrinsics";
+
+// This file's share of builtins-join's internal bindings (taken once, as it loads).
+const { BUILTINS, ACCESS } = builtinsJoinInternals("lib/handlers/unified-wrapper/brand-record");
 
 /**
  * A record's `call`, run with the record as `this`.
@@ -254,6 +260,18 @@ export function registryKind(value) {
 }
 
 /**
+ * Whether a view over `value` can stand for built-in data, decided when the view is made: `value` is a built-in data
+ * object (see {@link registryKind}), or a front of this copy (a node, a view, a stand-in), which may stand for data now
+ * or once it has loaded, and answers brand calls through its own record.
+ * @param {*} value - The value a view is made over.
+ * @returns {boolean} True when the view is enrolled.
+ * @private
+ */
+function standsForData(value) {
+	return registryKind(value) !== undefined || recordOf(value) !== undefined;
+}
+
+/**
  * Split a canonical key into its host path and member key.
  * @param {string} key - `"<host>.<key>"` or `"<host>[Symbol.<name>]"`.
  * @returns {{host: string, prop: string|symbol}|null} The parts.
@@ -315,19 +333,26 @@ function withFirst(args, first) {
 }
 
 /**
+ * What a route's `answer` returns to leave the call to its `method`/`getter`/`static` (an {@link objectRoute} whose
+ * object is no front of this copy).
+ * @type {object}
+ * @private
+ */
+const NOT_ANSWERED = Objects.freeze({ __proto__: null });
+
+/**
  * Make the record kit over a registry and an access table: this copy's is made over the registry it joined and its
  * own family files ({@link enrollFront} and the rest of this file's exports); a test makes one over a registry of its
  * own (`createBuiltinsRegistry`).
  * @param {object|null} registry - The registry, or null for none (fronts are plain Proxies).
  * @param {Readonly<Record<string, string>>} access - Canonical key → access class.
- * @returns {{enrollFront: Function, delegateFront: Function, recordOf: Function, frontOf: Function}} The kit.
+ * @returns {{enrollFront: Function, delegateFront: Function, recordOf: Function}} The kit.
  * @internal
  */
-export function recordKit(registry, access) {
+function recordKit(registry, access) {
 	const declined = registry === null ? UNHANDLED : registry.UNHANDLED;
-	/** Front → record, and record → front, for this kit's fronts. */
+	/** Front → record, for this kit's fronts. */
 	const records = new WeakMap();
-	const fronts = new WeakMap();
 	/** Canonical key → entry (the snapshot's member, getter or not, receiver family, access class), or null. */
 	const members = new Map();
 
@@ -379,46 +404,67 @@ export function recordKit(registry, access) {
 		return to === self || recordOf(to) === undefined ? undefined : to;
 	};
 
-	const makeRecord = (routeOf) => {
-		let self = null;
-		let resolved = null;
-		const route = () => (resolved ??= typeof routeOf === "function" ? routeOf() : routeOf);
-		const record = {
-			call(key, args) {
-				const to = forwardOf(route(), self);
-				if (to === undefined) return declined;
-				if (to !== null) {
-					const accessClass = typeof key === "string" ? access[key] : undefined;
-					const passed =
-						accessClass !== undefined && StringMethods.startsWith(accessClass, "arg0-") && args[0] === self ? withFirst(args, to) : args;
-					return callRecord(recordOf(to), key, passed);
-				}
-				const current = route();
-				if (typeof current.answer === "function") return current.answer(key, args, self);
-				const entry = memberFor(key);
-				if (entry === null || typeof current.kind !== "function" || !kindFits(entry.family, current.kind(true))) return declined;
-				if (entry.arg0) return typeof current.static === "function" ? current.static(entry, args) : declined;
-				if (entry.getter) return typeof current.getter === "function" ? current.getter(entry.prop, entry.fn, entry.access) : declined;
-				const method = typeof current.method === "function" ? current.method(entry.prop, entry.fn, entry.access) : undefined;
-				return method === undefined ? declined : Reflect.apply(method, self, args);
-			},
-			construct(name, args, newTarget) {
-				const to = forwardOf(route(), self);
-				if (to === undefined) return declined;
-				if (to !== null) return forwardConstruct(to, self, name, args, newTarget);
-				const current = route();
-				return typeof current.construct === "function" ? current.construct(name, args, newTarget) : declined;
-			},
-			kind() {
-				const to = forwardOf(route(), self);
-				if (to === undefined) return undefined;
-				if (to !== null) return Reflect.apply(recordOf(to).kind, recordOf(to), []);
-				const current = route();
-				return typeof current.kind === "function" ? current.kind(false) : undefined;
+	/**
+	 * One front's record: the route it answers through (made at its first brand call when `routeOf` is a function) and
+	 * the front itself. The methods live on the prototype, so a front's record is one small object (#981, SF-8).
+	 */
+	class FrontRecord {
+		constructor(routeOf) {
+			this.routeOf = routeOf;
+			this.resolved = null;
+			this.self = null;
+		}
+
+		route() {
+			if (this.resolved === null) this.resolved = typeof this.routeOf === "function" ? this.routeOf() : this.routeOf;
+			return this.resolved;
+		}
+
+		call(key, args) {
+			const self = this.self;
+			const current = this.route();
+			const to = forwardOf(current, self);
+			if (to === undefined) return declined;
+			if (to !== null) {
+				const accessClass = typeof key === "string" ? access[key] : undefined;
+				const passed =
+					accessClass !== undefined && StringMethods.startsWith(accessClass, "arg0-") && args[0] === self ? withFirst(args, to) : args;
+				return callRecord(recordOf(to), key, passed);
 			}
-		};
-		return { record, bind: (proxy) => (self = proxy) };
-	};
+			if (typeof current.answer === "function") {
+				const answered = current.answer(key, args, self);
+				if (answered !== NOT_ANSWERED) return answered;
+			}
+			const entry = memberFor(key);
+			if (entry === null || typeof current.kind !== "function" || !kindFits(entry.family, current.kind(true))) return declined;
+			if (entry.arg0) return typeof current.static === "function" ? current.static(entry, args) : declined;
+			if (entry.getter) return typeof current.getter === "function" ? current.getter(entry.prop, entry.fn, entry.access) : declined;
+			const method = typeof current.method === "function" ? current.method(entry.prop, entry.fn, entry.access) : undefined;
+			return method === undefined ? declined : Reflect.apply(method, self, args);
+		}
+
+		construct(name, args, newTarget) {
+			const current = this.route();
+			const to = forwardOf(current, this.self);
+			if (to === undefined) return declined;
+			if (to !== null) return forwardConstruct(to, this.self, name, args, newTarget);
+			return typeof current.construct === "function" ? current.construct(name, args, newTarget) : declined;
+		}
+
+		kind() {
+			// A delegate with a kind of its own answers classifiers from it, never by resolving what it forwards to
+			// (which may read through gates, run code or start a load).
+			const current = this.route();
+			if (typeof current.forward === "function" && typeof current.kind === "function") return current.kind(false);
+			const to = forwardOf(current, this.self);
+			if (to === undefined) return undefined;
+			if (to !== null) {
+				const record = recordOf(to);
+				return Reflect.apply(record.kind, record, []);
+			}
+			return typeof current.kind === "function" ? current.kind(false) : undefined;
+		}
+	}
 
 	/**
 	 * Make `new Proxy(target, handler)` as a front: enrolled with a record over `route` when there is a registry, a
@@ -426,23 +472,22 @@ export function recordKit(registry, access) {
 	 */
 	const enrollFront = (target, handler, route) => {
 		if (registry === null) return new NativeProxy(target, handler);
-		const { record, bind } = makeRecord(route);
+		const record = new FrontRecord(route);
 		const proxy = registry.front(target, handler, record);
-		bind(proxy);
+		record.self = proxy;
 		WeakMapMethods.set(records, proxy, record);
-		WeakMapMethods.set(fronts, record, proxy);
 		return proxy;
 	};
 
 	/** A front that stands for the front `resolve()` answers at call time: every brand call goes to that front's record. */
 	const delegateFront = (target, handler, resolve) => enrollFront(target, handler, { forward: resolve });
 
-	return { enrollFront, delegateFront, recordOf, frontOf: (record) => WeakMapMethods.get(fronts, record) };
+	return { enrollFront, delegateFront, recordOf };
 }
 
 /**
  * This copy's kit, over the registry it joined and its own family files.
- * @type {{enrollFront: Function, delegateFront: Function, recordOf: Function, frontOf: Function}}
+ * @type {{enrollFront: Function, delegateFront: Function, recordOf: Function}}
  * @private
  */
 const KIT = recordKit(BUILTINS, ACCESS);
@@ -456,7 +501,7 @@ const KIT = recordKit(BUILTINS, ACCESS);
  * @example
  * const proxy = enrollFront(shadow, handler, () => wrapper.___brandRoute());
  */
-export const enrollFront = KIT.enrollFront;
+const enrollFront = KIT.enrollFront;
 
 /**
  * Make a front that stands for another front: each brand call (kind, construct) goes to the record of the front
@@ -468,18 +513,19 @@ export const enrollFront = KIT.enrollFront;
  * @example
  * const view = delegateFront(target, handler, () => rootProxy);
  */
-export const delegateFront = KIT.delegateFront;
+const delegateFront = KIT.delegateFront;
 
 /**
  * The record this copy enrolled a front with, or undefined.
  * @type {function(*): (object|undefined)}
  * @internal
  */
-export const recordOf = KIT.recordOf;
+const recordOf = KIT.recordOf;
 
 /**
  * Hand a brand call to the record of `front` (this copy's front), with `front` in place of `self` when `self` is the
- * receiver passed as argument 0: what a view that stands for another front does. Declined when `front` has no record.
+ * receiver passed as argument 0 of a static that takes its receiver there (an `arg0-*` key): what a view that stands
+ * for another front does. Declined when `front` has no record.
  * @param {*} front - The front whose record answers.
  * @param {object} self - The view the call was made on.
  * @param {string} key - The canonical key.
@@ -487,14 +533,19 @@ export const recordOf = KIT.recordOf;
  * @returns {*} The answer, or {@link UNHANDLED}.
  * @internal
  */
-export function forwardCall(front, self, key, args) {
+function forwardCall(front, self, key, args) {
 	const record = recordOf(front);
 	if (record === undefined) return UNHANDLED;
-	return callRecord(record, key, args[0] === self ? withFirst(args, front) : args);
+	// Only a static whose receiver is argument 0 (`Atomics.*`) takes the view there; any other key's argument 0 is a
+	// value the caller passes (a Map key, a Set member), handed on as given.
+	const accessClass = typeof key === "string" ? ACCESS[key] : undefined;
+	const receiverFirst = accessClass !== undefined && StringMethods.startsWith(accessClass, "arg0-") && args[0] === self;
+	return callRecord(record, key, receiverFirst ? withFirst(args, front) : args);
 }
 
 /**
- * Hand a constructor's brand call to the record of `front` (see {@link forwardCall}).
+ * Hand a constructor's brand call to the record of `front` (see {@link forwardCall}). Argument 0 of a construct is the
+ * buffer the constructor is built over, so `self` there is always replaced.
  * @param {*} front - The front whose record answers.
  * @param {object} self - The view the call was made on.
  * @param {string} name - The constructor's binding name.
@@ -503,7 +554,7 @@ export function forwardCall(front, self, key, args) {
  * @returns {*} The answer, or {@link UNHANDLED}.
  * @internal
  */
-export function forwardConstruct(front, self, name, args, newTarget) {
+function forwardConstruct(front, self, name, args, newTarget) {
 	const record = recordOf(front);
 	if (record === undefined) return UNHANDLED;
 	return Reflect.apply(record.construct, record, [name, args[0] === self ? withFirst(args, front) : args, newTarget]);
@@ -525,10 +576,12 @@ export function forwardConstruct(front, self, name, args, newTarget) {
  *   steps and the values a callback is handed go through it (see {@link heldResult}, {@link heldArguments}), and `hold`
  *   is not used.
  * @param {function(Array<*>): Array<*>} [parts.crossIn] - The arguments as the object gets them (as passed when absent).
+ * @param {function(function(): *): *} [parts.around] - Runs the member (or the inner front's record) and returns what
+ *   it answered: the identity the front's own uses run under (as it is when absent).
  * @returns {object} The route.
  * @internal
  */
-export function objectRoute({ raw, gate, barrier, hold, held, crossIn }) {
+function objectRoute({ raw, gate, barrier, hold, held, crossIn, around }) {
 	const run = (prop, fn, access, args, getter, front) => {
 		const object = raw(true);
 		if (registryKind(object) === undefined) return UNHANDLED;
@@ -536,12 +589,34 @@ export function objectRoute({ raw, gate, barrier, hold, held, crossIn }) {
 		if (barrier !== undefined && !getter) barrier(prop, access);
 		let passed = crossIn === undefined ? args : crossIn(args);
 		if (held !== undefined) passed = heldArguments(passed, object, front, held);
-		const result = Reflect.apply(fn, object, passed);
+		const result = around === undefined ? Reflect.apply(fn, object, passed) : around(() => Reflect.apply(fn, object, passed));
 		if (held !== undefined) return heldResult(result, object, front, held);
 		return hold === undefined ? result : hold(result);
 	};
 	return {
-		kind: (load) => registryKind(raw(load)),
+		kind: (load) => {
+			const object = raw(load);
+			const record = recordOf(object);
+			return record === undefined ? registryKind(object) : Reflect.apply(record.kind, record, []);
+		},
+		// An object that is itself a front of this copy (a Proxy that stands for data: a node, a view, a stand-in) answers
+		// through its own record, inside this route's gate and barrier, with what comes back held as this route holds it.
+		answer(key, args, front) {
+			const object = raw(true);
+			if (recordOf(object) === undefined) return NOT_ANSWERED;
+			const accessClass = typeof key === "string" ? ACCESS[key] : undefined;
+			if (accessClass === undefined || accessClass === "classifier") return UNHANDLED;
+			const parts = splitKey(key);
+			const prop = parts === null ? key : parts.prop;
+			if (gate !== undefined) gate(prop, accessClass);
+			if (barrier !== undefined) barrier(prop, accessClass);
+			let passed = crossIn === undefined ? copyList(args) : crossIn(args);
+			if (held !== undefined) passed = heldArguments(passed, object, front, held);
+			const result = around === undefined ? forwardCall(object, front, key, passed) : around(() => forwardCall(object, front, key, passed));
+			if (result === UNHANDLED) return result;
+			if (held !== undefined) return heldResult(result, object, front, held);
+			return hold === undefined ? result : hold(result);
+		},
 		method(prop, fn, access) {
 			const object = raw(true);
 			if (registryKind(object) === undefined) return undefined;
@@ -576,7 +651,7 @@ const ENGINE_ITERATORS = [
  * @returns {*} The result as the caller gets it.
  * @internal
  */
-export function heldResult(result, raw, front, held) {
+function heldResult(result, raw, front, held) {
 	if (result === raw && front !== undefined) return front;
 	if (result === null || (typeof result !== "object" && typeof result !== "function")) return result;
 	const proto = Reflect.getPrototypeOf(result);
@@ -615,7 +690,7 @@ export function heldResult(result, raw, front, held) {
  * @returns {ArrayLike<*>} The arguments to pass.
  * @internal
  */
-export function heldArguments(args, raw, front, held) {
+function heldArguments(args, raw, front, held) {
 	let at = -1;
 	for (let index = 0; index < args.length && at < 0; index++) if (typeof args[index] === "function") at = index;
 	if (at < 0) return args;
@@ -630,4 +705,107 @@ export function heldArguments(args, raw, front, held) {
 	return passed;
 }
 
-export { UNHANDLED };
+/**
+ * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
+ * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`). A module that could
+ * call {@link enrollFront} could add fronts of its own to this copy's front → record map, which slothlet's delegates
+ * accept as forward targets.
+ * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
+ * @returns {object} The bindings.
+ * @internal
+ */
+export function internals(consumer) {
+	if (
+		!mayTakeInternals(consumer, [
+			"lib/builders/api_builder",
+			"lib/handlers/unified-wrapper/materialize",
+			"lib/handlers/unified-wrapper/membrane",
+			"lib/handlers/unified-wrapper/root",
+			"lib/handlers/unified-wrapper/rules",
+			"lib/handlers/unified-wrapper/run",
+			"lib/handlers/unified-wrapper/runtime-bridge",
+			"lib/handlers/unified-wrapper/traps",
+			"lib/handlers/unified-wrapper/views",
+			"lib/handlers/unified-wrapper/waiting",
+			"lib/handlers/version-manager",
+			"lib/helpers/class-instance-wrapper",
+			"lib/helpers/composition",
+			"lib/helpers/defaults",
+			"lib/runtime/runtime"
+		])
+	)
+		throw ownBindingsRefusal("lib/handlers/unified-wrapper/brand-record", import.meta.url);
+	return {
+		delegateFront,
+		enrollFront,
+		forwardCall,
+		forwardConstruct,
+		heldArguments,
+		heldResult,
+		objectRoute,
+		recordKit,
+		recordOf,
+		registryKind,
+		standsForData,
+		NOT_ANSWERED,
+		UNHANDLED
+	};
+}
+
+/**
+ * The files of slothlet's own that took this file's bindings (see {@link internals}). A `var` with no initializer, so a
+ * file can take them before this file's top level has run, and that run does not reset what was taken.
+ * @type {object|undefined}
+ * @private
+ */
+var internalsTaken;
+
+/**
+ * Whether a file may take this file's bindings: it is one of those listed, and has not taken them yet.
+ * @param {string} consumer - The file asking.
+ * @param {string[]} consumers - The files that take them.
+ * @returns {boolean} True, once, for each file listed.
+ * @private
+ */
+function mayTakeInternals(consumer, consumers) {
+	if (internalsTaken === undefined) internalsTaken = { __proto__: null };
+	let listed = false;
+	for (let i = 0; i < consumers.length; i++) if (consumers[i] === consumer) listed = true;
+	if (!listed || typeof consumer !== "string") return false;
+	// Taken already: only a second evaluation of that very file, at its own top level, takes them again.
+	if (internalsTaken[consumer] === true) return isOwnTopLevelOf(consumer);
+	internalsTaken[consumer] = true;
+	return true;
+}
+
+// The exports below answer slothlet's own files and the host only (see `guardInternal` in `helpers/instance-imports`).
+/** @type {typeof recordKit} */
+const guarded_recordKit = guardInternal(recordKit, "recordKit", import.meta.url);
+/** @type {typeof enrollFront} */
+const guarded_enrollFront = guardInternal(enrollFront, "enrollFront", import.meta.url);
+/** @type {typeof delegateFront} */
+const guarded_delegateFront = guardInternal(delegateFront, "delegateFront", import.meta.url);
+/** @type {typeof recordOf} */
+const guarded_recordOf = guardInternal(recordOf, "recordOf", import.meta.url);
+/** @type {typeof forwardCall} */
+const guarded_forwardCall = guardInternal(forwardCall, "forwardCall", import.meta.url);
+/** @type {typeof forwardConstruct} */
+const guarded_forwardConstruct = guardInternal(forwardConstruct, "forwardConstruct", import.meta.url);
+/** @type {typeof objectRoute} */
+const guarded_objectRoute = guardInternal(objectRoute, "objectRoute", import.meta.url);
+/** @type {typeof heldResult} */
+const guarded_heldResult = guardInternal(heldResult, "heldResult", import.meta.url);
+/** @type {typeof heldArguments} */
+const guarded_heldArguments = guardInternal(heldArguments, "heldArguments", import.meta.url);
+export {
+	UNHANDLED,
+	guarded_recordKit as recordKit,
+	guarded_enrollFront as enrollFront,
+	guarded_delegateFront as delegateFront,
+	guarded_recordOf as recordOf,
+	guarded_forwardCall as forwardCall,
+	guarded_forwardConstruct as forwardConstruct,
+	guarded_objectRoute as objectRoute,
+	guarded_heldResult as heldResult,
+	guarded_heldArguments as heldArguments
+};

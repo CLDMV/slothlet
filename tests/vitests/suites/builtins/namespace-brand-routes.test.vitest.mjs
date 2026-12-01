@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:08:34-08:00 (1796112514)
+ *	@Last modified time: 2026-12-01T00:20:48-08:00 (1796113248)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -141,8 +141,10 @@ const REFUSED = { error: "PERMISSION_DENIED" };
 describe("builtins > namespace brand routes", () => {
 	it("a module that may read the path reads through brand calls and changes nothing", async () => {
 		const { self, handed, store } = await run([{ caller: "reader.**", target: "slothlet.diag.**", effect: "allow" }]);
-		expect(self).toBeTypeOf("object");
-		for (const [route, out] of [["handed", handed]]) {
+		for (const [route, out] of [
+			["self", self],
+			["handed", handed]
+		]) {
 			expect(out.get, `${route}: get`).toEqual({ value: "v" });
 			expect(out.size, `${route}: size`).toEqual({ value: 2 });
 			expect(out.set, `${route}: set`).toEqual(REFUSED);

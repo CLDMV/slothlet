@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:53:27-08:00 (1796111607)
+ *	@Last modified time: 2026-12-01T00:19:44-08:00 (1796113184)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
-import { registryFile } from "#helpers/builtins-join";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { fromQueryTag } from "#helpers/query-tag";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
 import { AsyncResource, isNode, util } from "#helpers/platform";
@@ -93,6 +93,9 @@ import {
 import { SlothletError } from "#errors";
 import { hasEngineStack, readStack, stackBudget, unreadError } from "#helpers/stack-read";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { registryFile } = builtinsJoinInternals("lib/handlers/frame-placement");
 const {
 	instanceCommonJSFiles,
 	instanceCommonJSVersion,

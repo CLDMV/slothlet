@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
+ *	@Last modified time: 2026-12-01T00:07:40-08:00 (1796112460)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,17 +25,8 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { engineOf } from "#helpers/builtins-join";
-import {
-	registryKind,
-	delegateFront,
-	enrollFront,
-	forwardCall,
-	forwardConstruct,
-	objectRoute,
-	recordOf,
-	UNHANDLED
-} from "#handlers/unified-wrapper/brand-record";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -87,6 +78,13 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 import { absorbsFrameworkName, isFrameworkInternal } from "#handlers/framework-internals";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/views");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { registryKind, delegateFront, enrollFront, forwardCall, forwardConstruct, objectRoute, recordOf, UNHANDLED, standsForData } =
+	brandRecordInternals("lib/handlers/unified-wrapper/views");
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/views");
 const { markCallerLocked, isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/views");
 
@@ -1383,17 +1381,16 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 	};
 	// A brand call on a view of a built-in data object runs the language's member on the value, refused as the view's own
 	// use is once the instance has ended, a method that changes it a write at the path.
-	const brandRoute =
-		registryKind(raw) === undefined
-			? null
-			: () =>
-					objectRoute({
-						raw: () => raw,
-						gate: (prop, access) => {
-							refuseEnded();
-							if (access !== "read" && access !== "arg0-read") assertWrite(null);
-						}
-					});
+	const brandRoute = !standsForData(raw)
+		? null
+		: () =>
+				objectRoute({
+					raw: () => raw,
+					gate: (prop, access) => {
+						refuseEnded();
+						if (access !== "read" && access !== "arg0-read") assertWrite(null);
+					}
+				});
 	const viewHandler = {
 		__proto__: null,
 		get(_, prop, receiver) {
@@ -1796,22 +1793,33 @@ function selfView(node, reader, from = null, access = null) {
 		const dataView = reader === HOST_READER ? impl : selfDataView(impl, reader, slothlet, apiPathParts(inner));
 		return run(impl, dataView === impl ? null : WeakMapMethods.get(DATA_VIEW_ROUTES, dataView));
 	};
-	const brandRoute = () => ({
-		kind: () => registryKind(inner?.____slothletInternal.impl),
-		method: (prop, fn, access) => {
-			const answer = brandMember(prop, (impl, dataRoute) =>
-				dataRoute
-					? dataRoute.method(prop, fn, access)
-					: function (...args) {
-							if (anyRunOpen()) snapshotBarrier(inner);
-							return Reflect.apply(fn, impl, args);
-						}
-			);
-			return answer === UNHANDLED ? undefined : answer;
-		},
-		getter: (prop, get, access) =>
-			brandMember(prop, (impl, dataRoute) => (dataRoute ? dataRoute.getter(prop, get, access) : Reflect.apply(get, impl, [])))
-	});
+	// Through a version dispatcher, a brand call is the reader's view of the versioned node the dispatcher resolves to
+	// now, as every other access through it is.
+	const brandRoute = () =>
+		dispatch !== null
+			? {
+					forward: () => {
+						refuseEnded();
+						const resolved = dispatch.resolve();
+						return resolved === null || resolved === undefined ? undefined : selfView(resolved, reader);
+					}
+				}
+			: {
+					kind: () => registryKind(inner?.____slothletInternal.impl),
+					method: (prop, fn, access) => {
+						const answer = brandMember(prop, (impl, dataRoute) =>
+							dataRoute
+								? dataRoute.method(prop, fn, access)
+								: function (...args) {
+										if (anyRunOpen()) snapshotBarrier(inner);
+										return Reflect.apply(fn, impl, args);
+									}
+						);
+						return answer === UNHANDLED ? undefined : answer;
+					},
+					getter: (prop, get, access) =>
+						brandMember(prop, (impl, dataRoute) => (dataRoute ? dataRoute.getter(prop, get, access) : Reflect.apply(get, impl, [])))
+				};
 	const view = enrollFront(
 		WeakMapMethods.get(capturedViewShadows, node) ?? node,
 		{
