@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:31:42-08:00 (1796106702)
+ *	@Last modified time: 2026-11-30T23:49:05-08:00 (1796111345)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -773,8 +773,9 @@ export function isClonePatched(fn) {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["lib/handlers/unified-wrapper", "slothlet"]))
+	if (!mayTakeInternals(consumer, ["lib/handlers/unified-wrapper", "slothlet", "lib/patches/clone"]))
 		throw ownBindingsRefusal("lib/helpers/clone-context", import.meta.url);
+	if (consumer === "lib/patches/clone") return { disableClonePatching, enableClonePatching };
 	return { disableClonePatching, enableClonePatching, setCloneNodeReader, setCloneViewReader };
 }
 

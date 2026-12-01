@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:31:43-08:00 (1796106703)
+ *	@Last modified time: 2026-11-30T23:49:07-08:00 (1796111347)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -220,7 +220,7 @@ export function isFunctionSourcePatched(fn) {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["lib/handlers/unified-wrapper", "slothlet"]))
+	if (!mayTakeInternals(consumer, ["lib/handlers/unified-wrapper", "slothlet", "lib/patches/function-source"]))
 		throw ownBindingsRefusal("lib/helpers/function-source-context", import.meta.url);
 	return { disableFunctionSourcePatching, enableFunctionSourcePatching, setFunctionSourceReader };
 }

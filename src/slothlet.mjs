@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:32:21-08:00 (1796103141)
+ *	@Last modified time: 2026-11-30T23:49:16-08:00 (1796111356)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -125,14 +125,6 @@ import { isFrameworkInternal, internals as frameworkInternalsInternals } from "#
 import { internals as trustedRootInternals } from "#handlers/trusted-root";
 import { internals as translationsInternals } from "#i18n";
 import { internals as eventemitterContextInternals } from "#helpers/eventemitter-context";
-import { internals as schedulerContextInternals } from "#helpers/scheduler-context";
-import { internals as eventtargetPropertyContextInternals } from "#helpers/eventtarget-property-context";
-import { internals as observerContextInternals } from "#helpers/observer-context";
-import { internals as promiseContextInternals } from "#helpers/promise-context";
-import { internals as cloneContextInternals } from "#helpers/clone-context";
-import { internals as asyncResourceContextInternals } from "#helpers/async-resource-context";
-import { internals as nodeCallbackContextInternals } from "#helpers/node-callback-context";
-import { internals as functionSourceContextInternals } from "#helpers/function-source-context";
 import { internals as patchSystemInternals } from "#helpers/patch-system";
 import { DEFAULT_ROUTINES, RESERVED_EXPORTS } from "#helpers/defaults";
 import { dataMemberOf, isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -176,17 +168,7 @@ const { resolveWrapper, releaseModuleMakers, releaseStandInChanges, frameworkWri
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
 const { initI18n } = translationsInternals("slothlet");
-const { enableEventEmitterPatching, disableEventEmitterPatching, cleanupEventEmitterResources, setApiContextChecker } =
-	eventemitterContextInternals("slothlet");
-const { enableSchedulerPatching, disableSchedulerPatching } = schedulerContextInternals("slothlet");
-const { enableEventTargetPropertyPatching, disableEventTargetPropertyPatching } = eventtargetPropertyContextInternals("slothlet");
-const { enableObserverPatching, disableObserverPatching } = observerContextInternals("slothlet");
-const { enablePromisePatching, disablePromisePatching } = promiseContextInternals("slothlet");
-const { enableClonePatching, disableClonePatching } = cloneContextInternals("slothlet");
-const { enableAsyncResourcePatching, disableAsyncResourcePatching } = asyncResourceContextInternals("slothlet");
-const { enableNodeCallbackPatching, disableNodeCallbackPatching, enableAsyncCallbackServing, disableAsyncCallbackServing } =
-	nodeCallbackContextInternals("slothlet");
-const { enableFunctionSourcePatching, disableFunctionSourcePatching } = functionSourceContextInternals("slothlet");
+const { setApiContextChecker } = eventemitterContextInternals("slothlet");
 const { holdPatches, releasePatches, retainPatches } = patchSystemInternals("slothlet");
 const { claimInstanceScope, setInstanceSelfKind, closeInstanceSelf } = instanceImportsInternals("slothlet");
 const { forgetInstanceScripts, recordInstanceOwner, releaseModuleLoads, runAsHostWork } = framePlacementInternals("slothlet");
@@ -421,38 +403,6 @@ const TORN_DOWN = Objects.freeze({ __proto__: null, values: null, users: 0 });
  * @private
  */
 const RETIRE_BATCH = 128;
-
-/**
- * Instances currently relying on the globally-patched boundaries.
- *
- * The boundary patches — EventEmitter registration, the schedulers, `EventTarget` — are process-global
- * because that is where the functions being patched live. Unpatching is therefore global too, so one
- * instance shutting down must not take them away from instances still running: their deferred work
- * would stop carrying caller identity, and enforcement would start refusing reads that ought to
- * succeed. Held as a set of instance IDs rather than a counter so a repeated enable or a double
- * shutdown cannot skew the count.
- *
- * @type {Set<string>}
- * @private
- */
-const boundaryPatchHolders = new Set();
-
-/**
- * Live-runtime instances holding the `Promise.prototype.then` patch. Only the live runtime needs it, and it
- * runs on every `then` in the process, so it is removed once no live instance holds it even while
- * async-runtime instances keep the other boundary patches.
- * @type {Set<string>}
- * @private
- */
-const promisePatchHolders = new Set();
-
-/**
- * Async-runtime instances holding the `crypto.randomInt` patch that hands each callback its value in the caller's async
- * context (see `enableAsyncCallbackServing` in `helpers/node-callback-context`), removed once no async instance holds it.
- * @type {Set<string>}
- * @private
- */
-const asyncCallbackHolders = new Set();
 
 /**
  * Top-level config keys retained by identity when the original config is snapshotted for
@@ -1826,52 +1776,6 @@ class Slothlet {
 		// only the genuine base store and scope stores explicitly descended from it are trusted.
 		Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
 
-		// Enable EventEmitter context patching (once globally, safe to call multiple times)
-		// This ensures EventEmitter callbacks preserve AsyncLocalStorage context
-		enableEventEmitterPatching();
-
-		// Carry the scheduling module's identity across timers and microtasks. Same reason as the
-		// EventEmitter patch above: a callback registered inside a module call runs after that call has
-		// returned, so the identity has to be captured while it still exists.
-		enableSchedulerPatching();
-
-		// `addEventListener` only covers listener registration; assigning `thing.onmessage = fn` writes
-		// straight to the interface's own IDL accessor and bypasses it entirely.
-		enableEventTargetPropertyPatching();
-
-		// Observer constructors (Mutation/Resize/Intersection) take their callback as a constructor
-		// argument rather than a registered listener or an assigned property — a third boundary shape.
-		enableObserverPatching();
-
-		// A fire-and-forget promise reaction (`p.then(cb)` nobody awaits) runs after the registering call
-		// returned, the same way a timer callback does (#595). `catch`/`finally` register through `then`.
-		// Live runtime only: the async runtime carries identity through promise reactions itself, so it pays
-		// nothing for this patch, which runs on every `then` in the process (#601 review).
-		if (typeof this.contextManager.runRegisteredAsHost === "function") {
-			enablePromisePatching();
-			// `AsyncLocalStorage.snapshot()` / `bind()` and `AsyncResource` restore Node's async context, which the live
-			// runtime's identity is not part of: what they run is pinned to the caller that made them. Live runtime
-			// only, as the promise patch is, and released with it.
-			enableAsyncResourcePatching();
-			// `fs.readFile(file, cb)`, `dns.lookup(host, cb)`, `crypto.randomBytes(n, cb)`: Node calls these callbacks from
-			// the event loop, past every boundary above, so each is pinned to the flow and caller that handed it in.
-			enableNodeCallbackPatching();
-			SetMethods.add(promisePatchHolders, this.instanceID);
-		} else {
-			// Node calls the callbacks of overlapping `crypto.randomInt(n, cb)` calls from the async context of the one that
-			// started its shared refill: each is handed its value through `process.nextTick()` in the caller's own.
-			enableAsyncCallbackServing();
-			SetMethods.add(asyncCallbackHolders, this.instanceID);
-		}
-
-		// The platform's cloning functions (`structuredClone`, `v8.serialize`, `postMessage`) refuse a Proxy, and what one
-		// module hands another is a view while the permission system is on: the patch lets them copy the data behind it.
-		enableClonePatching();
-
-		// `Function.prototype.toString.call(node)` answers native code for any Proxy, and an api node of a function is
-		// one: the patch answers the function's source, as `node.toString()` does (#750).
-		enableFunctionSourcePatching();
-
 		// The patches declared in src/lib/patches/ (see helpers/patch-system): each installs with its first holder and comes
 		// off with its last. Among them the built-in capabilities (code from strings, `data:`/`blob:` imports, module
 		// hooks), whose entry points are wrapped while any instance is up, in every permission mode, and whose check is
@@ -1885,9 +1789,6 @@ class Slothlet {
 			instance: this
 		});
 		if (previousPatchHolder !== null && previousPatchHolder !== this.instanceID) releasePatches(previousPatchHolder);
-
-		// Claim a share in the global patches, released on this instance's shutdown.
-		SetMethods.add(boundaryPatchHolders, this.instanceID);
 
 		// Register context checker for EventEmitter tracking (must be after patching)
 		// registerEventEmitterContextChecker is always defined in both context managers.
@@ -3739,11 +3640,6 @@ class Slothlet {
 		// The previous instanceID's private CommonJS helper copies (#518, #534) can no longer be served.
 		forgetInstanceScripts(oldInstanceID);
 		this.#adoptImportScope(scope);
-		// The global patches are held under the new ID once load() goes on; the old ID's share goes now, or the patches
-		// could never be released. Nothing is unpatched here: the new ID takes the share straight back.
-		SetMethods.delete(boundaryPatchHolders, oldInstanceID);
-		SetMethods.delete(promisePatchHolders, oldInstanceID);
-		SetMethods.delete(asyncCallbackHolders, oldInstanceID);
 
 		// The TS transform cache dirs from the previous instanceID are stale: the startup sweep only removes dirs whose
 		// owning PID is dead (same-PID dirs from prior rotations are kept), so without this they'd accumulate one dir per
@@ -3783,11 +3679,8 @@ class Slothlet {
 			setInstanceSelfKind(replaced.scope.instanceID, null);
 			replaced.scope.release();
 		}
-		// The global patches are held under the new ID; the old ID's share goes, or the patches could never be released.
-		// Nothing is unpatched here: the new ID holds its share.
-		SetMethods.delete(boundaryPatchHolders, instanceID);
-		SetMethods.delete(promisePatchHolders, instanceID);
-		SetMethods.delete(asyncCallbackHolders, instanceID);
+		// The declared patches are held under the new ID (see load()); the old ID's share goes, or they could never be
+		// released. Nothing is unpatched here: the new ID holds its share.
 		releasePatches(instanceID);
 		// The TS transform cache dirs of the previous instanceID are stale (see switchToPendingScope).
 		if (isNode && replaced.typescriptCacheDirs.length) {
@@ -4629,39 +4522,14 @@ class Slothlet {
 		// down now, and the scopes of IDs kept copies loaded from are retired. A restart keeps open runs' copies.
 		if (!this._restarting) await this.#teardownAllRuns();
 
-		// Release this instance's share of the global boundary patches, and unpatch only once nothing holds
-		// them. Unpatching while another instance is live would leave its deferred work unattributed —
-		// which fails closed rather than leaking, but still refuses reads that should have succeeded.
-		SetMethods.delete(boundaryPatchHolders, this.instanceID);
 		// The declared patches (see helpers/patch-system): what this instance holds goes, and each patch comes off once no
-		// instance or restart token holds it.
+		// instance or restart token holds it. Unpatching while another instance is live would leave its deferred work
+		// unattributed — which fails closed rather than leaking, but still refuses reads that should have succeeded — and
+		// the emitter cleanup runs once the last holder goes (the event-emitter declaration's `release`).
 		const patchHolder = this.#patchHolder;
 		this.#patchHolder = null;
 		if (patchHolder !== null) releasePatches(patchHolder);
 		if (typeof this.instanceID === "string" && this.instanceID !== patchHolder) releasePatches(this.instanceID);
-		if (SetMethods.delete(promisePatchHolders, this.instanceID) && SetMethods.size(promisePatchHolders) === 0) {
-			disablePromisePatching();
-			disableAsyncResourcePatching();
-			disableNodeCallbackPatching();
-		}
-		if (SetMethods.delete(asyncCallbackHolders, this.instanceID) && SetMethods.size(asyncCallbackHolders) === 0) {
-			disableAsyncCallbackServing();
-		}
-		if (SetMethods.size(boundaryPatchHolders) === 0) {
-			disableEventEmitterPatching();
-			disableSchedulerPatching();
-			disableEventTargetPropertyPatching();
-			disableObserverPatching();
-			disableClonePatching();
-			disableFunctionSourcePatching();
-
-			// Emitter cleanup is held to the same refcount: the tracking structures span every instance in
-			// the process, so running this on each shutdown would rip a still-live sibling's listeners off
-			// its emitters and clear the original→wrapped mapping its patched removeListener resolves
-			// through. Deferral costs only that an earlier instance's listeners stay attached until the
-			// last instance shuts down — at which point everything tracked is released together.
-			cleanupEventEmitterResources();
-		}
 
 		// From here on, an api node a module was handed reads nothing for it (see refuseEndedAccess): the context
 		// and the permission rules its accesses were decided against go now. A restart brings the instance back.

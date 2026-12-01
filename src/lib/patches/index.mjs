@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:48:31-08:00 (1796104111)
+ *	@Last modified time: 2026-11-30T23:49:14-08:00 (1796111354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,14 +20,24 @@
  */
 
 import { Objects } from "#helpers/intrinsics";
-import p0 from "./code-capabilities.mjs";
-import p1 from "./event-target.mjs";
+import p0 from "./async-callback-serving.mjs";
+import p1 from "./async-resource.mjs";
+import p2 from "./clone.mjs";
+import p3 from "./code-capabilities.mjs";
+import p4 from "./event-emitter.mjs";
+import p5 from "./event-handler-attributes.mjs";
+import p6 from "./event-target.mjs";
+import p7 from "./function-source.mjs";
+import p8 from "./node-callbacks.mjs";
+import p9 from "./observers.mjs";
+import p10 from "./promise.mjs";
+import p11 from "./scheduler.mjs";
 
 /**
  * The declarations, in file-name order.
  * @type {ReadonlyArray<object>}
  * @internal
  */
-const declarations = Objects.freeze([p0, p1]);
+const declarations = Objects.freeze([p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11]);
 
 export default declarations;

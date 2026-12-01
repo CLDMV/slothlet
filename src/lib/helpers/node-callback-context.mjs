@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:44-08:00 (1795869044)
+ *	@Last modified time: 2026-11-30T23:49:08-08:00 (1796111348)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -481,7 +481,11 @@ function disableAsyncCallbackServing() {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["slothlet"])) throw ownBindingsRefusal("lib/helpers/node-callback-context", import.meta.url);
+	if (!mayTakeInternals(consumer, ["slothlet", "lib/patches/node-callbacks", "lib/patches/async-callback-serving"]))
+		throw ownBindingsRefusal("lib/helpers/node-callback-context", import.meta.url);
+	// The live side and the serving side are held by different holder groups, so each declaration takes only its pair.
+	if (consumer === "lib/patches/node-callbacks") return { disableNodeCallbackPatching, enableNodeCallbackPatching };
+	if (consumer === "lib/patches/async-callback-serving") return { disableAsyncCallbackServing, enableAsyncCallbackServing };
 	return { disableAsyncCallbackServing, disableNodeCallbackPatching, enableAsyncCallbackServing, enableNodeCallbackPatching };
 }
 
