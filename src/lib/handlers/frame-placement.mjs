@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:44-08:00 (1796113184)
+ *	@Last modified time: 2026-12-01T01:52:12-08:00 (1796118732)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2315,7 +2315,7 @@ function handedLeafFunctions(thisArg, args, slothlet = null) {
 		value = inboundOriginal(value);
 		if (typeof value === "function") {
 			// A module's copy of a leaf's function (see leafOfCopy) is the leaf's function as well.
-			const wrapper = WeakMapMethods.get(trustedRootOwn.implWrappers, value) ?? (slothlet === null ? null : leafOfCopy(slothlet, value));
+			const wrapper = trustedRootOwn.implWrapperOf(value) ?? (slothlet === null ? null : leafOfCopy(slothlet, value));
 			if (wrapper) listPush((found ??= []), wrapper);
 			return;
 		}
@@ -4331,34 +4331,49 @@ function runtime_fileModuleOf(leaves) {
  * loading.wrapper(); // null while the file loads, then the node at `sync`
  */
 function createModuleLoad(slothlet, filePath, moduleID) {
-	let record = null;
-	// The instance, until it shuts down (see releaseModuleLoads): the load outlives it wherever Node keeps the file's
-	// module, which is for as long as the process runs, so the load lets go of it then.
-	let owner = slothlet;
+	// The instance, weakly, until it shuts down (see releaseModuleLoads): the load outlives it wherever Node keeps the
+	// file's module, which is for as long as the process runs, so the load lets go of it then, and an instance dropped
+	// without shutting down is collected all the same.
+	let owner = slothlet === null || slothlet === undefined ? null : new WeakRef(slothlet);
+	const ownerNow = () => (owner === null ? null : (WeakRefMethods.deref(owner) ?? null));
+	// The call record the load's code runs under: kept while the module stays the same node. Held weakly, pinned to the
+	// node it stands for, so the load keeps no node (and through it no instance) alive.
+	let recordRef = null;
+	let pins = new WeakMap();
 	const loading = {
-		slothlet,
+		get slothlet() {
+			return ownerNow();
+		},
+		set slothlet(value) {
+			owner = value === null || value === undefined ? null : new WeakRef(value);
+		},
 		filePath,
 		moduleID: moduleID ?? null,
 		// The context the instance runs in now: a reload moves it to a new ID once that ID's context is set up.
 		instanceID() {
-			const instances = owner?.contextManager?.instances;
+			const instance = ownerNow();
+			const instances = instance?.contextManager?.instances;
 			if (!instances?.has) return null;
-			const current = owner.instanceID;
+			const current = instance.instanceID;
 			return current && MapMethods.has(instances, current) ? current : null;
 		},
 		wrapper() {
-			if (typeof filePath !== "string" || owner === null || !runtime_instanceRuns(owner)) return null;
-			const leaves = runtime_leavesAtFile(owner, toComparablePath(filePath), null, moduleID || null);
+			const instance = ownerNow();
+			if (typeof filePath !== "string" || instance === null || !runtime_instanceRuns(instance)) return null;
+			const leaves = runtime_leavesAtFile(instance, toComparablePath(filePath), null, moduleID || null);
 			if (!leaves.length) return null;
 			const narrowed = runtime_fileModuleOf(leaves);
 			return narrowed.length === 1 ? narrowed[0] : null;
 		},
-		// The call record the load's code runs under: kept while the module stays the same node.
 		record() {
 			const wrapper = loading.wrapper();
 			if (!wrapper) return null;
-			if (record?.wrapper !== wrapper)
+			let record = recordRef === null ? undefined : WeakRefMethods.deref(recordRef);
+			if (record?.wrapper !== wrapper) {
 				record = { wrapper, parent: null, flagged: false, ceiling: null, topLevel: true, file: filePath, moduleID: moduleID ?? null };
+				WeakMapMethods.set(pins, wrapper, record);
+				recordRef = new WeakRef(record);
+			}
 			return record;
 		}
 	};
@@ -4369,8 +4384,8 @@ function createModuleLoad(slothlet, filePath, moduleID) {
 	}
 	SetMethods.add(loads, () => {
 		owner = null;
-		record = null;
-		loading.slothlet = null;
+		recordRef = null;
+		pins = new WeakMap();
 	});
 	return loading;
 }
@@ -5922,7 +5937,7 @@ function runtime_runnerCopies(instanceID, file) {
 function runtime_indexCopy(slothlet, file, copy) {
 	const reference = new WeakRef(slothlet);
 	const add = (fn, key) => {
-		if (typeof fn !== "function" || WeakMapMethods.has(trustedRootOwn.implWrappers, fn) || WeakMapMethods.has(COPY_FUNCTIONS, fn)) return;
+		if (typeof fn !== "function" || trustedRootOwn.hasImplWrapper(fn) || WeakMapMethods.has(COPY_FUNCTIONS, fn)) return;
 		WeakMapMethods.set(COPY_FUNCTIONS, fn, { slothlet: reference, file, key });
 	};
 	const members = (holder, prefix) => {

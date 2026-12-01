@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:53-08:00 (1796106593)
+ *	@Last modified time: 2026-12-01T01:52:12-08:00 (1796118732)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,8 @@ import { pinToCurrentCaller, internals as callerPinningInternals } from "#helper
 import { internals as schedulerContextInternals } from "#helpers/scheduler-context";
 import { combineCeilings, internals as trustedRootInternals } from "#handlers/trusted-root";
 import {
+	forgetInstanceWeakly,
+	holdInstanceWeakly,
 	holdRunWorkOnce,
 	releaseWhenCollected,
 	RUN_COPY,
@@ -3091,6 +3093,11 @@ export class LiveContextManager {
 			createdAt: clock.now()
 		};
 
+		// The manager is the process's: the store holds the instance and its api weakly, and goes once an instance dropped
+		// without shutting down is collected (see holdInstanceWeakly).
+		holdInstanceWeakly(store, () => {
+			if (MapMethods.get(this.instances, instanceID) === store) this.cleanup(instanceID);
+		});
 		MapMethods.set(this.instances, instanceID, store);
 		// Every flow is carried across its promise jobs for as long as the instance lives (see holdFlowHooks).
 		store.__holdsFlowHooks = true;
@@ -3783,6 +3790,7 @@ export class LiveContextManager {
 
 		// Remove from instances map
 		MapMethods.delete(this.instances, instanceID);
+		forgetInstanceWeakly(store);
 		// A store an earlier full reload of the instance left for calls still waiting in it (see retire) goes with it.
 		const owner = store.slothlet;
 		if (!keepFlows && owner !== null && typeof owner === "object") {

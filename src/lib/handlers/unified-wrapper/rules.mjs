@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:46-08:00 (1796113186)
+ *	@Last modified time: 2026-12-01T01:52:14-08:00 (1796118734)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1382,7 +1382,7 @@ function memberHoldsCode(member, depth, budget) {
  */
 function gateLeafCopy(slothlet, original, args, thisArg, ownToo = false) {
 	if (typeof original !== "function" || !slothlet?.handlers?.permissionManager?.isEnabled?.()) return;
-	const leaf = WeakMapMethods.get(trustedRootOwn.implWrappers, original);
+	const leaf = trustedRootOwn.implWrapperOf(original);
 	if (leaf !== undefined) {
 		if (ownToo && WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf) && leaf.____slothlet === slothlet)
 			enforcePermission(leaf, args, false, null, null, null, thisArg);

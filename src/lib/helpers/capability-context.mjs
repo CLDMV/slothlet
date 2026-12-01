@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:32:21-08:00 (1796103141)
+ *	@Last modified time: 2026-12-01T01:52:17-08:00 (1796118737)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -67,6 +67,8 @@ import {
 	URLSearchParamsMethods,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -119,11 +121,20 @@ export function checkCapability(name, route, importer = null, filename = null, r
 }
 
 /**
- * The instance each check registered through the `code-capabilities` patch asks for (see {@link holdCapabilityCheck}).
+ * What stands for the instance each check registered through the `code-capabilities` patch asks for (see
+ * {@link holdCapabilityCheck}): one token per instance, so an instance registered under two ids is asked once. A token,
+ * not the instance: {@link CHECKS} is the process's, and an entry in it must not keep an instance alive.
  * @type {WeakMap<Function, object>}
  * @private
  */
 const CHECK_OWNERS = new WeakMap();
+
+/**
+ * Each instance's token in {@link CHECK_OWNERS}.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const OWNER_TOKENS = new WeakMap();
 
 /**
  * Whether an instance is up with a capability check of its own registered: code compiled under a name tagged with
@@ -638,9 +649,20 @@ function importsAsOwnFile(instance, url) {
  */
 function holdCapabilityCheck(holder, instance) {
 	if (instance === null || instance === undefined) return;
-	const check = (name, route, importer, filename, runnerCompile) =>
-		assertCapability(instance, name, route, importsAsOwnFile(instance, importer) ? importer : null, filename, runnerCompile);
-	WeakMapMethods.set(CHECK_OWNERS, check, instance);
+	// The check is the process's (see CHECKS) and holds the instance weakly: an instance dropped without shutting down is
+	// collected, and the patch manager then lets its holder go, which takes the check out.
+	const ref = new WeakRef(instance);
+	const check = (name, route, importer, filename, runnerCompile) => {
+		const of = WeakRefMethods.deref(ref);
+		if (of === undefined) return;
+		assertCapability(of, name, route, importsAsOwnFile(of, importer) ? importer : null, filename, runnerCompile);
+	};
+	let token = WeakMapMethods.get(OWNER_TOKENS, instance);
+	if (token === undefined) {
+		token = Objects.freeze({ __proto__: null });
+		WeakMapMethods.set(OWNER_TOKENS, instance, token);
+	}
+	WeakMapMethods.set(CHECK_OWNERS, check, token);
 	registerCapabilityCheck(holder, check);
 }
 
