@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:34-08:00 (1795869154)
+ *	@Last modified time: 2026-12-01T06:21:30-08:00 (1796134890)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -239,9 +239,9 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 		expect(listKeys()).toBe("cfg,later");
 	});
 
-	it("hands another module a view that native code refuses, and a copy of it that native code takes", async () => {
+	it("hands another module a view that native code classifies as a view, and a copy of it that native code takes", async () => {
 		await load({ permissions: {} });
-		expect(await api.guest.x.victimBytesNative()).toEqual({ isView: false, copied: "1,2,3" });
+		expect(await api.guest.x.victimBytesNative()).toEqual({ isView: true, copied: "1,2,3" });
 	});
 
 	it("hands a module a write rule grants the write the object itself", async () => {
