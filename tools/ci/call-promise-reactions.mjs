@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:05:01-08:00 (1796112301)
+ *	@Last modified time: 2026-12-01T06:04:29-08:00 (1796133869)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,7 +85,11 @@ export const ALLOWED = {
 	"handlers/unified-wrapper/run.mjs": [
 		{ line: /const read = PromiseMethods\.then\(loaded, /, why: "a run's view of a stand-in: the node's load" },
 		{ line: /return PromiseMethods\.then\(read, onFulfilled, onRejected\)/, why: "a run's view of a stand-in: the node's load" },
-		{ line: /await wrapper\.___materialize\(\);$/, why: LOAD }
+		{ line: /await wrapper\.___materialize\(\);$/, why: LOAD },
+		{
+			line: /^return PromiseMethods\.then\($/,
+			why: "an api.add / remove / reload of the instance's own, counted while a run is open: it hands the rejection on"
+		}
 	],
 	"handlers/unified-wrapper/rules.mjs": [
 		{ line: /PromiseMethods\.then\(gate, /, why: GATE },
