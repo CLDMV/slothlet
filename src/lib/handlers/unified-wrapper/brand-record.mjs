@@ -680,12 +680,17 @@ function objectRoute({ raw, gate, barrier, hold, held, crossIn, around }) {
 		},
 		getter: (prop, get, access) => run(prop, get, access, [], true, undefined, -1),
 		// A typed array or `DataView` built over a buffer the route stands for is built over the buffer itself: memory the
-		// caller then shares, so the construct is gated as a write of the buffer is.
+		// caller then shares, so the construct is gated as a write of the buffer is. An object that is itself a front of
+		// this copy (a module's buffer handed over) builds through its own record, inside this route's gate.
 		construct(name, args, newTarget) {
 			const object = raw(true);
 			const native = viewConstructor(name);
-			if (native === undefined || !isBufferKind(registryKind(object))) return UNHANDLED;
+			if (native === undefined) return UNHANDLED;
+			const record = recordOf(object);
+			const fronted = record !== undefined;
+			if (!isBufferKind(fronted ? Reflect.apply(record.kind, record, []) : registryKind(object))) return UNHANDLED;
 			if (gate !== undefined) gate(name, "write");
+			if (fronted) return forwardConstruct(object, args[0], name, args, newTarget);
 			return Reflect.construct(native, withFirst(args, object), newTarget);
 		},
 		// A static whose receiver is argument 0 (`Atomics.*`) runs with the object there, gated and barred as a method of
