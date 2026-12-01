@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:31:15-08:00 (1796142675)
+ *	@Last modified time: 2026-12-01T09:14:05-08:00 (1796145245)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,8 +24,8 @@ export default [
 			set: "write",
 			has: "read",
 			delete: "write",
-			getOrInsert: "read",
-			getOrInsertComputed: "read"
+			getOrInsert: "write",
+			getOrInsertComputed: "write"
 		},
 		// The argument a member calls back: every other function argument is a key or a value, stored as passed.
 		callbacks: { getOrInsertComputed: 1 },
