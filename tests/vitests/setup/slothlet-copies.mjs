@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:38:40-08:00 (1796103520)
+ *	@Last modified time: 2026-12-01T03:03:54-08:00 (1796123034)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,8 +21,11 @@
  * `dist/` tree) into a scratch directory under `tmp/test-fixtures/`, as a second install of the package would sit in
  * another `node_modules`. {@link makeOlderCopy} does the same for the published 3.x package installed under the
  * `slothlet-v3` npm alias, dropping the `slothlet-dev` condition from its `package.json` (the published package has no
- * `src/`; the child runs with that condition on for the current copy). Each copy gets the fixture copied inside it, so
- * the fixture's `@cldmv/slothlet/runtime` import resolves to that copy, by the package's self-reference.
+ * `src/`; the child runs with that condition on for the current copy). A current copy gets the fixture copied inside
+ * it, so the fixture's `@cldmv/slothlet/runtime` import resolves to that copy, by the package's self-reference. The 3.x
+ * copy sits in a `node_modules/@cldmv/slothlet` folder with the fixture beside it, as an app with 3.x installed has it:
+ * a 3.x copy does not record its package folder with the current copy, so a module inside its package folder is one
+ * the current copy cannot tell from the 3.x copy's own files.
  *
  * {@link runChild} runs a fixture child script with `node --conditions=slothlet-dev` and parses its result line.
  * @module tests/vitests/setup/slothlet-copies
@@ -89,21 +92,26 @@ export async function makeCurrentCopy(label) {
 }
 
 /**
- * A copy of the published 3.x package (npm alias `slothlet-v3`), with the fixture inside it.
+ * A copy of the published 3.x package (npm alias `slothlet-v3`), installed at `node_modules/@cldmv/slothlet` in a
+ * scratch app directory with its own `package.json`, with the fixture beside it there (so the fixture's runtime import
+ * resolves to the 3.x copy).
  * @param {string} label - Scratch directory label.
  * @returns {Promise<{dir: string, root: string, entry: string, fixture: string, dispose: Function}>} As {@link makeCurrentCopy}.
  */
 export async function makeOlderCopy(label) {
 	const source = path.join(REPO_ROOT, "node_modules", "slothlet-v3");
 	const dir = await makeTestTmpDir(label);
-	const root = path.join(dir, "slothlet-older");
+	const root = path.join(dir, "node_modules", "@cldmv", "slothlet");
 	fs.mkdirSync(root, { recursive: true });
 	for (const name of ["index.mjs", "index.cjs", "dist", "schemas"]) copyIfPresent(path.join(source, name), path.join(root, name));
 	const manifest = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
 	manifest.exports = withoutDevCondition(manifest.exports);
 	if (manifest.imports) manifest.imports = withoutDevCondition(manifest.imports);
 	fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(manifest, null, "\t"));
-	const fixture = path.join(root, "fixture");
+	// The app's own manifest: without one, the nearest package scope above the fixture is this checkout's, and the
+	// fixture's `@cldmv/slothlet/runtime` import would resolve to the current copy, by that package's self-reference.
+	fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "slothlet-older-app", private: true }, null, "\t"));
+	const fixture = path.join(dir, "fixture");
 	fs.cpSync(COPIES_FIXTURE, fixture, { recursive: true });
 	return {
 		dir,
