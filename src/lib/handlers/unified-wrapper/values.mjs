@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
+ *	@Last modified time: 2026-12-01T02:17:24-08:00 (1796120244)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -271,7 +271,8 @@ function gatherIntrinsics() {
  * @private
  */
 function isIntrinsic(value) {
-	return WeakSetMethods.has(REALM_INTRINSICS, value);
+	// A brand wrapper the registry installed in a built-in's place (a constructor, a prototype's method) is that built-in.
+	return WeakSetMethods.has(REALM_INTRINSICS, value) || WeakSetMethods.has(REALM_INTRINSICS, engineOf(value));
 }
 
 /**

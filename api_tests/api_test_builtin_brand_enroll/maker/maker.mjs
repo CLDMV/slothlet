@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:14:51-08:00 (1796102091)
+ *	@Last modified time: 2026-12-01T02:13:36-08:00 (1796120016)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -70,6 +70,35 @@ export function ownFront() {
 }
 
 /**
+ * The typed-array members a record serves on a real typed array, by canonical key (`"%TypedArray%.prototype.<name>"`):
+ * the member as the language defines it, read when this file loads.
+ * @type {Map<string, Function>}
+ */
+const TYPED_MEMBERS = (() => {
+	const proto = Object.getPrototypeOf(Uint8Array.prototype);
+	const members = new Map();
+	for (const key of Reflect.ownKeys(proto)) {
+		if (typeof key !== "string" || key === "constructor") continue;
+		const descriptor = Reflect.getOwnPropertyDescriptor(proto, key);
+		const fn = typeof descriptor.value === "function" ? descriptor.value : descriptor.get;
+		if (typeof fn === "function") members.set(`%TypedArray%.prototype.${key}`, fn);
+	}
+	return members;
+})();
+
+/**
+ * Run the language's typed-array member a canonical key names on `target`; undefined for a key it doesn't know.
+ * @param {Uint8Array} target - The array.
+ * @param {string} key - The canonical key.
+ * @param {ArrayLike<*>} args - The arguments.
+ * @returns {*} The member's answer, or undefined.
+ */
+function nativeCall(target, key, args) {
+	const fn = TYPED_MEMBERS.get(key);
+	return fn === undefined ? undefined : Reflect.apply(fn, target, Array.from(args));
+}
+
+/**
  * `new Uint8Array(front)` for a front naming a buffer kind and for one naming a typed-array kind.
  * @returns {object} Whether the record's construct ran, and what the constructor gave.
  */
@@ -96,7 +125,9 @@ export function construct() {
 		{},
 		{
 			kind: () => "Uint8Array",
-			call: () => registry.UNHANDLED,
+			// The language's member on the maker's own array, as a front over an object its maker holds answers (the
+			// constructor iterates the front through these).
+			call: (key, args) => nativeCall(target, key, args) ?? registry.UNHANDLED,
 			construct: () => {
 				viewConstructs++;
 				return made;
