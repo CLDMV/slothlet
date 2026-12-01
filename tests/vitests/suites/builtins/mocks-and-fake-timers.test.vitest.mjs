@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:14:51-08:00 (1796102091)
+ *	@Last modified time: 2026-12-01T15:20:51-08:00 (1796167251)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,12 +18,13 @@
  * at every step of an instance's life.
  *
  * @description
- * While any instance is up, `globalThis.Date` is the registry's constructor wrapper W, whose statics are accessors
- * that read and write the native's properties (design B3.3). Each case steps through: a spy or fake timers set before
+ * While any instance is up, `globalThis.Date` is the registry's constructor wrapper W, whose statics are data copies of
+ * the native's, taken as W goes on. Each case steps through: a spy or fake timers set before
  * load or while installed, restored before or after the last shutdown, and checks `Date.now()`, `new Date()` and which
  * function `globalThis.Date` is at every step:
  *
- * - a spy put on `Date.now` before load sits on the native and is read through W; restoring it restores the native's;
+ * - a spy put on `Date.now` before load sits on the native and W's copy; restoring it restores the native's, and W's
+ *   copy from the next cycle on (the stated limit);
  * - a spy put on while installed sits on W: reached while installed and again in the next cycle (the same W comes back),
  *   not reached between the last shutdown and `mockRestore()` (the stated divergence, R9);
  * - fake timers set before load: the `Date` family is left alone (`status().unavailable` names it), the fake stays;
@@ -137,11 +138,18 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 			const since = NATIVE_NOW.call(NATIVE_DATE);
 			expect(isNativeTime(new Date().getTime(), since)).toBe(true);
 			spy.mockRestore();
-			expect(Date.now).toBe(NATIVE_NOW);
-			expect(isNativeTime(Date.now(), since)).toBe(true);
+			// The stated limit: the restore lands on the native, and the wrapper's copy, taken at load, is the spy until the
+			// last shutdown.
+			expect(Date.now).not.toBe(NATIVE_NOW);
+			expect(NATIVE_DATE.now).toBe(NATIVE_NOW);
 			await shutdown(api);
 			expectNatives();
 			expect(Date.now).toBe(NATIVE_NOW);
+			const next = await load();
+			expect(isWrapper(globalThis.Date)).toBe(true);
+			expect(Date.now).toBe(NATIVE_NOW);
+			expect(isNativeTime(Date.now(), since)).toBe(true);
+			await shutdown(next);
 		});
 
 		it("a spy set before load, restored after the last shutdown", async () => {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:10:43-08:00 (1796152243)
+ *	@Last modified time: 2026-12-01T15:09:03-08:00 (1796166543)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,12 +85,13 @@ const reflectGetPrototypeOf = NativeReflect.getPrototypeOf;
 const reflectSetPrototypeOf = NativeReflect.setPrototypeOf;
 const reflectOwnKeys = NativeReflect.ownKeys;
 const reflectGet = NativeReflect.get;
-const reflectSet = NativeReflect.set;
 const reflectDeleteProperty = NativeReflect.deleteProperty;
 const reflectPreventExtensions = NativeReflect.preventExtensions;
 const reflectIsExtensible = NativeReflect.isExtensible;
 const objectFreeze = globalThis.Object.freeze;
 const objectIsFrozen = globalThis.Object.isFrozen;
+const objectSeal = globalThis.Object.seal;
+const objectIsSealed = globalThis.Object.isSealed;
 const objectHasOwn = globalThis.Object.hasOwn;
 const objectIs = globalThis.Object.is;
 const NativeProxy = globalThis.Proxy;
@@ -113,7 +114,6 @@ const nativeClearImmediate = globalThis.clearImmediate;
 const FunctionPrototype = reflectGetPrototypeOf(function () {});
 const functionCall = reflectDescriptor(FunctionPrototype, "call").value;
 const functionBind = reflectDescriptor(FunctionPrototype, "bind").value;
-const functionToString = reflectDescriptor(FunctionPrototype, "toString").value;
 
 /**
  * `fn` called with its receiver first: `uncurry(Map.prototype.get)(map, key)`.
@@ -1258,18 +1258,20 @@ export function createBuiltinsRegistry(families, options) {
 	// ---- constructor statics ---------------------------------------------------------------------------------------
 	//
 	// A constructor wrapper W stands in for the native as the global binding while installed, so code reads and changes
-	// the statics on W. W's statics are kept to what the native's would answer:
+	// the statics on W. Each of W's statics is a plain copy of the native's property, with the same descriptor: a data
+	// property stays a data property with the same value, `writable`, `enumerable` and `configurable`. Stubbing libraries
+	// read a static's descriptor and expect a `value` (sinon's `stub`, `spy` and `replace`, `node:test`'s `mock.method`),
+	// and only a data property can tell a seal from a freeze.
 	//
-	// - a non-configurable static (`BYTES_PER_ELEMENT`) is copied exactly: it can never change on either side;
-	// - a configurable one is an accessor that reads and writes the native's, so a write through W, and a write to the
-	//   native by code that captured it, are seen on both sides at once;
-	// - what an accessor can't forward (a static added, defined over or deleted on W) stays on W and is never carried to
-	//   the native. A library that made the change on W may undo it on W after the last shutdown, when W is no longer the
-	//   binding (a stub restored in an `afterEach` that ran after the shutdown), and a carried change would outlive that
-	//   undo for the life of the process. W keeps the change, so it shows again when W is next the binding; when W next
-	//   goes on, `syncStatics` brings the statics nobody changed on W up to the native's, and leaves the rest;
-	// - a closing of W (non-extensible, sealed, frozen) can't be undone, so it is carried to the native when W comes off
-	//   (`closeNative`).
+	// - What code changes on W while it is the binding (a static assigned, defined over, added or deleted) stays on W and
+	//   is never carried to the native. A library that made the change undoes it on the object it read, W, before or
+	//   after the last shutdown; a carried change would outlive that undo for the life of the process. W keeps the
+	//   change, so it shows again when W is next the binding; when W next goes on, `syncStatics` brings the statics
+	//   nobody changed on W up to the native's, and leaves the rest.
+	// - What code changes on the native through a reference it took before W went on is not seen through W until W next
+	//   goes on: W's copies are taken then.
+	// - A closing of W (non-extensible, sealed, frozen, or one static made non-configurable or read-only while W is
+	//   non-extensible) can't be undone, so it is carried to the native when W comes off (`closeNative`).
 
 	/** Own keys of a constructor that are not statics. */
 	const NOT_STATICS = frozen({ length: true, name: true, prototype: true });
@@ -1327,65 +1329,10 @@ export function createBuiltinsRegistry(families, options) {
 	};
 
 	/**
-	 * The error the language throws for a strict assignment to a read-only static of the native.
-	 * @param {object} statics - The constructor's statics state.
-	 * @param {PropertyKey} key - The static.
-	 * @returns {TypeError} The error.
-	 */
-	const readOnly = (statics, key) =>
-		new NativeTypeError(
-			"Cannot assign to read only property '" +
-				NativeString(key) +
-				"' of function '" +
-				reflectApply(functionToString, statics.native, EMPTY) +
-				"'"
-		);
-
-	/**
-	 * The accessor pair through which W reads and writes one of the native's statics: made once per key.
-	 * @param {object} statics - The constructor's statics state.
-	 * @param {PropertyKey} key - The static.
-	 * @returns {{get: Function, set: Function}} The pair.
-	 */
-	const forwarderOf = (statics, key) => {
-		let pair = statics.forwarders[key];
-		if (pair !== undefined) return pair;
-		const { native, W } = statics;
-		pair = {
-			__proto__: null,
-			get: () => reflectGet(native, key),
-			set: (value) => {
-				// W frozen while installed: its statics are read-only, as on a frozen constructor. (An accessor can't tell a
-				// freeze from a seal; a freeze is taken.)
-				if (!reflectIsExtensible(W)) {
-					const own = reflectDescriptor(W, key);
-					if (own !== undefined && !own.configurable) throw readOnly(statics, key);
-				}
-				if (!reflectSet(native, key, value)) throw readOnly(statics, key);
-			}
-		};
-		statics.forwarders[key] = pair;
-		return pair;
-	};
-
-	/**
-	 * Whether a descriptor of W is one of W's own forwarding accessors.
-	 * @param {object} statics - The constructor's statics state.
-	 * @param {PropertyKey} key - The static.
-	 * @param {PropertyDescriptor} descriptor - W's descriptor of it.
-	 * @returns {boolean} True when it forwards to the native.
-	 */
-	const isForwarder = (statics, key, descriptor) => {
-		if (objectHasOwn(descriptor, "value")) return false;
-		const pair = statics.forwarders[key];
-		return pair !== undefined && descriptor.get === pair.get && descriptor.set === pair.set;
-	};
-
-	/**
 	 * Bring W's statics up to the native's, as W is about to become the global binding. `statics.mirror` records what the
 	 * last sync defined on W per key. A static whose descriptor on W still is what was defined (or still absent, for a
-	 * key the native has just gained) is brought up to the native's; one that was deleted, defined over or added on W
-	 * since is W's own change and stays as it is.
+	 * key the native has just gained), or is the language's own as the first copy recorded it, is brought up to the
+	 * native's; one that was assigned, defined over, deleted or added on W since is W's own change and stays as it is.
 	 * @param {object} statics - The constructor's statics state.
 	 * @returns {void}
 	 */
@@ -1393,6 +1340,7 @@ export function createBuiltinsRegistry(families, options) {
 		const { native, W } = statics;
 		const previous = statics.mirror;
 		const mirror = { __proto__: null };
+		const recorded = weakMapGet(TIER1, native);
 		const keys = reflectOwnKeys(native);
 		for (let index = 0; index < keys.length; index++) {
 			const key = keys[index];
@@ -1400,19 +1348,15 @@ export function createBuiltinsRegistry(families, options) {
 			const own = reflectDescriptor(W, key);
 			if (previous !== null) {
 				const was = previous[key];
-				if (own === undefined ? was !== undefined : !sameDescriptor(own, was)) {
+				// W holding the language's own static again (a restore that put back a descriptor read before the last sync,
+				// as `node:test`'s `mock.restoreAll()` does for every mock it ever made) is no change of W's.
+				if (own === undefined ? was !== undefined : !sameDescriptor(own, was) && !sameDescriptor(own, recorded?.[key])) {
 					// Changed on W: kept, and remembered as changed.
 					if (was !== undefined) mirror[key] = was;
 					continue;
 				}
 			}
-			const nativeDescriptor = reflectDescriptor(native, key);
-			let next;
-			if (!nativeDescriptor.configurable) next = plainDescriptor(nativeDescriptor);
-			else {
-				const pair = forwarderOf(statics, key);
-				next = { __proto__: null, get: pair.get, set: pair.set, enumerable: nativeDescriptor.enumerable, configurable: true };
-			}
+			const next = plainDescriptor(reflectDescriptor(native, key));
 			if (sameDescriptor(own, next) || tryDefine(W, key, next)) mirror[key] = next;
 			else if (own !== undefined) mirror[key] = own;
 		}
@@ -1437,33 +1381,34 @@ export function createBuiltinsRegistry(families, options) {
 	};
 
 	/**
-	 * Carry a closing of W (made non-extensible, sealed or frozen) to the native as W comes off: none of them can be undone,
-	 * so the native must answer as closed for the rest of the process, as a closed constructor would.
+	 * Carry a closing of W to the native as W comes off: none of it can be undone, so the native must answer as closed
+	 * for the rest of the process, as a closed constructor would. A frozen W freezes the native and a sealed W seals it.
+	 * Otherwise each property W made non-configurable (and, for a data property, read-only) is made so on the native,
+	 * and the native is made non-extensible. Values are never carried: a value changed on W stays on W.
 	 * @param {object} statics - The constructor's statics state.
 	 * @returns {void}
 	 */
 	const closeNative = (statics) => {
 		const { native, W } = statics;
 		if (reflectIsExtensible(W) || !reflectIsExtensible(native)) return;
-		const keys = reflectOwnKeys(W);
-		const locked = [];
-		let allLocked = true;
-		let writableData = false;
-		for (let index = 0; index < keys.length; index++) {
-			const key = keys[index];
-			if (!isStatic(key)) continue;
-			const own = reflectDescriptor(W, key);
-			if (own.configurable) allLocked = false;
-			if (isForwarder(statics, key, own)) {
-				if (!own.configurable) append(locked, key);
-			} else if (objectHasOwn(own, "value") && own.writable) writableData = true;
-		}
 		try {
-			if (allLocked && !writableData) objectFreeze(native);
-			else {
-				for (let index = 0; index < locked.length; index++) tryDefine(native, locked[index], { __proto__: null, configurable: false });
-				reflectPreventExtensions(native);
+			if (objectIsFrozen(W)) {
+				objectFreeze(native);
+				return;
 			}
+			if (objectIsSealed(W)) objectSeal(native);
+			const keys = reflectOwnKeys(W);
+			for (let index = 0; index < keys.length; index++) {
+				const key = keys[index];
+				const own = reflectDescriptor(W, key);
+				if (own.configurable) continue;
+				const current = reflectDescriptor(native, key);
+				if (current === undefined) continue;
+				const locked = { __proto__: null, configurable: false };
+				if (objectHasOwn(own, "value") && !own.writable && objectHasOwn(current, "value")) locked.writable = false;
+				tryDefine(native, key, locked);
+			}
+			reflectPreventExtensions(native);
 		} catch {
 			debug("uninstall could not carry a closing to the native");
 		}
@@ -1522,7 +1467,7 @@ export function createBuiltinsRegistry(families, options) {
 			configurable: prototype.configurable
 		});
 		reflectSetPrototypeOf(W, reflectGetPrototypeOf(native));
-		const statics = { __proto__: null, native, W, forwarders: { __proto__: null }, mirror: null };
+		const statics = { __proto__: null, native, W, mirror: null };
 		syncStatics(statics);
 		weakMapSet(ENGINE, W, native);
 		weakSetAdd(WRAPPERS, W);
