@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:29:39-08:00 (1795868979)
+ *	@Last modified time: 2026-12-01T00:17:38-08:00 (1796113058)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -38,11 +38,13 @@ function attempt(change) {
 /**
  * Write a class's prototype, then make an instance and read the write back through it.
  * @param {Function} Account - The class.
+ * @param {function(object): boolean} [isOwnInstance] - Whether the instance's prototype is the class's own, checked in
+ *   the class's own file; by default against `Account.prototype` as read here.
  * @returns {Record<string, *>} What was seen.
  * @example
  * classWritesOn(class {});
  */
-export function classWritesOn(Account) {
+export function classWritesOn(Account, isOwnInstance = (instance) => Object.getPrototypeOf(instance) === Account.prototype) {
 	const prototype = Account.prototype;
 	const out = {};
 	out.write = attempt(() => {
@@ -53,7 +55,7 @@ export function classWritesOn(Account) {
 	const instance = new Account();
 	out.instanceRead = instance.granted;
 	out.instanceOf = instance instanceof Account;
-	out.prototypeOfInstance = Object.getPrototypeOf(instance) === Account.prototype;
+	out.prototypeOfInstance = isOwnInstance(instance);
 	out.balance = instance.balance();
 	out.label = instance.label;
 	out.addMethod = attempt(() => {
@@ -145,7 +147,8 @@ export function shapeOp(how) {
  * classWrites();
  */
 export function classWrites() {
-	return classWritesOn(self.victim.v.Account);
+	// The class's own file reads its own prototype: through `self` a run reads the run's view of it.
+	return classWritesOn(self.victim.v.Account, (instance) => self.victim.v.isOwnInstance(instance));
 }
 
 /**

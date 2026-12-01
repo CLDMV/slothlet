@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
+ *	@Last modified time: 2026-12-01T06:36:41-08:00 (1796135801)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1222,6 +1222,20 @@ export class VersionManager extends ComponentBase {
 			},
 
 			/**
+			 * PreventExtensions trap — refuses (#1071), so `Object.preventExtensions`, `Object.seal` and `Object.freeze`
+			 * throw a `TypeError` and `Reflect.preventExtensions` answers `false`.
+			 *
+			 * The dispatcher answers for every version at its path: it lists the union of their members and takes new
+			 * ones, which a non-extensible target can't square with the Proxy invariants. Without this trap the call
+			 * lands on the raw target, and every key listing, descriptor read and definition throws afterwards.
+			 *
+			 * @returns {boolean} `false`: the node stays open.
+			 */
+			preventExtensions() {
+				return false;
+			},
+
+			/**
 			 * defineProperty trap — forwards property definitions to the resolved versioned
 			 * wrapper rather than allowing them to land on the raw dispatcher target.
 			 *
@@ -1295,12 +1309,10 @@ export class VersionManager extends ComponentBase {
 					if (currentDescriptor) {
 						Reflect.defineProperty(shadow, prop, currentDescriptor);
 					}
-					// t is fresh plain object created in createDispatcher() that is never
-					// exposed outside this closure. Plain objects stay extensible regardless
-					// of how many non-configurable properties are defined on them, and nothing
-					// in this codebase can reach t to call preventExtensions/freeze/seal.
-					// The branch exists to keep the shadow accurate for future-proofing but
-					// is unreachable in all current execution paths.
+					// t is a fresh plain object made in createDispatcher() and never handed out, and
+					// the preventExtensions trap above refuses every attempt to close the
+					// dispatcher (#1071), so t stays extensible. The branch keeps the shadow
+					// accurate should that ever change.
 					/* v8 ignore if */
 					if (!Reflect.isExtensible(t)) {
 						Reflect.preventExtensions(shadow);

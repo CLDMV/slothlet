@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:33-08:00 (1795869093)
+ *	@Last modified time: 2026-11-30T13:00:42-08:00 (1796072442)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -393,7 +393,7 @@ describe.each(CONFIGS)(
 			expect(readView(api)).toEqual(report({}));
 		});
 
-		it("a reload() in the run after its own add() rebuilds the run's copy from disk and leaves the instance as it is", async () => {
+		it("a reload() in the run after its own add() rebuilds the run's copy from disk, keeps what the run wrote, and leaves the instance as it is", async () => {
 			await load();
 			const first = gate();
 			const reloaded = gate();
@@ -416,8 +416,8 @@ describe.each(CONFIGS)(
 			api.cfg.data.n = 5;
 			last.open();
 			expect(await done).toEqual([
-				{ n: 1, hi: "hi" },
-				{ n: 1, hi: "hi" }
+				{ n: 9, hi: "hi" },
+				{ n: 9, hi: "hi" }
 			]);
 			expect(readView(api)).toEqual(report({ n: 5 }));
 		});

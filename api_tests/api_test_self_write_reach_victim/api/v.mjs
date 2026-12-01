@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:29:48-08:00 (1795868988)
+ *	@Last modified time: 2026-12-01T00:17:49-08:00 (1796113069)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -101,6 +101,17 @@ export function plantSymbolBox() {
  */
 export function makeAccount() {
 	return new Account();
+}
+
+/**
+ * Whether a value's prototype is the class's own prototype, as the class's own file reads it.
+ * @param {object} value - The value.
+ * @returns {boolean} The answer.
+ * @example
+ * isOwnInstance(makeAccount()); // true
+ */
+export function isOwnInstance(value) {
+	return Object.getPrototypeOf(value) === Account.prototype;
 }
 
 /**
