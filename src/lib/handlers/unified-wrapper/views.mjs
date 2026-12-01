@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:26:39-08:00 (1796153199)
+ *	@Last modified time: 2026-12-01T15:25:00-08:00 (1796167500)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -328,7 +328,8 @@ const HOST_FRONTS = new WeakMap();
 /**
  * The node behind a value: a view `self` handed out ({@link selfView}), or a member it handed out as the node
  * holds it fixed, stands for its node, which is what is stored when the view is written into the api. The host's
- * front over a run's copy of a built-in ({@link HOST_FRONTS}) stands for that copy. Anything else is returned as is.
+ * front over a run's copy of a built-in ({@link HOST_FRONTS}) stands for that copy, or, while the host's change stores
+ * it on the instance, for the instance's object it stands for there. Anything else is returned as is.
  *
  * @param {*} value - A value about to be stored.
  * @returns {*} The node a view stands for, or `value`.
@@ -344,7 +345,10 @@ function unwrapSelfView(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 	// The host's front over a run's copy of a built-in stands for that copy.
 	const hostCopy = WeakMapMethods.get(HOST_FRONTS, value);
-	if (hostCopy !== undefined) return hostCopy;
+	if (hostCopy !== undefined) {
+		const instead = viewsShared.instanceFronts;
+		return instead !== null && MapMethods.has(instead, value) ? MapMethods.get(instead, value) : hostCopy;
+	}
 	if (WeakSetMethods.has(GUARD_VIEWS, value)) return WeakMapMethods.get(capturedViewTargets, value);
 	return WeakMapMethods.get(SELF_VIEW_NODES, value) ?? WeakMapMethods.get(SELF_MEMBER_VIEWS, value)?.value ?? value;
 }
@@ -2486,7 +2490,11 @@ const viewsShared = {
 	// stand-in takes it first, before any code the call runs, and checks it against the member its chain reaches once
 	// that has loaded, as eager mode checks the same call (#1006). Checked before the load, the member has no owner yet,
 	// so the owner grant could not apply to it.
-	standInViewCall: null
+	standInViewCall: null,
+	// The objects of the instance's the host's fronts over a run's copies stand for, while the host's change stores them
+	// on the instance (see `hostChange` in the run layer): each front is stored as the instance's object, never as the
+	// run's copy.
+	instanceFronts: null
 };
 
 /**

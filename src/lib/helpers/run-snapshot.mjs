@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:17:32-08:00 (1796120252)
+ *	@Last modified time: 2026-12-01T15:25:07-08:00 (1796167507)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1579,6 +1579,19 @@ export function builtinCopy(snap, raw) {
 	WeakMapMethods.set(snap.builtins, raw, copy);
 	listPush(snap.builtinList, copy);
 	return copy;
+}
+
+/**
+ * The object a run's own copy of a built-in (see {@link builtinCopy}) was made from, followed out to the instance's:
+ * what the copy stands for. Undefined for anything that is no run's copy.
+ * @param {*} value - A value.
+ * @returns {object|undefined} The object.
+ * @internal
+ */
+export function builtinOrigin(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
+	const snap = WeakMapMethods.get(OWN_BUILTINS, value);
+	return snap === undefined ? undefined : WeakMapMethods.get(snap.origins, value);
 }
 
 /**

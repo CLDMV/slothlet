@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:36:53-08:00 (1796135813)
+ *	@Last modified time: 2026-12-01T15:25:14-08:00 (1796167514)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3029,7 +3029,8 @@ class Slothlet {
 			const kept = kind === "copy" ? this.#keptScopeOf(holder) : null;
 			// A reload after a restart of the run seals its CommonJS leaves as that restart did (see `RUN_BUILD_SEAL`).
 			const seal = kind === "reload" ? (holder.restart?.seal ?? null) : null;
-			const next = await this.#buildCopy(view, history, kind, kept?.instanceID, seal, this.#startOf(holder, view, kind));
+			const asOf = this.#startOf(holder, view, kind);
+			const next = await this.#buildCopy(view, history, kind, kept?.instanceID, seal, asOf, this.#builtinsOf(holder, view, kind, asOf));
 			if (holder.torn === true) {
 				this.#retireTree(next);
 				return;
@@ -3075,6 +3076,28 @@ class Slothlet {
 		if (snap === null || snap.closed || snap.root === null || snap.root === undefined) return null;
 		const owner = WeakMapMethods.get(this.#treeOwners, view.api);
 		return owner === undefined || owner.ns === undefined ? snap : null;
+	}
+
+	/**
+	 * The run whose own copies of built-ins a copy's tree holds (see `builtinCopy` in helpers/run-snapshot): the run's
+	 * snapshot it carries what was written into the tree as of (see {@link Slothlet#startOf}), else, for a run's first
+	 * copy of a tree that is not its own (the instance's tree read by a nested run, or the tree of the run it was opened
+	 * in), the run's own snapshot. A `Map` the copied tree holds is then the run's own copy of it, read as the run read
+	 * it, so what the run's code changes in it stays in the run: a nested run's never reaches the run it was opened in.
+	 * Null to carry what the tree holds.
+	 * @param {object} holder - A run's record or a kept token.
+	 * @param {object} view - The set copied.
+	 * @param {"copy"|"reload"|"restart"} kind - What the build is.
+	 * @param {object|null} asOf - The snapshot the copy is carried as of.
+	 * @returns {object|null} The run's snapshot, or null.
+	 * @private
+	 */
+	#builtinsOf(holder, view, kind, asOf) {
+		if (asOf !== null) return asOf;
+		if (kind !== "copy" || holder.ns === undefined) return null;
+		const snap = holder.snap ?? null;
+		if (snap === null || snap.closed) return null;
+		return WeakMapMethods.get(this.#treeOwners, view.api) === holder ? null : snap;
 	}
 
 	/**
@@ -3204,10 +3227,12 @@ class Slothlet {
 	 *   `RUN_BUILD_SEAL`); a restart draws its own.
 	 * @param {object|null} [asOf=null] - For a run's copy, the run's snapshot: what was written into the tree is carried
 	 *   as the run read it, as of its start (see {@link Slothlet#startOf}).
+	 * @param {object|null} [builtinsOf=asOf] - For a run's copy, the snapshot of the run whose own copies of built-ins the
+	 *   tree holds (see {@link Slothlet#builtinsOf}).
 	 * @returns {Promise<object>} The new set.
 	 * @private
 	 */
-	async #buildCopy(view, history, kind, loadID, seal = null, asOf = null) {
+	async #buildCopy(view, history, kind, loadID, seal = null, asOf = null, builtinsOf = asOf) {
 		const next = this.#copyOfFields(view);
 		const epoch = --this.#copyEpochs;
 		next._buildEpoch = epoch;
@@ -3224,7 +3249,16 @@ class Slothlet {
 		next._materializeCallbackCalled = true;
 		next._moduleIncarnations = kind === "restart" ? new Map() : this.#copyMap(view._moduleIncarnations);
 		next._retiredIncarnations = kind === "restart" ? new Map() : this.#copyMap(view._retiredIncarnations);
-		const mark = { copyOf: this, next, view, kind, silent: kind === "copy", bust: kind === "copy" ? null : this.#clock.now(), asOf };
+		const mark = {
+			copyOf: this,
+			next,
+			view,
+			kind,
+			silent: kind === "copy",
+			bust: kind === "copy" ? null : this.#clock.now(),
+			asOf,
+			builtinsOf
+		};
 		mark.seal = kind === "restart" ? Objects.freeze({ stamp: `${mark.bust}` }) : kind === "reload" ? seal : null;
 		MapMethods.set(this.#treeSets, epoch, { values: next, bust: mark.bust, seal: mark.seal });
 		const build = () => this._runAsHost(() => this.#buildCopyOnto(mark, history));
@@ -3438,7 +3472,13 @@ class Slothlet {
 			// What code wrote into the copied tree at runtime (`self.x = …`, a member the host set) is in the copy too.
 			// A run's first copy carries it as the run read it, as of its start (see Slothlet#startOf).
 			const asOf = mark.asOf ?? null;
-			await handlers.apiManager?.carryRuntimeMembers?.(asOf?.root ?? view.api, apiWithBuiltins, oldHandlers.ownership, asOf);
+			await handlers.apiManager?.carryRuntimeMembers?.(
+				asOf?.root ?? view.api,
+				apiWithBuiltins,
+				oldHandlers.ownership,
+				asOf,
+				mark.builtinsOf ?? asOf
+			);
 			// Which version is the default and each version's metadata are the copied set's too.
 			handlers.versionManager?.carryState?.(oldHandlers.versionManager);
 		}
