@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:39:02-08:00 (1796103542)
+ *	@Last modified time: 2026-12-01T00:46:50-08:00 (1796114810)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -71,8 +71,10 @@ function familiesOf(index) {
 function classIn(list, name) {
 	if (!list) return undefined;
 	const key = rows.keyOf(name);
-	if (typeof key === "symbol") return list[key] ?? list[`Symbol.${key.description.slice(7)}`] ?? list[`@@${key.description.slice(7)}`];
-	return list[name];
+	// Own keys only: a plain object's inherited `toString` is not a listed class.
+	const own = (k) => (Object.hasOwn(list, k) ? list[k] : undefined);
+	if (typeof key === "symbol") return own(key) ?? own(`Symbol.${key.description.slice(7)}`) ?? own(`@@${key.description.slice(7)}`);
+	return own(name);
 }
 
 /**
