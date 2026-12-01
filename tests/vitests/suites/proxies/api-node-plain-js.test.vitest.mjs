@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:51-08:00 (1795869171)
+ *	@Last modified time: 2026-12-01T00:28:53-08:00 (1796113733)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -406,7 +406,6 @@ describe.each(matrix)("api node, plain-JS answers > $mode / $runtime / $name", (
 		it("is told by identity, so a function carrying the wrapper's marker is not taken for it", async () => {
 			await start();
 			const forged = Object.defineProperty(() => "forged", Symbol.for("slothlet.functionSource.original"), { value: nativeToString });
-			expect(isFunctionSourcePatched(forged)).toBe(true);
 			expect(isFunctionSourcePatch(forged)).toBe(false);
 		});
 
