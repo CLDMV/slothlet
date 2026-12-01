@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T15:42:36-08:00 (1795995756)
+ *	@Last modified time: 2026-12-01T01:52:11-08:00 (1796118731)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,6 +30,8 @@ import { internals as eventemitterContextInternals } from "#helpers/eventemitter
 import { internals as trustedRootInternals } from "#handlers/trusted-root";
 import {
 	countAsyncInstance,
+	forgetInstanceWeakly,
+	holdInstanceWeakly,
 	holdRunWork,
 	releaseRunWork,
 	RUN_COPY,
@@ -71,6 +73,8 @@ import {
 	Symbol,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	listPush
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
@@ -777,6 +781,16 @@ function storeInstanceID(store) {
  * @private
  */
 const MODULE_LOAD_STORES = new WeakMap();
+
+/**
+ * Whether a store's `slothlet` is an instance object (see {@link AsyncContextManager#runModuleLoad}).
+ * @param {*} value - The value.
+ * @returns {boolean} True for an object.
+ * @private
+ */
+function isHeldInstance(value) {
+	return value !== null && typeof value === "object";
+}
 
 export class AsyncContextManager {
 	constructor() {
@@ -1752,6 +1766,11 @@ export class AsyncContextManager {
 			createdAt: clock.now()
 		};
 
+		// The manager is the process's: the store holds the instance and its api weakly, and goes once an instance dropped
+		// without shutting down is collected (see holdInstanceWeakly).
+		holdInstanceWeakly(store, () => {
+			if (MapMethods.get(this.instances, instanceID) === store) this.cleanup(instanceID);
+		});
 		MapMethods.set(this.instances, instanceID, store);
 		// In every permission mode the jobs code that entered a flow by itself makes there are told apart for as long as
 		// the instance lives (see holdJobHook): a `run()` / `scope()` is isolated whether permissions are on or not.
@@ -2104,6 +2123,10 @@ export class AsyncContextManager {
 		// The instance's api and context as they are when read: neither is built yet while the first files load.
 		live("self", () => (loading.wrapper() ? current()?.self : undefined));
 		live("context", () => current()?.context ?? held?.context);
+		// The instance as the spread found it, weakly: Node keeps this store for as long as the process runs, and an instance
+		// dropped without shutting down must be collected (see holdInstanceWeakly).
+		const instanceRef = isHeldInstance(store.slothlet) ? new WeakRef(store.slothlet) : null;
+		live("slothlet", () => (held === null || instanceRef === null ? undefined : WeakRefMethods.deref(instanceRef)));
 		// The load's own instance: the base store gets it only once the instance's first files have loaded.
 		const owner = loading.slothlet ?? base.slothlet;
 		if (owner !== null && typeof owner === "object") {
@@ -2403,6 +2426,7 @@ export class AsyncContextManager {
 
 		// Remove from instances map
 		MapMethods.delete(this.instances, instanceID);
+		forgetInstanceWeakly(store);
 		this.releaseJobHook();
 	}
 
