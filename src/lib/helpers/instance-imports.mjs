@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T08:59:27-08:00 (1796057967)
+ *	@Last modified time: 2026-12-01T01:43:24-08:00 (1796118204)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -749,6 +749,9 @@ const SCRIPTS_READER = Objects.freeze({
  *   module vite loaded makes by a specifier only known as it runs (see checkModuleImport).
  * @property {(filePath: string, instanceID: string) => *} requireCJS - Entry point of the wrapper the vite plugin
  *   generates for a CommonJS helper (see requireCJSFromRunner).
+ * @property {(root: string) => void} noteCopy - Records another copy's package folder (see noteCopyForCopy); taken
+ *   only from slothlet's own code.
+ * @property {(root: string) => boolean} isCopy - Whether a package folder is a copy of slothlet the process loaded.
  * @internal
  */
 
@@ -883,6 +886,21 @@ const COMMONJS_READER = Objects.freeze({
 let OWN_STATE = null;
 
 /**
+ * This copy of slothlet's package folder, once this file has loaded (see {@link noteCopyRoot}), or null.
+ * @type {string|null}
+ * @private
+ */
+let OWN_ROOT = null;
+
+/**
+ * The package folders of the slothlet copies the process has loaded, each recorded by the copy itself as it loads
+ * (see {@link noteCopyRoot}), in the copy that keeps every instance's record.
+ * @type {Set<string>}
+ * @private
+ */
+const COPY_ROOTS = new Set();
+
+/**
  * The shared object, once found or made: it is fixed on the global object, so it is read from there once.
  * @type {InstanceImportState|null}
  * @private
@@ -898,7 +916,12 @@ let SHARED = null;
 function sharedState() {
 	if (SHARED !== null) return SHARED;
 	const held = globalThis[STATE];
-	if (held !== undefined) return (SHARED = held);
+	if (held !== undefined) {
+		SHARED = held;
+		// This copy's package folder, recorded with the copy that keeps the record (see noteCopyRoot).
+		if (OWN_ROOT !== null) held.noteCopy?.(OWN_ROOT);
+		return SHARED;
+	}
 	OWN_STATE = Objects.freeze({
 		recordImports: recordImportsHere,
 		noteSelfImporter: noteSelfImporterForCopy,
@@ -916,10 +939,14 @@ function sharedState() {
 		checkImport: checkModuleImport,
 		noteLeafFiles: noteLeafFilesHere,
 		forgetLeafFiles: forgetLeafFilesHere,
+		noteCopy: noteCopyForCopy,
+		isCopy: (root) => SetMethods.has(COPY_ROOTS, root),
 		checkLeafImports
 	});
 	Objects.defineProperty(globalThis, STATE, { __proto__: null, value: OWN_STATE, enumerable: false, configurable: false, writable: false });
-	return (SHARED = OWN_STATE);
+	SHARED = OWN_STATE;
+	if (OWN_ROOT !== null) noteCopyRootHere(OWN_ROOT);
+	return SHARED;
 }
 
 /**
@@ -1924,7 +1951,69 @@ export function isOwnPackageImport(child, parent) {
 		)
 	)
 		return false;
-	return packageRoot(childPath) === packageRoot(toSlashPath(parent));
+	const parentPath = toSlashPath(parent);
+	// Another copy of slothlet's code, imported from a file outside its code folders (a module the copy's own package
+	// holds): that copy's own file, shared as this copy's own tree is.
+	if (slothletCodePath(childPath) !== null && slothletCodePath(parentPath) === null && isCopyRoot(packageRoot(childPath))) return false;
+	return packageRoot(childPath) === packageRoot(parentPath);
+}
+
+/**
+ * Record a copy of slothlet's package folder (see {@link COPY_ROOTS}). A package holding a file an instance already
+ * composed or loaded is a module's, and is not recorded: a copy records itself before any of its package's files can
+ * be mounted. Files of packages nested in the folder (under its `node_modules`, say) are their own packages'.
+ * @param {string} root - The package folder, as {@link packageRoot} names it.
+ * @returns {void}
+ * @private
+ */
+function noteCopyRootHere(root) {
+	if (typeof root !== "string" || root === "") return;
+	const inside = `${root}/`;
+	const holds = (key) => StringMethods.startsWith(key, inside) && packageRoot(key) === root;
+	for (const key of mapKeys(LEAF_FILES)) if (holds(key)) return;
+	for (const key of setValues(MODULE_FILES)) if (holds(key)) return;
+	SetMethods.add(COPY_ROOTS, root);
+}
+
+/**
+ * The `noteCopy` of the shared object: how another copy of slothlet records its package folder in the keeping copy's
+ * state (see {@link noteCopyRootHere}). Taken only from slothlet's own code, as a claim is (see {@link claimForCopy}).
+ * @param {string} root - The copy's package folder.
+ * @returns {void}
+ * @private
+ */
+function noteCopyForCopy(root) {
+	if (calledBySlothlet(noteCopyForCopy)) noteCopyRootHere(root);
+}
+
+/**
+ * Record this copy of slothlet's package folder with the copy that keeps every instance's record, as this file loads:
+ * at once when the shared object is there, else when this copy first reaches it (see {@link sharedState}). A copy
+ * evaluated under an instance's URL (a module's own copy of the file) records nothing.
+ * @returns {void}
+ * @private
+ */
+function noteCopyRoot() {
+	const url = import.meta.url;
+	if (HOST === null || typeof url !== "string" || !StringMethods.startsWith(url, "file:") || StringMethods.includes(url, "?")) return;
+	const root = packageRoot(toSlashPath(url));
+	if (root === null || packageName(root) !== "@cldmv/slothlet") return;
+	OWN_ROOT = root;
+	if (SHARED !== null) {
+		if (isKeeper()) noteCopyRootHere(root);
+		else SHARED.noteCopy?.(root);
+	} else if (globalThis[STATE] !== undefined) sharedState();
+}
+
+/**
+ * Whether a package folder is a copy of slothlet the process loaded (see {@link COPY_ROOTS}).
+ * @param {string|null} root - The package folder.
+ * @returns {boolean} True when it is.
+ * @private
+ */
+function isCopyRoot(root) {
+	if (root === null) return false;
+	return isKeeper() ? SetMethods.has(COPY_ROOTS, root) : sharedState().isCopy?.(root) === true;
 }
 
 /**
@@ -5408,6 +5497,9 @@ export function internals(consumer) {
 		setScriptKey
 	};
 }
+
+// This copy's package folder, recorded as it loads (see COPY_ROOTS).
+noteCopyRoot();
 
 // The exports below answer slothlet's own files and the host only (see `guardInternal` in `helpers/instance-imports`).
 /** @type {typeof registerOwnModule} */
