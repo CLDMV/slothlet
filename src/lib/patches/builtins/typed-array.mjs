@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:49:47-08:00 (1796104187)
+ *	@Last modified time: 2026-12-01T00:46:07-08:00 (1796114767)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,7 +48,7 @@ export default [
 			toSorted: "read",
 			with: "read",
 			toLocaleString: "read",
-			"[Symbol.iterator]": "read"
+			"Symbol.iterator": "read"
 		},
 		getters: {
 			buffer: "read",
@@ -56,7 +56,7 @@ export default [
 			byteOffset: "read",
 			length: "read",
 			// answers-classified: returns without consulting the receiver, wrapped as a classifier
-			"[Symbol.toStringTag]": "classifier"
+			"Symbol.toStringTag": "classifier"
 		},
 		// generic-throws(get:join): it is Array.prototype.toString and reads the receiver's join through its traps
 		generic: ["toString"]
