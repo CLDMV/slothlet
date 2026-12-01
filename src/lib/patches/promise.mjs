@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:49:14-08:00 (1796111354)
+ *	@Last modified time: 2026-12-01T03:03:35-08:00 (1796123015)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,8 +26,10 @@
  * reactions through the promise's own `then`, so they are covered by the same patch.
  */
 
-import { definePatch } from "#helpers/patch-declaration";
+import { internals as patchDeclarationInternals } from "#helpers/patch-declaration";
 import { internals as promiseInternals } from "#helpers/promise-context";
+
+const { definePatch } = patchDeclarationInternals("lib/patches/promise");
 
 const { disablePromisePatching, enablePromisePatching } = promiseInternals("lib/patches/promise");
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:49:13-08:00 (1796111353)
+ *	@Last modified time: 2026-12-01T03:03:31-08:00 (1796123011)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,8 +28,10 @@
  * member it replaces.
  */
 
-import { definePatch } from "#helpers/patch-declaration";
+import { internals as patchDeclarationInternals } from "#helpers/patch-declaration";
 import { internals as nodeCallbackInternals } from "#helpers/node-callback-context";
+
+const { definePatch } = patchDeclarationInternals("lib/patches/async-callback-serving");
 
 const { disableAsyncCallbackServing, enableAsyncCallbackServing } = nodeCallbackInternals("lib/patches/async-callback-serving");
 
