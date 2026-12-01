@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
+ *	@Last modified time: 2026-11-30T22:31:39-08:00 (1796106699)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,6 +50,7 @@ import {
 	BigUint64Array,
 	Blob,
 	Boolean,
+	capturedDescriptor,
 	concatLists,
 	copyList,
 	DataView,
@@ -573,16 +574,16 @@ const ENGINE_CONSTRUCTORS = new WeakSet();
 		const proto = list[index];
 		const members = new Map();
 		for (let at = 0, keys = Reflect.ownKeys(proto); at < keys.length; at++)
-			MapMethods.set(members, keys[at], Reflect.getOwnPropertyDescriptor(proto, keys[at]));
+			MapMethods.set(members, keys[at], capturedDescriptor(proto, keys[at]));
 		WeakMapMethods.set(ENGINE_MEMBERS, proto, members);
 		const ctor = MapMethods.get(members, "constructor")?.value;
 		if (typeof ctor === "function") WeakSetMethods.add(ENGINE_CONSTRUCTORS, ctor);
-		const species = typeof ctor === "function" ? Reflect.getOwnPropertyDescriptor(ctor, Symbol.species) : undefined;
+		const species = typeof ctor === "function" ? capturedDescriptor(ctor, Symbol.species) : undefined;
 		if (species !== undefined) WeakMapMethods.set(ENGINE_SPECIES, ctor, species);
 	}
 	const typedArray = Reflect.getPrototypeOf(Uint8Array);
 	WeakSetMethods.add(ENGINE_CONSTRUCTORS, typedArray);
-	const typedSpecies = Reflect.getOwnPropertyDescriptor(typedArray, Symbol.species);
+	const typedSpecies = capturedDescriptor(typedArray, Symbol.species);
 	if (typedSpecies !== undefined) WeakMapMethods.set(ENGINE_SPECIES, typedArray, typedSpecies);
 	const iterators = [
 		Reflect.getPrototypeOf(new Map()[Symbol.iterator]()),
@@ -590,7 +591,7 @@ const ENGINE_CONSTRUCTORS = new WeakSet();
 		Reflect.getPrototypeOf(new Uint8Array(0)[Symbol.iterator]())
 	];
 	for (let index = 0; index < iterators.length; index++) {
-		const next = Reflect.getOwnPropertyDescriptor(iterators[index], "next")?.value;
+		const next = capturedDescriptor(iterators[index], "next")?.value;
 		if (typeof next === "function") WeakMapMethods.set(ENGINE_ITERATOR_NEXT, iterators[index], next);
 	}
 }

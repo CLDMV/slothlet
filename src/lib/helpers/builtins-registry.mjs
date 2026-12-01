@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:58-08:00 (1796106598)
+ *	@Last modified time: 2026-11-30T21:33:52-08:00 (1796103232)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1550,23 +1550,6 @@ function validRegistry(descriptor) {
 	for (let index = 0; index < MEMBERS.length; index++) if (typeof dataOf(value, MEMBERS[index]) !== "function") return false;
 	const unhandled = dataOf(value, "UNHANDLED");
 	return unhandled !== null && typeof unhandled === "object" && typeof dataOf(value, "file") === "string";
-}
-
-/**
- * The realm's registry when another copy has already published one this copy can use, without creating one: a copy
- * that has no family table yet joins an existing registry but never publishes an empty one, which every later copy
- * would take as the realm's for the life of the process.
- * @returns {object|null} The registry, or null when there is none (or none this copy can use).
- * @internal
- */
-export function findBuiltinsRegistry() {
-	let descriptor;
-	try {
-		descriptor = reflectDescriptor(globalThis, REGISTRY_KEY);
-	} catch {
-		return null;
-	}
-	return validRegistry(descriptor) ? descriptor.value : null;
 }
 
 /**

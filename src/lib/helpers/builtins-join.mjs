@@ -14,46 +14,29 @@
  */
 
 /**
- * @fileoverview This copy's place in the process-wide brand-patch registry (`#helpers/builtins-registry`): the registry
- * it joined, or none, and the three things the rest of slothlet asks of it: `front` (make a Proxy enrolled with a
- * record), `engineOf` (the language's function behind a registry wrapper) and `registryFile` (the file whose frames are
- * framework frames in every copy).
+ * @fileoverview The registry `intrinsics.mjs` joined (`builtinsRegistry`), as the rest of slothlet asks of it: `front`
+ * (make a Proxy enrolled with a record), `engineOf` (the language's function behind a registry wrapper),
+ * `registryFile` (the file whose frames are framework frames in every copy) and `ACCESS` (this copy's access classes).
  *
  * @description
- * The copy joins with its family table (`src/lib/patches/builtins/index.mjs`). Until that table exists the copy has no
- * families, and a registry made from no families must never be published: the first copy's registry is the realm's for
- * the life of the process, so every later copy would take one that wraps nothing. With no families this copy only
- * takes a registry another copy already published; with none there, `front` makes a plain Proxy and `engineOf` answers
- * every function as itself, which is what slothlet did before the registry.
- *
- * This file imports only the registry file (which imports nothing), so `intrinsics.mjs` can import it on its first line.
+ * `intrinsics.mjs` joins the registry, with this copy's family table (`src/lib/patches/builtins/index.mjs`), before it
+ * captures anything; this file adds no join of its own. When there is no registry this copy can use, `front` makes a
+ * plain Proxy and `engineOf` answers every function as itself, which is what slothlet did before the registry.
  *
  * @module @cldmv/slothlet/helpers/builtins-join
  * @internal
  */
 
-import { accessClasses, findBuiltinsRegistry, joinBuiltinsRegistry } from "#helpers/builtins-registry";
-
-/**
- * The family table this copy creates the registry from. Empty until the family files land; then the family index.
- * @type {Array<*>}
- * @private
- */
-const FAMILIES = [];
-
-/**
- * The `Proxy` constructor as it is when this file loads, for fronts made with no registry.
- * @type {ProxyConstructor}
- * @private
- */
-const PlainProxy = globalThis.Proxy;
+import { accessClasses } from "#helpers/builtins-registry";
+import { builtinsRegistry, NativeProxy } from "#helpers/intrinsics";
+import FAMILIES from "#patches/builtins/index";
 
 /**
  * The registry this copy joined, or null when it runs with no brand coverage.
  * @type {object|null}
  * @internal
  */
-export const BUILTINS = FAMILIES.length > 0 ? joinBuiltinsRegistry(FAMILIES) : findBuiltinsRegistry();
+export const BUILTINS = builtinsRegistry;
 
 /**
  * The URL of the registry's file (the creator's), whose frames are framework frames; null with no registry.
@@ -93,4 +76,4 @@ export const engineOf = BUILTINS === null ? (fn) => fn : BUILTINS.engineOf;
  * @type {function(object, object, object): object}
  * @internal
  */
-export const front = BUILTINS === null ? (target, handler) => new PlainProxy(target, handler) : BUILTINS.front;
+export const front = BUILTINS === null ? (target, handler) => new NativeProxy(target, handler) : BUILTINS.front;

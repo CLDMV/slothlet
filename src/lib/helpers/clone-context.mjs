@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T05:50:44-08:00 (1796046644)
+ *	@Last modified time: 2026-11-30T22:31:42-08:00 (1796106702)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -73,8 +73,9 @@ import {
 	RegExp,
 	Set,
 	structuredClone,
-	Symbols,
 	SyntaxError,
+	WeakSet,
+	WeakSetMethods,
 	TypeError,
 	Uint16Array,
 	Uint32Array,
@@ -83,13 +84,6 @@ import {
 	URIError
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-
-/**
- * The key a clone wrapper holds the function it wraps under: the watermark of this patch.
- * @type {symbol}
- * @private
- */
-const ORIGINAL_CLONE = Symbols.for("slothlet.clone.original");
 
 const { apply, getOwnPropertyDescriptor, defineProperty, getPrototypeOf, ownKeys } = Reflect;
 const isArray = Arrays.isArray;
@@ -252,20 +246,9 @@ function runtime_hasBrand(value, sizeGetter) {
 }
 
 /**
- * Look through a function to the one under every clone wrapper on it, any copy of slothlet's included.
- * @param {*} fn - A function that may be a clone wrapper.
- * @returns {*} The function under the wrappers.
- * @private
- */
-function runtime_unwrapClone(fn) {
-	let current = fn;
-	while (typeof current === "function" && typeof current[ORIGINAL_CLONE] === "function") current = current[ORIGINAL_CLONE];
-	return current;
-}
-
-/**
  * The places a cloning function lives, read when slothlet loads: each with the object that holds it, its key, and the
- * platform's own function there.
+ * function there as found (another copy's wrapper when this copy loads while that one is installed; it passes this
+ * copy's calls through).
  * @returns {Array<{host: object, key: string, native: Function}>} The places found in this environment.
  * @private
  */
@@ -280,7 +263,7 @@ function runtime_cloneSites() {
 			return;
 		}
 		if (!descriptor || typeof descriptor.value !== "function") return;
-		listPush(sites, { host, key, native: runtime_unwrapClone(descriptor.value) });
+		listPush(sites, { host, key, native: descriptor.value });
 	};
 	add(globalThis, "structuredClone");
 	add(globalThis.MessagePort?.prototype, "postMessage");
@@ -654,6 +637,13 @@ function runtime_reveal(root) {
  */
 let installed = null;
 
+/**
+ * Every clone wrapper this copy has installed.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const OWN_WRAPPERS = new WeakSet();
+
 const runtime_descriptorValue = (descriptor) => descriptor?.value;
 
 /**
@@ -704,13 +694,13 @@ function enableClonePatching() {
 			}
 		}[key];
 		try {
-			defineProperty(wrapper, ORIGINAL_CLONE, { __proto__: null, value: below });
 			defineProperty(wrapper, "length", { __proto__: null, value: below.length, configurable: true });
 			if (!defineProperty(host, key, { __proto__: null, ...descriptor, value: wrapper })) continue;
 		} catch {
 			continue;
 		}
 		markLayer(wrapper, layer);
+		WeakSetMethods.add(OWN_WRAPPERS, wrapper);
 		listPush(installed, { host, key, layer, wrapper, descriptor });
 	}
 }
@@ -764,7 +754,7 @@ function disableClonePatching() {
 }
 
 /**
- * Whether a function is a clone wrapper of any copy of slothlet's.
+ * Whether a function is a clone wrapper this copy of slothlet installed: told by identity, for diagnostics and tests.
  * @param {*} fn - A function.
  * @returns {boolean} True for one.
  * @internal
@@ -772,7 +762,7 @@ function disableClonePatching() {
  * isClonePatched(globalThis.structuredClone); // true while an instance with the patch is up
  */
 export function isClonePatched(fn) {
-	return typeof fn === "function" && typeof fn[ORIGINAL_CLONE] === "function";
+	return typeof fn === "function" && WeakSetMethods.has(OWN_WRAPPERS, fn);
 }
 
 /**
