@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:06:22-08:00 (1796108782)
+ *	@Last modified time: 2026-12-01T10:30:56-08:00 (1796149856)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -52,6 +52,9 @@ const CHANGES = {
 	preventExtensions: () => Object.preventExtensions(self.data.cfg.nested),
 	seal: () => Object.seal(self.data.cfg.nested),
 	freeze: () => Object.freeze(self.data.cfg.nested),
+	preventExtensionsWrite: () => Object.preventExtensions(self.data.cfg.nested),
+	sealWrite: () => Object.seal(self.data.cfg.nested),
+	freezeWrite: () => Object.freeze(self.data.cfg.nested),
 	mapSet: () => self.data.map.set("k", 3),
 	mapLabel: () => (self.data.map.label = "m"),
 	setAdd: () => self.data.set.add(3),
@@ -69,12 +72,30 @@ export async function change(name) {
 	CHANGES[name]();
 }
 
+/**
+ * Whether a change throws the TypeError a change to a closed object throws in strict code (as this file is).
+ * @param {function(): *} make - The change.
+ * @returns {boolean} True when it threw that.
+ */
+function refused(make) {
+	try {
+		make();
+		return false;
+	} catch (error) {
+		if (error instanceof TypeError) return true;
+		throw error;
+	}
+}
+
 /** What {@link look} reads through `self`, by name. */
 const LOOKS = {
 	proto: () => self.data.cfg.inherited,
 	preventExtensions: () => Object.isExtensible(self.data.cfg.nested),
 	seal: () => Object.isSealed(self.data.cfg.nested),
 	freeze: () => Object.isFrozen(self.data.cfg.nested),
+	preventExtensionsWrite: () => [refused(() => (self.data.cfg.nested.added = 1)), "added" in self.data.cfg.nested],
+	sealWrite: () => [refused(() => delete self.data.cfg.nested.a), "a" in self.data.cfg.nested],
+	freezeWrite: () => [refused(() => (self.data.cfg.nested.a = 9)), self.data.cfg.nested.a],
 	mapSet: () => self.data.map.get("k"),
 	mapLabel: () => self.data.map.label,
 	setAdd: () => self.data.set.has(3),

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:06:22-08:00 (1796108782)
+ *	@Last modified time: 2026-12-01T10:34:12-08:00 (1796150052)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -107,19 +107,31 @@ const WRITES = {
 };
 
 // Changes module code makes through `self` (`writer.change(name)`), name → what `writer.look(name)` then reads, as
-// plain JS reads it, and as it read before the change, and whether a full-isolation run is covered. A full-isolation
-// run keeps them; partial isolation lets them reach the instance. A closing made through a full-isolation run's `self`
-// is not read back through `self` even before the run has a tree of its own, which is not this file's concern.
+// plain JS reads it, and as it read before the change. A full-isolation run keeps them, and reads them back as plain JS
+// does while the instance's node stays as it was (#1133); partial isolation lets them reach the instance. The `…Write`
+// rows read whether a write to the closed node throws as it does in strict code, and what the node holds after it.
 const SELF_CHANGES = {
-	proto: [1, undefined, true],
-	preventExtensions: [false, true, false],
-	seal: [true, false, false],
-	freeze: [true, false, false],
-	mapSet: [3, 1, true],
-	mapLabel: ["m", undefined, true],
-	setAdd: [true, false, true],
-	date: [5, 0, true],
-	bytes: [9, 1, true]
+	proto: [1, undefined],
+	preventExtensions: [false, true],
+	seal: [true, false],
+	freeze: [true, false],
+	preventExtensionsWrite: [
+		[true, false],
+		[false, true]
+	],
+	sealWrite: [
+		[true, true],
+		[false, false]
+	],
+	freezeWrite: [
+		[true, 1],
+		[false, 9]
+	],
+	mapSet: [3, 1],
+	mapLabel: ["m", undefined],
+	setAdd: [true, false],
+	date: [5, 0],
+	bytes: [9, 1]
 };
 
 /**
@@ -301,7 +313,7 @@ describe.each(CONFIGS)(
 					}
 				);
 
-				it.each(Object.entries(SELF_CHANGES).filter(([, [, , full]]) => isolation !== "full" || full))(
+				it.each(Object.entries(SELF_CHANGES))(
 					"%s through self reads back through self once the run has its own tree",
 					async (name, [changed, unchanged]) => {
 						await load();
