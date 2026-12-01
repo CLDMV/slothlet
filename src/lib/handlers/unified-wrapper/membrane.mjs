@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:07:39-08:00 (1796112459)
+ *	@Last modified time: 2026-12-01T02:17:22-08:00 (1796120242)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3517,6 +3517,9 @@ const CROSSING_HANDLER = {
 		} catch (error) {
 			throw crossOut(state, error);
 		}
+		// A function of the language's own runs no module's code: what it builds for a class of the reader's (a subclass of
+		// `Date`, a foreign `new.target`) is the reader's own object, as in plain JavaScript.
+		if (target !== state.original && state.reader?.____slothletInternal && crossRunsForHander(state)) recordOrigin(result, state.reader);
 		return crossOut(state, result);
 	}
 };
