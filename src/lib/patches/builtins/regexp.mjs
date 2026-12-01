@@ -13,16 +13,15 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
-export default Objects.freeze([
+export default [
 	/** RegExp.prototype — exec and compile mutate the receiver (lastIndex / recompile) so both are write; flag getters read; the rest generic. */
-	Objects.freeze({
+	{
 		host: "RegExp.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			exec: "write",
 			compile: "write"
-		}),
-		getters: Objects.freeze({
+		},
+		getters: {
 			source: "read",
 			global: "read",
 			ignoreCase: "read",
@@ -32,17 +31,8 @@ export default Objects.freeze([
 			sticky: "read",
 			unicode: "read",
 			unicodeSets: "read"
-		}),
+		},
 		// generic-throws in the probe (they read flags/source/lastIndex/constructor through the receiver's traps)
-		generic: Objects.freeze([
-			"flags",
-			"test",
-			"toString",
-			"[Symbol.match]",
-			"[Symbol.matchAll]",
-			"[Symbol.replace]",
-			"[Symbol.search]",
-			"[Symbol.split]"
-		])
-	})
-]);
+		generic: ["flags", "test", "toString", "[Symbol.match]", "[Symbol.matchAll]", "[Symbol.replace]", "[Symbol.search]", "[Symbol.split]"]
+	}
+];

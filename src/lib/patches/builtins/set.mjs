@@ -13,15 +13,13 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
-
 /**
  * Set.prototype — brand methods are wrapped; `size` is a wrapped getter; `[Symbol.toStringTag]` is data (non-function own property) and left generic.
  */
-export default Objects.freeze([
-	Objects.freeze({
+export default [
+	{
 		host: "Set.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			has: "read",
 			add: "write",
 			delete: "write",
@@ -38,8 +36,8 @@ export default Objects.freeze([
 			isSubsetOf: "read",
 			isSupersetOf: "read",
 			isDisjointFrom: "read"
-		}),
-		getters: Objects.freeze({ size: "read" }),
-		generic: Objects.freeze(["[Symbol.toStringTag]"])
-	})
-]);
+		},
+		getters: { size: "read" },
+		generic: ["[Symbol.toStringTag]"]
+	}
+];

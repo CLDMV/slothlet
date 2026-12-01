@@ -13,18 +13,22 @@
  *
  */
 
-/**
- * @fileoverview The brand-family table the builtins registry is created from: an array of the family files' default
- * exports (see the top of `helpers/builtins-registry`). Data only: `helpers/intrinsics` imports it to join the registry
- * before it captures anything, so nothing here may import `helpers/intrinsics`.
- * @internal
- */
+import map from "./map.mjs";
+import set from "./set.mjs";
+import weak from "./weak.mjs";
+import date from "./date.mjs";
+import arrayBuffer from "./array-buffer.mjs";
+import sharedArrayBuffer from "./shared-array-buffer.mjs";
+import typedArray from "./typed-array.mjs";
+import dataView from "./data-view.mjs";
+import regexp from "./regexp.mjs";
+import primitives from "./primitives.mjs";
+import statics from "./statics.mjs";
+import constructors from "./constructors.mjs";
 
 /**
- * The family files' tables, one entry per file.
- * @type {ReadonlyArray<ReadonlyArray<object|string>>}
- * @internal
+ * The built-in families the registry wraps, in install order. Plain data; nothing here imports
+ * the intrinsics captures, which read this list at load.
+ * @type {Array<object>}
  */
-const families = [];
-
-export default families;
+export default [map, set, weak, date, arrayBuffer, sharedArrayBuffer, typedArray, dataView, regexp, primitives, statics, constructors];

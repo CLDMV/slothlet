@@ -13,26 +13,24 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
-
 /**
  * ArrayBuffer.prototype — brand methods are wrapped; length/state getters are wrapped; `[Symbol.toStringTag]` is data (non-function own property) and left generic.
  */
-export default Objects.freeze([
-	Objects.freeze({
+export default [
+	{
 		host: "ArrayBuffer.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			slice: "read",
 			resize: "write",
 			transfer: "write",
 			transferToFixedLength: "write"
-		}),
-		getters: Objects.freeze({
+		},
+		getters: {
 			byteLength: "read",
 			maxByteLength: "read",
 			resizable: "read",
 			detached: "read"
-		}),
-		generic: Objects.freeze(["[Symbol.toStringTag]"])
-	})
-]);
+		},
+		generic: ["[Symbol.toStringTag]"]
+	}
+];

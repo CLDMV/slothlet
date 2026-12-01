@@ -13,42 +13,41 @@
  *
  */
 
-import { Objects } from "#helpers/intrinsics";
-export default Objects.freeze([
+export default [
 	/** Boolean.prototype — toString and valueOf are brand and read-only. */
-	Objects.freeze({
+	{
 		host: "Boolean.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			toString: "read",
 			valueOf: "read"
-		}),
-		getters: Objects.freeze({}),
-		generic: Objects.freeze([])
-	}),
+		},
+		getters: {},
+		generic: []
+	},
 	/** Number.prototype — every own method is brand and read-only. */
-	Objects.freeze({
+	{
 		host: "Number.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			toExponential: "read",
 			toFixed: "read",
 			toPrecision: "read",
 			toString: "read",
 			valueOf: "read",
 			toLocaleString: "read"
-		}),
-		getters: Objects.freeze({}),
-		generic: Objects.freeze([])
-	}),
+		},
+		getters: {},
+		generic: []
+	},
 	/** String.prototype — toString/valueOf are brand; every other method reads the receiver through its traps and is left generic; length is a data member. */
-	Objects.freeze({
+	{
 		host: "String.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			toString: "read",
 			valueOf: "read"
-		}),
-		getters: Objects.freeze({}),
+		},
+		getters: {},
 		// generic-throws(get:Symbol(Symbol.toPrimitive),get:toString) in the probe; "length" is data, not generic-throws
-		generic: Objects.freeze([
+		generic: [
 			"length",
 			"anchor",
 			"at",
@@ -99,32 +98,32 @@ export default Objects.freeze([
 			"toLowerCase",
 			"toUpperCase",
 			"[Symbol.iterator]"
-		])
-	}),
+		]
+	},
 	/** Symbol.prototype — brand methods read; description getter read; [Symbol.toStringTag] is data. */
-	Objects.freeze({
+	{
 		host: "Symbol.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			toString: "read",
 			valueOf: "read",
 			"[Symbol.toPrimitive]": "read"
-		}),
-		getters: Objects.freeze({
+		},
+		getters: {
 			description: "read"
-		}),
+		},
 		// data member, left unwrapped
-		generic: Objects.freeze(["[Symbol.toStringTag]"])
-	}),
+		generic: ["[Symbol.toStringTag]"]
+	},
 	/** BigInt.prototype — brand methods read; [Symbol.toStringTag] is data. */
-	Objects.freeze({
+	{
 		host: "BigInt.prototype",
-		wrap: Objects.freeze({
+		wrap: {
 			toLocaleString: "read",
 			toString: "read",
 			valueOf: "read"
-		}),
-		getters: Objects.freeze({}),
+		},
+		getters: {},
 		// data member, left unwrapped
-		generic: Objects.freeze(["[Symbol.toStringTag]"])
-	})
-]);
+		generic: ["[Symbol.toStringTag]"]
+	}
+];
