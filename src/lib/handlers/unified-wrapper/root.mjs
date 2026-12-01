@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T07:18:23-08:00 (1796138303)
+ *	@Last modified time: 2026-12-01T08:26:46-08:00 (1796142406)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -69,6 +69,7 @@ let trustedRootOwn,
 	takeRunWrite,
 	hostOnInstance,
 	hostChange,
+	noteInstanceChange,
 	enforceRead,
 	isTerminalData,
 	enforceCodeMember,
@@ -884,6 +885,19 @@ const ROOT_HOST_CHANGES = {
 const EMPTY_PATH = Objects.freeze([]);
 
 /**
+ * The changes to the api root a run keeps when they reach the instance before the run has a tree of its own (see
+ * `noteInstanceChange` in the run layer), as the change each is.
+ * @type {object}
+ * @private
+ */
+const ROOT_NOTED_CHANGES = {
+	__proto__: null,
+	set: (value) => ({ __proto__: null, op: "set", value }),
+	defineProperty: (descriptor) => ({ __proto__: null, op: "define", descriptor: { __proto__: null, ...descriptor } }),
+	deleteProperty: () => ({ __proto__: null, op: "delete" })
+};
+
+/**
  * The api root's proxy handler, each change the host makes to the root through `api` in a run that has a tree of its own
  * (see `hostOnInstance` in the run layer) made on the instance's root and on the run's tree's root alike (see `hostChange`
  * in the run layer): `api` is the instance's api in a run, so the change reaches the instance, and the host reads and
@@ -916,7 +930,20 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 				// The root is one proxy over both trees: the change is made through its own trap on each.
 				return hostChange(slothlet, true, change, change, EMPTY_PATH);
 			}
-			return FunctionMethods.call(trap, handler, a, b, c, d);
+			const done = FunctionMethods.call(trap, handler, a, b, c, d);
+			// A change to the instance's root made in a run that has no tree of its own yet is kept for the tree the run
+			// gets later, which is copied as of the run's start (see `noteInstanceChange` in the run layer, #1129).
+			const noted = ROOT_NOTED_CHANGES[name];
+			if (
+				done &&
+				noted !== undefined &&
+				slothlet.api &&
+				anyRunOpen() &&
+				!inRunTree() &&
+				(typeof b !== "string" || !SetMethods.has(SELF_FRAMEWORK_ROOTS, b))
+			)
+				noteInstanceChange(slothlet, EMPTY_PATH, b, noted(c));
+			return done;
 		};
 	}
 	return traps;
@@ -1220,6 +1247,7 @@ export function RootLayer(Base) {
 					takeRunWrite = methods.run.takeRunWrite;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
+					noteInstanceChange = methods.run.noteInstanceChange;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					hasOwn = methods.has.own;
 					HOST_READER = methods.views.HOST_READER;

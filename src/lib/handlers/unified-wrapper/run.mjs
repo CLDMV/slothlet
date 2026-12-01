@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:34:44-08:00 (1796106884)
+ *	@Last modified time: 2026-12-01T08:26:46-08:00 (1796142406)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -536,6 +536,83 @@ function hostOnInstance(slothlet, gate) {
  * @private
  */
 let HOST_CHANGE_DEPTH = 0;
+
+/**
+ * The clock that orders the changes a run makes before it has a tree of its own: those a full-isolation run's `self`
+ * keeps, and those that reach the instance (see {@link noteInstanceChange}). Both are written into the run's tree, once
+ * it has one, in the order made.
+ * @type {number}
+ * @private
+ */
+let RUN_CHANGE_TICK = 0;
+
+/**
+ * Keep a change made in a run that has no tree of its own yet and reaching the instance (the host's change through
+ * `api`, and with partial isolation module code's through `self`): a tree the run gets later is copied from the instance
+ * as of the run's start, which leaves the change out, so the change is written into that tree too (see
+ * {@link carryRunChanges}), and reads in the run give back what was written (#1129). A full-isolation run's `self`
+ * keeps its own changes (see `makeRunSelf`); a build's and the framework's own changes are not the run's.
+ * @param {object} slothlet - The instance.
+ * @param {Array<string|symbol>} parts - The path of the object changed, from the api root.
+ * @param {string|symbol} prop - The member changed.
+ * @param {{op: string, value?: *, descriptor?: object}} change - The change, as {@link RunWrite} entries hold it.
+ * @returns {void}
+ * @internal
+ */
+function noteInstanceChange(slothlet, parts, prop, change) {
+	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return;
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	const record = runningRecord(slothlet);
+	if (record === null || (record.values !== null && record.values !== undefined) || record.frameworkOps > 0) return;
+	// Only a run that reads the instance as of its start gets a tree copied as of then (see Slothlet#startOf).
+	const snap = record.snap;
+	if (snap === null || snap === undefined || snap.closed) return;
+	if (record.instanceChanges === null || record.instanceChanges === undefined) record.instanceChanges = [];
+	listPush(record.instanceChanges, { __proto__: null, ...change, parts: copyList(parts), prop, tick: ++RUN_CHANGE_TICK });
+}
+
+/**
+ * Write into a run's new tree what the run changed before it had one: what its `self` kept (full isolation, see
+ * `makeRunSelf`) and, when the tree was copied from the instance as of the run's start, what the run's changes made on
+ * the instance since (see {@link noteInstanceChange}), in the order made.
+ * @param {object} slothlet - The instance.
+ * @param {object} record - The run's record.
+ * @param {"copy"|"reload"|"restart"} kind - What built the tree.
+ * @param {function(function(): void): void} asBuild - Runs code as the build of the run's tree.
+ * @param {boolean} fromStart - Whether the tree was copied as of the run's start.
+ * @returns {void}
+ * @internal
+ */
+function carryRunChanges(slothlet, record, kind, asBuild, fromStart) {
+	const changes = record.instanceChanges ?? null;
+	record.instanceChanges = null;
+	const carried = fromStart && kind === "copy" ? changes : null;
+	const runSelf = record[RUN_SELF];
+	if (runSelf !== undefined && runSelf !== null) {
+		runSelf.adopted(kind, asBuild, carried);
+		return;
+	}
+	if (carried === null || carried.length === 0) return;
+	asBuild(() => asRunView(() => slothlet.handlers.apiManager.carryRunWrites(carried)));
+}
+
+/**
+ * Merge two lists of a run's changes, each in the order made, into one in that order (see {@link RUN_CHANGE_TICK}).
+ * @param {object[]} first - The changes.
+ * @param {object[]} second - The other changes.
+ * @returns {object[]} Both, in the order made.
+ * @private
+ */
+function mergeChanges(first, second) {
+	const merged = [];
+	let at = 0;
+	let other = 0;
+	while (at < first.length || other < second.length) {
+		if (other >= second.length || (at < first.length && first[at].tick < second[other].tick)) listPush(merged, first[at++]);
+		else listPush(merged, second[other++]);
+	}
+	return merged;
+}
 
 /**
  * The node at a path of the tree the code running now reads: the api root's member at the path's first name, and each
@@ -1509,7 +1586,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			members = new Map();
 			MapMethods.set(run.entries, key, members);
 		}
-		const entry = { __proto__: null, ...change, parts, prop };
+		const entry = { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK };
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		MapMethods.set(members, prop, entry);
@@ -3002,13 +3079,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * the run) carries no runtime write, and none of these either.
 	 * @param {"copy"|"reload"|"restart"} kind - What built the tree.
 	 * @param {function(function(): void): void} asBuild - Runs code as the build of the run's tree.
+	 * @param {object[]|null} [instanceChanges=null] - What the run's changes made on the instance before it had a tree,
+	 *   when the tree was copied as of the run's start (see carryRunChanges): written in with what the run kept, in the
+	 *   order made.
 	 * @returns {void}
 	 */
-	run.adopted = (kind, asBuild) => {
+	run.adopted = (kind, asBuild, instanceChanges = null) => {
 		if (run.forked) return;
 		if (kind === "copy") {
 			const logs = [];
 			for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(logs, outer.log);
+			// The run's own log is the last; the changes it made on the instance go in among its own, in the order made.
+			if (instanceChanges !== null && instanceChanges.length !== 0) logs[logs.length - 1] = mergeChanges(run.log, instanceChanges);
 			const nsLogs = [];
 			for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(nsLogs, outer.nsLog);
 			// What the run kept is the run's: written through the root as the run's views write, never as the host's.
@@ -3074,6 +3156,8 @@ export function RunLayer(Base) {
 					RUN_VIEW_ACCESS,
 					hostOnInstance,
 					hostChange,
+					noteInstanceChange,
+					carryRunChanges,
 					asInstance,
 					asFrameworkOp,
 					asRunView,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:18:49-08:00 (1796113129)
+ *	@Last modified time: 2026-12-01T08:26:46-08:00 (1796142406)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -64,6 +64,7 @@ import {
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { INSTANCE_FIELD } from "#helpers/flow-stores";
+import { anyRunOpen } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
@@ -132,7 +133,8 @@ let trustedRootOwn,
 	inherits,
 	isPrivateFunctionMember,
 	hostOnInstance,
-	hostChange;
+	hostChange,
+	noteInstanceChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -2055,6 +2057,41 @@ function hostChangeNode(wrapper) {
 }
 
 /**
+ * The changes to a node a run keeps when they reach the instance before the run has a tree of its own (see
+ * `noteInstanceChange` in the run layer), as the change each is.
+ * @type {object}
+ * @private
+ */
+const NOTED_CHANGES = {
+	__proto__: null,
+	set: (value) => ({ __proto__: null, op: "set", value }),
+	defineProperty: (descriptor) => ({ __proto__: null, op: "define", descriptor: { __proto__: null, ...descriptor } }),
+	deleteProperty: () => ({ __proto__: null, op: "delete" })
+};
+
+/**
+ * Hand a change made to a node of the instance's tree, while a run is open, to the run layer, which keeps it for a run
+ * that has no tree of its own yet (see `noteInstanceChange` there): a tree the run gets later is copied as of the run's
+ * start and gets the change written in (#1129).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string} trap - The trap that made the change.
+ * @param {Array<string>} propChain - The path below the wrapper (waiting proxies).
+ * @param {string|symbol} prop - The member changed.
+ * @param {*} payload - The value set, or the descriptor defined.
+ * @returns {void}
+ * @private
+ */
+function noteNodeChange(wrapper, trap, propChain, prop, payload) {
+	const internal = wrapper.____slothletInternal;
+	if (internal.invalid === true || internal.removed === true) return;
+	const apiPath = internal.apiPath;
+	if (typeof apiPath !== "string" || apiPath === "" || apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet.")) return;
+	const slothlet = wrapper.____slothlet;
+	if (internal.epoch !== slothlet[INSTANCE_FIELD]("_treeEpoch")) return;
+	noteInstanceChange(slothlet, concatLists(splitText(apiPath, "."), propChain), prop, NOTED_CHANGES[trap](payload));
+}
+
+/**
  * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
  * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
  * original traps run unchanged; the check is one epoch comparison per trap.
@@ -2092,13 +2129,20 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			wrapped[trap] = answer;
 			continue;
 		}
+		const noted = NOTED_CHANGES[trap] !== undefined;
+		// A change made in a run that has no tree of its own yet is kept for the tree it gets later (see noteNodeChange).
+		const changed = (a, b, c, d) => {
+			const done = answer(a, b, c, d);
+			if (done && noted && anyRunOpen()) noteNodeChange(wrapper, trap, propChain, b, c);
+			return done;
+		};
 		wrapped[trap] = function slothlet_restartForwardingTrap(a, b, c, d) {
 			// The host's change through `api` in a run that has a tree of its own reaches the instance and is made in the
 			// run's tree too, at the node's path (see hostChange): the host reads what it changed in the run as well.
 			const slothlet = wrapper.____slothlet;
-			if (slothlet._treeCopies === 0) return answer(a, b, c, d);
+			if (slothlet._treeCopies === 0) return changed(a, b, c, d);
 			const kind = hostChangeNode(wrapper);
-			if (kind === 0) return answer(a, b, c, d);
+			if (kind === 0) return changed(a, b, c, d);
 			const parts = concatLists(splitText(wrapper.____slothletInternal.apiPath, "."), propChain);
 			return hostChange(
 				slothlet,
@@ -2254,6 +2298,7 @@ export function RulesLayer(Base) {
 					runAsMaker = methods.run.asMaker;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
+					noteInstanceChange = methods.run.noteInstanceChange;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					hasOwn = methods.has.own;
