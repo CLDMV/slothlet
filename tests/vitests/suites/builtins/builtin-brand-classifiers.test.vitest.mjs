@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:39:01-08:00 (1796103541)
+ *	@Last modified time: 2026-12-01T02:22:04-08:00 (1796120524)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,10 @@
  * @description
  * `ArrayBuffer.isView`, `Error.isError` (where the engine has it), `Object.prototype.toString` and the `%TypedArray%`
  * tag getter, called with each covered kind of the owner's values through every route of the harness: the plain twin's
- * answer. In lazy mode, a classifier called on a node of a module that hasn't loaded yet leaves it unloaded (D8); the
+ * answer. `Object.prototype.toString` is the language's own by default (#981 D4), so a caller holding a node or a view
+ * gets what it answers for a Proxy (`[object Object]` for a kind tagged only by its slot), one holding the object the
+ * plain answer; its rows run again with the registry's wrapper turned on, where every caller gets the plain answer. In
+ * lazy mode, a classifier called on a node of a module that hasn't loaded yet leaves it unloaded (D8); the
  * first receiver-checked member call loads it, and from then on the classifier gives the plain answer. The load count
  * is per process (the module's file evaluates once), so it shows that classifying loads nothing, not each load.
  * @module tests/vitests/suites/builtins/builtin-brand-classifiers
@@ -31,6 +34,10 @@ import { PERMISSIONS, familySuite, loadBrandInstance, rowsModule } from "../../s
 const rows = await rowsModule();
 
 familySuite("classifiers", rows);
+
+// The registry's `Object.prototype.toString` wrapper, shipped off, turned on for its own rows: every caller gets the
+// plain answer, a node and a view included.
+familySuite("classifiers", rows, { objectToStringWrap: true, filter: (row) => row.name === "toString" });
 
 const LOADS = Symbol.for("cldmv.test.builtinBrand.loads");
 const loads = () => globalThis[LOADS] ?? 0;

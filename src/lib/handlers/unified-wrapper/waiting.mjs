@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:07:40-08:00 (1796112460)
+ *	@Last modified time: 2026-12-01T02:21:14-08:00 (1796120474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -352,7 +352,7 @@ function standInNode(wrapper, propChain) {
 /**
  * The registry kind of what a stand-in stands for (see {@link registryKind}), read through the wrappers' own state:
  * the child each key names (an own data member of the wrapper), never a proxy, a trap or a gate, so a classifier
- * (`ArrayBuffer.isView`, `Object.prototype.toString`) runs no code of anyone's, starts no load and is refused nothing.
+ * (`ArrayBuffer.isView`, `Error.isError`) runs no code of anyone's, starts no load and is refused nothing.
  * Undefined when the chain can't be followed that way (a node not loaded yet, an accessor, a value no wrapper holds
  * partway).
  * @param {object} wrapper - The wrapper the stand-in waits for.

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:38:38-08:00 (1796117918)
+ *	@Last modified time: 2026-12-01T02:17:09-08:00 (1796120229)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,7 @@
  * @module api_tests/api_test_builtin_brand/lib/caller
  */
 
-import { NODE_ROUTE_SKIPS, brandCall, isOpaqueData, memberCall, outcome, rawCount, takeCallbackSeen } from "./brand-rows.mjs";
+import { NODE_ROUTE_SKIPS, brandCall, isOpaqueData, isProxyValue, memberCall, outcome, rawCount, takeCallbackSeen } from "./brand-rows.mjs";
 
 /**
  * Build a caller's functions over its `self`.
@@ -66,7 +66,15 @@ export function callerFor(self) {
 		// Whether the caller holds the owner's object itself, and whether it is of a kind slothlet passes on as it is
 		// (see isOpaqueData). Both are told by identity and kind here, inside the caller.
 		const holdsRaw = rawCount([target]) === 1;
-		return { ...out, brand: result, brandState, callbackRaw, holdsRaw, asIs: holdsRaw && isOpaqueData(target) };
+		return {
+			...out,
+			brand: result,
+			brandState,
+			callbackRaw,
+			holdsRaw,
+			holdsProxy: isProxyValue(target),
+			asIs: holdsRaw && isOpaqueData(target)
+		};
 	}
 
 	return { brand };
