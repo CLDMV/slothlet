@@ -1,0 +1,183 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/context/run-class-view-instances.test.vitest.mjs
+ *	@Date: 2026-11-30T20:42:51-08:00 (1796100171)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-11-30T20:48:25-08:00 (1796100505)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview An object a run constructs through its view of a class is a real instance of the class, handed out as
+ * the run's view of it (#1111).
+ * @description
+ * Module code writes a tag on its own class's prototype through `self` inside a run, constructs the class, and reads
+ * the instance. Each read answers as the same steps on a plain class do: the instance reads the run's write, its methods
+ * see it, and it is an instance of the class to the file that made it, to the file that defines the class and to the
+ * host. Its prototype is the class's own (`Object.getPrototypeOf(x) === Account.prototype` in the defining file). The
+ * same holds once the run has a tree of its own, with permissions off and on, and for a class with `#private` fields,
+ * whose methods run on the instance itself. After the run, the instance's class holds nothing the run wrote.
+ *
+ * Fixture: `api_tests/api_test_run_class_view`.
+ * @module tests/vitests/suites/context/run-class-view-instances
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import { join, resolve } from "node:path";
+import slothlet from "@cldmv/slothlet";
+import { accountOn, vaultOn } from "../../../../api_tests/api_test_run_class_view/victim/w.mjs";
+
+const ROOT = resolve("api_tests/api_test_run_class_view");
+const EXTRA = join(ROOT, "extra");
+
+const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
+
+const PERMISSIONS = [
+	["permissions off", {}],
+	["permissions on (policy allow)", { permissions: { policy: "allow" } }]
+];
+
+/**
+ * Plain classes, as the fixture's file defines them, with the checks that file makes on them.
+ * @returns {object} The classes and checks.
+ */
+function plainTwin() {
+	class Account {
+		constructor() {
+			this.n = 1;
+		}
+		balance() {
+			return 100;
+		}
+		describe() {
+			return this.tag;
+		}
+	}
+	class Vault {
+		#secret = 7;
+		constructor() {
+			this.n = 1;
+		}
+		reveal() {
+			return this.#secret;
+		}
+	}
+	return {
+		Account,
+		Vault,
+		isAccount: (x) => x instanceof Account,
+		protoIsAccounts: (x) => Object.getPrototypeOf(x) === Account.prototype,
+		tagOf: (x) => x.tag,
+		isVault: (x) => x instanceof Vault
+	};
+}
+
+const ACCOUNT_TWIN = (() => {
+	const twin = plainTwin();
+	return accountOn(twin.Account, twin).seen;
+})();
+
+const VAULT_TWIN = (() => {
+	const twin = plainTwin();
+	return vaultOn(twin.Vault, twin.isVault).seen;
+})();
+
+let api;
+afterEach(async () => {
+	await api?.shutdown?.();
+	api = null;
+});
+
+/**
+ * The host with the classes' module mounted as a module of its own.
+ * @param {object} config - Mode, runtime and further options.
+ * @returns {Promise<object>} The api.
+ */
+async function mount(config) {
+	const loaded = await slothlet({ base: join(ROOT, "host"), silent: true, ...config });
+	await loaded.slothlet.api.add("victim", join(ROOT, "victim"), { id: "victim" });
+	await loaded.victim.v;
+	await loaded.victim.w;
+	return loaded;
+}
+
+/**
+ * Run `call` in a run, after the run mounts a module when `ownTree` is set.
+ * @param {object} loaded - The api.
+ * @param {boolean} ownTree - Whether the run gets a tree of its own first.
+ * @param {function(): *} call - The call.
+ * @returns {Promise<*>} What it returned.
+ */
+function inRun(loaded, ownTree, call) {
+	return loaded.slothlet.context.run({}, async () => {
+		if (ownTree) await loaded.slothlet.api.add("extra", EXTRA, { id: "extra" });
+		return call();
+	});
+}
+
+/**
+ * What the instance's classes hold after the run: nothing the run wrote.
+ * @param {object} loaded - The api.
+ * @returns {object} What they read.
+ */
+const classesAfter = (loaded) => ({
+	accountTag: loaded.victim.v.Account.prototype.tag,
+	accountOwn: Object.hasOwn(loaded.victim.v.Account.prototype, "tag"),
+	vaultTag: loaded.victim.v.Vault.prototype.tag,
+	viaSelf: loaded.victim.w.prototypeTag()
+});
+
+const UNCHANGED = { accountTag: undefined, accountOwn: false, vaultTag: undefined, viaSelf: undefined };
+
+describe.each(matrix)("an instance a run constructs through its view of a class ($mode, $runtime)", ({ mode, runtime }) => {
+	describe.each(PERMISSIONS)("%s", (_label, options) => {
+		describe.each([
+			["with no tree of its own", false],
+			["with a tree of its own", true]
+		])("in a run %s", (_where, ownTree) => {
+			it("reads the run's prototype write, as on a plain class, and is an instance everywhere", async () => {
+				api = await mount({ mode, runtime, ...options });
+				const { seen, instance } = await inRun(api, ownTree, () => api.victim.w.account());
+				expect(seen).toEqual(ACCOUNT_TWIN);
+				// The host and the file reading the class through `self` see an instance of the class.
+				expect(instance instanceof api.victim.v.Account).toBe(true);
+				expect(api.victim.w.isAccountHere(instance)).toBe(true);
+				expect(classesAfter(api)).toEqual(UNCHANGED);
+				// A plain object made from the class outside the run reads nothing the run wrote.
+				expect(new api.victim.v.Account().tag).toBeUndefined();
+			});
+
+			it("a class with #private fields: its methods find the fields, and the instance reads the run's write", async () => {
+				api = await mount({ mode, runtime, ...options });
+				const { seen, instance } = await inRun(api, ownTree, () => api.victim.w.vault());
+				expect(seen).toEqual(VAULT_TWIN);
+				expect(instance instanceof api.victim.v.Vault).toBe(true);
+				expect(classesAfter(api)).toEqual(UNCHANGED);
+			});
+		});
+	});
+
+	it("the plain reference matches the plain-JS answers", () => {
+		expect(ACCOUNT_TWIN).toEqual({
+			tag: "run",
+			described: "run",
+			balance: 100,
+			n: 1,
+			hasTag: true,
+			ownTag: false,
+			instanceHere: true,
+			instanceInDefiningFile: true,
+			protoInDefiningFile: true,
+			ownerReads: "run",
+			nAfter: 2,
+			describedAfterOwn: "own"
+		});
+		expect(VAULT_TWIN).toEqual({ reveal: 7, tag: "run", n: 1, instanceHere: true, instanceInDefiningFile: true });
+	});
+});
