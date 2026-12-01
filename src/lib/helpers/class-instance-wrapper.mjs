@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:58-08:00 (1796106598)
+ *	@Last modified time: 2026-12-01T00:19:49-08:00 (1796113189)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,7 +27,7 @@
 // Node-only EventEmitter resolved in the platform module so node:events stays out of the
 // browser static graph (#123).
 import { EventEmitter, inheritsFrom } from "#helpers/platform";
-import { enrollFront, registryKind } from "#handlers/unified-wrapper/brand-record";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { internals as framePlacementInternals } from "#handlers/frame-placement";
 import {
@@ -56,6 +56,9 @@ import {
 	WeakSet
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, registryKind } = brandRecordInternals("lib/helpers/class-instance-wrapper");
 const { outerCallerCeiling } = framePlacementInternals("lib/helpers/class-instance-wrapper");
 
 /**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:31:39-08:00 (1796106699)
+ *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@
  */
 
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
-import { engineOf } from "#helpers/builtins-join";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -127,6 +127,9 @@ const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrap
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/values");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is

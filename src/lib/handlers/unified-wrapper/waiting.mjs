@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:56-08:00 (1796106596)
+ *	@Last modified time: 2026-12-01T00:07:40-08:00 (1796112460)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { registryKind, delegateFront, enrollFront, objectRoute } from "#handlers/unified-wrapper/brand-record";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -66,6 +66,9 @@ import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-s
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { registryKind, enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/waiting");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -267,10 +270,9 @@ function checkedStandIn(check, value) {
 		handler[trap] = checked(trap);
 	}
 	// A brand call on the stand-in runs the language's member on the value, after the same check every use runs.
-	const standIn =
-		registryKind(value) === undefined
-			? new NativeProxy(value, handler)
-			: enrollFront(value, handler, () => objectRoute({ raw: () => value, gate: () => check() }));
+	const standIn = !standsForData(value)
+		? new NativeProxy(value, handler)
+		: enrollFront(value, handler, () => objectRoute({ raw: () => value, gate: () => check() }));
 	WeakMapMethods.set(PINNED_CODE_MEMBERS, standIn, value);
 	return standIn;
 }
@@ -345,6 +347,36 @@ function standInNode(wrapper, propChain) {
 		node = node[key];
 	}
 	return node;
+}
+
+/**
+ * The registry kind of what a stand-in stands for (see {@link registryKind}), read through the wrappers' own state:
+ * the child each key names (an own data member of the wrapper), never a proxy, a trap or a gate, so a classifier
+ * (`ArrayBuffer.isView`, `Object.prototype.toString`) runs no code of anyone's, starts no load and is refused nothing.
+ * Undefined when the chain can't be followed that way (a node not loaded yet, an accessor, a value no wrapper holds
+ * partway).
+ * @param {object} wrapper - The wrapper the stand-in waits for.
+ * @param {Array<string|symbol>} propChain - The keys read from it.
+ * @returns {string|undefined} The kind.
+ * @private
+ */
+function standInKind(wrapper, propChain) {
+	let current = wrapper;
+	for (let index = 0; ; index++) {
+		const internal = current.____slothletInternal;
+		if (internal.invalid || !internal.state.materialized) return undefined;
+		if (index === propChain.length) return registryKind(internal.impl);
+		let descriptor;
+		try {
+			descriptor = Reflect.getOwnPropertyDescriptor(current, propChain[index]);
+		} catch {
+			return undefined;
+		}
+		if (descriptor === undefined || !("value" in descriptor)) return undefined;
+		const child = resolveWrapper(descriptor.value);
+		if (child === null) return index === propChain.length - 1 ? registryKind(descriptor.value) : undefined;
+		current = child;
+	}
 }
 
 /**
@@ -1677,11 +1709,32 @@ export function WaitingLayer(Base) {
 				};
 				// Once a restart() replaces this wrapper's tree, the waiting proxy forwards to the live tree too (#504).
 				// A brand call on the stand-in goes to what it stands for once the node has loaded, read as a read of the same
-				// path reads it; before that it gets the language's refusal (a brand call answers now, and a load does not).
-				const waitingProxy = delegateFront(waitingTarget, withRestartForwarding(waitingHandler, wrapper, propChain), () => {
+				// path reads it. Before that it gets the language's refusal, as on any Proxy (a brand call answers now, and a
+				// load does not), and starts the load as a member read of the stand-in does, so the next call answers. A
+				// classifier reads the kind through the wrappers' own state: it runs no code, loads nothing and is refused
+				// nothing (standInKind).
+				// A chain that ends on data handed out as it is (a built-in no node fronts) is answered on that object, as the
+				// stand-in's own member read runs on it: the read of the chain already gated it.
+				const resolvedData = () => {
 					const node = standInNode(wrapper, propChain);
 					return node === STAND_IN_UNLOADED ? undefined : node;
-				});
+				};
+				const waitingProxy = enrollFront(waitingTarget, withRestartForwarding(waitingHandler, wrapper, propChain), () => ({
+					...objectRoute({ raw: resolvedData }),
+					forward: () => {
+						const node = standInNode(wrapper, propChain);
+						if (node === STAND_IN_UNLOADED) {
+							const internal = wrapper.____slothletInternal;
+							/* v8 ignore next -- the load's error reaches whoever awaits the node; this start must never be unhandled. */
+							if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight)
+								PromiseMethods.catch(wrapper.___materialize(), () => {});
+							return undefined;
+						}
+						// Raw data answers here (null); a front answers through its own record.
+						return registryKind(node) !== undefined ? null : node;
+					},
+					kind: () => standInKind(wrapper, propChain)
+				}));
 
 				// Register waiting proxy in the global registry so resolveWrapper() can find the
 				// root wrapper from it - mirrors the old .____slothletInternal.wrapper path that

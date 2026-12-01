@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:57-08:00 (1796106597)
+ *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@
 
 import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
-import { delegateFront } from "#handlers/unified-wrapper/brand-record";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { ComponentBase } from "#factories/component-base";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { identityCeilings } from "#handlers/trusted-root";
@@ -65,6 +65,9 @@ import {
 	WeakMap,
 	WeakMapMethods
 } from "#helpers/intrinsics";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { delegateFront } = brandRecordInternals("lib/handlers/version-manager");
 const { markFrameworkInternal, registerVersionDispatcher } = frameworkInternalsInternals("lib/handlers/version-manager");
 
 // `util.inspect` is reached only from the Node-only custom-inspect handlers; in a browser the

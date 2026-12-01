@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:29:55-08:00 (1796106595)
+ *	@Last modified time: 2026-12-01T00:07:39-08:00 (1796112459)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,8 +22,8 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { engineOf } from "#helpers/builtins-join";
-import { registryKind, enrollFront, objectRoute, UNHANDLED } from "#handlers/unified-wrapper/brand-record";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
 import { isNode, util } from "#helpers/platform";
 import { SlothletError } from "#errors";
@@ -79,6 +79,14 @@ import {
 } from "#helpers/intrinsics";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/membrane");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { registryKind, enrollFront, objectRoute, UNHANDLED, standsForData, recordOf, forwardCall, NOT_ANSWERED } = brandRecordInternals(
+	"lib/handlers/unified-wrapper/membrane"
+);
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -1589,6 +1597,10 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 		let method = WeakMapMethods.get(slotMethods, value);
 		if (!method) {
 			const name = engine.name;
+			// On the original, the language's member runs, never a registry wrapper standing for it (#981, SF-9): decided on
+			// the engine's function, it runs that function. The live runtime's `then` still runs as installed (its reactions
+			// are pinned); a function a module supplies is never mapped.
+			const runs = engineOf(value);
 			method = {
 				[name](...args) {
 					if (this !== standIn) return Reflect.apply(value, this, args);
@@ -1596,7 +1608,7 @@ function membrane(maker, owner, original, asNode = false, made = maker.made) {
 					const callsBack = SetMethods.has(SLOT_CALLBACK_METHODS, engine);
 					return out(
 						Reflect.apply(
-							value,
+							runs,
 							original,
 							mapList(args, (arg) => (callsBack ? slotArgument(arg) : handIn(maker, arg)))
 						)
@@ -2124,10 +2136,9 @@ function carrierView(value, reader, slothlet) {
 		};
 		// A brand call on a carrier that is a built-in data object runs the language's member on it, what it answers carried
 		// on as a member read is.
-		view =
-			registryKind(value) === undefined
-				? new NativeProxy(value, carrierHandler)
-				: enrollFront(value, carrierHandler, () => objectRoute({ raw: () => value, hold: carry }));
+		view = !standsForData(value)
+			? new NativeProxy(value, carrierHandler)
+			: enrollFront(value, carrierHandler, () => objectRoute({ raw: () => value, hold: carry }));
 	}
 	if (!byReader) WeakMapMethods.set(CARRIER_VIEWS, value, (byReader = new WeakMap()));
 	WeakMapMethods.set(byReader, reader, view);
@@ -2924,23 +2935,42 @@ function crossView(original, reader, slothlet, from, handed = false) {
 	};
 	// A brand call on a crossing view of a built-in data object runs the language's member on the value, as one of the
 	// language's methods read through the view does (crossEngineMethod): arguments crossed in, results crossed out.
-	const view =
-		registryKind(original) === undefined
-			? new NativeProxy(shadow, CROSSING_HANDLER)
-			: enrollFront(shadow, CROSSING_HANDLER, () => ({
-					kind: () => registryKind(original),
-					method: (prop, fn) => crossEngineMethod(state, fn) ?? undefined,
-					getter: (prop, get) => {
-						if (!crossRunsOnOriginal(state)) return UNHANDLED;
-						let answer;
-						try {
-							answer = Reflect.apply(get, original, []);
-						} catch (error) {
-							throw crossOut(state, error);
-						}
-						return crossOut(state, answer);
+	// A value that is itself a front of this copy (a stand-in of a module's built-in, a class instance's wrapper, a node)
+	// answers through its own record, with the arguments crossed in and what it answers (or throws) crossed out.
+	const view = !standsForData(original)
+		? new NativeProxy(shadow, CROSSING_HANDLER)
+		: enrollFront(shadow, CROSSING_HANDLER, () => ({
+				kind: () => {
+					const record = recordOf(original);
+					return record === undefined ? registryKind(original) : Reflect.apply(record.kind, record, []);
+				},
+				answer: (key, args, front) => {
+					if (recordOf(original) === undefined) return NOT_ANSWERED;
+					let answer;
+					try {
+						answer = forwardCall(
+							original,
+							front,
+							key,
+							mapList(args, (arg) => crossIn(state, arg))
+						);
+					} catch (error) {
+						throw crossOut(state, error);
 					}
-				}));
+					return answer === UNHANDLED ? answer : crossOut(state, answer);
+				},
+				method: (prop, fn) => crossEngineMethod(state, fn) ?? undefined,
+				getter: (prop, get) => {
+					if (!crossRunsOnOriginal(state)) return UNHANDLED;
+					let answer;
+					try {
+						answer = Reflect.apply(get, original, []);
+					} catch (error) {
+						throw crossOut(state, error);
+					}
+					return crossOut(state, answer);
+				}
+			}));
 	state.view = view;
 	WeakMapMethods.set(CROSSING_STATES, shadow, state);
 	WeakMapMethods.set(CROSSINGS, view, state);
