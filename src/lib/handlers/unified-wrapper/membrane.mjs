@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:36:40-08:00 (1796135800)
+ *	@Last modified time: 2026-12-01T08:31:01-08:00 (1796142661)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,9 +85,19 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/membrane");
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
-const { registryKind, enrollFront, objectRoute, UNHANDLED, standsForData, recordOf, forwardCall, NOT_ANSWERED } = brandRecordInternals(
-	"lib/handlers/unified-wrapper/membrane"
-);
+const {
+	registryKind,
+	enrollFront,
+	objectRoute,
+	UNHANDLED,
+	standsForData,
+	recordOf,
+	forwardCall,
+	forwardConstruct,
+	isBufferKind,
+	viewConstructor,
+	NOT_ANSWERED
+} = brandRecordInternals("lib/handlers/unified-wrapper/membrane");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -2211,6 +2221,9 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 	};
 	// A brand call on the stand-in of a built-in data object runs the language's member on the object, as an engine
 	// method read from the stand-in does (slotMethod): arguments handed in to the module, results handed out as its.
+	// A static whose receiver is argument 0 (`Atomics.*`) runs the same way with the object there, as reading or writing
+	// the element through the stand-in does; a typed array or `DataView` built over a buffer is built over the buffer
+	// itself, as in plain JavaScript (the stand-in reads and writes the object through).
 	standIn =
 		registryKind(original) === undefined
 			? new NativeProxy(shadow, handler)
@@ -2220,7 +2233,19 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 						const method = slotMethod(fn, null);
 						return method === fn ? undefined : method;
 					},
-					getter: (prop, get) => out(Reflect.apply(get, original, []))
+					getter: (prop, get) => out(Reflect.apply(get, original, [])),
+					static: (entry, args) => {
+						const handed = copyList(handInAll(maker, args));
+						handed[0] = original;
+						return out(Reflect.apply(entry.fn, undefined, handed));
+					},
+					construct: (name, args, newTarget) => {
+						const native = viewConstructor(name);
+						if (native === undefined || !isBufferKind(registryKind(original))) return UNHANDLED;
+						const handed = copyList(handInAll(maker, args));
+						handed[0] = original;
+						return Reflect.construct(native, handed, newTarget);
+					}
 				}));
 	WeakMapMethods.set(made, original, standIn);
 	WeakMapMethods.set(STAND_IN_RECORDS, standIn, inRun === null ? { maker, owner, original } : { maker, owner, original, snap: inRun });
@@ -3293,6 +3318,36 @@ function crossView(original, reader, slothlet, from, handed = false) {
 						throw crossOut(state, error);
 					}
 					return crossOut(state, answer);
+				},
+				// A static whose receiver is argument 0 (`Atomics.*`) runs on the value as the language's methods read through
+				// the view do (crossEngineMethod): the rest of its arguments crossed in, what it answers crossed out.
+				static: (entry, args) => {
+					if (!crossRunsOnOriginal(state)) return UNHANDLED;
+					const handed = mapList(args, (arg) => crossIn(state, arg));
+					handed[0] = original;
+					let answer;
+					try {
+						answer = Reflect.apply(entry.fn, undefined, handed);
+					} catch (error) {
+						throw crossOut(state, error);
+					}
+					return crossOut(state, answer);
+				},
+				// A typed array or `DataView` built over the buffer is built over the buffer itself, as in plain JavaScript: the
+				// reader's own object over memory it reads and writes through the view anyway. A value that is itself a front
+				// of this copy builds through its own record.
+				construct: (name, args, newTarget) => {
+					const native = viewConstructor(name);
+					if (native === undefined) return UNHANDLED;
+					const handed = mapList(args, (arg, index) => (index === 0 ? arg : crossIn(state, arg)));
+					try {
+						if (recordOf(original) !== undefined) return forwardConstruct(original, state.view, name, handed, newTarget);
+						if (!isBufferKind(registryKind(original)) || !crossRunsOnOriginal(state)) return UNHANDLED;
+						handed[0] = original;
+						return Reflect.construct(native, handed, newTarget);
+					} catch (error) {
+						throw crossOut(state, error);
+					}
 				}
 			}));
 	state.view = view;

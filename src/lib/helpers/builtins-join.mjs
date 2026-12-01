@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:34:48-08:00 (1796142888)
+ *	@Last modified time: 2026-12-01T08:31:03-08:00 (1796142663)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,8 +28,8 @@
  * @internal
  */
 
-import { accessClasses, internals as registryInternals } from "#helpers/builtins-registry";
-import { builtinsRegistry, NativeProxy } from "#helpers/intrinsics";
+import { accessClasses, canonicalKey, internals as registryInternals } from "#helpers/builtins-registry";
+import { builtinsRegistry, NativeProxy, Reflect, Objects, Arrays } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 import FAMILIES from "#patches/builtins/index";
 
@@ -62,6 +62,41 @@ export const UNHANDLED = BUILTINS === null ? { __proto__: null } : BUILTINS.UNHA
  * @internal
  */
 const ACCESS = accessClasses(FAMILIES);
+
+/**
+ * Each canonical key whose member calls back a function argument (`forEach`, a typed array's `map` or `sort`,
+ * `getOrInsertComputed`), with that argument's index, from the `callbacks` of this copy's family files: a frozen
+ * null-prototype object. A function passed to any other member, or at any other index, is a value the member stores or
+ * looks up (a `Map` key, a `Set` member), never a callback.
+ * @type {Readonly<Record<string, number>>}
+ * @internal
+ */
+const CALLBACKS = callbackArguments(FAMILIES);
+
+/**
+ * The callback argument of each member a family table lists one for (see {@link CALLBACKS}).
+ * @param {Array<*>} families - The table: host entries, or lists of them.
+ * @returns {Readonly<Record<string, number>>} Canonical key → argument index.
+ * @private
+ */
+function callbackArguments(families) {
+	const out = { __proto__: null };
+	const add = (entry) => {
+		if (entry === null || typeof entry !== "object" || typeof entry.host !== "string") return;
+		const callbacks = entry.callbacks;
+		if (callbacks === undefined || callbacks === null) return;
+		for (let ofIndex = 0, keys = Reflect.ownKeys(callbacks); ofIndex < keys.length; ofIndex++) {
+			const index = callbacks[keys[ofIndex]];
+			if (typeof index === "number") out[canonicalKey(entry.host, keys[ofIndex])] = index;
+		}
+	};
+	for (let index = 0; index < families.length; index++) {
+		const item = families[index];
+		if (Arrays.isArray(item)) for (let at = 0; at < item.length; at++) add(item[at]);
+		else add(item);
+	}
+	return Objects.freeze(out);
+}
 
 /**
  * The language's function behind a registry wrapper (a method, getter or constructor); anything else as it is.
@@ -111,7 +146,7 @@ export function internals(consumer) {
 		])
 	)
 		throw ownBindingsRefusal("lib/helpers/builtins-join", import.meta.url);
-	return { ACCESS, BUILTINS, engineOf, front, registryFile, UNHANDLED };
+	return { ACCESS, BUILTINS, CALLBACKS, engineOf, front, registryFile, UNHANDLED };
 }
 
 /**

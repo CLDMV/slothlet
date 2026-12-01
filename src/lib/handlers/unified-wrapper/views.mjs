@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:36:41-08:00 (1796135801)
+ *	@Last modified time: 2026-12-01T09:13:55-08:00 (1796145235)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -84,6 +84,7 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/views")
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const {
+	callbackOfMember,
 	registryKind,
 	delegateFront,
 	enrollFront,
@@ -922,14 +923,20 @@ function selfDataView(value, reader, slothlet, parts, through) {
 				for (const entry of setValues(raw)) listPush(copy, held(entry));
 				return Reflect.apply(fn, setFrom(copy), args);
 			}
-			// A key is looked up as the object holds it, so a view of one is unwrapped; what follows a callback (its
-			// `this`) is handed on as the caller gave it.
-			let afterCallback = false;
-			const passed = mapList(args, (arg) => {
-				if (afterCallback) return arg;
+			// A key is looked up as the object holds it, so a view of one is unwrapped. Only the argument the member calls
+			// back is a callback, handed its values as the view holds them: a function passed as a key, a member or a value
+			// is stored and looked up as passed. A kind the family files don't list (a promise) calls back the first
+			// function it is handed. What follows the callback (its `this`) is handed on as the caller gave it.
+			let callback = callbackOfMember(raw, prop);
+			if (callback === undefined) {
+				callback = -1;
+				for (let index = 0; index < args.length && callback < 0; index++)
+					if (typeof unwrapSelfView(args[index]) === "function") callback = index;
+			}
+			const passed = mapList(args, (arg, index) => {
+				if (callback >= 0 && index > callback) return arg;
 				const unwrapped = unwrapSelfView(arg);
-				if (typeof unwrapped !== "function") return unwrapped;
-				afterCallback = true;
+				if (index !== callback || typeof unwrapped !== "function") return unwrapped;
 				return function (...values) {
 					return Reflect.apply(unwrapped, this, mapList(values, callbackArg));
 				};
