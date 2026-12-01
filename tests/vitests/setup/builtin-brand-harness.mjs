@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:38:38-08:00 (1796103518)
+ *	@Last modified time: 2026-11-30T22:21:16-08:00 (1796106076)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -116,7 +116,11 @@ export async function runRoute(api, rows, row, route) {
 	if (route.who !== "host") {
 		if (!route.run) return await api[route.who].brand(row, route.route);
 		// Each half in a run of its own: a run keeps the copy it wrote to until it ends.
+		// A run reads the instance as it was when the run started, so reset from the host
+		// before each run opens; a reset made by the owner inside the run isn't seen by it.
+		await api.owner.reset(row.kind);
 		const member = await api.slothlet.context.run({ brandRow: row.id }, () => api[route.who].brand(row, route.route, "member"));
+		await api.owner.reset(row.kind);
 		const brand = await api.slothlet.context.run({ brandRow: row.id }, () => api[route.who].brand(row, route.route, "brand"));
 		return { ...member, ...brand };
 	}

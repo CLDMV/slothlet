@@ -86,7 +86,19 @@ import {
 	String,
 	BigInt,
 	Uint8Array,
-	WeakRef
+	Int8Array,
+	Uint8ClampedArray,
+	Int16Array,
+	Uint16Array,
+	Int32Array,
+	Uint32Array,
+	Float16Array,
+	Float32Array,
+	Float64Array,
+	BigInt64Array,
+	BigUint64Array,
+	WeakRef,
+	capturedDescriptor
 } from "#helpers/intrinsics";
 
 /**
@@ -147,21 +159,22 @@ const HOST_ROOTS = new Map();
 		Symbol,
 		BigInt,
 		Object: NativeObject,
-		Atomics: globalThis.Atomics,
+		// The namespace object itself: the registry wraps its keys, never the binding.
+		Atomics: capturedDescriptor(globalThis, "Atomics")?.value,
 		"%TypedArray%": TypedArray,
 		TypedArray,
-		Int8Array: globalThis.Int8Array,
+		Int8Array,
 		Uint8Array,
-		Uint8ClampedArray: globalThis.Uint8ClampedArray,
-		Int16Array: globalThis.Int16Array,
-		Uint16Array: globalThis.Uint16Array,
-		Int32Array: globalThis.Int32Array,
-		Uint32Array: globalThis.Uint32Array,
-		Float16Array: globalThis.Float16Array,
-		Float32Array: globalThis.Float32Array,
-		Float64Array: globalThis.Float64Array,
-		BigInt64Array: globalThis.BigInt64Array,
-		BigUint64Array: globalThis.BigUint64Array
+		Uint8ClampedArray,
+		Int16Array,
+		Uint16Array,
+		Int32Array,
+		Uint32Array,
+		Float16Array,
+		Float32Array,
+		Float64Array,
+		BigInt64Array,
+		BigUint64Array
 	};
 	for (let index = 0, names = Reflect.ownKeys(roots); index < names.length; index++) {
 		const root = roots[names[index]];
