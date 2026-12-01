@@ -1,0 +1,234 @@
+# Built-ins on API Values
+
+An api node, a view of another module's value, and the values a run reads through `self` are Proxies. Many of the language's own members check the object they are called on for an internal slot, and a Proxy has none of its target's slots: `Map.prototype.get.call(proxy, key)` throws, and `ArrayBuffer.isView(proxy)` answers `false`, whatever the Proxy stands for. While an instance is up, slothlet wraps those members so they answer on an api value as they do on the value itself, under the permission rules of the path the value was reached at.
+
+## Table of Contents
+
+- [What works](#what-works)
+- [Who may do what](#who-may-do-what)
+- [Lazy nodes](#lazy-nodes)
+- [Constructors over api values](#constructors-over-api-values)
+- [`Object.prototype.toString`](#objectprototypetostring)
+- [How the wrappers are installed](#how-the-wrappers-are-installed)
+- [What other code sees](#what-other-code-sees)
+- [Mocks and fake timers](#mocks-and-fake-timers)
+- [Frozen built-ins](#frozen-built-ins)
+- [Other realms](#other-realms)
+- [Other copies of slothlet](#other-copies-of-slothlet)
+- [Runs](#runs)
+- [What is not covered](#what-is-not-covered)
+- [Cost](#cost)
+
+---
+
+## What works
+
+A file whose default export is a built-in data object is an api node of its own, and a node is a Proxy:
+
+```javascript
+// api/cache/entries.mjs
+export default new Map([["k", 1]]);
+
+// api/cache/stamp.mjs
+export default new Date(0);
+
+// api/cache/failure.mjs
+export default new Error("boom");
+```
+
+Each call answers on the node as it does on the value:
+
+| Call                                                                        | On the value | On the api node (`api.cache.…`)  |
+| --------------------------------------------------------------------------- | ------------ | -------------------------------- |
+| `Map.prototype.get.call(entries, "k")`                                      | `1`          | `1`                              |
+| `Reflect.getOwnPropertyDescriptor(Map.prototype, "size").get.call(entries)` | `1`          | `1`                              |
+| `Date.prototype.getTime.call(stamp)`                                        | `0`          | `0`                              |
+| `Error.isError(failure)`                                                    | `true`       | `true`                           |
+| `new Date(stamp).getTime()`                                                 | `0`          | `0`                              |
+| `util.types.isMap(entries)`                                                 | `true`       | `false` (not covered, see below) |
+| `util.types.isProxy(entries)`                                               | `false`      | `true`                           |
+
+In 3.x the brand calls above threw a `TypeError` and the classifiers answered `false`, as they do for any Proxy.
+
+The members covered, by kind of object:
+
+| Kind                               | Members                                                                                                                                                                                                                                       |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Map`, `Set`                       | every method and `size`, the `Set` comparisons (`union`, `isSubsetOf`, …) and `getOrInsert` / `getOrInsertComputed` where the engine has them                                                                                                 |
+| `WeakMap`, `WeakSet`, `WeakRef`    | `get`, `set`, `has`, `delete`, `add`, `deref`, `getOrInsert`, `getOrInsertComputed`                                                                                                                                                           |
+| `Date`                             | every method except `toJSON` and `[Symbol.toPrimitive]` (both read the object through its own members and need no wrapper)                                                                                                                    |
+| Boxed primitives                   | `toString` and `valueOf` of `Boolean`, `Number`, `String`, `Symbol` and `BigInt`, `Number`'s `toFixed` / `toExponential` / `toPrecision` / `toLocaleString`, `BigInt`'s `toLocaleString`, `Symbol`'s `description` and `[Symbol.toPrimitive]` |
+| `RegExp`                           | `exec`, `compile` and the flag getters (`source`, `global`, `ignoreCase`, `multiline`, `dotAll`, `hasIndices`, `sticky`, `unicode`, `unicodeSets`)                                                                                            |
+| `ArrayBuffer`, `SharedArrayBuffer` | `slice`, `resize`, `transfer`, `transferToFixedLength`, `grow` and the getters (`byteLength`, `maxByteLength`, `resizable`, `growable`, `detached`)                                                                                           |
+| Typed arrays                       | every method of `%TypedArray%.prototype` and its getters (`buffer`, `byteLength`, `byteOffset`, `length`), `Uint8Array`'s base64 and hex methods                                                                                              |
+| `DataView`                         | every `get…` / `set…` method and its getters                                                                                                                                                                                                  |
+| `Atomics`                          | every function that takes a typed array, decided by that argument                                                                                                                                                                             |
+| Classifiers                        | `ArrayBuffer.isView`, `Error.isError`, the typed-array `[Symbol.toStringTag]` getter, `Object.prototype.toString` (see [below](#objectprototypetostring))                                                                                     |
+| Constructors                       | `Date`, `DataView` and the twelve typed-array constructors (see [Constructors over api values](#constructors-over-api-values))                                                                                                                |
+
+Members that read the object through its own members already work on a Proxy and are left as they are: the `String.prototype` methods other than `toString` and `valueOf`, `RegExp.prototype.test`, `flags`, `toString` and the `Symbol.match` family, `Date.prototype.toJSON` and `[Symbol.toPrimitive]`, the typed arrays' `toString`. `Array.isArray` sees through a Proxy by itself. `Map`, `Set`, `WeakMap`, `WeakSet` and `RegExp` are not wrapped as constructors: `new Map(node)` and `new Set(node)` read the node through its iterator, which now answers.
+
+The same holds for every place slothlet hands out a Proxy over a built-in value: an api node, a view another module is handed ([PERMISSIONS.md](./PERMISSIONS.md#values-that-cross-between-modules)), a member read through `self`, a value inside a run, a class instance's wrapper, a member of `api.slothlet`. On a browser it works as in Node.
+
+## Who may do what
+
+A brand call on an api value is that value's own member call, decided the same way and refused with the same error: `Map.prototype.set.call(view, "k", 1)` is checked exactly as `view.set("k", 1)` is, `Atomics.store(view, 0, 5)` exactly as `view[0] = 5`. With the permission system off nothing is refused, as nothing is for the member call. A classifier answers only what kind of object the value is, with no read check, and runs no code. The rules are in [PERMISSIONS.md](./PERMISSIONS.md#built-in-methods-called-on-api-values).
+
+## Lazy nodes
+
+A lazy node that has not loaded yet has no value to answer from. A brand call on it throws, as it does on any Proxy, and starts the load, as reading a member of it does; once the node has loaded, the same call answers. `await` the node first:
+
+```javascript
+const api = await slothlet({ base: "./api", mode: "lazy" });
+
+Map.prototype.get.call(api.cache.entries, "k"); // TypeError, and the load starts
+await api.cache.entries;
+Map.prototype.get.call(api.cache.entries, "k"); // 1
+```
+
+Plain JavaScript has no unloaded state, so this is the one place a lazy node answers differently from an eager one. A classifier never loads anything: on an unloaded node `ArrayBuffer.isView(node)` is `false` and `Object.prototype.toString.call(node)` is not the value's tag, and once the node has loaded both answer as for the value. See [LIFECYCLE.md](./LIFECYCLE.md#built-in-methods-called-on-a-stand-in).
+
+## Constructors over api values
+
+`Date`, `DataView` and the twelve typed-array constructors are wrapped too, as their global binding and as their `prototype.constructor`, so the constructor read off a value (`view.constructor`) is the same function as the global one.
+
+| Code                                        | Plain JavaScript                   | Over an api value                                                                                                                                                                                                                    |
+| ------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `new Uint8Array(bytes)` (a typed array)     | a copy of the elements             | a copy of the elements, a real `Uint8Array` the caller owns                                                                                                                                                                          |
+| `new Uint8Array(buffer)` (an `ArrayBuffer`) | a typed array over the same memory | the same, for the host, for a module that may write the buffer, and with the permission system off; a read-only view over the memory for any other module ([PERMISSIONS.md](./PERMISSIONS.md#built-in-methods-called-on-api-values)) |
+| `new DataView(buffer)`                      | a view of the same memory          | as for `new Uint8Array(buffer)`                                                                                                                                                                                                      |
+| `new Date(stamp)`                           | a new `Date` with the same time    | a new, real `Date` with the same time                                                                                                                                                                                                |
+
+A `SharedArrayBuffer` behaves as an `ArrayBuffer` here. A subclass (`class Bytes extends Uint8Array`) and `Reflect.construct` with another `new.target` work as in plain JavaScript, except for a module that gets the read-only view, which is refused them.
+
+## `Object.prototype.toString`
+
+<!-- S-B pending: variant (a), Object.prototype.toString wrapped. Keep (a) or (b) and delete the other. -->
+
+`Object.prototype.toString` is wrapped as a classifier. On an api value it answers the tag of what the value is, so a node of a date reads `[object Date]`, of an error `[object Error]`, of a boxed string `[object String]`, of a typed array `[object Uint8Array]`, and of a `Map` `[object Map]`, as on the values. On every other object it answers as the language does.
+
+One thing changes for every object in the process while an instance is up: V8 writes the object in its own error messages as `#<Map>` only when `Object.prototype.toString` is the language's own, and as `[object Map]` otherwise. So while an instance is up, `Map.prototype.get.call(new Set())` throws `Method Map.prototype.get called on incompatible receiver [object Set]` instead of `… receiver #<Set>`. A test that compares such a message word for word sees the difference; the error's class is unchanged.
+
+<!-- S-B pending: end of variant (a) -->
+
+<!-- S-B pending: variant (b), Object.prototype.toString not wrapped. Keep (a) or (b) and delete the other. -->
+
+`Object.prototype.toString` is not wrapped. A `Map`, a `Set`, a typed array and the other kinds whose prototype carries a `Symbol.toStringTag` read their tag through the node, so a node of a `Map` reads `[object Map]` and of a typed array `[object Uint8Array]`, as on the values. A date, an error and a boxed primitive take their tag from an internal slot, which a Proxy does not have, so a node of one reads `[object Object]`, as in 3.x. Use `Error.isError(node)`, `node instanceof Date` or a brand call to tell them apart. V8's error messages are unchanged.
+
+<!-- S-B pending: end of variant (b) -->
+
+## How the wrappers are installed
+
+There is one set of wrappers in the process, shared by every instance of every copy of slothlet:
+
+- **Made once.** The first copy of slothlet to load records the built-ins as it finds them, and the wrappers are made from that record the first time an instance comes up. They are kept for the life of the process, so every later cycle installs the same functions.
+- **Installed while any instance is up.** The wrappers go on when the first instance loads and come off when the last instance of any copy shuts down, or is garbage collected without a shutdown ([LIFECYCLE.md](./LIFECYCLE.md#instance-events)). A reload or a restart never takes them off in between. There is no option to turn them off: they are installed in every permission mode.
+- **Only what changed is put back.** At the end of a cycle each member gets back exactly what it held before, and only where it still holds the wrapper. A member some other code replaced while an instance was up keeps that replacement. A member that holds something else when an instance comes up is left alone for that cycle.
+- **Everything else runs untouched.** A wrapper first looks its receiver up in a private table of the Proxies slothlet made. For any other object it calls the language's member with the same receiver and arguments: the same answer, the same error. It reads nothing off the receiver and runs none of its code.
+
+`await api.slothlet.shutdown()` on the last instance therefore leaves every built-in as it was before the first instance loaded, apart from what other code changed meanwhile.
+
+## What other code sees
+
+While an instance is up:
+
+- **The functions are different objects.** `Map.prototype.get` is not the function a library captured before slothlet loaded. Its `name`, `length` and constructibility are the original's, and `String(Map.prototype.get)` reads `function get() { [native code] }`, as `String(Date)` reads `function Date() { [native code] }`. `util.types.isProxy(Date)` stays `false`.
+- **A constructor's statics are accessors.** `Date.now`, `Uint8Array.from` and the other statics work and can be replaced, but `Object.getOwnPropertyDescriptor(Date, "now")` reports `get` and `set` rather than `value` and `writable`.
+- **Stack traces carry one more frame** in slothlet's `builtins-registry.mjs` for a call through a wrapped member.
+- **`Object.prototype.toString`** answers as described [above](#objectprototypetostring).
+
+The wrappers belong to a frozen object at `globalThis[Symbol.for("cldmv.slothlet.builtins")]`, which every copy of slothlet in the realm shares. Code outside slothlet can ask it:
+
+```javascript
+const builtins = globalThis[Symbol.for("cldmv.slothlet.builtins")];
+
+builtins.status(); // { installed: true, unavailable: [], cycle: 1, … }
+builtins.isWrapper(Map.prototype.get); // true while an instance is up
+builtins.engineOf(Map.prototype.get); // the language's Map.prototype.get
+builtins.original(Map.prototype, "get"); // its property descriptor, as the first copy found it
+builtins.isOriginal(globalThis, "setTimeout", fn); // whether fn is the setTimeout the first copy found
+```
+
+`original()` answers only for the members this page covers. The entry points slothlet wraps for its own reasons (the function constructors, `eval`, `vm`, the timers, `queueMicrotask`, `structuredClone`, `Promise.prototype.then`, `Function.prototype.toString`, the emitter and observer members) are answered only by `isOriginal()`, which says whether a function is the one the first copy found and never hands that function out. The registry's other members are how copies of slothlet share it, and are not meant for other code.
+
+## Mocks and fake timers
+
+`vi.spyOn(Date, "now")` and `vi.useFakeTimers()` keep working:
+
+| What the test does                                   | While an instance is up                                                                                                                                                                          | After the last instance shuts down                                                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| spies on `Date.now` before the first instance loads  | `Date.now()` reaches the spy                                                                                                                                                                     | `Date.now()` reaches the spy; `mockRestore()` puts the language's back                                                               |
+| spies on `Date.now` while an instance is up          | `Date.now()` reaches the spy                                                                                                                                                                     | `Date.now()` is the language's again until the next instance loads, which reaches the spy again; `mockRestore()` removes it for good |
+| `vi.useFakeTimers()` before the first instance loads | the fake `Date` stays the global `Date`: slothlet leaves the binding and `Date.prototype.constructor` alone and `status().unavailable` names them (`Date.prototype`'s methods are still wrapped) | as before                                                                                                                            |
+| `vi.useFakeTimers()` while an instance is up         | the fake `Date` answers; `vi.useRealTimers()` puts the wrapper back                                                                                                                              | the fake stays until `vi.useRealTimers()`, which puts the wrapper back; the next cycle takes it back down at its end                 |
+
+The one difference from a process without slothlet is the second row: a spy put on `Date.now` while an instance is up is not reached between the last shutdown and the `mockRestore()`. Slothlet's own clock is separate: a test with fake timers moves it with the `clock` option ([CONFIGURATION.md](./CONFIGURATION.md#clock)).
+
+## Frozen built-ins
+
+Before it writes anything, slothlet checks each group of members (one prototype's members, or one constructor's global binding with its `prototype.constructor`). A group with a member it cannot replace (a frozen prototype, a member made read-only and non-configurable, a binding a test framework holds) is left entirely as it is for that cycle, and `status().unavailable` names it:
+
+```javascript
+Object.freeze(Date.prototype);
+const api = await slothlet({ base: "./api" });
+
+globalThis[Symbol.for("cldmv.slothlet.builtins")].status().unavailable; // ["Date.prototype", "globalThis.Date"]
+Date.prototype.getTime.call(api.cache.stamp); // TypeError, as on any Proxy
+Map.prototype.get.call(api.cache.entries, "k"); // 1: the other groups are installed
+```
+
+A host that freezes every built-in before slothlet loads (a `lockdown()` in the SES style) gets no wrappers at all: nothing is changed, and brand calls on api values refuse as in 3.x. Everything else slothlet does works the same.
+
+## Other realms
+
+- **Worker threads** have their own global object, so a copy of slothlet loaded in a worker has its own wrappers, installed and counted for that worker's instances only. `Atomics` through a node in one worker acts on the `SharedArrayBuffer` itself, which other workers see as usual.
+- **A `vm` context, an `iframe` or a `ShadowRealm`** has built-ins of its own, which slothlet never changes. A node passed into one fails that realm's brand checks, as any Proxy does. A copy of slothlet loaded inside such a realm wraps that realm's built-ins for its own instances.
+- `vm.runInThisContext` and a `vm.SourceTextModule` linked in the main context run in the main realm and see its wrappers.
+
+## Other copies of slothlet
+
+- **Two 4.x copies** (a package and a dependency each with its own `@cldmv/slothlet`) share the one set of wrappers. Whichever loads first records the built-ins; the second takes that record. A brand call made in one copy's file on the other copy's node answers under the other copy's rules. The wrappers stay until the last instance of either copy is gone, whatever the load and shutdown order.
+- **The first copy fixes the wrappers for the process.** A later, newer copy gets brand answers only for the kinds the first copy wraps; a member an engine adds later to a covered prototype is wrapped by every copy and answered once a copy knows it.
+- **A 3.x copy** knows nothing of the wrappers. Its instances do not keep them installed, its nodes refuse brand calls as they always did, and it keeps working while the wrappers are up and after they come off, in either load order.
+
+## Runs
+
+Inside a `run()` or `scope()`, a `Map`, `Set`, `Date`, typed array and the like is the run's own real copy, made on its first read ([CONTEXT-PROPAGATION.md](./CONTEXT-PROPAGATION.md)), so brand calls on it answer as on any object. A copy of a resizable `ArrayBuffer` is resizable to the same `maxByteLength`. A typed array or `DataView` over a `SharedArrayBuffer` is copied into new shared memory, so `Atomics.wait` works on the copy as it does on the original. A `WeakMap`, `WeakSet` or `WeakRef` cannot be copied, so a run reads the object itself, as a view for a module that may not write it; brand calls on that view follow the view's rules, as outside a run.
+
+## What is not covered
+
+- **Functions of the host platform that check a slot themselves**: `TextDecoder.prototype.decode`, `fs.write`, `crypto` functions, `Blob`, `Response`, `WebAssembly.compile`, transfer lists of `postMessage`. They refuse an api value as they refuse any Proxy. Copy what they need first: `new TextDecoder().decode(api.cache.bytes.slice())`. `Buffer.from(node)` reads the node as an array-like and works.
+- **`util.types.isMap(node)` and the other `util.types` checks** answer for the Proxy (`false`).
+- **A built-in member captured before the first instance loaded** (`const get = Map.prototype.get` at a library's top level) is the language's own and refuses a Proxy.
+- **`Promise.prototype.then.call(promiseView)`** throws, as for any Proxy; `await`, `promiseView.then()` and `Promise.all` work.
+- **An iterator prototype's `next` called directly on an iterator view** (`MapIteratorPrototype.next.call(it)`). `it.next()` and `for…of` work.
+- **`FinalizationRegistry` and `Intl` objects.**
+- **A member another library replaced** while an instance was up, until it puts the wrapper back.
+- **A lazy node that has not loaded** ([above](#lazy-nodes)).
+- **Another realm's built-ins** ([above](#other-realms)).
+
+## Cost
+
+While an instance is up, every call of a wrapped member pays one table lookup, on every object in the process, api value or not. On Node 26 that is a few nanoseconds: `map.get(k)` 2.2 → 6.1 ns, `set.has(v)` 1.8 → 5.7 ns, `dataView.getUint8(0)` 0.2 → 3.0 ns, `date.getTime()` 0.2 → 8.9 ns, `new Uint8Array(buffer)` 9.1 → 11.9 ns.
+
+Some operations stay slower for the life of the process once any instance has been up, even after every instance has shut down, because V8 does not take back the fast paths it gives up when a built-in is replaced:
+
+| Operation (Node 26)           | After the first instance                            |
+| ----------------------------- | --------------------------------------------------- |
+| `str.replace(regexp, …)`      | about 11× (`str.replace(/-/g, "+")` 130 → 1,484 ns) |
+| `str.replaceAll(regexp, …)`   | about 14×                                           |
+| `str.split(regexp)`           | about 10×                                           |
+| `str.match(regexp)`           | about 5×                                            |
+| `[...str.matchAll(regexp)]`   | about 2×                                            |
+| `regexp.flags`                | about 16×                                           |
+| `[...set]`, `Array.from(set)` | about 10×                                           |
+| `new Set(set)`                | about 5×                                            |
+| `new Set(array)`              | 1.8–3.3×                                            |
+| `set.union(other)`            | about 1.6×                                          |
+| `typedArray.subarray()`       | about 2.6×                                          |
+| `typedArray.slice()`          | about 2×                                            |
+| `new Map(entries)`            | about 1.9× (+63 ns)                                 |
+
+A string pattern (`str.replace("-", "+")`) is unaffected, and every other operation returns to its speed once the last instance shuts down.
+
+<!-- Node 24 figures, and the cost gate's Node 26 figures, replace or join this table before release. -->

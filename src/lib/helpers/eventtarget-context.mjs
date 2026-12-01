@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:32:21-08:00 (1796103141)
+ *	@Last modified time: 2026-12-01T03:23:32-08:00 (1796124212)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,7 +96,7 @@ let lingeringRemove = null;
 /**
  * What to tell once {@link lingeringRemove} has put back what it wrapped: the patch manager's `settled` for this
  * patch (see `helpers/patch-system`), handed to {@link disableEventTargetPatching}. Null when nothing waits on it.
- * @type {(function(): void)|null}
+ * @type {?function(): void}
  * @private
  */
 let lingeringSettled = null;

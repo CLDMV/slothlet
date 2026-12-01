@@ -255,6 +255,31 @@ Keeping flows apart in every mode needs a hook that Node runs for every promise 
 
 A process with only live instances still makes no `async_hooks` hook and no `AsyncLocalStorage`. If another library in the process also installs hooks, both run.
 
+### Built-ins answer on api values
+
+- v3: an api node and a view another module is handed are Proxies, so the language's members that check an internal slot refused them: `Map.prototype.get.call(api.cache.entries, key)` and `Date.prototype.getTime.call(node)` threw a `TypeError`, and `ArrayBuffer.isView(node)` and `Error.isError(node)` answered `false`.
+- v4: while any instance is up, slothlet wraps those members (the `Map`, `Set`, weak collection, `Date`, `RegExp`, buffer, typed-array, `DataView` and boxed-primitive members, `Atomics`, `ArrayBuffer.isView`, `Error.isError`, `Object.prototype.toString`, and the `Date`, `DataView` and typed-array constructors), so they answer on an api value as on the value behind it. With the permission system on, each call is held to the same rule as the value's own member call. A lazy node that has not loaded still refuses them and starts loading; await it first. The full list, and what is not covered (`util.types`, `TextDecoder`, `fs.write`, other realms), is in [BUILTINS.md](./BUILTINS.md).
+- One set of wrappers serves every instance of every copy of slothlet in the process. It goes on with the first instance and comes off with the last, putting back exactly what each member held. While it is on, `Map.prototype.get` and the other wrapped members are not the functions a library captured before slothlet loaded, a constructor's statics (`Date.now`) are accessors, and stack traces through them carry one frame in slothlet's `builtins-registry.mjs`. A test that spies on `Date.now` or installs fake timers keeps working; the one difference is in [BUILTINS.md](./BUILTINS.md#mocks-and-fake-timers).
+- Once any instance has been up, regular-expression `replace` / `replaceAll` / `split` / `match`, spreading or copying a `Set`, typed-array `slice` / `subarray` and `new Map(entries)` stay slower for the life of the process, even after every instance has shut down (regex `replace` with a RegExp pattern about 11× on Node 26). The figures are in [BUILTINS.md](./BUILTINS.md#cost).
+- The wrapped `structuredClone`, `Function.prototype.toString` and `Promise.prototype.then` no longer carry `Symbol.for("slothlet.clone.original")`, `Symbol.for("slothlet.functionSource.original")` or `Symbol.for("slothlet.promise.originalThen")`. They were internal and are gone; code should not read them. `globalThis[Symbol.for("cldmv.slothlet.builtins")].isOriginal(host, key, fn)` tells whether a function is the platform's own ([BUILTINS.md](./BUILTINS.md#what-other-code-sees)).
+
+<!-- S-B pending: variant (a), Object.prototype.toString wrapped. Keep (a) or (b) and delete the other. -->
+
+- `Object.prototype.toString.call(node)` answers the value's tag for every kind, `[object Date]`, `[object Error]` and `[object String]` included, where v3 answered `[object Object]` for those three. While an instance is up, V8's error messages write any object as `[object Map]` rather than `#<Map>` (`Method Map.prototype.get called on incompatible receiver [object Set]`); a test that compares such a message word for word needs the new text.
+
+<!-- S-B pending: end of variant (a) -->
+
+<!-- S-B pending: variant (b), Object.prototype.toString not wrapped. Keep (a) or (b) and delete the other. -->
+
+- `Object.prototype.toString` is not wrapped: a node of a date, an error or a boxed primitive still answers `[object Object]`, as in v3. Use `Error.isError(node)` or `instanceof` instead.
+
+<!-- S-B pending: end of variant (b) -->
+
+### An instance dropped without `shutdown()` is collected
+
+- v3: process-wide state (the capability check, the context store, the wrappers of the modules' functions, load records) could keep an instance alive, so one dropped without `shutdown()` stayed in memory, with the built-ins it patched, for the life of the process.
+- v4: once nothing holds its api, the instance is garbage collected, and what slothlet kept for it goes with it, the patched built-ins included once no other instance holds them. None of its teardown runs: no `shutdown` event, routine or hook. Call `shutdown()` when that matters ([LIFECYCLE.md](./LIFECYCLE.md#instance-events)).
+
 ### A thenable a `run()` callback returns settles inside the run
 
 - v3: on the async runtime, a thenable that is not a native promise, returned from a `run()` / `scope()` callback, had its `then()` called after the run's store was left, so it read no run context.

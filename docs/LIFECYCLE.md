@@ -261,6 +261,8 @@ Four events mark an instance coming up, going down, and being replaced by [`api.
 
 **An instance dropped without `shutdown()`.** Once nothing holds its api any more, the instance is garbage collected like any other object, and what slothlet keeps for it process-wide goes with it: its context store is cleared, its capability check stops, and the built-ins patched while it was up are put back once no other instance of any copy holds them. Nothing of the instance runs then: no `shutdown` event, no `shutdown` routine, no root `shutdown` hook. Call `shutdown()` when that teardown matters. When the collection happens is up to the garbage collector.
 
+**Patched built-ins across a reload or a restart.** The wrappers slothlet puts on built-ins while an instance is up (the brand-checked members in [BUILTINS.md](BUILTINS.md), and the entry points under [Built-in Capabilities](PERMISSIONS.md#built-in-capabilities)) are held by every instance and come off with the last one. A reload holds them under the new instance ID before it lets go of the old one, and a restart holds them from before the old instance is torn down until the new instance has loaded, so nothing comes off and goes back on in between. The capability checks themselves belong to an instance: between the old instance's teardown and the new instance's load none is registered, so a function constructor or `vm` call that code still running from the old instance makes in that window is not checked, as when no instance is up.
+
 To act once a restart has completed, either declare a `restarted` (or `init`) handler in the `lifecycle` config option, or simply await the call — `await api.slothlet.restart()` resolves after `restarted` has been emitted.
 
 ```javascript
@@ -714,6 +716,18 @@ inner.planted; // 1, as in eager mode
 Object.freeze(api.other.node); // the stand-in is frozen now
 api.other.node.late = 1; // refused: the stand-in is frozen
 Object.isFrozen(await api.other.node); // true once it loads
+```
+
+### Built-in methods called on a stand-in
+
+A stand-in has no value yet, so the language's own members that check an internal slot (`Map.prototype.get`, `Date.prototype.getTime`, a typed array's methods) throw on it, as they do on any Proxy, and start the load, as reading a member does. Once the node has loaded, the same call answers as on the value ([BUILTINS.md](BUILTINS.md)). Await the node first. A classifier (`ArrayBuffer.isView`, `Error.isError`, `Object.prototype.toString`) never loads it: on a stand-in it answers as for an object of no built-in kind, and once the node has loaded it answers the value's kind.
+
+```javascript
+const api = await slothlet({ base: "./api", mode: "lazy" }); // api/cache/entries.mjs: export default new Map([["k", 1]])
+
+Map.prototype.get.call(api.cache.entries, "k"); // TypeError, and the load starts
+await api.cache.entries;
+Map.prototype.get.call(api.cache.entries, "k"); // 1, as in eager mode
 ```
 
 ### Reloads
