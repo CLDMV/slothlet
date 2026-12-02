@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T16:05:11-08:00 (1796169911)
+ *	@Last modified time: 2026-12-01T17:05:04-08:00 (1796173504)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -115,6 +115,7 @@ const nativeClearImmediate = globalThis.clearImmediate;
 const FunctionPrototype = reflectGetPrototypeOf(function () {});
 const functionCall = reflectDescriptor(FunctionPrototype, "call").value;
 const functionBind = reflectDescriptor(FunctionPrototype, "bind").value;
+const functionToString = reflectDescriptor(FunctionPrototype, "toString").value;
 
 /**
  * `fn` called with its receiver first: `uncurry(Map.prototype.get)(map, key)`.
@@ -1259,22 +1260,23 @@ export function createBuiltinsRegistry(families, options) {
 	// ---- constructor statics ---------------------------------------------------------------------------------------
 	//
 	// A constructor wrapper W stands in for the native as the global binding while installed, so code reads and changes
-	// the statics on W. Each of W's statics is a plain copy of the native's property, with the same descriptor: a data
-	// property stays a data property with the same value, `writable`, `enumerable` and `configurable`. Stubbing libraries
-	// read a static's descriptor and expect a `value` (sinon's `stub`, `spy` and `replace`, `node:test`'s `mock.method`),
-	// and only a data property can tell a seal from a freeze.
+	// the statics on W. Each time W goes on, every one of its statics is copied afresh from the native's property, with
+	// the same descriptor: a data property stays a data property with the same value, `writable`, `enumerable` and
+	// `configurable`. Stubbing libraries read a static's descriptor and expect a `value` (sinon's `stub`, `spy` and
+	// `replace`, `node:test`'s `mock.method`), and only a data property can tell a seal from a freeze.
 	//
-	// - What code changes on W while it is the binding (a static assigned, defined over, added or deleted) stays on W and
-	//   is never carried to the native. A library that made the change undoes it on the object it read, W, before or
-	//   after the last shutdown; a carried change would outlive that undo for the life of the process. W keeps the
-	//   change, so it shows again when W is next the binding; when W next goes on, `syncStatics` brings the statics
-	//   nobody changed on W up to the native's, and leaves the rest.
-	// - A static the native holds mocked as W goes on (its value is not what the first copy recorded: a spy, stub or
-	//   assignment made before the instance came up) is the one exception: W gets an accessor that reads the native's,
-	//   and writes an assignment to it, so the library's restore, on the native or through the binding, shows at once.
-	//   A data descriptor defined over that accessor on W (a re-mock while up) stays on W, and the native is untouched.
+	// - What code changes on W while it is the binding (a static assigned, defined over, added or deleted) stays on W, is
+	//   never carried to the native, and lasts until W next goes on, which copies the native's statics again. A library
+	//   that made the change undoes it on the object it read, W or, once W is off, the native; neither undo can be
+	//   outlived by a carried change, and none is left on W for a later cycle to show.
+	// - A static the native holds mocked as W goes on (not the language's own, `isLanguageOwn`: a spy, stub or assignment
+	//   made before the instance came up) is the one exception: W gets an accessor that reads the native's, and writes an
+	//   assignment to it, so the library's restore, on the native or through the binding, shows at once. An assignment
+	//   of the language's own value is a restore: the key is a plain copy again from then on. A data descriptor defined
+	//   over the accessor on W stays on W, and the native is untouched, except one that holds the language's own value:
+	//   that is a restore too, and it is carried to the native when W comes off (`carryRestores`).
 	// - Any other change code makes on the native through a reference it took before W went on is not seen through W
-	//   until W next goes on: W's copies are taken then.
+	//   until W next goes on.
 	// - A closing of W (non-extensible, sealed, frozen, or one static made non-configurable or read-only while W is
 	//   non-extensible) can't be undone, so it is carried to the native when W comes off (`closeNative`).
 
@@ -1334,14 +1336,60 @@ export function createBuiltinsRegistry(families, options) {
 	};
 
 	/**
-	 * The error the language throws for a strict assignment to a read-only static.
+	 * The error the language throws for a strict assignment to a read-only static of the native.
+	 * @param {object} statics - The constructor's statics state.
 	 * @param {PropertyKey} key - The static.
 	 * @returns {TypeError} The error.
 	 */
-	const readOnly = (key) => new NativeTypeError("Cannot assign to read only property '" + NativeString(key) + "' of function");
+	const readOnly = (statics, key) =>
+		new NativeTypeError(
+			"Cannot assign to read only property '" +
+				NativeString(key) +
+				"' of function '" +
+				reflectApply(functionToString, statics.native, EMPTY) +
+				"'"
+		);
+
+	/**
+	 * Whether a function is one of the language's own, under a given name: its source text, read with the
+	 * `Function.prototype.toString` this file captured, is `function <name>() { [native code] }`. A mock written in
+	 * JavaScript, a bound function, a Proxy and a native function stored under another key all answer otherwise.
+	 * @param {*} fn - The value.
+	 * @param {string} name - The name the language gives it (`now`, `[Symbol.iterator]`).
+	 * @returns {boolean} True when it is.
+	 */
+	const isNativeCode = (fn, name) => {
+		if (typeof fn !== "function") return false;
+		let source;
+		try {
+			source = reflectApply(functionToString, fn, EMPTY);
+		} catch {
+			return false;
+		}
+		return source === "function " + name + "() { [native code] }";
+	};
+
+	/**
+	 * Whether a static is a data property holding the language's own value, as opposed to a mock or anything else put
+	 * there. A function is the language's own when its source text is the language's for that key. A value that is not
+	 * a function is one only when it can never change (non-writable and non-configurable, as `BYTES_PER_ELEMENT`): the
+	 * language gives these constructors no other. The language's constructors have no accessor statics of their own
+	 * (`Symbol.species` is on `%TypedArray%`, which is never swapped), so an accessor, or no property, answers false.
+	 * @param {PropertyKey} key - The static.
+	 * @param {PropertyDescriptor|undefined} descriptor - Its descriptor.
+	 * @returns {boolean} True when it is the language's own.
+	 */
+	const isLanguageOwn = (key, descriptor) => {
+		if (descriptor === undefined || !objectHasOwn(descriptor, "value")) return false;
+		const { value } = descriptor;
+		if (typeof value !== "function") return descriptor.writable === false && descriptor.configurable === false;
+		return isNativeCode(value, typeof key === "symbol" ? "[" + stringSlice(NativeString(key), 7, -1) + "]" : key);
+	};
 
 	/**
 	 * The accessor pair through which W reads and writes a static the native held mocked as W went on: made once per key.
+	 * An assignment that puts the language's own value back on the native is the mock's restore: W's key becomes a plain
+	 * copy of it again, so a later stub meets a data property.
 	 * @param {object} statics - The constructor's statics state.
 	 * @param {PropertyKey} key - The static.
 	 * @returns {{get: Function, set: Function}} The pair.
@@ -1354,8 +1402,14 @@ export function createBuiltinsRegistry(families, options) {
 			__proto__: null,
 			get: () => reflectGet(native, key),
 			set: (value) => {
-				// A frozen W's statics are read-only, as on a frozen constructor.
-				if (objectIsFrozen(W) || !reflectSet(native, key, value)) throw readOnly(key);
+				// A frozen W's statics are read-only, as on a frozen constructor. An accessor can't tell sloppy code from
+				// strict, so the assignment throws in both (BUILTINS.md).
+				if (objectIsFrozen(W) || !reflectSet(native, key, value)) throw readOnly(statics, key);
+				const now = reflectDescriptor(native, key);
+				// The setter can be taken off W and called after W's key was defined over: that definition stays.
+				if (!isLanguageOwn(key, now) || reflectDescriptor(W, key)?.get !== pair.get) return;
+				statics.forwarded[key] = false;
+				tryDefine(W, key, plainDescriptor(now));
 			}
 		};
 		statics.forwarders[key] = pair;
@@ -1363,61 +1417,36 @@ export function createBuiltinsRegistry(families, options) {
 	};
 
 	/**
-	 * Bring W's statics up to the native's, as W is about to become the global binding. `statics.mirror` records what the
-	 * last sync defined on W per key. A static whose descriptor on W still is what was defined (or still absent, for a
-	 * key the native has just gained), or is the language's own as the first copy recorded it, is brought up to the
-	 * native's; one that was assigned, defined over, deleted or added on W since is W's own change and stays as it is.
+	 * Copy the native's statics onto W, as W is about to become the global binding: every static of W is made the
+	 * native's again, and a static W has that the native hasn't is removed. Nothing W held from an earlier cycle is kept.
+	 * A static the native holds mocked (`isLanguageOwn` false, a writable, configurable data property) gets a forwarding
+	 * accessor instead of a copy; `statics.forwarded` names those keys for this cycle.
 	 * @param {object} statics - The constructor's statics state.
 	 * @returns {void}
 	 */
 	const syncStatics = (statics) => {
 		const { native, W } = statics;
-		const previous = statics.mirror;
-		const mirror = { __proto__: null };
-		const recorded = weakMapGet(TIER1, native);
+		const forwarded = { __proto__: null };
 		const keys = reflectOwnKeys(native);
 		for (let index = 0; index < keys.length; index++) {
 			const key = keys[index];
 			if (!isStatic(key)) continue;
-			const own = reflectDescriptor(W, key);
-			if (previous !== null) {
-				const was = previous[key];
-				// W holding the language's own static again (a restore that put back a descriptor read before the last sync,
-				// as `node:test`'s `mock.restoreAll()` does for every mock it ever made) is no change of W's.
-				if (own === undefined ? was !== undefined : !sameDescriptor(own, was) && !sameDescriptor(own, recorded?.[key])) {
-					// Changed on W: kept, and remembered as changed.
-					if (was !== undefined) mirror[key] = was;
-					continue;
-				}
-			}
 			const nativeDescriptor = reflectDescriptor(native, key);
-			const language = recorded?.[key];
 			let next;
-			if (
-				nativeDescriptor.configurable &&
-				nativeDescriptor.writable === true &&
-				language !== undefined &&
-				objectHasOwn(language, "value") &&
-				!objectIs(nativeDescriptor.value, language.value)
-			) {
+			if (nativeDescriptor.configurable && nativeDescriptor.writable === true && !isLanguageOwn(key, nativeDescriptor)) {
 				// Mocked on the native as W goes on: forwarded, so the restore shows at once.
 				const pair = forwarderOf(statics, key);
 				next = { __proto__: null, get: pair.get, set: pair.set, enumerable: nativeDescriptor.enumerable, configurable: true };
+				forwarded[key] = true;
 			} else next = plainDescriptor(nativeDescriptor);
-			if (sameDescriptor(own, next) || tryDefine(W, key, next)) mirror[key] = next;
-			else if (own !== undefined) mirror[key] = own;
+			if (!sameDescriptor(reflectDescriptor(W, key), next)) tryDefine(W, key, next);
 		}
-		if (previous !== null) {
-			const own = reflectOwnKeys(W);
-			for (let index = 0; index < own.length; index++) {
-				const key = own[index];
-				if (!isStatic(key) || objectHasOwn(native, key)) continue;
-				const was = previous[key];
-				// A static the native no longer has goes from W too, unless it was added or defined on W.
-				if (was !== undefined && sameDescriptor(reflectDescriptor(W, key), was) && !tryDelete(W, key)) mirror[key] = was;
-			}
+		const own = reflectOwnKeys(W);
+		for (let index = 0; index < own.length; index++) {
+			const key = own[index];
+			if (isStatic(key) && !objectHasOwn(native, key)) tryDelete(W, key);
 		}
-		statics.mirror = mirror;
+		statics.forwarded = forwarded;
 		if (!reflectIsExtensible(native) && reflectIsExtensible(W)) {
 			try {
 				reflectPreventExtensions(W);
@@ -1425,6 +1454,26 @@ export function createBuiltinsRegistry(families, options) {
 				// Nothing more can be done.
 			}
 		}
+	};
+
+	/**
+	 * Carry the restores made on W over a forwarded static to the native, as W comes off. A data property holding the
+	 * language's own value, defined on W over the forwarding accessor (a saved descriptor defined back through the global
+	 * binding), is the restore of the mock the native held: plain JS would have made it on the native. Besides an
+	 * assignment to a forwarded static, which the forwarder writes to the native, nothing else is written to it.
+	 * @param {object} statics - The constructor's statics state.
+	 * @returns {void}
+	 */
+	const carryRestores = (statics) => {
+		const { native, W, forwarded } = statics;
+		const keys = reflectOwnKeys(forwarded);
+		for (let index = 0; index < keys.length; index++) {
+			const key = keys[index];
+			if (!forwarded[key]) continue;
+			const own = reflectDescriptor(W, key);
+			if (isLanguageOwn(key, own) && !sameDescriptor(reflectDescriptor(native, key), own)) tryDefine(native, key, plainDescriptor(own));
+		}
+		statics.forwarded = { __proto__: null };
 	};
 
 	/**
@@ -1514,7 +1563,7 @@ export function createBuiltinsRegistry(families, options) {
 			configurable: prototype.configurable
 		});
 		reflectSetPrototypeOf(W, reflectGetPrototypeOf(native));
-		const statics = { __proto__: null, native, W, forwarders: { __proto__: null }, mirror: null };
+		const statics = { __proto__: null, native, W, forwarders: { __proto__: null }, forwarded: { __proto__: null } };
 		syncStatics(statics);
 		weakMapSet(ENGINE, W, native);
 		weakSetAdd(WRAPPERS, W);
@@ -1792,6 +1841,7 @@ export function createBuiltinsRegistry(families, options) {
 	const uninstallConstructor = (unit) => {
 		const { journal } = unit;
 		if (journal.length === 0) return;
+		carryRestores(unit.statics);
 		closeNative(unit.statics);
 		if (stillHolds(journal[0])) for (let index = journal.length - 1; index >= 0; index--) restore(journal[index]);
 		else if (holdsPrevious(journal[0])) for (let index = journal.length - 1; index >= 1; index--) restore(journal[index]);

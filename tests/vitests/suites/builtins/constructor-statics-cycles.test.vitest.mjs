@@ -267,3 +267,96 @@ describe("builtins > a frozen wrapper over a static mocked before load", () => {
 		expect(fresh(body, true)).toMatchObject({ sloppy: "TypeError", reflectSet: "TypeError" });
 	});
 });
+
+describe.each(["plain", "eager", "lazy"])("builtins > statics that are not the language's own, as the wrappers go on > %s", (mode) => {
+	const TAG = Symbol.for("constructor-statics-cycles.tag");
+
+	afterEach(() => {
+		globalThis.Date = NATIVE_DATE;
+		Object.defineProperty(NATIVE_DATE, "now", NOW);
+		delete NATIVE_DATE.zone;
+		delete NATIVE_DATE[TAG];
+	});
+
+	const load = async () => (mode === "plain" ? null : slothlet({ base: FIXTURE, mode, silent: true }));
+	const down = async (api) => {
+		if (api !== null) await api.shutdown();
+	};
+
+	it("a string and a symbol-keyed function added before load answer, and an assignment to them reaches the language's Date", async () => {
+		const tag = () => "tag";
+		NATIVE_DATE.zone = "UTC";
+		NATIVE_DATE[TAG] = tag;
+		const api = await load();
+		const during = [Date.zone, Date[TAG] === tag];
+		Date.zone = "PST";
+		Date[TAG] = null;
+		const native = [NATIVE_DATE.zone, NATIVE_DATE[TAG]];
+		await down(api);
+		expect({ during, native }).toEqual({ during: ["UTC", true], native: ["PST", null] });
+	});
+
+	it("a revoked Proxy as a mock is not the language's: its restore while up shows at once", async () => {
+		const { proxy, revoke } = Proxy.revocable(function now() {}, {});
+		revoke();
+		Date.now = proxy;
+		const api = await load();
+		Date.now = NOW.value;
+		const observed = [isLanguagesNow(Date.now), clock()];
+		await down(api);
+		observed.push(isLanguagesNow(NATIVE_DATE.now));
+		expect(observed).toEqual([true, "real", true]);
+	});
+
+	it("the language's Date.now defined back while the language's own was deleted through a saved reference: the language's Date has it after the shutdown", async () => {
+		const saved = Object.getOwnPropertyDescriptor(Date, "now");
+		Date.now = () => FAKE;
+		const api = await load();
+		const D = NATIVE_DATE;
+		delete D.now;
+		Object.defineProperty(Date, "now", saved);
+		const observed = [clock()];
+		await down(api);
+		observed.push(isLanguagesNow(NATIVE_DATE.now), clock());
+		expect(observed).toEqual(["real", true, "real"]);
+	});
+});
+
+describe.each(["eager", "lazy"])("builtins > a forwarded static's own accessor > %s", (mode) => {
+	afterEach(() => {
+		globalThis.Date = NATIVE_DATE;
+		Object.defineProperty(NATIVE_DATE, "now", NOW);
+	});
+
+	it("its setter, taken off and called after the key was defined over, writes the language's Date and leaves the definition", async () => {
+		Date.now = () => FAKE;
+		const api = await slothlet({ base: FIXTURE, mode, silent: true });
+		try {
+			const { set } = Object.getOwnPropertyDescriptor(Date, "now");
+			expect(typeof set).toBe("function");
+			const stub = () => 7;
+			Object.defineProperty(Date, "now", { value: stub, writable: true, enumerable: false, configurable: true });
+			set(NOW.value);
+			expect(Date.now).toBe(stub);
+			expect(isLanguagesNow(NATIVE_DATE.now)).toBe(true);
+			delete Date.now;
+			set(NOW.value);
+			expect(Object.hasOwn(Date, "now")).toBe(false);
+		} finally {
+			await api.shutdown();
+		}
+		expect(isLanguagesNow(NATIVE_DATE.now)).toBe(true);
+	});
+
+	it("deleted from the wrapper while up: nothing is carried to the language's Date", async () => {
+		Date.now = () => FAKE;
+		const api = await slothlet({ base: FIXTURE, mode, silent: true });
+		try {
+			delete Date.now;
+			expect(Object.hasOwn(Date, "now")).toBe(false);
+		} finally {
+			await api.shutdown();
+		}
+		expect(clock()).toBe("fake");
+	});
+});
