@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T03:55:06-08:00 (1796212506)
+ *	@Last modified time: 2026-12-02T05:10:53-08:00 (1796217053)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1475,6 +1475,8 @@ function makeHostFront(held, place, copy) {
 				// What it stands for is read only where the answer needs it: a member call reads it again as the call runs.
 				if (made === NO_MEMBER) {
 					const at = now().target;
+					const fixed = frontFixedRead(copy, prop, at);
+					if (fixed !== FRONT_NOT_FIXED) return fixed;
 					return Reflect.get(at, prop, at);
 				}
 				return made;
@@ -1485,6 +1487,8 @@ function makeHostFront(held, place, copy) {
 				// front stands for holds answers, as on plain values.
 				MapMethods.set(methods, prop, NO_MEMBER);
 				const at = now().target;
+				const fixed = frontFixedRead(copy, prop, at);
+				if (fixed !== FRONT_NOT_FIXED) return fixed;
 				return Reflect.get(at, prop, at);
 			}
 			if (entry.getter) return route.getter(entry.prop, entry.fn, entry.access);
@@ -1528,6 +1532,31 @@ function makeHostFront(held, place, copy) {
 	if (slothlet !== undefined) registerFrontState(slothlet, front, spare, place, held);
 	return front;
 }
+
+/**
+ * What a front's own target holds fixed for a member (see {@link frontReads}): a non-configurable, non-writable data
+ * member is answered as the target holds it, whatever the front stands for now — a Proxy invariant the engine checks
+ * the target's own descriptor for — and a non-configurable accessor is answered through the target's own getter.
+ * `FRONT_NOT_FIXED` when nothing of the target's fixes the answer.
+ * @param {object} own - The front's own object (the Proxy's target).
+ * @param {string|symbol} prop - The member.
+ * @param {object} receiver - The receiver the read would run with.
+ * @returns {*} The fixed answer, or {@link FRONT_NOT_FIXED}.
+ * @private
+ */
+function frontFixedRead(own, prop, receiver) {
+	const described = Reflect.getOwnPropertyDescriptor(own, prop);
+	if (described === undefined || described.configurable) return FRONT_NOT_FIXED;
+	if ("value" in described) return described.writable ? FRONT_NOT_FIXED : described.value;
+	return described.get !== undefined || described.set !== undefined ? Reflect.get(own, prop, receiver) : FRONT_NOT_FIXED;
+}
+
+/**
+ * The mark {@link frontFixedRead} answers when nothing of the front's own target fixes the member's answer.
+ * @type {symbol}
+ * @private
+ */
+const FRONT_NOT_FIXED = Symbol("slothlet.frontNotFixed");
 
 /**
  * The traps a front answers what it stands for now with (see {@link frontNow}): what it has, its own keys and
@@ -1678,6 +1707,8 @@ function makeHostObjectFront(held, place, view) {
 		__proto__: null,
 		get(target, prop, receiver) {
 			const at = now().target;
+			const fixed = frontFixedRead(view, prop, receiver);
+			if (fixed !== FRONT_NOT_FIXED) return fixed;
 			const value = Reflect.get(at, prop, receiver === front ? at : receiver);
 			if (typeof prop !== "string") return value;
 			const slothlet = held.instance();

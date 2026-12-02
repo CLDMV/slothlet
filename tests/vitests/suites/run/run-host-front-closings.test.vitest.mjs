@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T03:58:35-08:00 (1796212715)
+ *	@Last modified time: 2026-12-02T05:13:23-08:00 (1796217203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -607,8 +607,10 @@ describe.each(CONFIGS)(
 		// throws a Proxy invariant afterwards.
 		it("a write module code makes between the host's closings is seen by the freeze", async () => {
 			const api = await load();
+			let kept;
 			const seen = await inOwnTree(api, async () => {
 				const front = api.data.holder.get("o");
+				kept = front;
 				const seal = attempt(() => {
 					Object.seal(front);
 					return "ok";
@@ -649,6 +651,11 @@ describe.each(CONFIGS)(
 			const held = api.data.holder.get("o");
 			expect(Object.isFrozen(held)).toBe(true);
 			expect(held.x).toBe(1);
+			// The front the host kept answers the closed shell where the shell and the stood-for object differ: the
+			// shell was frozen with the module's write, the instance's object with the host's, and a member the shell
+			// holds fixed is answered as the shell holds it (a Proxy invariant).
+			expect(kept.x).toBe(9);
+			expect(Object.getOwnPropertyDescriptor(kept, "x")).toEqual({ value: 9, writable: false, enumerable: true, configurable: false });
 		});
 
 		// Module code's own closings with a write between them, on its own view of what `holder` holds — an object and
