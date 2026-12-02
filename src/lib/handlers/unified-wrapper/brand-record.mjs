@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T21:27:26-08:00 (1796189246)
+ *	@Last modified time: 2026-12-02T00:55:55-08:00 (1796201755)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -176,9 +176,20 @@ const typedArrayTag = Reflect.getOwnPropertyDescriptor(TypedArray.prototype, Sym
 const weakRefDeref = PrototypeFunctions.WeakRef?.deref;
 
 /**
- * The kind {@link registryKind} decided for an object, and `null` for one of no kind: the checks ask an object's slots
- * one by one, a `WeakRef`'s by `deref` refusing everything else, so the answer is made once and read after.
- * @type {WeakMap<object, string|null>}
+ * What {@link registryKind} keeps for an object none of the slot checks answers for: only the checks that read the
+ * prototype or the tag are made again for it, since module code can set either (a regular expression's and an error's
+ * in the browser realm).
+ * @type {symbol}
+ * @private
+ */
+const NO_BRANDED_KIND = Symbol("slothlet.noBrandedKind");
+
+/**
+ * The kind {@link registryKind} decided for an object by a check that asks its own slots — the checks ask an object's
+ * slots one by one, a `WeakRef`'s by `deref` refusing everything else, so such an answer is made once and read after —
+ * or {@link NO_BRANDED_KIND} for one none of them answers for, whose prototype- and tag-based checks are made again.
+ * A kind such a check decided is not kept: the answer is made again every time.
+ * @type {WeakMap<object, string|symbol>}
  * @private
  */
 const REGISTRY_KINDS_OF = new WeakMap();
@@ -269,9 +280,19 @@ const TYPED_ARRAY_KINDS = new Set([
 export function registryKind(value) {
 	if (value === null || typeof value !== "object") return undefined;
 	// The kind of an object never changes, and the checks ask its slots one by one (a WeakRef's by `deref`, which
-	// refuses everything else): decided once, read after.
+	// refuses everything else): decided once, read after — for an answer a slot check made.
 	const known = WeakMapMethods.get(REGISTRY_KINDS_OF, value);
-	if (known !== undefined) return known === null ? undefined : known;
+	if (known !== undefined) {
+		// A kind a slot check decided is kept: the slots never change. That none did is kept too, and only the checks
+		// that read the prototype or the tag are made again for it, since module code can set either.
+		if (typeof known === "string") return known;
+		const types = util?.types;
+		if (types !== undefined && !types.isProxy(value)) {
+			if (types.isRegExp(value)) return "RegExp";
+			if (types.isNativeError(value)) return "Error";
+		}
+		return undefined;
+	}
 	const types = util?.types;
 	let kind = undefined;
 	if (types !== undefined && !types.isProxy(value)) {
@@ -301,7 +322,11 @@ export function registryKind(value) {
 			}
 		}
 	}
-	WeakMapMethods.set(REGISTRY_KINDS_OF, value, kind ?? null);
+	// A regular expression's and an error's checks read the prototype or the tag in the browser realm, which module
+	// code can set, so their answers are made again every time; that no slot check answered is kept all the same, and
+	// only those two are made again for it.
+	if (kind !== undefined && kind !== "RegExp" && kind !== "Error") WeakMapMethods.set(REGISTRY_KINDS_OF, value, kind);
+	else if (kind === undefined) WeakMapMethods.set(REGISTRY_KINDS_OF, value, NO_BRANDED_KIND);
 	return kind;
 }
 
