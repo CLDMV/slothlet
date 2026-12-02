@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T17:41:19-08:00 (1796175679)
+ *	@Last modified time: 2026-12-01T20:32:36-08:00 (1796185956)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,12 +31,20 @@
  * - The third block assigns a fake before an instance loads and restores the saved descriptor through the global
  *   `Date` while it is up.
  * - The fourth block freezes the wrapper over a static mocked before load, in a fresh process (a freeze can't be undone).
+ * - The fifth block mocks a static before load with another realm's `Date.now`, which the source-text check takes for
+ *   the language's own.
+ * - The sixth block defines over a forwarded static while an instance is up (a saved descriptor holding another mock,
+ *   the language's own, and one saved while up) and follows it to the language's `Date` at the last shutdown.
+ * - The seventh block copies a forwarder onto the language's `Date`, seals or freezes it, and reads and assigns there,
+ *   in a fresh process.
  * @module tests/vitests/suites/builtins/constructor-statics-cycles
  */
 
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
+import sinon from "sinon";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
@@ -64,6 +72,23 @@ const isLanguagesNow = (fn) => fn === NOW.value && toSource.call(fn) === "functi
  * @returns {string} `"fake"` or `"real"`.
  */
 const clock = () => (Date.now() === FAKE ? "fake" : "real");
+
+/** Instances a test in the in-process blocks loaded and has not shut down; its `afterEach` shuts them down first. */
+const up = [];
+const loadAs = async (mode) => {
+	if (mode === "plain") return null;
+	const api = await slothlet({ base: FIXTURE, mode, silent: true });
+	up.push(api);
+	return api;
+};
+const downAs = async (api) => {
+	if (api === null) return;
+	up.splice(up.indexOf(api), 1);
+	await api.shutdown();
+};
+const downAll = async () => {
+	for (const api of up.splice(0)) await api.shutdown();
+};
 
 describe.each(["plain", "eager", "lazy"])(
 	"builtins > Date.now assigned in a test, restored after the shutdown, over cycles > %s",
@@ -190,15 +215,14 @@ describe("builtins > Date.now mocked before slothlet is imported", () => {
 describe.each(["plain", "eager", "lazy"])(
 	"builtins > Date.now assigned before load, its descriptor defined back through the global Date while up > %s",
 	(mode) => {
-		afterEach(() => {
+		afterEach(async () => {
+			await downAll();
 			globalThis.Date = NATIVE_DATE;
 			Object.defineProperty(NATIVE_DATE, "now", NOW);
 		});
 
-		const load = async () => (mode === "plain" ? null : slothlet({ base: FIXTURE, mode, silent: true }));
-		const down = async (api) => {
-			if (api !== null) await api.shutdown();
-		};
+		const load = () => loadAs(mode);
+		const down = downAs;
 
 		it("the language's Date.now is back at once, after the shutdown and in the next cycle", async () => {
 			const saved = Object.getOwnPropertyDescriptor(Date, "now");
@@ -271,17 +295,16 @@ describe("builtins > a frozen wrapper over a static mocked before load", () => {
 describe.each(["plain", "eager", "lazy"])("builtins > statics that are not the language's own, as the wrappers go on > %s", (mode) => {
 	const TAG = Symbol.for("constructor-statics-cycles.tag");
 
-	afterEach(() => {
+	afterEach(async () => {
+		await downAll();
 		globalThis.Date = NATIVE_DATE;
 		Object.defineProperty(NATIVE_DATE, "now", NOW);
 		delete NATIVE_DATE.zone;
 		delete NATIVE_DATE[TAG];
 	});
 
-	const load = async () => (mode === "plain" ? null : slothlet({ base: FIXTURE, mode, silent: true }));
-	const down = async (api) => {
-		if (api !== null) await api.shutdown();
-	};
+	const load = () => loadAs(mode);
+	const down = downAs;
 
 	it("a string and a symbol-keyed function added before load answer, and an assignment to them reaches the language's Date", async () => {
 		const tag = () => "tag";
@@ -296,16 +319,20 @@ describe.each(["plain", "eager", "lazy"])("builtins > statics that are not the l
 		expect({ during, native }).toEqual({ during: ["UTC", true], native: ["PST", null] });
 	});
 
-	it("a revoked Proxy as a mock is not the language's: its restore while up shows at once", async () => {
-		const { proxy, revoke } = Proxy.revocable(function now() {}, {});
-		revoke();
-		Date.now = proxy;
+	// Another realm's native passes the source-text check (`function now() { [native code] }`) where the identity of the
+	// language's own would fail it, so this is the mock the source-text check takes for the language's own: copied, not
+	// forwarded (its descriptor while up stays a data property, where an identity check would have forwarded it), and a
+	// restore through the global Date while up changes only slothlet's constructor — the limit BUILTINS.md documents
+	// ("What counts as the language's own is read from the function's source text").
+	it("another realm's Date.now as a mock: copied, and its restore through the global Date while up stays off the language's Date", async () => {
+		Date.now = vm.runInNewContext("Date.now");
 		const api = await load();
+		expect(Object.hasOwn(Object.getOwnPropertyDescriptor(Date, "now"), "get")).toBe(false);
 		Date.now = NOW.value;
 		const observed = [isLanguagesNow(Date.now), clock()];
 		await down(api);
-		observed.push(isLanguagesNow(NATIVE_DATE.now));
-		expect(observed).toEqual([true, "real", true]);
+		observed.push(isLanguagesNow(NATIVE_DATE.now), clock());
+		expect(observed).toEqual([true, "real", mode === "plain", "real"]);
 	});
 
 	it("the language's Date.now defined back while the language's own was deleted through a saved reference: the language's Date has it after the shutdown", async () => {
@@ -324,7 +351,8 @@ describe.each(["plain", "eager", "lazy"])("builtins > statics that are not the l
 });
 
 describe.each(["eager", "lazy"])("builtins > a forwarded static's own accessor > %s", (mode) => {
-	afterEach(() => {
+	afterEach(async () => {
+		await downAll();
 		globalThis.Date = NATIVE_DATE;
 		Object.defineProperty(NATIVE_DATE, "now", NOW);
 	});
@@ -365,15 +393,14 @@ describe.each(["eager", "lazy"])("builtins > a forwarded static's own accessor >
 describe.each(["plain", "eager", "lazy"])(
 	"builtins > a descriptor of a static mocked before load, read while up, defined on the language's Date > %s",
 	(mode) => {
-		afterEach(() => {
+		afterEach(async () => {
+			await downAll();
 			globalThis.Date = NATIVE_DATE;
 			Object.defineProperty(NATIVE_DATE, "now", NOW);
 		});
 
-		const load = async () => (mode === "plain" ? null : slothlet({ base: FIXTURE, mode, silent: true }));
-		const down = async (api) => {
-			if (api !== null) await api.shutdown();
-		};
+		const load = () => loadAs(mode);
+		const down = downAs;
 		const tryClock = () => {
 			try {
 				return clock();
@@ -385,10 +412,16 @@ describe.each(["plain", "eager", "lazy"])(
 			const { value, ...rest } = Object.getOwnPropertyDescriptor(NATIVE_DATE, "now");
 			return { ...rest, value: typeof value };
 		};
+		// The wrappers are up (in lazy mode an instance left up by a failing test of an earlier block can leave the
+		// binding unswapped, and the test would then pass without exercising the forwarder at all).
+		const expectSwapped = () => {
+			if (mode !== "plain") expect(globalThis[Symbol.for("cldmv.slothlet.builtins")].isWrapper(globalThis.Date)).toBe(true);
+		};
 
 		it("after the shutdown, through the global Date it reads again: the mock it held, as a data property", async () => {
 			Date.now = () => FAKE;
 			const api = await load();
+			expectSwapped();
 			const saved = Object.getOwnPropertyDescriptor(Date, "now");
 			await down(api);
 			Object.defineProperty(Date, "now", saved);
@@ -399,6 +432,7 @@ describe.each(["plain", "eager", "lazy"])(
 		it("after the shutdown, then assigned the language's own: the language's Date.now, as a data property", async () => {
 			Date.now = () => FAKE;
 			const api = await load();
+			expectSwapped();
 			const saved = Object.getOwnPropertyDescriptor(Date, "now");
 			await down(api);
 			Object.defineProperty(Date, "now", saved);
@@ -421,6 +455,7 @@ describe.each(["plain", "eager", "lazy"])(
 			const D = NATIVE_DATE;
 			Date.now = () => FAKE;
 			const api = await load();
+			expectSwapped();
 			Object.defineProperty(D, "now", Object.getOwnPropertyDescriptor(Date, "now"));
 			const observed = [tryClock(), D.now() === FAKE];
 			await down(api);
@@ -429,3 +464,98 @@ describe.each(["plain", "eager", "lazy"])(
 		});
 	}
 );
+
+describe.each(["plain", "eager", "lazy"])(
+	"builtins > definitions over a static mocked before load, carried to the language's Date > %s",
+	(mode) => {
+		const FIXED = 9;
+		const OTHER = 7;
+		const load = () => loadAs(mode);
+		const down = downAs;
+		/** What a `now` answers: the fixed clock, the fake, the other stub, or the clock. */
+		const read = (D = Date) => {
+			const n = D.now();
+			return n === FAKE ? "fake" : n === OTHER ? "other" : n === FIXED ? "fixed" : "real";
+		};
+
+		afterEach(async () => {
+			await downAll();
+			sinon.restore();
+			globalThis.Date = NATIVE_DATE;
+			Object.defineProperty(NATIVE_DATE, "now", NOW);
+		});
+
+		it("a saved descriptor holding another mock, defined back through the global Date while up: that mock after the shutdown", async () => {
+			Date.now = () => FIXED;
+			const saved = Object.getOwnPropertyDescriptor(Date, "now");
+			Object.defineProperty(Date, "now", { value: () => FAKE, writable: true, enumerable: false, configurable: true });
+			const api = await load();
+			const observed = [read()];
+			Object.defineProperty(Date, "now", saved);
+			observed.push(read());
+			await down(api);
+			observed.push(read(), read(NATIVE_DATE));
+			expect(observed).toEqual(["fake", "fixed", "fixed", "fixed"]);
+		});
+
+		it("the language's own defined back while up, then stubbed on the language's Date through a reference: the stub stays after the shutdown", async () => {
+			const D = NATIVE_DATE;
+			Date.now = () => FAKE;
+			const api = await load();
+			Object.defineProperty(Date, "now", { value: NOW.value, writable: true, enumerable: false, configurable: true });
+			const stub = sinon.stub(D, "now").returns(OTHER);
+			await down(api);
+			const beforeRestore = read();
+			stub.restore();
+			const afterRestore = read();
+			expect(beforeRestore).toBe("other");
+			// Plain JS ends with the language's clock. With slothlet the restore defined through the global Date reached the
+			// language's Date only at the shutdown, after sinon saved the mock it replaced, so its restore brings the mock
+			// back (BUILTINS.md, "Mocks and fake timers").
+			expect(afterRestore).toBe(mode === "plain" ? "real" : "fake");
+		});
+
+		it("a descriptor saved while up, the language's own defined over it, and the saved one defined back after the shutdown: the outer mock", async () => {
+			Date.now = () => FAKE;
+			const api = await load();
+			const saved = Object.getOwnPropertyDescriptor(Date, "now");
+			Object.defineProperty(Date, "now", { value: NOW.value, writable: true, enumerable: false, configurable: true });
+			const observed = [read()];
+			await down(api);
+			observed.push(read());
+			Object.defineProperty(Date, "now", saved);
+			observed.push(read(), read());
+			expect(observed).toEqual(["real", "real", "fake", "fake"]);
+		});
+	}
+);
+
+describe("builtins > a forwarder copied onto the language's Date, which is then sealed or frozen", () => {
+	// A seal or freeze can't be undone, so each run is a fresh process.
+	const body = (close) => `
+		await imp();
+		Date.now = () => FAKE;
+		const api = await load();
+		const saved = Object.getOwnPropertyDescriptor(Date, "now");
+		await down(api);
+		Object.defineProperty(Date, "now", saved);
+		Object[${JSON.stringify(close)}](Date);
+		const out = { read: clock() };
+		try {
+			Date.now = () => 7;
+			out.assign = clock();
+		} catch (error) {
+			out.assign = error.constructor.name + ": " + error.message;
+		}
+		out.read2 = clock();
+		return out;
+	`;
+
+	for (const close of ["seal", "freeze"]) {
+		it(`${close}: reads and assignments answer as on the data property it stood for, as in plain JS`, () => {
+			const plain = fresh(body(close), false);
+			expect(plain.read).toBe("fake");
+			expect(fresh(body(close), true)).toEqual(plain);
+		});
+	}
+});
