@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T21:27:39-08:00 (1796189259)
+ *	@Last modified time: 2026-12-02T03:55:22-08:00 (1796212522)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -174,7 +174,8 @@ const {
 	rootProxy,
 	rootWrites,
 	keepRootWrites,
-	checkpointLoaded
+	checkpointLoaded,
+	refreshFrontStood
 } = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
@@ -4730,6 +4731,11 @@ class Slothlet {
 		this.#patchHolder = null;
 		if (patchHolder !== null) releasePatches(patchHolder);
 		if (typeof this.instanceID === "string" && this.instanceID !== patchHolder) releasePatches(this.instanceID);
+
+		// Every front of the host's still alive records the object of the instance's at its path now (see frontNow in
+		// handlers/unified-wrapper/run): what it answers once the instance is gone, whatever was replaced at its path
+		// without the front reading it since.
+		refreshFrontStood(this);
 
 		// From here on, an api node a module was handed reads nothing for it (see refuseEndedAccess): the context
 		// and the permission rules its accesses were decided against go now. A restart brings the instance back.

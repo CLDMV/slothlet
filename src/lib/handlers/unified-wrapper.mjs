@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:26:39-08:00 (1796153199)
+ *	@Last modified time: 2026-12-02T03:55:07-08:00 (1796212507)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -810,6 +810,17 @@ function registerFrameworkMember(member, slothlet, name) {
  */
 function asFrameworkOp(slothlet, operation) {
 	return M.run.asFrameworkOp(slothlet, operation);
+}
+
+/**
+ * Forwards to the Run layer's `refreshFrontStood`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function refreshFrontStood(slothlet) {
+	return M.run.refreshFrontStood(slothlet);
 }
 
 /**
@@ -2003,7 +2014,8 @@ export function internals(consumer) {
 				rootProxy,
 				rootWrites,
 				keepRootWrites,
-				checkpointLoaded
+				checkpointLoaded,
+				refreshFrontStood
 			};
 	}
 }

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:56:03-08:00 (1796201763)
+ *	@Last modified time: 2026-12-02T03:55:13-08:00 (1796212513)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -66,6 +66,7 @@ import {
 	MapMethods,
 	mapEntries,
 	NativeProxy,
+	Number,
 	Objects,
 	Promise,
 	PromiseMethods,
@@ -1577,6 +1578,11 @@ export function builtinCopy(snap, raw) {
 		for (const member of setValues(source)) SetMethods.add(copy, handOutRaw(snap, member));
 		Reflect.setPrototypeOf(copy, Reflect.getPrototypeOf(source));
 	} else copy = shallowCopy(source);
+	// A view over an object the instance closed before the run starts closed; so does a copy of one (see
+	// `shallowCopy`, which takes the source's closing as it copies its members). A `Map` or `Set` copy is built new, so
+	// it takes the closing here: the run reads it closed, as plain JS reads the source, and may still change its
+	// entries, as a closing of a `Map`'s or `Set`'s own never stopped.
+	if (!Reflect.isExtensible(source)) Reflect.preventExtensions(copy);
 	WeakMapMethods.set(OWN_BUILTINS, copy, snap);
 	WeakMapMethods.set(snap.created, copy, snap.clock);
 	WeakMapMethods.set(snap.origins, copy, raw);
@@ -1697,6 +1703,33 @@ export function viewOf(snap, raw) {
 	const closeAsContent = () => {
 		if (Reflect.isExtensible(shell) && !Reflect.isExtensible(rawContent(snap, raw))) closeShell();
 	};
+	/**
+	 * Bring a closed shell's own member back in step with the run's copy after a write the view took: the copy holds
+	 * the member as the write left it, and the shell answers what the copy holds — a Proxy-invariant TypeError would
+	 * follow from a stale one, once the closing fixed it (a `seal`, then a write, then a `freeze`: the freeze's own
+	 * definition carries no value, so the shell would freeze the stale one and every later read of it would throw).
+	 * A write to an array's `length` drops the indices past it, which the shell drops too.
+	 * @param {object} copy - The run's own copy the write was made on.
+	 * @param {string|symbol} prop - The member the write touched.
+	 * @returns {void}
+	 */
+	const syncClosedMember = (copy, prop) => {
+		if (Arrays.isArray(shell) && prop === "length") {
+			const length = Reflect.get(copy, "length");
+			const keys = Reflect.ownKeys(shell);
+			for (let index = 0; index < keys.length; index++) {
+				const key = keys[index];
+				if (typeof key === "string" && key !== "length" && RegExpMethods.test(/^\d+$/, key) && Number(key) >= length)
+					Reflect.deleteProperty(shell, key);
+			}
+		}
+		const described = Reflect.getOwnPropertyDescriptor(copy, prop);
+		if (described === undefined) return;
+		if ("value" in described)
+			described.value =
+				hidden && typeof described.value === "function" ? privateMethod(view, raw, described.value) : handOutRaw(snap, described.value);
+		Reflect.defineProperty(shell, prop, described);
+	};
 	view = new NativeProxy(shell, {
 		__proto__: null,
 		get: (_t, prop) => {
@@ -1704,7 +1737,13 @@ export function viewOf(snap, raw) {
 			if (hidden && typeof value === "function") return privateMethod(view, raw, value);
 			return handOutRaw(snap, value);
 		},
-		set: (_t, prop, value) => Reflect.set(ownCopy(snap, raw), prop, unwrapFor(snap, value)),
+		set: (_t, prop, value) => {
+			const copy = ownCopy(snap, raw);
+			const written = Reflect.set(copy, prop, unwrapFor(snap, value));
+			// A closed shell answers the copy's members: the write is brought onto it, so its answers stay in step.
+			if (written && !Reflect.isExtensible(shell)) syncClosedMember(copy, prop);
+			return written;
+		},
 		has: (_t, prop) => Reflect.has(rawContent(snap, raw), prop),
 		deleteProperty: (_t, prop) => {
 			const deleted = Reflect.deleteProperty(ownCopy(snap, raw), prop);
@@ -1713,19 +1752,16 @@ export function viewOf(snap, raw) {
 			return deleted;
 		},
 		defineProperty: (_t, prop, descriptor) => {
+			const copy = ownCopy(snap, raw);
 			const defined = Reflect.defineProperty(
-				ownCopy(snap, raw),
+				copy,
 				prop,
 				"value" in descriptor ? { __proto__: null, ...descriptor, value: unwrapFor(snap, descriptor.value) } : descriptor
 			);
-			// A closed shell answers the copy's members: a definition it takes is mirrored, so a freeze's per-key
-			// definitions land on it and its descriptors answer as the copy holds them.
-			if (defined && !Reflect.isExtensible(shell))
-				Reflect.defineProperty(
-					shell,
-					prop,
-					"value" in descriptor ? { __proto__: null, ...descriptor, value: handOutRaw(snap, descriptor.value) } : descriptor
-				);
+			// A closed shell answers the copy's members: the copy's full resulting descriptor is brought onto it — the
+			// value with it, which the incoming descriptor may not carry (a `freeze`'s per-key definition carries none,
+			// and the shell must freeze the value the copy holds, not the stale one).
+			if (defined && !Reflect.isExtensible(shell)) syncClosedMember(copy, prop);
 			return defined;
 		},
 		ownKeys: (target) => {
@@ -1742,6 +1778,9 @@ export function viewOf(snap, raw) {
 			const described = Reflect.getOwnPropertyDescriptor(rawContent(snap, raw), prop);
 			if (described === undefined) return undefined;
 			if (Arrays.isArray(target) && prop === "length") {
+				// A closed shell's `length` is its own answer: assigning it would throw once the closing fixed it, and
+				// the shell's `length` is kept in step with the copy's by the writes the view took.
+				if (!Reflect.isExtensible(target)) return Reflect.getOwnPropertyDescriptor(target, prop);
 				target.length = described.value;
 				return Reflect.getOwnPropertyDescriptor(target, prop);
 			}
@@ -1762,7 +1801,13 @@ export function viewOf(snap, raw) {
 			return true;
 		},
 		getPrototypeOf: () => Reflect.getPrototypeOf(rawContent(snap, raw)),
-		setPrototypeOf: (_t, prototype) => Reflect.setPrototypeOf(ownCopy(snap, raw), prototype)
+		setPrototypeOf: (_t, prototype) => {
+			const changed = Reflect.setPrototypeOf(ownCopy(snap, raw), prototype);
+			// A closed shell answers the copy's prototype (a Proxy invariant once it is closed): it takes the change the
+			// copy took.
+			if (changed && !Reflect.isExtensible(shell)) Reflect.setPrototypeOf(shell, prototype);
+			return changed;
+		}
 	});
 	view = markView(view);
 	WeakMapMethods.set(RAW_VIEWS, view, { snap, raw });
