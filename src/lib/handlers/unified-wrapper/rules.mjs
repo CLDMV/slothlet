@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:36:40-08:00 (1796135800)
+ *	@Last modified time: 2026-12-01T15:24:59-08:00 (1796167499)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2069,6 +2069,9 @@ function hostChangeNode(wrapper) {
 	const slothlet = wrapper.____slothlet;
 	const internal = wrapper.____slothletInternal;
 	if (internal.invalid === true || internal.removed === true) return 0;
+	// The framework's own write onto the node (a copy's build carrying what was written into the tree it copies) is never
+	// the host's, whichever run the code running is in (a build is told apart in hostOnInstance as well).
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return 0;
 	// The framework's own namespace (`api.slothlet`) is the run's, as the root reads it (see hostRootTraps).
 	const apiPath = internal.apiPath;
 	if (typeof apiPath !== "string" || apiPath === "" || apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet.")) return 0;
@@ -2130,7 +2133,9 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				kind === 1,
 				() => answer(a, b, c, d),
 				(node) => Reflect[trap](node, b, c),
-				parts
+				parts,
+				trap,
+				c
 			);
 		};
 	}

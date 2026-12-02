@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:07:19-08:00 (1796108839)
+ *	@Last modified time: 2026-12-01T15:24:57-08:00 (1796167497)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6405,10 +6405,12 @@ export class ApiManager extends ComponentBase {
 	 * @param {object|Function} toRoot - The copy's root (this api manager's tree).
 	 * @param {object|null} fromOwnership - The copied tree's ownership records.
 	 * @param {object|null} [snap=null] - The snapshot of the run the copy is built for, or null to carry what the tree holds now.
+	 * @param {object|null} [builtinSnap=snap] - The snapshot of the run whose own copies of built-ins the copy holds: a
+	 *   nested run's, or a run's whose copy carries what the tree holds now, so what its code changes in them stays in it.
 	 * @returns {Promise<void>}
 	 * @internal
 	 */
-	async carryRuntimeMembers(fromRoot, toRoot, fromOwnership, snap = null) {
+	async carryRuntimeMembers(fromRoot, toRoot, fromOwnership, snap = null, builtinSnap = snap) {
 		const visited = new WeakSet();
 		// What a node of the copied tree held as of the run's start: its members then (by key, in their order), or null
 		// while it is as it was then (and without a snapshot). A member saved as a module's object held it is the node
@@ -6445,10 +6447,10 @@ export class ApiManager extends ComponentBase {
 		// run's own copy of it, as the run read it before (see `builtinCopy` in helpers/run-snapshot): what the instance
 		// changes in it after the start does not reach the run, and what the run changes stays in the run.
 		const ownBuiltin = (target, key, value, path) => {
-			if (snap === null || value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+			if (builtinSnap === null || value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const builtin = builtinBehind(value);
 			if (builtin === null) return false;
-			write(target, key, builtinCopy(snap, builtin), path);
+			write(target, key, builtinCopy(builtinSnap, builtin), path);
 			return true;
 		};
 		const carryValue = (value) => {
