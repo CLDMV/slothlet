@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T14:00:00-08:00 (1796162400)
+ *	@Last modified time: 2026-12-01T17:05:52-08:00 (1796173552)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,13 +21,13 @@
  * @description
  * While an instance is up `globalThis.Date` is the registry's wrapper W. Its statics must be data properties with the
  * language's descriptor shape, because these libraries read the descriptor and expect a `value`. A change made through W
- * stays on W, so a restore made on W, before or after the last shutdown, is the last word: the language's constructor
- * is never changed by it.
+ * stays on W until the last shutdown, so a restore made on W, before or after the last shutdown, is the last word: the
+ * language's constructor is never changed by it. The next cycle copies the language's statics onto W afresh.
  *
  * Each case is a list of steps. The plain twin runs the same steps with loading and shutting down as no-ops, and the
  * observations made while an instance is up, and the final state, are compared with it. An observation is only made
- * where plain JS and slothlet are meant to agree: between the last shutdown and a restore, a change made on W is not
- * reached (BUILTINS.md, "Mocks and fake timers"), so no observation is made there.
+ * where plain JS and slothlet are meant to agree: after the last shutdown a change made on W is not reached, in that
+ * cycle's gap or in a later cycle (BUILTINS.md, "Mocks and fake timers"), so no observation is made there.
  *
  * Between cases the harness calls sinon's `restore()` and `node:test`'s `mock.restoreAll()`, which puts back every
  * descriptor each mock ever saved, on W too, as a suite with that `afterEach` does.
@@ -122,7 +122,7 @@ const SEQUENCES = {
 	"changed before load, undone after the last shutdown": ["C", "O", "L1", "O", "S1", "U", "O"],
 	"changed and undone while up": ["L1", "C", "O", "U", "O", "S1", "O"],
 	"changed while up, undone after the last shutdown": ["L1", "C", "O", "S1", "U", "O"],
-	"changed while up, undone in the next cycle": ["L1", "C", "O", "S1", "L2", "O", "U", "O", "S2", "O"],
+	"changed while up, undone in the next cycle": ["L1", "C", "O", "S1", "L2", "U", "O", "S2", "O"],
 	"changed and undone after the last shutdown": ["L1", "S1", "C", "O", "U", "O"],
 	"two instances: changed while both up, undone between their shutdowns": ["L1", "L2", "C", "O", "S1", "O", "U", "O", "S2", "O"],
 	"two instances: changed with one up, undone after both shut down": ["L1", "C", "O", "L2", "O", "S1", "O", "S2", "U", "O"]
@@ -222,7 +222,29 @@ function statics(C) {
 }
 
 describe("builtins > a swapped constructor's statics have the language's descriptors", () => {
-	const CONSTRUCTORS = { Date: NATIVE_DATE, Uint8Array: NATIVE_U8, DataView: NATIVE_DATAVIEW };
+	// Every swapped constructor: a static of the language's taken for a mock would be an accessor on the wrapper.
+	const SWAPPED = [
+		"Date",
+		"DataView",
+		"Int8Array",
+		"Uint8Array",
+		"Uint8ClampedArray",
+		"Int16Array",
+		"Uint16Array",
+		"Int32Array",
+		"Uint32Array",
+		"Float16Array",
+		"Float32Array",
+		"Float64Array",
+		"BigInt64Array",
+		"BigUint64Array"
+	];
+	const CONSTRUCTORS = {
+		Date: NATIVE_DATE,
+		Uint8Array: NATIVE_U8,
+		DataView: NATIVE_DATAVIEW,
+		...Object.fromEntries(SWAPPED.filter((name) => typeof globalThis[name] === "function").map((name) => [name, globalThis[name]]))
+	};
 	const PLAIN = Object.fromEntries(Object.entries(CONSTRUCTORS).map(([name, C]) => [name, statics(C)]));
 
 	it("each static is the same data property as on the language's constructor, in this cycle and the next", async () => {
