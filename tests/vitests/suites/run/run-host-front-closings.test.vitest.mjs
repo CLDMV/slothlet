@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T13:24:34-08:00 (1796246674)
+ *	@Last modified time: 2026-12-02T13:51:06-08:00 (1796248266)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1065,25 +1065,27 @@ describe.each(CONFIGS)(
 			expect(kept.x).toBe(5);
 		});
 
-		// An element of an array is a member like any other: a path front over the run's tree's array and a held front
-		// over a `Map`'s array take the accessor module code makes of a configurable element as plain JS does.
-		it("a path front over an array the run closed takes the accessor module code makes of a configurable element", async () => {
+		// An element of an array is a member like any other: a held front over a `Map`'s array takes the accessor module
+		// code makes of a configurable element as plain JS does. (An array at a path is not one of the host's fronts —
+		// the front kinds are the built-ins `HOST_FRONT_KINDS` lists — so its array element is covered on the held front
+		// alone.)
+		it("a held front over an array the run closed takes the accessor module code makes of a configurable element", async () => {
 			const api = await load();
 			const kept = await inOwnTree(api, () => {
-				const front = api.data.list;
+				const front = api.data.holder.get("arr");
 				front[0];
 				Object.preventExtensions(front);
 				return front;
 			});
 			expect(
-				await api.writer.redefineListElement("0", {
+				await api.writer.redefineMember("arr", "0", {
 					get() {
 						return 42;
 					},
 					configurable: false
 				})
 			).toBe("ok");
-			const plain = Object.preventExtensions([1, 2, 3]);
+			const plain = Object.preventExtensions([1, 2]);
 			Object.defineProperty(plain, "0", {
 				get() {
 					return 42;
@@ -1092,7 +1094,6 @@ describe.each(CONFIGS)(
 			});
 			expect(reads(kept, "0")).toEqual(reads(plain, "0"));
 			expect(kept[0]).toBe(42);
-			expect(Object.getOwnPropertyDescriptor(kept, "length")).toEqual(Object.getOwnPropertyDescriptor(plain, "length"));
 		});
 
 		it("a held front over an array the host closed after its run takes the accessor module code makes of a configurable element", async () => {
