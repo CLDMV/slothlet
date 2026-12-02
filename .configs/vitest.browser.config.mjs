@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:27:10-08:00 (1795868830)
+ *	@Last modified time: 2026-11-30T22:31:02-08:00 (1796106662)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,6 +46,8 @@ const SELF_OBJ_REL = "api_tests/api_test_self_parity_objroot/api";
 const LEAF_COPY_REL = "api_tests/api_test_leaf_file_import_browser";
 // A module turning strings into code by every route a browser offers (built-in capabilities).
 const CODE_STRINGS_REL = "api_tests/api_test_code_strings_browser/api";
+// Rejected promises a file hands back, handled or not (#745).
+const HANDLED_PROMISE_REL = "api_tests/api_test_handled_promise_browser/api";
 
 export default defineConfig(async () => {
 	// Loaded by Node itself, not bundled into the config: vite bundles this file without the
@@ -65,6 +67,7 @@ export default defineConfig(async () => {
 	const selfObjManifest = await generateManifest(resolve(REPO, SELF_OBJ_REL));
 	const leafCopyManifest = await generateManifest(resolve(REPO, LEAF_COPY_REL));
 	const codeStringsManifest = await generateManifest(resolve(REPO, CODE_STRINGS_REL));
+	const handledPromiseManifest = await generateManifest(resolve(REPO, HANDLED_PROMISE_REL));
 
 	// slothlet resolves internal modules at runtime via `import(<computed bare specifier>)`, which vite
 	// can't statically rewrite — so the browser needs an importmap for them. Point it at the vite-served
@@ -94,7 +97,8 @@ export default defineConfig(async () => {
 					`export const selfFnManifest = ${JSON.stringify(selfFnManifest)};\nexport const selfFnRel = ${JSON.stringify(SELF_FN_REL)};\n` +
 					`export const selfObjManifest = ${JSON.stringify(selfObjManifest)};\nexport const selfObjRel = ${JSON.stringify(SELF_OBJ_REL)};\n` +
 					`export const leafCopyManifest = ${JSON.stringify(leafCopyManifest)};\nexport const leafCopyRel = ${JSON.stringify(LEAF_COPY_REL)};\n` +
-					`export const codeStringsManifest = ${JSON.stringify(codeStringsManifest)};\nexport const codeStringsRel = ${JSON.stringify(CODE_STRINGS_REL)};\n`
+					`export const codeStringsManifest = ${JSON.stringify(codeStringsManifest)};\nexport const codeStringsRel = ${JSON.stringify(CODE_STRINGS_REL)};\n` +
+					`export const handledPromiseManifest = ${JSON.stringify(handledPromiseManifest)};\nexport const handledPromiseRel = ${JSON.stringify(HANDLED_PROMISE_REL)};\n`
 				);
 			}
 		},

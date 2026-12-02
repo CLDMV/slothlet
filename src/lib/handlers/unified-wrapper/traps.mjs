@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T03:42:30-08:00 (1796125350)
+ *	@Last modified time: 2026-12-01T00:01:24-08:00 (1796112084)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,7 +27,7 @@ import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
-import { pinnedResultThen, pinnedThen } from "#helpers/promise-context";
+import { handOn, ownAwaitable, ownDerive, ownReaction, pinnedResultThen, pinnedThen, rejectsWith } from "#helpers/promise-context";
 import {
 	ArrayMethods,
 	Arrays,
@@ -517,7 +517,11 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 	const options = { caller, entry, errorSink, runInCallerFlow, onUnobserved };
 
 	if (promoted || leafIsAsync || lazyPending) {
-		const core = async (coreArgs) => {
+		// Every stage's promise stands for what it awaits (#745): core's for the call's own promise, a hook's for what the
+		// hook returned (see HookManager#executeAroundChain), and the promise handed out for the outermost stage. So the
+		// promise handed out is of the call's promise's class while each hook hands on what `next()` gave it as it is, and
+		// of the class of the promise a hook returned in its place otherwise, as a plain wrapper function's caller holds.
+		const core = async (coreArgs, cell) => {
 			const beforeResult = await hookManager.executeBeforeHooksAsync(path, coreArgs, api, ctx, errorSink);
 			if (beforeResult.shortCircuit) return beforeResult.value;
 			coreArgs = beforeResult.args;
@@ -527,18 +531,20 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 					await wrapper.___materialize();
 				}
 				const raw = invokeTarget(coreArgs);
-				settled = raw && typeof raw === "object" && typeof raw.then === "function" ? await raw : raw;
+				settled = raw && typeof raw === "object" && typeof raw.then === "function" ? await ownAwaitable(raw, () => cell.outer) : raw;
 			} catch (error) {
 				errorSink(error, functionSource(error));
+				rejectsWith(cell.outer, error);
 				throw error;
 			}
 			const afterResult = await hookManager.executeAfterHooksAsync(path, settled, coreArgs, api, ctx, errorSink);
 			return afterResult.modified ? afterResult.result : settled;
 		};
-		const run = pinnedThen(
+		const run = ownDerive(
 			hookManager.executeAroundChain(arounds, path, callArgs, api, ctx, { ...options, core, isAsync: true }),
 			settleValue,
-			settleError
+			settleError,
+			pinnedThen
 		);
 		// Same contract as a call promoted by an async before/after hook: a target declared `async`
 		// already hands its callers a Promise; a promoted synchronous one hands back a guarded one.
@@ -567,9 +573,9 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 			// A promise of the engine's own is reacted to with the language's `then`, as `await` reacts to it; one of a
 			// module's class through its own `then`, as `await` calls it.
 			const react = isEnginePromise(result)
-				? FunctionMethods.bind(pinnedThen, null, result)
+				? (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, pinnedThen)
 				: inherits(result, Promise)
-					? FunctionMethods.bind(result.then, result)
+					? subclassDerive(result)
 					: null;
 			if (react !== null) {
 				return react(afterReaction, (error) => {
@@ -596,8 +602,8 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 	// The only thenable an around hook may return on this pipeline is one `next()` returned, passed
 	// through or derived from (`next().then(check)`); observe it when it settles.
 	if (value && typeof value === "object" && typeof value.then === "function") {
-		if (isEnginePromise(value)) return pinnedThen(value, settleValue, settleError);
-		return inherits(value, Promise) ? value.then(settleValue, settleError) : settleThenable(value, settleValue, settleError);
+		if (isEnginePromise(value)) return ownDerive(value, settleValue, settleError, pinnedThen);
+		return inherits(value, Promise) ? subclassDerive(value)(settleValue, settleError) : settleThenable(value, settleValue, settleError);
 	}
 	return settleValue(value);
 }
@@ -616,6 +622,20 @@ function runTreeHolds(wrapper, prop) {
 }
 
 /**
+ * Reacting to a promise of a module's own `Promise` subclass (or a Proxy of slothlet's over a promise) through its own
+ * `then`, as `await` calls it, as one of slothlet's own reactions: what it hands on counts as handled whenever the
+ * call's promise does (#745). The `then` is read once, now.
+ * @param {Promise<*>} promise - The promise.
+ * @returns {function(Function, Function): *} Registers the two reactions and returns what `then` returns.
+ * @private
+ */
+function subclassDerive(promise) {
+	const then = promise.then;
+	return (onFulfilled, onRejected) =>
+		ownDerive(promise, onFulfilled, onRejected, (source, fulfilled, rejected) => FunctionMethods.call(then, source, fulfilled, rejected));
+}
+
+/**
  * What a caller is handed for a promise a call returned while a run is open: a promise of the same value, which is
  * saved for the runs open before the caller has it (see {@link checkpointHandout}), the same one each time for
  * the same promise. A rejection is handed on as it is.
@@ -628,10 +648,16 @@ function checkpointSettled(slothlet, promise) {
 	if (!runsOpen(domainOf(slothlet)) || RUN_VIEW_ACCESS !== 0) return promise;
 	let handed = WeakMapMethods.get(SETTLED_CHECKPOINTS, promise);
 	if (handed === undefined) {
-		handed = PromiseMethods.then(promise, (value) => {
-			checkpointHandout(slothlet, value);
-			return value;
-		});
+		// Slothlet's own reaction: the promise handed out counts as handled whenever the call's does (#745).
+		handed = ownDerive(
+			promise,
+			(value) => {
+				checkpointHandout(slothlet, value);
+				return value;
+			},
+			undefined,
+			(source, onFulfilled, onRejected) => ownReaction(PrototypeFunctions.Promise.then, source, onFulfilled, onRejected)
+		);
 		WeakMapMethods.set(SETTLED_CHECKPOINTS, promise, handed);
 	}
 	return handed;
@@ -2380,6 +2406,9 @@ export function TrapsLayer(Base) {
 							const ___path = wrapperInternal.apiPath;
 							const ___leafIsAsync =
 								util.types.isAsyncFunction(wrapperInternal.impl) || util.types.isAsyncFunction(wrapperInternal.impl?.default);
+							// The pipeline's promise is joined to the class of the call's own promise once the call has returned it, so it
+							// counts as handled whenever that promise does (#745).
+							const ___promotedCell = { outer: undefined };
 							const ___promotedRun = (async () => {
 								// Before-chain: same protocol as the sync path, thenables awaited.
 								let beforeResult;
@@ -2449,7 +2478,8 @@ export function TrapsLayer(Base) {
 									} else {
 										throw new wrapper.____SlothletError("API_PATH_NOT_CALLABLE", { path: segmentsOf(___path), received: typeof impl });
 									}
-									settled = raw && typeof raw === "object" && typeof raw.then === "function" ? await raw : raw;
+									settled =
+										raw && typeof raw === "object" && typeof raw.then === "function" ? await ownAwaitable(raw, ___promotedCell.outer) : raw;
 								} catch (error) {
 									// Target failure: same error-hook + suppression semantics as the sync path. Read as the target (#599).
 									const failure = wrapper.___readTargetFailure(error);
@@ -2465,6 +2495,7 @@ export function TrapsLayer(Base) {
 									}
 									hookManager.executeAlwaysHooks(___path, args, undefined, true, [originalError], api, ctx);
 									if (wrapper.____slothlet.config?.hook?.errors === "suppress") return undefined;
+									rejectsWith(___promotedCell.outer, error);
 									throw error;
 								}
 
@@ -2483,6 +2514,7 @@ export function TrapsLayer(Base) {
 								hookManager.executeAlwaysHooks(___path, args, promotedFinal, false, [], api, ctx);
 								return promotedFinal;
 							})();
+							___promotedCell.outer = ___promotedRun;
 
 							// A genuinely-async target's callers already hold a Promise contract — hand the
 							// pipeline back plainly. A promoted SYNC target's callers contracted a value, so
@@ -2537,7 +2569,11 @@ export function TrapsLayer(Base) {
 
 						// Wait for materialization if in flight (returns Promise)
 						if (wrapperInternal.mode === "lazy" && wrapperInternal.state.inFlight) {
-							return new Promise((resolve, reject) => {
+							// The call's result is handed on into the promise already returned by one of slothlet's own reactions,
+							// never by `resolve(result)`, whose job the engine runs would read as the caller handling it (#745).
+							const ___waitingCell = { outer: undefined };
+							const ___waiting = new Promise((resolve, reject) => {
+								const settle = (value) => handOn(value, () => ___waitingCell.outer, resolve, reject);
 								const checkMaterialized = () => {
 									if (wrapperInternal.state.materialized) {
 										const impl = wrapperInternal.impl;
@@ -2545,7 +2581,7 @@ export function TrapsLayer(Base) {
 											if (typeof impl === "function") {
 												if (wrapper.____slothlet.contextManager) {
 													// rawErrors: a leaf's throw is application data — never re-typed (#252).
-													resolve(
+													settle(
 														wrapper.____slothlet.contextManager.runInContext(
 															wrapper.____instanceID,
 															impl,
@@ -2560,13 +2596,13 @@ export function TrapsLayer(Base) {
 														)
 													);
 												} else {
-													resolve(FunctionMethods.apply(impl, effectiveThisArg, args));
+													settle(FunctionMethods.apply(impl, effectiveThisArg, args));
 												}
 											} else if (impl && typeof impl === "object" && typeof impl.default === "function") {
-												if (wrapper.contextManager) {
+												if (wrapper.____slothlet.contextManager) {
 													// rawErrors: a leaf's throw is application data — never re-typed (#252).
-													resolve(
-														wrapper.contextManager.runInContext(
+													settle(
+														wrapper.____slothlet.contextManager.runInContext(
 															wrapper.____instanceID,
 															impl.default,
 															impl,
@@ -2580,7 +2616,7 @@ export function TrapsLayer(Base) {
 														)
 													);
 												} else {
-													resolve(FunctionMethods.apply(impl.default, impl, args));
+													settle(FunctionMethods.apply(impl.default, impl, args));
 												}
 											} else {
 												reject(
@@ -2614,6 +2650,8 @@ export function TrapsLayer(Base) {
 								};
 								checkMaterialized();
 							});
+							___waitingCell.outer = ___waiting;
+							return ___waiting;
 						}
 
 						// Execute the actual function
@@ -2681,11 +2719,13 @@ export function TrapsLayer(Base) {
 							// Async result - attach hooks to Promise chain. A hand-written thenable is reacted to as `await`
 							// would, so a reaction that throws never surfaces at its own `then`'s call site.
 							// The reactions run as the call's caller, which the runtime resolved when the call was entered.
+							// A promise's reactions are slothlet's own, and what they hand on counts as handled whenever the file's
+							// promise does (#745): one of a module's class is reacted to through its own `then`, still as slothlet's.
 							return (
 								enginePromise
-									? FunctionMethods.bind(pinnedResultThen, null, result)
-									: inherits(result, Promise)
-										? FunctionMethods.bind(result.then, result)
+									? (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, pinnedResultThen)
+									: inherits(result, Promise) || util.types.isPromise(result)
+										? subclassDerive(result)
 										: FunctionMethods.bind(settleThenable, null, result)
 							)(
 								(resolvedResult) => {

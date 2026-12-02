@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T12:59:44-08:00 (1796072384)
+ *	@Last modified time: 2026-11-30T22:34:51-08:00 (1796106891)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -195,7 +195,7 @@ const { enableSchedulerPatching, disableSchedulerPatching } = schedulerContextIn
 const { enableEventTargetPatching, disableEventTargetPatching } = eventtargetContextInternals("slothlet");
 const { enableEventTargetPropertyPatching, disableEventTargetPropertyPatching } = eventtargetPropertyContextInternals("slothlet");
 const { enableObserverPatching, disableObserverPatching } = observerContextInternals("slothlet");
-const { enablePromisePatching, disablePromisePatching } = promiseContextInternals("slothlet");
+const { enablePromisePatching, disablePromisePatching, holdHandledPromises, releaseHandledPromises } = promiseContextInternals("slothlet");
 const { enableClonePatching, disableClonePatching } = cloneContextInternals("slothlet");
 const { enableAsyncResourcePatching, disableAsyncResourcePatching } = asyncResourceContextInternals("slothlet");
 const { enableNodeCallbackPatching, disableNodeCallbackPatching, enableAsyncCallbackServing, disableAsyncCallbackServing } =
@@ -593,6 +593,14 @@ class Slothlet {
 	 * @private
 	 */
 	#capabilityHolder = null;
+
+	/**
+	 * Whether this instance holds the hook that tells a handler of a call's promise from slothlet's own reactions (#745),
+	 * from its first load until shutdown.
+	 * @type {boolean}
+	 * @private
+	 */
+	#holdsHandledPromises = false;
 
 	/**
 	 * Whether a URL is one of this instance's own files: it carries this instance's tag, or that of the instance it was
@@ -1858,6 +1866,14 @@ class Slothlet {
 		// Non-enumerable so async execution-store shallow copies (`{ ...baseStore }`) do NOT inherit it:
 		// only the genuine base store and scope stores explicitly descended from it are trusted.
 		Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+
+		// A rejected promise a call hands back counts as handled when the file's own promise has a handler, as the one
+		// promise of plain JS would (#745). Held before any file is evaluated, so a handler a file attaches at its top level
+		// is seen.
+		if (!this.#holdsHandledPromises) {
+			holdHandledPromises();
+			this.#holdsHandledPromises = true;
+		}
 
 		// Enable EventEmitter context patching (once globally, safe to call multiple times)
 		// This ensures EventEmitter callbacks preserve AsyncLocalStorage context
@@ -4754,6 +4770,10 @@ class Slothlet {
 		if (this.#capabilityHolder !== null) {
 			releaseCapabilityCheck(this.#capabilityHolder);
 			this.#capabilityHolder = null;
+		}
+		if (this.#holdsHandledPromises) {
+			this.#holdsHandledPromises = false;
+			releaseHandledPromises();
 		}
 		if (SetMethods.delete(promisePatchHolders, this.instanceID) && SetMethods.size(promisePatchHolders) === 0) {
 			disablePromisePatching();

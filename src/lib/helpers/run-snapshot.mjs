@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T04:45:53-08:00 (1796042753)
+ *	@Last modified time: 2026-11-30T22:34:49-08:00 (1796106889)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -59,7 +59,6 @@ import {
 	NativeProxy,
 	Objects,
 	Promise,
-	PromiseMethods,
 	PrototypeFunctions,
 	Reflect,
 	RegExp,
@@ -74,6 +73,7 @@ import {
 	WeakMapMethods
 } from "#helpers/intrinsics";
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+import { ownDerive, ownReaction } from "#helpers/promise-context";
 
 /**
  * How many versions every instance keeps, across every instance: for the suite.
@@ -1435,7 +1435,10 @@ export function handOutSettled(snap, promise, handOut) {
 	if (snap === null || snap.closed) return promise;
 	let handed = WeakMapMethods.get(snap.promises, promise);
 	if (handed === undefined) {
-		handed = PromiseMethods.then(promise, handOut);
+		// Slothlet's own reaction: the promise the run is handed counts as handled whenever the call's does (#745).
+		handed = ownDerive(promise, handOut, undefined, (source, onFulfilled, onRejected) =>
+			ownReaction(PrototypeFunctions.Promise.then, source, onFulfilled, onRejected)
+		);
 		WeakMapMethods.set(snap.promises, promise, handed);
 	}
 	return handed;

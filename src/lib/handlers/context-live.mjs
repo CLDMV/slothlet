@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-11-30T22:34:42-08:00 (1796106882)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,7 @@ import {
 	trackFlowStore,
 	watchRuns
 } from "#helpers/flow-stores";
-import { nativeThen } from "#helpers/promise-context";
+import { nativeThen, ownDerive } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { runtime_isClassInstance, internals as classInstanceWrapperInternals } from "#helpers/class-instance-wrapper";
 import {
@@ -3388,7 +3388,8 @@ export class LiveContextManager {
 				if (!follow && runtime_followSettled(result, settle, store.parentInstanceID ?? store.instanceID)) return result;
 				// Unpinned: settling restores the shared fields, which a pinned reaction would put back.
 				try {
-					const settled = nativeThen(
+					// The promise handed on counts as handled whenever the file's own does (#745, see ownDerive).
+					const settled = ownDerive(
 						result,
 						(value) => {
 							settle();

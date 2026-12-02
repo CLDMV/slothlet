@@ -19,6 +19,7 @@ Context propagation ensures that the `context` object and full `self` API access
 ## Table of Contents
 
 - [Live Bindings](#live-bindings)
+- [A Call's Promise](#a-calls-promise)
 - [Per-Request Context Isolation](#per-request-context-isolation)
 - [EventEmitter Context Propagation](#eventemitter-context-propagation)
 - [Class Instance Context Propagation](#class-instance-context-propagation)
@@ -225,6 +226,72 @@ The view is not identical to the object (`api.devices.d1.connection !== connecti
 This applies only to the assigned object and everything beneath it. Assigning a new key directly on an ordinary module namespace (`api.store.extra = {…}`) still stores a wrapped override on that namespace, as described above.
 
 This was fixed in v3.5.0. Before that, `self.X = …` was silently dropped (proxy default-set onto an empty literal target).
+
+## A Call's Promise
+
+A call whose leaf returns a promise hands back a promise of slothlet's own, not the one the file returned: slothlet reacts to the file's promise to keep the call's context and caller until it settles, to run the call's hooks and to hand what it settles with to the caller. It is a new object on every call, so `api.store.load() !== api.store.load()` even when the file hands back one cached promise, and it is never `===` the file's own promise. It settles with what the file's promise settles with. A function a leaf returns keeps its identity; only promises are new.
+
+Whether a rejection is reported follows plain JavaScript, where the file, every caller and every layer in between hold one promise:
+
+- **A handler on either side counts.** When the file attaches a handler to its own promise (`p.catch(log)` before returning it, at its top level, in an earlier call, in a later microtask, through `await p` or `Promise.all([p])`), the promise the call hands back counts as handled too, so a caller that drops it sees no unhandled rejection. A caller's handler (`.then()`, `.catch()`, `await`, in the host or in another file) counts the same way.
+- **A rejection nobody handles is reported once.** The reason is the file's own error (with the permission system on and `permissions.caller.attribution: "precise"`, another file calling sees its crossed copy of it, as with any value). The promise Node names in `process.on("unhandledRejection", (reason, promise) => …)` is the one slothlet handed out, not the file's. A handler attached after the report fires `rejectionHandled`, as in plain JavaScript.
+- **A call shared by several callers is still one promise.** Two calls of a leaf that hands back one cached rejected promise are reported once when nobody handles it, and not at all when the file or either caller does.
+
+```js
+// api/owner.mjs
+export function load() {
+	const p = fetchThing();
+	p.catch(log); // the file handles its own promise
+	return p;
+}
+
+// caller
+self.owner.load(); // result dropped: nothing is reported, as in plain JavaScript
+```
+
+This holds in every mode: eager and lazy (a first call that arrives before the file has loaded included), both runtimes, with the permission system off or on under either `caller.attribution`, for a call that waits on a [principal](./PERMISSIONS.md#principals), and for a call made inside a `run()` / `scope()`. On a hooked path, `error` and `always` hooks still run once when the call rejects; they observe the rejection, they don't handle it. With `hook.errors: "suppress"` the call settles with `undefined` and nothing is reported.
+
+**Around hooks.** An around hook is a function wrapping the call, and what it does with the promise is reported as the same code written as a plain wrapper function would report it. `next()` hands the hook a promise that stands for the file's promise, as `next()` returns what the wrapped function returns in plain JavaScript; whether the hook was registered by the host or by a file through `self` (which hands the hook its own view of that promise):
+
+- **What the hook does with `next()`'s promise is its own code.** A reaction to it (`.catch()`, `.then()`, `await next()`, returning it from an `async` hook) handles the file's promise, as a reaction to the file's own would. A hook that drops it leaves the file's promise to report once when nobody handled it, and not at all when the file did.
+- **The caller holds what the hook returned.** A hook that is not `async` and returns `next()`'s promise as it is hands the caller the call's promise: it reports as it would without the hook. Anything else the hook returns is a promise of its own, and the caller's promise stands for it: an `async` hook's own promise (even one that returns `next()` or awaits it), a promise derived from `next()`'s (`next().then(check)`). When that promise rejects and the caller drops the call's promise, that is reported once, even when the file handled its own promise.
+
+```js
+api.slothlet.hook.on("store.load:around", ({ next }) => next()); // the caller holds the call's promise
+api.slothlet.hook.on("store.load:around", ({ next }) => {
+	next(); // dropped: reported only when the file did not handle its promise
+	return "cached";
+});
+api.slothlet.hook.on("store.load:around", async ({ next }) => {
+	const n = next();
+	n.catch(log); // handles the file's promise
+	return n; // the hook's own promise rejects with it: reported if the caller drops the call's promise
+});
+```
+
+The same code without slothlet reports the same: `async (next) => { const n = next(); n.catch(log); return n; }` around the file's function hands its caller the `async` function's promise, which rejects.
+
+**A run's promise is its own.** `api.slothlet.context.run()` and `scope()` await what their callback returns and hand back a promise of the run's. A run whose callback returns a call's rejected promise rejects with it, and a caller that drops the run's promise has that reported, even when the file handled its own promise. That is what plain JavaScript does with an equivalent wrapper:
+
+```js
+async function run(fn) {
+	return await fn();
+}
+run(() => owner.load()); // dropped: the wrapper's own promise rejects and is reported
+```
+
+Await or handle the run's promise; a call dropped _inside_ the callback follows the rules above.
+
+**How a handler is told apart from slothlet's own reactions.** In Node, slothlet installs one V8 promise hook (`v8.promiseHooks`) while any instance exists, on either runtime, before the instance's first file is evaluated, and removes it after the last instance shuts down. It sees every reaction registered on a promise of the language's own `Promise`, in any `vm` context too, and costs each reaction in the process well under a microsecond (it records, once per promise, that something reacted to it). In a browser there are no promise hooks: the `Promise.prototype.then` patch the live runtime installs (it carries a module's identity into its promise reactions) does the telling, so `then()`, `catch()`, `finally()` and `Promise.all()` / `race()` / `allSettled()` / `any()` count, and so does an `await` in the caller.
+
+**Gaps.** Each of these reports a rejection the file handled (once, as a spurious report); none of them hides a rejection nobody handled:
+
+- **In a browser, a file that handles its own promise only with `await`** (`(async () => { try { await p } catch {} })(); return p;`) or `for await`: the language reacts to the promise without calling `then`, so the patch can't see it. The page logs one `Uncaught (in promise)` error and fires one `unhandledrejection` event on `window`, and nothing else happens. A `then` captured before slothlet was loaded and called directly, and promises of another realm (an `iframe`'s), are not seen either. Handle the promise with `.catch()` instead.
+- **A promise of a `Promise` subclass**, or a promise whose `constructor` or `Symbol.species` was replaced: V8's promise hook doesn't report reactions to such promises. On the live runtime the `then` patch still sees `then()`, `catch()` and `finally()` on them, but not `await`; on the async runtime, which has no `then` patch, a handler the file attaches to such a promise isn't seen. Return a promise of the language's own `Promise` from a leaf, or have the caller handle it.
+- **In Node, `for await (const x of [p])` and `Array.fromAsync([p])`** in the file, which react to the promise without making one V8 can report.
+- **A handler attached after the last instance shut down** is not seen.
+
+A hand-written thenable (an object with a `then` method that is not a promise) is unchanged: slothlet calls its `then` once on the call, as `await` would.
 
 ---
 
@@ -458,7 +525,7 @@ What the snapshot doesn't cover, because slothlet can't see it:
 - **Live resources.** Sockets, connections, streams, timers and other handles, a `Promise`, and a `WeakMap`, `WeakSet` or `WeakRef` are the objects themselves in a run: data a run writes to a socket is sent.
 - **Keys of a `Map` and members of a `Set` that are objects.** A run's copy of a `Map` holds the same key objects, so lookups by key work as on the instance; the values are the run's own.
 - **The host's `api`.** `api` is the instance in a run too: what host code changes through it reaches the instance. Until the run has a tree of its own, module code in the run reads its snapshot through `self` and doesn't see the change; once the run has one, the change is made in the run's tree too (see [Isolation Modes](#isolation-modes)). Work on the run's view through `run.self()` to keep a change in the run.
-- **Promises handed out while a run is open.** While a run of the instance is open, a promise returned from a call is a new promise object, not the one the module returned, and it settles one microtask later. It settles with the same value (saved for the open runs before the caller has it; a run's `self` gets the run's own snapshot of it), and it is the same new promise each time for the same original.
+- **Promises handed out while a run is open.** A promise returned from a call is always a new promise object, not the one the module returned (see [A Call's Promise](#a-calls-promise)). While a run of the instance is open it also settles one microtask later. It settles with the same value (saved for the open runs before the caller has it; a run's `self` gets the run's own snapshot of it), and it is the same new promise each time for the same original.
 
 A snapshot costs nothing when the run opens. A run's first read of a `Map`, `Set`, `Date` or typed array costs a copy of it (a 100,000-entry `Map` takes a few milliseconds). While a run is open, the instance's first change to an object after the run started costs a copy of that object, and the first call into a file costs a copy of what the file exports (its `Map`s and other built-ins, and the prototypes of its own its values inherit from, included), a nested run's opening costs a copy of the built-ins its parent copied, and a value handed out as itself costs a copy of it and what it reaches; later changes in the same window cost nothing more.
 

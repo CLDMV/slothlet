@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T15:42:36-08:00 (1795995756)
+ *	@Last modified time: 2026-11-30T22:34:42-08:00 (1796106882)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,8 +20,16 @@
  */
 // Node-only ALS resolved in the platform module so node:async_hooks stays out of the browser
 // static graph (#123). Browser uses the live context manager, so this manager never runs there.
-import { AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource, inheritsFrom } from "#helpers/platform";
-import { nativeThen } from "#helpers/promise-context";
+import {
+	AsyncLocalStorage,
+	AsyncResource,
+	createHook,
+	executionAsyncId,
+	executionAsyncResource,
+	inheritsFrom,
+	util
+} from "#helpers/platform";
+import { nativeThen, ownDerive } from "#helpers/promise-context";
 import { resourceStoreHolder, resourceStoreKnown } from "#helpers/async-store-slot";
 import { SlothletError } from "#errors";
 import { DEFAULT_CLOCK } from "#helpers/clock";
@@ -250,6 +258,14 @@ function runsMadeCallback(job) {
 	const slot = Objects.getOwnPropertyDescriptor(job, made.slot);
 	return slot !== undefined && "value" in slot && slot.value === made.fn;
 }
+
+/**
+ * Node's brand check of a promise, taken at load: true for a promise of any realm (a `vm` context's too), false for a
+ * Proxy.
+ * @type {function(*): boolean}
+ * @private
+ */
+const IS_PROMISE = util.types.isPromise;
 
 /**
  * Marks a {@link MADE_IN} entry of an `AsyncResource` code can enter itself.
@@ -1891,8 +1907,8 @@ export class AsyncContextManager {
 					// instance never gets context-preserving method wrapping (#328). No rejection
 					// handler: async rejections already propagate untouched here, matching the leaf
 					// error contract pinned by sync-leaf-error-propagation (#252).
-					if (inheritsFrom(result, Promise)) {
-						return nativeThen(result, (value) =>
+					if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
+						return ownDerive(result, (value) =>
 							this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost)
 						);
 					}
@@ -1923,8 +1939,8 @@ export class AsyncContextManager {
 				// instance never gets context-preserving method wrapping (#328). No rejection
 				// handler: async rejections already propagate untouched here, matching the leaf
 				// error contract pinned by sync-leaf-error-propagation (#252).
-				if (inheritsFrom(result, Promise)) {
-					return nativeThen(result, (value) =>
+				if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
+					return ownDerive(result, (value) =>
 						this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost)
 					);
 				}
