@@ -800,10 +800,70 @@ function pinReader(wrapper, access) {
 }
 
 /**
+ * A member as the node holds it now, to tell a change of its value or presence from one of its other attributes: an
+ * array node's element or `length` is its array's (see `___runtimeMember` in `unified-wrapper/materialize`), any other
+ * member the node's own store holds first, then its value. Undefined when the node holds no member there.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {PropertyDescriptor|undefined} What was read.
+ * @private
+ */
+function heldMemberDescriptor(wrapper, prop) {
+	const impl = wrapper.____slothletInternal.impl;
+	if (Arrays.isArray(impl)) {
+		const array = isCompositionLayer(impl) ? layerUnderlying(impl) : impl;
+		if (prop === "length" || isPosition(prop)) return Reflect.getOwnPropertyDescriptor(array, prop) ?? undefined;
+	}
+	const descriptor = Reflect.getOwnPropertyDescriptor(wrapper, prop);
+	if (descriptor !== undefined) return descriptor;
+	const holdsIt =
+		impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) && Objects.hasOwn(impl, prop);
+	return holdsIt ? (Reflect.getOwnPropertyDescriptor(impl, prop) ?? undefined) : undefined;
+}
+
+/**
+ * What a member's stored value stands for, to compare two of them as a read of the member gives them: a child node
+ * stands for the value it fronts (see `sameSnapshotMember` in `unified-wrapper/run`), and any other value is itself.
+ * @param {*} value - The value as the node holds it.
+ * @returns {*} The value, or undefined when the value is no node's to stand for.
+ * @private
+ */
+function heldValueOf(value) {
+	const wrapper = resolveWrapper(value);
+	if (wrapper === null) return undefined;
+	const internal = wrapper.____slothletInternal;
+	return internal.impl !== undefined ? internal.impl : internal.sourceValue;
+}
+
+/**
+ * Whether a member's value and presence are as they were (see {@link heldMemberDescriptor}): a closing (`freeze`,
+ * `seal`, `preventExtensions`) and any other definition or assignment that leaves them as they were change no member,
+ * so a reload does not keep it; a different value, an added member, a deletion and a changed accessor do (#1132).
+ * @param {PropertyDescriptor|undefined} before - The member as the node held it before the trap ran.
+ * @param {PropertyDescriptor|undefined} after - The member as the node holds it after the trap ran.
+ * @returns {boolean} True when neither changed.
+ * @private
+ */
+function memberUnchanged(before, after) {
+	if (before === undefined || after === undefined) return before === after;
+	if ("value" in before !== "value" in after) return false;
+	if ("value" in before) {
+		if (Objects.is(before.value, after.value)) return true;
+		const held = heldValueOf(before.value);
+		if (held === undefined) return false;
+		return Objects.is(held, after.value) || Objects.is(held, heldValueOf(after.value));
+	}
+	const was = originalAccessor(before);
+	const is = originalAccessor(after);
+	return was.get === is.get && was.set === is.set;
+}
+
+/**
  * A node's `set`, `defineProperty` or `deleteProperty` trap that notes the member it changed, when code changed it at
  * runtime, so a reload keeps the change (#1132): an assignment, a definition and a deletion alike, on any node, an
- * array's elements and `length` included. The framework's own writes (a build, a mount, a sibling file merged on) are
- * not noted, and neither is a write a full-isolation run keeps in its own record instead of on the node. What the
+ * array's elements and `length` included. A trap that leaves the member's value and presence as they were (a closing,
+ * a same-value one) changes no member and is not noted, and neither is a write the framework makes (a build, a mount,
+ * a sibling file merged on) or one a full-isolation run keeps in its own record instead of on the node. What the
  * reload keeps is the member as the node holds it then (see `___runtimeWrites` in `unified-wrapper/materialize`).
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {Function} trap - The trap.
@@ -819,8 +879,13 @@ function notingTrap(wrapper, trap) {
 			!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
 			wrapper.____slothlet.____buildDepth === 0 &&
 			!MapMethods.has(FRAMEWORK_WRITES, wrapper);
+		// What the member is before the trap runs, so only what changed it is noted: read off the descriptors, not
+		// through the members, so no accessor of the module's runs.
+		const before = noted ? heldMemberDescriptor(wrapper, prop) : undefined;
 		const changed = FunctionMethods.apply(trap, undefined, args);
-		if (changed && noted) SetMethods.add((wrapper.____slothletInternal.runtimeKeys ??= new Set()), prop);
+		if (!changed || !noted) return changed;
+		if (memberUnchanged(before, heldMemberDescriptor(wrapper, prop))) return changed;
+		SetMethods.add((wrapper.____slothletInternal.runtimeKeys ??= new Set()), prop);
 		return changed;
 	};
 }
