@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:13:32-08:00 (1796199212)
+ *	@Last modified time: 2026-12-02T04:02:37-08:00 (1796212957)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,6 +50,9 @@ const WRITER_RULES = [
 /** The refusal a change a reader without the write may not make is answered with. */
 const REFUSED = { error: "LOOSE_SET_NOT_OWNED" };
 
+/** The map the twin's getter returns, so the twin's getter hands the same map each read. */
+const twinMap = new Map([["a", 1]]);
+
 /**
  * A plain-JS twin of the owner's exports.
  * @returns {object} The twin.
@@ -59,7 +62,13 @@ const twin = () => ({
 	open: { map: new Map([["a", 1]]), when: new Date(0), bytes: new Uint8Array(4) },
 	re: /x/g,
 	reY: /x/y,
-	plain: /x/
+	plain: /x/,
+	withGetter: Object.freeze({
+		get map() {
+			return twinMap;
+		}
+	}),
+	protoMap: Object.freeze(Object.create(new Map([["a", 1]])))
 });
 
 /**
@@ -135,37 +144,16 @@ const FROZEN_CHANGES = ["frozenMapSet", "frozenMapDelete", "frozenMapClear", "fr
 const OPEN_CHANGES = ["openMapSet", "openDateSet"];
 
 /** The reader's uses of the global and sticky expressions that move `lastIndex`, through the member path. */
-const REGEXP_MEMBER_CHANGES = [
-	"gExec",
-	"gTest",
-	"gSymbolMatch",
-	"gMatchAll",
-	"gReplace",
-	"gSearch",
-	"gSplit",
-	"gStringMatch",
-	"gStringReplace",
-	"gStringSearch",
-	"gStringSplit",
-	"gStringMatchAll",
-	"yExec",
-	"yTest"
-];
+const REGEXP_MEMBER_CHANGES = ["gExec", "gTest", "gSymbolMatch", "gReplace", "gStringMatch", "gStringReplace", "yExec", "yTest"];
 
 /** The reader's uses of the global expression through a brand call or a string method called with the view. */
 const REGEXP_BRAND_CHANGES = [
 	"brandGExec",
 	"brandGTest",
 	"brandGMatch",
-	"brandGMatchAll",
 	"brandGReplace",
-	"brandGSearch",
-	"brandGSplit",
 	"brandGStringMatch",
 	"brandGStringReplace",
-	"brandGStringSearch",
-	"brandGStringSplit",
-	"brandGStringMatchAll",
 	"brandYExec"
 ];
 
@@ -251,6 +239,30 @@ describe.each(getMatrixConfigs({}))("data member reads: a reader without a write
 		}
 	});
 
+	it("reads the uses of a global expression that never change it, on both paths", async () => {
+		await load();
+		const t = twin();
+		const reads = {
+			gSearch: attempt(() => t.re[Symbol.search]("xaxb")),
+			gSplit: attempt(() => t.re[Symbol.split]("xaxb")),
+			gMatchAll: attempt(() => [...t.re[Symbol.matchAll]("axb")].length),
+			gStringSearch: attempt(() => "xaxb".search(t.re)),
+			gStringSplit: attempt(() => "xaxb".split(t.re)),
+			gStringMatchAll: attempt(() => [..."axb".matchAll(t.re)].length),
+			brandGSplit: attempt(() => RegExp.prototype[Symbol.split].call(t.re, "xaxb")),
+			brandGSearch: attempt(() => RegExp.prototype[Symbol.search].call(t.re, "xaxb")),
+			brandGMatchAll: attempt(() => [...RegExp.prototype[Symbol.matchAll].call(t.re, "axb")].length),
+			brandGStringSearch: attempt(() => String.prototype.search.call("xaxb", t.re)),
+			brandGStringSplit: attempt(() => String.prototype.split.call("xaxb", t.re)),
+			brandGStringMatchAll: attempt(() => [...String.prototype.matchAll.call("axb", t.re)].length)
+		};
+		const initial = await api.owner.state();
+		for (const [name, expected] of Object.entries(reads)) {
+			expect(await api.reader[name]()).toEqual(expected);
+			expect(await api.owner.state()).toEqual(initial);
+		}
+	});
+
 	it("reads an expression with neither flag as it reads one with them, on both paths", async () => {
 		await load();
 		const t = twin();
@@ -270,5 +282,145 @@ describe.each(getMatrixConfigs({}))("data member reads: a reader without a write
 		for (const name of Object.keys(expected)) outcomes[name] = await api.writer[name]();
 		expect(outcomes).toEqual(expected);
 		expect(await api.owner.state()).toEqual(twinState(t));
+	});
+
+	it("cannot change a frozen member through a method or a getter it puts on the map's prototype, and the twin does", async () => {
+		await load();
+		const t = twin();
+		const initial = await api.owner.state();
+		expect(await api.reader.frozenMapProtoMethod()).toEqual(REFUSED);
+		expect(await api.owner.state()).toEqual(initial);
+		expect(await api.reader.frozenMapProtoGetter()).toEqual(REFUSED);
+		expect(await api.owner.state()).toEqual(initial);
+		// the twin's own use of a method it puts there changes the member, as plain JS does
+		const before = [...t.cfg.map.keys()].join(",");
+		const changed = attempt(() => {
+			Map.prototype.__probeMethod = function () {
+				this.set("twin", 1);
+				return "ran";
+			};
+			try {
+				return t.cfg.map.__probeMethod();
+			} finally {
+				delete Map.prototype.__probeMethod;
+			}
+		});
+		expect(changed).toEqual({ value: "ran" });
+		expect([...t.cfg.map.keys()].join(",")).toBe(before + ",twin");
+	});
+
+	it("lets a module the write rule grant change a frozen member through a method it puts on the map's prototype", async () => {
+		await load({ rules: WRITER_RULES });
+		const t = twin();
+		const changed = attempt(() => {
+			Map.prototype.__probeMethod = function () {
+				this.set("writer", 1);
+				return "ran";
+			};
+			try {
+				return t.cfg.map.__probeMethod();
+			} finally {
+				delete Map.prototype.__probeMethod;
+			}
+		});
+		expect(await api.writer.frozenMapProtoMethod()).toEqual(changed);
+		expect(await api.owner.state()).toEqual(twinState(t));
+	});
+
+	it("answers a frozen member handed over by a module the write rule grants as it answers a read of it", async () => {
+		await load({ rules: WRITER_RULES });
+		const t = twin();
+		const initial = await api.owner.state();
+		expect(await api.reader.viaWriterFrozenSet()).toEqual(REFUSED);
+		expect(await api.owner.state()).toEqual(initial);
+		expect(await api.reader.viaWriterOpenSet()).toEqual(REFUSED);
+		expect(await api.owner.state()).toEqual(initial);
+		// the writer's own use of what it handed over changes it, as plain JS does
+		expect(await api.writer.handFrozenSet()).toEqual(attempt(() => t.cfg.map.set("writer", 1)));
+		expect(await api.owner.state()).toEqual(twinState(t));
+	});
+
+	it("answers a frozen member for the rules of the moment, as an unfrozen one does", async () => {
+		await load({ rules: WRITER_RULES });
+		const t = twin();
+		// granted, a change through a read made under the grant goes through
+		const grant = api.slothlet.permissions.rules.add({ caller: "reader.**", target: "owner.**:write", effect: "allow" });
+		expect(await api.reader.frozenMapSet()).toEqual(attempt(() => t.cfg.map.set("evil", 1)));
+		api.slothlet.permissions.rules.remove(grant);
+		// the grant gone, a fresh read answers as a read without it does
+		expect(await api.reader.frozenMapSet()).toEqual(REFUSED);
+		expect(await api.reader.openMapSet()).toEqual(REFUSED);
+		// a read made before the grant keeps answering for the rules of the moment too
+		const grantAgain = api.slothlet.permissions.rules.add({ caller: "reader.**", target: "owner.**:write", effect: "allow" });
+		expect(await api.reader.frozenMapSet()).toEqual(attempt(() => t.cfg.map.set("evil", 1)));
+		api.slothlet.permissions.rules.remove(grantAgain);
+		expect(await api.owner.state()).toEqual(twinState(t));
+	});
+
+	it("hands a frozen holder's own prototype out as a view under the same rules", async () => {
+		await load();
+		const t = twin();
+		const initial = await api.owner.state();
+		expect(await api.reader.protoMapGet()).toEqual({ value: 1 });
+		expect(await api.reader.protoMapIsMap()).toEqual({ value: true });
+		expect(await api.reader.protoMapSet()).toEqual(REFUSED);
+		expect(await api.reader.protoMapKeys()).toEqual({ value: "a" });
+		expect(await api.owner.state()).toEqual(initial);
+		// the twin's write to the prototype lands, as plain JS does
+		expect(attempt(() => Object.getPrototypeOf(t.protoMap).set("twin", 1))).toEqual({ value: expect.anything() });
+	});
+
+	it("lets a reader define a frozen member with the view it holds of it, and refuses a definition that would change it", async () => {
+		await load();
+		const t = twin();
+		const initial = await api.owner.state();
+		expect(await api.reader.defineSameView()).toEqual({ value: "ok" });
+		expect(await api.reader.defineSameViewAttrs()).toEqual({ value: "ok" });
+		expect(await api.reader.defineEnumOnly()).toEqual({ value: "ok" });
+		expect(await api.reader.defineOther()).toEqual(REFUSED);
+		expect(await api.owner.state()).toEqual(initial);
+		// the twin's definitions that change nothing succeed, as plain JS does; one that would change the member throws
+		expect(attempt(() => Object.defineProperty(t.cfg, "map", { value: t.cfg.map }) && "ok")).toEqual({ value: "ok" });
+		expect(
+			attempt(
+				() => Object.defineProperty(t.cfg, "map", { value: t.cfg.map, writable: false, enumerable: true, configurable: false }) && "ok"
+			)
+		).toEqual({
+			value: "ok"
+		});
+		expect(attempt(() => Object.defineProperty(t.cfg, "map", { value: new Map() }))).toEqual({ error: "TypeError" });
+	});
+
+	it("hands a map a getter on the holder returns out as it hands a member out", async () => {
+		await load();
+		const t = twin();
+		const initial = await api.owner.state();
+		expect(await api.reader.getterMapGet()).toEqual({ value: 1 });
+		expect(await api.reader.getterMapSet()).toEqual(REFUSED);
+		expect(await api.reader.getterMapKeys()).toEqual({ value: "a" });
+		expect(await api.reader.openGetterMapGet()).toEqual({ value: 1 });
+		expect(await api.reader.openGetterMapSet()).toEqual(REFUSED);
+		expect(await api.owner.state()).toEqual(initial);
+		// the twin's write to the map the getter returns lands, as plain JS does
+		expect(attempt(() => t.withGetter.map.set("twin", 1))).toEqual({ value: expect.anything() });
+	});
+
+	it("refuses a reader without the write the same changes in a run of its own, and keeps a module the write grants its writes in the run", async () => {
+		await load({ rules: WRITER_RULES });
+		const initial = await api.owner.state();
+		await api.slothlet.context.scope({
+			context: {},
+			isolation: "full",
+			fn: async () => {
+				expect(await api.reader.frozenMapSet()).toEqual(REFUSED);
+				expect(await api.reader.openMapSet()).toEqual(REFUSED);
+				expect(await api.reader.getterMapSet()).toEqual(REFUSED);
+				// a module the write rule grants keeps its writes in the run: it reads them back, and the instance is as it was
+				const t = twin();
+				expect(await api.writer.frozenMapSet()).toEqual(attempt(() => t.cfg.map.set("writer", 1)));
+				expect(await api.writer.openMapSet()).toEqual(attempt(() => t.open.map.set("writer", 1)));
+			}
+		});
+		expect(await api.owner.state()).toEqual(initial);
 	});
 });

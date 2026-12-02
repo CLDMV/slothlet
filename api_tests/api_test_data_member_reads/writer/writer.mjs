@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:08:14-08:00 (1796198894)
+ *	@Last modified time: 2026-12-02T03:57:08-08:00 (1796212628)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,42 @@ import { self } from "@cldmv/slothlet/runtime";
  * @param {Function} change - The change.
  * @returns {{value?: unknown, error?: string}} The outcome.
  */
+/**
+ * Hand the frozen member's holder to whoever calls, as the writer holds it.
+ * @returns {object} The frozen holder.
+ */
+export const handFrozen = () => self.owner.cfg;
+
+/**
+ * Hand the unfrozen member's holder to whoever calls, as the writer holds it.
+ * @returns {object} The unfrozen holder.
+ */
+export const handOpen = () => self.owner.open;
+
+/**
+ * Call a method the writer puts on `Map.prototype` through the frozen member's map, and take it off again: what the
+ * writer's own use of the view changes, it changes.
+ * @returns {{value?: unknown, error?: string}} What the method gave, or the code a change it made was refused with.
+ */
+export const frozenMapProtoMethod = () =>
+	attempt(() => {
+		Map.prototype.__probeMethod = function () {
+			this.set("writer", 1);
+			return "ran";
+		};
+		try {
+			return self.owner.cfg.map.__probeMethod();
+		} finally {
+			delete Map.prototype.__probeMethod;
+		}
+	});
+
+/** @returns {{value?: unknown, error?: string}} Adding an entry to the frozen member's map through the writer's own hand-off. */
+export const handFrozenSet = () => attempt(() => self.writer.handFrozen().map.set("writer", 1));
+
+/** @returns {{value?: unknown, error?: string}} Adding an entry to the unfrozen member's map. */
+export const openMapSet = () => attempt(() => self.owner.open.map.set("writer", 1));
+
 const attempt = (change) => {
 	try {
 		return { value: change() };

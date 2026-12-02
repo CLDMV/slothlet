@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:08:14-08:00 (1796198894)
+ *	@Last modified time: 2026-12-02T03:57:08-08:00 (1796212628)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,6 +42,24 @@ export const reY = /x/y;
 
 /** A regular expression with neither flag. */
 export const plain = /x/;
+
+/** The map a getter on a frozen holder returns, and the getters' holders. */
+export const getterMap = new Map([["a", 1]]);
+/** A frozen holder whose map member is a getter. */
+export const withGetter = Object.freeze({
+	get map() {
+		return getterMap;
+	}
+});
+/** The same holder, unfrozen. */
+export const openGetter = {
+	get map() {
+		return getterMap;
+	}
+};
+
+/** A frozen holder whose prototype is a map the module owns. */
+export const protoMap = Object.freeze(Object.create(new Map([["a", 1]])));
 
 /**
  * What the owner holds now, as the owner sees it.

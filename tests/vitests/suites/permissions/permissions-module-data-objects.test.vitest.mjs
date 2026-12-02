@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:21:30-08:00 (1796134890)
+ *	@Last modified time: 2026-12-02T04:03:00-08:00 (1796212980)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -189,9 +189,9 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 	});
 
 	it.each([
-		["on", { permissions: {} }],
-		["off", {}]
-	])("lets another module read and use them as plain JS does (permissions %s)", async (_label, options) => {
+		["on", { permissions: {} }, "LOOSE_SET_NOT_OWNED"],
+		["off", {}, true]
+	])("lets another module read and use them as plain JS does (permissions %s)", async (_label, options, patternUse) => {
 		await load(options);
 		expect(await api.guest.x.readVictimData()).toEqual({
 			mapGet: 1,
@@ -207,7 +207,9 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 			bytes: "1,2,3",
 			bytesSlice: "2,3",
 			bytesIndex: 3,
-			patternTest: true,
+			// A global pattern's `test` moves its `lastIndex`: a use of it is a write, refused for a module without the
+			// write, and read as plain JS does with the permission system off.
+			patternTest: patternUse,
 			patternSource: "x"
 		});
 	});
@@ -447,6 +449,55 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 				expect(report).toEqual({ helpers: 1, tag: "[object Map Iterator]", lookupGetter: "done" });
 			}
 		);
+
+		it("leaves the victim's patterns and members as they were through a guest's uses of them", async () => {
+			await load({ permissions: {} });
+			const shared = {
+				patternY: /x/y,
+				frozen: Object.freeze({ map: new Map([["a", 1]]), when: new Date(0), bytes: new Uint8Array([1, 2, 3]) })
+			};
+			await api.slothlet.api.add("syn", shared, { id: "syn" });
+			const report = await asGuest((self) => {
+				const d = self.victim.v.data;
+				return {
+					gTest: outcome(() => d.pattern.test("x")),
+					gExec: outcome(() => d.pattern.exec("xaxb")),
+					gMatchAll: outcome(() => [...d.pattern[Symbol.matchAll]("xaxb")].length),
+					gSplit: outcome(() => "axb".split(d.pattern)),
+					yTest: outcome(() => self.syn.patternY.test("x")),
+					yExec: outcome(() => self.syn.patternY.exec("xaxb")),
+					mapSet: outcome(() => self.syn.frozen.map.set("evil", 1)),
+					mapDelete: outcome(() => self.syn.frozen.map.delete("a")),
+					dateSet: outcome(() => self.syn.frozen.when.setTime(9)),
+					bytesWrite: outcome(() => {
+						self.syn.frozen.bytes[0] = 9;
+					})
+				};
+			});
+			// Every use that changes what it used is refused; the reads that never change it answer.
+			expect(report).toEqual({
+				gTest: "LOOSE_SET_NOT_OWNED",
+				gExec: "LOOSE_SET_NOT_OWNED",
+				gMatchAll: "done",
+				gSplit: "done",
+				yTest: "LOOSE_SET_NOT_OWNED",
+				yExec: "LOOSE_SET_NOT_OWNED",
+				mapSet: "LOOSE_SET_NOT_OWNED",
+				mapDelete: "LOOSE_SET_NOT_OWNED",
+				dateSet: "LOOSE_SET_NOT_OWNED",
+				bytesWrite: "LOOSE_SET_NOT_OWNED"
+			});
+			// The victim's own next match behaves exactly as if the guest had never run.
+			expect(api.victim.v.data.pattern.lastIndex).toBe(0);
+			expect(api.victim.v.data.pattern.exec("axb")?.index).toBe(1);
+			expect(api.victim.v.data.pattern.lastIndex).toBe(2);
+			// The sticky pattern and the frozen members are unchanged, the guest's attempts included.
+			expect(shared.patternY.lastIndex).toBe(0);
+			expect(shared.frozen.map.has("evil")).toBe(false);
+			expect([...shared.frozen.map.keys()].join(",")).toBe("a");
+			expect(shared.frozen.when.getTime()).toBe(0);
+			expect([...shared.frozen.bytes].join(",")).toBe("1,2,3");
+		});
 	});
 
 	it("lets the owning module change them through self", async () => {

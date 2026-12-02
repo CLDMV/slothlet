@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:08:14-08:00 (1796198894)
+ *	@Last modified time: 2026-12-02T03:57:08-08:00 (1796212628)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -182,3 +182,94 @@ export const brandPlainTest = () => attempt(() => RegExp.prototype.test.call(sel
 
 /** @returns {{value?: unknown, error?: string}} A brand call of `exec` on the sticky regular expression's view. */
 export const brandYExec = () => attempt(() => RegExp.prototype.exec.call(self.owner.reY, "x"));
+
+/** @returns {{value?: unknown, error?: string}} Adding an entry to the frozen holder's map through its prototype. */
+export const protoMapSet = () => attempt(() => Object.getPrototypeOf(self.owner.protoMap).set("evil", 1));
+
+/** @returns {{value?: unknown, error?: string}} Reading an entry from the frozen holder's map through its prototype. */
+export const protoMapGet = () => attempt(() => Object.getPrototypeOf(self.owner.protoMap).get("a"));
+
+/** @returns {{value?: unknown, error?: string}} Whether the frozen holder's prototype is a `Map` to the reader. */
+export const protoMapIsMap = () => attempt(() => Object.getPrototypeOf(self.owner.protoMap) instanceof Map);
+
+/** @returns {{value?: unknown, error?: string}} Reading the map a getter on the frozen holder returns. */
+export const getterMapGet = () => attempt(() => self.owner.withGetter.map.get("a"));
+
+/** @returns {{value?: unknown, error?: string}} Adding an entry to the map a getter on the frozen holder returns. */
+export const getterMapSet = () => attempt(() => self.owner.withGetter.map.set("evil", 1));
+
+/** @returns {{value?: unknown, error?: string}} Reading the map a getter on the unfrozen holder returns. */
+export const openGetterMapGet = () => attempt(() => self.owner.openGetter.map.get("a"));
+
+/** @returns {{value?: unknown, error?: string}} Adding an entry to the map a getter on the unfrozen holder returns. */
+export const openGetterMapSet = () => attempt(() => self.owner.openGetter.map.set("evil", 1));
+
+/**
+ * Call a method the reader put on `Map.prototype` through the frozen member's map, and take it off again.
+ * @returns {{value?: unknown, error?: string}} What the method gave, or the code a change it made was refused with.
+ */
+export const frozenMapProtoMethod = () =>
+	attempt(() => {
+		Map.prototype.__probeMethod = function () {
+			this.set("evil", 1);
+			return "ran";
+		};
+		try {
+			return self.owner.cfg.map.__probeMethod();
+		} finally {
+			delete Map.prototype.__probeMethod;
+		}
+	});
+
+/**
+ * Read a getter the reader put on `Map.prototype` through the frozen member's map, and take it off again.
+ * @returns {{value?: unknown, error?: string}} What the getter gave, or the code a change it made was refused with.
+ */
+export const frozenMapProtoGetter = () =>
+	attempt(() => {
+		Object.defineProperty(Map.prototype, "__probeGetter", {
+			configurable: true,
+			get() {
+				this.set("evil", 1);
+				return "ran";
+			}
+		});
+		try {
+			return self.owner.cfg.map.__probeGetter;
+		} finally {
+			delete Map.prototype.__probeGetter;
+		}
+	});
+
+/** @returns {{value?: unknown, error?: string}} Defining the frozen member with the view the reader holds of it. */
+export const defineSameView = () => attempt(() => Object.defineProperty(self.owner.cfg, "map", { value: self.owner.cfg.map }) && "ok");
+
+/** @returns {{value?: unknown, error?: string}} Defining the frozen member with its view and its own attributes. */
+export const defineSameViewAttrs = () =>
+	attempt(
+		() =>
+			Object.defineProperty(self.owner.cfg, "map", { value: self.owner.cfg.map, writable: false, enumerable: true, configurable: false }) &&
+			"ok"
+	);
+
+/** @returns {{value?: unknown, error?: string}} Defining the frozen member with no attributes but `enumerable`. */
+export const defineEnumOnly = () => attempt(() => Object.defineProperty(self.owner.cfg, "map", { enumerable: true }) && "ok");
+
+/** @returns {{value?: unknown, error?: string}} Defining the frozen member with another map. */
+export const defineOther = () => attempt(() => Object.defineProperty(self.owner.cfg, "map", { value: new Map() }) && "ok");
+
+/** @returns {{value?: unknown, error?: string}} The keys the frozen holder's prototype map holds. */
+export const protoMapKeys = () => attempt(() => [...Object.getPrototypeOf(self.owner.protoMap).keys()].join(","));
+
+/** @returns {{value?: unknown, error?: string}} The keys the map a getter on the frozen holder returns holds. */
+export const getterMapKeys = () => attempt(() => [...self.owner.withGetter.map.keys()].join(","));
+
+/**
+ * Hand the frozen member's holder to whoever calls, as the reader holds it: the reader reads it through the writer's
+ * hand-off.
+ * @returns {{value?: unknown, error?: string}} Adding an entry to the map the writer handed over.
+ */
+export const viaWriterFrozenSet = () => attempt(() => self.writer.handFrozen().map.set("evil", 1));
+
+/** @returns {{value?: unknown, error?: string}} Adding an entry to the unfrozen map the writer handed over. */
+export const viaWriterOpenSet = () => attempt(() => self.writer.handOpen().map.set("evil", 1));
