@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:00:00-08:00 (1796198400)
+ *	@Last modified time: 2026-12-02T10:14:50-08:00 (1796235290)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,8 +20,9 @@
  * life of the process, and a load started in one of the instance's flows carries the flow's store, which keeps the
  * instance, so the answer is "kept" where the store was not released. Run with `--expose-gc`; the arguments are the
  * runtime, the mode, the isolation and the scenario (`runImport`, `leafRun`, `leafNoRun`, `mount` — a run that only
- * mounts a module, the control `api.add()` alone covers — plus the no-answer-change checks `late`, `again`, `restart`
- * and `two`). Prints one JSON line: the collection verdicts and what the checks read.
+ * mounts a module, the control `api.add()` alone covers — plus the no-answer-change checks `late`, `lateReload` (a
+ * reload after the shutdown takes the released flows back), `openRun` (a run open at the shutdown returns after it),
+ * `again`, `restart` and `two`). Prints one JSON line: the collection verdicts and what the checks read.
  * @module api_test_shutdown_collected_import.import-collected
  */
 import path from "node:path";
@@ -102,6 +103,44 @@ await (async () => {
 		});
 		await api.slothlet.shutdown();
 		out.late = await reads;
+		refs.a = new WeakRef(api);
+	} else if (scenario === "lateReload") {
+		const api = await make();
+		await api.calls.ping();
+		let reads;
+		await api.slothlet.context.run({ k: 1 }, async () => {
+			await import(target);
+			const probe = api.probe;
+			reads = (async () => {
+				await sleep(100);
+				return {
+					get: await T(() => api.slothlet.context.get()),
+					leaf: await T(() => probe.ctx()),
+					viaApi: await T(() => api.probe.ctx())
+				};
+			})();
+			reads.then(() => {});
+		});
+		await api.slothlet.shutdown();
+		// The reload brings the instance back: the flow that imported is its again, and reads what it read while the
+		// instance was up.
+		await api.slothlet.reload();
+		out.late = await reads;
+		refs.a = new WeakRef(api);
+		// The reloaded instance shuts down again: the store the load's promise kept is released once more (#1139).
+		await api.slothlet.shutdown();
+	} else if (scenario === "openRun") {
+		const api = await make();
+		await api.calls.ping();
+		// A run that is open when the shutdown comes, and returns after it: its store is held for its own end.
+		const runP = api.slothlet.context.run({ k: 1 }, async () => {
+			await import(target);
+			await sleep(150);
+			return 1;
+		});
+		await sleep(30);
+		await api.slothlet.shutdown();
+		out.run = await T(() => runP);
 		refs.a = new WeakRef(api);
 	} else if (scenario === "again") {
 		const a = await make();
