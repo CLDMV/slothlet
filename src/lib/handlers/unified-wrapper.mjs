@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:28:06-08:00 (1796120886)
+ *	@Last modified time: 2026-12-01T09:13:51-08:00 (1796145231)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -944,21 +944,21 @@ function unwrapSelfView(value) {
 }
 
 /**
- * Forwards to the Root layer's `writes`: this file hands it out (see {@link internals}) before the chain may exist.
+ * Forwards to the Root layer's `treeWrites`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
  */
-function rootWrites(api) {
-	return M.root.writes(api);
+function treeWrites(root) {
+	return M.root.treeWrites(root);
 }
 
 /**
- * Forwards to the Root layer's `keepWrites`: this file hands it out (see {@link internals}) before the chain may exist.
+ * Forwards to the Root layer's `keepTreeWrites`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
  */
-function keepRootWrites(api, writes) {
-	return M.root.keepWrites(api, writes);
+function keepTreeWrites(root, writes) {
+	return M.root.keepTreeWrites(root, writes);
 }
 
 /**
@@ -1934,6 +1934,8 @@ export function internals(consumer) {
 				asFrameworkOp,
 				unwrapSelfView,
 				settleStandInChanges,
+				treeWrites,
+				keepTreeWrites,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind
@@ -1996,8 +1998,8 @@ export function internals(consumer) {
 				settleStandInChanges,
 				frameworkWrite,
 				rootProxy,
-				rootWrites,
-				keepRootWrites,
+				treeWrites,
+				keepTreeWrites,
 				checkpointLoaded
 			};
 	}
