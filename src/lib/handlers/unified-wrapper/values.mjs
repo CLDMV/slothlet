@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:55:56-08:00 (1796201756)
+ *	@Last modified time: 2026-12-02T04:44:31-08:00 (1796215471)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -375,9 +375,10 @@ const DATA_KINDS = (() => {
 		["weakmap", of("isWeakMap", WeakMap), ofSlots("isWeakMap")],
 		["weakset", of("isWeakSet", WeakSet), ofSlots("isWeakSet")],
 		["date", of("isDate", Date), ofSlots("isDate")],
-		// The engine's own check is a brand check; the browser realm's reads the tag, which a module can set.
+		// The engine's own check is a brand check, and so is the browser realm's (`RegExp.prototype.source`); memoizing
+		// nothing only costs the check again. Only `isPromise` reads the tag in a browser realm.
 		["regexp", of("isRegExp", RegExp), false],
-		// The browser realm's check reads the prototype or the tag, which a module can set.
+		// The browser realm's check reads the tag, which a module can set.
 		["promise", of("isPromise", Promise), false],
 		["dataview", of("isDataView", DataView), ofSlots("isDataView")],
 		[
@@ -395,7 +396,8 @@ const DATA_KINDS = (() => {
 		["arraybuffer", of("isArrayBuffer", ArrayBuffer), ofSlots("isArrayBuffer")],
 		// No brand check exists for a WeakRef, and reading its tag would run a proxy's traps: this realm's only.
 		["weakref", (value) => isWeakRef(value), true],
-		// The engine's own check is a brand check; the browser realm's reads the prototype, which a module can set.
+		// The engine's own check is a brand check, and so is the browser realm's (`Error.isError`); memoizing nothing
+		// only costs the check again. Only `isPromise` reads the tag in a browser realm.
 		["error", of("isNativeError", Error), false],
 		// A `String`, `Number`, `Boolean`, `BigInt` or `Symbol` object. A realm without the brand check has no way to ask.
 		[

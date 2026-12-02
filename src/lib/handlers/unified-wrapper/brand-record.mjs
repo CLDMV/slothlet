@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:55:55-08:00 (1796201755)
+ *	@Last modified time: 2026-12-02T04:44:29-08:00 (1796215469)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -177,8 +177,8 @@ const weakRefDeref = PrototypeFunctions.WeakRef?.deref;
 
 /**
  * What {@link registryKind} keeps for an object none of the slot checks answers for: only the checks that read the
- * prototype or the tag are made again for it, since module code can set either (a regular expression's and an error's
- * in the browser realm).
+ * prototype or the tag are made again for it, since module code can set either (a promise's tag in the browser realm;
+ * a regular expression's and an error's are brand checks there too).
  * @type {symbol}
  * @private
  */
@@ -187,8 +187,9 @@ const NO_BRANDED_KIND = Symbol("slothlet.noBrandedKind");
 /**
  * The kind {@link registryKind} decided for an object by a check that asks its own slots — the checks ask an object's
  * slots one by one, a `WeakRef`'s by `deref` refusing everything else, so such an answer is made once and read after —
- * or {@link NO_BRANDED_KIND} for one none of them answers for, whose prototype- and tag-based checks are made again.
- * A kind such a check decided is not kept: the answer is made again every time.
+ * or {@link NO_BRANDED_KIND} for one none of them answers for, whose prototype- and tag-based checks are made again
+ * (only the promise's tag check, in a browser realm). A kind such a check decided is not kept: the answer is made
+ * again every time.
  * @type {WeakMap<object, string|symbol>}
  * @private
  */
