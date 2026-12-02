@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:00:00-08:00 (1796198400)
+ *	@Last modified time: 2026-12-02T07:57:01-08:00 (1796227021)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,8 +24,9 @@
  *
  * The check runs in a child process (`--expose-gc`, the dev condition) with only the instance in it:
  * `api_tests/api_test_shutdown_collected/run-tree.mjs` loads a two-leaf api, opens a run that mounts a module (or, for
- * the `noTree` control, one that does not, or starts a leaf `import()` with permissions on), shuts the instance down,
- * drops it and reports whether it was collected.
+ * the `noTree` control, one that does not, or starts a leaf `import()` with permissions on, or has a leaf hand out a
+ * promise the engine stamped a starter on and settle it, with permissions on), shuts the instance down, drops it and
+ * reports whether it was collected.
  * @module tests/vitests/suites/lifecycle/instance-collected-after-shutdown
  */
 
@@ -74,6 +75,16 @@ describe("an instance is collected after shutdown", () => {
 					expect(probe(["live", mode, isolation, scenario])).toBe("collected");
 				}, 120_000);
 			}
+		}
+	}
+	// A promise the engine stamped a starter on (a leaf made it inside its own call, with permissions on) keeps no
+	// starter once it has settled: its own settled hook reduces the record to the flow, so the promise — kept alive
+	// here past the shutdown — holds no instance.
+	for (const mode of ["eager", "lazy"]) {
+		for (const isolation of ["full", "partial"]) {
+			it(`live, ${mode}, ${isolation}, permissions on, a settled promise the call stamped keeps no starter`, () => {
+				expect(probe(["live", mode, isolation, "permHandoff"])).toBe("collected");
+			}, 120_000);
 		}
 	}
 });
