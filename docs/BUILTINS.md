@@ -180,7 +180,7 @@ A host that freezes every built-in before slothlet loads (a `lockdown()` in the 
 ## Other realms
 
 - **Worker threads** have their own global object, so a copy of slothlet loaded in a worker has its own wrappers, installed and counted for that worker's instances only. `Atomics` through a node in one worker acts on the `SharedArrayBuffer` itself, which other workers see as usual.
-- **A `vm` context, an `iframe` or a `ShadowRealm`** has built-ins of its own, which slothlet never changes. A node passed into one fails that realm's brand checks, as any Proxy does. A copy of slothlet loaded inside such a realm wraps that realm's built-ins for its own instances.
+- **A `vm` context, an `iframe` or a `ShadowRealm`** has built-ins of its own, which slothlet never changes. A node passed into one fails that realm's brand checks, as any Proxy does. A copy of slothlet loaded inside such a realm wraps that realm's built-ins for its own instances. A frozen data member read through `self` is one fixed view for every reader, the owner and a writer among them, so a native of that realm called with it as the receiver throws a `TypeError` as on any Proxy; the view's own engine methods through slothlet's wrappers still answer, and the owning module's direct reference to the object is unaffected.
 - `vm.runInThisContext` and a `vm.SourceTextModule` linked in the main context run in the main realm and see its wrappers.
 
 ## Other copies of slothlet
