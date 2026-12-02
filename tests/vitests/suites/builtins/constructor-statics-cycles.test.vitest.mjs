@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T23:04:44-08:00 (1796195084)
+ *	@Last modified time: 2026-12-02T01:21:39-08:00 (1796203299)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,7 +39,17 @@
  *   in a fresh process.
  * - The eighth block spies on a static mocked before load while an instance is up (`vi.spyOn`, which defines an
  *   accessor over the forwarder and keeps its setter), restores the spy after the shutdown, and assigns or stubs the
- *   static then, in a fresh process.
+ *   static then, in a fresh process. Two of its tests copy the spy's accessor onto the language's `Date` after the
+ *   shutdown: an assignment there must repair the copy into the data property it stands for, and a next cycle must
+ *   take it back the same way, so an assignment made while that cycle is up shows.
+ * - The ninth block takes the forwarder's setter off slothlet's constructor and defines it on the language's `Date`
+ *   with a getter of its own, in a fresh process (plain JS has no twin: a spy over a data property is a data property
+ *   there, so nothing holds the forwarder's setter on its own). The first assignment must put the recorded data
+ *   property back in its place, and a frozen `Date` must refuse it.
+ * - The tenth block defines an accessor over a forwarded static while an instance is up and reads it after the last
+ *   shutdown, in a fresh process: one holding neither the forwarder's getter nor its setter is carried like a data
+ *   definition, and one defined with a getter only takes the forwarder's setter and is not carried, as a spy's is
+ *   not.
  * @module tests/vitests/suites/builtins/constructor-statics-cycles
  */
 
@@ -658,6 +668,94 @@ describe("builtins > a spy on a static mocked before load, restored after the sh
 		expect(plain).toEqual({ afterSpyRestore: "fake", assigned: "real", final: { nativeIsLanguages: true } });
 		expect(fresh(body, true)).toEqual(plain);
 	});
+
+	it("the spy's accessor copied onto the language's Date, then an assignment: the assignment repairs it, as in plain JS", () => {
+		// A spy's accessor holds the forwarder's setter. Copied onto the language's `Date` after the shutdown (a saved
+		// descriptor defined back), an assignment through it must put the recorded data property back in its place:
+		// the setter would otherwise write through itself (BUILTINS.md).
+		const body = bodyOf(`
+			const orig = Date.now;
+			Date.now = () => FAKE;
+			const api = await load();
+			const spy = spyOn(Date, "now").mockReturnValue(OTHER);
+			const spied = Object.getOwnPropertyDescriptor(Date, "now");
+			await down(api);
+			const out = { afterShutdown: read() };
+			Object.defineProperty(Date, "now", spied);
+			out.afterDefine = read();
+			try { Date.now = () => FIXED; out.assign = read(); } catch (error) { out.assign = error.constructor.name; }
+			spy.mockRestore();
+			out.afterSpyRestore = read();
+			try { Date.now = orig; out.finalAssign = read(); } catch (error) { out.finalAssign = error.constructor.name; }
+			out.final = { nativeIsLanguages: NATIVE_DATE.now === NOW.value, shape: Object.keys(Object.getOwnPropertyDescriptor(NATIVE_DATE, "now")).sort().join(",") };
+			return out;
+		`);
+		const plain = fresh(body, false);
+		expect(plain).toEqual({
+			afterShutdown: "other",
+			afterDefine: "other",
+			assign: "fixed",
+			afterSpyRestore: "fake",
+			finalAssign: "real",
+			final: { nativeIsLanguages: true, shape: "configurable,enumerable,value,writable" }
+		});
+		expect(fresh(body, true)).toEqual({
+			// The spy is not reached after the last shutdown (the table above): the pre-load mock answers. The spy's
+			// restore defines the forwarder accessor back, which answers the value the assignment recorded.
+			afterShutdown: "fake",
+			afterDefine: "other",
+			assign: "fixed",
+			afterSpyRestore: "fixed",
+			finalAssign: "real",
+			final: { nativeIsLanguages: true, shape: "configurable,enumerable,value,writable" }
+		});
+	});
+
+	it("the spy's accessor copied onto the language's Date, then a next cycle: an assignment while up shows, as in plain JS", () => {
+		const body = bodyOf(`
+			const orig = Date.now;
+			Date.now = () => FAKE;
+			const api = await load();
+			const spy = spyOn(Date, "now").mockReturnValue(OTHER);
+			const spied = Object.getOwnPropertyDescriptor(Date, "now");
+			await down(api);
+			Object.defineProperty(Date, "now", spied);
+			const out = { afterDefine: read() };
+			const next = await load();
+			out.next = read();
+			try { Date.now = () => FIXED; out.assignUp = read(); } catch (error) { out.assignUp = error.constructor.name; }
+			await down(next);
+			out.after = read();
+			spy.mockRestore();
+			out.afterSpyRestore = read();
+			try { Date.now = orig; out.finalAssign = read(); } catch (error) { out.finalAssign = error.constructor.name; }
+			out.final = { nativeIsLanguages: NATIVE_DATE.now === NOW.value };
+			return out;
+		`);
+		const plain = fresh(body, false);
+		expect(plain).toEqual({
+			afterDefine: "other",
+			next: "other",
+			assignUp: "fixed",
+			after: "fixed",
+			afterSpyRestore: "fake",
+			finalAssign: "real",
+			final: { nativeIsLanguages: true }
+		});
+		expect(fresh(body, true)).toEqual({
+			afterDefine: "other",
+			// A copy of the forwarder on the language's `Date` answers what it stands for: the copies the next cycle
+			// takes put the recorded value back in its place, so the spy's getter does not answer there.
+			next: "fake",
+			assignUp: "fixed",
+			after: "fixed",
+			// The spy's restore puts what it replaced back (on the wrapper it read, now off), and the assignment's
+			// value stays.
+			afterSpyRestore: "fixed",
+			finalAssign: "real",
+			final: { nativeIsLanguages: true }
+		});
+	});
 });
 
 describe("builtins > a forwarder copied onto the language's Date, which is then sealed or frozen", () => {
@@ -688,4 +786,118 @@ describe("builtins > a forwarder copied onto the language's Date, which is then 
 			expect(fresh(body(close), true)).toEqual(plain);
 		});
 	}
+});
+
+describe("builtins > the forwarder's setter copied onto the language's Date with a getter of its own", () => {
+	// Plain JS has no twin for this: a spy over a data property is a data property there, so nothing holds the
+	// forwarder's setter on its own. The pair's setter taken off slothlet's constructor and defined on the language's
+	// `Date` with a getter of its own (a library copying `{ get, set }` onto it) must repair at the first assignment:
+	// the setter would otherwise write through itself (BUILTINS.md). Each run is a fresh process: the freeze can't be
+	// undone.
+	const bodyOf = (steps) => `
+		const OTHER = 7, FIXED = 9;
+		const read = () => {
+			try {
+				const n = Date.now();
+				return n === FAKE ? "fake" : n === OTHER ? "other" : n === FIXED ? "fixed" : "real";
+			} catch (error) {
+				return error.constructor.name;
+			}
+		};
+		${steps}
+	`;
+
+	it("an assignment puts the recorded data property back in its place, and a frozen Date refuses it", () => {
+		const body = bodyOf(`
+			Date.now = () => FAKE;
+			const api = await load();
+			const pair = Object.getOwnPropertyDescriptor(Date, "now");
+			await down(api);
+			const out = { hasSetter: pair.set !== undefined };
+			Object.defineProperty(Date, "now", { get: () => () => OTHER, set: pair.set, configurable: true });
+			out.read = read();
+			try { Date.now = () => FIXED; out.assign = read(); } catch (error) { out.assign = error.constructor.name; }
+			out.shape = Object.keys(Object.getOwnPropertyDescriptor(NATIVE_DATE, "now")).sort().join(",");
+			Object.defineProperty(Date, "now", { get: () => () => OTHER, set: pair.set, configurable: true });
+			Object.freeze(Date);
+			try { Date.now = () => 9; out.frozenAssign = read(); } catch (error) { out.frozenAssign = error.constructor.name + ": " + error.message; }
+			out.frozenShape = Object.keys(Object.getOwnPropertyDescriptor(NATIVE_DATE, "now")).sort().join(",");
+			return out;
+		`);
+		const plain = fresh(body, false);
+		expect(plain.hasSetter).toBe(false);
+		const withSlothlet = fresh(body, true);
+		expect(withSlothlet.hasSetter).toBe(true);
+		expect(withSlothlet.read).toBe("other");
+		expect(withSlothlet.assign).toBe("fixed");
+		expect(withSlothlet.shape).toBe("configurable,enumerable,value,writable");
+		expect(withSlothlet.frozenAssign).toMatch(/^TypeError: Cannot assign to read only property 'now'/);
+		expect(withSlothlet.frozenShape).toBe("configurable,enumerable,get,set");
+	});
+});
+
+describe("builtins > an accessor holding neither half of the forwarder, defined over it while up", () => {
+	// An accessor defined over a forwarded static while an instance is up that holds neither the forwarder's getter
+	// nor its setter is carried to the language's `Date` at the last shutdown, as a data definition is: it reads and
+	// writes nothing through the forwarder, so carrying it cannot make the forwarder write through itself
+	// (BUILTINS.md). Plain JS reads the accessor after the shutdown, and so must slothlet. An accessor defined with a
+	// getter only is not one of these: `defineProperty` takes the `set` it leaves out from the property it replaces,
+	// so it holds the forwarder's setter, as a spy's accessor does, and stays. Each run is a fresh process.
+	const bodyOf = (steps) => `
+		const OTHER = 7, FIXED = 9;
+		const read = () => {
+			try {
+				const n = Date.now();
+				return n === FAKE ? "fake" : n === OTHER ? "other" : n === FIXED ? "fixed" : "real";
+			} catch (error) {
+				return error.constructor.name;
+			}
+		};
+		${steps}
+	`;
+
+	it("the accessor answers after the shutdown, and the saved forwarder defined back repairs, as in plain JS", () => {
+		const body = bodyOf(`
+			Date.now = () => FAKE;
+			const api = await load();
+			const saved = Object.getOwnPropertyDescriptor(Date, "now");
+			Object.defineProperty(Date, "now", { get: () => () => OTHER, set: () => {}, configurable: true });
+			const out = { during: read() };
+			await down(api);
+			out.afterShutdown = read();
+			Object.defineProperty(Date, "now", saved);
+			out.afterRestore = read();
+			try { Date.now = () => FIXED; out.assign = read(); } catch (error) { out.assign = error.constructor.name; }
+			out.shape = Object.keys(Object.getOwnPropertyDescriptor(NATIVE_DATE, "now")).sort().join(",");
+			return out;
+		`);
+		const plain = fresh(body, false);
+		expect(plain).toEqual({
+			during: "other",
+			afterShutdown: "other",
+			afterRestore: "fake",
+			assign: "fixed",
+			shape: "configurable,enumerable,value,writable"
+		});
+		expect(fresh(body, true)).toEqual(plain);
+	});
+
+	it("a getter-only accessor takes the forwarder's setter and is not carried, as a spy's is not", () => {
+		const body = bodyOf(`
+			Date.now = () => FAKE;
+			const api = await load();
+			Object.defineProperty(Date, "now", { get: () => () => OTHER, configurable: true });
+			const out = { during: read() };
+			await down(api);
+			out.afterShutdown = read();
+			out.nativeShape = Object.keys(Object.getOwnPropertyDescriptor(NATIVE_DATE, "now")).sort().join(",");
+			return out;
+		`);
+		const plain = fresh(body, false);
+		// In plain JS the accessor took no setter (the property it replaced is a data property), so it answers after
+		// the shutdown. Under slothlet it took the forwarder's setter, so it is not carried: the pre-load mock
+		// answers, as it does under a spy's accessor.
+		expect(plain).toEqual({ during: "other", afterShutdown: "other", nativeShape: "configurable,enumerable,get,set" });
+		expect(fresh(body, true)).toEqual({ during: "other", afterShutdown: "fake", nativeShape: "configurable,enumerable,value,writable" });
+	});
 });
