@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T05:10:53-08:00 (1796217053)
+ *	@Last modified time: 2026-12-02T13:21:09-08:00 (1796246469)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1631,10 +1631,14 @@ function makeHostFront(held, place, copy) {
 			if (method === undefined) return method;
 			const writes = isWriteAccess(access);
 			return function (...args) {
-				const state = now();
 				// Another receiver: the language's member, as plain values read it, on that receiver.
-				if (this !== front) return Reflect.apply(Reflect.get(state.target, prop, state.target), this, args);
-				const passed = writes ? write(state, (object, values) => Reflect.apply(fn, object, values), args) : args;
+				if (this !== front) {
+					const state = now();
+					return Reflect.apply(Reflect.get(state.target, prop, state.target), this, args);
+				}
+				// A read resolves what the front stands for once, as the member's run does (see {@link objectRoute} `raw`);
+				// a write resolves it here, once, before it is made.
+				const passed = writes ? write(now(), (object, values) => Reflect.apply(fn, object, values), args) : args;
 				return Reflect.apply(method, this, passed);
 			};
 		},
@@ -1775,11 +1779,13 @@ function frontReads(now, own, write) {
 	 * Bring a closed own target back in step with what the front stands for, before a read answers its own keys, its
 	 * members or what it holds: what the stood-for object lost since, the closed target loses too (a member deleted
 	 * where plain JS would lose it — a Proxy-invariant `TypeError` would follow from keeping it), what its writable
-	 * members now hold, they hold, and the attributes the stood-for object tightened — a seal or a freeze of it, its
-	 * members made non-configurable or non-writable — it takes (a non-extensible target may still take both of a
-	 * configurable member, so the front reports the tightening as plain JS reads it). A closed target can never take a
-	 * member back, nor un-tighten one: a member the run removed that the stood-for object kept is answered as the
-	 * closed target's, which reports it no more, and a fixed value stays fixed (see
+	 * members now hold, they hold, and what the stood-for object made of a member the target still holds configurable
+	 * — a seal or a freeze of it, a member made non-configurable or non-writable, one turned accessor, one made
+	 * writable again — the target takes as a whole, since a configurable member can take any redefinition, even on a
+	 * non-extensible target (so the front answers the descriptor and `isFrozen`/`isSealed` plain JS reads). A closed
+	 * target can never take a member back, and a non-configurable member it holds it can only tighten: a member the
+	 * run removed that the stood-for object kept — or one a replacement at the path brought — is answered as the
+	 * closed target's, which reports it no more, and a non-configurable member never loosens or changes kind (see
 	 * docs/CONTEXT-PROPAGATION.md, Limits).
 	 * @param {{target: object}} state - What the front stands for.
 	 * @returns {void}
@@ -1797,15 +1803,20 @@ function frontReads(now, own, write) {
 			}
 			const current = Reflect.getOwnPropertyDescriptor(own, key);
 			if (current === undefined) continue;
-			const tightening = {};
-			if (current.configurable && !described.configurable) tightening.configurable = false;
+			// A configurable member takes the stood-for descriptor as a whole: the kind, the attributes and the value,
+			// whichever way the stood-for object redefined it. The descriptor is copied null-prototype, as every
+			// descriptor slothlet makes is, so what module code put on `Object.prototype` cannot add to it.
+			if (current.configurable) {
+				Reflect.defineProperty(own, key, { __proto__: null, ...described });
+				continue;
+			}
+			// A non-configurable member is tightened only: what it holds when the stood-for object's member is writable
+			// no more, and the value while it is still writable.
 			if ("value" in current && "value" in described) {
 				if (current.writable && described.writable === false) {
-					tightening.writable = false;
-					tightening.value = described.value;
+					Reflect.defineProperty(own, key, { __proto__: null, writable: false, value: described.value });
 				} else if (current.writable) Reflect.set(own, key, described.value, own);
 			}
-			if (tightening.configurable !== undefined || tightening.writable !== undefined) Reflect.defineProperty(own, key, tightening);
 		}
 	};
 	return {
@@ -1843,10 +1854,10 @@ function frontReads(now, own, write) {
 			if (descriptor === undefined) return undefined;
 			// A closed own target holds the stood-for object's members as they are: its answers are the target's own
 			// (a Proxy invariant), and the closed copy or shell holds what the stood-for object does. A member the
-			// closed target does not hold — one the run removed that the stood-for object kept — is answered gone, as
-			// the closed target holds it (see docs/CONTEXT-PROPAGATION.md, Limits). While the target is open none of the
-			// copy's members is fixed on it, so every descriptor is answered configurable, as a read of a plain object's
-			// is.
+			// closed target does not hold — one the run removed that the stood-for object kept, or one a replacement
+			// at the path brought — is answered gone, as the closed target holds it (see
+			// docs/CONTEXT-PROPAGATION.md, Limits). While the target is open none of the copy's members is fixed on it,
+			// so every descriptor is answered configurable, as a read of a plain object's is.
 			if (!Reflect.isExtensible(own)) return fixed;
 			return { __proto__: null, ...descriptor, configurable: fixed !== undefined && !fixed.configurable ? false : true };
 		},
