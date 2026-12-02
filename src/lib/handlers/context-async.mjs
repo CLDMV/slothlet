@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:34:42-08:00 (1796106882)
+ *	@Last modified time: 2026-12-02T06:48:59-08:00 (1796222939)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,6 +79,10 @@ import {
 	Symbol,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
+	WeakSet,
+	WeakSetMethods,
 	listPush
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
@@ -794,6 +798,64 @@ function storeInstanceID(store) {
  */
 const MODULE_LOAD_STORES = new WeakMap();
 
+/**
+ * The stores the manager stamped onto promises (see `#jobMade`), by instance: a promise made in a flow carries the
+ * flow's store for as long as the promise lives, and a promise held for the life of the process — Node's module-load
+ * cache keeps the promise a module was loaded with (#1080) — would otherwise keep the store, and with it the instance,
+ * for the life of the process (#1139).
+ * @type {WeakMap<object, Set<WeakRef<object>>>}
+ * @private
+ */
+const STAMPED_STORES = new WeakMap();
+
+/**
+ * The stores already recorded in {@link STAMPED_STORES}, so a store stamped on many promises is carried once.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const STAMPED_TRACKED = new WeakSet();
+
+/**
+ * Drops a collected store's reference from its instance's set (see {@link STAMPED_STORES}).
+ * @type {FinalizationRegistry<{stores: Set<WeakRef<object>>, ref: WeakRef<object>}>|null}
+ * @private
+ */
+const STAMPED_COLLECTED =
+	typeof FinalizationRegistry === "function" && typeof WeakRef === "function"
+		? new FinalizationRegistry(({ stores, ref }) => SetMethods.delete(stores, ref))
+		: null;
+
+/**
+ * Record a store the manager stamped onto a promise, so the instance's shutdown can release what an outliving promise
+ * keeps of it (see {@link AsyncContextManager#releaseModuleLoadStores}).
+ * @param {object} store - The store.
+ * @returns {void}
+ * @private
+ */
+function trackStampedStore(store) {
+	if (WeakSetMethods.has(STAMPED_TRACKED, store)) return;
+	const slothlet = store.slothlet;
+	if (slothlet === null || typeof slothlet !== "object") return;
+	WeakSetMethods.add(STAMPED_TRACKED, store);
+	let stores = WeakMapMethods.get(STAMPED_STORES, slothlet);
+	if (stores === undefined) {
+		stores = new Set();
+		WeakMapMethods.set(STAMPED_STORES, slothlet, stores);
+	}
+	const ref = new WeakRef(store);
+	SetMethods.add(stores, ref);
+	if (STAMPED_COLLECTED !== null) FinalizationRegistryMethods.register(STAMPED_COLLECTED, store, { stores, ref });
+}
+
+/**
+ * Marks a store the instance's shutdown released (see {@link AsyncContextManager#releaseModuleLoadStores}): the store
+ * a promise of the instance's flow kept carries nothing of the instance any more, and a continuation of its flow is
+ * refused as the ended instance's (see `#ofEndedInstance`) by this mark.
+ * @type {symbol}
+ * @private
+ */
+const RELEASED = Symbol("slothlet.releasedStore");
+
 export class AsyncContextManager {
 	constructor() {
 		// Runtime identity, checked instead of the class name (a minified bundle renames classes).
@@ -951,7 +1013,12 @@ export class AsyncContextManager {
 	 */
 	#ofEndedInstance(store) {
 		const owner = store.slothlet;
-		if (owner === null || typeof owner !== "object" || !WeakMapMethods.has(this.#ended, owner)) return false;
+		// A store the instance's shutdown released (see releaseModuleLoadStores) carries the mark and nothing of the
+		// instance: its flow is ended unless a context under its ID is there again (an instance reloaded after a
+		// shutdown comes back under a new ID).
+		if (owner === null || typeof owner !== "object")
+			return store[RELEASED] !== undefined && !MapMethods.has(this.instances, storeInstanceID(store));
+		if (!WeakMapMethods.has(this.#ended, owner)) return false;
 		return !MapMethods.has(this.instances, storeInstanceID(store));
 	}
 
@@ -1412,9 +1479,14 @@ export class AsyncContextManager {
 			const flow = isFlow(store);
 			if (!flow && !store.moduleLoad) return;
 			if (!MapMethods.has(this.instances, storeInstanceID(store))) return;
-			// Recorded for the resource's own callback: the store it is made in, or a scope anyone can enter.
-			if (type === "PROMISE") new PromiseFlow(resource, store);
-			else {
+			// Recorded for the resource's own callback: the store it is made in, or a scope anyone can enter. A promise of
+			// the flow keeps the flow's store for as long as the promise lives; Node's module-load cache keeps some of
+			// those promises for the life of the process, so the store is tracked for the instance's shutdown to release
+			// (see releaseModuleLoadStores). A load's own store goes with the loads instead (see MODULE_LOAD_STORES).
+			if (type === "PROMISE") {
+				if (flow && !store.moduleLoad) trackStampedStore(store);
+				new PromiseFlow(resource, store);
+			} else {
 				const scope = type !== "Microtask" && AsyncResource !== null && inheritsFrom(resource, AsyncResource);
 				WeakMapMethods.set(MADE_IN, resource, scope ? { __proto__: null, [SCOPE]: store } : store);
 				if (MapMethods.has(JOB_SLOTS, type)) {
@@ -2151,17 +2223,44 @@ export class AsyncContextManager {
 	}
 
 	/**
-	 * Empty the stores the instance's files loaded in, as it shuts down (#1080): Node keeps each with its file's module
-	 * for as long as the process runs, and the instance is collected only once none of them holds it.
+	 * Empty the stores the instance's files loaded in, as it shuts down (#1080), and the stores the manager stamped onto
+	 * promises of the instance's flows (#1139). Node keeps each load's store with its file's module, and a promise made
+	 * in a flow carries the flow's store (see `#jobMade`), for as long as the process runs — the module-load cache keeps
+	 * the promise a module was loaded with — and the instance is collected only once none of them holds it. What the
+	 * store holds of the instance goes, and the promise is left an inert store. No flow of the instance can be reopened
+	 * any more (its own store is gone from the instances), so nothing reads what went; a store still among the instances
+	 * is a flow running now, and its own teardown handles it.
 	 * @param {object} slothlet - The instance.
 	 * @returns {void}
 	 * @internal
 	 */
 	releaseModuleLoadStores(slothlet) {
 		const releases = WeakMapMethods.get(MODULE_LOAD_STORES, slothlet);
-		if (releases === undefined) return;
-		WeakMapMethods.delete(MODULE_LOAD_STORES, slothlet);
-		for (const release of setValues(releases)) release();
+		if (releases !== undefined) {
+			WeakMapMethods.delete(MODULE_LOAD_STORES, slothlet);
+			for (const release of setValues(releases)) release();
+		}
+		const stores = WeakMapMethods.get(STAMPED_STORES, slothlet);
+		if (stores === undefined) return;
+		WeakMapMethods.delete(STAMPED_STORES, slothlet);
+		for (const ref of setValues(stores)) {
+			SetMethods.delete(stores, ref);
+			const store = WeakRefMethods.deref(ref);
+			if (store === undefined) continue;
+			if (STAMPED_COLLECTED !== null) FinalizationRegistryMethods.unregister(STAMPED_COLLECTED, store);
+			WeakSetMethods.delete(STAMPED_TRACKED, store);
+			// A store still among the instances is a flow running now: its own teardown handles it.
+			if (MapMethods.has(this.instances, store.instanceID)) continue;
+			// A continuation of the flow still refuses as the ended instance's (see #ofEndedInstance): the store keeps the
+			// identity it ended with, and nothing else.
+			Objects.defineProperty(store, RELEASED, { __proto__: null, value: true, enumerable: false });
+			for (let ofIndex = 0, ofList = Reflect.ownKeys(store); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				const descriptor = Reflect.getOwnPropertyDescriptor(store, key);
+				if (descriptor.configurable) Reflect.deleteProperty(store, key);
+				else if (descriptor.writable) store[key] = undefined;
+			}
+		}
 	}
 
 	/**
