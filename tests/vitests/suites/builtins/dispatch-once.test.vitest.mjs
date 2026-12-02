@@ -26,12 +26,12 @@
  * `RegExp.prototype[Symbol.replace].call(re, "aaa", "b")`. The answer, the error, the replacer's call count and the
  * owner's counters and `lastIndex` afterwards must equal the twin's.
  *
- * For the reader with permissions on, `RegExp.prototype[Symbol.replace].call(re, …)` writes `lastIndex` on the node:
- * it gets the same error the reader's own `lastIndex` write gets (the first error; the owner is unchanged). The replace
- * `String.prototype.replace` hands to the node's own `Symbol.replace` gets what the node's own member call gets
- * (`re[Symbol.replace](…)`): the same rule and error (design B4.3). `RegExp.prototype.exec.call(re, …)` runs the
- * language's `exec`, never the subclass's own `exec` (which `re.exec(…)` would run), and the node's member path runs the
- * language's `exec` of a regular expression as a read, so the reader's answer is the plain twin's.
+ * For the reader with permissions on, `RegExp.prototype[Symbol.replace].call(re, …)` writes `lastIndex` on the node,
+ * and `RegExp.prototype.exec.call(re, …)` moves `lastIndex` on the global expression: both get the same error the
+ * reader's own `lastIndex` write gets (the first error; the owner is unchanged). The replace `String.prototype.replace`
+ * hands to the node's own `Symbol.replace` gets what the node's own member call gets (`re[Symbol.replace](…)`): the
+ * same rule and error (design B4.3). `RegExp.prototype.exec.call(re, …)` still runs the language's `exec`, never the
+ * subclass's own `exec` (which `re.exec(…)` would run).
  *
  * Contract assumptions: none beyond the design; the rows touch no registry member directly.
  * @module tests/vitests/suites/builtins/dispatch-once
@@ -78,8 +78,12 @@ const ROW_NAMES = ["exec", "toJSON", "slice", "replaceThrows", "symbolReplace"];
  * subclass's.
  */
 const OWN_MEMBER = new Set(["replaceThrows"]);
-/** The row that writes `lastIndex` with the native `Symbol.replace` run on the node itself. */
-const WRITES_LAST_INDEX = new Set(["symbolReplace"]);
+/**
+ * The rows a reader without a write rule is refused: the native `Symbol.replace` writes `lastIndex` on the node,
+ * and the language's `exec` moves `lastIndex` on a global expression as using it does — both held to the reader's
+ * write rules, as the reader's own `lastIndex` write is (the first error; the owner is unchanged).
+ */
+const REFUSED_TO_READER = new Set(["symbolReplace", "exec"]);
 
 const MODES = ["eager", "lazy"];
 const RUNTIMES = ["async", "live"];
@@ -136,7 +140,7 @@ describe.each(matrix)("brand calls run each operation once > $mode / $runtime / 
 			const ownState = await api.owner.state();
 			await api.owner.reset();
 			expected = { outcome: own, state: ownState };
-		} else if (WRITES_LAST_INDEX.has(name) && !reach.written) {
+		} else if (REFUSED_TO_READER.has(name) && !reach.written) {
 			expected = { outcome: { error: reach.error, replacer: 0 }, state: freshState() };
 		} else {
 			expected = twin(name);

@@ -153,11 +153,40 @@ describe.each(HOSTS)("member classification > $label", (entry) => {
 		}
 	);
 
-	it.each(classes.filter((c) => c.cls === "generic").map((c) => [c.name, c]))(
+	/**
+	 * The members a family wraps although the language classifies them as reading through the receiver: through a
+	 * view they are held to the view's own rule of which members change the object, so a brand call answers as the
+	 * member path does. A regular expression's `test` and the `Symbol` methods the language's string methods hand
+	 * to it move `lastIndex` as using a global or sticky expression does, so the view decides whether calling one
+	 * is a read or a write.
+	 * @type {ReadonlySet<string>}
+	 */
+	const wrappedThroughReceiver = new Set(
+		entry.label === "RegExp.prototype"
+			? [
+					"RegExp.prototype.test",
+					"RegExp.prototype.[Symbol.match]",
+					"RegExp.prototype.[Symbol.matchAll]",
+					"RegExp.prototype.[Symbol.replace]",
+					"RegExp.prototype.[Symbol.search]",
+					"RegExp.prototype.[Symbol.split]"
+				]
+			: []
+	);
+
+	it.each(classes.filter((c) => c.cls === "generic" && !wrappedThroughReceiver.has(`${entry.label}.${c.name}`)).map((c) => [c.name, c]))(
 		"leaves %s unwrapped (reads through the receiver)",
 		(_name, c) => {
 			const family = familyFile();
 			expect(wrappedAs(family, c), `${entry.label}.${c.name}`).toBeUndefined();
+		}
+	);
+
+	it.each(classes.filter((c) => c.cls === "generic" && wrappedThroughReceiver.has(`${entry.label}.${c.name}`)).map((c) => [c.name, c]))(
+		"wraps %s (through a view the view's own rule decides the call)",
+		(_name, c) => {
+			const family = familyFile();
+			expect(wrappedAs(family, c), `${entry.label}.${c.name}`).toBe("write");
 		}
 	);
 });
