@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T21:27:27-08:00 (1796189247)
+ *	@Last modified time: 2026-12-01T22:09:11-08:00 (1796191751)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -920,7 +920,7 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 			traps[name] = function slothlet_rootGet(a, b, c) {
 				const value = FunctionMethods.call(trap, handler, a, b, c);
 				if (!slothlet.api) return value;
-				const fronted = hostFront(slothlet, gate, inRunTree(), "", b, value);
+				const fronted = hostFront(slothlet, inRunTree(), "", b, value);
 				if (fronted === value) return value;
 				// A member the target holds fixed read-only is read as the target holds it (proxy invariant).
 				const fixed = Reflect.getOwnPropertyDescriptor(a, b);

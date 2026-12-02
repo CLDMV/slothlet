@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:25:07-08:00 (1796167507)
+ *	@Last modified time: 2026-12-01T22:09:17-08:00 (1796191757)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -523,6 +523,10 @@ export function closeRunSnapshot(snap) {
 	snap.builtins = new WeakMap();
 	snap.builtinList = [];
 	snap.promises = new WeakMap();
+	// The tree the run started on is read through no more once it is closed, and its copies and views reach it (a copy
+	// is keyed to the snapshot that made it, a view reads through it): dropped, so a copy or view something kept holds
+	// does not keep the tree — and with it the instance — alive (#981).
+	snap.root = null;
 }
 
 /**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T21:27:27-08:00 (1796189247)
+ *	@Last modified time: 2026-12-01T22:09:11-08:00 (1796191751)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4223,7 +4223,7 @@ export function TrapsLayer(Base) {
 						if (fixed && "value" in fixed && !fixed.configurable && !fixed.writable) return value;
 						// The host reads a built-in a run's own tree holds as a front over the run's copy (see hostFront).
 						const internal = wrapper.____slothletInternal;
-						const fronted = hostFront(wrapper.____slothlet, wrapper, inRunTree(wrapper), internal.apiPath ?? "", prop, value);
+						const fronted = hostFront(wrapper.____slothlet, inRunTree(wrapper), internal.apiPath ?? "", prop, value);
 						if (fronted !== value) return fronted;
 						return bindCapturedIdentity(wrapper, prop, value, access);
 					},
