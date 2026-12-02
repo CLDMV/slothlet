@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T20:41:06-08:00 (1796186466)
+ *	@Last modified time: 2026-12-01T23:32:51-08:00 (1796196771)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1406,12 +1406,14 @@ export function createBuiltinsRegistry(families, options) {
 	 * An assignment that puts the language's own value back on the native is the mock's restore: W's key becomes a plain
 	 * copy of it again, so a later stub meets a data property.
 	 *
-	 * Code can read the pair off W as a descriptor and define it on the native (a saved descriptor defined back through
-	 * the global binding after the last shutdown). Reading through it would then read itself without end, so each half
-	 * first puts the native's property back as the plain data property last recorded for it (`noteForwarded`). When the
-	 * native's property can't be redefined (the native was sealed or frozen over the copy), the pair stays and answers
-	 * as that data property would: a read gives the recorded value, and an assignment changes it, or throws as on a
-	 * read-only property when the native is frozen.
+	 * Code can read the pair off W as a descriptor and define it, or a half of it, on the native (a saved descriptor
+	 * defined back through the global binding after the last shutdown, or the half a spy's accessor leaves behind). A
+	 * half of the pair on the native writes or reads through itself without end: an assignment there calls the
+	 * forwarder's setter, which writes to the native again. So each half first puts the native's property back as the
+	 * plain data property last recorded for it (`noteForwarded`), and a descriptor on the native that holds either half
+	 * of the pair is taken for a copy of it. When the native's property can't be redefined (the native was sealed or
+	 * frozen over the copy), the pair stays and answers as that data property would: a read gives the recorded value,
+	 * and an assignment changes it, or throws as on a read-only property when the native is frozen.
 	 * @param {object} statics - The constructor's statics state.
 	 * @param {PropertyKey} key - The static.
 	 * @returns {{get: Function, set: Function}} The pair.
@@ -1421,12 +1423,13 @@ export function createBuiltinsRegistry(families, options) {
 		if (pair !== undefined) return pair;
 		const { native, W } = statics;
 		/**
-		 * The native's descriptor, with a copy of the pair found there turned back into the recorded data property.
+		 * The native's descriptor, with a copy of the pair — or of either of its halves — found there turned back into
+		 * the recorded data property.
 		 * @returns {PropertyDescriptor|undefined|null} The descriptor, or null when a copy is there and stays.
 		 */
 		const nativeDescriptor = () => {
 			const descriptor = reflectDescriptor(native, key);
-			if (descriptor?.get !== pair.get) return descriptor;
+			if (descriptor?.get !== pair.get && descriptor?.set !== pair.set) return descriptor;
 			return tryDefine(native, key, statics.recorded[key]) ? reflectDescriptor(native, key) : null;
 		};
 		pair = {
@@ -1502,7 +1505,11 @@ export function createBuiltinsRegistry(families, options) {
 	/**
 	 * Carry to the native, as W comes off, what was defined on W over a forwarding accessor while W was up (a saved
 	 * descriptor defined back through the global binding, the language's own or another mock): plain JS would have made
-	 * that definition on the native. It is carried only when the native still holds what slothlet last saw there
+	 * that definition on the native. Only a data definition is carried: an accessor defined over the forwarder keeps the
+	 * forwarder's own setter (a spy's does), and carrying it would put that setter on the native, where the forwarder
+	 * would then write through itself, and a restore made on W after the shutdown could never undo it. Such an accessor
+	 * stays on W, and after the last shutdown the native answers with the mock it held under it, until that mock's own
+	 * restore replaces it. The carry happens only when the native still holds what slothlet last saw there
 	 * (`statics.seen`): the definition replaced the forwarder, so nothing was read through it since, and a native that
 	 * changed after that was changed by code holding a reference to it (a later stub), whose change stays. The value
 	 * a copy of the forwarder answers is recorded before the carry, so it is what the native held under the definition.
@@ -1512,7 +1519,7 @@ export function createBuiltinsRegistry(families, options) {
 	 * @returns {void}
 	 */
 	const carryRestores = (statics) => {
-		const { native, W, forwarded, forwarders } = statics;
+		const { native, W, forwarded } = statics;
 		const keys = reflectOwnKeys(forwarded);
 		for (let index = 0; index < keys.length; index++) {
 			const key = keys[index];
@@ -1521,7 +1528,7 @@ export function createBuiltinsRegistry(families, options) {
 			const current = reflectDescriptor(native, key);
 			const unchanged = sameDescriptor(current, statics.seen[key]);
 			noteForwarded(statics, key, current);
-			if (own !== undefined && own.get !== forwarders[key].get && unchanged) tryDefine(native, key, plainDescriptor(own));
+			if (own !== undefined && objectHasOwn(own, "value") && unchanged) tryDefine(native, key, plainDescriptor(own));
 		}
 		statics.forwarded = { __proto__: null };
 	};
