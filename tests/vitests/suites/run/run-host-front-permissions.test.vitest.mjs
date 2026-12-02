@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:58:55-08:00 (1796201935)
+ *	@Last modified time: 2026-12-02T03:58:36-08:00 (1796212716)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,6 +41,7 @@ import slothlet from "@cldmv/slothlet";
 
 const BASE = path.resolve("api_tests/api_test_run_front_permissions/api");
 const EXTRA = path.resolve("api_tests/api_test_run_write_copies_extra/api");
+const RUN_MODULE = path.resolve("api_tests/api_test_run_front_permissions/run_module");
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) => ["full", "partial"].map((isolation) => ({ mode, runtime, isolation })))
@@ -142,6 +143,53 @@ describe.each(CONFIGS)(
 				hostAfter: true
 			});
 			expect([...api.data.map.keys()]).toEqual(["a"]);
+		});
+
+		// A front over a path only the run's tree holds (a module the run mounted): its holder is found in the tree the
+		// access reads, so the module is decided as the uncached walk decides it — refused, as the rules say — and the
+		// host's own use is allowed. Before the fix the holder was looked up in the instance's tree only, which holds
+		// no node there, so the access was allowed unread.
+		it("a front over a path only the run's tree has is decided as the uncached walk decides it", async () => {
+			const api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				scope: { isolation },
+				permissions: { mode: "on", rules: [{ caller: "user.**", target: "ex.**", effect: "deny" }] }
+			});
+			opened.push(api);
+			const inside = await inOwnTree(api, async () => {
+				await api.slothlet.api.add("ex", RUN_MODULE, { id: "ex" });
+				const front = api.ex.em.map;
+				const hostRead = front.has("a");
+				const moduleRead = api.user.useHanded(front, "a");
+				const moduleWrite = api.user.setHanded(front, "k");
+				const hostAfter = front.has("a");
+				return { hostRead, moduleRead, moduleWrite, hostAfter };
+			});
+			expect(inside).toEqual({
+				hostRead: true,
+				moduleRead: "THREW PERMISSION_DENIED",
+				moduleWrite: "THREW PERMISSION_DENIED",
+				hostAfter: true
+			});
+		});
+
+		// A rule added inside the run decides the front's later accesses: the verdict is never kept past a rule change,
+		// and a rule the run adds lands in the run's own copy of the rules.
+		it("a rule added inside the run decides the front's later accesses", async () => {
+			const api = await slothlet({ base: BASE, mode, runtime, silent: true, scope: { isolation }, permissions: { mode: "on" } });
+			opened.push(api);
+			const inside = await inOwnTree(api, () => {
+				const front = api.data.map;
+				const hostRead = front.has("a");
+				const before = api.user.useHanded(front, "a");
+				api.slothlet.permissions.rules.add({ caller: "user.**", target: "data.**", effect: "deny" });
+				const after = api.user.useHanded(front, "a");
+				return { hostRead, before, after };
+			});
+			expect(inside).toEqual({ hostRead: true, before: "true", after: "THREW PERMISSION_DENIED" });
 		});
 	}
 );

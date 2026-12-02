@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:58:54-08:00 (1796201934)
+ *	@Last modified time: 2026-12-02T03:58:35-08:00 (1796212715)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -65,6 +65,37 @@ function assigned(write) {
 	} catch (error) {
 		return error.constructor.name;
 	}
+}
+
+/**
+ * A read that answers the error's constructor name instead of throwing, as the fixture's module reads do.
+ * @param {function(): *} read - The read.
+ * @returns {*} What it read, or the error's constructor name.
+ */
+function attempt(read) {
+	try {
+		return read();
+	} catch (error) {
+		return "THREW " + error.constructor.name;
+	}
+}
+
+/**
+ * The `util.inspect` hook a node's array shell carries (see `defineProxyInspect` in handlers/unified-wrapper/values):
+ * slothlet's own, which a closed front's own keys answer and a node's own keys leave out. Not a member of the array.
+ * @type {symbol}
+ */
+const INSPECT = Symbol.for("nodejs.util.inspect.custom");
+
+/**
+ * A value's own keys as names, without the inspect hook a node's array shell carries.
+ * @param {object} object - The value.
+ * @returns {Array<string>} The names.
+ */
+function ownKeyNames(object) {
+	return Reflect.ownKeys(object)
+		.filter((key) => key !== INSPECT)
+		.map(String);
 }
 
 /**
@@ -144,6 +175,140 @@ const CASES = {
 			const wrote = assigned(() => (h.map.prop = 1));
 			return { frozen: Object.isFrozen(h.map), size: h.map.size, wrote, prop: h.map.prop };
 		}
+	},
+	// An array the run's tree holds at a path, frozen through its path front.
+	pathArrayFreeze: {
+		host(h) {
+			Object.freeze(h.list);
+			return {
+				frozen: Object.isFrozen(h.list),
+				ext: Object.isExtensible(h.list),
+				spread: [...h.list],
+				keys: ownKeyNames(h.list),
+				length: Object.getOwnPropertyDescriptor(h.list, "length")
+			};
+		},
+		after(h) {
+			const push = assigned(() => h.list.push(4));
+			const setLength = assigned(() => (h.list.length = 1));
+			return { frozen: Object.isFrozen(h.list), spread: [...h.list], push, setLength, keys: ownKeyNames(h.list) };
+		}
+	},
+	// An array held in a `Map`, frozen through its held front over the run's view of it.
+	heldArrayFreeze: {
+		before(h) {
+			h.map.set("arr", [1, 2]);
+		},
+		host(h) {
+			const front = h.map.get("arr");
+			Object.freeze(front);
+			return {
+				frozen: Object.isFrozen(front),
+				ext: Object.isExtensible(front),
+				spread: [...front],
+				keys: Reflect.ownKeys(front).map(String),
+				length: Object.getOwnPropertyDescriptor(front, "length"),
+				first: front[0]
+			};
+		},
+		after(h) {
+			const arr = h.map.get("arr");
+			const push = assigned(() => arr.push(3));
+			return {
+				frozen: Object.isFrozen(arr),
+				ext: Object.isExtensible(arr),
+				spread: [...arr],
+				keys: Reflect.ownKeys(arr).map(String),
+				push
+			};
+		}
+	},
+	// A write between two closings on a held front over the run's view of an object: the host seals what the front
+	// stands for, writes a member, and freezes it — the write is seen by the freeze, as plain JS takes it.
+	heldSealWriteFreeze: {
+		before(h) {
+			h.map.set("o", { x: 1 });
+		},
+		host(h) {
+			const front = h.map.get("o");
+			Object.seal(front);
+			const write = assigned(() => (front.x = 2));
+			Object.freeze(front);
+			return {
+				write,
+				frozen: Object.isFrozen(front),
+				read: front.x,
+				keys: Reflect.ownKeys(front).map(String),
+				descriptor: Object.getOwnPropertyDescriptor(front, "x")
+			};
+		},
+		after(h) {
+			const held = h.map.get("o");
+			return { frozen: Object.isFrozen(held), read: held.x, keys: Reflect.ownKeys(held).map(String) };
+		}
+	},
+	// The same, with `preventExtensions` first: the object stays open to its own members' writes until the freeze.
+	heldPEWriteFreeze: {
+		before(h) {
+			h.map.set("o", { x: 1 });
+		},
+		host(h) {
+			const front = h.map.get("o");
+			Object.preventExtensions(front);
+			const write = assigned(() => (front.x = 3));
+			Object.freeze(front);
+			return {
+				write,
+				frozen: Object.isFrozen(front),
+				read: front.x,
+				keys: Reflect.ownKeys(front).map(String),
+				descriptor: Object.getOwnPropertyDescriptor(front, "x")
+			};
+		},
+		after(h) {
+			const held = h.map.get("o");
+			return { frozen: Object.isFrozen(held), read: held.x, keys: Reflect.ownKeys(held).map(String) };
+		}
+	},
+	// A write between two closings on an array: an index written after a closing is frozen with the array, and an
+	// index the run dropped (a `length` write) is dropped from the front's answers too.
+	heldArrayPEWriteFreeze: {
+		before(h) {
+			h.map.set("arr", [1, 2]);
+		},
+		host(h) {
+			const front = h.map.get("arr");
+			Object.preventExtensions(front);
+			const write = assigned(() => (front[0] = 9));
+			Object.freeze(front);
+			return { write, frozen: Object.isFrozen(front), first: front[0], spread: [...front], keys: Reflect.ownKeys(front).map(String) };
+		},
+		after(h) {
+			const arr = h.map.get("arr");
+			return { frozen: Object.isFrozen(arr), spread: [...arr], keys: Reflect.ownKeys(arr).map(String) };
+		}
+	},
+	heldArrayLengthWriteFreeze: {
+		before(h) {
+			h.map.set("arr", [1, 2]);
+		},
+		host(h) {
+			const front = h.map.get("arr");
+			Object.preventExtensions(front);
+			const setLength = assigned(() => (front.length = 1));
+			Object.freeze(front);
+			return {
+				setLength,
+				frozen: Object.isFrozen(front),
+				spread: [...front],
+				length: front.length,
+				keys: Reflect.ownKeys(front).map(String)
+			};
+		},
+		after(h) {
+			const arr = h.map.get("arr");
+			return { frozen: Object.isFrozen(arr), spread: [...arr], keys: Reflect.ownKeys(arr).map(String) };
+		}
 	}
 };
 
@@ -153,7 +318,7 @@ const CASES = {
  * @returns {{inside: *, after: *}} What the steps answered.
  */
 function twinOf(name) {
-	const h = { map: new Map([["a", 1]]), outer: new Map([["inner", new Map([["q", 1]])]]) };
+	const h = { map: new Map([["a", 1]]), outer: new Map([["inner", new Map([["q", 1]])]]), list: [1, 2, 3] };
 	const state = CASES[name];
 	state.before?.(h);
 	const inside = state.host(h);
@@ -181,6 +346,55 @@ describe("the plain twin of each case", () => {
 		expect(twinOf("pathFreeze")).toEqual({
 			inside: { frozen: true, ext: false },
 			after: { frozen: true, size: 2, wrote: "TypeError", prop: undefined }
+		});
+		expect(twinOf("pathArrayFreeze")).toEqual({
+			inside: {
+				frozen: true,
+				ext: false,
+				spread: [1, 2, 3],
+				keys: ["0", "1", "2", "length"],
+				length: { value: 3, writable: false, enumerable: false, configurable: false }
+			},
+			after: { frozen: true, spread: [1, 2, 3], push: "TypeError", setLength: "TypeError", keys: ["0", "1", "2", "length"] }
+		});
+		expect(twinOf("heldArrayFreeze")).toEqual({
+			inside: {
+				frozen: true,
+				ext: false,
+				spread: [1, 2],
+				keys: ["0", "1", "length"],
+				length: { value: 2, writable: false, enumerable: false, configurable: false },
+				first: 1
+			},
+			after: { frozen: true, ext: false, spread: [1, 2], keys: ["0", "1", "length"], push: "TypeError" }
+		});
+		expect(twinOf("heldSealWriteFreeze")).toEqual({
+			inside: {
+				write: true,
+				frozen: true,
+				read: 2,
+				keys: ["x"],
+				descriptor: { value: 2, writable: false, enumerable: true, configurable: false }
+			},
+			after: { frozen: true, read: 2, keys: ["x"] }
+		});
+		expect(twinOf("heldPEWriteFreeze")).toEqual({
+			inside: {
+				write: true,
+				frozen: true,
+				read: 3,
+				keys: ["x"],
+				descriptor: { value: 3, writable: false, enumerable: true, configurable: false }
+			},
+			after: { frozen: true, read: 3, keys: ["x"] }
+		});
+		expect(twinOf("heldArrayPEWriteFreeze")).toEqual({
+			inside: { write: true, frozen: true, first: 9, spread: [9, 2], keys: ["0", "1", "length"] },
+			after: { frozen: true, spread: [9, 2], keys: ["0", "1", "length"] }
+		});
+		expect(twinOf("heldArrayLengthWriteFreeze")).toEqual({
+			inside: { setLength: true, frozen: true, spread: [1], length: 1, keys: ["0", "length"] },
+			after: { frozen: true, spread: [1], keys: ["0", "length"] }
 		});
 	});
 });
@@ -386,6 +600,206 @@ describe.each(CONFIGS)(
 				descriptor: false,
 				read: 1
 			});
+		});
+
+		// A write module code makes between two of the host's closings: the host seals what a front stands for, module
+		// code writes the member, the host freezes — the freeze takes the write, as plain JS takes it, and nothing
+		// throws a Proxy invariant afterwards.
+		it("a write module code makes between the host's closings is seen by the freeze", async () => {
+			const api = await load();
+			const seen = await inOwnTree(api, async () => {
+				const front = api.data.holder.get("o");
+				const seal = attempt(() => {
+					Object.seal(front);
+					return "ok";
+				});
+				const write = await api.writer.writeMember("o", "x", 9);
+				const freeze = attempt(() => {
+					Object.freeze(front);
+					return "ok";
+				});
+				return {
+					seal,
+					write,
+					freeze,
+					read: front.x,
+					frozen: Object.isFrozen(front),
+					keys: Reflect.ownKeys(front).map(String),
+					descriptor: Object.getOwnPropertyDescriptor(front, "x")
+				};
+			});
+			const plain = { x: 1 };
+			Object.seal(plain);
+			const plainWrite = attempt(() => {
+				plain.x = 9;
+				return plain.x;
+			});
+			Object.freeze(plain);
+			expect(seen).toEqual({
+				seal: "ok",
+				write: plainWrite,
+				freeze: "ok",
+				read: plain.x,
+				frozen: Object.isFrozen(plain),
+				keys: Reflect.ownKeys(plain).map(String),
+				descriptor: Object.getOwnPropertyDescriptor(plain, "x")
+			});
+			// The module's write stayed in the run, in either isolation: the run's tree is the run's own once it has one,
+			// so the instance holds what the host's closings made there — sealed and frozen at the member it had.
+			const held = api.data.holder.get("o");
+			expect(Object.isFrozen(held)).toBe(true);
+			expect(held.x).toBe(1);
+		});
+
+		// Module code's own closings with a write between them, on its own view of what `holder` holds — an object and
+		// an array — answer as the same steps on plain values do, with no Proxy-invariant TypeError anywhere. Each step
+		// runs on a member of its own, so no case starts where another left off.
+		it("module code's own closings with a write between them answer as plain JS does", async () => {
+			const api = await load();
+			api.data.holder.set("o1", { x: 1 });
+			api.data.holder.set("o2", { x: 1 });
+			api.data.holder.set("a1", [1, 2]);
+			api.data.holder.set("a2", [1, 2]);
+			const seen = await inOwnTree(api, async () => ({
+				objectSeal: await api.writer.closeWriteFreeze("o1", "seal"),
+				objectPE: await api.writer.closeWriteFreeze("o2", "preventExtensions"),
+				arraySeal: await api.writer.closeWriteFreeze("a1", "seal", "0", 9),
+				arrayPE: await api.writer.closeWriteFreeze("a2", "preventExtensions", "0", 9)
+			}));
+			const look = (object, key) => ({
+				isExtensible: Object.isExtensible(object),
+				isFrozen: Object.isFrozen(object),
+				isSealed: Object.isSealed(object),
+				keys: Reflect.ownKeys(object).map(String),
+				descriptor: JSON.stringify(Object.getOwnPropertyDescriptor(object, key)) ?? "undefined",
+				read: object[key],
+				has: key in object
+			});
+			const twin = (object, how, prop, value) => {
+				Object[how](object);
+				const write = attempt(() => {
+					object[prop] = value;
+					return object[prop];
+				});
+				Object.freeze(object);
+				return { close: "ok", write, freeze: "ok", look: look(object, prop) };
+			};
+			expect(seen.objectSeal).toEqual(twin({ x: 1 }, "seal", "x", 2));
+			expect(seen.objectPE).toEqual(twin({ x: 1 }, "preventExtensions", "x", 2));
+			expect(seen.arraySeal).toEqual(twin([1, 2], "seal", "0", 9));
+			expect(seen.arrayPE).toEqual(twin([1, 2], "preventExtensions", "0", 9));
+			// The closings stayed in the run, in either isolation: the run's tree is the run's own once it has one.
+			const held = api.data.holder.get("o1");
+			expect(Object.isFrozen(held)).toBe(false);
+			expect(Object.isExtensible(held)).toBe(true);
+			const heldArray = api.data.holder.get("a1");
+			expect(Object.isFrozen(heldArray)).toBe(false);
+		});
+
+		// Module code's own frozen view of an array reads frozen consistently once the run is over, and the instance's
+		// array keeps what the run's closing left it under full isolation.
+		it("module code's own frozen view of an array reads frozen after the run", async () => {
+			const api = await load();
+			const seen = await inOwnTree(api, () => api.writer.closeAndKeep("arr", "freeze", false, "0"));
+			expect(seen.close).toBe("ok");
+			expect(seen.look.isFrozen).toBe(true);
+			expect(seen.look.isExtensible).toBe(false);
+			expect(seen.look.keys).toEqual(["0", "1", "length"]);
+			const after = await api.writer.readClosed("0");
+			expect(after.isFrozen).toBe(true);
+			expect(after.isExtensible).toBe(false);
+			expect(after.keys).toEqual(["0", "1", "length"]);
+			expect(after.read).toBe(1);
+			// The closing stayed in the run, in either isolation: the run's tree is the run's own once it has one.
+			const held = api.data.holder.get("arr");
+			expect(Object.isFrozen(held)).toBe(false);
+			expect(Object.isExtensible(held)).toBe(true);
+		});
+
+		// An array and a built-in the instance closed before the run read closed in the run, through the host's front
+		// and through the module's own copy of the built-in alike. Every read of the front answers, as on plain values.
+		it("an array and a built-in the instance closed before the run read closed in the run", async () => {
+			const api = await load();
+			Object.freeze(api.data.holder.get("arr"));
+			Object.freeze(api.data.map);
+			const seen = await inOwnTree(api, async () => {
+				const front = api.data.holder.get("arr");
+				return {
+					isFrozen: Object.isFrozen(front),
+					isExtensible: Object.isExtensible(front),
+					keys: Reflect.ownKeys(front).map(String),
+					spread: [...front],
+					length: Object.getOwnPropertyDescriptor(front, "length"),
+					first: front[0],
+					moduleMap: await api.writer.builtinLook()
+				};
+			});
+			const plainArray = Object.freeze([1, 2]);
+			const plainMap = Object.freeze(new Map([["a", 1]]));
+			expect(seen.isFrozen).toBe(true);
+			expect(seen.isExtensible).toBe(false);
+			expect(seen.keys).toEqual(Reflect.ownKeys(plainArray).map(String));
+			expect(seen.spread).toEqual([...plainArray]);
+			expect(seen.length).toEqual(Object.getOwnPropertyDescriptor(plainArray, "length"));
+			expect(seen.first).toBe(1);
+			expect(seen.moduleMap).toEqual({
+				isExtensible: Object.isExtensible(plainMap),
+				isFrozen: Object.isFrozen(plainMap),
+				isSealed: Object.isSealed(plainMap),
+				keys: Reflect.ownKeys(plainMap).map(String),
+				descriptor: JSON.stringify(Object.getOwnPropertyDescriptor(plainMap, "length")) ?? "undefined",
+				read: undefined,
+				has: false
+			});
+		});
+
+		// A front the host closed after its run follows what its stood-for object loses later: a member module code
+		// deletes on the instance is answered gone, with no Proxy-invariant TypeError and no stale key reported.
+		it("a front the host closed after its run answers its stood-for object's later deletion", async () => {
+			const api = await load();
+			api.data.holder.set("o", { x: 1, w: 2 });
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("o");
+				front.x;
+				return front;
+			});
+			Object.preventExtensions(kept);
+			expect(await api.writer.deleteMember("o", "x")).toBe(true);
+			// The same steps on a plain value: the closing, then the deletion the module makes on the instance's object.
+			const plain = Object.preventExtensions({ x: 1, w: 2 });
+			Reflect.deleteProperty(plain, "x");
+			expect(() => Reflect.ownKeys(kept).map(String)).not.toThrow();
+			expect(Reflect.ownKeys(kept).map(String)).toEqual(Reflect.ownKeys(plain).map(String));
+			expect("x" in kept).toBe(false);
+			expect(Object.getOwnPropertyDescriptor(kept, "x")).toBeUndefined();
+			expect(Object.isFrozen(kept)).toBe(Object.isFrozen(plain));
+			expect(kept.w).toBe(2);
+			expect(Object.keys(kept)).toEqual(Object.keys(plain));
+		});
+
+		// A front closed in a run whose module code then deleted a member stands for the instance's object, which kept
+		// it: the front's closed own target cannot take the member back, so it answers the closed shell's — the member
+		// is reported gone, as the limit in docs/CONTEXT-PROPAGATION.md records. Nothing throws.
+		it("a front closed in a run whose module then deleted a member answers its closed shell", async () => {
+			const api = await load();
+			api.data.holder.set("o", { x: 1, w: 2 });
+			const kept = await inOwnTree(api, async () => {
+				const front = api.data.holder.get("o");
+				Object.preventExtensions(front);
+				front.x;
+				const deleted = await api.writer.deleteMember("o", "x");
+				return { front, deleted };
+			});
+			expect(kept.deleted).toBe(true);
+			expect(() => Reflect.ownKeys(kept.front).map(String)).not.toThrow();
+			expect(() => Object.getOwnPropertyDescriptor(kept.front, "x")).not.toThrow();
+			expect(Reflect.ownKeys(kept.front).map(String)).toEqual(["w"]);
+			expect(Object.getOwnPropertyDescriptor(kept.front, "x")).toBeUndefined();
+			// The module's deletion stayed in the run, in either isolation: the run's tree is the run's own once it has
+			// one, so the instance's object keeps the member, closed as the host's closing left it.
+			const held = api.data.holder.get("o");
+			expect("x" in held).toBe(true);
+			expect(Object.isExtensible(held)).toBe(false);
 		});
 	}
 );

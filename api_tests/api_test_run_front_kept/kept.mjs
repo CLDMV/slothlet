@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:54:46-08:00 (1796201686)
+ *	@Last modified time: 2026-12-02T03:53:58-08:00 (1796212438)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,12 +43,15 @@ await (async () => {
 	const api = await slothlet({ base: path.join(HERE, "api"), runtime, mode, silent: true, scope: { isolation } });
 	await api.slothlet.context.run({}, async () => {
 		await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
-		if (scenario === "front" || scenario === "dropNoShutdown" || scenario === "aliveAfterShutdown") kept = api.data.map;
+		if (scenario !== "plain" && scenario !== "none") kept = api.data.map;
 		return null;
 	});
 	if (scenario === "plain") kept = api.data.map;
+	// A replacement at the front's path the front never read since: what a front kept past the instance's end answers
+	// is what its path held at the end, whatever was replaced there unread.
+	if (scenario === "replacedShutdown" || scenario === "replacedDrop") api.data.map = new Map([["b", 2]]);
 	reference.weak = new WeakRef(api);
-	if (scenario !== "dropNoShutdown") await api.slothlet.shutdown();
+	if (scenario !== "dropNoShutdown" && scenario !== "replacedDrop") await api.slothlet.shutdown();
 	// The host keeps the front (or the plain map) where the instance is dropped.
 	if (kept !== null) globalThis.keptValue = kept;
 })();
@@ -69,6 +72,16 @@ if (kept === null) {
 			return "THREW " + error.constructor.name;
 		}
 	};
-	writeSync(1, state + " " + JSON.stringify({ get: attempt(() => kept.get("a")), size: attempt(() => kept.size) }) + "\n");
+	writeSync(
+		1,
+		state +
+			" " +
+			JSON.stringify({
+				get: attempt(() => kept.get("a")),
+				size: attempt(() => kept.size),
+				keys: attempt(() => [...kept.keys()].join(","))
+			}) +
+			"\n"
+	);
 }
 process.exit(0);

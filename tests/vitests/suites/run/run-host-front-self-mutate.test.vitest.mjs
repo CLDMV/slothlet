@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:58:55-08:00 (1796201935)
+ *	@Last modified time: 2026-12-02T03:58:37-08:00 (1796212717)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -134,6 +134,64 @@ describe.each(CONFIGS)(
 			// it was read; the instance's node answers the swap.
 			expect(seen).toEqual(["orig"]);
 			expect([...api.selfmut.m.keys()]).toEqual(["swapped"]);
+		});
+
+		// A mutation no call on a node of the module's own path settles — a sibling call through the file's exported
+		// object, a timer the file started, a function the file returned — reaches a front that was read before it, as
+		// the uncached walk answers it: the front's place is checked against the tree on every access.
+		it("answers what a sibling call through an ESM file's exported object left there", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.esm.state.m;
+				front.has("x");
+				return front;
+			});
+			expect([...kept.keys()]).toEqual(["orig"]);
+			api.esm.swap();
+			expect([...kept.keys()]).toEqual(["swapped"]);
+			expect([...api.esm.state.m.keys()]).toEqual(["swapped"]);
+		});
+
+		it("answers what a timer in an ESM file left in its exported object once it ran", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.esm.state.m;
+				front.has("x");
+				return front;
+			});
+			expect([...kept.keys()]).toEqual(["orig"]);
+			api.esm.swapAsyncLater();
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect([...kept.keys()]).toEqual(["later"]);
+			expect([...api.esm.state.m.keys()]).toEqual(["later"]);
+		});
+
+		it("answers what a timer in the module's own object left there once it ran", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.sm.m;
+				front.has("x");
+				return front;
+			});
+			expect([...kept.keys()]).toEqual(["orig"]);
+			api.sm.later(5);
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect([...kept.keys()]).toEqual(["timer"]);
+			expect([...api.sm.m.keys()]).toEqual(["timer"]);
+		});
+
+		it("answers what a function the module returned left in its own object when the host calls it", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.sm.m;
+				front.has("x");
+				return front;
+			});
+			expect([...kept.keys()]).toEqual(["orig"]);
+			const made = api.sm.maker();
+			made();
+			expect([...kept.keys()]).toEqual(["made"]);
+			expect([...api.sm.m.keys()]).toEqual(["made"]);
 		});
 	}
 );

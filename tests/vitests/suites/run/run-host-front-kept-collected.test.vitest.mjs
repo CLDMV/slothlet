@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:58:55-08:00 (1796201935)
+ *	@Last modified time: 2026-12-02T03:58:36-08:00 (1796212716)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -77,15 +77,43 @@ describe("a front the host keeps past its instance's end does not keep the insta
 		});
 
 		it("a plain map the host read is collected with the instance, and answers its content", () => {
-			collected("plain", { get: 1, size: 1 });
+			collected("plain", { get: 1, size: 1, keys: "a" });
 		});
 
 		it("a front the host keeps past the shutdown is collected with the instance, and answers what it stood for", () => {
-			collected("front", { get: 1, size: 1 });
+			collected("front", { get: 1, size: 1, keys: "a" });
 		});
 
 		it("a front kept when the host dropped the instance without a shutdown answers what it stood for", () => {
-			collected("dropNoShutdown", { get: 1, size: 1 });
+			collected("dropNoShutdown", { get: 1, size: 1, keys: "a" });
+		});
+
+		// A front kept past the shutdown answers the object its path held when the instance ended, deterministically —
+		// also when the host replaced it after the run without the front reading it since.
+		it("a front kept past the shutdown answers the object its path held then, also when it was replaced unread", () => {
+			collected("replacedShutdown", { get: undefined, size: 1, keys: "b" });
+		});
+
+		// Without a shutdown the front stands for the instance's object while the instance is reachable, and answers the
+		// last object it read once the instance is collected — which one it answers at the read depends on when the
+		// instance is collected, as with a `WeakRef` (see docs/CONTEXT-PROPAGATION.md, Limits). Both are accepted here.
+		it("a front kept when the host dropped the instance answers an object of the instance's its path held", () => {
+			const run = spawnSync(
+				process.execPath,
+				["--expose-gc", "--conditions=slothlet-dev", PROBE, "async", mode, isolation, "replacedDrop"],
+				{
+					encoding: "utf8",
+					timeout: 60_000
+				}
+			);
+			expect(run.stderr).toBe("");
+			const answered = run.stdout.trim();
+			if (answered === "skipped") return;
+			const space = answered.indexOf(" ");
+			expect(answered.slice(0, space)).toBe("collected");
+			const answers = JSON.parse(answered.slice(space + 1));
+			expect(answers.size).toBe(1);
+			expect(answers.keys === "a" || answers.keys === "b").toBe(true);
 		});
 	});
 });
