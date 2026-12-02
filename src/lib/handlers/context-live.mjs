@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T06:19:49-08:00 (1796221189)
+ *	@Last modified time: 2026-12-02T07:55:27-08:00 (1796226927)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -294,21 +294,36 @@ function promiseFlowStamp() {
 		static of(target) {
 			return #record in target ? target.#record : undefined;
 		}
+
+		/**
+		 * Reduce a settled promise's record to the flow it was made in. A promise's record is read by the job that
+		 * settles it alone (see `before`): the job runs before the promise settles, so once it has, nothing reads the
+		 * starter or the store the record carried any more — they only hold their objects back, and a promise the engine
+		 * keeps for the life of the process (the one a module was loaded with, in Node's load cache) would hold them for
+		 * just as long. The flow id stays: it is all a later job of the promise could have used.
+		 * @param {object} target - The promise the engine settled, as an object carrying the field or not.
+		 * @returns {void}
+		 */
+		static drop(target) {
+			if (!(#record in target)) return;
+			const record = target.#record;
+			if (record !== null && typeof record === "object") target.#record = record.flow;
+		}
 	}
 	return Objects.freeze({
 		stamp: (promise, record) => {
 			new PromiseFlow(promise, record);
 		},
-		of: (promise) => PromiseFlow.of(promise)
+		of: (promise) => PromiseFlow.of(promise),
+		drop: (promise) => PromiseFlow.drop(promise)
 	});
 }
 
 /**
  * Each instance's `run()` / `scope()` stores the manager has stamped onto promises (see {@link promiseFlowStamp}),
- * weakly, so the instance's shutdown can let go of what an outliving promise keeps of them. A promise made in a run's
- * flow carries the flow's store for as long as the promise lives, and a promise held for the life of the process — Node's
- * module-load cache keeps the promise a module was loaded with (#1080) — would otherwise keep the store, and with it the
- * instance, for the life of the process (#1138).
+ * weakly, so the instance's shutdown can let go of what a promise that has not settled keeps of them: a promise's own
+ * settled hook reduces its record once it settles, but one that never settles — or settles after the shutdown — would
+ * otherwise carry the store, and with it the instance, past the shutdown (#1080, #1138).
  * @type {WeakMap<object, Set<WeakRef<object>>>}
  * @private
  */
@@ -322,20 +337,7 @@ const STAMPED_STORES = new WeakMap();
 const STAMPED_TRACKED = new WeakSet();
 
 /**
- * Each instance's per-promise promise-flow records that carry a flow starter (see {@link promiseFlowStamp}), weakly, so
- * the instance's shutdown can let go of what an outliving promise keeps of them: a record's starter is the call's
- * record, whose wrapper leads back to the instance, so a promise held for the life of the process — Node's module-load
- * cache keeps the promise a module was loaded with — would keep the instance through it even where the promise carries
- * no `run()` / `scope()` store (a load a leaf started outside one). Only an instance with permissions on stamps
- * starters, so nothing is carried for the others.
- * @type {WeakMap<object, Set<WeakRef<object>>>}
- * @private
- */
-const STAMPED_RECORDS = new WeakMap();
-
-/**
- * Drops a collected store's or stamped record's reference from its instance's set (see {@link STAMPED_STORES} and
- * {@link STAMPED_RECORDS}).
+ * Drops a collected store's reference from its instance's set (see {@link STAMPED_STORES}).
  * @type {FinalizationRegistry<{set: Set<WeakRef<object>>, ref: WeakRef<object>}>|null}
  * @private
  */
@@ -364,26 +366,6 @@ function trackStampedStore(store) {
 	const ref = new WeakRef(store);
 	SetMethods.add(stores, ref);
 	if (STAMPED_COLLECTED !== null) FinalizationRegistryMethods.register(STAMPED_COLLECTED, store, { set: stores, ref }, store);
-}
-
-/**
- * Record a promise-flow record stamped for an instance that carries a flow starter, so the instance's shutdown can drop
- * that starter the way it drops the stamped stores (see {@link LiveContextManager#releaseModuleLoadStores}).
- * @param {object} record - The per-promise record.
- * @param {object} slothlet - The instance the record's starter belongs to.
- * @returns {void}
- * @private
- */
-function trackStampedRecord(record, slothlet) {
-	if (slothlet === null || typeof slothlet !== "object") return;
-	let records = WeakMapMethods.get(STAMPED_RECORDS, slothlet);
-	if (records === undefined) {
-		records = new Set();
-		WeakMapMethods.set(STAMPED_RECORDS, slothlet, records);
-	}
-	const ref = new WeakRef(record);
-	SetMethods.add(records, ref);
-	if (STAMPED_COLLECTED !== null) FinalizationRegistryMethods.register(STAMPED_COLLECTED, record, { set: records, ref }, record);
 }
 
 /**
@@ -1098,10 +1080,9 @@ export class LiveContextManager {
 					if (starter) {
 						const record = { flow, starter, store: held };
 						promiseFlow.stamp(promise, record);
-						// The record's starter is the call's record, whose wrapper leads back to the instance: a promise held
-						// for the life of the process would keep the instance through it even where it carries no store, so
-						// the shutdown drops it (see releaseModuleLoadStores).
-						trackStampedRecord(record, starter.wrapper?.____slothlet);
+						// The record's starter is the call's record, whose wrapper leads back to the instance. The promise's
+						// own settled hook reduces the record to the flow once the promise settles, so a promise the engine
+						// keeps after that — the one a module was loaded with, in Node's load cache — carries the flow only.
 					} else promiseFlow.stamp(promise, held === undefined ? flow : (held.__promiseRecord ??= { flow, starter: null, store: held }));
 				},
 				// Reactions run one at a time from the microtask queue, never inside one another.
@@ -1137,6 +1118,13 @@ export class LiveContextManager {
 							manager.#closeFlowStore(reopened);
 						}
 					}
+				},
+				// The promise has settled: the job that reads its record has run (it is the one that settled the promise),
+				// so the starter and the store the record carried are read by nothing any more. Reducing it to the flow
+				// lets go of them: a promise the engine keeps for the life of the process — the one a module was loaded
+				// with, in Node's load cache — would otherwise hold them, and with them the instance, for just as long.
+				settled(promise) {
+					promiseFlow.drop(promise);
 				}
 			}
 		]);
@@ -3931,60 +3919,44 @@ export class LiveContextManager {
 	/**
 	 * Empty the stores the instance's module loads kept, as it shuts down (#1080, #1138): a promise made in one of the
 	 * instance's `run()` / `scope()` flows carries the flow's store for as long as the promise lives (see
-	 * {@link promiseFlowStamp}), and Node keeps the promise a module was loaded with — in its module-load cache — for as
-	 * long as the process runs. That promise would keep the store, and with it the instance, for the life of the process.
-	 * What the store holds of the instance goes now, and the record a promise carries drops the store, so the promise
-	 * holds an inert record and the store itself goes with it. The per-promise records stamped for the instance drop
-	 * their starter too: the starter is the call's record, whose wrapper leads back to the instance, so the promise
-	 * would keep the instance through it even where it carries no store (a load a leaf started outside a run). No flow
-	 * of the instance can be reopened any more (its own store is gone from the instances), so nothing reads what went.
+	 * {@link promiseFlowStamp}). The promise's own settled hook reduces its record once the promise settles, so a
+	 * settling promise lets the store go by itself; one that has not settled — Node keeps the promise a module was
+	 * loaded with, in its module-load cache, for as long as the process runs, and a load that never finished never
+	 * settles — would keep the store, and with it the instance, past the shutdown. What each store holds of the
+	 * instance goes now, and the record such a promise carries drops the store, so the promise holds an inert record
+	 * and the store itself goes with it. No flow of the instance can be reopened any more (its own store is gone from
+	 * the instances), so nothing reads what went.
 	 * @param {object} slothlet - The instance object.
 	 * @returns {void}
 	 * @internal
 	 */
 	releaseModuleLoadStores(slothlet) {
 		const stores = WeakMapMethods.get(STAMPED_STORES, slothlet);
-		if (stores !== undefined) {
-			WeakMapMethods.delete(STAMPED_STORES, slothlet);
-			for (const ref of setValues(stores)) {
-				SetMethods.delete(stores, ref);
-				const store = WeakRefMethods.deref(ref);
-				/* v8 ignore if -- the store was collected before its finalization callback pruned this set: nothing of it
-				 * is left to release, and that timing is not reproducible in the suite. */
-				if (store === undefined) continue;
-				if (STAMPED_COLLECTED !== null) FinalizationRegistryMethods.unregister(STAMPED_COLLECTED, store);
-				WeakSetMethods.delete(STAMPED_TRACKED, store);
-				/* v8 ignore if -- a store still among the instances is a flow running now, whose own teardown handles it:
-				 * release runs after cleanup(), which has already taken every store of the instance out of the instances. */
-				if (MapMethods.has(this.instances, store.instanceID)) continue;
-				// The record a promise carries drops the store first, so the promise holds an inert record; the store's own
-				// fields go too, read by no code of the instance any more.
-				const record = store.__promiseRecord;
-				if (record !== null && typeof record === "object") record.store = undefined;
-				for (let ofIndex = 0, ofList = Reflect.ownKeys(store); ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					const descriptor = Reflect.getOwnPropertyDescriptor(store, key);
-					if (descriptor.configurable) Reflect.deleteProperty(store, key);
-					/* v8 ignore else -- every field of a store is configurable (the copies of the instance's own and the
-					 * markers alike), so nothing is ever left only writable. */
-					else if (descriptor.writable) store[key] = undefined;
-				}
+		if (stores === undefined) return;
+		WeakMapMethods.delete(STAMPED_STORES, slothlet);
+		for (const ref of setValues(stores)) {
+			SetMethods.delete(stores, ref);
+			const store = WeakRefMethods.deref(ref);
+			/* v8 ignore if -- the store was collected before its finalization callback pruned this set: nothing of it
+			 * is left to release, and that timing is not reproducible in the suite. */
+			if (store === undefined) continue;
+			if (STAMPED_COLLECTED !== null) FinalizationRegistryMethods.unregister(STAMPED_COLLECTED, store);
+			WeakSetMethods.delete(STAMPED_TRACKED, store);
+			/* v8 ignore if -- a store still among the instances is a flow running now, whose own teardown handles it:
+			 * release runs after cleanup(), which has already taken every store of the instance out of the instances. */
+			if (MapMethods.has(this.instances, store.instanceID)) continue;
+			// The record a promise carries drops the store first, so the promise holds an inert record; the store's own
+			// fields go too, read by no code of the instance any more.
+			const record = store.__promiseRecord;
+			if (record !== null && typeof record === "object") record.store = undefined;
+			for (let ofIndex = 0, ofList = Reflect.ownKeys(store); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				const descriptor = Reflect.getOwnPropertyDescriptor(store, key);
+				if (descriptor.configurable) Reflect.deleteProperty(store, key);
+				/* v8 ignore else -- every field of a store is configurable (the copies of the instance's own and the
+				 * markers alike), so nothing is ever left only writable. */
+				else if (descriptor.writable) store[key] = undefined;
 			}
-		}
-		const records = WeakMapMethods.get(STAMPED_RECORDS, slothlet);
-		if (records === undefined) return;
-		WeakMapMethods.delete(STAMPED_RECORDS, slothlet);
-		for (const ref of setValues(records)) {
-			SetMethods.delete(records, ref);
-			const record = WeakRefMethods.deref(ref);
-			/* v8 ignore if -- the record was collected before its finalization callback pruned this set: its promise is
-			 * gone, so nothing it carried is held any more, and that timing is not reproducible in the suite. */
-			if (record === undefined) continue;
-			if (STAMPED_COLLECTED !== null) FinalizationRegistryMethods.unregister(STAMPED_COLLECTED, record);
-			// The starter first: it is what leads back to the instance. The store goes with it, where the record still
-			// carries one (the store's own fields went above).
-			record.starter = null;
-			record.store = undefined;
 		}
 	}
 
