@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T20:32:36-08:00 (1796185956)
+ *	@Last modified time: 2026-12-01T23:04:44-08:00 (1796195084)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,6 +37,9 @@
  *   the language's own, and one saved while up) and follows it to the language's `Date` at the last shutdown.
  * - The seventh block copies a forwarder onto the language's `Date`, seals or freezes it, and reads and assigns there,
  *   in a fresh process.
+ * - The eighth block spies on a static mocked before load while an instance is up (`vi.spyOn`, which defines an
+ *   accessor over the forwarder and keeps its setter), restores the spy after the shutdown, and assigns or stubs the
+ *   static then, in a fresh process.
  * @module tests/vitests/suites/builtins/constructor-statics-cycles
  */
 
@@ -131,8 +134,9 @@ describe.each(["plain", "eager", "lazy"])(
 );
 
 /**
- * Run a module script in a fresh Node process, with `sinon`, `mock` (node:test), `NOW`, `FAKE`, `clock()`, `imp()`,
- * `load()` and `down(api)` in scope, and parse the JSON it prints. `load()` imports slothlet first if `imp()` has not.
+ * Run a module script in a fresh Node process, with `sinon`, `mock` (node:test), `spyOn` (@vitest/spy), `NOW`, `FAKE`,
+ * `clock()`, `imp()`, `load()` and `down(api)` in scope, and parse the JSON it prints. `load()` imports slothlet first
+ * if `imp()` has not.
  * With `withSlothlet` false, `imp()`, `load()` and `down()` do nothing and slothlet is never imported.
  * @param {string} body - The script; it returns the answers.
  * @param {boolean} withSlothlet - False for the plain twin.
@@ -142,6 +146,7 @@ function fresh(body, withSlothlet) {
 	const code = `
 		import sinon from "sinon";
 		import { mock } from "node:test";
+		import { spyOn } from "@vitest/spy";
 		const NATIVE_DATE = globalThis.Date;
 		const NOW = Object.getOwnPropertyDescriptor(NATIVE_DATE, "now");
 		const FAKE = ${FAKE};
@@ -472,6 +477,11 @@ describe.each(["plain", "eager", "lazy"])(
 		const OTHER = 7;
 		const load = () => loadAs(mode);
 		const down = downAs;
+		// The wrappers are up (in lazy mode an instance left up by a failing test of an earlier block can leave the
+		// binding unswapped, and the test would then pass without exercising the carry at all).
+		const expectSwapped = () => {
+			if (mode !== "plain") expect(globalThis[Symbol.for("cldmv.slothlet.builtins")].isWrapper(globalThis.Date)).toBe(true);
+		};
 		/** What a `now` answers: the fixed clock, the fake, the other stub, or the clock. */
 		const read = (D = Date) => {
 			const n = D.now();
@@ -490,6 +500,7 @@ describe.each(["plain", "eager", "lazy"])(
 			const saved = Object.getOwnPropertyDescriptor(Date, "now");
 			Object.defineProperty(Date, "now", { value: () => FAKE, writable: true, enumerable: false, configurable: true });
 			const api = await load();
+			expectSwapped();
 			const observed = [read()];
 			Object.defineProperty(Date, "now", saved);
 			observed.push(read());
@@ -518,6 +529,7 @@ describe.each(["plain", "eager", "lazy"])(
 		it("a descriptor saved while up, the language's own defined over it, and the saved one defined back after the shutdown: the outer mock", async () => {
 			Date.now = () => FAKE;
 			const api = await load();
+			expectSwapped();
 			const saved = Object.getOwnPropertyDescriptor(Date, "now");
 			Object.defineProperty(Date, "now", { value: NOW.value, writable: true, enumerable: false, configurable: true });
 			const observed = [read()];
@@ -529,6 +541,124 @@ describe.each(["plain", "eager", "lazy"])(
 		});
 	}
 );
+
+describe("builtins > a spy on a static mocked before load, restored after the shutdown", () => {
+	// Each run is a fresh process: the mock is made before slothlet is imported (a setup file), the spy while an
+	// instance is up, and the spy's restore after the shutdown, the order vitest's own hooks and `restoreMocks` run in.
+	// `vi.spyOn` defines an accessor over the forwarder — a getter of its own, the forwarder's setter kept — so what
+	// becomes of it at the last shutdown decides whether the language's `Date` can still be assigned or stubbed.
+	const bodyOf = (steps) => `
+		const OTHER = 7, FIXED = 9;
+		const read = () => {
+			try {
+				const n = Date.now();
+				return n === FAKE ? "fake" : n === OTHER ? "other" : n === FIXED ? "fixed" : "real";
+			} catch (error) {
+				return error.constructor.name;
+			}
+		};
+		${steps}
+	`;
+
+	it("the spy's restore after the shutdown, then an assignment and the outer mock's restore: as in plain JS", () => {
+		const body = bodyOf(`
+			const orig = Date.now;
+			Date.now = () => FAKE;
+			const api = await load();
+			const spy = spyOn(Date, "now").mockReturnValue(OTHER);
+			const out = { during: read() };
+			await down(api);
+			spy.mockRestore();
+			out.afterSpyRestore = read();
+			try { Date.now = () => FIXED; out.assign = read(); } catch (error) { out.assign = error.constructor.name; }
+			try { Date.now = orig; out.finalAssign = read(); } catch (error) { out.finalAssign = error.constructor.name; }
+			out.final = { nativeIsLanguages: NATIVE_DATE.now === NOW.value };
+			return out;
+		`);
+		const plain = fresh(body, false);
+		expect(plain).toEqual({
+			during: "other",
+			afterSpyRestore: "fake",
+			assign: "fixed",
+			finalAssign: "real",
+			final: { nativeIsLanguages: true }
+		});
+		expect(fresh(body, true)).toEqual(plain);
+	});
+
+	it("a fixed clock from setup, never restored, the spy restored after the shutdown: the clock stays, as a data property", () => {
+		const body = bodyOf(`
+			Date.now = () => FIXED;
+			const api = await load();
+			const spy = spyOn(Date, "now").mockReturnValue(OTHER);
+			await down(api);
+			spy.mockRestore();
+			const out = { afterSpyRestore: read() };
+			const next = await load();
+			out.nextCycle = read();
+			await down(next);
+			out.final = { clock: read(), shape: Object.keys(Object.getOwnPropertyDescriptor(NATIVE_DATE, "now")).sort().join(",") };
+			return out;
+		`);
+		const plain = fresh(body, false);
+		expect(plain).toEqual({
+			afterSpyRestore: "fixed",
+			nextCycle: "fixed",
+			final: { clock: "fixed", shape: "configurable,enumerable,value,writable" }
+		});
+		expect(fresh(body, true)).toEqual(plain);
+	});
+
+	it("with no instance up afterwards, sinon stubs the static and an assignment lands: as in plain JS", () => {
+		const body = bodyOf(`
+			Date.now = () => FIXED;
+			const api = await load();
+			const spy = spyOn(Date, "now").mockReturnValue(OTHER);
+			await down(api);
+			spy.mockRestore();
+			const out = { afterSpyRestore: read() };
+			const stub = sinon.stub(Date, "now").returns(FAKE);
+			out.sinonStub = read();
+			stub.restore();
+			out.afterSinonRestore = read();
+			const o = Date.now;
+			Date.now = () => FAKE;
+			out.assigned = read();
+			Date.now = o;
+			out.final = read();
+			return out;
+		`);
+		const plain = fresh(body, false);
+		expect(plain).toEqual({
+			afterSpyRestore: "fixed",
+			sinonStub: "fake",
+			afterSinonRestore: "fixed",
+			assigned: "fake",
+			final: "fixed"
+		});
+		expect(fresh(body, true)).toEqual(plain);
+	});
+
+	it("two instances, the spy restored after both shut down, then the outer mock's restore: as in plain JS", () => {
+		const body = bodyOf(`
+			const orig = Date.now;
+			Date.now = () => FAKE;
+			const a = await load();
+			const b = await load();
+			const spy = spyOn(Date, "now").mockReturnValue(OTHER);
+			await down(a);
+			await down(b);
+			spy.mockRestore();
+			const out = { afterSpyRestore: read() };
+			try { Date.now = orig; out.assigned = read(); } catch (error) { out.assigned = error.constructor.name; }
+			out.final = { nativeIsLanguages: NATIVE_DATE.now === NOW.value };
+			return out;
+		`);
+		const plain = fresh(body, false);
+		expect(plain).toEqual({ afterSpyRestore: "fake", assigned: "real", final: { nativeIsLanguages: true } });
+		expect(fresh(body, true)).toEqual(plain);
+	});
+});
 
 describe("builtins > a forwarder copied onto the language's Date, which is then sealed or frozen", () => {
 	// A seal or freeze can't be undone, so each run is a fresh process.
