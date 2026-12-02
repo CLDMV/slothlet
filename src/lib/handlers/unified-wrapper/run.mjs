@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T04:00:34-08:00 (1796212834)
+ *	@Last modified time: 2026-12-02T10:45:45-08:00 (1796237145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,7 +147,6 @@ let trustedRootOwn,
 	selfView,
 	builtinBehind,
 	selfDataView,
-	unattributedReader,
 	standsForSameValue,
 	isApiNode,
 	inheritedAtStart,
@@ -2466,8 +2465,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const copy = builtinCopy(snap, builtin);
 					const writer = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper ?? null;
 					const writeParts = typeof prop === "string" ? concatLists(parts, [prop]) : parts;
+					// The copy view is the module it is handed to's: a write another module's code makes through it has to be
+					// that module's to make as well, judged as the write is made.
 					if (writer !== null && slothlet.handlers.apiManager.ownershipEnforced() && !mayWritePath(slothlet, writer, writeParts))
-						return selfDataView(copy, unattributedReader, slothlet, writeParts);
+						return selfDataView(copy, writer, slothlet, writeParts, undefined, true);
 					return copy;
 				}
 				// A stand-in, or a crossing view, of an ordinary object of a module's reads the object as the run does, and
@@ -3143,13 +3144,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								}
 							}
 						}
-						// A value the run holds as its view of what the member itself is (the run's own copy of a built-in, or a
-						// view of that copy) is defined as the member itself, so a definition that changes nothing goes through
-						// as one (#981 review): the node checks it against what it holds.
-						if (descriptor !== null && typeof descriptor === "object" && "value" in descriptor) {
-							const original = builtinOrigin(unwrapSelfView(descriptor.value)) ?? unwrapSelfView(descriptor.value);
-							if (original !== descriptor.value) descriptor = { __proto__: null, ...descriptor, value: original };
-						}
+						// A value the run holds as its own (the run's copy of a built-in) is defined as it is: the definition
+						// is the run's own, and nothing of it reaches the instance — a member the node holds fixed with a
+						// value that stands for what it holds is answered by the first block above.
 						return change("define", prop, descriptor);
 					},
 					deleteProperty(_t, prop) {
@@ -3946,7 +3943,6 @@ export function RunLayer(Base) {
 					selfView = methods.self.view;
 					builtinBehind = methods.views.builtinBehind;
 					selfDataView = methods.views.dataView;
-					unattributedReader = methods.views.unattributedReader;
 					standsForSameValue = methods.views.sameStandingValue;
 					isApiNode = methods.is.apiNode;
 					inheritedAtStart = methods.inherited.atStart;
