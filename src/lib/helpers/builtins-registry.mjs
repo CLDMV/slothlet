@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T17:05:04-08:00 (1796173504)
+ *	@Last modified time: 2026-12-01T17:40:27-08:00 (1796175627)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1387,9 +1387,26 @@ export function createBuiltinsRegistry(families, options) {
 	};
 
 	/**
+	 * Record what the native holds for a forwarded static, when it is a data property: the value a forwarding accessor
+	 * stands for, should a copy of that accessor end up on the native.
+	 * @param {object} statics - The constructor's statics state.
+	 * @param {PropertyKey} key - The static.
+	 * @param {PropertyDescriptor|undefined} descriptor - The native's descriptor of it.
+	 * @returns {void}
+	 */
+	const recordForwarded = (statics, key, descriptor) => {
+		if (descriptor !== undefined && objectHasOwn(descriptor, "value")) statics.recorded[key] = plainDescriptor(descriptor);
+	};
+
+	/**
 	 * The accessor pair through which W reads and writes a static the native held mocked as W went on: made once per key.
 	 * An assignment that puts the language's own value back on the native is the mock's restore: W's key becomes a plain
 	 * copy of it again, so a later stub meets a data property.
+	 *
+	 * Code can read the pair off W as a descriptor and define it on the native (a saved descriptor defined back through
+	 * the global binding after the last shutdown). Reading through it would then read itself without end, so each half
+	 * first puts the native's property back as the plain data property last recorded for it (as W went on, at each
+	 * assignment through the pair, and as W came off), and goes on from there.
 	 * @param {object} statics - The constructor's statics state.
 	 * @param {PropertyKey} key - The static.
 	 * @returns {{get: Function, set: Function}} The pair.
@@ -1398,14 +1415,22 @@ export function createBuiltinsRegistry(families, options) {
 		let pair = statics.forwarders[key];
 		if (pair !== undefined) return pair;
 		const { native, W } = statics;
+		const repair = () => {
+			if (reflectDescriptor(native, key)?.get === pair.get) tryDefine(native, key, statics.recorded[key]);
+		};
 		pair = {
 			__proto__: null,
-			get: () => reflectGet(native, key),
+			get: () => {
+				repair();
+				return reflectGet(native, key);
+			},
 			set: (value) => {
+				repair();
 				// A frozen W's statics are read-only, as on a frozen constructor. An accessor can't tell sloppy code from
 				// strict, so the assignment throws in both (BUILTINS.md).
 				if (objectIsFrozen(W) || !reflectSet(native, key, value)) throw readOnly(statics, key);
 				const now = reflectDescriptor(native, key);
+				recordForwarded(statics, key, now);
 				// The setter can be taken off W and called after W's key was defined over: that definition stays.
 				if (!isLanguageOwn(key, now) || reflectDescriptor(W, key)?.get !== pair.get) return;
 				statics.forwarded[key] = false;
@@ -1435,6 +1460,7 @@ export function createBuiltinsRegistry(families, options) {
 			let next;
 			if (nativeDescriptor.configurable && nativeDescriptor.writable === true && !isLanguageOwn(key, nativeDescriptor)) {
 				// Mocked on the native as W goes on: forwarded, so the restore shows at once.
+				recordForwarded(statics, key, nativeDescriptor);
 				const pair = forwarderOf(statics, key);
 				next = { __proto__: null, get: pair.get, set: pair.set, enumerable: nativeDescriptor.enumerable, configurable: true };
 				forwarded[key] = true;
@@ -1472,6 +1498,7 @@ export function createBuiltinsRegistry(families, options) {
 			if (!forwarded[key]) continue;
 			const own = reflectDescriptor(W, key);
 			if (isLanguageOwn(key, own) && !sameDescriptor(reflectDescriptor(native, key), own)) tryDefine(native, key, plainDescriptor(own));
+			recordForwarded(statics, key, reflectDescriptor(native, key));
 		}
 		statics.forwarded = { __proto__: null };
 	};
@@ -1563,7 +1590,14 @@ export function createBuiltinsRegistry(families, options) {
 			configurable: prototype.configurable
 		});
 		reflectSetPrototypeOf(W, reflectGetPrototypeOf(native));
-		const statics = { __proto__: null, native, W, forwarders: { __proto__: null }, forwarded: { __proto__: null } };
+		const statics = {
+			__proto__: null,
+			native,
+			W,
+			forwarders: { __proto__: null },
+			forwarded: { __proto__: null },
+			recorded: { __proto__: null }
+		};
 		syncStatics(statics);
 		weakMapSet(ENGINE, W, native);
 		weakSetAdd(WRAPPERS, W);
