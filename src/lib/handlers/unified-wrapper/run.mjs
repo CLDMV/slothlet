@@ -1658,14 +1658,19 @@ function enforceFrontUse(slothlet, place, write) {
 	if (parts === undefined || parts.length === 0) return;
 	const permissionManager = slothlet.handlers?.permissionManager;
 	if (!permissionManager || !permissionManager.isEnabled() || !permissionManager.isReadGatingEnabled()) return;
-	const found = asFrontPlace(slothlet, true, () => {
-		const node = nodeAtPath(slothlet, copyList(parts, 0, -1));
-		if (node === null || node === undefined) return null;
-		// The gate reads the wrapper's own internals, which its proxy hides: the wrapper behind it decides the access.
-		return resolveWrapper(node) ?? node;
-	});
-	if (found === null || found === undefined) return;
-	const holder = found;
+	// The member's holder node: the root's gate when the front stands at the root itself (the root proxy hides its
+	// own internals, and the gate is the wrapper the root's reads are decided by), else the node at the path above.
+	const holderParts = copyList(parts, 0, -1);
+	const holder =
+		holderParts.length === 0
+			? rootGate(slothlet)
+			: asFrontPlace(slothlet, true, () => {
+					const node = nodeAtPath(slothlet, holderParts);
+					if (node === null || node === undefined) return null;
+					// The gate reads the wrapper's own internals, which its proxy hides: the wrapper behind it decides.
+					return resolveWrapper(node) ?? node;
+				});
+	if (holder === null || holder === undefined) return;
 	const prop = parts[parts.length - 1];
 	if (write) {
 		assertOwnedWrite(holder, prop);
