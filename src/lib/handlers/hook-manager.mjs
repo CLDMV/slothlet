@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-12-01T00:01:21-08:00 (1796112081)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { joinClass, ownAwaitable, ownDerive, ownReaction, rejectsWith } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { compilePattern, unsafeSegmentOf } from "#helpers/pattern-matcher";
@@ -1681,6 +1682,12 @@ export class HookManager extends ComponentBase {
 			record(error);
 			throw error;
 		};
+		// A promise (a hook handler's, or one standing for the call's) is reacted to through its own `then`, once, as one
+		// of slothlet's own reactions: what is handed on stands for it (#745).
+		if (util.types.isPromise(thenable)) {
+			const then = thenable.then;
+			return ownDerive(thenable, onFulfilled, fail, (source, fulfilled, rejected) => ownReaction(then, source, fulfilled, rejected));
+		}
 		const observed = settleThenable(thenable, onFulfilled, fail);
 		if (inheritsFrom(observed, Promise)) return observed.then(undefined, fail);
 		return this.recordRejections(observed, record, onUnviewable);
@@ -1828,16 +1835,34 @@ export class HookManager extends ComponentBase {
 		};
 
 		if (isAsync) {
-			const invokeAsync = async (index, currentArgs) => {
-				if (index === count) return core(currentArgs);
+			// Each stage's promise stands for what it awaits, as a plain wrapper function's would (#745): the promise core
+			// makes for the file's promise, and a hook's stage for what the hook returned. A hook that returns what
+			// `next()` gave it as it is leaves its stage standing for the call's promise; one that returns anything else
+			// (an `async` hook's own promise, a promise derived from `next()`'s) makes its stage, and the caller's
+			// promise above it, stand for that promise instead. What a hook does with `next()`'s promise is its own
+			// code: a reaction to it handles the call's promise, as a reaction to the file's own would.
+			const invokeAsync = (index, currentArgs) => {
+				const cell = { outer: undefined, source: undefined };
+				const promise = index === count ? core(currentArgs, cell) : invokeHookAsync(index, currentArgs, cell);
+				cell.outer = promise;
+				if (cell.source !== undefined) joinClass(cell.source, promise);
+				return promise;
+			};
+			const invokeHookAsync = async (index, currentArgs, cell) => {
 				const hook = hooks[index];
 				const state = { called: false, returned: undefined };
 				const next = makeNext(hook, index, currentArgs, state, invokeAsync);
 				try {
 					const raw = runtime_callHookHandler(hook, { path, args: currentArgs, next, caller, entry, api, ctx, version: hook.version });
-					return raw && typeof raw === "object" && typeof raw.then === "function" ? await raw : raw;
+					if (!(raw && typeof raw === "object" && typeof raw.then === "function")) return raw;
+					// A promise of a module's `Promise` subclass is awaited through its own `then`, as before, and stands for
+					// nothing: the caller's promise is its stage's own.
+					if (util.types.isPromise(raw) && Reflect.getPrototypeOf(raw) !== Promise.prototype) return await raw;
+					cell.source = raw;
+					return await ownAwaitable(raw, () => cell.outer);
 				} catch (error) {
 					sinkAround(hook, error);
+					rejectsWith(cell.outer, error);
 					throw error;
 				}
 			};

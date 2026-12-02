@@ -69,7 +69,6 @@ import {
 	Number,
 	Objects,
 	Promise,
-	PromiseMethods,
 	PrototypeFunctions,
 	Reflect,
 	RegExp,
@@ -89,6 +88,7 @@ import {
 	WeakMapMethods
 } from "#helpers/intrinsics";
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+import { ownDerive, ownReaction } from "#helpers/promise-context";
 
 /**
  * How many versions every instance keeps, across every instance: for the suite.
@@ -1539,7 +1539,10 @@ export function handOutSettled(snap, promise, handOut) {
 	if (snap === null || snap.closed) return promise;
 	let handed = WeakMapMethods.get(snap.promises, promise);
 	if (handed === undefined) {
-		handed = PromiseMethods.then(promise, handOut);
+		// Slothlet's own reaction: the promise the run is handed counts as handled whenever the call's does (#745).
+		handed = ownDerive(promise, handOut, undefined, (source, onFulfilled, onRejected) =>
+			ownReaction(PrototypeFunctions.Promise.then, source, onFulfilled, onRejected)
+		);
 		WeakMapMethods.set(snap.promises, promise, handed);
 	}
 	return handed;
@@ -1565,9 +1568,119 @@ const OWN_BUILTINS = new WeakMap();
  */
 export function builtinCopy(snap, raw) {
 	raw = originOf(snap, raw);
-	let copy = WeakMapMethods.get(snap.builtins, raw);
+	const copy = WeakMapMethods.get(snap.builtins, raw);
 	if (copy !== undefined) return copy;
-	const source = rawContent(snap, raw);
+	return makeBuiltinCopy(snap, raw, rawContent(snap, raw));
+}
+
+/**
+ * The run's own copy of a built-in (see {@link builtinCopy}), holding the content the built-in has now rather than as
+ * of the run's start: for a built-in the run's own code was handed as itself and could change where slothlet sees no
+ * change (#1129). A copy the run already has (one its full-isolation `self` read) takes that content too while it holds
+ * what the run's start had, so it is the same object the run's code holds; a copy the run's code changed keeps what it
+ * holds.
+ * @param {RunSnapshot} snap - The run.
+ * @param {object} raw - The built-in.
+ * @returns {object} The copy.
+ * @internal
+ */
+export function currentBuiltinCopy(snap, raw) {
+	raw = originOf(snap, raw);
+	const copy = WeakMapMethods.get(snap.builtins, raw);
+	if (copy === undefined) return makeBuiltinCopy(snap, raw, raw);
+	if (sameBuiltin(snap, copy, rawContent(snap, raw))) refillBuiltin(snap, copy, raw);
+	return copy;
+}
+
+/**
+ * Whether the run's own copy of a built-in holds what `source` holds: the same entries (a value as the run is handed
+ * it), time or elements, members of its own, prototype and extensibility.
+ * @param {RunSnapshot} snap - The run.
+ * @param {object} copy - The run's copy.
+ * @param {object} source - The content compared with.
+ * @returns {boolean} True when they hold the same.
+ * @private
+ */
+function sameBuiltin(snap, copy, source) {
+	const kind = builtinKind(source);
+	if (kind !== builtinKind(copy)) return false;
+	if (kind === "map") {
+		if (MapMethods.size(copy) !== MapMethods.size(source)) return false;
+		for (const entry of mapEntries(source)) {
+			if (!MapMethods.has(copy, entry[0]) || !Objects.is(MapMethods.get(copy, entry[0]), handOutRaw(snap, entry[1]))) return false;
+		}
+	} else if (kind === "set") {
+		if (SetMethods.size(copy) !== SetMethods.size(source)) return false;
+		for (const member of setValues(source)) if (!SetMethods.has(copy, handOutRaw(snap, member))) return false;
+	} else if (kind === "date") {
+		const time = FunctionMethods.call(PrototypeFunctions.Date.getTime, source);
+		if (!Objects.is(FunctionMethods.call(PrototypeFunctions.Date.getTime, copy), time)) return false;
+	} else if (kind === "typed") {
+		const length = TypedArrayMethods.length(source);
+		if (TypedArrayMethods.length(copy) !== length) return false;
+		for (let index = 0; index < length; index++) if (!Objects.is(copy[index], source[index])) return false;
+	} else return false;
+	if (Reflect.getPrototypeOf(copy) !== Reflect.getPrototypeOf(source)) return false;
+	if (Reflect.isExtensible(copy) !== Reflect.isExtensible(source)) return false;
+	const keys = Reflect.ownKeys(source);
+	const held = Reflect.ownKeys(copy);
+	if (keys.length !== held.length) return false;
+	for (let index = 0; index < keys.length; index++) {
+		const theirs = Reflect.getOwnPropertyDescriptor(source, keys[index]);
+		const ours = Reflect.getOwnPropertyDescriptor(copy, keys[index]);
+		if (ours === undefined || theirs === undefined) return false;
+		if (!Objects.is(ours.value, theirs.value) || ours.get !== theirs.get || ours.set !== theirs.set) return false;
+		if (ours.writable !== theirs.writable || ours.enumerable !== theirs.enumerable || ours.configurable !== theirs.configurable)
+			return false;
+	}
+	return true;
+}
+
+/**
+ * Give the run's own copy of a built-in what `source` holds now (see {@link currentBuiltinCopy}), in place.
+ * @param {RunSnapshot} snap - The run.
+ * @param {object} copy - The run's copy.
+ * @param {object} source - The built-in.
+ * @returns {void}
+ * @private
+ */
+function refillBuiltin(snap, copy, source) {
+	// The copy holds what the run's start had, which is open whenever the copy is (see sameBuiltin): a copy closed then
+	// keeps what it holds.
+	if (!Reflect.isExtensible(copy)) return;
+	const kind = builtinKind(source);
+	if (kind === "map") {
+		MapMethods.clear(copy);
+		for (const entry of mapEntries(source)) MapMethods.set(copy, entry[0], handOutRaw(snap, entry[1]));
+	} else if (kind === "set") {
+		SetMethods.clear(copy);
+		for (const member of setValues(source)) SetMethods.add(copy, handOutRaw(snap, member));
+	} else if (kind === "date")
+		FunctionMethods.call(PrototypeFunctions.Date.setTime, copy, FunctionMethods.call(PrototypeFunctions.Date.getTime, source));
+	else {
+		const length = TypedArrayMethods.length(source);
+		if (TypedArrayMethods.length(copy) !== length) return;
+		for (let index = 0; index < length; index++) copy[index] = source[index];
+	}
+	for (let index = 0, keys = Reflect.ownKeys(copy); index < keys.length; index++) Reflect.deleteProperty(copy, keys[index]);
+	for (let index = 0, keys = Reflect.ownKeys(source); index < keys.length; index++) {
+		const described = Reflect.getOwnPropertyDescriptor(source, keys[index]);
+		if (described !== undefined) Reflect.defineProperty(copy, keys[index], { __proto__: null, ...described });
+	}
+	Reflect.setPrototypeOf(copy, Reflect.getPrototypeOf(source));
+	if (!Reflect.isExtensible(source)) Reflect.preventExtensions(copy);
+}
+
+/**
+ * Make the run's own copy of a built-in from `source` (see {@link builtinCopy}).
+ * @param {RunSnapshot} snap - The run.
+ * @param {object} raw - The built-in.
+ * @param {object} source - The content the copy is made from.
+ * @returns {object} The copy.
+ * @private
+ */
+function makeBuiltinCopy(snap, raw, source) {
+	let copy;
 	const kind = builtinKind(source);
 	if (kind === "map") {
 		copy = new Map();
@@ -1578,6 +1691,14 @@ export function builtinCopy(snap, raw) {
 		for (const member of setValues(source)) SetMethods.add(copy, handOutRaw(snap, member));
 		Reflect.setPrototypeOf(copy, Reflect.getPrototypeOf(source));
 	} else copy = shallowCopy(source);
+	if (kind === "map" || kind === "set") {
+		// The members the object holds of its own (`map.label = …`) come along, as a copy of any other object's do.
+		const keys = Reflect.ownKeys(source);
+		for (let index = 0; index < keys.length; index++) {
+			const described = Reflect.getOwnPropertyDescriptor(source, keys[index]);
+			if (described !== undefined) Reflect.defineProperty(copy, keys[index], { __proto__: null, ...described });
+		}
+	}
 	// A view over an object the instance closed before the run starts closed; so does a copy of one (see
 	// `shallowCopy`, which takes the source's closing as it copies its members). A `Map` or `Set` copy is built new, so
 	// it takes the closing here: the run reads it closed, as plain JS reads the source, and may still change its

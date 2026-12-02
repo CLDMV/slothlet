@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T04:01:55-08:00 (1796126515)
+ *	@Last modified time: 2026-12-01T00:01:24-08:00 (1796112084)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,7 +32,7 @@ import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
-import { pinnedThen } from "#helpers/promise-context";
+import { ownDerive, ownReaction, pinnedThen } from "#helpers/promise-context";
 import {
 	ArrayBuffers,
 	ArrayMethods,
@@ -503,7 +503,12 @@ function selfViewResult(result, reader, slothlet = null, from = null) {
 	if (inherits(result, Promise) && Objects.getPrototypeOf(result) === Promise.prototype) {
 		// A promise of the engine's own is reacted to with the language's `then`, never one read off it; a Proxy that
 		// reports the promise prototype through its own `then`, as before.
-		const then = util.types.isPromise(result) ? FunctionMethods.bind(pinnedThen, null, result) : FunctionMethods.bind(result.then, result);
+		// Either is slothlet's own reaction, and what it hands back counts as handled whenever the call's promise does (#745).
+		const readThen = util.types.isPromise(result) ? pinnedThen : result.then;
+		const derive = util.types.isPromise(result)
+			? pinnedThen
+			: (source, onFulfilled, onRejected) => FunctionMethods.call(readThen, source, onFulfilled, onRejected);
+		const then = (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, derive);
 		if (slothlet === null) return then((value) => selfView(value, reader, from));
 		// What it rejects with reaches the reader as values crossing between modules do (#667).
 		return then(
@@ -2384,12 +2389,18 @@ function selfHookHandler(handler, slothlet, reader) {
 			if (view !== value) MapMethods.set(originals, view, value);
 			return view;
 		};
-		// A promise of a node settles to the view. Its rejection is still the call's: the viewed promise
-		// is marked handled, so a handler that never awaits it reports nothing the call did not.
+		// A promise of a node settles to the view. The view stands for the promise it views, as one of slothlet's own
+		// reactions (#745): the handler's reactions to it are reactions to that promise, and a handler that drops it
+		// leaves it to report as that promise would, dropped there.
 		const viewValue = (value) => {
 			if (!inherits(value, Promise)) return toView(value, called);
-			const view = value.then((settled) => toView(settled, called));
-			view.catch(() => {});
+			const then = value.then;
+			const view = ownDerive(
+				value,
+				(settled) => toView(settled, called),
+				undefined,
+				(source, onFulfilled, onRejected) => ownReaction(then, source, onFulfilled, onRejected)
+			);
 			MapMethods.set(originals, view, value);
 			return view;
 		};
@@ -2437,10 +2448,17 @@ function selfHookHandler(handler, slothlet, reader) {
 		const out = Reflect.apply(handler, this, concatLists([handed], rest));
 		writeBack();
 		if (inherits(out, Promise) && !MapMethods.has(originals, out)) {
-			return out.then((value) => {
-				writeBack();
-				return settle(value);
-			});
+			// Slothlet's own reaction: what it hands the pipeline stands for `out` (#745).
+			const then = out.then;
+			return ownDerive(
+				out,
+				(value) => {
+					writeBack();
+					return settle(value);
+				},
+				undefined,
+				(source, onFulfilled, onRejected) => ownReaction(then, source, onFulfilled, onRejected)
+			);
 		}
 		return settle(out);
 	};

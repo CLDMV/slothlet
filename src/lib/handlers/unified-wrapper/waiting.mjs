@@ -22,6 +22,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { handBack } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
@@ -1279,7 +1280,24 @@ export function WaitingLayer(Base) {
 					},
 
 					// `invoke` runs the chain's end once it has loaded: a call, or `new` from the construct trap below (#685).
-					async apply(___target, ___thisArg, args, invoke = (fn, self) => Reflect.apply(fn, self, args)) {
+					// The call's promise is handed back through `handBack`, never returned from the `async` body as it is: the job the
+					// engine runs to adopt it would read as the caller handling it (#745). The body's promise joins the call's class.
+					apply(___target, ___thisArg, args, invoke) {
+						const ___cell = { outer: undefined };
+						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke);
+						return ___cell.outer;
+					},
+					/**
+					 * The call, once the chain has loaded (see `apply`).
+					 * @param {{outer: Promise<*>|undefined}} ___cell - Holds the promise `apply` returns.
+					 * @param {Function} ___target - The proxy's target.
+					 * @param {*} ___thisArg - The call's receiver.
+					 * @param {Array<*>} args - The call's arguments.
+					 * @param {function(Function, *): *} [invoke] - Runs the chain's end.
+					 * @returns {Promise<*>} What the call returns.
+					 */
+					async ___applyLoaded(___cell, ___target, ___thisArg, args, invoke = (fn, self) => Reflect.apply(fn, self, args)) {
+						const ___handBack = (value) => handBack(value, () => ___cell.outer);
 						// As get: a kept node's access offered to a stand-in is dropped first (#661).
 						takeCapturedAccess(wrapper);
 						// The reader of a view of `self` the call was made through, checked once the chain has loaded (#1006).
@@ -1613,15 +1631,17 @@ export function WaitingLayer(Base) {
 								if (___instanceStore && !___instanceStore.currentWrapper) {
 									// rawErrors: a leaf's own throw is application data — it must reach the caller
 									// unchanged (an async leaf's rejection already does; #252).
-									return wrapper.____slothlet.contextManager.runInContext(
-										wrapper.____instanceID,
-										() => ___invokeChainEnd(current, lastObject),
-										null,
-										[],
-										___capturedCallerWrapper,
-										true,
-										false,
-										___capturedCeiling
+									return ___handBack(
+										wrapper.____slothlet.contextManager.runInContext(
+											wrapper.____instanceID,
+											() => ___invokeChainEnd(current, lastObject),
+											null,
+											[],
+											___capturedCallerWrapper,
+											true,
+											false,
+											___capturedCeiling
+										)
 									);
 								}
 							}
@@ -1639,11 +1659,13 @@ export function WaitingLayer(Base) {
 								!___liveIdentity?.unresolved &&
 								typeof wrapper.____slothlet.contextManager?.runRegisteredAsHost === "function"
 							) {
-								return wrapper.____slothlet.contextManager.runRegisteredAsHost(
-									___invocationStoreID,
-									() => ___invokeChainEnd(current, lastObject),
-									null,
-									[]
+								return ___handBack(
+									wrapper.____slothlet.contextManager.runRegisteredAsHost(
+										___invocationStoreID,
+										() => ___invokeChainEnd(current, lastObject),
+										null,
+										[]
+									)
 								);
 							}
 							const ___identityStore = ___capturedCallerWrapper
@@ -1651,13 +1673,13 @@ export function WaitingLayer(Base) {
 									? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
 									: undefined
 								: null;
-							if (!___identityStore) return ___invokeChainEnd(current, lastObject);
+							if (!___identityStore) return ___handBack(___invokeChainEnd(current, lastObject));
 							const ___previousAuthoritative = ___identityStore.__authoritativeWrapper;
 							const ___previousAuthoritativeCeiling = ___identityStore.__authoritativeCeiling;
 							___identityStore.__authoritativeWrapper = ___capturedCallerWrapper;
 							___identityStore.__authoritativeCeiling = ___capturedCeiling;
 							try {
-								return ___invokeChainEnd(current, lastObject);
+								return ___handBack(___invokeChainEnd(current, lastObject));
 							} finally {
 								___identityStore.__authoritativeWrapper = ___previousAuthoritative;
 								___identityStore.__authoritativeCeiling = ___previousAuthoritativeCeiling;

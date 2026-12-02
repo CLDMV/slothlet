@@ -114,7 +114,6 @@ import {
 	SILENT_BUILD,
 	IN_BUILD,
 	TREE_WRITE,
-	RUN_SELF,
 	untrackRunStores,
 	whenIdle,
 	WRITE_TARGET
@@ -127,6 +126,7 @@ import { internals as trustedRootInternals } from "#handlers/trusted-root";
 import { internals as translationsInternals } from "#i18n";
 import { internals as eventemitterContextInternals } from "#helpers/eventemitter-context";
 import { internals as patchSystemInternals } from "#helpers/patch-system";
+import { internals as promiseContextInternals } from "#helpers/promise-context";
 import { DEFAULT_ROUTINES, RESERVED_EXPORTS } from "#helpers/defaults";
 import { dataMemberOf, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { isGuardedInternal, internals as instanceImportsInternals } from "#helpers/instance-imports";
@@ -175,6 +175,8 @@ const {
 	rootWrites,
 	keepRootWrites,
 	checkpointLoaded,
+	carryRunChanges,
+	takeHandedBuiltins,
 	refreshFrontStood
 } = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
@@ -182,6 +184,7 @@ const trustedRootOwn = trustedRootInternals("slothlet");
 const { initI18n } = translationsInternals("slothlet");
 const { setApiContextChecker } = eventemitterContextInternals("slothlet");
 const { holdPatches, releasePatches, retainPatches } = patchSystemInternals("slothlet");
+const { holdHandledPromises, releaseHandledPromises } = promiseContextInternals("slothlet");
 const { claimInstanceScope, setInstanceSelfKind, closeInstanceSelf } = instanceImportsInternals("slothlet");
 const { forgetInstanceScripts, recordInstanceOwner, releaseModuleLoads, runAsHostWork } = framePlacementInternals("slothlet");
 const { getContextManager } = contextInternals("slothlet");
@@ -550,6 +553,14 @@ class Slothlet {
 	 * @private
 	 */
 	#patchHolder = null;
+
+	/**
+	 * Whether this instance holds the hook that tells a handler of a call's promise from slothlet's own reactions (#745),
+	 * from its first load until shutdown.
+	 * @type {boolean}
+	 * @private
+	 */
+	#holdsHandledPromises = false;
 
 	static {
 		// The first load of an instance failed: the patches it held (its brand-patch registry token among them) go, as
@@ -1814,6 +1825,14 @@ class Slothlet {
 		// only the genuine base store and scope stores explicitly descended from it are trusted.
 		Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
 
+		// A rejected promise a call hands back counts as handled when the file's own promise has a handler, as the one
+		// promise of plain JS would (#745). Held before any file is evaluated, so a handler a file attaches at its top level
+		// is seen.
+		if (!this.#holdsHandledPromises) {
+			holdHandledPromises();
+			this.#holdsHandledPromises = true;
+		}
+
 		// The patches declared in src/lib/patches/ (see helpers/patch-system): each installs with its first holder and comes
 		// off with its last. Among them the built-in capabilities (code from strings, `data:`/`blob:` imports, module
 		// hooks), whose entry points are wrapped while any instance is up, in every permission mode, and whose check is
@@ -3054,6 +3073,9 @@ class Slothlet {
 			// A reload after a restart of the run seals its CommonJS leaves as that restart did (see `RUN_BUILD_SEAL`).
 			const seal = kind === "reload" ? (holder.restart?.seal ?? null) : null;
 			const asOf = this.#startOf(holder, view, kind);
+			// A built-in the run's code was handed as itself is taken into the run's tree as it is now (#1129).
+			if (asOf !== null) takeHandedBuiltins(holder, asOf);
+			else if (holder.handedBuiltins) holder.handedBuiltins = null;
 			const next = await this.#buildCopy(view, history, kind, kept?.instanceID, seal, asOf, this.#builtinsOf(holder, view, kind, asOf));
 			if (holder.torn === true) {
 				this.#retireTree(next);
@@ -3063,11 +3085,11 @@ class Slothlet {
 			if (keepStart) next._startTreeEpoch = view._treeEpoch;
 			this.#adoptTree(holder, next);
 			this.#noteRunRestart(holder, kind, next);
-			// A full-isolation run's `self` writes what it kept so far into the run's new tree, as that tree's build, and
-			// from now on reads and writes that tree (see `makeRunSelf` in handlers/unified-wrapper/run).
-			const runSelf = holder[RUN_SELF];
-			if (runSelf !== undefined && runSelf !== null)
-				runSelf.adopted(kind, (write) => runInReloadBuild(this, { copyOf: this, next }, write));
+			// What the run changed before it had a tree is written into the new one, as that tree's build: what a
+			// full-isolation run's `self` kept so far (it reads and writes that tree from now on, see `makeRunSelf` in
+			// handlers/unified-wrapper/run), and, for a tree copied as of the run's start, what the run's changes made on
+			// the instance since (#1129).
+			carryRunChanges(this, holder, kind, (write) => runInReloadBuild(this, { copyOf: this, next }, write), asOf !== null);
 			if (kept !== null && holder.replaced !== kept) {
 				if (holder.replaced) {
 					const left = holder.replaced;
@@ -4731,6 +4753,10 @@ class Slothlet {
 		this.#patchHolder = null;
 		if (patchHolder !== null) releasePatches(patchHolder);
 		if (typeof this.instanceID === "string" && this.instanceID !== patchHolder) releasePatches(this.instanceID);
+		if (this.#holdsHandledPromises) {
+			this.#holdsHandledPromises = false;
+			releaseHandledPromises();
+		}
 
 		// Every front of the host's still alive records the object of the instance's at its path now (see frontNow in
 		// handlers/unified-wrapper/run): what it answers once the instance is gone, whatever was replaced at its path

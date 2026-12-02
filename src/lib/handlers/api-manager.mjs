@@ -196,8 +196,10 @@ const MOUNTED_BY = Symbol("mountedBy");
  * `handlers/unified-wrapper/run`), replayed by {@link ApiManager#carryRunWrites}.
  * @typedef {object} RunWrite
  * @property {string[]} parts - The path of the object changed, from the api root.
- * @property {string|symbol} prop - The member changed.
- * @property {string} op - The change: `"set"`, `"define"` or `"delete"`.
+ * @property {string|symbol|null} prop - The member changed, or null for a change to the object itself.
+ * @property {string} op - The change: `"set"`, `"define"` or `"delete"` of a member, `"prototype"` or `"close"` of the
+ *   object itself.
+ * @property {object|null} [prototype] - The prototype given, for `"prototype"`.
  * @property {*} [value] - The value set, for `"set"`.
  * @property {object} [descriptor] - The descriptor defined, for `"define"`.
  * @property {string|null} [created] - The module that created the member, when the run's module created it.
@@ -6629,7 +6631,8 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Write what a full-isolation run's `self` kept before the run had a tree of its own (see `makeRunSelf` in
-	 * `handlers/unified-wrapper/run`) into the tree built for the run, in the order the run made the changes, as
+	 * `handlers/unified-wrapper/run`), and what the run's changes made on the instance then (see `noteInstanceChange`
+	 * there), into the tree built for the run, in the order the run made the changes, as
 	 * {@link ApiManager#carryRuntimeMembers} carries what was written into a tree at runtime: each change was checked when
 	 * the run made it, so it is made here as the framework's own write, a node written being carried as what was written
 	 * for the copy to make its own node of. A member the run's module created is recorded as that module's.
@@ -6646,6 +6649,21 @@ export class ApiManager extends ComponentBase {
 		};
 		for (let ofIndex = 0; ofIndex < log.length; ofIndex++) {
 			const entry = log[ofIndex];
+			if (entry.prop === null) {
+				// A change to the object at the path itself: a prototype given to it, or its closing. Made through the node as
+				// the run's own change, so a node of the run's tree that shares a module's value with the instance takes the
+				// prototype as its own and the instance's value keeps its own.
+				let node = root;
+				for (let step = 0; step < entry.parts.length && node !== null && node !== undefined; step++) node = node[entry.parts[step]];
+				if (node === null || (typeof node !== "object" && typeof node !== "function")) continue;
+				try {
+					if (entry.op === "prototype") Reflect.setPrototypeOf(node, carried(entry.prototype));
+					else Reflect.preventExtensions(node);
+				} catch {
+					// A change the run's tree refuses (a node it holds closed) leaves the node as it is.
+				}
+				continue;
+			}
 			const parts = concatLists(entry.parts, [entry.prop]);
 			let parent;
 			try {

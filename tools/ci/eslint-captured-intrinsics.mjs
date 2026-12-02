@@ -68,6 +68,11 @@
  */
 
 import { builtinModules } from "node:module";
+import {
+	ALLOWED as CALL_PROMISE_ALLOWED,
+	FILES as CALL_PROMISE_FILES,
+	OWN_HELPERS as CALL_PROMISE_OWN_HELPERS
+} from "./call-promise-reactions.mjs";
 
 /**
  * The names Node's built-in modules can be imported by, with and without the `node:` scheme.
@@ -1007,4 +1012,81 @@ const prototypeRule = {
 	}
 };
 
-export default { rules: { "captured-intrinsics": rule, "captured-prototype-methods": prototypeRule } };
+/**
+ * The names a reaction is registered through.
+ * @type {Set<string>}
+ */
+const REACTION_NAMES = new Set(["then", "catch", "finally"]);
+
+/**
+ * `slothlet/call-promise-reactions`: in the files that hand a call's promise on (tools/ci/call-promise-reactions.mjs), a
+ * `then` / `catch` / `finally` call (a member call, a captured `PromiseMethods.*`, or one through `FunctionMethods.call` /
+ * `Reflect.apply`) and an `await` are reported unless their line is in that file's reviewed list. A reaction slothlet
+ * registers on a call's promise without saying it is its own reads as a handler of the caller's and hides a rejection
+ * nobody handled (#745): it goes through the helpers of `helpers/promise-context` instead (`ownDerive`, `ownReaction`,
+ * `handOn`, `handBack`, `ownAwaitable`). An `await` of `ownAwaitable(…)` / `handBack(…)` is one of
+ * those. The list is the single source of truth, so the rule and the reviewed reactions can't drift.
+ */
+const callPromiseRule = {
+	meta: {
+		type: "problem",
+		docs: { description: "Reactions to a call's promise in the files that hand it on are registered as slothlet's own" },
+		schema: [],
+		messages: {
+			reaction:
+				"`{{text}}` in a file that hands a call's promise on: react to a call's promise through helpers/promise-context (ownDerive, ownReaction, handOn, handBack, ownAwaitable), or, for a promise that is not a call's, list the line in tools/ci/call-promise-reactions.mjs with why."
+		}
+	},
+	create(context) {
+		const filename = context.filename.replaceAll("\\", "/");
+		const at = filename.lastIndexOf("/src/lib/");
+		const file = at === -1 ? null : filename.slice(at + "/src/lib/".length);
+		if (file === null || !CALL_PROMISE_FILES.includes(file)) return {};
+		const allowed = CALL_PROMISE_ALLOWED[file] ?? [];
+		const sourceCode = context.sourceCode;
+		const check = (node, text) => {
+			const line = sourceCode.lines[node.loc.start.line - 1].trim();
+			if (allowed.some((entry) => entry.line.test(line))) return;
+			context.report({ node, messageId: "reaction", data: { text } });
+		};
+		const reactionName = (member) =>
+			member?.type === "MemberExpression" &&
+			!member.computed &&
+			member.property.type === "Identifier" &&
+			REACTION_NAMES.has(member.property.name)
+				? member.property.name
+				: null;
+		return {
+			AwaitExpression(node) {
+				const argument = node.argument.type === "ChainExpression" ? node.argument.expression : node.argument;
+				if (
+					argument.type === "CallExpression" &&
+					argument.callee.type === "Identifier" &&
+					CALL_PROMISE_OWN_HELPERS.includes(argument.callee.name)
+				)
+					return;
+				check(node, `await ${sourceCode.getText(node.argument).slice(0, 40)}`);
+			},
+			CallExpression(node) {
+				const callee = node.callee.type === "ChainExpression" ? node.callee.expression : node.callee;
+				const name = reactionName(callee);
+				if (name !== null) {
+					check(node, `${sourceCode.getText(callee.object).slice(0, 40)}.${name}(…)`);
+					return;
+				}
+				// `FunctionMethods.call(x.then, …)` / `Reflect.apply(x.then, …)`.
+				if (callee.type !== "MemberExpression" || callee.computed || callee.object.type !== "Identifier") return;
+				const forwarding =
+					(callee.object.name === "FunctionMethods" && callee.property.name === "call") ||
+					(callee.object.name === "Reflect" && callee.property.name === "apply");
+				if (!forwarding) return;
+				const target = reactionName(node.arguments[0]);
+				if (target !== null) check(node, `${sourceCode.getText(callee)}(${sourceCode.getText(node.arguments[0]).slice(0, 40)}, …)`);
+			}
+		};
+	}
+};
+
+export default {
+	rules: { "captured-intrinsics": rule, "captured-prototype-methods": prototypeRule, "call-promise-reactions": callPromiseRule }
+};

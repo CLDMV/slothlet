@@ -31,7 +31,7 @@ import { identityCeilings } from "#handlers/trusted-root";
 import { handsOutAsModule } from "#handlers/frame-placement";
 import { absorbsFrameworkName, isFrameworkInternal } from "#handlers/framework-internals";
 import { isSharedExport } from "#handlers/shared-values";
-import { engineThenOf } from "#helpers/promise-context";
+import { engineThenOf, ownDerive, ownReaction } from "#helpers/promise-context";
 import { anyRunOpen, declaresPrivate, isRawRunView, rawBehind, rawContent, viewOf } from "#helpers/run-snapshot";
 import { isFunctionSourcePatch } from "#helpers/function-source-context";
 import {
@@ -691,6 +691,46 @@ const SLOT_READERS = {
 };
 
 /**
+ * Register reactions with {@link SLOT_READERS}' `then`, as one of slothlet's own reactions (see `ownReaction` in
+ * helpers/promise-context).
+ * @param {Promise<*>} promise - The promise.
+ * @param {Function} [onFulfilled] - Fulfillment reaction.
+ * @param {Function} [onRejected] - Rejection reaction.
+ * @returns {Promise<*>} What `then` returns.
+ * @private
+ */
+const slotThen = (promise, onFulfilled, onRejected) => ownReaction(SLOT_READERS.then, promise, onFulfilled, onRejected);
+
+/**
+ * A stand-in's promise, settled by the reactions, made with the `Promise` taken at load as the stand-in always was.
+ * @param {Promise<*>} promise - The module's promise.
+ * @param {Function} onFulfilled - Fulfillment reaction.
+ * @param {Function} onRejected - Rejection reaction.
+ * @returns {Promise<*>} The stand-in.
+ * @private
+ */
+function slotDerive(promise, onFulfilled, onRejected) {
+	let settle;
+	let fail;
+	const standIn = new Promise((resolve, reject) => {
+		settle = resolve;
+		fail = reject;
+	});
+	slotThen(
+		promise,
+		(value) => settle(onFulfilled(value)),
+		(reason) => {
+			try {
+				settle(onRejected(reason));
+			} catch (error) {
+				fail(error);
+			}
+		}
+	);
+	return standIn;
+}
+
+/**
  * How many levels of objects a value is looked into for code before it is taken to hold code (#597): the instance's
  * `permissions.search.depth`, or the default for an instance with no `permissions` config. Read as a plain number.
  * Together with {@link searchBudget} this is the code search.
@@ -1001,7 +1041,7 @@ function generatorStandIn(maker, owner, original) {
 			owner,
 			(input) => {
 				const result = Reflect.apply(steps[name], original, [input]);
-				return isAsync ? Reflect.apply(SLOT_READERS.then, result, [take]) : take(result);
+				return isAsync ? ownDerive(result, take, undefined, slotThen) : take(result);
 			},
 			undefined,
 			[handIn(maker, value)]
@@ -1010,7 +1050,7 @@ function generatorStandIn(maker, owner, original) {
 			if (mirror) reconcileMirror(mirror);
 			return box.step ? { value: given, done: box.done } : given;
 		};
-		return isAsync ? Reflect.apply(SLOT_READERS.then, handed, [wrap]) : wrap(handed);
+		return isAsync ? ownDerive(handed, wrap, undefined, slotThen) : wrap(handed);
 	};
 	const driver = { next: step("next"), return: step("return"), throw: step("throw") };
 	driver[isAsync ? Symbol.asyncIterator : Symbol.iterator] = () => driver;
@@ -1050,18 +1090,19 @@ function generatorStandIn(maker, owner, original) {
 function promiseStandIn(maker, owner, original) {
 	const existing = WeakMapMethods.get(maker.made, original);
 	if (existing) return existing;
-	const standIn = new Promise((resolve, reject) => {
-		Reflect.apply(SLOT_READERS.then, original, [
-			(value) => {
-				reconcileMade(owner);
-				resolve(handOut(maker, owner, value));
-			},
-			(reason) => {
-				reconcileMade(owner);
-				reject(handOut(maker, owner, reason));
-			}
-		]);
-	});
+	// Slothlet's own reaction, so the stand-in counts as handled whenever the module's promise does (#745).
+	const standIn = ownDerive(
+		original,
+		(value) => {
+			reconcileMade(owner);
+			return handOut(maker, owner, value);
+		},
+		(reason) => {
+			reconcileMade(owner);
+			throw handOut(maker, owner, reason);
+		},
+		(source, onFulfilled, onRejected) => slotDerive(source, onFulfilled, onRejected)
+	);
 	WeakMapMethods.set(maker.made, original, standIn);
 	WeakMapMethods.set(STAND_IN_RECORDS, standIn, { maker, owner, original });
 	return standIn;
@@ -3038,12 +3079,15 @@ function crossPromise(promise, reader, slothlet, from) {
 	let byKey = WeakMapMethods.get(CROSSED_PROMISES, promise);
 	const existing = byKey == null ? undefined : MapMethods.get(byKey, key);
 	if (existing) return existing;
-	const crossed = Reflect.apply(SLOT_READERS.then, promise, [
+	// Slothlet's own reaction, so the crossed promise counts as handled whenever the module's promise does (#745).
+	const crossed = ownDerive(
+		promise,
 		(settled) => crossTo(settled, reader, slothlet, from),
 		(reason) => {
 			throw crossTo(reason, reader, slothlet, from);
-		}
-	]);
+		},
+		slotThen
+	);
 	if (!byKey) WeakMapMethods.set(CROSSED_PROMISES, promise, (byKey = new Map()));
 	MapMethods.set(byKey, key, crossed);
 	return crossed;
@@ -3582,10 +3626,12 @@ function crossEngineMethod(state, fn) {
 				if (steps && isStepResult(result)) return { value: crossOut(state, result.value), done: result.done };
 				// An async generator's step settles to such a result: the reader's promise settles to a result of its own (#758).
 				if (steps && util.types.isPromise(result)) {
-					return Reflect.apply(SLOT_READERS.then, result, [
+					return ownReaction(
+						SLOT_READERS.then,
+						result,
 						(settled) => (isStepResult(settled) ? { value: crossOut(state, settled.value), done: settled.done } : crossOut(state, settled)),
 						(reason) => Promises.reject(crossOut(state, reason))
-					]);
+					);
 				}
 				return crossOut(state, result);
 			}

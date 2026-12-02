@@ -851,6 +851,24 @@ function sameSnapshotMember(live, held) {
 }
 
 /**
+ * Forwards to the Run layer's `takeHandedBuiltins`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function takeHandedBuiltins(record, snap) {
+	return M.run.takeHandedBuiltins(record, snap);
+}
+
+/**
+ * Forwards to the Run layer's `carryRunChanges`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function carryRunChanges(slothlet, record, kind, asBuild, fromStart) {
+	return M.run.carryRunChanges(slothlet, record, kind, asBuild, fromStart);
+}
+
+/**
  * Forwards to the Views layer's `builtinBehind`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2015,6 +2033,8 @@ export function internals(consumer) {
 				rootWrites,
 				keepRootWrites,
 				checkpointLoaded,
+				carryRunChanges,
+				takeHandedBuiltins,
 				refreshFrontStood
 			};
 	}
