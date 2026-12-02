@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T05:13:23-08:00 (1796217203)
+ *	@Last modified time: 2026-12-02T13:24:34-08:00 (1796246674)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -882,6 +882,244 @@ describe.each(CONFIGS)(
 			expect(attempt(() => (kept[0] = 9))).toBe("THREW TypeError");
 			const held = api.data.holder.get("arr");
 			expect(Object.getOwnPropertyDescriptor(held, "0")).toEqual(Object.getOwnPropertyDescriptor(plain, "0"));
+		});
+
+		// A member the closed shell still holds configurable can take any redefinition the stood-for object makes of
+		// it, even on the non-extensible target — the front takes the stood-for descriptor as a whole (a data member
+		// turned accessor, one made writable again), so its descriptor and `isFrozen` answer as plain JS does. A
+		// non-configurable member cannot: that is the documented limit. Each case closes the front in its run or after
+		// it, and compares it with the same steps on a plain value.
+		/**
+		 * The reads a case answers, as the plain twin reads them.
+		 * @param {object} object - The value read.
+		 * @param {string|symbol} key - The member the reads answer.
+		 * @returns {object} The reads.
+		 */
+		function reads(object, key) {
+			return {
+				isExtensible: Object.isExtensible(object),
+				isFrozen: Object.isFrozen(object),
+				isSealed: Object.isSealed(object),
+				keys: Reflect.ownKeys(object).map(String),
+				descriptor: JSON.stringify(Object.getOwnPropertyDescriptor(object, key)) ?? "undefined",
+				read: object[key],
+				has: key in object
+			};
+		}
+
+		/**
+		 * The twin's steps: close the plain value, then define on it what module code defines on the instance's object.
+		 * @param {function(object): void} close - The closing on the plain value.
+		 * @param {object} desc - The descriptor module code defines.
+		 * @returns {object} The plain value and its reads.
+		 */
+		function twinClosed(close, desc) {
+			const plain = close({ x: 1 });
+			Object.defineProperty(plain, "x", desc);
+			return reads(plain, "x");
+		}
+
+		it("a front the run closed takes the accessor module code makes of a configurable member", async () => {
+			const api = await load();
+			api.data.holder.set("o", { x: 1 });
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("o");
+				front.x;
+				Object.preventExtensions(front);
+				return front;
+			});
+			expect(
+				await api.writer.redefineMember("o", "x", {
+					get() {
+						return 42;
+					},
+					configurable: false
+				})
+			).toBe("ok");
+			const plain = twinClosed(Object.preventExtensions, {
+				get() {
+					return 42;
+				},
+				configurable: false
+			});
+			expect(reads(kept, "x")).toEqual(plain);
+			expect(kept.x).toBe(42);
+		});
+
+		it("a front the host closed after its run takes the accessor module code makes of a configurable member", async () => {
+			const api = await load();
+			api.data.holder.set("o", { x: 1 });
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("o");
+				front.x;
+				return front;
+			});
+			Object.preventExtensions(kept);
+			expect(
+				await api.writer.redefineMember("o", "x", {
+					get() {
+						return 42;
+					},
+					configurable: false
+				})
+			).toBe("ok");
+			const plain = twinClosed(Object.preventExtensions, {
+				get() {
+					return 42;
+				},
+				configurable: false
+			});
+			expect(reads(kept, "x")).toEqual(plain);
+			expect(kept.x).toBe(42);
+		});
+
+		it("a front the run closed takes the configurable accessor module code makes of a member", async () => {
+			const api = await load();
+			api.data.holder.set("o", { x: 1 });
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("o");
+				front.x;
+				Object.preventExtensions(front);
+				return front;
+			});
+			expect(
+				await api.writer.redefineMember("o", "x", {
+					get() {
+						return 42;
+					},
+					configurable: true
+				})
+			).toBe("ok");
+			const plain = twinClosed(Object.preventExtensions, {
+				get() {
+					return 42;
+				},
+				configurable: true
+			});
+			expect(reads(kept, "x")).toEqual(plain);
+			expect(kept.x).toBe(42);
+		});
+
+		it("a front the host closed after its run takes the configurable accessor module code makes of a member", async () => {
+			const api = await load();
+			api.data.holder.set("o", { x: 1 });
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("o");
+				front.x;
+				return front;
+			});
+			Object.preventExtensions(kept);
+			expect(
+				await api.writer.redefineMember("o", "x", {
+					get() {
+						return 42;
+					},
+					configurable: true
+				})
+			).toBe("ok");
+			const plain = twinClosed(Object.preventExtensions, {
+				get() {
+					return 42;
+				},
+				configurable: true
+			});
+			expect(reads(kept, "x")).toEqual(plain);
+			expect(kept.x).toBe(42);
+		});
+
+		it("a front the run closed takes a member module code makes writable again", async () => {
+			const api = await load();
+			api.data.holder.set("o", { x: 1 });
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("o");
+				front.x;
+				Object.preventExtensions(front);
+				Object.defineProperty(front, "x", { writable: false });
+				return front;
+			});
+			expect(await api.writer.redefineMember("o", "x", { writable: true, value: 5 })).toBe("ok");
+			const plain = { x: 1 };
+			Object.preventExtensions(plain);
+			Object.defineProperty(plain, "x", { writable: false });
+			Object.defineProperty(plain, "x", { writable: true, value: 5 });
+			expect(reads(kept, "x")).toEqual(reads(plain, "x"));
+			expect(kept.x).toBe(5);
+		});
+
+		it("a front the host closed after its run takes a member module code makes writable again", async () => {
+			const api = await load();
+			api.data.holder.set("o", { x: 1 });
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("o");
+				front.x;
+				return front;
+			});
+			Object.preventExtensions(kept);
+			Object.defineProperty(kept, "x", { writable: false });
+			expect(await api.writer.redefineMember("o", "x", { writable: true, value: 5 })).toBe("ok");
+			const plain = { x: 1 };
+			Object.preventExtensions(plain);
+			Object.defineProperty(plain, "x", { writable: false });
+			Object.defineProperty(plain, "x", { writable: true, value: 5 });
+			expect(reads(kept, "x")).toEqual(reads(plain, "x"));
+			expect(kept.x).toBe(5);
+		});
+
+		// An element of an array is a member like any other: a path front over the run's tree's array and a held front
+		// over a `Map`'s array take the accessor module code makes of a configurable element as plain JS does.
+		it("a path front over an array the run closed takes the accessor module code makes of a configurable element", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.list;
+				front[0];
+				Object.preventExtensions(front);
+				return front;
+			});
+			expect(
+				await api.writer.redefineListElement("0", {
+					get() {
+						return 42;
+					},
+					configurable: false
+				})
+			).toBe("ok");
+			const plain = Object.preventExtensions([1, 2, 3]);
+			Object.defineProperty(plain, "0", {
+				get() {
+					return 42;
+				},
+				configurable: false
+			});
+			expect(reads(kept, "0")).toEqual(reads(plain, "0"));
+			expect(kept[0]).toBe(42);
+			expect(Object.getOwnPropertyDescriptor(kept, "length")).toEqual(Object.getOwnPropertyDescriptor(plain, "length"));
+		});
+
+		it("a held front over an array the host closed after its run takes the accessor module code makes of a configurable element", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("arr");
+				front[0];
+				return front;
+			});
+			Object.preventExtensions(kept);
+			expect(
+				await api.writer.redefineMember("arr", "0", {
+					get() {
+						return 42;
+					},
+					configurable: false
+				})
+			).toBe("ok");
+			const plain = Object.preventExtensions([1, 2]);
+			Object.defineProperty(plain, "0", {
+				get() {
+					return 42;
+				},
+				configurable: false
+			});
+			expect(reads(kept, "0")).toEqual(reads(plain, "0"));
+			expect(kept[0]).toBe(42);
 		});
 	}
 );

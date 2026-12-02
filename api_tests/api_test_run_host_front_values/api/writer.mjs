@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T03:54:01-08:00 (1796212441)
+ *	@Last modified time: 2026-12-02T13:19:53-08:00 (1796246393)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -282,4 +282,36 @@ export function closeOnInstance(key, how) {
 	} catch (error) {
 		return error.constructor.name;
 	}
+}
+
+/**
+ * Redefine `prop` of what the `data` file's `holder` holds at `key` with `desc`, through `self`: outside every run
+ * this is the instance's object. A member module code redefines on it while a front's own target is closed — the
+ * front takes a configurable member's redefinition whole (docs/CONTEXT-PROPAGATION.md, Limits).
+ * @param {string} key - The member of `holder`.
+ * @param {string|symbol} prop - The member redefined.
+ * @param {object} desc - The descriptor `Object.defineProperty` is given.
+ * @returns {string} What the definition answered, or the error's constructor name.
+ */
+export function redefineMember(key, prop, desc) {
+	const object = self.data.holder.get(key);
+	return attempt(() => {
+		Object.defineProperty(object, prop, desc);
+		return "ok";
+	});
+}
+
+/**
+ * Redefine `prop` of the `data` file's own `list` with `desc`, through `self`: outside every run this is the
+ * instance's array.
+ * @param {string|symbol} prop - The element redefined.
+ * @param {object} desc - The descriptor `Object.defineProperty` is given.
+ * @returns {string} What the definition answered, or the error's constructor name.
+ */
+export function redefineListElement(prop, desc) {
+	const object = self.data.list;
+	return attempt(() => {
+		Object.defineProperty(object, prop, desc);
+		return "ok";
+	});
 }
