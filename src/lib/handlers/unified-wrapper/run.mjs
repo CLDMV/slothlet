@@ -56,6 +56,8 @@ import {
 	WeakMapMethods,
 	WeakRef,
 	WeakRefMethods,
+	FinalizationRegistry,
+	FinalizationRegistryMethods,
 	WeakSet,
 	WeakSetMethods,
 	Symbols,
@@ -104,6 +106,7 @@ import { IN_BUILD, INSTANCE_FIELD, RUN_COPY, RUN_SELF } from "#helpers/flow-stor
 import { segmentsOf } from "#helpers/segments";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+import { identityCeilings } from "#handlers/trusted-root";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
@@ -915,18 +918,19 @@ function pathPlace(held, parts, copy) {
 	/**
 	 * The raw object a segment of `raw` resolves to, as the walk resolves it: a data member off its descriptor, a
 	 * getter run the way the walk runs it, and what the node behind the value holds. `SEGMENT_GONE` when the tree has
-	 * nothing there, null when it cannot be told (a Proxy of the module's own, or a getter that threw).
+	 * nothing there, `SEGMENT_UNTOLD` when it cannot be told (a member whose descriptor read or getter threw).
 	 * @param {object} raw - The raw object the previous segment resolved to.
 	 * @param {string|symbol} part - The segment.
-	 * @returns {object|function|null|symbol} The raw segment, `SEGMENT_GONE`, or null.
+	 * @returns {object|function|null|symbol} The raw segment, `SEGMENT_GONE`, or `SEGMENT_UNTOLD`.
 	 */
 	let segmentGetter = false;
 	/**
 	 * The value a member of `raw` holds, as the walk reads it: a data member off its descriptor, a getter run the way
-	 * the walk runs it. `SEGMENT_GONE` when the raw has nothing there, null when it cannot be told.
+	 * the walk runs it. `SEGMENT_GONE` when the raw has nothing there, `SEGMENT_UNTOLD` when it cannot be told. A
+	 * member holding null or undefined is a real value: it is answered as one, and the next segment of it is gone.
 	 * @param {object} raw - The raw object the previous segment resolved to.
 	 * @param {string|symbol} part - The segment.
-	 * @returns {*} The member's value, `SEGMENT_GONE`, or null.
+	 * @returns {*} The member's value, `SEGMENT_GONE`, or `SEGMENT_UNTOLD`.
 	 */
 	const rawMember = (raw, part) => {
 		if (raw === null || raw === SEGMENT_GONE || (typeof raw !== "object" && typeof raw !== "function")) return SEGMENT_GONE;
@@ -934,8 +938,9 @@ function pathPlace(held, parts, copy) {
 		try {
 			described = Reflect.getOwnPropertyDescriptor(raw, part);
 		} catch {
-			// A member the raw's own answers refusingly (a module's own Proxy): the cache is checked by the version alone.
-			return null;
+			// A member the raw's own answers refusingly: what it holds cannot be told, so the cached answer is never
+			// held for the path past it (see {@link segmentsHold}).
+			return SEGMENT_UNTOLD;
 		}
 		if (described === undefined) return SEGMENT_GONE;
 		if ("value" in described) return described.value;
@@ -943,35 +948,51 @@ function pathPlace(held, parts, copy) {
 		try {
 			return Reflect.get(raw, part, raw);
 		} catch {
-			return null;
+			return SEGMENT_UNTOLD;
 		}
 	};
 	/**
 	 * The raw object a segment of `raw` resolves to, as the walk resolves it: the member's value (see
 	 * {@link rawMember}), and what the node behind it holds — the module's own object the node fronts where it fronts
-	 * one, the node's own store otherwise — which is what the walk reads the next segment from.
-	 * `SEGMENT_GONE` when the tree has nothing there, null when it cannot be told.
+	 * one, the module's value the node is built from otherwise, which is what the walk reads the next segment from.
+	 * `SEGMENT_GONE` when the tree has nothing there, `SEGMENT_UNTOLD` when it cannot be told.
 	 * @param {object} raw - The raw object the previous segment resolved to.
 	 * @param {string|symbol} part - The segment.
-	 * @returns {object|function|null|symbol} The raw segment, `SEGMENT_GONE`, or null.
+	 * @returns {object|function|null|symbol} The raw segment, `SEGMENT_GONE`, or `SEGMENT_UNTOLD`.
 	 */
 	const rawSegment = (raw, part) => {
 		const value = rawMember(raw, part);
-		if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+		if (value === SEGMENT_UNTOLD || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 		if (util.types.isProxy(value)) {
 			const wrapper = resolveWrapper(value);
-			if (wrapper === null) return null;
+			// A Proxy of the module's own nothing resolves: what it answers cannot be told cheaply, so the cached
+			// answer is never held for the path past it (see {@link segmentsHold}).
+			if (wrapper === null || wrapper === undefined) return SEGMENT_UNTOLD;
 			// The node's members are answered from the module's own object it fronts where it fronts one, and from the
-			// node's own store otherwise (see moduleObjectOf): that is the object the walk reads the next segment from.
+			// module's value the node is built from otherwise (see moduleObjectOf): that is the object the walk reads
+			// the next segment from — the array's own members, not the wrapper's.
 			const object = moduleObjectOf(wrapper);
-			return object === null || object === undefined ? wrapper : object;
+			if (object !== null && object !== undefined) return object;
+			const internal = wrapper.____slothletInternal;
+			const impl = internal === undefined || internal === null ? null : internal.impl;
+			const underlying = impl === null || impl === undefined ? null : layerUnderlying(impl);
+			// A node the build composed from a value (an array export, a class instance, a built-in) holds its members
+			// on the value itself: that is what the walk reads the next segment from — the array's own members, not
+			// the wrapper's cached ones (see arrayKeyHolder). A node the build composed as a namespace (a file's
+			// module node, a folder) answers its members through its wrapper, which is what the walk reads the next
+			// segment from there.
+			if (underlying !== null && (typeof underlying === "object" || typeof underlying === "function") && hasOwn(internal, "sourceValue"))
+				return underlying;
+			return wrapper;
 		}
 		return value;
 	};
 	/**
 	 * The raw objects the path's segments resolve to now, from `tree`'s root down: the raw root, then each segment's
 	 * raw, with `SEGMENT_GONE` where the tree has nothing, and whether a segment held a getter, which reading runs.
-	 * Null when a segment cannot be told, in which case the cache is checked by the version alone.
+	 * `SEGMENT_UNTOLD` where a segment cannot be told, which the check answers by re-resolving the place in full (see
+	 * {@link segmentsHold}). Null when the root itself is nothing the segments can be read from, in which case the
+	 * cache is checked by the version alone.
 	 * @param {object} tree - The api root the walk reads.
 	 * @returns {{chain: Array<*>, getters: boolean}|null} The raw segments, or null.
 	 */
@@ -985,7 +1006,12 @@ function pathPlace(held, parts, copy) {
 			// The last segment is taken as the member holds it, with nothing of it unwrapped: the check compares that
 			// member's value (see {@link segmentsHold}).
 			const next = index === parts.length - 1 ? rawMember(at, parts[index]) : rawSegment(at, parts[index]);
-			if (next === null) return null;
+			if (next === SEGMENT_UNTOLD) {
+				// Nothing past a segment that cannot be told is read: the rest is marked gone, and the untold segment
+				// itself is what the check answers by (see {@link segmentsHold}).
+				for (let rest = index; rest < parts.length; rest++) listPush(chain, SEGMENT_GONE);
+				return { chain, getters: segmentGetter };
+			}
 			listPush(chain, next);
 			at = next === SEGMENT_GONE ? null : next;
 		}
@@ -1010,11 +1036,13 @@ function pathPlace(held, parts, copy) {
 			// The last segment is compared as the member holds it, with nothing of it unwrapped: what the front stands
 			// for is that member's value, and the walk located it through the same read.
 			const next = index === parts.length - 1 ? rawMember(raw, parts[index]) : rawSegment(raw, parts[index]);
-			// A segment that cannot be told (a Proxy of the module's own, or a getter that threw): the cache is checked
-			// by the version alone.
-			if (next === null) return true;
+			// A segment that cannot be told (a Proxy of the module's own, or a member whose descriptor read or getter
+			// threw) is never held: the answer is re-resolved in full, as the uncached walk answers it.
+			if (next === SEGMENT_UNTOLD) return false;
 			const cached = segments[index + 1];
-			const was = cached === SEGMENT_GONE || typeof cached !== "object" ? cached : WeakRefMethods.deref(cached);
+			// A segment the cached chain could not tell either: the answer is re-resolved in full as well.
+			if (cached === SEGMENT_UNTOLD) return false;
+			const was = cached === SEGMENT_GONE || cached === null || typeof cached !== "object" ? cached : WeakRefMethods.deref(cached);
 			if (was !== next) return false;
 			raw = next === SEGMENT_GONE ? null : next;
 		}
@@ -1027,11 +1055,12 @@ function pathPlace(held, parts, copy) {
 		// The cache answers by the tree the walk would read, the instance's structure version, and the objects the
 		// path's segments resolved to. In a run the tree is the running record's own, or the copy it started on (see
 		// `#readField`), read off the record `nodeAtPath` reaches through the api; outside one the api answers it (the
-		// instance's, or a build's own while it builds).
-		current() {
+		// instance's, or a build's own while it builds). The record the caller resolved is used as it is, so an access
+		// resolves it once (see {@link frontNow}).
+		current(record) {
 			const slothlet = held.instance();
 			if (slothlet === undefined) return false;
-			const record = runningRecord(slothlet);
+			if (record === undefined) record = runningRecord(slothlet);
 			const tree = record === null ? slothlet.api : (record.values?.api ?? record.from?.values?.api ?? slothlet.api);
 			const version = slothlet._frontEpoch;
 			if (
@@ -1107,6 +1136,16 @@ function pathPlace(held, parts, copy) {
  * @private
  */
 const SEGMENT_GONE = Symbol("slothlet.frontSegmentGone");
+
+/**
+ * The mark a path segment's raw check leaves where the segment cannot be told: a member whose descriptor read or
+ * getter threw, or a Proxy of the module's own nothing resolves (see {@link rawMember}, {@link rawSegment}). The
+ * cached answer stands for no such segment: the place is re-resolved in full on every access until it can be, as the
+ * uncached walk answers it.
+ * @type {symbol}
+ * @private
+ */
+const SEGMENT_UNTOLD = Symbol("slothlet.frontSegmentUntold");
 
 /**
  * What a place keeps of a path segment's raw object (see {@link pathPlace}): the object weakly, as the tree is, and a
@@ -1291,10 +1330,13 @@ function frontNow(held, place, own, spare) {
 		if (spare.empty === null) spare.empty = emptyLike(own);
 		return { target: spare.empty, current: false, instance: null, save: false };
 	}
+	// The record of the run running now, resolved once for the access: the place's currency, the front's use and the
+	// snapshot are read from it (see `pathPlace`, {@link enforceFrontUse}).
+	const record = runningRecord(slothlet);
 	// The use of the front is decided for the code making it, as the walk the place caches decided it when it ran as
 	// the caller (see `pathPlace`): the caller's rules for the path the front stands at, on every access, cached or not.
-	const current = place.current();
-	enforceFrontUse(slothlet, place, false, !current);
+	const current = place.current(record);
+	enforceFrontUse(slothlet, place, false, !current, record);
 	if (current) {
 		// While the front's object is what it stands for, what it stands for never changes: one state, made once, since
 		// nothing that reads it changes it (see the traps and {@link frontOutsideWrite}).
@@ -1307,7 +1349,6 @@ function frontNow(held, place, own, spare) {
 	}
 	// The object is what the front stands for now: it is held for the front's answers once the instance is gone.
 	spare.stood = object;
-	const record = runningRecord(slothlet);
 	const snap = record === null ? null : (record.snap ?? null);
 	// The gate the caller is resolved by: the instance's root gate, whose verdict is the caller's as any gate's is —
 	// the front holds nothing of the instance but the instance itself, weakly (see {@link heldInstance}).
@@ -1475,8 +1516,12 @@ function makeHostFront(held, place, copy) {
 				// What it stands for is read only where the answer needs it: a member call reads it again as the call runs.
 				if (made === NO_MEMBER) {
 					const at = now().target;
-					const fixed = frontFixedRead(copy, prop, at);
-					if (fixed !== FRONT_NOT_FIXED) return fixed;
+					// While the front's object is what it stands for, its own target answers as the stood-for object
+					// does: the fixed read would give the same member, read off the same object.
+					if (at !== copy) {
+						const fixed = frontFixedRead(copy, prop, at);
+						if (fixed !== FRONT_NOT_FIXED) return fixed;
+					}
 					return Reflect.get(at, prop, at);
 				}
 				return made;
@@ -1487,8 +1532,12 @@ function makeHostFront(held, place, copy) {
 				// front stands for holds answers, as on plain values.
 				MapMethods.set(methods, prop, NO_MEMBER);
 				const at = now().target;
-				const fixed = frontFixedRead(copy, prop, at);
-				if (fixed !== FRONT_NOT_FIXED) return fixed;
+				// While the front's object is what it stands for, its own target answers as the stood-for object does:
+				// the fixed read would give the same member, read off the same object.
+				if (at !== copy) {
+					const fixed = frontFixedRead(copy, prop, at);
+					if (fixed !== FRONT_NOT_FIXED) return fixed;
+				}
 				return Reflect.get(at, prop, at);
 			}
 			if (entry.getter) return route.getter(entry.prop, entry.fn, entry.access);
@@ -1527,9 +1576,9 @@ function makeHostFront(held, place, copy) {
 		...frontReads(now, copy, write)
 	};
 	front = enrollFront(copy, handler, route);
-	enterHostFront(front, copy, place, now);
+	enterHostFront(front, copy, place, now, spare);
 	const slothlet = held.instance();
-	if (slothlet !== undefined) registerFrontState(slothlet, front, spare, place, held);
+	if (slothlet !== undefined) registerFrontState(slothlet, front);
 	return front;
 }
 
@@ -1578,9 +1627,12 @@ function frontReads(now, own, write) {
 	/**
 	 * Bring a closed own target back in step with what the front stands for, before a read answers its own keys, its
 	 * members or what it holds: what the stood-for object lost since, the closed target loses too (a member deleted
-	 * where plain JS would lose it — a Proxy-invariant `TypeError` would follow from keeping it), and what its
-	 * writable members now hold, they hold. A closed target can never take a member back: one the run removed that the
-	 * stood-for object kept is answered as the closed target's, which reports it no more (see
+	 * where plain JS would lose it — a Proxy-invariant `TypeError` would follow from keeping it), what its writable
+	 * members now hold, they hold, and the attributes the stood-for object tightened — a seal or a freeze of it, its
+	 * members made non-configurable or non-writable — it takes (a non-extensible target may still take both of a
+	 * configurable member, so the front reports the tightening as plain JS reads it). A closed target can never take a
+	 * member back, nor un-tighten one: a member the run removed that the stood-for object kept is answered as the
+	 * closed target's, which reports it no more, and a fixed value stays fixed (see
 	 * docs/CONTEXT-PROPAGATION.md, Limits).
 	 * @param {{target: object}} state - What the front stands for.
 	 * @returns {void}
@@ -1597,7 +1649,16 @@ function frontReads(now, own, write) {
 				continue;
 			}
 			const current = Reflect.getOwnPropertyDescriptor(own, key);
-			if (current !== undefined && current.writable && "value" in described) Reflect.set(own, key, described.value, own);
+			if (current === undefined) continue;
+			const tightening = {};
+			if (current.configurable && !described.configurable) tightening.configurable = false;
+			if ("value" in current && "value" in described) {
+				if (current.writable && described.writable === false) {
+					tightening.writable = false;
+					tightening.value = described.value;
+				} else if (current.writable) Reflect.set(own, key, described.value, own);
+			}
+			if (tightening.configurable !== undefined || tightening.writable !== undefined) Reflect.defineProperty(own, key, tightening);
 		}
 	};
 	return {
@@ -1707,8 +1768,12 @@ function makeHostObjectFront(held, place, view) {
 		__proto__: null,
 		get(target, prop, receiver) {
 			const at = now().target;
-			const fixed = frontFixedRead(view, prop, receiver);
-			if (fixed !== FRONT_NOT_FIXED) return fixed;
+			// While the front's object is what it stands for, its own target answers as the stood-for object does: the
+			// fixed read would give the same member, read off the same object.
+			if (at !== view) {
+				const fixed = frontFixedRead(view, prop, receiver);
+				if (fixed !== FRONT_NOT_FIXED) return fixed;
+			}
 			const value = Reflect.get(at, prop, receiver === front ? at : receiver);
 			if (typeof prop !== "string") return value;
 			const slothlet = held.instance();
@@ -1741,9 +1806,9 @@ function makeHostObjectFront(held, place, view) {
 		},
 		...frontReads(now, view, write)
 	});
-	enterHostFront(front, view, place, now);
+	enterHostFront(front, view, place, now, spare);
 	const slothlet = held.instance();
-	if (slothlet !== undefined) registerFrontState(slothlet, front, spare, place, held);
+	if (slothlet !== undefined) registerFrontState(slothlet, front);
 	return front;
 }
 
@@ -1753,42 +1818,61 @@ function makeHostObjectFront(held, place, view) {
  * @param {object} over - What it stands over.
  * @param {object} place - Where it stands.
  * @param {function(): object} now - What it stands for now (see {@link frontNow}).
+ * @param {{empty: (object|null), stood: (object|null), current?: object}} spare - The front's state.
  * @returns {void}
  * @private
  */
-function enterHostFront(front, over, place, now) {
+function enterHostFront(front, over, place, now, spare) {
 	WeakMapMethods.set(HOST_FRONT_OF, over, front);
 	WeakMapMethods.set(HOST_FRONTS, front, over);
 	WeakMapMethods.set(HOST_FRONT_PLACES, front, place);
 	WeakMapMethods.set(HOST_FRONT_NOW, front, now);
+	WeakMapMethods.set(HOST_FRONT_SPARES, front, spare);
 }
 
 /**
- * Each front's state (see {@link makeHostFront}), by instance: the fronts are held weakly, so a front the host dropped
- * goes with its entry, and the state is the front's own, which the instance held — the instance is kept by none of it
- * (see {@link heldInstance}). A front is registered so its instance's `shutdown()` can make every still-alive front
- * record the object of the instance's at its path at that moment, which it then answers once the instance is gone,
- * however soon it is read again (see {@link frontNow}).
- * @type {WeakMap<object, Set<{front: WeakRef<object>, spare: object, place: object, held: object}>>}
+ * Each front the host made, by instance, held weakly (a `WeakRef` each, pruned by {@link FRONT_STATE_CLEANUP}): a
+ * front the host dropped is collected with its run's copy, which nothing of the entry holds — the front holds its own
+ * state, place and instance, and none of it is held but by the front and the instance (see {@link enterHostFront},
+ * {@link heldInstance}). A front is registered so its instance's `shutdown()` can make every still-alive front record
+ * the object of the instance's at its path at that moment, which it then answers once the instance is gone, however
+ * soon it is read again (see {@link frontNow}).
+ * @type {WeakMap<object, Set<WeakRef<object>>>}
  * @private
  */
 const FRONT_STATES = new WeakMap();
 
 /**
- * Register a front the host is making (see {@link enterHostFront}) with its instance's states: its own state and
- * place, and the instance it stands for, held weakly (see {@link heldInstance}).
+ * Each front's state (see {@link makeHostFront}), held while the front is: the front holds it through the closure
+ * {@link frontNow} runs by, and this is where {@link refreshFrontStood} reaches it from once the front is dereferenced
+ * (see {@link FRONT_STATES}).
+ * @type {WeakMap<object, {empty: (object|null), stood: (object|null), current?: object}>}
+ * @private
+ */
+const HOST_FRONT_SPARES = new WeakMap();
+
+/**
+ * Prune the refs of the fronts a FinalizationRegistry has collected out of their instances' sets (see
+ * {@link FRONT_STATES}): the held value is the set and the ref alone, which hold nothing of the front.
+ * @type {FinalizationRegistry<{states: Set<WeakRef<object>>, reference: WeakRef<object>}>}
+ * @private
+ */
+const FRONT_STATE_CLEANUP = new FinalizationRegistry((prune) => SetMethods.delete(prune.states, prune.reference));
+
+/**
+ * Register a front the host is making (see {@link enterHostFront}) with its instance's refs: the front, held weakly,
+ * with the registry to prune the ref out when the front is collected.
  * @param {object} slothlet - The instance.
  * @param {object} front - The front.
- * @param {{empty: (object|null), stood: (object|null), current?: object}} spare - The front's state.
- * @param {object} place - Where the front stands.
- * @param {{instance: function(): (object|undefined)}} held - The instance the front's instance is, weakly.
  * @returns {void}
  * @private
  */
-function registerFrontState(slothlet, front, spare, place, held) {
+function registerFrontState(slothlet, front) {
 	let states = WeakMapMethods.get(FRONT_STATES, slothlet);
 	if (states === undefined) WeakMapMethods.set(FRONT_STATES, slothlet, (states = new Set()));
-	SetMethods.add(states, { front: new WeakRef(front), spare, place, held });
+	const reference = new WeakRef(front);
+	SetMethods.add(states, reference);
+	FinalizationRegistryMethods.register(FRONT_STATE_CLEANUP, front, { states, reference });
 }
 
 /**
@@ -1796,7 +1880,7 @@ function registerFrontState(slothlet, front, spare, place, held) {
  * {@link frontNow}): what it answers once the instance is gone, however soon it is read again, so a front kept past a
  * `shutdown()` answers what its path held then, whatever was replaced there without the front reading it since. What a
  * front stands for nothing at its path could change while the instance is gone, and the instance is kept by none of
- * the fronts' state (see {@link registerFrontState}).
+ * the fronts' refs (see {@link registerFrontState}).
  * @param {object} slothlet - The instance.
  * @returns {void}
  * @internal
@@ -1805,13 +1889,17 @@ function refreshFrontStood(slothlet) {
 	const states = WeakMapMethods.get(FRONT_STATES, slothlet);
 	if (states === undefined) return;
 	for (let index = 0, list = setToArray(states); index < list.length; index++) {
-		const state = list[index];
-		if (WeakRefMethods.deref(state.front) === undefined) {
-			SetMethods.delete(states, state);
+		const reference = list[index];
+		const front = WeakRefMethods.deref(reference);
+		if (front === undefined) {
+			SetMethods.delete(states, reference);
 			continue;
 		}
-		const object = state.place.locate();
-		if (object !== null) state.spare.stood = object;
+		const place = WeakMapMethods.get(HOST_FRONT_PLACES, front);
+		const spare = WeakMapMethods.get(HOST_FRONT_SPARES, front);
+		if (place === undefined || spare === undefined) continue;
+		const object = place.locate();
+		if (object !== null) spare.stood = object;
 	}
 }
 
@@ -1961,14 +2049,16 @@ function asFrontPlace(slothlet, onInstance, read) {
  *   or a deletion).
  * @param {boolean} [onInstance] - Whether the access reads the instance's tree, when the caller has already asked the
  *   place (see {@link frontNow}); the place is asked otherwise.
+ * @param {object|null} [record] - The run's record, when the caller resolved it (see {@link frontNow}); resolved here
+ *   otherwise.
  * @returns {void}
  * @throws {SlothletError} `PERMISSION_DENIED` when the caller may not use the path.
  * @private
  */
-function enforceFrontUse(slothlet, place, write, onInstance = !place.current()) {
+function enforceFrontUse(slothlet, place, write, onInstance = !place.current(), record) {
 	const parts = place.parts;
 	if (parts === undefined || parts.length === 0) return;
-	const record = runningRecord(slothlet);
+	if (record === undefined) record = runningRecord(slothlet);
 	const permissionManager =
 		record?.ns?.permissionManager ??
 		record?.values?.handlers?.permissionManager ??
@@ -1977,13 +2067,18 @@ function enforceFrontUse(slothlet, place, write, onInstance = !place.current()) 
 	if (!permissionManager || !permissionManager.isEnabled() || !permissionManager.isReadGatingEnabled()) return;
 	// The caller the verdict is kept for: the wrapper the context manager resolves, or the host's own when no module
 	// is running. A caller the runtime cannot attribute to one access (unresolved, or named by its frames under the
-	// live runtime) is decided every time, as is any access once the manager's verdicts depend on the call's context
-	// (a condition or a principal, or a verbose audit — see `isVerdictMemoizable`).
+	// live runtime), one running under a ceiling (code a caller supplied, #597 — the ceiling's call has to allow the
+	// read too, and the memo keeps a wrapper's verdict alone), and any access the manager's verdicts depend on the
+	// call's context of (a condition or a principal, or a verbose audit — see `isVerdictMemoizable`) is decided every
+	// time.
 	let verdictKey = null;
 	if (!write && permissionManager.isVerdictMemoizable()) {
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		if (identity !== null && identity !== undefined && !identity.unresolved) {
-			if (identity.currentWrapper) verdictKey = identity.currentWrapper;
+			// A caller under a ceiling (code a caller supplied, #597) is decided every time: the verdict the memo keeps
+			// for the caller's wrapper alone was made without the ceiling's call, which has to allow the read as well.
+			if (identityCeilings(identity).length > 0) verdictKey = null;
+			else if (identity.currentWrapper) verdictKey = identity.currentWrapper;
 			else if (slothlet.contextManager.carriesFlowCaller !== false) verdictKey = HOST_FRONT_CALLER;
 		}
 	}
