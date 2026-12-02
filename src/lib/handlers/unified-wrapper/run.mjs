@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:26:38-08:00 (1796153198)
+ *	@Last modified time: 2026-12-01T15:25:00-08:00 (1796167500)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,8 +32,13 @@ import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrame
 import { failureRecord, rememberFailure, rememberedFailure, unwrapThrown } from "#handlers/hook-manager";
 import { isSharedExport } from "#handlers/shared-values";
 import {
+	ArrayBuffer,
 	ArrayMethods,
 	Arrays,
+	DataView,
+	Date,
+	RegExp,
+	TypedArrayMethods,
 	FunctionMethods,
 	functionSource,
 	listPush,
@@ -87,11 +92,12 @@ import {
 	handOutRaw,
 	handOutSettled,
 	rawBehind,
+	builtinOrigin,
 	rawContent,
 	declaresPrivate,
 	anyRunOpen
 } from "#helpers/run-snapshot";
-import { RUN_COPY, RUN_SELF } from "#helpers/flow-stores";
+import { IN_BUILD, RUN_COPY, RUN_SELF } from "#helpers/flow-stores";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
@@ -164,7 +170,8 @@ let trustedRootOwn,
 	runProxyView,
 	sameCrossing,
 	isHostRead,
-	HOST_FRONTS;
+	HOST_FRONTS,
+	viewsShared;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -537,8 +544,11 @@ function asRunView(access) {
 function hostOnInstance(slothlet, gate) {
 	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
 	// A build (the run's tree being made, and what the run kept written into it) and the framework's own changes are not
-	// the host's.
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return false;
+	// the host's. A run's copy of a tree is made, and what was written into the tree it copies carried into it, before the
+	// operation that asked for it counts as the framework's (see asFrameworkOp), and outside the loader's own depth: its
+	// build mark tells it apart. A nested run's record reads its parent's tree, so without it the build of the nested
+	// run's tree would pass for the host's change, and its writes would reach the instance.
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) || slothlet[IN_BUILD]?.() === true) return false;
 	const record = runningRecord(slothlet);
 	if (record === null || record.values === null || record.values === undefined) return false;
 	// The framework's own operations in the run (an add, a remove, a reload) read and change the run's tree through the
@@ -577,30 +587,142 @@ function nodeAtPath(slothlet, parts) {
  * that has a tree of its own, the way the host's `api` answers there: the change goes to the instance, and is made in
  * the run's tree too, at the same path, when the run's tree has it, so the host reads and calls what it changed in the
  * run as well. A change the instance refuses is not made in the run.
+ *
+ * A front the change stores (a write's value, a definition's) is stored on the instance as the instance's object the
+ * front stands for (see {@link instanceValues}), and in the run's tree as the run's copy: neither tree holds the other's
+ * object. A front that stands for no object of the instance's (one over a value only the run holds) makes the change
+ * in the run's tree alone, as a write through that front does.
  * @param {object} slothlet - The instance.
  * @param {boolean} onInstance - Whether the node changed is the instance's (else the run's tree's).
  * @param {function(): boolean} here - The change on the node itself.
  * @param {function(object): boolean} there - The same change on the other tree's node at the node's path.
  * @param {Array<string|symbol>} parts - The node's path.
+ * @param {string} [trap] - The trap the change is made through.
+ * @param {*} [given] - The trap's third argument: a write's value, a definition's descriptor.
  * @returns {boolean} What the change on the node itself answered.
  * @internal
  */
-function hostChange(slothlet, onInstance, here, there, parts) {
+function hostChange(slothlet, onInstance, here, there, parts, trap, given) {
 	HOST_CHANGE_DEPTH++;
 	try {
+		const stored = storedBy(trap, given);
+		const resolve = stored === undefined ? NO_FRONTS : instanceValues(slothlet, stored);
+		const fronts = resolve === null || resolve === NO_FRONTS ? null : asInstance(slothlet, resolve);
+		if (resolve === null || (resolve !== NO_FRONTS && fronts === null)) {
+			// The run's tree alone: the instance holds nothing the change stores.
+			if (!onInstance) return here();
+			const node = nodeAtPath(slothlet, parts);
+			return node === undefined ? true : there(node);
+		}
+		const onInstanceSide = (change) => asInstance(slothlet, () => storingFronts(fronts, change));
 		if (onInstance) {
-			const done = asInstance(slothlet, here);
+			const done = onInstanceSide(here);
 			if (!done) return done;
 			const node = nodeAtPath(slothlet, parts);
 			if (node !== undefined) there(node);
 			return done;
 		}
 		const node = asInstance(slothlet, () => nodeAtPath(slothlet, parts));
-		if (node !== undefined && !asInstance(slothlet, () => there(node))) return false;
+		if (node !== undefined && !onInstanceSide(() => there(node))) return false;
 		return here();
 	} finally {
 		HOST_CHANGE_DEPTH--;
 	}
+}
+
+/**
+ * The values a change through a node's or the root's trap stores: a write's value, a definition's value; undefined for
+ * any other change.
+ * @param {string|undefined} trap - The trap.
+ * @param {*} given - The trap's third argument.
+ * @returns {Array<*>|undefined} The values.
+ * @private
+ */
+function storedBy(trap, given) {
+	if (trap === "set") return [given];
+	if (trap === "defineProperty" && given !== null && typeof given === "object" && "value" in given) return [given.value];
+	return undefined;
+}
+
+/**
+ * Run `change` with each front in `fronts` standing for the instance's object it maps to (see `unwrapSelfView`).
+ * @template T
+ * @param {Map<object, object>|null} fronts - Front → the instance's object, or null for none.
+ * @param {function(): T} change - The change.
+ * @returns {T} What it answered.
+ * @private
+ */
+function storingFronts(fronts, change) {
+	if (fronts === null) return change();
+	const before = viewsShared.instanceFronts;
+	viewsShared.instanceFronts = fronts;
+	try {
+		return change();
+	} finally {
+		viewsShared.instanceFronts = before;
+	}
+}
+
+/**
+ * What {@link instanceValues} answers for values among which no front is.
+ * @type {symbol}
+ * @private
+ */
+const NO_FRONTS = Symbol("no fronts");
+
+/**
+ * The instance's objects the host's fronts among `values` stand for (see {@link hostFront}), for a change the host
+ * stores them with on the instance: decided in the run first (each front must be one of the run running now), then
+ * found on the instance by the function returned, which is called as the instance's code ({@link asInstance}) and
+ * answers each front's object, or null when one stands for none (a front over a value only the run holds), in which
+ * case the change stores nothing on the instance. A front from another run, or kept past its run, stands for none.
+ * @param {object} slothlet - The instance.
+ * @param {ArrayLike<*>} values - The values.
+ * @returns {(function(): (Map<object, object>|null))|null|symbol} The finder, null when a front stands for none, or
+ *   {@link NO_FRONTS}.
+ * @private
+ */
+function instanceValues(slothlet, values) {
+	let places = null;
+	for (let index = 0; index < values.length; index++) {
+		const value = values[index];
+		const place =
+			value !== null && (typeof value === "object" || typeof value === "function")
+				? WeakMapMethods.get(HOST_FRONT_PLACES, value)
+				: undefined;
+		if (place === undefined) continue;
+		if (place.slothlet !== slothlet) return null;
+		if (places === null) places = new Map();
+		MapMethods.set(places, value, place);
+	}
+	if (places === null) return NO_FRONTS;
+	return () => {
+		const found = new Map();
+		for (let index = 0, list = mapEntriesToArray(places); index < list.length; index++) {
+			const object = list[index][1].locate();
+			if (object === null) return null;
+			MapMethods.set(found, list[index][0], object);
+		}
+		return found;
+	};
+}
+
+/**
+ * `values` with each front {@link instanceValues} found standing for an object of the instance's as that object.
+ * @param {ArrayLike<*>} values - The values.
+ * @param {Map<object, object>|null} fronts - Front → the instance's object.
+ * @returns {Array<*>} The values.
+ * @private
+ */
+function onInstanceValues(values, fronts) {
+	const passed = copyList(values);
+	if (fronts === null) return passed;
+	for (let index = 0; index < passed.length; index++) {
+		const value = passed[index];
+		if (value !== null && (typeof value === "object" || typeof value === "function") && MapMethods.has(fronts, value))
+			passed[index] = MapMethods.get(fronts, value);
+	}
+	return passed;
 }
 
 /**
@@ -633,19 +755,31 @@ const HOST_FRONT_KINDS = new Set([
 ]);
 
 /**
- * The front {@link hostFront} made over each run's copy of a built-in, so the host reads the same front each time.
+ * The front made over each object of a run's the host reads through a front (see {@link hostFront},
+ * {@link heldFront}), so the host reads the same front each time: by the run's copy of a built-in, or by the run's
+ * view of an ordinary object.
  * @type {WeakMap<object, object>}
  * @private
  */
 const HOST_FRONT_OF = new WeakMap();
 
 /**
+ * Where each of the host's fronts stands: `{ slothlet, current, locate, save }`. `current()`, read in the run, answers
+ * whether the front's object is still the one the run running now holds there; `locate()`, read as the instance's code,
+ * answers the instance's object the front stands for (null for none); `save(object)` saves that object for the runs
+ * open before it changes.
+ * @type {WeakMap<object, {slothlet: object, current: function(): boolean, locate: function(): (object|null), save: function(object): void}>}
+ * @private
+ */
+const HOST_FRONT_PLACES = new WeakMap();
+
+/**
  * What the host reads through `api` at a path, in a run that has a tree of its own: a built-in data object (a `Map`,
  * `Set`, `WeakMap`, `WeakSet`, `Date`, typed array, `ArrayBuffer`, `DataView` or `RegExp`) the run's tree holds there,
  * as itself or as a node's value, comes back as a front over the run's copy (see {@link makeHostFront}), so the host's
- * changes to it reach the instance as its other changes through `api` do (see {@link hostChange}). The run's view
- * (`run.self()`), module code through `self`, and every read before the run has a tree of its own or outside runs get
- * what the tree holds, unchanged.
+ * changes to it reach the instance as its other changes through `api` do (see {@link hostChange}). The front stands for
+ * the object the instance holds at the same path. The run's view (`run.self()`), module code through `self`, and every
+ * read before the run has a tree of its own or outside runs get what the tree holds, unchanged.
  * @param {object} slothlet - The instance.
  * @param {object} gate - The wrapper of the node read (or the root's gate), whose caller is resolved.
  * @param {boolean} runTree - Whether that node is of a run's tree.
@@ -666,11 +800,86 @@ function hostFront(slothlet, gate, runTree, path, prop, value) {
 	if (front === undefined) {
 		const parts = typeof path === "string" ? (path === "" ? [] : splitText(path, ".")) : copyList(path);
 		listPush(parts, prop);
-		front = makeHostFront(slothlet, gate, parts, copy);
-		WeakMapMethods.set(HOST_FRONT_OF, copy, front);
-		WeakMapMethods.set(HOST_FRONTS, front, copy);
+		front = makeHostFront(slothlet, gate, pathPlace(slothlet, parts, copy), copy);
 	}
 	return front;
+}
+
+/**
+ * Where a front over the run's copy of a built-in at a path stands (see {@link HOST_FRONT_PLACES}): the run's copy is
+ * current while the run's tree holds it at the path, and stands for the object the instance holds there, when it is of
+ * the copy's kind (and not the copy itself, which the host may have written there).
+ * @param {object} slothlet - The instance.
+ * @param {Array<string|symbol>} parts - The copy's path.
+ * @param {object} copy - The run's copy.
+ * @returns {object} The place.
+ * @private
+ */
+function pathPlace(slothlet, parts, copy) {
+	return {
+		slothlet,
+		// The copy of the run running now, as its tree holds it at its path: a copy kept from another run is that run's.
+		current: () => builtinBehind(nodeAtPath(slothlet, parts)) === copy,
+		locate() {
+			const object = builtinBehind(nodeAtPath(slothlet, parts));
+			return object === null || object === copy || registryKind(object) !== registryKind(copy) ? null : object;
+		},
+		save(object) {
+			// Saved for the runs reading it before it changes, as before any change to its node.
+			const node = nodeAtPath(slothlet, parts);
+			const holder = resolveWrapper(node) ?? (parts.length > 1 ? resolveWrapper(nodeAtPath(slothlet, copyList(parts, 0, -1))) : null);
+			if (holder !== null) snapshotBarrier(holder);
+			checkpointBuiltin(domainOf(slothlet), object);
+		}
+	};
+}
+
+/**
+ * What a front hands the host for a value its object holds (a `Map`'s value or key, a `Set`'s member, through a method,
+ * an iterator or a callback, or an ordinary object's member): the run's copy of a built-in as a front over it, standing
+ * for the instance's object the copy was made from, and the run's view of an ordinary object as a front over that view,
+ * standing for the object itself, so the host's changes through what it reads reach the instance as its changes through
+ * `api` do. A front stays current while the front it was read through does. Anything else is handed out as it is.
+ * @param {object} slothlet - The instance.
+ * @param {object} gate - The gate of the front it was read through.
+ * @param {object} place - The place of the front it was read through.
+ * @param {*} value - The value.
+ * @returns {*} What the host is handed.
+ * @private
+ */
+function heldFront(slothlet, gate, place, value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	if (WeakMapMethods.has(HOST_FRONT_PLACES, value)) return value;
+	const known = WeakMapMethods.get(HOST_FRONT_OF, value);
+	if (known !== undefined) return known;
+	const origin = builtinOrigin(value);
+	if (origin !== undefined) {
+		if (!SetMethods.has(HOST_FRONT_KINDS, registryKind(value) ?? "")) return value;
+		return makeHostFront(
+			slothlet,
+			gate,
+			{
+				slothlet,
+				current: place.current,
+				locate: () => (origin !== value && registryKind(origin) === registryKind(value) ? origin : null),
+				save: (object) => checkpointBuiltin(domainOf(slothlet), object)
+			},
+			value
+		);
+	}
+	if (typeof value !== "object" || !isRawRunView(value)) return value;
+	const raw = rawBehind(value);
+	return makeHostObjectFront(
+		slothlet,
+		gate,
+		{
+			slothlet,
+			current: place.current,
+			locate: () => (raw !== value ? raw : null),
+			save: (object) => checkpointBuiltin(domainOf(slothlet), object)
+		},
+		value
+	);
 }
 
 /**
@@ -703,23 +912,187 @@ function isWriteAccess(access) {
 }
 
 /**
- * Make the front the host's `api` hands out over a run's copy of a built-in (see {@link hostFront}): a Proxy over the
- * copy, enrolled with #981's front records, so a brand call on it (`Map.prototype.set.call(front, k, v)`) answers as
- * the member path does. Reads run on the copy. Every write (a member the family table classes as a write, through the
- * member path or as a brand call, and a write, definition or deletion of an element, such as `bytes[0] = 5` or
- * `pattern.lastIndex = 3`) is made on the object the instance holds at the same path first, while the host makes it in
- * the run whose tree holds the copy (see {@link hostBuiltinWrite}), then on the copy, and the host gets what the
- * copy answers.
+ * Whether the code running now is the host's own, reading through `api`: not module code, a run's view or `self`, a
+ * build, or one of the framework's own changes (see {@link hostOnInstance}, which also asks for a run with a tree of its
+ * own).
+ * @param {object} slothlet - The instance.
+ * @param {object} gate - The wrapper of the node read (or the root's gate), whose caller is resolved.
+ * @returns {boolean} True for the host.
+ * @private
+ */
+function isHostCode(slothlet, gate) {
+	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return false;
+	return isHostRead(gate);
+}
+
+/**
+ * An empty object of the kind `value` is (a `Map`, a `Date`, a typed array, an ordinary object or array), holding
+ * nothing of it: what a front over a value only its run held reads as outside that run.
+ * @param {object} value - The value.
+ * @returns {object} The empty object.
+ * @private
+ */
+function emptyLike(value) {
+	if (util.types.isTypedArray(value)) return TypedArrayMethods.slice(value, 0, 0);
+	switch (registryKind(value)) {
+		case "Map":
+			return new Map();
+		case "Set":
+			return new Set();
+		case "WeakMap":
+			return new WeakMap();
+		case "WeakSet":
+			return new WeakSet();
+		case "Date":
+			return new Date(NaN);
+		case "RegExp":
+			return new RegExp("(?:)");
+		case "ArrayBuffer":
+			return new ArrayBuffer(0);
+		case "DataView":
+			return new DataView(new ArrayBuffer(0));
+		default:
+			return Arrays.isArray(rawBehind(value)) ? [] : {};
+	}
+}
+
+/**
+ * What one of the host's fronts stands for now (see {@link HOST_FRONT_PLACES}), for the code using it:
+ *
+ * - in the run whose tree holds its object (`current`): that object, the run's copy, with the host's writes made on the
+ *   instance's object too (see {@link hostBuiltinWrite});
+ * - anywhere else, the instance's object at its place, as the code using it reads that object: the object itself
+ *   outside runs, and for the host in a run without a tree of its own (`save`: it is saved for the runs open before a
+ *   write, and the fronts a write stores are stored as the instance's objects they stand for); for the host in a run with a tree of its own, that run's copy of it, with each write made on the
+ *   instance's object first (`instance`); for module code in a run, that run's copy, so its writes stay in the run;
+ * - when the instance holds no such object (the front's object was only its run's), an empty object of its kind,
+ *   the front's own.
+ * @param {object} slothlet - The instance.
+ * @param {object} gate - The front's gate.
+ * @param {object} place - The front's place.
+ * @param {object} own - The front's own object (the run's copy, or the run's view).
+ * @param {{empty: (object|null)}} spare - Holds the front's empty object, made on first use.
+ * @returns {{target: object, current: boolean, instance: (object|null), save: boolean}} What it stands for.
+ * @private
+ */
+function frontNow(slothlet, gate, place, own, spare) {
+	if (place.current()) return { target: own, current: true, instance: null, save: false };
+	const object = asInstance(slothlet, () => place.locate());
+	if (object === null) {
+		if (spare.empty === null) spare.empty = emptyLike(own);
+		return { target: spare.empty, current: false, instance: null, save: false };
+	}
+	const record = runningRecord(slothlet);
+	const snap = record === null ? null : (record.snap ?? null);
+	const host = isHostCode(slothlet, gate);
+	if (snap === null || snap.closed) return { target: object, current: false, instance: null, save: true };
+	if (host && (record.values === null || record.values === undefined))
+		return { target: object, current: false, instance: null, save: true };
+	return { target: handOutRaw(snap, object), current: false, instance: host ? object : null, save: false };
+}
+
+/**
+ * Make one of the host's writes through a front outside the run whose tree holds its object (see {@link frontNow}) on
+ * the instance's object: the object is saved for the runs open first, and each front among the values the write stores
+ * is passed as the instance's object it stands for. Answers the values the write is to make on `now.target` with: as
+ * given, or as passed to the instance's object when that is the target.
+ * @param {object} slothlet - The instance.
+ * @param {object} place - The front's place.
+ * @param {{target: object, instance: (object|null), save: boolean}} now - What the front stands for.
+ * @param {function(object, Array<*>): *} change - The write.
+ * @param {Array<*>} given - The values the write stores.
+ * @returns {Array<*>} The values for the target.
+ * @private
+ */
+function frontOutsideWrite(slothlet, place, now, change, given) {
+	const object = now.instance ?? (now.save ? now.target : null);
+	if (object === null) return given;
+	const resolve = instanceValues(slothlet, given);
+	HOST_CHANGE_DEPTH++;
+	try {
+		return asInstance(slothlet, () => {
+			const fronts = resolve === NO_FRONTS || resolve === null ? null : resolve();
+			const passed = onInstanceValues(given, fronts);
+			place.save(object);
+			if (now.instance !== null) change(object, passed);
+			return now.instance !== null ? given : passed;
+		});
+	} finally {
+		HOST_CHANGE_DEPTH--;
+	}
+}
+
+/**
+ * What a front stands for now, for `unwrapSelfView` (a front stored or passed on is the object it stands for to the
+ * code doing it, see {@link frontNow}); undefined for anything that is no front.
+ * @param {*} value - A value.
+ * @returns {object|undefined} The object.
+ * @private
+ */
+function frontTargetNow(value) {
+	const now = WeakMapMethods.get(HOST_FRONT_NOW, value);
+	// Finding where a front stands reads the tree, which may unwrap the front again: that read takes the front's own object.
+	if (now === undefined || FRONT_TARGET_DEPTH !== 0) return undefined;
+	FRONT_TARGET_DEPTH++;
+	try {
+		return now().target;
+	} finally {
+		FRONT_TARGET_DEPTH--;
+	}
+}
+
+/**
+ * How deep in {@link frontTargetNow} the code running is.
+ * @type {number}
+ * @private
+ */
+let FRONT_TARGET_DEPTH = 0;
+
+/**
+ * Each front's {@link frontNow}, bound to the front.
+ * @type {WeakMap<object, function(): object>}
+ * @private
+ */
+const HOST_FRONT_NOW = new WeakMap();
+
+/**
+ * Make the front the host's `api` hands out over a run's copy of a built-in (see {@link hostFront}, {@link heldFront}):
+ * a Proxy enrolled with #981's front records, so a brand call on it (`Map.prototype.set.call(front, k, v)`) answers as
+ * the member path does. It reads and writes what it stands for now (see {@link frontNow}): the run's copy in its own
+ * run, and the instance's object at its place outside it. What that object holds is handed out as {@link heldFront}
+ * makes it. In its own run, every write (a member the family table classes as a write, through the member path or as
+ * a brand call, and a write, definition or deletion of an element, such as `bytes[0] = 5` or `pattern.lastIndex = 3`)
+ * is made on the instance's object first, while the host makes it (see {@link hostBuiltinWrite}), with each front among
+ * its arguments as the instance's object it stands for, then on the copy, and the host gets what the copy answers.
+ *
+ * A method read off the front and called on another receiver runs on that receiver, as the language's member does, and
+ * a write through an object that inherits from the front is made on that object, as on plain values.
  * @param {object} slothlet - The instance.
  * @param {object} gate - The wrapper of the node read (or the root's gate).
- * @param {Array<string|symbol>} parts - The copy's path.
+ * @param {object} place - Where the front stands (see {@link HOST_FRONT_PLACES}).
  * @param {object} copy - The run's copy.
  * @returns {object} The front.
  * @private
  */
-function makeHostFront(slothlet, gate, parts, copy) {
-	const write = (change) => hostBuiltinWrite(slothlet, gate, parts, copy, change);
-	const base = objectRoute({ raw: () => copy, held: (value) => value });
+function makeHostFront(slothlet, gate, place, copy) {
+	let front;
+	const spare = { empty: null };
+	const now = () => frontNow(slothlet, gate, place, copy, spare);
+	/**
+	 * Make a write on what the front stands for: on the instance's object too where {@link frontNow} says so. Answers the
+	 * values to make it with on the target.
+	 * @param {{target: object, current: boolean}} state - What the front stands for.
+	 * @param {function(object, Array<*>): *} change - The write.
+	 * @param {Array<*>} given - The values it stores.
+	 * @returns {Array<*>} The values for the target.
+	 */
+	const write = (state, change, given) => {
+		if (!state.current) return frontOutsideWrite(slothlet, place, state, change, given);
+		hostBuiltinWrite(slothlet, gate, place, change, given);
+		return given;
+	};
+	const base = objectRoute({ raw: () => now().target, held: (value) => heldFront(slothlet, gate, place, value) });
 	const route = {
 		kind: base.kind,
 		answer: base.answer,
@@ -727,83 +1100,205 @@ function makeHostFront(slothlet, gate, parts, copy) {
 		construct: base.construct,
 		method(prop, fn, access, callback) {
 			const method = base.method(prop, fn, access, callback);
-			if (method === undefined || !isWriteAccess(access)) return method;
+			if (method === undefined) return method;
+			const writes = isWriteAccess(access);
 			return function (...args) {
-				write((object) => Reflect.apply(fn, object, args));
-				return Reflect.apply(method, this, args);
+				const state = now();
+				// Another receiver: the language's member, as plain values read it, on that receiver.
+				if (this !== front) return Reflect.apply(Reflect.get(state.target, prop, state.target), this, args);
+				const passed = writes ? write(state, (object, values) => Reflect.apply(fn, object, values), args) : args;
+				return Reflect.apply(method, this, passed);
 			};
 		},
 		static(entry, args) {
 			if (isWriteAccess(entry.access))
-				write((object) => {
-					const passed = copyList(args);
-					passed[0] = object;
-					return Reflect.apply(entry.fn, undefined, passed);
-				});
+				write(
+					now(),
+					(object, passed) => {
+						passed[0] = object;
+						return Reflect.apply(entry.fn, undefined, passed);
+					},
+					args
+				);
 			return base.static(entry, args);
 		}
 	};
 	// The member path hands out what a brand call runs: the same route, per member.
 	const methods = new Map();
 	const handler = {
+		__proto__: null,
 		get(target, prop) {
+			const at = now().target;
 			const entry = hostFrontMember(copy, prop);
-			if (entry === null || entry.arg0) return Reflect.get(copy, prop, copy);
+			if (entry === null || entry.arg0) return Reflect.get(at, prop, at);
 			if (entry.getter) return route.getter(entry.prop, entry.fn, entry.access);
 			let method = MapMethods.get(methods, prop);
 			if (method === undefined) {
 				const run = route.method(entry.prop, entry.fn, entry.access, entry.callback);
-				method = run === undefined ? Reflect.get(copy, prop, copy) : run;
+				method = run === undefined ? Reflect.get(at, prop, at) : run;
 				MapMethods.set(methods, prop, method);
 			}
 			return method;
 		},
-		set(target, prop, value) {
-			const written = unwrapSelfView(value);
-			write((object) => Reflect.set(object, prop, written, object));
-			return Reflect.set(copy, prop, written, copy);
+		set(target, prop, value, receiver) {
+			const state = now();
+			// An object inheriting from the front: the write is that object's, as on plain values.
+			if (receiver !== front) return Reflect.set(state.target, prop, value, receiver);
+			const passed = write(state, (object, values) => Reflect.set(object, prop, values[0], object), [value]);
+			return Reflect.set(state.target, prop, unwrapSelfView(passed[0]), state.target);
 		},
 		defineProperty(target, prop, descriptor) {
-			write((object) => Reflect.defineProperty(object, prop, descriptor));
-			return Reflect.defineProperty(copy, prop, descriptor);
+			const state = now();
+			const stored = "value" in descriptor ? [descriptor.value] : [];
+			const described = (values) => ("value" in descriptor ? { __proto__: null, ...descriptor, value: values[0] } : descriptor);
+			const passed = write(state, (object, values) => Reflect.defineProperty(object, prop, described(values)), stored);
+			return Reflect.defineProperty(state.target, prop, described(passed));
 		},
 		deleteProperty(target, prop) {
-			write((object) => Reflect.deleteProperty(object, prop));
-			return Reflect.deleteProperty(copy, prop);
-		}
+			const state = now();
+			write(state, (object) => Reflect.deleteProperty(object, prop), []);
+			return Reflect.deleteProperty(state.target, prop);
+		},
+		...frontReads(now, copy)
 	};
-	return enrollFront(copy, handler, route);
+	front = enrollFront(copy, handler, route);
+	enterHostFront(front, copy, place, now);
+	return front;
 }
 
 /**
- * Make one of the host's writes to a run's copy of a built-in (see {@link makeHostFront}) on the object the instance
- * holds at the copy's path too: only while the host makes it through `api` in the run whose tree holds the copy there
- * (a front kept from another run, or used after its run, writes the copy alone), and only when the instance holds an
- * object of the copy's kind there (not the copy itself, which the host may have written there). The instance's object
- * is saved for the runs reading it before it changes. A write the instance refuses (throws) is not made on the copy.
+ * The traps a front answers what it stands for now with (see {@link frontNow}): what it has, its own keys and
+ * descriptors. A member the front's own object holds fixed is answered from that object (a Proxy's invariants).
+ * @param {function(): {target: object}} now - What the front stands for.
+ * @param {object} own - The front's own object (the Proxy's target).
+ * @returns {object} The traps.
+ * @private
+ */
+function frontReads(now, own) {
+	return {
+		__proto__: null,
+		has(target, prop) {
+			return Reflect.has(now().target, prop);
+		},
+		ownKeys() {
+			const at = now().target;
+			if (at === own) return Reflect.ownKeys(own);
+			const keys = Reflect.ownKeys(at);
+			// A key the Proxy's target holds fixed is reported too.
+			for (let index = 0, fixed = Reflect.ownKeys(own); index < fixed.length; index++) {
+				const descriptor = Reflect.getOwnPropertyDescriptor(own, fixed[index]);
+				if (descriptor !== undefined && !descriptor.configurable && !ArrayMethods.includes(keys, fixed[index]))
+					listPush(keys, fixed[index]);
+			}
+			return keys;
+		},
+		getOwnPropertyDescriptor(target, prop) {
+			const fixed = Reflect.getOwnPropertyDescriptor(own, prop);
+			if (fixed !== undefined && !fixed.configurable) return fixed;
+			const descriptor = Reflect.getOwnPropertyDescriptor(now().target, prop);
+			return descriptor === undefined ? undefined : { __proto__: null, ...descriptor, configurable: true };
+		}
+	};
+}
+
+/**
+ * Make the front {@link heldFront} hands the host over the run's view of an ordinary object a front's object holds (a
+ * plain object a `Map` holds): it reads and writes what it stands for now (see {@link frontNow}), what that holds
+ * handed out as {@link heldFront} makes it. In its own run a write, definition or deletion is made on the object
+ * itself first, while the host makes it (see {@link hostBuiltinWrite}), then through the view. A write through an
+ * object inheriting from the front is that object's.
  * @param {object} slothlet - The instance.
- * @param {object} gate - The wrapper of the node read (or the root's gate), whose caller is resolved.
- * @param {Array<string|symbol>} parts - The copy's path.
- * @param {object} copy - The run's copy.
- * @param {function(object): *} change - The write, made on the object it is given.
+ * @param {object} gate - The gate of the front it was read through.
+ * @param {object} place - Where the front stands.
+ * @param {object} view - The run's view.
+ * @returns {object} The front.
+ * @private
+ */
+function makeHostObjectFront(slothlet, gate, place, view) {
+	let front;
+	const spare = { empty: null };
+	const now = () => frontNow(slothlet, gate, place, view, spare);
+	const write = (state, change, given) => {
+		if (!state.current) return frontOutsideWrite(slothlet, place, state, change, given);
+		hostBuiltinWrite(slothlet, gate, place, change, given);
+		return given;
+	};
+	front = new NativeProxy(view, {
+		__proto__: null,
+		get(target, prop, receiver) {
+			const at = now().target;
+			const value = Reflect.get(at, prop, receiver === front ? at : receiver);
+			return typeof prop === "string" ? heldFront(slothlet, gate, place, value) : value;
+		},
+		set(target, prop, value, receiver) {
+			const state = now();
+			if (receiver !== front) return Reflect.set(state.target, prop, value, receiver);
+			const passed = write(state, (object, values) => Reflect.set(object, prop, values[0], object), [value]);
+			return Reflect.set(state.target, prop, unwrapSelfView(passed[0]), state.target);
+		},
+		defineProperty(target, prop, descriptor) {
+			const state = now();
+			const stored = "value" in descriptor ? [descriptor.value] : [];
+			const described = (values) => ("value" in descriptor ? { __proto__: null, ...descriptor, value: values[0] } : descriptor);
+			const passed = write(state, (object, values) => Reflect.defineProperty(object, prop, described(values)), stored);
+			return Reflect.defineProperty(state.target, prop, described(passed));
+		},
+		deleteProperty(target, prop) {
+			const state = now();
+			write(state, (object) => Reflect.deleteProperty(object, prop), []);
+			return Reflect.deleteProperty(state.target, prop);
+		},
+		...frontReads(now, view)
+	});
+	enterHostFront(front, view, place, now);
+	return front;
+}
+
+/**
+ * Record a new front of the host's over `over` (a run's copy, or a run's view) at `place`.
+ * @param {object} front - The front.
+ * @param {object} over - What it stands over.
+ * @param {object} place - Where it stands.
+ * @param {function(): object} now - What it stands for now (see {@link frontNow}).
  * @returns {void}
  * @private
  */
-function hostBuiltinWrite(slothlet, gate, parts, copy, change) {
+function enterHostFront(front, over, place, now) {
+	WeakMapMethods.set(HOST_FRONT_OF, over, front);
+	WeakMapMethods.set(HOST_FRONTS, front, over);
+	WeakMapMethods.set(HOST_FRONT_PLACES, front, place);
+	WeakMapMethods.set(HOST_FRONT_NOW, front, now);
+}
+
+/**
+ * Make one of the host's writes through a front (see {@link makeHostFront}) on the instance's object the front stands
+ * for too: only while the host makes it through `api` in the run whose tree holds the front's object (a front kept from
+ * another run, or used after its run, writes the run's object alone), and only when the front stands for an object of
+ * the instance's. The fronts among the values the write stores are passed as the instance's objects they stand for;
+ * when one stands for none, the write is made in the run alone. The instance's object is saved for the runs reading it
+ * before it changes. A write the instance refuses (throws) is not made in the run.
+ * @param {object} slothlet - The instance.
+ * @param {object} gate - The wrapper of the node read (or the root's gate), whose caller is resolved.
+ * @param {object} place - Where the front stands.
+ * @param {function(object, Array<*>): *} change - The write, made on the object it is given with the values it stores.
+ * @param {Array<*>} given - The values the write stores, as the host passed them.
+ * @returns {void}
+ * @private
+ */
+function hostBuiltinWrite(slothlet, gate, place, change, given) {
 	if (slothlet._treeCopies === 0 || !hostOnInstance(slothlet, gate)) return;
 	HOST_CHANGE_DEPTH++;
 	try {
-		// The copy of the run running now, as its tree holds it at its path: a copy kept from another run is that run's.
-		if (builtinBehind(nodeAtPath(slothlet, parts)) !== copy) return;
+		if (!place.current()) return;
+		const resolve = instanceValues(slothlet, given);
+		if (resolve === null) return;
 		asInstance(slothlet, () => {
-			const node = nodeAtPath(slothlet, parts);
-			const object = builtinBehind(node);
-			if (object === null || object === copy || registryKind(object) !== registryKind(copy)) return;
-			// Saved for the runs reading it before it changes, as before any change to its node.
-			const holder = resolveWrapper(node) ?? (parts.length > 1 ? resolveWrapper(nodeAtPath(slothlet, copyList(parts, 0, -1))) : null);
-			if (holder !== null) snapshotBarrier(holder);
-			checkpointBuiltin(domainOf(slothlet), object);
-			change(object);
+			const object = place.locate();
+			if (object === null) return;
+			const fronts = resolve === NO_FRONTS ? null : resolve();
+			if (resolve !== NO_FRONTS && fronts === null) return;
+			place.save(object);
+			change(object, onInstanceValues(given, fronts));
 		});
 	} finally {
 		HOST_CHANGE_DEPTH--;
@@ -3381,6 +3876,8 @@ export function RunLayer(Base) {
 					viewAccessor = methods.nodes.viewAccessor;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
+					viewsShared = methods.views.viewsShared;
+					viewsShared.frontTarget = frontTargetNow;
 					selfView = methods.self.view;
 					builtinBehind = methods.views.builtinBehind;
 					isApiNode = methods.is.apiNode;
