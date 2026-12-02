@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:23:45-08:00 (1796167425)
+ *	@Last modified time: 2026-12-02T00:54:48-08:00 (1796201688)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,7 @@ const values = makeValues();
 export const map = values.map;
 export const set = values.set;
 export const outer = values.outer;
+export const holder = values.holder;
 export const bytes = values.bytes;
 
 /**

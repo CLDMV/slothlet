@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:23:45-08:00 (1796167425)
+ *	@Last modified time: 2026-12-02T00:54:48-08:00 (1796201688)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -91,4 +91,46 @@ export function useKept(key) {
 export function writeFresh(key) {
 	self.data.fresh = new Map([[key, 1]]);
 	return true;
+}
+
+/**
+ * Close the plain object the `data` file's `holder` holds at `"o"`, as this file's own view of it reads it: the run's
+ * view of the object, as `self` hands it to this file in a run. Answers what the closing answered, or the error's
+ * constructor name when it threw.
+ * @param {string} how - The closing: `"preventExtensions"`, `"seal"` or `"freeze"`.
+ * @returns {string} What it answered.
+ */
+export function closeRawView(how) {
+	const object = self.data.holder.get("o");
+	try {
+		Object[how](object);
+		return "ok";
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * What this file's view of the object the `data` file's `holder` holds at `"o"` reads: its own keys, whether it is
+ * frozen, sealed or extensible, the descriptor of `x`, and whether `x` reads. A read that throws answers the error's
+ * constructor name, so a Proxy-invariant `TypeError` is seen rather than swallowed.
+ * @returns {object} The reads.
+ */
+export function rawViewState() {
+	const object = self.data.holder.get("o");
+	const attempt = (read) => {
+		try {
+			return read();
+		} catch (error) {
+			return "THREW " + error.constructor.name;
+		}
+	};
+	return {
+		keys: attempt(() => Reflect.ownKeys(object).map(String)),
+		isFrozen: attempt(() => Object.isFrozen(object)),
+		isSealed: attempt(() => Object.isSealed(object)),
+		isExtensible: attempt(() => Object.isExtensible(object)),
+		descriptor: attempt(() => Object.getOwnPropertyDescriptor(object, "x")?.configurable),
+		read: attempt(() => object.x)
+	};
 }

@@ -7,25 +7,30 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T22:11:53-08:00 (1796191913)
+ *	@Last modified time: 2026-12-02T00:58:55-08:00 (1796201935)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview A front the host keeps past its instance's end does not keep the instance alive (#981).
+ * @fileoverview A front the host keeps past its instance's end does not keep the instance alive, and answers what it
+ * stood for (#981).
  * @description
  * A front held its instance through its place and its state, so a host that kept a front after `shutdown()` kept the
  * whole instance alive, where a plain `Map` it had read would not. The front holds its instance weakly now (a
  * `WeakRef`, nothing else of it): once the instance is gone — after its `shutdown()`, with nothing else holding it —
- * the front acts as an empty object of its kind, and keeping it keeps nothing.
+ * the front answers the last object of the instance's it stood for, held by the front (that object the instance held,
+ * so keeping it keeps no more than keeping the `Map` itself does), and keeping the front keeps nothing of the
+ * instance. The answer is the same before and after a collection, also when the host dropped `api` without a
+ * `shutdown()`.
  *
  * The check runs in a child process (`--expose-gc`, the dev condition) with only what the scenario keeps in it:
  * `api_tests/api_test_run_front_kept/kept.mjs` loads an instance, reads the front in a run that has a tree of its
- * own, shuts the instance down, drops it, keeps what the scenario says and reports whether the instance was
- * collected. The plain `Map` the host read outside the run, and an instance nothing of, are the controls: both are
- * collected. When `gc()` is unavailable in the child the probe answers "skipped", and the assertion is skipped, not
+ * own, shuts the instance down (or not, for the dropped-without-shutdown scenario), drops it, keeps what the scenario
+ * says and reports whether the instance was collected and what the kept value answers. The plain `Map` the host read
+ * outside the run, and an instance nothing of, are the controls: both are collected, and the plain `Map` answers its
+ * content. When `gc()` is unavailable in the child the probe answers "skipped", and the assertion is skipped, not
  * failed. The live runtime is not covered: it keeps an instance past its `shutdown()` once a run has had a tree of
  * its own, with nothing kept at all — observed while confirming this, and its own concern.
  * @module tests/vitests/suites/run/run-host-front-kept-collected
@@ -43,31 +48,44 @@ const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["full", "partial"].map((iso
 describe("a front the host keeps past its instance's end does not keep the instance alive", () => {
 	describe.each(CONFIGS)("($mode, $isolation isolation)", ({ mode, isolation }) => {
 		/**
-		 * Run the probe, and expect the instance collected unless the child could not collect at all.
-		 * @param {string} scenario - What the host keeps: "front", "plain" or "none".
+		 * Run the probe, and expect the instance collected and the kept value's answers, unless the child could not
+		 * collect at all.
+		 * @param {string} scenario - What the host keeps: "front", "plain", "none" or "dropNoShutdown".
+		 * @param {object} [answers] - What the kept value answers, when one is kept.
 		 * @returns {void}
 		 */
-		function collected(scenario) {
+		function collected(scenario, answers) {
 			const run = spawnSync(process.execPath, ["--expose-gc", "--conditions=slothlet-dev", PROBE, "async", mode, isolation, scenario], {
 				encoding: "utf8",
 				timeout: 60_000
 			});
 			expect(run.stderr).toBe("");
+			const answered = run.stdout.trim();
 			// Without `gc()` in the child the probe answers "skipped": the assertion is skipped, never failed.
-			if (run.stdout.trim() === "skipped") return;
-			expect(run.stdout.trim()).toBe("collected");
+			if (answered === "skipped") return;
+			if (answers === undefined) {
+				expect(answered).toBe("collected");
+				return;
+			}
+			const space = answered.indexOf(" ");
+			expect(answered.slice(0, space)).toBe("collected");
+			expect(JSON.parse(answered.slice(space + 1))).toEqual(answers);
 		}
 
 		it("an instance nothing of is collected", () => {
 			collected("none");
 		});
 
-		it("a plain map the host read is collected with the instance", () => {
-			collected("plain");
+		it("a plain map the host read is collected with the instance, and answers its content", () => {
+			collected("plain", { get: 1, size: 1 });
 		});
 
-		it("a front the host keeps past the shutdown is collected with the instance", () => {
-			collected("front");
+		it("a front the host keeps past the shutdown is collected with the instance, and answers what it stood for", () => {
+			collected("front", { get: 1, size: 1 });
+		});
+
+		it("a front kept when the host dropped the instance without a shutdown answers what it stood for", () => {
+			collected("dropNoShutdown", { get: 1, size: 1 });
 		});
 	});
 });

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T20:24:49-08:00 (1796185489)
+ *	@Last modified time: 2026-12-02T00:58:54-08:00 (1796201934)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,22 +15,24 @@
 
 /**
  * @fileoverview A closing (a `preventExtensions`, a `freeze`, a prototype change) the host makes through a front in a
- * run that has a tree of its own (#981).
+ * run that has a tree of its own (#981), and one module code makes through its own view of an object (#1137).
  * @description
  * The host closes or re-prototypes what a front stands for: a built-in the run's tree holds at a path (`api.data.map`,
  * a path front), a built-in held in one (`api.data.outer.get("inner")`, a held front over the run's copy), or a plain
- * object held in one (`api.data.map.get("o")` for an object the instance held before the run, a held front over the
+ * object held in one (`api.data.holder.get("o")` for an object the instance held before the run, a held front over the
  * run's view). The closing reaches the instance's object, as the host's other writes through the front do, and no
  * Proxy-invariant `TypeError` is ever thrown — before the fix, `Object.preventExtensions(api.data.map)` closed the
  * front's own target alone and `Reflect.ownKeys` then threw, `Object.freeze` on a held front threw, and a
  * `setPrototypeOf` changed the view only.
  *
- * One limit is pinned: a held front over a run's view refuses a closing — `Object.preventExtensions` and
- * `Object.freeze` on it throw — because answering success takes the front's own target closed, and the view (whose
- * own keys answer no longer matches its empty target) can never be closed without every later keys read of the front
- * throwing. The stood-for object takes the closing all the same, read back through the instance after the run, and
- * the front reports `isExtensible` from the view, which stays extensible. A `freeze` on such a front aborts at the
- * refused closing, so the instance's object is closed, not frozen.
+ * The run's view of an object carries the closing too: the view's shell is closed as its content is, so a held front
+ * over it takes the closing as plain JS does (its front used to refuse one, and a `freeze` was then half-applied on
+ * the instance — closed, not frozen), and module code closing its own view of an object throws no Proxy-invariant
+ * `TypeError` (its own keys and descriptors used to break once the view was closed). An object the instance closed
+ * before the run reads closed in the run, as plain JS reads it.
+ *
+ * A front never closes its own target from an `isExtensible` read, so a front stands for whatever is at its path
+ * after a replacement there, however it was closed before.
  *
  * Every case is compared with the same steps on plain values, eager and lazy, async and live, full and partial
  * isolation.
@@ -95,24 +97,17 @@ const CASES = {
 			return { ext: Object.isExtensible(h.outer.get("inner")), wrote, prop: h.outer.get("inner").prop };
 		}
 	},
-	// A held front over the run's view: a plain object the instance held before the run. Its closing is refused (the
-	// front's own target — the view — can never be closed), and the instance's object takes it all the same.
+	// A held front over the run's view: a plain object the instance held before the run. Its closing is taken by the
+	// view's own shell, as the host's closing of a plain object is.
 	heldPreventExtensionsView: {
 		before(h) {
 			h.map.set("o", { x: 1 });
 		},
 		host(h) {
 			const front = h.map.get("o");
-			let closed;
-			try {
-				Object.preventExtensions(front);
-				closed = true;
-			} catch (error) {
-				closed = error.constructor.name;
-			}
-			return { closed };
+			Object.preventExtensions(front);
+			return { ext: Object.isExtensible(front), frozen: Object.isFrozen(front) };
 		},
-		inside: { closed: "TypeError" },
 		after(h) {
 			const wrote = assigned(() => (h.map.get("o").y = 2));
 			const held = h.map.get("o");
@@ -176,7 +171,7 @@ describe("the plain twin of each case", () => {
 			after: { ext: false, wrote: "TypeError", prop: undefined }
 		});
 		expect(twinOf("heldPreventExtensionsView")).toEqual({
-			inside: { closed: true },
+			inside: { ext: false, frozen: false },
 			after: { wrote: "TypeError", ext: false, keys: ["x"], hasY: false }
 		});
 		expect(twinOf("heldSetPrototypeOf")).toEqual({
@@ -261,41 +256,52 @@ describe.each(CONFIGS)(
 			});
 		});
 
-		// A held front over a run's view refuses a closing, and the closing's own effect still reaches the instance's
-		// object. The limit: the front answers isExtensible from its own (the view, never closed), which stays
-		// extensible.
-		it("a held front over a run's view refuses a closing, and it still reaches the instance", async () => {
+		// A held front over a run's view takes a closing as plain JS does: the view's own shell is closed with the
+		// stood-for object, so the front reports the closing, and the instance's object is frozen whole.
+		it("a held front over a run's view takes a closing as plain JS does", async () => {
 			const api = await load();
 			api.data.map.set("o", { x: 1, w: 2 });
 			const held = await inOwnTree(api, () => api.data.map.get("o"));
-			expect(() => Object.freeze(held)).toThrow(TypeError);
-			// The closing's own effect — the object takes no members — reached the instance's object. A freeze aborts at
-			// the refused closing, so its per-member step never ran: the object is closed, not frozen.
+			expect(() => Object.freeze(held)).not.toThrow();
 			expect(Object.isExtensible(api.data.map.get("o"))).toBe(false);
-			expect(Object.isFrozen(api.data.map.get("o"))).toBe(false);
-			// The limit: the front answers from its own (the view), which stays extensible.
-			expect(Object.isExtensible(held)).toBe(true);
-			expect(Object.isFrozen(held)).toBe(false);
+			expect(Object.isFrozen(api.data.map.get("o"))).toBe(true);
+			expect(Object.isExtensible(held)).toBe(false);
+			expect(Object.isFrozen(held)).toBe(true);
 			expect(() => Reflect.ownKeys(held).map(String)).not.toThrow();
 			expect(Reflect.ownKeys(held).map(String)).toEqual(["x", "w"]);
+			expect(Object.getOwnPropertyDescriptor(held, "x")).toEqual({ value: 1, writable: false, enumerable: true, configurable: false });
 		});
 
 		// A closing made through a front after its run reaches the instance's object; a path front's own target (the
-		// run's copy) is closed with it, a held front over a run's view refuses and still delivers.
+		// run's copy) is closed with it, and a held front over a run's view closes the view with the instance's object.
 		it("a closing after the run reaches the instance", async () => {
 			const api = await load();
 			api.data.map.set("o", { x: 1, w: 2 });
 			const keptMap = await inOwnTree(api, () => api.data.map);
 			const keptHeld = await inOwnTree(api, () => api.data.map.get("o"));
 			Object.preventExtensions(keptMap);
-			expect(() => Object.freeze(keptHeld)).toThrow(TypeError);
+			expect(() => Object.freeze(keptHeld)).not.toThrow();
 			expect(Object.isExtensible(keptMap)).toBe(false);
 			expect(Object.isFrozen(keptMap)).toBe(true);
 			expect(Object.isExtensible(api.data.map)).toBe(false);
 			expect(() => Reflect.ownKeys(keptMap).map(String)).not.toThrow();
 			expect(Object.isExtensible(api.data.map.get("o"))).toBe(false);
+			expect(Object.isFrozen(api.data.map.get("o"))).toBe(true);
 			expect(() => Reflect.ownKeys(keptHeld).map(String)).not.toThrow();
 			expect(Reflect.ownKeys(keptHeld).map(String)).toEqual(["x", "w"]);
+		});
+
+		// A front whose stood-for object was closed without it (the host closed the instance's object at its path) keeps
+		// answering what is at its path: a replacement there is followed, its own target never having been closed.
+		it("a front follows a replacement at its path after its stood-for object was closed", async () => {
+			const api = await load();
+			const keptBytes = await inOwnTree(api, () => api.data.bytes);
+			Object.preventExtensions(api.data.bytes);
+			expect(Object.isExtensible(api.data.bytes)).toBe(false);
+			api.data.bytes = new Uint8Array(8);
+			expect(keptBytes.length).toBe(8);
+			expect(Object.keys(keptBytes).length).toBe(8);
+			expect(Object.isExtensible(keptBytes)).toBe(true);
 		});
 
 		it("a prototype change after the run reaches the instance", async () => {
@@ -307,6 +313,79 @@ describe.each(CONFIGS)(
 			expect(held.inherited).toBe(1);
 			expect(Object.getPrototypeOf(held)?.inherited).toBe(1);
 			expect(Object.hasOwn(held, "inherited")).toBe(false);
+		});
+
+		// Module code closing its own view of an object (a raw run view) throws no Proxy-invariant TypeError: the
+		// view's shell is closed with the run's copy of the object, so its own keys and descriptors answer as they did.
+		// The instance's object stays open, as a run's closing stays in the run.
+		it("module code closes its own view of an object without a Proxy invariant", async () => {
+			const api = await load();
+			const seen = await inOwnTree(api, async () => {
+				const prevent = await api.writer.closeRawView("preventExtensions");
+				const state = await api.writer.rawViewState();
+				const freeze = await api.writer.closeRawView("freeze");
+				const frozen = await api.writer.rawViewState();
+				return { prevent, state, freeze, frozen };
+			});
+			const plain = { x: 1 };
+			Object.preventExtensions(plain);
+			const plainState = {
+				keys: Reflect.ownKeys(plain).map(String),
+				isFrozen: Object.isFrozen(plain),
+				isSealed: Object.isSealed(plain),
+				isExtensible: Object.isExtensible(plain),
+				descriptor: Object.getOwnPropertyDescriptor(plain, "x")?.configurable,
+				read: plain.x
+			};
+			expect(seen.prevent).toBe("ok");
+			expect(seen.state).toEqual(plainState);
+			expect(seen.freeze).toBe("ok");
+			Object.freeze(plain);
+			const plainFrozen = {
+				keys: Reflect.ownKeys(plain).map(String),
+				isFrozen: Object.isFrozen(plain),
+				isSealed: Object.isSealed(plain),
+				isExtensible: Object.isExtensible(plain),
+				descriptor: Object.getOwnPropertyDescriptor(plain, "x")?.configurable,
+				read: plain.x
+			};
+			expect(seen.frozen).toEqual(plainFrozen);
+			// Under full isolation the closing stayed in the run: the instance's object is as it was. Under partial one
+			// module code's `self` is the instance's, so the closing reached it, as a module's write there does.
+			if (isolation !== "partial") {
+				const held = api.data.holder.get("o");
+				expect(Object.isExtensible(held)).toBe(true);
+				expect(Object.isFrozen(held)).toBe(false);
+				expect(Object.getOwnPropertyDescriptor(held, "x")?.writable).toBe(true);
+			}
+		});
+
+		// An object the instance closed before the run reads closed in the run, as plain JS reads it: the run's view of
+		// it, through the host's front and through module code's own view alike.
+		it("a view of an object the instance closed before the run reads closed", async () => {
+			const api = await load();
+			Object.freeze(api.data.holder.get("o"));
+			const seen = await inOwnTree(api, async () => {
+				const front = api.data.holder.get("o");
+				return {
+					isFrozen: Object.isFrozen(front),
+					isExtensible: Object.isExtensible(front),
+					descriptor: Object.getOwnPropertyDescriptor(front, "x"),
+					module: await api.writer.rawViewState()
+				};
+			});
+			const plain = Object.freeze({ x: 1 });
+			expect(seen.isFrozen).toBe(true);
+			expect(seen.isExtensible).toBe(false);
+			expect(seen.descriptor).toEqual(Object.getOwnPropertyDescriptor(plain, "x"));
+			expect(seen.module).toEqual({
+				keys: ["x"],
+				isFrozen: true,
+				isSealed: true,
+				isExtensible: false,
+				descriptor: false,
+				read: 1
+			});
 		});
 	}
 );
