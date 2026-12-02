@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:11:37-08:00 (1796152297)
+ *	@Last modified time: 2026-12-01T15:20:48-08:00 (1796167248)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,7 +24,7 @@
  * wrappers. A library loaded then may add a static (a polyfill), define one, or delete one. The change lands on the
  * wrapper, and stays there: a library that made it may undo it on the object it read after the last shutdown, and a
  * change carried to the native would outlive that undo (`constructor-statics-restore`). This is the documented limit in
- * BUILTINS.md ("A constructor's statics are accessors"). Each case runs the same steps with no instance first (the plain
+ * BUILTINS.md ("A constructor's statics are copies"). Each case runs the same steps with no instance first (the plain
  * answer), and the native's own answer before the steps, puts the natives back, then runs them with an instance up.
  * @module tests/vitests/suites/builtins/constructor-statics-carry
  */
@@ -166,13 +166,17 @@ describe("builtins > statics changed on a swapped constructor while an instance 
 		await shutdown(second);
 	});
 
-	it("an assignment to an existing static still reaches the native at once", async () => {
+	it("an assignment to an existing static stays on the wrapper and shows again in the next cycle", async () => {
 		const utc = () => 42;
-		const api = await load();
+		const first = await load();
 		Date.UTC = utc;
-		expect(NATIVE_DATE.UTC).toBe(utc);
 		expect(Date.UTC()).toBe(42);
-		await shutdown(api);
+		expect(NATIVE_DATE.UTC).toBe(UTC.value);
+		await shutdown(first);
+		expect(Date.UTC).toBe(UTC.value);
+		const second = await load();
 		expect(Date.UTC).toBe(utc);
+		await shutdown(second);
+		expect(NATIVE_DATE.UTC).toBe(UTC.value);
 	});
 });

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:14:51-08:00 (1796102091)
+ *	@Last modified time: 2026-12-01T16:06:07-08:00 (1796169967)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,8 +18,9 @@
  * at every step of an instance's life.
  *
  * @description
- * While any instance is up, `globalThis.Date` is the registry's constructor wrapper W, whose statics are accessors
- * that read and write the native's properties (design B3.3). Each case steps through: a spy or fake timers set before
+ * While any instance is up, `globalThis.Date` is the registry's constructor wrapper W, whose statics are data copies of
+ * the native's, taken as W goes on, apart from a static mocked on the native at that moment, which W reads from the
+ * native. Each case steps through: a spy or fake timers set before
  * load or while installed, restored before or after the last shutdown, and checks `Date.now()`, `new Date()` and which
  * function `globalThis.Date` is at every step:
  *
