@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T03:57:08-08:00 (1796212628)
+ *	@Last modified time: 2026-12-02T10:42:42-08:00 (1796236962)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,6 +19,10 @@
  * @module api_tests/api_test_data_member_reads/reader/reader
  */
 import { self } from "@cldmv/slothlet/runtime";
+import { createHash } from "node:crypto";
+import { types } from "node:util";
+import { writeFileSync } from "node:fs";
+import { devNull } from "node:os";
 
 /**
  * Run a read or a change, reporting what it gave or the code it was refused with.
@@ -273,3 +277,134 @@ export const viaWriterFrozenSet = () => attempt(() => self.writer.handFrozen().m
 
 /** @returns {{value?: unknown, error?: string}} Adding an entry to the unfrozen map the writer handed over. */
 export const viaWriterOpenSet = () => attempt(() => self.writer.handOpen().map.set("evil", 1));
+
+/**
+ * The checks review 14 names, each run through `self` against the owner's members (see `language-probes`): a language
+ * member a module replaces on a shared prototype (B2), a member of another realm's prototype (I11), a bound built-in
+ * handed to another module (I8), a plain prototype of an owner export (I10), and a regular expression of another
+ * realm's `Symbol.search` (N5). What reached the owner's object shows in the owner's state.
+ * @module api_tests/api_test_data_member_reads/reader/reader
+ */
+
+import { languageProbes } from "../language-probes.mjs";
+
+/** The owner's members, as the reader holds them. */
+const own = () => self.owner;
+
+/** @returns {{value?: unknown, error?: string}} The `Symbol.toStringTag` of `Map.prototype` replaced (B2). */
+export const b2MapTag = () => languageProbes.mapTag(own());
+
+/** @returns {{value?: unknown, error?: string}} `Object.prototype.toString` replaced (B2). */
+export const b2ObjToString = () => languageProbes.objToString(own());
+
+/** @returns {{value?: unknown, error?: string}} `Date.prototype.valueOf` replaced (B2). */
+export const b2DateValueOf = () => languageProbes.dateValueOf(own());
+
+/** @returns {{value?: unknown, error?: string}} `Date.prototype.toString` replaced (B2). */
+export const b2DateToString = () => languageProbes.dateToString(own());
+
+/** @returns {{value?: unknown, error?: string}} `Date.prototype.toISOString` replaced (B2). */
+export const b2DateToISO = () => languageProbes.dateToISO(own());
+
+/** @returns {{value?: unknown, error?: string}} `RegExp.prototype.exec` replaced (B2). */
+export const b2ReExec = () => languageProbes.reExec(own());
+
+/** @returns {{value?: unknown, error?: string}} `RegExp.prototype.global` replaced (B2). */
+export const b2ReGlobal = () => languageProbes.reGlobal(own());
+
+/** @returns {{value?: unknown, error?: string}} `RegExp.prototype.flags` replaced (B2). */
+export const b2ReFlags = () => languageProbes.reFlags(own());
+
+/** @returns {{value?: unknown, error?: string}} `RegExp.prototype.source` replaced (B2). */
+export const b2ReSource = () => languageProbes.reSource(own());
+
+/** @returns {{value?: unknown, error?: string}} `RegExp.prototype.constructor` — the species — replaced (B2). */
+export const b2ReSpecies = () => languageProbes.reSpecies(own());
+
+/** @returns {{value?: unknown, error?: string}} `Error.prototype.name` replaced (B2). */
+export const b2ErrName = () => languageProbes.errName(own());
+
+/** @returns {{value?: unknown, error?: string}} `Error.prototype.toString` replaced (B2). */
+export const b2ErrToString = () => languageProbes.errToString(own());
+
+/** @returns {{value?: unknown, error?: string}} A method the reader added to `Map.prototype`, called with the view and with another `this` (N6). */
+export const addedMethodOtherThis = () => languageProbes.addedMethodOtherThis(own());
+
+/** @returns {{value?: unknown, error?: string}} A member of another realm's `Map.prototype` the reader replaced (I11). */
+export const vmGetReplace = (vmRealm) => languageProbes.vmGetReplace(own(), vmRealm);
+
+/** @returns {{value?: unknown, error?: string}} A getter the reader put on another realm's `Map.prototype` (I11). */
+export const vmAddedGetter = (vmRealm) => languageProbes.vmAddedGetter(own(), vmRealm);
+
+/** @returns {{value?: unknown, error?: string}} A method the reader put on another realm's `Map.prototype` (I11). */
+export const vmAddedMethod = (vmRealm) => languageProbes.vmAddedMethod(own(), vmRealm);
+
+/** @returns {{value?: unknown, error?: string}} Another realm's `Object.prototype.toString` replaced (I11). */
+export const vmObjToString = (vmRealm) => languageProbes.vmObjToString(own(), vmRealm);
+
+/** @returns {{value?: unknown, error?: string}} Another realm's `Symbol.search` called with the owner's global expression as its receiver (N5). */
+export const vmSearch = (vmRealm) => attempt(() => vmRealm.RegExp.prototype[Symbol.search].call(self.owner.re, "axb"));
+
+/** @returns {{value?: unknown, error?: string}} The owner's global expression's `lastIndex` after another realm's `Symbol.search` was refused. */
+export const vmSearchLastIndex = () => attempt(() => self.owner.re.lastIndex);
+
+/**
+ * Hand a bound built-in to another module to run: the bound method has no frame of the reader's, so the write is
+ * judged for the module that read the view and the one executing (I8).
+ * @returns {Record<string, {value?: unknown, error?: string}>} The outcome per hand-off.
+ */
+export const deputy = () => ({
+	boundWriter: attempt(() => self.writer.invoke(Map.prototype.set.bind(self.owner.cfg.map, "d1", 1))),
+	boundOwner: attempt(() => self.owner.invoke(Map.prototype.set.bind(self.owner.cfg.map, "d1", 1))),
+	boundOpenWriter: attempt(() => self.writer.invoke(Map.prototype.set.bind(self.owner.open.map, "d1", 1))),
+	giveToWriter: attempt(() => self.writer.setOn(self.owner.cfg.map)),
+	giveToOwner: attempt(() => self.owner.setOn(self.owner.cfg.map))
+});
+
+/** @returns {{value?: unknown, error?: string}} Handing the frozen member's view to the writer to write through (I8, the other direction). */
+export const frozenToWriter = () => attempt(() => self.writer.setOn(self.owner.cfg.map));
+
+/** @returns {{value?: unknown, error?: string}} Handing the frozen member's map to the writer's own method that writes through what it is handed. */
+export const frozenMapToWriter = () => attempt(() => self.writer.writeHanded(self.owner.cfg.map));
+
+/** @returns {{value?: unknown, error?: string}} Reading `__proto__` through a frozen holder whose prototype is the owner's map (N7). */
+export const protoDunder = () => attempt(() => self.owner.protoMap.__proto__);
+
+/** @returns {{value?: unknown, error?: string}} Reading `__proto__` through the same frozen holder with `Object.getPrototypeOf`. */
+export const protoGetPrototypeOf = () => attempt(() => Object.getPrototypeOf(self.owner.protoMap));
+
+/** @returns {{value?: unknown, error?: string}} Whether the `__proto__` read answers what `Object.getPrototypeOf` answers. */
+export const protoDunderSame = () => attempt(() => self.owner.protoMap.__proto__ === Object.getPrototypeOf(self.owner.protoMap));
+
+/** @returns {{value?: unknown, error?: string}} Adding an entry to the prototype map through the `__proto__` read. */
+export const protoDunderSet = () => attempt(() => self.owner.protoMap.__proto__.set("u", 1));
+
+/** @returns {{value?: unknown, error?: string}} The platform's `TextDecoder` taking the frozen member's bytes (I9). */
+export const nativeDecode = () => attempt(() => new TextDecoder().decode(self.owner.cfg.bytes));
+
+/** @returns {{value?: unknown, error?: string}} The platform's hash taking the frozen member's bytes (I9). */
+export const nativeHash = () => attempt(() => createHash("sha1").update(self.owner.cfg.bytes).digest("hex").slice(0, 6));
+
+/** @returns {{value?: unknown, error?: string}} `fs.writeFileSync` taking the frozen member's bytes (I9). */
+export const nativeFsWrite = () => attempt(() => (writeFileSync(devNull, self.owner.cfg.bytes), "ok"));
+
+/** @returns {{value?: unknown, error?: string}} `util.types` classifying the frozen member's bytes and map (I9). */
+export const nativeTypes = () => attempt(() => `${types.isUint8Array(self.owner.cfg.bytes)}/${types.isMap(self.owner.cfg.map)}`);
+
+/**
+ * Define a member the frozen holder holds fixed again, with the value it holds: a definition that changes nothing is
+ * no write of the reader's, inside a run of its own as outside one (review 14 item 13).
+ * @returns {Record<string, {value?: unknown, error?: string}>} The outcome of the definition and the read of it.
+ */
+export const defineSameFrozen = () => ({
+	define: attempt(
+		() =>
+			Object.defineProperty(self.owner.cfg, "map", {
+				value: self.owner.cfg.map,
+				writable: false,
+				enumerable: true,
+				configurable: false
+			}) && "ok"
+	),
+	read: attempt(() => [...self.owner.cfg.map.keys()].join(","))
+});

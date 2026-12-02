@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T07:15:07-08:00 (1796224507)
+ *	@Last modified time: 2026-12-02T11:08:11-08:00 (1796238491)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -490,6 +490,9 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 			expect(api.victim.v.data.pattern.lastIndex).toBe(2);
 			// The sticky pattern and the frozen members are unchanged, the guest's attempts included.
 			expect(shared.patternY.lastIndex).toBe(0);
+			// The sticky pattern's own next match behaves as if the guest had never run too.
+			expect(shared.patternY.exec("x")?.index).toBe(0);
+			expect(shared.patternY.lastIndex).toBe(1);
 			expect(shared.frozen.map.has("evil")).toBe(false);
 			expect([...shared.frozen.map.keys()].join(",")).toBe("a");
 			expect(shared.frozen.when.getTime()).toBe(0);
