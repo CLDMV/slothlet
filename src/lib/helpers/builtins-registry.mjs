@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T17:40:27-08:00 (1796175627)
+ *	@Last modified time: 2026-12-01T20:41:06-08:00 (1796186466)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1272,9 +1272,9 @@ export function createBuiltinsRegistry(families, options) {
 	// - A static the native holds mocked as W goes on (not the language's own, `isLanguageOwn`: a spy, stub or assignment
 	//   made before the instance came up) is the one exception: W gets an accessor that reads the native's, and writes an
 	//   assignment to it, so the library's restore, on the native or through the binding, shows at once. An assignment
-	//   of the language's own value is a restore: the key is a plain copy again from then on. A data descriptor defined
-	//   over the accessor on W stays on W, and the native is untouched, except one that holds the language's own value:
-	//   that is a restore too, and it is carried to the native when W comes off (`carryRestores`).
+	//   of the language's own value is a restore: the key is a plain copy again from then on. A descriptor defined over
+	//   the accessor on W answers on W, and is carried to the native when W comes off (`carryRestores`), as plain JS
+	//   would have made it there, unless the native changed since slothlet last saw it.
 	// - Any other change code makes on the native through a reference it took before W went on is not seen through W
 	//   until W next goes on.
 	// - A closing of W (non-extensible, sealed, frozen, or one static made non-configurable or read-only while W is
@@ -1387,14 +1387,17 @@ export function createBuiltinsRegistry(families, options) {
 	};
 
 	/**
-	 * Record what the native holds for a forwarded static, when it is a data property: the value a forwarding accessor
-	 * stands for, should a copy of that accessor end up on the native.
+	 * Note what the native holds for a forwarded static, as slothlet sees it: as W goes on, at each read or assignment
+	 * through the forwarder, and as W comes off. `statics.seen` keeps the descriptor as it is (absent included), for the
+	 * carry to tell whether the native changed since; `statics.recorded` keeps the last data property, which a copy of
+	 * the forwarder found on the native answers.
 	 * @param {object} statics - The constructor's statics state.
 	 * @param {PropertyKey} key - The static.
 	 * @param {PropertyDescriptor|undefined} descriptor - The native's descriptor of it.
 	 * @returns {void}
 	 */
-	const recordForwarded = (statics, key, descriptor) => {
+	const noteForwarded = (statics, key, descriptor) => {
+		statics.seen[key] = descriptor === undefined ? undefined : plainDescriptor(descriptor);
 		if (descriptor !== undefined && objectHasOwn(descriptor, "value")) statics.recorded[key] = plainDescriptor(descriptor);
 	};
 
@@ -1405,8 +1408,10 @@ export function createBuiltinsRegistry(families, options) {
 	 *
 	 * Code can read the pair off W as a descriptor and define it on the native (a saved descriptor defined back through
 	 * the global binding after the last shutdown). Reading through it would then read itself without end, so each half
-	 * first puts the native's property back as the plain data property last recorded for it (as W went on, at each
-	 * assignment through the pair, and as W came off), and goes on from there.
+	 * first puts the native's property back as the plain data property last recorded for it (`noteForwarded`). When the
+	 * native's property can't be redefined (the native was sealed or frozen over the copy), the pair stays and answers
+	 * as that data property would: a read gives the recorded value, and an assignment changes it, or throws as on a
+	 * read-only property when the native is frozen.
 	 * @param {object} statics - The constructor's statics state.
 	 * @param {PropertyKey} key - The static.
 	 * @returns {{get: Function, set: Function}} The pair.
@@ -1415,22 +1420,34 @@ export function createBuiltinsRegistry(families, options) {
 		let pair = statics.forwarders[key];
 		if (pair !== undefined) return pair;
 		const { native, W } = statics;
-		const repair = () => {
-			if (reflectDescriptor(native, key)?.get === pair.get) tryDefine(native, key, statics.recorded[key]);
+		/**
+		 * The native's descriptor, with a copy of the pair found there turned back into the recorded data property.
+		 * @returns {PropertyDescriptor|undefined|null} The descriptor, or null when a copy is there and stays.
+		 */
+		const nativeDescriptor = () => {
+			const descriptor = reflectDescriptor(native, key);
+			if (descriptor?.get !== pair.get) return descriptor;
+			return tryDefine(native, key, statics.recorded[key]) ? reflectDescriptor(native, key) : null;
 		};
 		pair = {
 			__proto__: null,
 			get: () => {
-				repair();
+				const descriptor = nativeDescriptor();
+				if (descriptor === null) return statics.recorded[key].value;
+				noteForwarded(statics, key, descriptor);
 				return reflectGet(native, key);
 			},
 			set: (value) => {
-				repair();
+				if (nativeDescriptor() === null) {
+					if (objectIsFrozen(native)) throw readOnly(statics, key);
+					statics.recorded[key].value = value;
+					return;
+				}
 				// A frozen W's statics are read-only, as on a frozen constructor. An accessor can't tell sloppy code from
 				// strict, so the assignment throws in both (BUILTINS.md).
 				if (objectIsFrozen(W) || !reflectSet(native, key, value)) throw readOnly(statics, key);
 				const now = reflectDescriptor(native, key);
-				recordForwarded(statics, key, now);
+				noteForwarded(statics, key, now);
 				// The setter can be taken off W and called after W's key was defined over: that definition stays.
 				if (!isLanguageOwn(key, now) || reflectDescriptor(W, key)?.get !== pair.get) return;
 				statics.forwarded[key] = false;
@@ -1460,7 +1477,7 @@ export function createBuiltinsRegistry(families, options) {
 			let next;
 			if (nativeDescriptor.configurable && nativeDescriptor.writable === true && !isLanguageOwn(key, nativeDescriptor)) {
 				// Mocked on the native as W goes on: forwarded, so the restore shows at once.
-				recordForwarded(statics, key, nativeDescriptor);
+				noteForwarded(statics, key, nativeDescriptor);
 				const pair = forwarderOf(statics, key);
 				next = { __proto__: null, get: pair.get, set: pair.set, enumerable: nativeDescriptor.enumerable, configurable: true };
 				forwarded[key] = true;
@@ -1483,22 +1500,28 @@ export function createBuiltinsRegistry(families, options) {
 	};
 
 	/**
-	 * Carry the restores made on W over a forwarded static to the native, as W comes off. A data property holding the
-	 * language's own value, defined on W over the forwarding accessor (a saved descriptor defined back through the global
-	 * binding), is the restore of the mock the native held: plain JS would have made it on the native. Besides an
-	 * assignment to a forwarded static, which the forwarder writes to the native, nothing else is written to it.
+	 * Carry to the native, as W comes off, what was defined on W over a forwarding accessor while W was up (a saved
+	 * descriptor defined back through the global binding, the language's own or another mock): plain JS would have made
+	 * that definition on the native. It is carried only when the native still holds what slothlet last saw there
+	 * (`statics.seen`): the definition replaced the forwarder, so nothing was read through it since, and a native that
+	 * changed after that was changed by code holding a reference to it (a later stub), whose change stays. The value
+	 * a copy of the forwarder answers is recorded before the carry, so it is what the native held under the definition.
+	 * Besides this, and an assignment to a forwarded static, which the forwarder writes to the native, nothing else is
+	 * written to it.
 	 * @param {object} statics - The constructor's statics state.
 	 * @returns {void}
 	 */
 	const carryRestores = (statics) => {
-		const { native, W, forwarded } = statics;
+		const { native, W, forwarded, forwarders } = statics;
 		const keys = reflectOwnKeys(forwarded);
 		for (let index = 0; index < keys.length; index++) {
 			const key = keys[index];
 			if (!forwarded[key]) continue;
 			const own = reflectDescriptor(W, key);
-			if (isLanguageOwn(key, own) && !sameDescriptor(reflectDescriptor(native, key), own)) tryDefine(native, key, plainDescriptor(own));
-			recordForwarded(statics, key, reflectDescriptor(native, key));
+			const current = reflectDescriptor(native, key);
+			const unchanged = sameDescriptor(current, statics.seen[key]);
+			noteForwarded(statics, key, current);
+			if (own !== undefined && own.get !== forwarders[key].get && unchanged) tryDefine(native, key, plainDescriptor(own));
 		}
 		statics.forwarded = { __proto__: null };
 	};
@@ -1596,7 +1619,8 @@ export function createBuiltinsRegistry(families, options) {
 			W,
 			forwarders: { __proto__: null },
 			forwarded: { __proto__: null },
-			recorded: { __proto__: null }
+			recorded: { __proto__: null },
+			seen: { __proto__: null }
 		};
 		syncStatics(statics);
 		weakMapSet(ENGINE, W, native);
