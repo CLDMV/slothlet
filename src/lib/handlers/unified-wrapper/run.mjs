@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:25:00-08:00 (1796167500)
+ *	@Last modified time: 2026-12-01T18:15:29-08:00 (1796177729)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -672,10 +672,13 @@ const NO_FRONTS = Symbol("no fronts");
 
 /**
  * The instance's objects the host's fronts among `values` stand for (see {@link hostFront}), for a change the host
- * stores them with on the instance: decided in the run first (each front must be one of the run running now), then
- * found on the instance by the function returned, which is called as the instance's code ({@link asInstance}) and
- * answers each front's object, or null when one stands for none (a front over a value only the run holds), in which
- * case the change stores nothing on the instance. A front from another run, or kept past its run, stands for none.
+ * stores them with on the instance: the fronts are collected first (any front the host holds, whatever run made it),
+ * then found on the instance by the function returned, which is called as the instance's code ({@link asInstance})
+ * and answers each front's object, or null when one stands for none (a front over a value only the run holds), in
+ * which case the change stores nothing on the instance. A front kept past its run, or made in another run of the
+ * instance, stands for the object the instance holds at its place. A front of another instance stands for that
+ * instance's object at its place, read as that instance's own code — or, when that instance holds none, as the front
+ * itself, like any foreign object: the write is never dropped.
  * @param {object} slothlet - The instance.
  * @param {ArrayLike<*>} values - The values.
  * @returns {(function(): (Map<object, object>|null))|null|symbol} The finder, null when a front stands for none, or
@@ -691,7 +694,6 @@ function instanceValues(slothlet, values) {
 				? WeakMapMethods.get(HOST_FRONT_PLACES, value)
 				: undefined;
 		if (place === undefined) continue;
-		if (place.slothlet !== slothlet) return null;
 		if (places === null) places = new Map();
 		MapMethods.set(places, value, place);
 	}
@@ -699,8 +701,19 @@ function instanceValues(slothlet, values) {
 	return () => {
 		const found = new Map();
 		for (let index = 0, list = mapEntriesToArray(places); index < list.length; index++) {
-			const object = list[index][1].locate();
-			if (object === null) return null;
+			const place = list[index][1];
+			// A front of another instance stands for that instance's object at its place, read as that instance's own.
+			const object = place.slothlet === slothlet ? place.locate() : asInstance(place.slothlet, () => place.locate());
+			if (object === null) {
+				// A front of the instance's whose object it no longer holds stands for none: the change stores nothing on
+				// the instance. One of another instance's whose object that instance no longer holds stands for none of
+				// that instance's either, so the change stores the front itself, like any foreign object.
+				if (place.slothlet !== slothlet) {
+					MapMethods.set(found, list[index][0], list[index][0]);
+					continue;
+				}
+				return null;
+			}
 			MapMethods.set(found, list[index][0], object);
 		}
 		return found;
@@ -765,7 +778,7 @@ const HOST_FRONT_OF = new WeakMap();
 
 /**
  * Where each of the host's fronts stands: `{ slothlet, current, locate, save }`. `current()`, read in the run, answers
- * whether the front's object is still the one the run running now holds there; `locate()`, read as the instance's code,
+ * whether the front's object is still the one the run running now holds there; `locate()`, read as its instance's code,
  * answers the instance's object the front stands for (null for none); `save(object)` saves that object for the runs
  * open before it changes.
  * @type {WeakMap<object, {slothlet: object, current: function(): boolean, locate: function(): (object|null), save: function(object): void}>}
@@ -1159,7 +1172,7 @@ function makeHostFront(slothlet, gate, place, copy) {
 			write(state, (object) => Reflect.deleteProperty(object, prop), []);
 			return Reflect.deleteProperty(state.target, prop);
 		},
-		...frontReads(now, copy)
+		...frontReads(now, copy, write)
 	};
 	front = enrollFront(copy, handler, route);
 	enterHostFront(front, copy, place, now);
@@ -1168,19 +1181,33 @@ function makeHostFront(slothlet, gate, place, copy) {
 
 /**
  * The traps a front answers what it stands for now with (see {@link frontNow}): what it has, its own keys and
- * descriptors. A member the front's own object holds fixed is answered from that object (a Proxy's invariants).
- * @param {function(): {target: object}} now - What the front stands for.
+ * descriptors, whether it is extensible, and its prototype. A member the front's own object holds fixed is answered
+ * from that object (a Proxy's invariants). The closings the host makes through the front (a `preventExtensions`, a
+ * `freeze`, a `setPrototypeOf`) are made on what it stands for, as its other writes are; the front's own target is
+ * closed with the stood-for object where it is a run's copy. Where it is a run's view it is never closed — the view's
+ * own keys answer no longer matches its empty target, so closing it would make every keys read of the front throw a
+ * Proxy-invariant `TypeError` (see `viewOf` in helpers/run-snapshot) — and the front's closings answer refused,
+ * `Object.preventExtensions` and `Object.freeze` on it throwing, while the stood-for object has taken the closing
+ * (see the `preventExtensions` trap).
+ * @param {function(): {target: object, current: boolean}} now - What the front stands for.
  * @param {object} own - The front's own object (the Proxy's target).
+ * @param {function({target: object, current: boolean}, function(object, Array<*>): *, Array<*>): Array<*>} write -
+ *   Makes a change on what the front stands for (see {@link makeHostFront}).
  * @returns {object} The traps.
  * @private
  */
-function frontReads(now, own) {
+function frontReads(now, own, write) {
+	// A run's view as the front's own target is never closed: its own keys answer comes from its content, its target
+	// holds none of those keys, and closed, a Proxy invariant would throw on every keys read of the front after.
+	const viewOwn = isRawRunView(own);
 	return {
 		__proto__: null,
 		has(target, prop) {
 			return Reflect.has(now().target, prop);
 		},
 		ownKeys() {
+			// A non-extensible target is answered with its own keys, exactly (a Proxy invariant).
+			if (!Reflect.isExtensible(own)) return Reflect.ownKeys(own);
 			const at = now().target;
 			if (at === own) return Reflect.ownKeys(own);
 			const keys = Reflect.ownKeys(at);
@@ -1197,6 +1224,43 @@ function frontReads(now, own) {
 			if (fixed !== undefined && !fixed.configurable) return fixed;
 			const descriptor = Reflect.getOwnPropertyDescriptor(now().target, prop);
 			return descriptor === undefined ? undefined : { __proto__: null, ...descriptor, configurable: true };
+		},
+		isExtensible() {
+			// What it stands for, as plain JS reads it — and the Proxy's own target answers the same (a Proxy
+			// invariant), so it is closed with the stood-for object. A run's view answers its own, which stays
+			// extensible (see the closings note above): the limit its fronts report by.
+			if (!Reflect.isExtensible(now().target) && !viewOwn && Reflect.isExtensible(own)) Reflect.preventExtensions(own);
+			return Reflect.isExtensible(own);
+		},
+		preventExtensions() {
+			const state = now();
+			// The stood-for object is closed, as the host's other writes through the front are made on it.
+			write(state, (object) => Reflect.preventExtensions(object), []);
+			// The front's own target is closed with the stood-for object where it can be (a run's copy). A run's view is
+			// never closed — its own keys answer would break, and a Proxy invariant would then throw on every keys read
+			// of the front after — so a front over a run's view answers refused, while the stood-for object has taken
+			// the closing: answering success takes the front's own target closed (a Proxy invariant).
+			if (viewOwn) {
+				if (state.target !== own && !isRawRunView(state.target)) Reflect.preventExtensions(state.target);
+				return false;
+			}
+			if (state.target !== own) Reflect.preventExtensions(state.target);
+			return Reflect.preventExtensions(own);
+		},
+		setPrototypeOf(target, prototype) {
+			const state = now();
+			write(state, (object) => Reflect.setPrototypeOf(object, prototype), []);
+			const done = Reflect.setPrototypeOf(state.target, prototype);
+			// A non-extensible target keeps the prototype it reports (a Proxy invariant).
+			if (done && !Reflect.isExtensible(own) && Reflect.getPrototypeOf(own) !== prototype) {
+				// A run's view closed can't take the prototype without breaking its own answer; refuse instead.
+				if (viewOwn) return false;
+				return Reflect.setPrototypeOf(own, prototype);
+			}
+			return done;
+		},
+		getPrototypeOf() {
+			return Reflect.getPrototypeOf(now().target);
 		}
 	};
 }
@@ -1248,7 +1312,7 @@ function makeHostObjectFront(slothlet, gate, place, view) {
 			write(state, (object) => Reflect.deleteProperty(object, prop), []);
 			return Reflect.deleteProperty(state.target, prop);
 		},
-		...frontReads(now, view)
+		...frontReads(now, view, write)
 	});
 	enterHostFront(front, view, place, now);
 	return front;
