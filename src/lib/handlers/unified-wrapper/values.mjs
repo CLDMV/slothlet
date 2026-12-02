@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T04:00:34-08:00 (1796212834)
+ *	@Last modified time: 2026-12-02T10:45:45-08:00 (1796237145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -604,6 +604,56 @@ const ENGINE_CONSTRUCTORS = new WeakSet();
 }
 
 /**
+ * The language's own members that read the object they run on through its own members, by function — `Object.prototype`'s
+ * `toString` and `toLocaleString`, a `Date`'s `toJSON` and `[Symbol.toPrimitive]`, a regular expression's `toString`,
+ * `flags` getter and its `Symbol.split`, `Symbol.search`, `Symbol.matchAll`, `Symbol.match` and `Symbol.replace`, an
+ * `Error`'s `toString`, and every generic method of `String.prototype` — from the captures (see {@link ENGINE_MEMBERS}).
+ * A member of theirs the language looks up on the object it runs on answers what a view's `get` hands out: the
+ * language's own members, captured. One a module replaced on a shared prototype never runs on the object behind a
+ * view, and the read answers as a read.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const VIEW_RECEIVER_MEMBERS = new WeakSet();
+
+/**
+ * The keys of each of the language's prototypes that read their receiver through its own members, by prototype.
+ * @type {ReadonlyMap<object, ReadonlySet<PropertyKey>>}
+ * @private
+ */
+const VIEW_RECEIVER_KEYS = mapFrom([
+	[Objects.prototype, setFrom(["toString", "toLocaleString"])],
+	[Date.prototype, setFrom(["toJSON", Symbol.toPrimitive])],
+	[RegExp.prototype, setFrom(["toString", "flags", Symbol.split, Symbol.search, Symbol.matchAll, Symbol.match, Symbol.replace])],
+	[Error.prototype, setFrom(["toString"])],
+	[
+		String.prototype,
+		setFrom(
+			filterList(
+				mapList(mapEntriesToArray(WeakMapMethods.get(ENGINE_MEMBERS, String.prototype)), (entry) => entry[0]),
+				(key) => key !== "toString" && key !== "valueOf" && key !== "length" && key !== Symbol.toPrimitive
+			)
+		)
+	]
+]);
+
+{
+	for (
+		let at = 0, protos = [Objects.prototype, Date.prototype, RegExp.prototype, Error.prototype, String.prototype];
+		at < protos.length;
+		at++
+	) {
+		const proto = protos[at];
+		const members = WeakMapMethods.get(ENGINE_MEMBERS, proto);
+		for (let ofIndex = 0, keys = setToArray(MapMethods.get(VIEW_RECEIVER_KEYS, proto)); ofIndex < keys.length; ofIndex++) {
+			const descriptor = MapMethods.get(members, keys[ofIndex]);
+			const fn = descriptor && ("value" in descriptor ? descriptor.value : descriptor.get);
+			if (typeof fn === "function") WeakSetMethods.add(VIEW_RECEIVER_MEMBERS, fn);
+		}
+	}
+}
+
+/**
  * Where a member a data object answers comes from, along its chain: the descriptor the language gave it when the
  * prototype holding it is one of {@link ENGINE_DATA_PROTOTYPES}, `null` for a member that prototype did not have then (a
  * module's addition), and `undefined` when no such prototype holds it.
@@ -616,8 +666,11 @@ function engineDescriptor(value, prop) {
 	for (let proto = value; proto !== null; proto = Reflect.getPrototypeOf(proto)) {
 		if (!hasOwn(proto, prop)) continue;
 		const members = WeakMapMethods.get(ENGINE_MEMBERS, proto);
-		if (members === undefined) return undefined;
-		return liveConstructor(proto, prop, MapMethods.get(members, prop)) ?? null;
+		if (members !== undefined) return liveConstructor(proto, prop, MapMethods.get(members, prop)) ?? null;
+		// A member the object holds of its own, or one a prototype that is no built-in's holds: read as it is.
+		if (proto === value) return undefined;
+		const other = otherRealmMembers(proto);
+		return other === null ? undefined : (MapMethods.get(other, prop) ?? null);
 	}
 	return undefined;
 }
@@ -767,8 +820,95 @@ function isNativeFunction(fn) {
 }
 
 /**
+ * The own members of another realm's built-in prototypes, by prototype, taken the first time a member is read off one
+ * (see {@link isEngineMember}): what the realm's language defined there, so a member a module puts in its place
+ * afterwards is no one's but theirs. A reader can change a realm's prototypes before it is first seen — a member it
+ * put there before is captured as it is, and the engine check decides it (see {@link otherRealmMemberIsEngine}).
+ * @type {WeakMap<object, Map<PropertyKey, PropertyDescriptor>>}
+ * @private
+ */
+const OTHER_REALM_MEMBERS = new WeakMap();
+
+/**
+ * The members of another realm's prototypes that read the object they run on through its own members, by function
+ * (see {@link OTHER_REALM_VIEW_RECEIVER_KEYS} and {@link otherRealmMembers}): they run with a view as their receiver,
+ * never the object, as their counterparts of this realm do.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const OTHER_REALM_VIEW_RECEIVERS = new WeakSet();
+
+/**
+ * The keys of each realm's prototypes that read the object they run on through its own members, by the name of the
+ * realm's constructor the prototype belongs to: the same members the views hold of this realm (see `views.mjs`'s
+ * `VIEW_RECEIVER_MEMBERS`).
+ * @type {ReadonlyMap<string, ReadonlySet<PropertyKey>>}
+ * @private
+ */
+const OTHER_REALM_VIEW_RECEIVER_KEYS = mapFrom([
+	["Object", setFrom(["toString", "toLocaleString"])],
+	["Date", setFrom(["toJSON", Symbol.toPrimitive])],
+	["Error", setFrom(["toString"])],
+	["RegExp", setFrom(["toString", "flags", Symbol.split, Symbol.search, Symbol.matchAll, Symbol.match, Symbol.replace])],
+	[
+		"String",
+		setFrom(
+			filterList(
+				mapList(mapEntriesToArray(WeakMapMethods.get(ENGINE_MEMBERS, String.prototype)), (entry) => entry[0]),
+				(key) => key !== "toString" && key !== "valueOf" && key !== "length" && key !== Symbol.toPrimitive
+			)
+		)
+	]
+]);
+
+/**
+ * The own members of a realm's built-in prototype, taken the first time any of them is read (see
+ * {@link OTHER_REALM_MEMBERS}), with the ones that read their receiver through its own members marked (see
+ * {@link OTHER_REALM_VIEW_RECEIVERS}).
+ * @param {object} proto - The prototype.
+ * @returns {Map<PropertyKey, PropertyDescriptor>|null} The members, or null when `proto` is not one a realm's
+ *   built-in holds (its constructor is not the realm's own native function).
+ * @private
+ */
+function otherRealmMembers(proto) {
+	const ctor = Reflect.getOwnPropertyDescriptor(proto, "constructor")?.value;
+	if (typeof ctor !== "function" || ctor.prototype !== proto || !isNativeFunction(ctor)) return null;
+	let members = WeakMapMethods.get(OTHER_REALM_MEMBERS, proto);
+	if (members === undefined) {
+		members = new Map();
+		const receivers = MapMethods.get(OTHER_REALM_VIEW_RECEIVER_KEYS, String(ctor.name));
+		for (let at = 0, keys = Reflect.ownKeys(proto); at < keys.length; at++) {
+			const key = keys[at];
+			const descriptor = Reflect.getOwnPropertyDescriptor(proto, key);
+			MapMethods.set(members, key, descriptor);
+			if (receivers !== undefined && SetMethods.has(receivers, key)) {
+				const fn = "value" in descriptor ? descriptor.value : descriptor.get;
+				if (typeof fn === "function") WeakSetMethods.add(OTHER_REALM_VIEW_RECEIVERS, fn);
+			}
+		}
+		WeakMapMethods.set(OTHER_REALM_MEMBERS, proto, members);
+	}
+	return members;
+}
+
+/**
+ * Whether the member another realm's prototype holds (see {@link otherRealmMembers}) is the realm's engine's own: a
+ * native-code function, judged by the captured `Function.prototype.toString`, no Proxy and no bound function — the
+ * same test the language's own statics are held to. Any other member is one a module put there, and runs with a view
+ * as its receiver, never the object.
+ * @param {PropertyDescriptor} descriptor - The member as the realm's prototype held it when it was first seen.
+ * @returns {boolean} Whether it is the engine's.
+ * @private
+ */
+function otherRealmMemberIsEngine(descriptor) {
+	const fn = "value" in descriptor ? descriptor.value : descriptor.get;
+	return typeof fn === "function" && isNativeFunction(fn);
+}
+
+/**
  * Whether the member `prop` a data object answers comes from the engine: the prototype in its chain that holds it is
- * one of {@link ENGINE_DATA_PROTOTYPES}.
+ * one of {@link ENGINE_DATA_PROTOTYPES}, or another realm's built-in prototype holding it as the realm's language
+ * defined it (see {@link otherRealmMembers}).
  * @param {object} value - The data object.
  * @param {PropertyKey} prop - The member's key.
  * @returns {boolean} Whether it is the engine's.
@@ -780,9 +920,13 @@ function isEngineMember(value, prop) {
 		// A member the language's prototype holds is the language's only if the language defined it there: one a module
 		// added since is the module's code.
 		if (SetMethods.has(ENGINE_DATA_PROTOTYPES, proto)) return MapMethods.has(WeakMapMethods.get(ENGINE_MEMBERS, proto), prop);
-		// Another realm's own prototype: its constructor is the engine's, never code a module wrote.
-		const ctor = Reflect.getOwnPropertyDescriptor(proto, "constructor")?.value;
-		return proto !== value && typeof ctor === "function" && ctor.prototype === proto && isNativeFunction(ctor);
+		// A member the object holds of its own is its own, as plain JS reads it.
+		if (proto === value) return false;
+		// Another realm's own prototype: its members are the engine's where the realm's language defined them, captured
+		// when one is first read.
+		const members = otherRealmMembers(proto);
+		const descriptor = members === null ? undefined : MapMethods.get(members, prop);
+		return descriptor !== undefined && otherRealmMemberIsEngine(descriptor);
 	}
 	return false;
 }
@@ -806,7 +950,12 @@ function isEngineMember(value, prop) {
 function isEngineAddedMember(value, prop) {
 	for (let proto = value; proto !== null; proto = Reflect.getPrototypeOf(proto)) {
 		if (!hasOwn(proto, prop)) continue;
-		return SetMethods.has(ENGINE_DATA_PROTOTYPES, proto) && !MapMethods.has(WeakMapMethods.get(ENGINE_MEMBERS, proto), prop);
+		if (SetMethods.has(ENGINE_DATA_PROTOTYPES, proto)) return !MapMethods.has(WeakMapMethods.get(ENGINE_MEMBERS, proto), prop);
+		// A member the object holds of its own is its own, as plain JS reads it.
+		if (proto === value) return false;
+		// One another realm's built-in prototype holds that is not the realm's engine's own (see isEngineMember): a
+		// module's, before or after the realm was first seen — it runs on the view, as one on this realm's does.
+		return otherRealmMembers(proto) !== null;
 	}
 	return false;
 }
@@ -2881,6 +3030,9 @@ export function ValuesLayer(Base) {
 					errorValue: isErrorValue,
 					engineMember: isEngineMember,
 					engineMemberValue,
+					engineDescriptor,
+					otherRealmViewReceivers: OTHER_REALM_VIEW_RECEIVERS,
+					viewReceiverMembers: VIEW_RECEIVER_MEMBERS,
 					engineOwnDescriptor,
 					engineAddedMember: isEngineAddedMember,
 					enginePrototypes: ENGINE_DATA_PROTOTYPES,

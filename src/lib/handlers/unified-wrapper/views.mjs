@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T04:00:34-08:00 (1796212834)
+ *	@Last modified time: 2026-12-02T10:45:45-08:00 (1796237145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -125,6 +125,9 @@ let runtime_unwrapClassInstance,
 	isEngineMember,
 	isEngineAddedMember,
 	ENGINE_DATA_PROTOTYPES,
+	engineDescriptor,
+	otherRealmViewReceivers,
+	viewReceiverMembers,
 	engineMemberValue,
 	engineIteratorNext,
 	engineSubarray,
@@ -657,6 +660,7 @@ function selfMemberOf(value, reader, slothlet, parts, prop, through) {
 	}
 	if (hasInternalSlots(value) && !WeakMapMethods.has(SELF_MEMBER_VIEWS, value))
 		return selfDataView(value, reader, slothlet, parts, through);
+
 	if (!isPlainMember(value)) return selfView(value, reader);
 	return selfMemberView(value, reader, slothlet, parts, through);
 }
@@ -703,6 +707,64 @@ function withReceiver(args, receiver) {
 	const passed = copyList(args);
 	passed[0] = receiver;
 	return passed;
+}
+
+/**
+ * Whether the engine's member `fn` is one that reads the object it runs on through its own members (see
+ * {@link VIEW_RECEIVER_MEMBERS}), as the language defines it: behind a registry wrapper included.
+ * @param {Function} fn - The member.
+ * @returns {boolean} Whether it runs with a view as its receiver.
+ * @private
+ */
+function viewReceiverMember(fn) {
+	return (
+		WeakSetMethods.has(viewReceiverMembers, fn) ||
+		WeakSetMethods.has(viewReceiverMembers, engineOf(fn)) ||
+		WeakSetMethods.has(otherRealmViewReceivers, fn) ||
+		WeakSetMethods.has(otherRealmViewReceivers, engineOf(fn))
+	);
+}
+
+/**
+ * The flag getters a regular expression's own `flags` getter reads, in the order the language answers them, and the
+ * letter each answers for.
+ * @type {ReadonlyArray<[string, string]>}
+ * @private
+ */
+const REGEXP_FLAG_PROPERTIES = [
+	["d", "hasIndices"],
+	["g", "global"],
+	["i", "ignoreCase"],
+	["m", "multiline"],
+	["s", "dotAll"],
+	["u", "unicode"],
+	["v", "unicodeSets"],
+	["y", "sticky"]
+];
+
+/**
+ * A fresh regular expression of the same pattern and flags as `value`, built with the constructor the language's own
+ * members answer for it and from what the language's own getters answer for its source and flags: the receiver a
+ * `Symbol.search` runs on when the read goes through a view. Its `lastIndex` moves — a search sets it to zero and
+ * puts back what it found — never touch the expression the view holds, and the read answers as the read of it does.
+ * @param {object} value - The regular expression.
+ * @returns {object|null} The fresh expression, or null when it cannot be built (the constructor is not one, or the
+ *   language's own construction refuses it).
+ * @private
+ */
+function regexpSearchMatcher(value) {
+	try {
+		const ctor = engineMemberValue(value, "constructor");
+		if (typeof ctor !== "function") return null;
+		const source = engineMemberValue(value, "source");
+		let flags = "";
+		for (let at = 0; at < REGEXP_FLAG_PROPERTIES.length; at++) {
+			if (engineMemberValue(value, REGEXP_FLAG_PROPERTIES[at][1])) flags += REGEXP_FLAG_PROPERTIES[at][0];
+		}
+		return new ctor(source, flags);
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -793,13 +855,16 @@ function readerMayWrite(slothlet, reader, parts) {
  * @param {object} slothlet - Instance the api belongs to.
  * @param {string[]} parts - The api path it was reached at.
  * @param {object} [through] - Record of the member or data view it was read through, if any.
+ * @param {boolean} [forced=false] - Hold the view whatever the reader's standing is now: for a member the object
+ *   holds fixed, so a grant the reader holds is judged as each operation through the view is made, not when it
+ *   was read.
  * @returns {object} The view.
  * @private
  */
-function selfDataView(value, reader, slothlet, parts, through) {
+function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 	// The host owns the whole tree: it is handed the value itself, as is a module that may change it.
 	if (reader === HOST_READER) return value;
-	if (reader !== UNATTRIBUTED_READER && readerMayWrite(slothlet, reader, parts)) return value;
+	if (!forced && reader !== UNATTRIBUTED_READER && readerMayWrite(slothlet, reader, parts)) return value;
 	let byReader = WeakMapMethods.get(SELF_DATA_VIEW_CACHE, value);
 	if (!byReader) {
 		byReader = new WeakMap();
@@ -945,6 +1010,16 @@ function selfDataView(value, reader, slothlet, parts, through) {
 		if (known?.fn === fn) return known.call;
 		const reads = isDataReader(raw, prop);
 		const compares = kind === "set" && SetMethods.has(SET_COMPARISONS, prop);
+		// A `search` runs on a fresh expression of the same pattern and flags, built from what the language's own
+		// getters answer (see regexpSearchMatcher): its `lastIndex` moves — it sets it to zero and puts back what it
+		// found — never touch the expression the view holds, and the read answers as the read of it does.
+		const searchOn = kind === "regexp" && prop === Symbol.search && reads ? regexpSearchMatcher(raw) : null;
+		// A member the language's own reads the object it runs on through its own members (see viewReceiverMember) runs
+		// with the view as its receiver, never the object: what it looks up on `this` answers what the view's `get`
+		// hands out — the language's own members, captured — so a member a module replaced on a shared prototype never
+		// runs on the object, and the read answers as a read (#981 review 14). Every other member needs the object
+		// itself.
+		const onReceiver = searchOn ?? (viewReceiverMember(fn) ? view : null);
 		const call = function (...args) {
 			if (!reads) assertWrite(null);
 			// A comparison runs on a copy holding what the set holds viewed: the set-like it is handed is the caller's,
@@ -978,7 +1053,8 @@ function selfDataView(value, reader, slothlet, parts, through) {
 			// a built-in's species or constructor is never handed the object's buffer.
 			if (prop === "subarray" && fn === engineMemberValue(raw, "subarray") && ArrayBuffers.isView(raw))
 				return result(engineSubarray(raw, passed));
-			return result(Reflect.apply(fn, isPromise ? viewedPromise() : raw, passed));
+			const receiver = isPromise ? viewedPromise() : (onReceiver ?? raw);
+			return result(Reflect.apply(fn, receiver, passed));
 		};
 		MapMethods.set(methods, prop, { fn, call });
 		return call;
@@ -991,7 +1067,10 @@ function selfDataView(value, reader, slothlet, parts, through) {
 		const known = MapMethods.get(addedMethods, prop);
 		if (known?.fn === fn) return known.call;
 		const call = function (...args) {
-			return result(Reflect.apply(fn, view, args));
+			// Called with another `this`, the member runs on that, as plain JS calls it: only a call whose receiver is the
+			// view (or none given) runs on the view.
+			const receiver = this === view || this === undefined ? view : this;
+			return result(Reflect.apply(fn, receiver, args));
 		};
 		MapMethods.set(addedMethods, prop, { fn, call });
 		return call;
@@ -1041,7 +1120,18 @@ function selfDataView(value, reader, slothlet, parts, through) {
 				// view as `this`, never the object.
 				const engine = isEngineMember(raw, prop);
 				const added = !engine && isEngineAddedMember(raw, prop);
-				const member = engine ? engineMemberValue(raw, prop) : Reflect.get(raw, prop, added ? view : raw);
+				// A getter the language's own defined that reads the object it runs on through its own members (a regular
+				// expression's `flags`, which reads the flag getters off it) runs on the view, so what it looks up answers
+				// what the view's `get` hands out — the language's own members, captured — and one a module replaced on a
+				// shared prototype never runs on the object (see viewReceiverMember, #981 review 14).
+				const descriptor = engine ? engineDescriptor(raw, prop) : undefined;
+				const getter = descriptor !== undefined && descriptor !== null && !("value" in descriptor) ? descriptor.get : null;
+				const member =
+					getter !== null && viewReceiverMember(getter)
+						? Reflect.apply(getter, view, [])
+						: engine
+							? engineMemberValue(raw, prop)
+							: Reflect.get(raw, prop, added ? view : raw);
 				if (sharedBuffer !== null && prop === "buffer") return held(member);
 				if (typeof member === "function" && prop !== "constructor") {
 					// The engine's own method runs on the object; one its module defined runs as a member view's call does.
@@ -3162,8 +3252,24 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		const value = leafValue !== null && leafValue !== undefined && isTerminalData(leafValue) ? leafValue : resolved;
 		// `__proto__` answering the prototype the view reports is no member: it answers what `Object.getPrototypeOf` does
 		// for the same reader, behind that read's checks, though the prototype of an error or a boxed primitive is itself
-		// data of that kind (#1125). Any other value read at `__proto__` is gated as any member.
-		if (prop === "__proto__" && value !== undefined && value === Reflect.getPrototypeOf(view)) return resolved;
+		// data of that kind (#1125). The read resolves what the object holds, and the view reports a prototype that is
+		// itself data as a view of it — the same answer either way, so the read of it answers what the view reports,
+		// never gated as the member read it is not (#981 review 14). Any other value read at `__proto__` is gated as any
+		// member.
+		if (prop === "__proto__" && value !== undefined) {
+			const reported = Reflect.getPrototypeOf(view);
+			// The view reports what the object holds as it is (a prototype the node was given, one of the language's):
+			// the read answers it as it is. The view reports a prototype that is itself data as a view of it: the read
+			// answers what the view reports, never gated as the member read it is not (#981 review 14).
+			if (value === reported) return resolved;
+			if (
+				reported !== undefined &&
+				reported !== null &&
+				WeakMapMethods.has(SELF_MEMBER_VIEWS, reported) &&
+				behindMemberView(reported) === value
+			)
+				return reported;
+		}
 		if (value !== undefined && isMember && isTerminalData(value)) {
 			// Terminal data read off a captured namespace: gate it against the module that captured
 			// it, using the same override the lazy waiting-proxy resolver uses for its own snapshot.
@@ -3191,21 +3297,25 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	};
 	// A prototype of the child's that is itself a built-in data object the module owns (a `Map` a holder inherits from)
 	// is handed out as a view that decides every use for whoever makes it now, never as the object itself (#981 review):
-	// the object behind it is the module's data as much as any member is. A prototype of the language's own
+	// the object behind it is the module's data as much as any member is. A plain object of the module's is the owner's
+	// data reached at the holder's path, so it is handed out as a member read at that path hands one out, its writes
+	// answering for the reader's rules as a member's do (#981 review 14). A prototype of the language's own
 	// (`Map.prototype` itself, and the boxed primitives', which are data of their kind) is answered as it is. What the
 	// shadow holds closed is the view itself; what an open view reports is the view for whoever reads it now.
-	const shownPrototype = (proto) =>
-		proto === null || dataKind(proto) === null || SetMethods.has(ENGINE_DATA_PROTOTYPES, proto)
-			? proto
-			: selfDataView(proto, UNATTRIBUTED_READER, inner.____slothlet, apiPathParts(inner));
+	const shownPrototype = (proto) => {
+		if (proto === null || SetMethods.has(ENGINE_DATA_PROTOTYPES, proto)) return proto;
+		if (dataKind(proto) === null) return proto;
+		return selfDataView(proto, capturedCaller, inner.____slothlet, apiPathParts(inner));
+	};
 	// The value the shadow holds for a member: a child node as its view, a built-in data object as a view of it at the
-	// member's path, anything else as it is. For a member the object holds fixed (a frozen holder's), the view is an
-	// unattributed reader's: it is never the object itself, and a write through it is judged as the module executing
-	// makes it, so the member answers for the rules of the moment whoever reads it — the engine checks the view's
-	// answers against the shadow, which holds the view. For a member the object can still write, the view is the
-	// caller's, as a read of an unfrozen member hands it out: a module that may write the path is handed the object
-	// itself. The read gate is no transformation of the value, so it stays with each read (see get) rather than with
-	// the mirroring.
+	// member's path, anything else as it is. For a member the object holds fixed (a frozen holder's), the view is its
+	// reader's and is held so whatever the reader's standing is now: every operation through it is judged for the
+	// module that read it and the one executing — a view is its reader's, so a write another module's code makes
+	// through it has to be the reader's to make as well, and a grant the reader holds is checked as each operation is
+	// made. The owner keeps the object itself: its ownership does not change while it is mounted, as its direct
+	// reference does not. For a member the object can still write, the view is the caller's, as a read of an unfrozen
+	// member hands it out: a module that may write the path is handed the object itself. The read gate is no
+	// transformation of the value, so it stays with each read (see get) rather than with the mirroring.
 	const shownValue = (value, prop, descriptor = null) => {
 		const held = resolveWrapper(value);
 		if (held !== null) return capturedView(value, capturedCaller, gated, ceiling);
@@ -3214,8 +3324,11 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			// per-use view is a view of the rules, and there are none of them to hold.
 			if (!inner.____slothlet.handlers.apiManager.ownershipEnforced()) return value;
 			const fixed = descriptor !== null && !descriptor.configurable && "value" in descriptor && !descriptor.writable;
-			const reader = fixed ? UNATTRIBUTED_READER : capturedCaller;
-			return selfDataView(value, reader, inner.____slothlet, concatLists(apiPathParts(inner), [String(prop)]));
+			const parts = concatLists(apiPathParts(inner), [String(prop)]);
+			// The owner keeps the real object: it owns the member's path, and that ownership cannot be revoked while the
+			// module is mounted — native code taking the object works for it as its direct reference does (#981 review).
+			if (fixed && capturedCaller && inner.____slothlet.handlers.apiManager.ownsPath(parts, capturedCaller)) return value;
+			return selfDataView(value, capturedCaller, inner.____slothlet, parts, undefined, fixed);
 		}
 		return value;
 	};
@@ -3470,9 +3583,12 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				// the module owns, which is handed out as a view of it (see shownPrototype, #981 review).
 				if (Reflect.isExtensible(shadow)) {
 					const proto = Reflect.getPrototypeOf(child);
-					// An open view reports the prototype as a read of the member would hand it: a module that may write the
-					// path is handed the object itself. One that is itself a built-in data object the module owns is handed
-					// out as a view of it (see shownPrototype, #981 review).
+					// A prototype is no member of its own: a plain object holder's own prototype is the owner's data reached
+					// at the holder's path, so it is handed out as a member read at that path hands one out, and its writes
+					// answer for the reader's rules as a member's do (#981 review 14). The prototype of a class or an
+					// instance, and one the node was given, is the module's own as plain JS hands it; one that is itself a
+					// built-in data object the module owns is handed out as a view of it (see shownPrototype, #981 review);
+					// one of the language's is answered as it is.
 					return dataKind(proto) === null || SetMethods.has(ENGINE_DATA_PROTOTYPES, proto) ? shownValue(proto) : shownPrototype(proto);
 				}
 				// A closed view reports what its shadow holds, the module's own prototype for an emitter of its own: reaching it
@@ -3753,6 +3869,9 @@ export function ViewsLayer(Base) {
 					isEngineAddedMember = methods.is.engineAddedMember;
 					ENGINE_DATA_PROTOTYPES = methods.is.enginePrototypes;
 					engineMemberValue = methods.is.engineMemberValue;
+					engineDescriptor = methods.is.engineDescriptor;
+					otherRealmViewReceivers = methods.is.otherRealmViewReceivers;
+					viewReceiverMembers = methods.is.viewReceiverMembers;
 					engineIteratorNext = methods.is.engineIteratorNext;
 					engineSubarray = methods.is.engineSubarray;
 					isPrototypeHandle = methods.is.prototypeHandle;
