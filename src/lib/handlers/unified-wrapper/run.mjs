@@ -97,7 +97,7 @@ import {
 	declaresPrivate,
 	anyRunOpen
 } from "#helpers/run-snapshot";
-import { RUN_COPY, RUN_SELF } from "#helpers/flow-stores";
+import { IN_BUILD, RUN_COPY, RUN_SELF } from "#helpers/flow-stores";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
@@ -544,8 +544,11 @@ function asRunView(access) {
 function hostOnInstance(slothlet, gate) {
 	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
 	// A build (the run's tree being made, and what the run kept written into it) and the framework's own changes are not
-	// the host's.
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return false;
+	// the host's. A run's copy of a tree is made, and what was written into the tree it copies carried into it, before the
+	// operation that asked for it counts as the framework's (see asFrameworkOp), and outside the loader's own depth: its
+	// build mark tells it apart. A nested run's record reads its parent's tree, so without it the build of the nested
+	// run's tree would pass for the host's change, and its writes would reach the instance.
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) || slothlet[IN_BUILD]?.() === true) return false;
 	const record = runningRecord(slothlet);
 	if (record === null || record.values === null || record.values === undefined) return false;
 	// The framework's own operations in the run (an add, a remove, a reload) read and change the run's tree through the

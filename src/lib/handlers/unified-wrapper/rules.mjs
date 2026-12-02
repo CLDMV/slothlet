@@ -2070,7 +2070,7 @@ function hostChangeNode(wrapper) {
 	const internal = wrapper.____slothletInternal;
 	if (internal.invalid === true || internal.removed === true) return 0;
 	// The framework's own write onto the node (a copy's build carrying what was written into the tree it copies) is never
-	// the host's, whichever run the code running is taken to be in.
+	// the host's, whichever run the code running is in (a build is told apart in hostOnInstance as well).
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return 0;
 	// The framework's own namespace (`api.slothlet`) is the run's, as the root reads it (see hostRootTraps).
 	const apiPath = internal.apiPath;
