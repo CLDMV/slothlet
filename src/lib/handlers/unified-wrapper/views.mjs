@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T04:01:55-08:00 (1796126515)
+ *	@Last modified time: 2026-12-02T00:11:35-08:00 (1796199095)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -713,6 +713,9 @@ const SELF_DATA_VIEW_CACHE = new WeakMap();
 /**
  * Whether the engine's method `name` of the data object `value` only reads it: on its kind's list, or every
  * object's; a `Date`'s `get…` and `to…` methods and its primitive conversion; a `DataView`'s `get…` methods.
+ * A regular expression's `exec`, `test` and `Symbol` methods the language's string methods hand to it move
+ * `lastIndex` as using a global (`g`) or sticky (`y`) one does, so on such an expression they are writes, as a
+ * `lastIndex` write is; on one with neither flag they only read it.
  * @param {object} value - The data object.
  * @param {PropertyKey} name - The method's key.
  * @returns {boolean} Whether calling it only reads the object.
@@ -730,6 +733,13 @@ function isDataReader(value, name) {
 	if (kind === "typedarray") return SetMethods.has(TYPED_ARRAY_READERS, name);
 	// A boxed primitive never changes: every method of its kind reads it.
 	if (kind === "boxed") return true;
+	if (kind === "regexp") {
+		const readers = MapMethods.get(DATA_READERS, kind);
+		if (!readers || !SetMethods.has(readers, name)) return false;
+		// The flags read through the language's own getters as they were captured (see engineMemberValue): reading
+		// them runs nothing of a module's, whoever has put what on the prototype since.
+		return !(engineMemberValue(value, "global") || engineMemberValue(value, "sticky"));
+	}
 	{
 		const readers = MapMethods.get(DATA_READERS, kind);
 		return readers ? SetMethods.has(readers, name) : false;
@@ -3146,9 +3156,18 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		if (resolveWrapper(resolved) === null) return resolved;
 		return capturedView(resolved, capturedCaller, gated, ceiling);
 	};
-	// The value the shadow holds for a fixed member: a child node as its view, anything else as it is. The read gate
-	// is no transformation of the value, so it stays with each read (see get) rather than with the mirroring.
-	const shownValue = (value) => (resolveWrapper(value) === null ? value : capturedView(value, capturedCaller, gated, ceiling));
+	// The value the shadow holds for a fixed member: a child node as its view, a built-in data object as the reader's
+	// view of it at the member's path (as a read of an unfrozen member hands it out, so a member the object holds
+	// fixed answers what it would unfrozen, and the invariant the engine checks the view's answers by compares
+	// against the shadow, which holds the view), anything else as it is. The read gate is no transformation of the
+	// value, so it stays with each read (see get) rather than with the mirroring.
+	const shownValue = (value, prop) => {
+		const held = resolveWrapper(value);
+		if (held !== null) return capturedView(value, capturedCaller, gated, ceiling);
+		if (prop !== undefined && dataKind(value) !== null)
+			return selfDataView(value, capturedCaller, inner.____slothlet, concatLists(apiPathParts(inner), [String(prop)]));
+		return value;
+	};
 	// An array's `length` is its shape, not a member it holds: mirrored as it is, never refused.
 	const isMemberRead = (key, descriptor) => descriptor && "value" in descriptor && !(key === "length" && Arrays.isArray(child));
 	// The child's descriptor of a member as the child holds it, whoever is reading. The shadow holds what the node
@@ -3187,7 +3206,9 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		// A fixed member keeps what it holds; one the child can still write is refreshed with its value now.
 		if (held && !held.configurable && !("value" in held && held.writable)) return held;
 		const shown =
-			"value" in descriptor && !descriptor.writable ? { __proto__: null, ...descriptor, value: shownValue(descriptor.value) } : descriptor;
+			"value" in descriptor && !descriptor.writable
+				? { __proto__: null, ...descriptor, value: shownValue(descriptor.value, prop) }
+				: descriptor;
 		Reflect.defineProperty(shadow, prop, shown);
 		return shown;
 	};
@@ -3205,7 +3226,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			const descriptor = rawDescriptor(key);
 			const shown =
 				"value" in descriptor && !descriptor.writable
-					? { __proto__: null, ...descriptor, value: shownValue(descriptor.value) }
+					? { __proto__: null, ...descriptor, value: shownValue(descriptor.value, key) }
 					: descriptor;
 			Reflect.defineProperty(shadow, key, shown);
 		}
@@ -3389,6 +3410,8 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			},
 			getPrototypeOf() {
 				mirrorClosed();
+				// A prototype is no member of its own: handed out as it is (a data kind the value's prototype is is no
+				// member's view, see shownValue).
 				if (Reflect.isExtensible(shadow)) return shownValue(Reflect.getPrototypeOf(child));
 				// A closed view reports what its shadow holds, the module's own prototype for an emitter of its own: reaching it
 				// is checked as a call of the node, for the module holding the view (#632).
@@ -3414,7 +3437,20 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				// A definition that changes nothing (freezing an already frozen node) is no write of the reader's (#667): it goes
 				// on to the node, which decides whether it changes what the node holds.
 				mirrorClosed();
-				if (Reflect.isExtensible(shadow) || !isUnchangingDefinition(shadow, prop, descriptor)) refuseWithoutStanding(prop);
+				// A member the child holds fixed is defined with what the child holds: the descriptor the caller gives
+				// may hold the view the shadow reports for it (see shownValue), which stands for that value, or the
+				// value itself; either way the definition changes nothing the child could take a write to.
+				const fixed = "value" in descriptor ? Reflect.getOwnPropertyDescriptor(shadow, prop) : undefined;
+				const fixedMember = fixed !== undefined && !fixed.configurable && "value" in fixed && !fixed.writable;
+				if (
+					Reflect.isExtensible(shadow) ||
+					!(isUnchangingDefinition(shadow, prop, descriptor) || (fixedMember && isUnchangingDefinition(child, prop, descriptor)))
+				)
+					refuseWithoutStanding(prop);
+				if (fixedMember && fixed.value === descriptor.value) {
+					const asHeld = rawDescriptor(prop);
+					if (asHeld !== undefined && "value" in asHeld) descriptor = { __proto__: null, ...descriptor, value: asHeld.value };
+				}
 				// A closed shadow lists an inspect hook even for a child that holds none (see ownKeys), such as a lazy node
 				// not loaded yet, which could not define one: freezing the view fixes the shadow's own there.
 				if (prop === util.inspect.custom && !Reflect.isExtensible(shadow) && !rawDescriptor(prop)) {

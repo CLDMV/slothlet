@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:17:24-08:00 (1796120244)
+ *	@Last modified time: 2026-12-02T00:11:34-08:00 (1796199094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -414,8 +414,9 @@ function dataKind(value) {
 /**
  * The methods of each kind of data object that only read it (#625). Every other method the engine gives the kind,
  * one it adds later included, counts as a write when called through a view: a method changing the object
- * cannot slip past by being new. `RegExp#exec` and `#test` move `lastIndex` as using a regular expression does,
- * and are use.
+ * cannot slip past by being new. `RegExp#exec`, `#test` and the `Symbol` methods the language's string methods
+ * hand to a regular expression move `lastIndex` as using a global or sticky one does, so through a view they
+ * are writes on such an expression and reads on one with neither flag (see {@link isDataReader}).
  * @type {Array<[Function, ReadonlySet<string|symbol>]>}
  * @private
  */
