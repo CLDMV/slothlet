@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:23:45-08:00 (1796167425)
+ *	@Last modified time: 2026-12-02T03:54:01-08:00 (1796212441)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,14 +22,20 @@
 import util from "node:util";
 
 /**
- * Fresh values: a `Map`, a `Set`, a `Map` holding a `Map`, and a `Uint8Array`.
- * @returns {{map: Map, set: Set, outer: Map, bytes: Uint8Array}} The values.
+ * Fresh values: a `Map`, a `Set`, a `Map` holding a `Map`, a `Map` holding a plain object and an array, an array at
+ * the path itself, and a `Uint8Array`.
+ * @returns {{map: Map, set: Set, outer: Map, holder: Map, list: Array<number>, bytes: Uint8Array}} The values.
  */
 export function makeValues() {
 	return {
 		map: new Map([["a", 1]]),
 		set: new Set(["s"]),
 		outer: new Map([["inner", new Map([["q", 1]])]]),
+		holder: new Map([
+			["o", { x: 1 }],
+			["arr", [1, 2]]
+		]),
+		list: [1, 2, 3],
 		bytes: new Uint8Array([1, 2, 3, 4])
 	};
 }
@@ -50,8 +56,9 @@ const isProxy = (value) => value !== null && (typeof value === "object" || typeo
  */
 function label(holder, value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
-	for (const name of ["map", "set", "outer", "bytes", "other"]) if (holder[name] === value) return `<${name}>`;
+	for (const name of ["map", "set", "outer", "holder", "list", "bytes", "other"]) if (holder[name] === value) return `<${name}>`;
 	if (value === holder.outer.get("inner")) return "<inner>";
+	if (value === holder.holder.get("o")) return "<o>";
 	return isProxy(value) ? "<proxy>" : "<object>";
 }
 

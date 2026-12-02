@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:41:22-08:00 (1796110882)
+ *	@Last modified time: 2026-12-02T00:55:55-08:00 (1796201755)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -501,6 +501,15 @@ function moduleObjectFor(wrapper, value, asMember) {
  * @private
  */
 const MODULE_OBJECT_KEYS = new WeakMap();
+
+/**
+ * Whether a call on a node may have left a module's own exported object changed (#757), by the node: a node whose path
+ * holds one fronting a module object is, and the answer is made once per node, whose path and module object do not
+ * change (see {@link UnifiedWrapper.___frontsDirty}).
+ * @type {WeakMap<object, boolean>}
+ * @private
+ */
+const FRONTS_DIRTY = new WeakMap();
 
 /**
  * The members a module's object has held since slothlet first built a node from it (see {@link MODULE_OBJECT_KEYS}).
@@ -1659,6 +1668,36 @@ export function NodesLayer(Base) {
 			}
 
 			/**
+			 * Whether a call that is settling on this node may have left a module's own exported object changed (#757): a
+			 * node on this node's path fronts one, and the module's own code may mutate it where slothlet sees it only when
+			 * the node is next read. The host's fronts cache what they stand for by the structure version (see `pathPlace`
+			 * in run), so a caller that ran such a call bumps it when the call settles.
+			 * @returns {boolean} True when the structure version is to be bumped.
+			 * @private
+			 */
+			___frontsDirty() {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/nodes", import.meta.url);
+				const wrapper = this;
+				const known = WeakMapMethods.get(FRONTS_DIRTY, wrapper);
+				if (known !== undefined) return known;
+				const slothlet = wrapper.____slothlet;
+				const path = String(wrapper.____slothletInternal.apiPath ?? "");
+				let answer = false;
+				// Whether the walk found the nodes on the path: a node still being built is not in the api yet, and the
+				// answer is not made until it is, so nothing is kept for it.
+				let found = false;
+				const segments = splitText(path, ".");
+				for (let depth = segments.length; depth > 0 && !answer; depth--) {
+					const node = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, depth), "."));
+					if (node === null || node === undefined) continue;
+					found = true;
+					if (moduleObjectOf(node) !== null) answer = true;
+				}
+				if (found) WeakMapMethods.set(FRONTS_DIRTY, wrapper, answer);
+				return answer;
+			}
+
+			/**
 			 * Bring one member a node fronts in step with the module's own object (#757): the module may change its object
 			 * itself after the node was built (`config.port = 90` in its own code), and a read through the node gives what the
 			 * object holds, as a read of the object does. A member the module replaced is adopted again, as the build adopts
@@ -1692,6 +1731,9 @@ export function NodesLayer(Base) {
 					SetMethods.delete(seen, key);
 					const displaced = "value" in mine ? resolveWrapper(mine.value) : null;
 					if (displaced) displaced.___retireChanges();
+					// A member the node answered by is gone from the module's own object: the host's fronts cache what they
+					// stand for by the tree and the structure version (see `pathPlace` in run).
+					wrapper.____slothlet._bumpFrontEpoch();
 					Reflect.deleteProperty(wrapper, key);
 					if (internal.readOnlyKeys) SetMethods.delete(internal.readOnlyKeys, key);
 					return;
@@ -1701,11 +1743,17 @@ export function NodesLayer(Base) {
 				SetMethods.add(seen, key);
 				if (mine !== undefined && holdsModuleMember(mine, held)) return;
 				if (!("value" in held)) {
+					// A member the node answers by took the module's own object's: the host's fronts cache what they stand
+					// for by the tree and the structure version (see `pathPlace` in run).
+					wrapper.____slothlet._bumpFrontEpoch();
 					defineAdoptedAccessor(wrapper, key, held);
 					return;
 				}
 				const value = held.value;
 				let stored = value;
+				// A member the node answers by took the module's own object's: the host's fronts cache what they stand for
+				// by the tree and the structure version (see `pathPlace` in run).
+				wrapper.____slothlet._bumpFrontEpoch();
 				if (
 					value !== null &&
 					(typeof value === "object" || typeof value === "function") &&

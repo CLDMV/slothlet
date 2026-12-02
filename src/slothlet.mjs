@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:25:14-08:00 (1796167514)
+ *	@Last modified time: 2026-12-02T03:55:22-08:00 (1796212522)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -174,7 +174,8 @@ const {
 	rootProxy,
 	rootWrites,
 	keepRootWrites,
-	checkpointLoaded
+	checkpointLoaded,
+	refreshFrontStood
 } = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
@@ -939,6 +940,9 @@ class Slothlet {
 		this._runRestarts = 0;
 		// The epoch of the tree this set answers from: the live one for the instance, a copy's own for a run's tree.
 		this._treeEpoch = 0;
+		// The version of what the trees hold at their paths, bumped by `_bumpFrontEpoch()`: the host's fronts cache what
+		// they stand for by it and the tree they read (see `pathPlace` in handlers/unified-wrapper/run).
+		this._frontEpoch = 0;
 		// For a copy kept for runs when the instance changed the tree they started on, that tree's epoch: its nodes answer
 		// as themselves to those runs while they stand (see Slothlet#copyForSharers). Null for every other set.
 		this._startTreeEpoch = null;
@@ -2091,6 +2095,10 @@ class Slothlet {
 				this.#reloadWindow = null;
 				window.finish();
 			}
+			// The tree swapped in (or kept, on a failure) is final, and code that ran as it was built may have read a
+			// front of it: their cached answers are of the tree as it stood mid-build, so none is kept past the reload
+			// (see `pathPlace` in handlers/unified-wrapper/run).
+			this._bumpFrontEpoch();
 		}
 		// A reload of an instance that had shut down brings it back: its subscribers released what they held at `shutdown`,
 		// and are told it is up again, once the new copy is in place. A reload of a live instance is the same instance
@@ -2433,6 +2441,8 @@ class Slothlet {
 	 * @private
 	 */
 	#writeField(field, value) {
+		// A set written here can be a tree swapped in (see `this.api = …` in a build): the fronts' cache answers by it.
+		this._bumpFrontEpoch();
 		const mark = currentBuildMark(this);
 		const instance = mark !== undefined && this.#inInstanceWork(mark);
 		const next = mark === undefined || instance ? null : this.#buildNext(mark);
@@ -2856,6 +2866,19 @@ class Slothlet {
 	}
 
 	/**
+	 * Note a change that can change what a tree holds at a path: a member written, defined or deleted on a tree, a
+	 * prototype set on one of its nodes or on the root, a tree built or swapped in, an api object replaced, or a lazy
+	 * node's implementation applied. The host's fronts cache what they stand for by this version and the tree they read
+	 * (see `pathPlace` in handlers/unified-wrapper/run), so the next read of one walks its path again instead of
+	 * answering what it cached, and no read answers differently than it would uncached.
+	 * @returns {void}
+	 * @internal
+	 */
+	_bumpFrontEpoch() {
+		this._frontEpoch = (this._frontEpoch | 0) + 1;
+	}
+
+	/**
 	 * The copy record of a run opened in a run that holds a fork (see `copyForRun` in `helpers/flow-stores`): it starts
 	 * with a copy of the parent's handlers namespace, so neither run's later writes reach the other.
 	 * @param {object} parent - The parent run's record.
@@ -3055,6 +3078,9 @@ class Slothlet {
 				kept.users++;
 			}
 		} finally {
+			// The tree built is in place, and code that ran as it was built may have read a front of it: their cached
+			// answers are of the tree as it stood mid-build, so none is kept past the build (see `pathPlace`).
+			this._bumpFrontEpoch();
 			holder.treeBusy = null;
 			release();
 		}
@@ -4480,6 +4506,10 @@ class Slothlet {
 		} finally {
 			this._restarting = false;
 			if (patchToken !== null) releasePatches(patchToken);
+			// The tree swapped in (or kept, on a failure) is final, and code that ran as it was built may have read a
+			// front of it: their cached answers are of the tree as it stood mid-build, so none is kept past the restart
+			// (see `pathPlace` in handlers/unified-wrapper/run).
+			this._bumpFrontEpoch();
 			// The runs open across the restart, kept by the teardown, run on under the instance's ID now. A rebuild that
 			// failed has moved the instance to its new ID too (load() claims it before any module loads): without the move,
 			// those runs would name an ID with no store, and be read as no flow of the instance.
@@ -4701,6 +4731,11 @@ class Slothlet {
 		this.#patchHolder = null;
 		if (patchHolder !== null) releasePatches(patchHolder);
 		if (typeof this.instanceID === "string" && this.instanceID !== patchHolder) releasePatches(this.instanceID);
+
+		// Every front of the host's still alive records the object of the instance's at its path now (see frontNow in
+		// handlers/unified-wrapper/run): what it answers once the instance is gone, whatever was replaced at its path
+		// without the front reading it since.
+		refreshFrontStood(this);
 
 		// From here on, an api node a module was handed reads nothing for it (see refuseEndedAccess): the context
 		// and the permission rules its accesses were decided against go now. A restart brings the instance back.

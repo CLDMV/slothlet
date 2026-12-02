@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:24:57-08:00 (1796167497)
+ *	@Last modified time: 2026-12-01T21:27:24-08:00 (1796189244)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3600,8 +3600,14 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
-		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+		try {
+			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+		} finally {
+			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
+			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
+			this.slothlet?._bumpFrontEpoch();
+		}
 	}
 
 	/**
@@ -5214,8 +5220,14 @@ export class ApiManager extends ComponentBase {
 	 * await manager.removeApiComponent("plugins-core", { scopedApiPath: "plugins.tools" }); // just that node
 	 */
 	async removeApiComponent(pathOrModuleId, options = {}) {
-		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#removeApiComponentNow(pathOrModuleId, options));
+		try {
+			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#removeApiComponentNow(pathOrModuleId, options));
+		} finally {
+			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
+			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
+			this.slothlet?._bumpFrontEpoch();
+		}
 	}
 
 	/**
@@ -6013,8 +6025,14 @@ export class ApiManager extends ComponentBase {
 	 * await manager.reloadApiComponent({ apiPath: "plugins" });
 	 */
 	async reloadApiComponent(params) {
-		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadApiComponentNow(params));
+		try {
+			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadApiComponentNow(params));
+		} finally {
+			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
+			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
+			this.slothlet?._bumpFrontEpoch();
+		}
 	}
 
 	/**

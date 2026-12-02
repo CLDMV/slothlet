@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T03:42:30-08:00 (1796125350)
+ *	@Last modified time: 2026-12-02T00:55:56-08:00 (1796201756)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2290,6 +2290,9 @@ export function TrapsLayer(Base) {
 				const applyTrap = (target, thisArg, args, ___gatePassed = false, ___gateEntry = null) => {
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
 					const wrapperInternal = wrapper.____slothletInternal;
+					// Whether the call may leave a module's own exported object changed (#757): the structure version the
+					// host's fronts cache by is bumped when the call settles or throws (see `pathPlace` in run).
+					const frontsBump = wrapper.___frontsDirty();
 					// An identity handed over for this call (see applyWithEntry) is taken once, as the trap starts, before
 					// any code this call runs. One handed for another node's call is dropped: it reaches no call made later.
 					let ___handed = null;
@@ -2490,7 +2493,9 @@ export function TrapsLayer(Base) {
 										throw new wrapper.____SlothletError("API_PATH_NOT_CALLABLE", { path: segmentsOf(___path), received: typeof impl });
 									}
 									settled = raw && typeof raw === "object" && typeof raw.then === "function" ? await raw : raw;
+									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 								} catch (error) {
+									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 									// Target failure: same error-hook + suppression semantics as the sync path. Read as the target (#599).
 									const failure = wrapper.___readTargetFailure(error);
 									const originalError = failure.originalError();
@@ -2585,42 +2590,46 @@ export function TrapsLayer(Base) {
 											if (typeof impl === "function") {
 												if (wrapper.____slothlet.contextManager) {
 													// rawErrors: a leaf's throw is application data — never re-typed (#252).
-													resolve(
-														wrapper.____slothlet.contextManager.runInContext(
-															wrapper.____instanceID,
-															impl,
-															effectiveThisArg,
-															args,
-															wrapper,
-															true,
-															false,
-															null,
-															___entryIdentity,
-															true
-														)
+													const answered = wrapper.____slothlet.contextManager.runInContext(
+														wrapper.____instanceID,
+														impl,
+														effectiveThisArg,
+														args,
+														wrapper,
+														true,
+														false,
+														null,
+														___entryIdentity,
+														true
 													);
+													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+													resolve(answered);
 												} else {
-													resolve(FunctionMethods.apply(impl, effectiveThisArg, args));
+													const answered = FunctionMethods.apply(impl, effectiveThisArg, args);
+													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+													resolve(answered);
 												}
 											} else if (impl && typeof impl === "object" && typeof impl.default === "function") {
 												if (wrapper.contextManager) {
 													// rawErrors: a leaf's throw is application data — never re-typed (#252).
-													resolve(
-														wrapper.contextManager.runInContext(
-															wrapper.____instanceID,
-															impl.default,
-															impl,
-															args,
-															wrapper,
-															true,
-															false,
-															null,
-															___entryIdentity,
-															true
-														)
+													const answered = wrapper.contextManager.runInContext(
+														wrapper.____instanceID,
+														impl.default,
+														impl,
+														args,
+														wrapper,
+														true,
+														false,
+														null,
+														___entryIdentity,
+														true
 													);
+													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+													resolve(answered);
 												} else {
-													resolve(FunctionMethods.apply(impl.default, impl, args));
+													const answered = FunctionMethods.apply(impl.default, impl, args);
+													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+													resolve(answered);
 												}
 											} else {
 												reject(
@@ -2702,6 +2711,10 @@ export function TrapsLayer(Base) {
 							});
 						}
 
+						// The call's synchronous part is done: what a module's own object may have been left as is set, so the
+						// structure version the host's fronts cache by is bumped now, and again when an async result settles.
+						if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+
 						// Check if result is a Promise (async function). A promise of the engine's own is reacted to with the language's
 						// `then`, as `await` reacts to it, so a `then` module code put on `Promise.prototype` never sees it.
 						const enginePromise = isEnginePromise(result);
@@ -2710,10 +2723,12 @@ export function TrapsLayer(Base) {
 							isAsync = true;
 							// With no hook to run and no error to suppress, a reaction would hand on what the call settles with as it is.
 							// A promise the runtime made for the call already settles that way, with the `Promise` taken at load: it is
-							// handed on as it is.
+							// handed on as it is. A call that may have left a module's own object changed is reacted to all the same,
+							// so the structure version is bumped once it settles (see `pathPlace` in run).
 							if (
 								enginePromise &&
 								!hasHooks &&
+								!frontsBump &&
 								wrapper.____slothlet.config?.hook?.errors !== "suppress" &&
 								wrapper.____slothlet.contextManager?.ownsResult?.(result)
 							)
@@ -2730,6 +2745,7 @@ export function TrapsLayer(Base) {
 							)(
 								(resolvedResult) => {
 									try {
+										if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 										// Execute after hooks synchronously with resolved value
 										if (hasHooks) {
 											const afterResult = reportedByHooks(() =>
@@ -2765,6 +2781,7 @@ export function TrapsLayer(Base) {
 									}
 								},
 								(error) => {
+									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 									// Async function error, classified as the target before anything reads it (#599)
 									if (hasHooks) {
 										const failure = wrapper.___readTargetFailure(error);
@@ -2798,6 +2815,7 @@ export function TrapsLayer(Base) {
 						}
 						return finalResult;
 					} catch (error) {
+						if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 						// Synchronous error (from before hook or function)
 						lastSyncError = error; // Flag for finally block
 						syncThrew = true;
@@ -3340,6 +3358,8 @@ export function TrapsLayer(Base) {
 				 * Allows attaching properties directly to callable proxies.
 				 */
 				const setTrap = (target, prop, value) => {
+					// A member written can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+					wrapper.____slothlet._bumpFrontEpoch();
 					// A view `self` handed out stands for its node: the node is what is stored (#625).
 					value = unwrapSelfView(value);
 					// A value another module or the host writes onto the node is theirs, handed to this one (#597).
@@ -3691,6 +3711,8 @@ export function TrapsLayer(Base) {
 				};
 
 				const deletePropertyTrap = (target, prop) => {
+					// A member deleted can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+					wrapper.____slothlet._bumpFrontEpoch();
 					// Don't materialize when deleting - just delete directly
 					// If lazy wrapper hasn't materialized yet, that's fine - we're deleting it anyway
 					// if (wrapper.mode === "lazy" && !wrapper.____slothletInternal.state.materialized && !wrapper.____slothletInternal.state.inFlight) {
@@ -4219,7 +4241,7 @@ export function TrapsLayer(Base) {
 						if (fixed && "value" in fixed && !fixed.configurable && !fixed.writable) return value;
 						// The host reads a built-in a run's own tree holds as a front over the run's copy (see hostFront).
 						const internal = wrapper.____slothletInternal;
-						const fronted = hostFront(wrapper.____slothlet, wrapper, inRunTree(wrapper), internal.apiPath ?? "", prop, value);
+						const fronted = hostFront(wrapper.____slothlet, inRunTree(wrapper), internal.apiPath ?? "", prop, value);
 						if (fronted !== value) return fronted;
 						return bindCapturedIdentity(wrapper, prop, value, access);
 					},
@@ -4261,6 +4283,8 @@ export function TrapsLayer(Base) {
 					defineProperty: placingTrap(
 						wrapper,
 						(target, prop, descriptor) => {
+							// A member defined can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+							wrapper.____slothlet._bumpFrontEpoch();
 							if (prop === "then" && isAwaitableThen(descriptor)) {
 								throw new wrapper.____SlothletError("API_MEMBER_THEN_RESERVED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
 							}
@@ -4465,6 +4489,9 @@ export function TrapsLayer(Base) {
 					// A prototype set on an array member is set on its array, under a composed node's layer, which refuses
 					// one itself; a sealed shell keeps the one it reports.
 					setPrototypeOf: (target, proto) => {
+						// A member read off the prototype can be one a front's path answers by (see `pathPlace` in run): its
+						// cache answers by it.
+						wrapper.____slothlet._bumpFrontEpoch();
 						// A prototype set on a node is set on its module's value: a module may do it only to a node it owns (#625).
 						assertOwnedWrite(wrapper, null);
 						// A full-isolation run's `self` keeps the prototype in the run once the change is allowed (see runWrite).

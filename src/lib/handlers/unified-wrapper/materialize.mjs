@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:36:40-08:00 (1796135800)
+ *	@Last modified time: 2026-12-01T21:27:26-08:00 (1796189246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -766,6 +766,9 @@ export function MaterializeLayer(Base) {
 			 * @private
 			 */
 			___applyNewImpl(newImpl, forceReuseChildren = false) {
+				// What the node holds at its path changes: the host's fronts cache what they stand for by the tree and the
+				// structure version (see `pathPlace` in handlers/unified-wrapper/run).
+				this.____slothlet._bumpFrontEpoch();
 				// Refresh the impl's module origin (#484) from the value as exported, before it is cloned. A new
 				// impl that is not a known export of this wrapper's file keeps the origin already recorded.
 				const originIndex = this.____slothlet.handlers?.ownership;

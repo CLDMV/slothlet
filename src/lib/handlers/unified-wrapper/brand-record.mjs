@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:26:37-08:00 (1796153197)
+ *	@Last modified time: 2026-12-02T04:44:29-08:00 (1796215469)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -176,6 +176,26 @@ const typedArrayTag = Reflect.getOwnPropertyDescriptor(TypedArray.prototype, Sym
 const weakRefDeref = PrototypeFunctions.WeakRef?.deref;
 
 /**
+ * What {@link registryKind} keeps for an object none of the slot checks answers for: only the checks that read the
+ * prototype or the tag are made again for it, since module code can set either (a promise's tag in the browser realm;
+ * a regular expression's and an error's are brand checks there too).
+ * @type {symbol}
+ * @private
+ */
+const NO_BRANDED_KIND = Symbol("slothlet.noBrandedKind");
+
+/**
+ * The kind {@link registryKind} decided for an object by a check that asks its own slots — the checks ask an object's
+ * slots one by one, a `WeakRef`'s by `deref` refusing everything else, so such an answer is made once and read after —
+ * or {@link NO_BRANDED_KIND} for one none of them answers for, whose prototype- and tag-based checks are made again
+ * (only the promise's tag check, in a browser realm). A kind such a check decided is not kept: the answer is made
+ * again every time.
+ * @type {WeakMap<object, string|symbol>}
+ * @private
+ */
+const REGISTRY_KINDS_OF = new WeakMap();
+
+/**
  * The hosts a canonical key's first segment names, as slothlet captured them: a module's later `globalThis.Map = …`
  * never decides which host a record reads the snapshot of.
  * @type {Map<string, object>}
@@ -260,36 +280,55 @@ const TYPED_ARRAY_KINDS = new Set([
  */
 export function registryKind(value) {
 	if (value === null || typeof value !== "object") return undefined;
-	const types = util?.types;
-	if (types === undefined || types.isProxy(value)) return undefined;
-	if (types.isTypedArray(value)) return typedArrayTag === undefined ? undefined : Reflect.apply(typedArrayTag, value, []);
-	if (types.isMap(value)) return "Map";
-	if (types.isSet(value)) return "Set";
-	if (types.isDate(value)) return "Date";
-	if (types.isArrayBuffer(value)) return "ArrayBuffer";
-	if (types.isSharedArrayBuffer(value)) return "SharedArrayBuffer";
-	if (types.isDataView(value)) return "DataView";
-	if (types.isRegExp(value)) return "RegExp";
-	if (types.isWeakMap(value)) return "WeakMap";
-	if (types.isWeakSet(value)) return "WeakSet";
-	if (types.isNativeError(value)) return "Error";
-	if (types.isBoxedPrimitive(value)) {
-		if (types.isNumberObject(value)) return "Number";
-		if (types.isStringObject(value)) return "String";
-		if (types.isBooleanObject(value)) return "Boolean";
-		if (types.isSymbolObject(value)) return "Symbol";
-		if (types.isBigIntObject(value)) return "BigInt";
+	// The kind of an object never changes, and the checks ask its slots one by one (a WeakRef's by `deref`, which
+	// refuses everything else): decided once, read after — for an answer a slot check made.
+	const known = WeakMapMethods.get(REGISTRY_KINDS_OF, value);
+	if (known !== undefined) {
+		// A kind a slot check decided is kept: the slots never change. That none did is kept too, and only the checks
+		// that read the prototype or the tag are made again for it, since module code can set either.
+		if (typeof known === "string") return known;
+		const types = util?.types;
+		if (types !== undefined && !types.isProxy(value)) {
+			if (types.isRegExp(value)) return "RegExp";
+			if (types.isNativeError(value)) return "Error";
+		}
 		return undefined;
 	}
-	if (weakRefDeref !== undefined) {
-		try {
-			Reflect.apply(weakRefDeref, value, []);
-			return "WeakRef";
-		} catch {
-			// Not a WeakRef: deref refuses anything else.
+	const types = util?.types;
+	let kind = undefined;
+	if (types !== undefined && !types.isProxy(value)) {
+		if (types.isTypedArray(value)) kind = typedArrayTag === undefined ? undefined : Reflect.apply(typedArrayTag, value, []);
+		else if (types.isMap(value)) kind = "Map";
+		else if (types.isSet(value)) kind = "Set";
+		else if (types.isDate(value)) kind = "Date";
+		else if (types.isArrayBuffer(value)) kind = "ArrayBuffer";
+		else if (types.isSharedArrayBuffer(value)) kind = "SharedArrayBuffer";
+		else if (types.isDataView(value)) kind = "DataView";
+		else if (types.isRegExp(value)) kind = "RegExp";
+		else if (types.isWeakMap(value)) kind = "WeakMap";
+		else if (types.isWeakSet(value)) kind = "WeakSet";
+		else if (types.isNativeError(value)) kind = "Error";
+		else if (types.isBoxedPrimitive(value)) {
+			if (types.isNumberObject(value)) kind = "Number";
+			else if (types.isStringObject(value)) kind = "String";
+			else if (types.isBooleanObject(value)) kind = "Boolean";
+			else if (types.isSymbolObject(value)) kind = "Symbol";
+			else if (types.isBigIntObject(value)) kind = "BigInt";
+		} else if (weakRefDeref !== undefined) {
+			try {
+				Reflect.apply(weakRefDeref, value, []);
+				kind = "WeakRef";
+			} catch {
+				// Not a WeakRef: deref refuses anything else.
+			}
 		}
 	}
-	return undefined;
+	// A regular expression's and an error's checks read the prototype or the tag in the browser realm, which module
+	// code can set, so their answers are made again every time; that no slot check answered is kept all the same, and
+	// only those two are made again for it.
+	if (kind !== undefined && kind !== "RegExp" && kind !== "Error") WeakMapMethods.set(REGISTRY_KINDS_OF, value, kind);
+	else if (kind === undefined) WeakMapMethods.set(REGISTRY_KINDS_OF, value, NO_BRANDED_KIND);
+	return kind;
 }
 
 /**
