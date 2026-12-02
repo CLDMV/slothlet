@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:34:42-08:00 (1796106882)
+ *	@Last modified time: 2026-12-02T02:47:58-08:00 (1796208478)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -89,6 +89,7 @@ import {
 	WeakMapMethods,
 	WeakRef,
 	WeakRefMethods,
+	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
@@ -300,6 +301,56 @@ function promiseFlowStamp() {
 		},
 		of: (promise) => PromiseFlow.of(promise)
 	});
+}
+
+/**
+ * Each instance's `run()` / `scope()` stores the manager has stamped onto promises (see {@link promiseFlowStamp}),
+ * weakly, so the instance's shutdown can let go of what an outliving promise keeps of them. A promise made in a run's
+ * flow carries the flow's store for as long as the promise lives, and a promise held for the life of the process — Node's
+ * module-load cache keeps the promise a module was loaded with (#1080) — would otherwise keep the store, and with it the
+ * instance, for the life of the process (#1138).
+ * @type {WeakMap<object, Set<WeakRef<object>>>}
+ * @private
+ */
+const STAMPED_STORES = new WeakMap();
+
+/**
+ * The stores already recorded in {@link STAMPED_STORES}, so a store stamped on many promises is carried once.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const STAMPED_TRACKED = new WeakSet();
+
+/**
+ * Drops a collected store's reference from its instance's set (see {@link STAMPED_STORES}).
+ * @type {FinalizationRegistry<{stores: Set<WeakRef<object>>, ref: WeakRef<object>}>|null}
+ * @private
+ */
+const STAMPED_COLLECTED =
+	typeof FinalizationRegistry === "function" && typeof WeakRef === "function"
+		? new FinalizationRegistry(({ stores, ref }) => SetMethods.delete(stores, ref))
+		: null;
+
+/**
+ * Record a `run()` / `scope()` store the manager stamped onto a promise, so the instance's shutdown can release what an
+ * outliving promise keeps of it (see {@link LiveContextManager#releaseModuleLoadStores}).
+ * @param {object} store - The store.
+ * @returns {void}
+ * @private
+ */
+function trackStampedStore(store) {
+	if (WeakSetMethods.has(STAMPED_TRACKED, store)) return;
+	const slothlet = store.slothlet;
+	if (slothlet === null || typeof slothlet !== "object") return;
+	WeakSetMethods.add(STAMPED_TRACKED, store);
+	let stores = WeakMapMethods.get(STAMPED_STORES, slothlet);
+	if (stores === undefined) {
+		stores = new Set();
+		WeakMapMethods.set(STAMPED_STORES, slothlet, stores);
+	}
+	const ref = new WeakRef(store);
+	SetMethods.add(stores, ref);
+	if (STAMPED_COLLECTED !== null) FinalizationRegistryMethods.register(STAMPED_COLLECTED, store, { stores, ref });
 }
 
 /**
@@ -993,6 +1044,10 @@ export class LiveContextManager {
 					// run() has returned and its store has left the instances (see reopenFlowStore).
 					const flowStore = flow === null ? undefined : MapMethods.get(manager.instances, flow);
 					const held = flowStore !== undefined && flowStore.parentInstanceID ? flowStore : undefined;
+					// A promise of the run's flow keeps the run's store for as long as the promise lives; Node's module-load
+					// cache keeps some of those promises for the life of the process, so the store is tracked for the
+					// instance's shutdown to release (see releaseModuleLoadStores).
+					if (held !== undefined) trackStampedStore(held);
 					// Until it settles, the promise is work of the run it was made in (see holdRunWork).
 					if (held !== undefined && manager.#countingWork) countPromise(promise, held[RUN_COPY]);
 					if (manager.#flowStarterInstances === 0) {
@@ -3831,6 +3886,43 @@ export class LiveContextManager {
 		// Clear current instance if it was this one or one of its run() / scope() stores
 		if (activeRemoved) {
 			this.#activeID = null;
+		}
+	}
+
+	/**
+	 * Empty the stores the instance's module loads kept, as it shuts down (#1080, #1138): a promise made in one of the
+	 * instance's `run()` / `scope()` flows carries the flow's store for as long as the promise lives (see
+	 * {@link promiseFlowStamp}), and Node keeps the promise a module was loaded with — in its module-load cache — for as
+	 * long as the process runs. That promise would keep the store, and with it the instance, for the life of the process.
+	 * What the store holds of the instance goes now, and the record a promise carries drops the store, so the promise
+	 * holds an inert record and the store itself goes with it. No flow of the instance can be reopened any more (its own
+	 * store is gone from the instances), so nothing reads what went.
+	 * @param {object} slothlet - The instance object.
+	 * @returns {void}
+	 * @public
+	 */
+	releaseModuleLoadStores(slothlet) {
+		const stores = WeakMapMethods.get(STAMPED_STORES, slothlet);
+		if (stores === undefined) return;
+		WeakMapMethods.delete(STAMPED_STORES, slothlet);
+		for (const ref of setValues(stores)) {
+			SetMethods.delete(stores, ref);
+			const store = WeakRefMethods.deref(ref);
+			if (store === undefined) continue;
+			if (STAMPED_COLLECTED !== null) FinalizationRegistryMethods.unregister(STAMPED_COLLECTED, store);
+			WeakSetMethods.delete(STAMPED_TRACKED, store);
+			// A store still among the instances is a flow running now: its own teardown handles it.
+			if (MapMethods.has(this.instances, store.instanceID)) continue;
+			// The record a promise carries drops the store first, so the promise holds an inert record; the store's own
+			// fields go too, read by no code of the instance any more.
+			const record = store.__promiseRecord;
+			if (record !== null && typeof record === "object") record.store = undefined;
+			for (let ofIndex = 0, ofList = Reflect.ownKeys(store); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				const descriptor = Reflect.getOwnPropertyDescriptor(store, key);
+				if (descriptor.configurable) Reflect.deleteProperty(store, key);
+				else if (descriptor.writable) store[key] = undefined;
+			}
 		}
 	}
 
