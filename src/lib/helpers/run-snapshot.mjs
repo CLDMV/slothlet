@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T22:09:17-08:00 (1796191757)
+ *	@Last modified time: 2026-12-02T00:56:03-08:00 (1796201763)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1648,6 +1648,12 @@ function privateMethod(view, raw, fn) {
 /**
  * The run's view of a plain object, an array or a class instance it reached through a raw value: reads answer the
  * object as of the run's start (or the run's own copy, once the run changed it), and writes go to the run's own copy.
+ *
+ * The view takes a closing (`Object.preventExtensions`, `seal`, `freeze`) as a plain object does: the run's own copy of
+ * the object is closed as the run's other writes close it, and the view's empty shell is closed with it — every own
+ * key of the copy is defined on the shell first, with the values reads hand out, so the view's own answers (its keys,
+ * descriptors and extensibility) are the shell's own from then on, as a Proxy invariant needs. A view of an object the
+ * instance closed before the run starts out closed the same way, on its first extensibility or descriptor read.
  * @param {RunSnapshot} snap - The run.
  * @param {object} raw - The object.
  * @returns {object} The view.
@@ -1659,6 +1665,38 @@ export function viewOf(snap, raw) {
 	if (view !== undefined) return view;
 	const shell = Arrays.isArray(raw) ? [] : Objects.create(Reflect.getPrototypeOf(raw));
 	const hidden = declaresPrivate(raw);
+	/**
+	 * Close the shell the way the content it reads stands: the run's own copy of the object takes the closing (as the
+	 * run's other writes make it), and the copy's own members are defined on the shell, with the values reads hand out
+	 * (memoized per raw value, so a non-writable, non-configurable one is handed out as the same object every time),
+	 * before the shell is closed.
+	 * @returns {void}
+	 */
+	const closeShell = () => {
+		if (!Reflect.isExtensible(shell)) return;
+		const copy = ownCopy(snap, raw);
+		// The run's own copy takes the closing, as the run's other closings close it: its keys are the shell's from
+		// then on, so nothing can be written past either.
+		if (Reflect.isExtensible(copy)) Reflect.preventExtensions(copy);
+		Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(copy));
+		for (let index = 0, keys = Reflect.ownKeys(copy); index < keys.length; index++) {
+			const described = Reflect.getOwnPropertyDescriptor(copy, keys[index]);
+			if (described === undefined) continue;
+			if ("value" in described)
+				described.value =
+					hidden && typeof described.value === "function" ? privateMethod(view, raw, described.value) : handOutRaw(snap, described.value);
+			Reflect.defineProperty(shell, keys[index], described);
+		}
+		Reflect.preventExtensions(shell);
+	};
+	/**
+	 * Close the shell when the content the view reads stands closed, so the view's answers are its shell's own: a view
+	 * of an object the instance closed before the run starts out closed, as plain JS reads it.
+	 * @returns {void}
+	 */
+	const closeAsContent = () => {
+		if (Reflect.isExtensible(shell) && !Reflect.isExtensible(rawContent(snap, raw))) closeShell();
+	};
 	view = new NativeProxy(shell, {
 		__proto__: null,
 		get: (_t, prop) => {
@@ -1668,14 +1706,30 @@ export function viewOf(snap, raw) {
 		},
 		set: (_t, prop, value) => Reflect.set(ownCopy(snap, raw), prop, unwrapFor(snap, value)),
 		has: (_t, prop) => Reflect.has(rawContent(snap, raw), prop),
-		deleteProperty: (_t, prop) => Reflect.deleteProperty(ownCopy(snap, raw), prop),
-		defineProperty: (_t, prop, descriptor) =>
-			Reflect.defineProperty(
+		deleteProperty: (_t, prop) => {
+			const deleted = Reflect.deleteProperty(ownCopy(snap, raw), prop);
+			// A closed shell answers the copy's members: a deletion it takes is mirrored, so its answers stay in step.
+			if (deleted && !Reflect.isExtensible(shell)) Reflect.deleteProperty(shell, prop);
+			return deleted;
+		},
+		defineProperty: (_t, prop, descriptor) => {
+			const defined = Reflect.defineProperty(
 				ownCopy(snap, raw),
 				prop,
 				"value" in descriptor ? { __proto__: null, ...descriptor, value: unwrapFor(snap, descriptor.value) } : descriptor
-			),
+			);
+			// A closed shell answers the copy's members: a definition it takes is mirrored, so a freeze's per-key
+			// definitions land on it and its descriptors answer as the copy holds them.
+			if (defined && !Reflect.isExtensible(shell))
+				Reflect.defineProperty(
+					shell,
+					prop,
+					"value" in descriptor ? { __proto__: null, ...descriptor, value: handOutRaw(snap, descriptor.value) } : descriptor
+				);
+			return defined;
+		},
 		ownKeys: (target) => {
+			closeAsContent();
 			const keys = Reflect.ownKeys(rawContent(snap, raw));
 			// The shell is an array only for an array, whose content (it or a copy of it) always holds `length`; added
 			// should it not, since a Proxy over an array must report it.
@@ -1684,6 +1738,7 @@ export function viewOf(snap, raw) {
 			return keys;
 		},
 		getOwnPropertyDescriptor: (target, prop) => {
+			closeAsContent();
 			const described = Reflect.getOwnPropertyDescriptor(rawContent(snap, raw), prop);
 			if (described === undefined) return undefined;
 			if (Arrays.isArray(target) && prop === "length") {
@@ -1691,8 +1746,20 @@ export function viewOf(snap, raw) {
 				return Reflect.getOwnPropertyDescriptor(target, prop);
 			}
 			if ("value" in described) described.value = handOutRaw(snap, described.value);
+			// A closed shell holds the copy's members as the copy holds them: the attributes are answered as they stand,
+			// and the shell holds the same ones. While it is open none of the copy's members is fixed on it, so every
+			// descriptor is answered configurable, as a read of a plain object's is.
+			if (!Reflect.isExtensible(target)) return described;
 			described.configurable = true;
 			return described;
+		},
+		isExtensible: () => {
+			closeAsContent();
+			return Reflect.isExtensible(shell);
+		},
+		preventExtensions: () => {
+			closeShell();
+			return true;
 		},
 		getPrototypeOf: () => Reflect.getPrototypeOf(rawContent(snap, raw)),
 		setPrototypeOf: (_t, prototype) => Reflect.setPrototypeOf(ownCopy(snap, raw), prototype)

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T22:09:11-08:00 (1796191751)
+ *	@Last modified time: 2026-12-02T00:55:56-08:00 (1796201756)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -864,9 +864,12 @@ function hostFront(slothlet, runTree, path, prop, value) {
  * the walk reads (the api root, which the api answers per context — the run running now reads its tree, the instance's
  * code the instance's) and the instance's structure version (see {@link Slothlet#_bumpFrontEpoch}). A tree replaced,
  * swapped or rebuilt answers by another root, and a member written, defined or deleted on one bumps the version, so a
- * cached answer is never kept past a change that could make it wrong. The tree itself is held weakly, as the instance
- * is (see {@link heldInstance}): the place must hold nothing of the instance strongly, or a front the host keeps past
- * its instance's end would keep it alive.
+ * cached answer is never kept past a change that could make it wrong. The walks are the framework's own (see
+ * {@link asFrontPlace}): no read gate decides them for whoever is running, so a cached answer is sound, and the use of
+ * the front is decided for the code making it instead (see {@link enforceFrontUse}). The tree itself is held weakly,
+ * as the instance is (see {@link heldInstance}): the place must hold nothing of the instance strongly, or a front the
+ * host keeps past its instance's end would keep it alive. The last object located is held (it is the instance's own
+ * object, which does not keep the instance), so a front answers it once the instance is gone (see {@link frontNow}).
  * @param {{instance: function(): (object|undefined)}} held - The instance the front's instance is, weakly (see
  *   {@link heldInstance}).
  * @param {Array<string|symbol>} parts - The copy's path.
@@ -883,6 +886,7 @@ function pathPlace(held, parts, copy) {
 	let locateAnswer = null;
 	return {
 		held,
+		parts,
 		// The copy of the run running now, as its tree holds it at its path: a copy kept from another run is that run's.
 		// The cache answers by the tree the walk would read and the instance's structure version. In a run the tree is
 		// the running record's own, or the copy it started on (see `#readField`), read off the record `nodeAtPath`
@@ -894,21 +898,21 @@ function pathPlace(held, parts, copy) {
 			const tree = record === null ? slothlet.api : (record.values?.api ?? record.from?.values?.api ?? slothlet.api);
 			const version = slothlet._frontEpoch;
 			if (currentTree !== null && WeakRefMethods.deref(currentTree) === tree && version === currentVersion) return currentAnswer;
-			const answer = builtinBehind(nodeAtPath(slothlet, parts)) === copy;
+			const answer = asFrontPlace(slothlet, false, () => builtinBehind(nodeAtPath(slothlet, parts)) === copy);
 			currentTree = new WeakRef(tree);
 			currentVersion = version;
 			currentAnswer = answer;
 			return answer;
 		},
-		// Read as the instance's code, so `locate` walks the instance's tree (see asInstance); the instance's own api
-		// root is read as the instance has it, whichever copy the calling code answers from.
+		// The walk reads the instance's tree, whichever copy the calling code answers from (see asFrontPlace); the
+		// instance's own api root is read as the instance has it.
 		locate() {
 			const slothlet = held.instance();
 			if (slothlet === undefined) return null;
 			const tree = slothlet[INSTANCE_FIELD]("api");
 			const version = slothlet._frontEpoch;
 			if (locateTree !== null && WeakRefMethods.deref(locateTree) === tree && version === locateVersion) return locateAnswer;
-			const object = builtinBehind(nodeAtPath(slothlet, parts));
+			const object = asFrontPlace(slothlet, true, () => builtinBehind(nodeAtPath(slothlet, parts)));
 			const answer = object === null || object === copy || registryKind(object) !== registryKind(copy) ? null : object;
 			locateTree = new WeakRef(tree);
 			locateVersion = version;
@@ -919,9 +923,11 @@ function pathPlace(held, parts, copy) {
 			// Saved for the runs reading it before it changes, as before any change to its node.
 			const slothlet = held.instance();
 			if (slothlet === undefined) return;
-			const node = nodeAtPath(slothlet, parts);
-			const holder = resolveWrapper(node) ?? (parts.length > 1 ? resolveWrapper(nodeAtPath(slothlet, copyList(parts, 0, -1))) : null);
-			if (holder !== null) snapshotBarrier(holder);
+			asFrontPlace(slothlet, true, () => {
+				const node = nodeAtPath(slothlet, parts);
+				const holder = resolveWrapper(node) ?? (parts.length > 1 ? resolveWrapper(nodeAtPath(slothlet, copyList(parts, 0, -1))) : null);
+				if (holder !== null) snapshotBarrier(holder);
+			});
 			checkpointBuiltin(domainOf(slothlet), object);
 		}
 	};
@@ -951,6 +957,7 @@ function heldFront(slothlet, place, value) {
 			place.held,
 			{
 				held: place.held,
+				parts: place.parts,
 				current: place.current,
 				locate: () => (origin !== value && registryKind(origin) === registryKind(value) ? origin : null),
 				// Saved while the host makes the write (see frontOutsideWrite), when the instance is alive; read weakly,
@@ -969,6 +976,7 @@ function heldFront(slothlet, place, value) {
 		place.held,
 		{
 			held: place.held,
+			parts: place.parts,
 			current: place.current,
 			locate: () => (raw !== value ? raw : null),
 			save: (object) => {
@@ -1073,35 +1081,45 @@ function emptyLike(value) {
  *   instance's object first (`instance`); for module code in a run, that run's copy, so its writes stay in the run;
  * - when the instance holds no such object (the front's object was only its run's), an empty object of its kind,
  *   the front's own;
- * - once the instance is gone (it shut down, and nothing else holds it), an empty object of its kind too: the front
- *   held the instance weakly (see {@link heldInstance}), and what it stands for is none of anyone's now.
+ * - once the instance is gone (it shut down, and nothing else holds it), the last object of the instance's the front
+ *   stood for, which the front holds (it keeps nothing of the instance but that object, which the instance held, and
+ *   the instance held it — see {@link heldInstance}): it answers as it did while the instance ran, before and after a
+ *   collection. An empty object of its kind is answered only when nothing was ever located.
  * @param {{instance: function(): (object|undefined)}} held - The instance the front's instance is, weakly (see
  *   {@link heldInstance}).
  * @param {object} place - The front's place.
  * @param {object} own - The front's own object (the run's copy, or the run's view).
- * @param {{empty: (object|null), current?: {target: object, current: boolean, instance: null, save: boolean}}} spare -
- *   Holds the front's empty object, made on first use, and the state of it standing for its own object, made once.
+ * @param {{empty: (object|null), stood: (object|null), current?: {target: object, current: boolean, instance: null, save: boolean}}} spare -
+ *   Holds the front's empty object, made on first use, the last object of the instance's it stood for, and the state
+ *   of it standing for its own object, made once.
  * @returns {{target: object, current: boolean, instance: (object|null), save: boolean}} What it stands for.
  * @private
  */
 function frontNow(held, place, own, spare) {
 	const slothlet = held.instance();
 	if (slothlet === undefined) {
-		// The instance is gone: what the front stands for is none of anyone's, as an empty object of its kind. No run
-		// of it can be running now, so `current` is answered false without asking the place.
+		// The instance is gone: what the front stands for is the last object of the instance's it stood for, held by
+		// the front (see {@link heldInstance}). No run of it can be running now, so `current` is answered false
+		// without asking the place.
+		if (spare.stood !== null) return { target: spare.stood, current: false, instance: null, save: false };
 		if (spare.empty === null) spare.empty = emptyLike(own);
 		return { target: spare.empty, current: false, instance: null, save: false };
 	}
+	// The use of the front is decided for the code making it, as the walk the place caches decided it when it ran as
+	// the caller (see `pathPlace`): the caller's rules for the path the front stands at, on every access, cached or not.
+	enforceFrontUse(slothlet, place, false);
 	if (place.current()) {
 		// While the front's object is what it stands for, what it stands for never changes: one state, made once, since
 		// nothing that reads it changes it (see the traps and {@link frontOutsideWrite}).
 		return spare.current ?? (spare.current = { target: own, current: true, instance: null, save: false });
 	}
-	const object = asInstance(slothlet, () => place.locate());
+	const object = place.locate();
 	if (object === null) {
 		if (spare.empty === null) spare.empty = emptyLike(own);
 		return { target: spare.empty, current: false, instance: null, save: false };
 	}
+	// The object is what the front stands for now: it is held for the front's answers once the instance is gone.
+	spare.stood = object;
 	const record = runningRecord(slothlet);
 	const snap = record === null ? null : (record.snap ?? null);
 	// The gate the caller is resolved by: the instance's root gate, whose verdict is the caller's as any gate's is —
@@ -1198,8 +1216,11 @@ const HOST_FRONT_NOW = new WeakMap();
  */
 function makeHostFront(held, place, copy) {
 	let front;
-	const spare = { empty: null };
+	const spare = { empty: null, stood: null };
 	const now = () => frontNow(held, place, copy, spare);
+	// The last object of the instance's the front stands for is held from the front's making, so a front the host keeps
+	// answers it once the instance is gone, however soon it is read again (see {@link frontNow}).
+	spare.stood = place.locate() ?? null;
 	/**
 	 * Make a write on what the front stands for: on the instance's object too where {@link frontNow} says so. Answers the
 	 * values to make it with on the target.
@@ -1209,12 +1230,13 @@ function makeHostFront(held, place, copy) {
 	 * @returns {Array<*>} The values for the target.
 	 */
 	const write = (state, change, given) => {
+		const slothlet = held.instance();
+		if (slothlet !== undefined) enforceFrontUse(slothlet, place, true);
 		if (!state.current) {
-			const slothlet = held.instance();
 			return slothlet === undefined ? given : frontOutsideWrite(slothlet, place, state, change, given);
 		}
 		// What the front stands for is current only while its instance runs it (see {@link frontNow}): it is alive here.
-		hostBuiltinWrite(held.instance(), place, change, given);
+		hostBuiltinWrite(slothlet, place, change, given);
 		return given;
 	};
 	const base = objectRoute({
@@ -1297,12 +1319,19 @@ function makeHostFront(held, place, copy) {
 			const stored = "value" in descriptor ? [descriptor.value] : [];
 			const described = (values) => ("value" in descriptor ? { __proto__: null, ...descriptor, value: values[0] } : descriptor);
 			const passed = write(state, (object, values) => Reflect.defineProperty(object, prop, described(values)), stored);
-			return Reflect.defineProperty(state.target, prop, described(passed));
+			const done = Reflect.defineProperty(state.target, prop, described(passed));
+			// A closed own target holds the stood-for object's members as they are: the definition is made on it too, so
+			// its keys and descriptors answer what the stood-for object holds (a freeze's per-key definitions included).
+			if (done && state.target !== copy && !Reflect.isExtensible(copy)) Reflect.defineProperty(copy, prop, described(passed));
+			return done;
 		},
 		deleteProperty(target, prop) {
 			const state = now();
 			write(state, (object) => Reflect.deleteProperty(object, prop), []);
-			return Reflect.deleteProperty(state.target, prop);
+			const done = Reflect.deleteProperty(state.target, prop);
+			// A closed own target holds the stood-for object's members as they are: the deletion is made on it too.
+			if (done && state.target !== copy && !Reflect.isExtensible(copy)) Reflect.deleteProperty(copy, prop);
+			return done;
 		},
 		...frontReads(now, copy, write)
 	};
@@ -1316,11 +1345,10 @@ function makeHostFront(held, place, copy) {
  * descriptors, whether it is extensible, and its prototype. A member the front's own object holds fixed is answered
  * from that object (a Proxy's invariants). The closings the host makes through the front (a `preventExtensions`, a
  * `freeze`, a `setPrototypeOf`) are made on what it stands for, as its other writes are; the front's own target is
- * closed with the stood-for object where it is a run's copy. Where it is a run's view it is never closed — the view's
- * own keys answer no longer matches its empty target, so closing it would make every keys read of the front throw a
- * Proxy-invariant `TypeError` (see `viewOf` in helpers/run-snapshot) — and the front's closings answer refused,
- * `Object.preventExtensions` and `Object.freeze` on it throwing, while the stood-for object has taken the closing
- * (see the `preventExtensions` trap).
+ * closed with the stood-for object, which both a run's copy and a run's view take (see `viewOf` in
+ * helpers/run-snapshot), so the front reports the closing as plain JS does. A closing is never answered refused after
+ * reaching the stood-for object, and an `isExtensible` read closes nothing: the front's own target is closed only by a
+ * closing made through the front, so it keeps answering what is at its path after a replacement there.
  * @param {function(): {target: object, current: boolean}} now - What the front stands for.
  * @param {object} own - The front's own object (the Proxy's target).
  * @param {function({target: object, current: boolean}, function(object, Array<*>): *, Array<*>): Array<*>} write -
@@ -1329,9 +1357,6 @@ function makeHostFront(held, place, copy) {
  * @private
  */
 function frontReads(now, own, write) {
-	// A run's view as the front's own target is never closed: its own keys answer comes from its content, its target
-	// holds none of those keys, and closed, a Proxy invariant would throw on every keys read of the front after.
-	const viewOwn = isRawRunView(own);
 	return {
 		__proto__: null,
 		has(target, prop) {
@@ -1359,27 +1384,30 @@ function frontReads(now, own, write) {
 			if (fixed !== undefined && !fixed.configurable && !fixed.writable) return fixed;
 			const descriptor = Reflect.getOwnPropertyDescriptor(now().target, prop);
 			if (descriptor === undefined) return undefined;
+			// A closed own target holds the stood-for object's members as they are: its answers are the target's own
+			// (a Proxy invariant), and the closed copy or shell holds what the stood-for object does. While it is open
+			// none of the copy's members is fixed on it, so every descriptor is answered configurable, as a read of a
+			// plain object's is.
+			if (!Reflect.isExtensible(own)) {
+				if (fixed !== undefined && !fixed.configurable) return fixed;
+				return descriptor;
+			}
 			return { __proto__: null, ...descriptor, configurable: fixed !== undefined && !fixed.configurable ? false : true };
 		},
 		isExtensible() {
-			// What it stands for, as plain JS reads it — and the Proxy's own target answers the same (a Proxy
-			// invariant), so it is closed with the stood-for object. A run's view answers its own, which stays
-			// extensible (see the closings note above): the limit its fronts report by.
-			if (!Reflect.isExtensible(now().target) && !viewOwn && Reflect.isExtensible(own)) Reflect.preventExtensions(own);
+			// What the front's own object reports (a Proxy invariant), which a run's copy and a run's view hold as the
+			// stood-for object does: closed with it by a closing made through the front, and a view of an object the
+			// instance closed reads closed (see `viewOf` in helpers/run-snapshot). An isExtensible read closes nothing,
+			// so the front keeps answering what is at its path after a replacement there.
 			return Reflect.isExtensible(own);
 		},
 		preventExtensions() {
 			const state = now();
-			// The stood-for object is closed, as the host's other writes through the front are made on it.
+			// The stood-for object is closed, as the host's other writes through the front are made on it — before the
+			// front's own target is closed, so a closing that could not be answered never reaches it.
 			write(state, (object) => Reflect.preventExtensions(object), []);
-			// The front's own target is closed with the stood-for object where it can be (a run's copy). A run's view is
-			// never closed — its own keys answer would break, and a Proxy invariant would then throw on every keys read
-			// of the front after — so a front over a run's view answers refused, while the stood-for object has taken
-			// the closing: answering success takes the front's own target closed (a Proxy invariant).
-			if (viewOwn) {
-				if (state.target !== own && !isRawRunView(state.target)) Reflect.preventExtensions(state.target);
-				return false;
-			}
+			// The front's own target is closed with the stood-for object, whichever of the two it is (a run's copy, or
+			// the run's view, whose own shell takes the closing as its content's).
 			if (state.target !== own) Reflect.preventExtensions(state.target);
 			return Reflect.preventExtensions(own);
 		},
@@ -1388,11 +1416,7 @@ function frontReads(now, own, write) {
 			write(state, (object) => Reflect.setPrototypeOf(object, prototype), []);
 			const done = Reflect.setPrototypeOf(state.target, prototype);
 			// A non-extensible target keeps the prototype it reports (a Proxy invariant).
-			if (done && !Reflect.isExtensible(own) && Reflect.getPrototypeOf(own) !== prototype) {
-				// A run's view closed can't take the prototype without breaking its own answer; refuse instead.
-				if (viewOwn) return false;
-				return Reflect.setPrototypeOf(own, prototype);
-			}
+			if (done && !Reflect.isExtensible(own) && Reflect.getPrototypeOf(own) !== prototype) return Reflect.setPrototypeOf(own, prototype);
 			return done;
 		},
 		getPrototypeOf() {
@@ -1416,15 +1440,19 @@ function frontReads(now, own, write) {
  */
 function makeHostObjectFront(held, place, view) {
 	let front;
-	const spare = { empty: null };
+	const spare = { empty: null, stood: null };
 	const now = () => frontNow(held, place, view, spare);
+	// The last object of the instance's the front stands for is held from the front's making, so a front the host keeps
+	// answers it once the instance is gone, however soon it is read again (see {@link frontNow}).
+	spare.stood = place.locate() ?? null;
 	const write = (state, change, given) => {
+		const slothlet = held.instance();
+		if (slothlet !== undefined) enforceFrontUse(slothlet, place, true);
 		if (!state.current) {
-			const slothlet = held.instance();
 			return slothlet === undefined ? given : frontOutsideWrite(slothlet, place, state, change, given);
 		}
 		// What the front stands for is current only while its instance runs it (see {@link frontNow}): it is alive here.
-		hostBuiltinWrite(held.instance(), place, change, given);
+		hostBuiltinWrite(slothlet, place, change, given);
 		return given;
 	};
 	front = new NativeProxy(view, {
@@ -1447,12 +1475,19 @@ function makeHostObjectFront(held, place, view) {
 			const stored = "value" in descriptor ? [descriptor.value] : [];
 			const described = (values) => ("value" in descriptor ? { __proto__: null, ...descriptor, value: values[0] } : descriptor);
 			const passed = write(state, (object, values) => Reflect.defineProperty(object, prop, described(values)), stored);
-			return Reflect.defineProperty(state.target, prop, described(passed));
+			const done = Reflect.defineProperty(state.target, prop, described(passed));
+			// A closed own target holds the stood-for object's members as they are: the definition is made on it too, so
+			// its keys and descriptors answer what the stood-for object holds (a freeze's per-key definitions included).
+			if (done && state.target !== view && !Reflect.isExtensible(view)) Reflect.defineProperty(view, prop, described(passed));
+			return done;
 		},
 		deleteProperty(target, prop) {
 			const state = now();
 			write(state, (object) => Reflect.deleteProperty(object, prop), []);
-			return Reflect.deleteProperty(state.target, prop);
+			const done = Reflect.deleteProperty(state.target, prop);
+			// A closed own target holds the stood-for object's members as they are: the deletion is made on it too.
+			if (done && state.target !== view && !Reflect.isExtensible(view)) Reflect.deleteProperty(view, prop);
+			return done;
 		},
 		...frontReads(now, view, write)
 	});
@@ -1570,6 +1605,77 @@ function asInstance(slothlet, access) {
 	if (captured === null) return access();
 	// Called only for the host (see hostOnInstance), whose access the flow is trusted for as the host's own.
 	return contextManager.runInSnapshotFlowSync(slothlet.instanceID, { ...captured, copy: null, trusted: true }, access);
+}
+
+/**
+ * Read what one of the host's fronts stands at, as the framework's own (see {@link HOST_FRONT_PLACES}): the place's
+ * walk reads the tree through the api root, whose read gate would decide it for whoever is running — the verdict the
+ * access itself is decided by instead (see {@link enforceFrontUse}) — so the walk runs with no module caller and the
+ * flow trusted, and its answer is the caller's never, primed cache or not.
+ * @template T
+ * @param {object} slothlet - The instance.
+ * @param {boolean} onInstance - Whether the walk reads the instance's tree (else the tree the flow running now reads).
+ * @param {function(): T} read - The walk.
+ * @returns {T} What it read.
+ * @private
+ */
+function asFrontPlace(slothlet, onInstance, read) {
+	const contextManager = slothlet.contextManager;
+	const captured = contextManager.snapshotFlow(slothlet.instanceID);
+	/* v8 ignore next */
+	if (captured === null) return read();
+	return contextManager.runInSnapshotFlowSync(
+		slothlet.instanceID,
+		{
+			...captured,
+			copy: onInstance ? null : captured.copy,
+			currentWrapper: null,
+			callerWrapper: null,
+			ceiling: null,
+			callerCeiling: null,
+			trusted: true
+		},
+		read
+	);
+}
+
+/**
+ * The use of one of the host's fronts by the code making it, as the walk the front's place caches decided it when it
+ * ran as the caller: the caller's rules for the path the front stands at. The place's own walk reads the tree as the
+ * framework's own (see {@link asFrontPlace}), so the verdict is made here, for every access, cached or not — whether
+ * the host read the front first never decides it. The member the front stands at is reached through its holder node,
+ * as a read of that member is, and the same gate decides it.
+ * @param {object} slothlet - The instance.
+ * @param {object} place - The front's place, whose `parts` are the path the front stands at.
+ * @param {boolean} write - Whether the access writes (a member the family table classes as one, a set, a definition
+ *   or a deletion).
+ * @returns {void}
+ * @throws {SlothletError} `PERMISSION_DENIED` when the caller may not use the path.
+ * @private
+ */
+function enforceFrontUse(slothlet, place, write) {
+	const parts = place.parts;
+	if (parts === undefined || parts.length === 0) return;
+	const permissionManager = slothlet.handlers?.permissionManager;
+	if (!permissionManager || !permissionManager.isEnabled() || !permissionManager.isReadGatingEnabled()) return;
+	const found = asFrontPlace(slothlet, true, () => {
+		const node = nodeAtPath(slothlet, copyList(parts, 0, -1));
+		if (node === null || node === undefined) return null;
+		// The gate reads the wrapper's own internals, which its proxy hides: the wrapper behind it decides the access.
+		return resolveWrapper(node) ?? node;
+	});
+	if (found === null || found === undefined) return;
+	const holder = found;
+	const prop = parts[parts.length - 1];
+	if (write) {
+		assertOwnedWrite(holder, prop);
+		return;
+	}
+	// The member's value as the node holds it, read by descriptors only (a read through the node would hand out a
+	// front of its own, and run its code): the gate's data check reads it, and the access itself is decided here, for
+	// the code making it.
+	const described = Reflect.getOwnPropertyDescriptor(holder, prop);
+	enforceRead(holder, prop, described !== undefined && "value" in described ? described.value : undefined);
 }
 
 /**
@@ -2322,6 +2428,10 @@ function runViewFunction(fn) {
 function makeRunSelf(slothlet, parentSelf, record) {
 	// The run's snapshot (see helpers/run-snapshot): what it reads of the instance is the instance as of its start.
 	const snap = record?.snap ?? null;
+	// The tree the run started on, as the snapshot held it: the snapshot drops it when it closes (a copy something kept
+	// holds must not keep the tree alive through it), and what the view reads through answers the tree the instance has
+	// now. The view holds the tree its run started on instead, which it may hold — it holds the instance all the same.
+	const startRoot = snap?.root ?? null;
 	const run = {
 		// parent path key → (member → the change the run made there)
 		entries: new Map(),
@@ -2600,8 +2710,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// deleted): the members its api held then. Null while it is as it was, and for every view but the root's.
 		const rootVersion = () => {
 			if (snap === null || !atInstanceRoot || run.forked) return null;
-			// The root the run started on: the instance saves its versions there, also once the run reads a copy of its tree.
-			const api = snap.root ?? slothlet.api;
+			// The root the run started on: the instance saves its versions there, also once the run reads a copy of its
+			// tree. Once the snapshot is closed the root it held is dropped (see closeRunSnapshot in helpers/run-snapshot),
+			// so the tree the view's run started on answers — held by the view, which holds the instance all the same —
+			// never the tree the instance has now, which a reload replaced.
+			const api = snap.root ?? startRoot;
 			if (api === null || api === undefined || (typeof api !== "object" && typeof api !== "function")) return null;
 			const held = versionAt(snap.instance, api, snap.base);
 			return held === CURRENT ? null : held;
