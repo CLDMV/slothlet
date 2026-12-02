@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:34:58-08:00 (1796103298)
+ *	@Last modified time: 2026-12-01T15:20:52-08:00 (1796167252)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -271,19 +271,18 @@ describe("builtins-registry > constructors", () => {
 		expect(Date.UTC(1970, 0, 1)).toBe(0);
 	});
 
-	it("forwards statics live, both ways", () => {
+	it("copies statics as data properties, and keeps an assignment through the wrapper on the wrapper", () => {
 		const descriptor = Object.getOwnPropertyDescriptor(Date, "now");
-		expect(typeof descriptor.get).toBe("function");
-		expect(typeof descriptor.set).toBe("function");
+		expect(descriptor).toEqual(Object.getOwnPropertyDescriptor(NATIVE.Date, "now"));
 		const original = NATIVE.Date.now;
 		Date.now = () => 42;
 		try {
-			expect(NATIVE.Date.now()).toBe(42);
 			expect(Date.now()).toBe(42);
+			expect(NATIVE.Date.now).toBe(original);
 		} finally {
 			Date.now = original;
 		}
-		expect(NATIVE.Date.now).toBe(original);
+		expect(Date.now).toBe(original);
 	});
 });
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:35:42-08:00 (1796142942)
+ *	@Last modified time: 2026-12-01T15:09:50-08:00 (1796166590)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,9 +20,8 @@
  * @description
  * A freeze can't be undone, so this file freezes `Date` and `Float64Array` once and runs alone. The plain twin is the
  * same constructor of a fresh `vm` realm, frozen the same way with no slothlet: `Object.isFrozen(C)` is true, a strict
- * assignment to a static throws a `TypeError` and the static keeps its value, an addition and a delete are refused.
- * `Reflect.set` on a frozen wrapper's forwarding static is not compared: an accessor's setter can only throw, where the
- * language returns `false` (BUILTINS.md, "A constructor's statics are accessors").
+ * assignment to a static throws a `TypeError` and the static keeps its value, `Reflect.set` answers `false`, an addition
+ * and a delete are refused.
  * @module tests/vitests/suites/builtins/constructor-statics-frozen
  */
 
@@ -62,6 +61,7 @@ function probe(C, key) {
 		extensible: Object.isExtensible(C),
 		assign,
 		kept: C[key] === before,
+		set: Reflect.set(C, key, 1),
 		added: Reflect.set(C, "added", 1),
 		deleted: Reflect.deleteProperty(C, key),
 		defined: Reflect.defineProperty(C, key, { value: 1 })

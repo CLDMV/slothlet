@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:35:42-08:00 (1796142942)
+ *	@Last modified time: 2026-12-01T15:20:49-08:00 (1796167249)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,8 +20,8 @@
  * @description
  * The plain answers are taken from the natives before any instance loads: each typed array's `BYTES_PER_ELEMENT`
  * descriptor, the error a strict assignment throws (this file is a module, so it runs strict), and what
- * `Reflect.deleteProperty` and `Reflect.set` return. A writable static the native makes read-only while an instance is
- * up must refuse a strict assignment through the wrapper the way it does on the native.
+ * `Reflect.deleteProperty` and `Reflect.set` return. A writable static the native made read-only before an instance
+ * loads must refuse a strict assignment through the wrapper the way it does on the native.
  * @module tests/vitests/suites/builtins/constructor-statics-readonly
  */
 
@@ -95,7 +95,7 @@ describe("builtins > read-only statics of a swapped constructor", () => {
 		}
 	});
 
-	it("a static the native makes read-only refuses a strict assignment through the wrapper", async () => {
+	it("a static the native made read-only before load refuses a strict assignment through the wrapper", async () => {
 		Object.defineProperty(NATIVE_DATE, "UTC", { writable: false });
 		let plain;
 		try {
@@ -104,11 +104,11 @@ describe("builtins > read-only statics of a swapped constructor", () => {
 		} catch (error) {
 			plain = error.constructor.name;
 		}
-		Object.defineProperty(NATIVE_DATE, "UTC", UTC);
+		const plainDescriptor = Object.getOwnPropertyDescriptor(Date, "UTC");
 
 		const api = await slothlet({ base: path.join(FIXTURE, "base"), silent: true });
 		try {
-			Object.defineProperty(NATIVE_DATE, "UTC", { writable: false });
+			expect(globalThis[REGISTRY].isWrapper(globalThis.Date)).toBe(true);
 			let actual;
 			try {
 				Date.UTC = () => 0;
@@ -118,6 +118,8 @@ describe("builtins > read-only statics of a swapped constructor", () => {
 			}
 			expect(actual).toBe(plain);
 			expect(Date.UTC).toBe(UTC.value);
+			expect(Object.getOwnPropertyDescriptor(Date, "UTC")).toEqual(plainDescriptor);
+			expect(Reflect.set(Date, "UTC", () => 0)).toBe(false);
 		} finally {
 			await api.shutdown();
 		}
