@@ -191,5 +191,33 @@ describe.each(CONFIGS)(
 			});
 			expect(inside).toEqual({ hostRead: true, before: "true", after: "THREW PERMISSION_DENIED" });
 		});
+
+		// A caller under a ceiling — code it supplied to another call (#597) — is decided every time: the verdict the
+		// memo keeps for the caller's wrapper was made by a read the wrapper made as its own, and the ceiling's call
+		// has to allow the read as well. Before the fix, the verdict the module's own read primed let the read it
+		// supplied through a rule that denies the ceiling's module the path — the denial never fired at all.
+		it("a read the ceiling's module denies is refused a front the same caller's own read primed", async () => {
+			const api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				scope: { isolation },
+				permissions: { mode: "on", rules: [{ caller: "user2.**", target: "data.**", effect: "deny" }] }
+			});
+			opened.push(api);
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.map;
+				front.has("x");
+				return front;
+			});
+			// Cold: `user2` is denied `data.**`, and the read `user` supplies runs under its call as the ceiling.
+			const cold = await api.user.readVia(kept, "a");
+			expect(cold).toBe("THREW PERMISSION_DENIED");
+			// Warm: the same caller, the same rules — the verdict its own read primed does not answer for the read it
+			// supplied under the ceiling.
+			const warm = await api.user.readVia(kept, "a");
+			expect(warm).toBe("THREW PERMISSION_DENIED");
+		});
 	}
 );

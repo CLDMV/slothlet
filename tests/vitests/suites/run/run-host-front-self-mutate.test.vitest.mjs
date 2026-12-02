@@ -193,5 +193,79 @@ describe.each(CONFIGS)(
 			expect([...kept.keys()]).toEqual(["made"]);
 			expect([...api.sm.m.keys()]).toEqual(["made"]);
 		});
+
+		// A member set to null is a real value, not one the check could not read: the front answers it gone, as a
+		// fresh read of the path does, and answers the member set back as the new one.
+		it("answers a member the module's own object set to null as the path reads it", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.esm2.state.m;
+				front.has("x");
+				return front;
+			});
+			expect([...kept.keys()]).toEqual(["orig"]);
+			api.esm2.laterNull();
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect(kept.size).toBe(0);
+			expect(api.esm2.state.m).toBe(null);
+			api.esm2.laterBack();
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect([...kept.keys()]).toEqual(["back"]);
+			expect([...api.esm2.state.m.keys()]).toEqual(["back"]);
+		});
+
+		// A path whose intermediate member was set to null is gone: the front answers nothing there, as a fresh read
+		// of the path does.
+		it("answers a path whose intermediate member was set to null as gone", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.esm2.state.inner.m;
+				front.has("x");
+				return front;
+			});
+			expect([...kept.keys()]).toEqual(["in"]);
+			api.esm2.laterInnerNull();
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect(kept.size).toBe(0);
+			expect(api.esm2.state.inner?.m).toBe(undefined);
+		});
+
+		// The module's own `Proxy` on the path is one the check cannot resolve: the front is re-resolved in full on
+		// every access, so it answers what the Proxy holds now, and keeps answering it.
+		it("answers a member behind the module's own Proxy as the Proxy holds it now", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.px.state.m;
+				front.has("x");
+				return front;
+			});
+			expect([...kept.keys()]).toEqual(["orig"]);
+			api.px.later();
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect([...kept.keys()]).toEqual(["px"]);
+			expect([...api.px.state.m.keys()]).toEqual(["px"]);
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect([...kept.keys()]).toEqual(["px"]);
+			expect([...api.px.state.m.keys()]).toEqual(["px"]);
+		});
+
+		// The module's own array on the path: the front reads the member off the array, not off the node's wrapper, so
+		// it answers what the array holds at the index now, and keeps answering it.
+		it("answers a member of the module's own array as the array holds it now", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.lst.list[0];
+				front.has("x");
+				return front;
+			});
+			expect([...kept.keys()]).toEqual(["l0"]);
+			api.lst.later();
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect([...kept.keys()]).toEqual(["l1"]);
+			expect([...api.lst.list[0].keys()]).toEqual(["l1"]);
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect([...kept.keys()]).toEqual(["l1"]);
+			expect([...api.lst.list[0].keys()]).toEqual(["l1"]);
+		});
 	}
 );

@@ -20,3 +20,9 @@
  */
 
 export const map = new Map([["a", 1]]);
+
+/**
+ * The plain object the host reads as a held front in a run that has a tree of its own, and drops with the run.
+ * @type {Map<string, object>}
+ */
+export const holder = new Map([["o", { x: 1 }]]);

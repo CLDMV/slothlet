@@ -42,6 +42,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const PROBE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_run_front_kept/kept.mjs");
+const LEAK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_run_front_leak/leak.mjs");
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["full", "partial"].map((isolation) => ({ mode, isolation })));
 
@@ -114,6 +115,23 @@ describe("a front the host keeps past its instance's end does not keep the insta
 			const answers = JSON.parse(answered.slice(space + 1));
 			expect(answers.size).toBe(1);
 			expect(answers.keys === "a" || answers.keys === "b").toBe(true);
+		});
+
+		// A front the host drops when its run ends is collected while the instance lives: the instance holds its
+		// fronts' refs weakly, pruned by a FinalizationRegistry, so nothing of the registry keeps a front or the run's
+		// copy of what it stands for alive. A few of the last fronts made may straggle past the collections.
+		it("fronts the host drops across many runs are collected while the instance lives", () => {
+			const run = spawnSync(process.execPath, ["--expose-gc", "--conditions=slothlet-dev", LEAK, "async", mode, isolation, "80"], {
+				encoding: "utf8",
+				timeout: 120_000
+			});
+			expect(run.stderr).toBe("");
+			const answered = run.stdout.trim();
+			// Without `gc()` in the child the probe answers "skipped": the assertion is skipped, never failed.
+			if (answered === "skipped") return;
+			const seen = JSON.parse(answered);
+			expect(seen.registered).toBe(160);
+			expect(seen.collected).toBeGreaterThanOrEqual(seen.registered - 2);
 		});
 	});
 });

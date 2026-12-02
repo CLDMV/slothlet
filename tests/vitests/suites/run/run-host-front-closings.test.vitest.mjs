@@ -808,5 +808,80 @@ describe.each(CONFIGS)(
 			expect("x" in held).toBe(true);
 			expect(Object.isExtensible(held)).toBe(false);
 		});
+
+		// What the instance's object tightens after the front's own target was closed — module code freezing it, or
+		// the host sealing it directly — the front reports as plain JS reads it: its closed target takes the
+		// stood-for object's non-configurable and non-writable attributes, per member.
+		it("a front the host closed after its run answers what the instance's object froze after it", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("o");
+				front.x;
+				return front;
+			});
+			expect(
+				attempt(() => {
+					Object.preventExtensions(kept);
+					return "ok";
+				})
+			).toBe("ok");
+			expect(await api.writer.closeOnInstance("o", "freeze")).toBe("ok");
+			// The same steps on a plain value: the closing, then the freeze the module makes on the object.
+			const plain = Object.preventExtensions({ x: 1 });
+			Object.freeze(plain);
+			expect(Object.isFrozen(kept)).toBe(true);
+			expect(Object.isSealed(kept)).toBe(true);
+			expect(Object.getOwnPropertyDescriptor(kept, "x")).toEqual(Object.getOwnPropertyDescriptor(plain, "x"));
+			expect(attempt(() => (kept.x = 9))).toBe("THREW TypeError");
+			const held = api.data.holder.get("o");
+			expect(Object.getOwnPropertyDescriptor(held, "x")).toEqual(Object.getOwnPropertyDescriptor(plain, "x"));
+		});
+
+		it("a front the host closed after its run answers what the instance's object sealed after it", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("o");
+				front.x;
+				return front;
+			});
+			expect(
+				attempt(() => {
+					Object.preventExtensions(kept);
+					return "ok";
+				})
+			).toBe("ok");
+			// The host seals the instance's object itself, not through the front.
+			Object.seal(api.data.holder.get("o"));
+			const plain = Object.preventExtensions({ x: 1 });
+			Object.seal(plain);
+			expect(Object.isSealed(kept)).toBe(true);
+			expect(Object.isFrozen(kept)).toBe(false);
+			expect(Object.getOwnPropertyDescriptor(kept, "x")).toEqual(Object.getOwnPropertyDescriptor(plain, "x"));
+		});
+
+		it("a front over an array the host closed after its run answers what the instance's array froze after it", async () => {
+			const api = await load();
+			const kept = await inOwnTree(api, () => {
+				const front = api.data.holder.get("arr");
+				front[0];
+				return front;
+			});
+			expect(
+				attempt(() => {
+					Object.preventExtensions(kept);
+					return "ok";
+				})
+			).toBe("ok");
+			expect(await api.writer.closeOnInstance("arr", "freeze")).toBe("ok");
+			// The same steps on a plain value: the closing, then the freeze the module makes on the array.
+			const plain = Object.preventExtensions([1, 2]);
+			Object.freeze(plain);
+			expect(Object.isFrozen(kept)).toBe(true);
+			expect(Object.getOwnPropertyDescriptor(kept, "0")).toEqual(Object.getOwnPropertyDescriptor(plain, "0"));
+			expect(Object.getOwnPropertyDescriptor(kept, "length")).toEqual(Object.getOwnPropertyDescriptor(plain, "length"));
+			expect(attempt(() => (kept[0] = 9))).toBe("THREW TypeError");
+			const held = api.data.holder.get("arr");
+			expect(Object.getOwnPropertyDescriptor(held, "0")).toEqual(Object.getOwnPropertyDescriptor(plain, "0"));
+		});
 	}
 );

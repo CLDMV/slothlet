@@ -265,3 +265,21 @@ export function closeAndKeep(key, how, addProp = false, prop = "x") {
 export function readClosed(prop = "x") {
 	return look(closed, prop);
 }
+
+/**
+ * Close what the `data` file's `holder` holds at `key`, outside any run, as the instance holds it: `Object[how]` on
+ * the object itself, the way the host's own read of it would. Answers what the closing answered, or the error's
+ * constructor name when it threw.
+ * @param {string} key - The member of `holder`.
+ * @param {string} how - The closing: `"preventExtensions"`, `"seal"` or `"freeze"`.
+ * @returns {string} What it answered.
+ */
+export function closeOnInstance(key, how) {
+	const object = self.data.holder.get(key);
+	try {
+		Object[how](object);
+		return "ok";
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
