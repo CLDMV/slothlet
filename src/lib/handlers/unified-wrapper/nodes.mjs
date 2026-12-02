@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:41:22-08:00 (1796110882)
+ *	@Last modified time: 2026-12-01T21:27:26-08:00 (1796189246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1692,6 +1692,9 @@ export function NodesLayer(Base) {
 					SetMethods.delete(seen, key);
 					const displaced = "value" in mine ? resolveWrapper(mine.value) : null;
 					if (displaced) displaced.___retireChanges();
+					// A member the node answered by is gone from the module's own object: the host's fronts cache what they
+					// stand for by the tree and the structure version (see `pathPlace` in run).
+					wrapper.____slothlet._bumpFrontEpoch();
 					Reflect.deleteProperty(wrapper, key);
 					if (internal.readOnlyKeys) SetMethods.delete(internal.readOnlyKeys, key);
 					return;
@@ -1701,11 +1704,17 @@ export function NodesLayer(Base) {
 				SetMethods.add(seen, key);
 				if (mine !== undefined && holdsModuleMember(mine, held)) return;
 				if (!("value" in held)) {
+					// A member the node answers by took the module's own object's: the host's fronts cache what they stand
+					// for by the tree and the structure version (see `pathPlace` in run).
+					wrapper.____slothlet._bumpFrontEpoch();
 					defineAdoptedAccessor(wrapper, key, held);
 					return;
 				}
 				const value = held.value;
 				let stored = value;
+				// A member the node answers by took the module's own object's: the host's fronts cache what they stand for
+				// by the tree and the structure version (see `pathPlace` in run).
+				wrapper.____slothlet._bumpFrontEpoch();
 				if (
 					value !== null &&
 					(typeof value === "object" || typeof value === "function") &&

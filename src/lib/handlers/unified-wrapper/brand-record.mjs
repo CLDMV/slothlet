@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:26:37-08:00 (1796153197)
+ *	@Last modified time: 2026-12-01T21:27:26-08:00 (1796189246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -176,6 +176,14 @@ const typedArrayTag = Reflect.getOwnPropertyDescriptor(TypedArray.prototype, Sym
 const weakRefDeref = PrototypeFunctions.WeakRef?.deref;
 
 /**
+ * The kind {@link registryKind} decided for an object, and `null` for one of no kind: the checks ask an object's slots
+ * one by one, a `WeakRef`'s by `deref` refusing everything else, so the answer is made once and read after.
+ * @type {WeakMap<object, string|null>}
+ * @private
+ */
+const REGISTRY_KINDS_OF = new WeakMap();
+
+/**
  * The hosts a canonical key's first segment names, as slothlet captured them: a module's later `globalThis.Map = …`
  * never decides which host a record reads the snapshot of.
  * @type {Map<string, object>}
@@ -260,36 +268,41 @@ const TYPED_ARRAY_KINDS = new Set([
  */
 export function registryKind(value) {
 	if (value === null || typeof value !== "object") return undefined;
+	// The kind of an object never changes, and the checks ask its slots one by one (a WeakRef's by `deref`, which
+	// refuses everything else): decided once, read after.
+	const known = WeakMapMethods.get(REGISTRY_KINDS_OF, value);
+	if (known !== undefined) return known === null ? undefined : known;
 	const types = util?.types;
-	if (types === undefined || types.isProxy(value)) return undefined;
-	if (types.isTypedArray(value)) return typedArrayTag === undefined ? undefined : Reflect.apply(typedArrayTag, value, []);
-	if (types.isMap(value)) return "Map";
-	if (types.isSet(value)) return "Set";
-	if (types.isDate(value)) return "Date";
-	if (types.isArrayBuffer(value)) return "ArrayBuffer";
-	if (types.isSharedArrayBuffer(value)) return "SharedArrayBuffer";
-	if (types.isDataView(value)) return "DataView";
-	if (types.isRegExp(value)) return "RegExp";
-	if (types.isWeakMap(value)) return "WeakMap";
-	if (types.isWeakSet(value)) return "WeakSet";
-	if (types.isNativeError(value)) return "Error";
-	if (types.isBoxedPrimitive(value)) {
-		if (types.isNumberObject(value)) return "Number";
-		if (types.isStringObject(value)) return "String";
-		if (types.isBooleanObject(value)) return "Boolean";
-		if (types.isSymbolObject(value)) return "Symbol";
-		if (types.isBigIntObject(value)) return "BigInt";
-		return undefined;
-	}
-	if (weakRefDeref !== undefined) {
-		try {
-			Reflect.apply(weakRefDeref, value, []);
-			return "WeakRef";
-		} catch {
-			// Not a WeakRef: deref refuses anything else.
+	let kind = undefined;
+	if (types !== undefined && !types.isProxy(value)) {
+		if (types.isTypedArray(value)) kind = typedArrayTag === undefined ? undefined : Reflect.apply(typedArrayTag, value, []);
+		else if (types.isMap(value)) kind = "Map";
+		else if (types.isSet(value)) kind = "Set";
+		else if (types.isDate(value)) kind = "Date";
+		else if (types.isArrayBuffer(value)) kind = "ArrayBuffer";
+		else if (types.isSharedArrayBuffer(value)) kind = "SharedArrayBuffer";
+		else if (types.isDataView(value)) kind = "DataView";
+		else if (types.isRegExp(value)) kind = "RegExp";
+		else if (types.isWeakMap(value)) kind = "WeakMap";
+		else if (types.isWeakSet(value)) kind = "WeakSet";
+		else if (types.isNativeError(value)) kind = "Error";
+		else if (types.isBoxedPrimitive(value)) {
+			if (types.isNumberObject(value)) kind = "Number";
+			else if (types.isStringObject(value)) kind = "String";
+			else if (types.isBooleanObject(value)) kind = "Boolean";
+			else if (types.isSymbolObject(value)) kind = "Symbol";
+			else if (types.isBigIntObject(value)) kind = "BigInt";
+		} else if (weakRefDeref !== undefined) {
+			try {
+				Reflect.apply(weakRefDeref, value, []);
+				kind = "WeakRef";
+			} catch {
+				// Not a WeakRef: deref refuses anything else.
+			}
 		}
 	}
-	return undefined;
+	WeakMapMethods.set(REGISTRY_KINDS_OF, value, kind ?? null);
+	return kind;
 }
 
 /**

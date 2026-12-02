@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:17:24-08:00 (1796120244)
+ *	@Last modified time: 2026-12-01T21:27:27-08:00 (1796189247)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -390,6 +390,14 @@ const DATA_KINDS = (() => {
 })();
 
 /**
+ * The kind {@link dataKind} decided for an object, and `null` for one of no kind: the checks ask an object's slots one
+ * by one, a `WeakRef`'s by `deref` refusing everything else, so the answer is made once and read after.
+ * @type {WeakMap<object, string|null>}
+ * @private
+ */
+const DATA_KINDS_OF = new WeakMap();
+
+/**
  * Which kind of data object `value` is (#625): `"map"`, `"set"`, `"weakmap"`, `"weakset"`, `"date"`, `"regexp"`,
  * `"promise"`, `"dataview"`, `"typedarray"`, `"sharedarraybuffer"`, `"arraybuffer"`, `"weakref"`, `"error"`, `"boxed"` (a
  * `String`, `Number`, `Boolean`, `BigInt` or `Symbol` object) — or null for none.
@@ -399,16 +407,24 @@ const DATA_KINDS = (() => {
  */
 function dataKind(value) {
 	if (value === null || typeof value !== "object") return null;
+	// The kind of an object never changes, and the checks ask its slots one by one (a WeakRef's by `deref`, which
+	// refuses everything else): decided once, read after.
+	const known = WeakMapMethods.get(DATA_KINDS_OF, value);
+	if (known !== undefined) return known === null ? null : known;
 	// Slothlet's own values (a node, a view, a stand-in) are no data object, and asking one would read through its traps:
 	// its prototype, which a closed node reports only to a caller that may call it (#632).
 	if (isSlothletValue(value)) return null;
+	let kind = null;
 	for (let ofIndex = 0, ofList = DATA_KINDS; ofIndex < ofList.length; ofIndex++) {
 		const ofEntry = ofList[ofIndex],
-			kind = ofEntry[0],
 			is = ofEntry[1];
-		if (is(value)) return kind;
+		if (is(value)) {
+			kind = ofEntry[0];
+			break;
+		}
 	}
-	return null;
+	WeakMapMethods.set(DATA_KINDS_OF, value, kind);
+	return kind;
 }
 
 /**

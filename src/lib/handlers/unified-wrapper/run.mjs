@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T18:15:29-08:00 (1796177729)
+ *	@Last modified time: 2026-12-01T21:27:27-08:00 (1796189247)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -97,7 +97,7 @@ import {
 	declaresPrivate,
 	anyRunOpen
 } from "#helpers/run-snapshot";
-import { IN_BUILD, RUN_COPY, RUN_SELF } from "#helpers/flow-stores";
+import { IN_BUILD, INSTANCE_FIELD, RUN_COPY, RUN_SELF } from "#helpers/flow-stores";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
@@ -777,6 +777,22 @@ const HOST_FRONT_KINDS = new Set([
 const HOST_FRONT_OF = new WeakMap();
 
 /**
+ * The language's member a front answers for, by the kind and the member's name (see {@link hostFrontMember}): the
+ * family table's own entries, made once.
+ * @type {Map<string, object|null>}
+ * @private
+ */
+const FRONT_MEMBERS = new Map();
+
+/**
+ * What a front's member cache holds for a member no entry of the family table lists (see {@link makeHostFront}): the
+ * read answers what the front stands for holds, as on plain values.
+ * @type {symbol}
+ * @private
+ */
+const NO_MEMBER = Symbol("slothlet.frontNoMember");
+
+/**
  * Where each of the host's fronts stands: `{ slothlet, current, locate, save }`. `current()`, read in the run, answers
  * whether the front's object is still the one the run running now holds there; `locate()`, read as its instance's code,
  * answers the instance's object the front stands for (null for none); `save(object)` saves that object for the runs
@@ -822,6 +838,12 @@ function hostFront(slothlet, gate, runTree, path, prop, value) {
  * Where a front over the run's copy of a built-in at a path stands (see {@link HOST_FRONT_PLACES}): the run's copy is
  * current while the run's tree holds it at the path, and stands for the object the instance holds there, when it is of
  * the copy's kind (and not the copy itself, which the host may have written there).
+ *
+ * Both answers walk the path through the api's Proxies, so each is cached against what it was computed from: the tree
+ * the walk reads (the api root, which the api answers per context — the run running now reads its tree, the instance's
+ * code the instance's) and the instance's structure version (see {@link Slothlet#_bumpFrontEpoch}). A tree replaced,
+ * swapped or rebuilt answers by another root, and a member written, defined or deleted on one bumps the version, so a
+ * cached answer is never kept past a change that could make it wrong.
  * @param {object} slothlet - The instance.
  * @param {Array<string|symbol>} parts - The copy's path.
  * @param {object} copy - The run's copy.
@@ -829,13 +851,41 @@ function hostFront(slothlet, gate, runTree, path, prop, value) {
  * @private
  */
 function pathPlace(slothlet, parts, copy) {
+	let currentTree = null;
+	let currentVersion = -1;
+	let currentAnswer = false;
+	let locateTree = null;
+	let locateVersion = -1;
+	let locateAnswer = null;
 	return {
 		slothlet,
 		// The copy of the run running now, as its tree holds it at its path: a copy kept from another run is that run's.
-		current: () => builtinBehind(nodeAtPath(slothlet, parts)) === copy,
+		// The cache answers by the tree the walk would read and the instance's structure version. In a run the tree is
+		// the running record's own, or the copy it started on (see `#readField`), read off the record `nodeAtPath`
+		// reaches through the api; outside one the api answers it (the instance's, or a build's own while it builds).
+		current() {
+			const record = runningRecord(slothlet);
+			const tree = record === null ? slothlet.api : (record.values?.api ?? record.from?.values?.api ?? slothlet.api);
+			const version = slothlet._frontEpoch;
+			if (tree === currentTree && version === currentVersion) return currentAnswer;
+			const answer = builtinBehind(nodeAtPath(slothlet, parts)) === copy;
+			currentTree = tree;
+			currentVersion = version;
+			currentAnswer = answer;
+			return answer;
+		},
+		// Read as the instance's code, so `locate` walks the instance's tree (see asInstance); the instance's own api
+		// root is read as the instance has it, whichever copy the calling code answers from.
 		locate() {
+			const tree = slothlet[INSTANCE_FIELD]("api");
+			const version = slothlet._frontEpoch;
+			if (tree === locateTree && version === locateVersion) return locateAnswer;
 			const object = builtinBehind(nodeAtPath(slothlet, parts));
-			return object === null || object === copy || registryKind(object) !== registryKind(copy) ? null : object;
+			const answer = object === null || object === copy || registryKind(object) !== registryKind(copy) ? null : object;
+			locateTree = tree;
+			locateVersion = version;
+			locateAnswer = answer;
+			return answer;
 		},
 		save(object) {
 			// Saved for the runs reading it before it changes, as before any change to its node.
@@ -909,9 +959,16 @@ function hostFrontMember(copy, prop) {
 	const name =
 		typeof prop === "symbol" ? "[" + StringMethods.slice(String(prop), 7, -1) + "]" : typeof prop === "string" ? "." + prop : null;
 	if (name === null) return null;
-	let entry = brandMember(kind + ".prototype" + name);
-	if (entry === null && util.types.isTypedArray(copy)) entry = brandMember("%TypedArray%.prototype" + name);
-	return entry === null || entry.access === "classifier" ? null : entry;
+	const key = kind + name;
+	// The answer depends on the kind and the member alone, and the entries are the family table's own: made once.
+	let entry = MapMethods.get(FRONT_MEMBERS, key);
+	if (entry === undefined) {
+		entry = brandMember(kind + ".prototype" + name);
+		if (entry === null && util.types.isTypedArray(copy)) entry = brandMember("%TypedArray%.prototype" + name);
+		entry = entry === null || entry.access === "classifier" ? null : entry;
+		MapMethods.set(FRONT_MEMBERS, key, entry);
+	}
+	return entry;
 }
 
 /**
@@ -985,12 +1042,17 @@ function emptyLike(value) {
  * @param {object} gate - The front's gate.
  * @param {object} place - The front's place.
  * @param {object} own - The front's own object (the run's copy, or the run's view).
- * @param {{empty: (object|null)}} spare - Holds the front's empty object, made on first use.
+ * @param {{empty: (object|null), current?: {target: object, current: boolean, instance: null, save: boolean}}} spare -
+ *   Holds the front's empty object, made on first use, and the state of it standing for its own object, made once.
  * @returns {{target: object, current: boolean, instance: (object|null), save: boolean}} What it stands for.
  * @private
  */
 function frontNow(slothlet, gate, place, own, spare) {
-	if (place.current()) return { target: own, current: true, instance: null, save: false };
+	if (place.current()) {
+		// While the front's object is what it stands for, what it stands for never changes: one state, made once, since
+		// nothing that reads it changes it (see the traps and {@link frontOutsideWrite}).
+		return spare.current ?? (spare.current = { target: own, current: true, instance: null, save: false });
+	}
 	const object = asInstance(slothlet, () => place.locate());
 	if (object === null) {
 		if (spare.empty === null) spare.empty = emptyLike(own);
@@ -1136,21 +1198,35 @@ function makeHostFront(slothlet, gate, place, copy) {
 			return base.static(entry, args);
 		}
 	};
-	// The member path hands out what a brand call runs: the same route, per member.
+	// The member path hands out what a brand call runs: the same route, per member. What a member answers with is made
+	// once per member, and a member no entry of the family table lists is remembered as one (see {@link NO_MEMBER}),
+	// so a repeated read runs no table lookup again.
 	const methods = new Map();
 	const handler = {
 		__proto__: null,
 		get(target, prop) {
-			const at = now().target;
-			const entry = hostFrontMember(copy, prop);
-			if (entry === null || entry.arg0) return Reflect.get(at, prop, at);
-			if (entry.getter) return route.getter(entry.prop, entry.fn, entry.access);
-			let method = MapMethods.get(methods, prop);
-			if (method === undefined) {
-				const run = route.method(entry.prop, entry.fn, entry.access, entry.callback);
-				method = run === undefined ? Reflect.get(at, prop, at) : run;
-				MapMethods.set(methods, prop, method);
+			const made = MapMethods.get(methods, prop);
+			if (made !== undefined) {
+				// What it stands for is read only where the answer needs it: a member call reads it again as the call runs.
+				if (made === NO_MEMBER) {
+					const at = now().target;
+					return Reflect.get(at, prop, at);
+				}
+				return made;
 			}
+			const entry = hostFrontMember(copy, prop);
+			if (entry === null || entry.arg0) {
+				// No member of the front's own answers for it (a member whose receiver is argument 0 either): what the
+				// front stands for holds answers, as on plain values.
+				MapMethods.set(methods, prop, NO_MEMBER);
+				const at = now().target;
+				return Reflect.get(at, prop, at);
+			}
+			if (entry.getter) return route.getter(entry.prop, entry.fn, entry.access);
+			const at = now().target;
+			const run = route.method(entry.prop, entry.fn, entry.access, entry.callback);
+			const method = run === undefined ? Reflect.get(at, prop, at) : run;
+			MapMethods.set(methods, prop, method);
 			return method;
 		},
 		set(target, prop, value, receiver) {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T03:42:30-08:00 (1796125350)
+ *	@Last modified time: 2026-12-01T21:27:27-08:00 (1796189247)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3340,6 +3340,8 @@ export function TrapsLayer(Base) {
 				 * Allows attaching properties directly to callable proxies.
 				 */
 				const setTrap = (target, prop, value) => {
+					// A member written can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+					wrapper.____slothlet._bumpFrontEpoch();
 					// A view `self` handed out stands for its node: the node is what is stored (#625).
 					value = unwrapSelfView(value);
 					// A value another module or the host writes onto the node is theirs, handed to this one (#597).
@@ -3691,6 +3693,8 @@ export function TrapsLayer(Base) {
 				};
 
 				const deletePropertyTrap = (target, prop) => {
+					// A member deleted can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+					wrapper.____slothlet._bumpFrontEpoch();
 					// Don't materialize when deleting - just delete directly
 					// If lazy wrapper hasn't materialized yet, that's fine - we're deleting it anyway
 					// if (wrapper.mode === "lazy" && !wrapper.____slothletInternal.state.materialized && !wrapper.____slothletInternal.state.inFlight) {
@@ -4261,6 +4265,8 @@ export function TrapsLayer(Base) {
 					defineProperty: placingTrap(
 						wrapper,
 						(target, prop, descriptor) => {
+							// A member defined can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+							wrapper.____slothlet._bumpFrontEpoch();
 							if (prop === "then" && isAwaitableThen(descriptor)) {
 								throw new wrapper.____SlothletError("API_MEMBER_THEN_RESERVED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
 							}
@@ -4465,6 +4471,9 @@ export function TrapsLayer(Base) {
 					// A prototype set on an array member is set on its array, under a composed node's layer, which refuses
 					// one itself; a sealed shell keeps the one it reports.
 					setPrototypeOf: (target, proto) => {
+						// A member read off the prototype can be one a front's path answers by (see `pathPlace` in run): its
+						// cache answers by it.
+						wrapper.____slothlet._bumpFrontEpoch();
 						// A prototype set on a node is set on its module's value: a module may do it only to a node it owns (#625).
 						assertOwnedWrite(wrapper, null);
 						// A full-isolation run's `self` keeps the prototype in the run once the change is allowed (see runWrite).

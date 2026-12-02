@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:24:59-08:00 (1796167499)
+ *	@Last modified time: 2026-12-01T21:27:27-08:00 (1796189247)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -789,6 +789,8 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
  * @internal
  */
 function rootDefine(slothlet, target, prop, descriptor) {
+	// A member defined can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+	slothlet._bumpFrontEpoch();
 	const api = slothlet.api;
 	// A definition that changes nothing (freezing a root already frozen) is no write, as on a node (#667).
 	if (!Reflect.isExtensible(target) && isUnchangingDefinition(target, prop, descriptor)) return true;
@@ -832,6 +834,8 @@ function rootDefine(slothlet, target, prop, descriptor) {
  * @internal
  */
 function rootAssign(slothlet, target, prop, value) {
+	// A member assigned can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+	slothlet._bumpFrontEpoch();
 	assertRootChange(slothlet, prop);
 	// A name with the framework's prefix is absorbed as a node's assignment absorbs it.
 	if (isFrameworkMemberName(prop)) return true;
@@ -1104,6 +1108,8 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 				deleteProperty: (target, prop) => {
 					if (!slothlet.api) return true;
 					rootBarrier();
+					// A member deleted can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+					slothlet._bumpFrontEpoch();
 					assertRootChange(slothlet, prop);
 					// A full-isolation run's `self` keeps a removal on the root in its own record (see runWrite).
 					const runSink = takeRunWrite(slothlet.boundApi, prop);
@@ -1132,6 +1138,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 				// reports it. A function root takes it on its own record, and its function keeps the one it has.
 				setPrototypeOf: (target, proto) => {
 					if (!slothlet.api) return Reflect.setPrototypeOf(target, proto);
+					// A member read off the root's prototype can be one a front's path answers by (see `pathPlace` in run):
+					// its cache answers by it.
+					slothlet._bumpFrontEpoch();
 					assertRootChange(slothlet, null);
 					rootBarrier();
 					instanceRootBarrier();
