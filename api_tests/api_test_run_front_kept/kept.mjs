@@ -43,7 +43,7 @@ await (async () => {
 	const api = await slothlet({ base: path.join(HERE, "api"), runtime, mode, silent: true, scope: { isolation } });
 	await api.slothlet.context.run({}, async () => {
 		await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
-		if (scenario === "front") kept = api.data.map;
+		if (scenario === "front" || scenario === "dropNoShutdown" || scenario === "aliveAfterShutdown") kept = api.data.map;
 		return null;
 	});
 	if (scenario === "plain") kept = api.data.map;
