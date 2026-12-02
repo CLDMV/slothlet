@@ -316,6 +316,21 @@ describe.each(CONFIGS)(
 			expect("fresh" in api.data).toBe(false);
 		});
 
+		// Building a nested run's tree carries what the tree it copies holds into the new tree: the framework's writes, never
+		// the host's, so none reaches the instance.
+		it("building a nested run's tree changes nothing on the instance's tree", async () => {
+			const api = await load();
+			const before = { map: api.data.map, set: api.data.set, bytes: api.data.bytes };
+			await inOwnTree(api, () =>
+				api.slothlet.context.run({}, async () => {
+					await api.slothlet.api.add("inner", EXTRA, { id: "inner" });
+					return api.writer.keys();
+				})
+			);
+			expect({ map: api.data.map, set: api.data.set, bytes: api.data.bytes }).toEqual(before);
+			expect([api.data.map === before.map, api.data.set === before.set, api.data.bytes === before.bytes]).toEqual([true, true, true]);
+		});
+
 		it("module code's writes in a nested run with a tree of its own, opened in a run without one, stay in that run", async () => {
 			const api = await load();
 			const seen = await api.slothlet.context.run({}, async () => {
