@@ -172,6 +172,15 @@ export const RECORD_OPERATION = Symbol("slothlet.recordOperation");
 export const SILENT_BUILD = Symbol("slothlet.silentBuild");
 
 /**
+ * The key of the instance's method that says whether the calling code is one of the instance's own builds (a load, a
+ * reload, a copy of a tree for a run, a lazy node's load): what a build reads and writes is the framework's, never the
+ * host's, whichever run it builds for.
+ * @type {symbol}
+ * @internal
+ */
+export const IN_BUILD = Symbol("slothlet.inBuild");
+
+/**
  * The key of the instance's method that hands a copy build the URL the copied tree imported a file from, so the copy
  * uses the very module the tree it copies uses.
  * @type {symbol}

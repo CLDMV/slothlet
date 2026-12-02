@@ -112,6 +112,7 @@ import {
 	RUN_BUILD_SEAL,
 	RECORD_OPERATION,
 	SILENT_BUILD,
+	IN_BUILD,
 	TREE_WRITE,
 	RUN_SELF,
 	untrackRunStores,
@@ -3622,6 +3623,17 @@ class Slothlet {
 	[SILENT_BUILD]() {
 		const mark = currentBuildMark(this);
 		return mark !== undefined && mark !== null && typeof mark === "object" && mark.copyOf === this && mark.silent === true;
+	}
+
+	/**
+	 * [IN_BUILD] - Whether the calling code is one of the instance's own builds still going on (see
+	 * {@link runInReloadBuild}): a run's copy of a tree, a reload, a lazy node's load.
+	 * @returns {boolean} True in such a build.
+	 * @internal
+	 */
+	[IN_BUILD]() {
+		const mark = currentBuildMark(this);
+		return mark !== undefined && mark !== null && typeof mark === "object" && mark.copyOf === this;
 	}
 
 	/**
