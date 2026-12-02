@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:09:03-08:00 (1796166543)
+ *	@Last modified time: 2026-12-01T16:05:11-08:00 (1796169911)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,6 +85,7 @@ const reflectGetPrototypeOf = NativeReflect.getPrototypeOf;
 const reflectSetPrototypeOf = NativeReflect.setPrototypeOf;
 const reflectOwnKeys = NativeReflect.ownKeys;
 const reflectGet = NativeReflect.get;
+const reflectSet = NativeReflect.set;
 const reflectDeleteProperty = NativeReflect.deleteProperty;
 const reflectPreventExtensions = NativeReflect.preventExtensions;
 const reflectIsExtensible = NativeReflect.isExtensible;
@@ -1268,8 +1269,12 @@ export function createBuiltinsRegistry(families, options) {
 	//   after the last shutdown; a carried change would outlive that undo for the life of the process. W keeps the
 	//   change, so it shows again when W is next the binding; when W next goes on, `syncStatics` brings the statics
 	//   nobody changed on W up to the native's, and leaves the rest.
-	// - What code changes on the native through a reference it took before W went on is not seen through W until W next
-	//   goes on: W's copies are taken then.
+	// - A static the native holds mocked as W goes on (its value is not what the first copy recorded: a spy, stub or
+	//   assignment made before the instance came up) is the one exception: W gets an accessor that reads the native's,
+	//   and writes an assignment to it, so the library's restore, on the native or through the binding, shows at once.
+	//   A data descriptor defined over that accessor on W (a re-mock while up) stays on W, and the native is untouched.
+	// - Any other change code makes on the native through a reference it took before W went on is not seen through W
+	//   until W next goes on: W's copies are taken then.
 	// - A closing of W (non-extensible, sealed, frozen, or one static made non-configurable or read-only while W is
 	//   non-extensible) can't be undone, so it is carried to the native when W comes off (`closeNative`).
 
@@ -1329,6 +1334,35 @@ export function createBuiltinsRegistry(families, options) {
 	};
 
 	/**
+	 * The error the language throws for a strict assignment to a read-only static.
+	 * @param {PropertyKey} key - The static.
+	 * @returns {TypeError} The error.
+	 */
+	const readOnly = (key) => new NativeTypeError("Cannot assign to read only property '" + NativeString(key) + "' of function");
+
+	/**
+	 * The accessor pair through which W reads and writes a static the native held mocked as W went on: made once per key.
+	 * @param {object} statics - The constructor's statics state.
+	 * @param {PropertyKey} key - The static.
+	 * @returns {{get: Function, set: Function}} The pair.
+	 */
+	const forwarderOf = (statics, key) => {
+		let pair = statics.forwarders[key];
+		if (pair !== undefined) return pair;
+		const { native, W } = statics;
+		pair = {
+			__proto__: null,
+			get: () => reflectGet(native, key),
+			set: (value) => {
+				// A frozen W's statics are read-only, as on a frozen constructor.
+				if (objectIsFrozen(W) || !reflectSet(native, key, value)) throw readOnly(key);
+			}
+		};
+		statics.forwarders[key] = pair;
+		return pair;
+	};
+
+	/**
 	 * Bring W's statics up to the native's, as W is about to become the global binding. `statics.mirror` records what the
 	 * last sync defined on W per key. A static whose descriptor on W still is what was defined (or still absent, for a
 	 * key the native has just gained), or is the language's own as the first copy recorded it, is brought up to the
@@ -1356,7 +1390,20 @@ export function createBuiltinsRegistry(families, options) {
 					continue;
 				}
 			}
-			const next = plainDescriptor(reflectDescriptor(native, key));
+			const nativeDescriptor = reflectDescriptor(native, key);
+			const language = recorded?.[key];
+			let next;
+			if (
+				nativeDescriptor.configurable &&
+				nativeDescriptor.writable === true &&
+				language !== undefined &&
+				objectHasOwn(language, "value") &&
+				!objectIs(nativeDescriptor.value, language.value)
+			) {
+				// Mocked on the native as W goes on: forwarded, so the restore shows at once.
+				const pair = forwarderOf(statics, key);
+				next = { __proto__: null, get: pair.get, set: pair.set, enumerable: nativeDescriptor.enumerable, configurable: true };
+			} else next = plainDescriptor(nativeDescriptor);
 			if (sameDescriptor(own, next) || tryDefine(W, key, next)) mirror[key] = next;
 			else if (own !== undefined) mirror[key] = own;
 		}
@@ -1467,7 +1514,7 @@ export function createBuiltinsRegistry(families, options) {
 			configurable: prototype.configurable
 		});
 		reflectSetPrototypeOf(W, reflectGetPrototypeOf(native));
-		const statics = { __proto__: null, native, W, mirror: null };
+		const statics = { __proto__: null, native, W, forwarders: { __proto__: null }, mirror: null };
 		syncStatics(statics);
 		weakMapSet(ENGINE, W, native);
 		weakSetAdd(WRAPPERS, W);
