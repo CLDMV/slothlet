@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T16:06:07-08:00 (1796169967)
+ *	@Last modified time: 2026-12-01T17:05:55-08:00 (1796173555)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -174,7 +174,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 			expect(Date.now).toBe(NATIVE_NOW);
 		});
 
-		it("a spy set while installed, restored after the last shutdown, reached again in the next cycle", async () => {
+		it("a spy set while installed, restored after the last shutdown, not reached in the next cycle", async () => {
 			const first = await load();
 			const W = expectInstalled();
 			expect(isWrapper(W)).toBe(true);
@@ -185,9 +185,11 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 			// The stated divergence (B3.3, R9): the spy sits on W, which is no longer the global binding.
 			const since = NATIVE_NOW.call(NATIVE_DATE);
 			expect(isNativeTime(Date.now(), since)).toBe(true);
+			// The next cycle copies the language's statics afresh: the spy, left on W, is gone from it.
 			const second = await load();
 			expect(globalThis.Date).toBe(W);
-			expect(Date.now()).toBe(MOCKED);
+			expect(isNativeTime(Date.now(), since)).toBe(true);
+			expect(Date.now).toBe(NATIVE_NOW);
 			spy.mockRestore();
 			expect(isNativeTime(Date.now(), since)).toBe(true);
 			await shutdown(second);

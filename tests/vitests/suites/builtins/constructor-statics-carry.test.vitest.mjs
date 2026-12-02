@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:20:48-08:00 (1796167248)
+ *	@Last modified time: 2026-12-01T17:05:52-08:00 (1796173552)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,8 +16,8 @@
 /**
  * @fileoverview What code adds, defines or deletes on a swapped constructor's statics while an instance is up answers as
  * in plain JS while that constructor is the global binding, and is never carried to the native: after the last shutdown
- * the native's statics are as they were, and the next cycle's constructor shows the change again. A change made on the
- * native between cycles shows through the next cycle's constructor.
+ * the native's statics are as they were, and the next cycle's constructor is a fresh copy of the native's, without the
+ * change. A change made on the native between cycles shows through the next cycle's constructor.
  *
  * @description
  * While an instance is up, `globalThis.Date`, `globalThis.DataView` and the typed-array bindings are the registry's
@@ -126,11 +126,8 @@ describe("builtins > statics changed on a swapped constructor while an instance 
 		expect(probe()).toEqual(untouched);
 	});
 
-	it("the next cycle's constructor shows the same statics again; the native still has none of them after it", async () => {
+	it("the next cycle's constructor has the native's statics, without the change; the native never has it", async () => {
 		const untouched = probe();
-		act();
-		const plain = probe();
-		restoreNatives();
 
 		const first = await load();
 		act();
@@ -138,7 +135,7 @@ describe("builtins > statics changed on a swapped constructor while an instance 
 		expect(probe()).toEqual(untouched);
 		const second = await load();
 		expect(globalThis[REGISTRY].isWrapper(globalThis.Uint8Array)).toBe(true);
-		expect(probe()).toEqual(plain);
+		expect(probe()).toEqual(untouched);
 		await shutdown(second);
 		expect(probe()).toEqual(untouched);
 	});
@@ -166,7 +163,7 @@ describe("builtins > statics changed on a swapped constructor while an instance 
 		await shutdown(second);
 	});
 
-	it("an assignment to an existing static stays on the wrapper and shows again in the next cycle", async () => {
+	it("an assignment to an existing static stays on the wrapper until the last shutdown; the next cycle has the native's", async () => {
 		const utc = () => 42;
 		const first = await load();
 		Date.UTC = utc;
@@ -175,7 +172,7 @@ describe("builtins > statics changed on a swapped constructor while an instance 
 		await shutdown(first);
 		expect(Date.UTC).toBe(UTC.value);
 		const second = await load();
-		expect(Date.UTC).toBe(utc);
+		expect(Date.UTC).toBe(UTC.value);
 		await shutdown(second);
 		expect(NATIVE_DATE.UTC).toBe(UTC.value);
 	});

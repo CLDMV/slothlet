@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:54:25-08:00 (1796169265)
+ *	@Last modified time: 2026-12-01T17:05:52-08:00 (1796173552)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -244,4 +244,63 @@ describe.each(["eager", "lazy"])("builtins > a static mocked before load, around
 			});
 		}
 	}
+
+	/**
+	 * Once the mock is restored, the static is a plain copy again: sinon stubs it (it needs a data property). After a
+	 * restore made on the language's `Date` that holds from the next instance on; after a restore assigned through the
+	 * global `Date`, at once.
+	 */
+	const RESTUB_SEQUENCES = {
+		"restored while up, stubbed with sinon in the next cycle": ["C", "L1", "U", "S1", "L2", "T", "O", "V", "O", "S2", "O"],
+		"restored after the last shutdown, stubbed with sinon in the next cycle": ["C", "L1", "S1", "U", "L2", "T", "O", "V", "O", "S2", "O"]
+	};
+	for (const [sequence, steps] of Object.entries(RESTUB_SEQUENCES)) {
+		for (const name of Object.keys(LIBRARIES)) {
+			it(`${name}, mocked before load and ${sequence}: as in plain JS`, async () => {
+				const make = () => {
+					const first = LIBRARIES[name]();
+					let stub;
+					return {
+						C: first.change,
+						U: first.undo,
+						T: () => {
+							stub = sinon.stub(globalThis.Date, "now").returns(OTHER);
+						},
+						V: () => stub.restore()
+					};
+				};
+				const plain = await play(steps, make(), false);
+				restoreNatives();
+				expect(plain.error).toBe(null);
+				expect(plain.observed).toEqual(["other", "real (the language's)", "real (the language's)"]);
+				const actual = await play(steps, make(), true);
+				expect(actual.error).toBe(null);
+				expect(actual.observed).toEqual(plain.observed);
+				expect(actual.final).toEqual(plain.final);
+			});
+		}
+	}
+
+	it("mocked before load by assignment, restored through the global Date while up: sinon stubs it at once, as in plain JS", async () => {
+		const steps = ["C", "L1", "U", "T", "O", "V", "O", "S1", "O"];
+		const make = () => {
+			const first = LIBRARIES["assignment, restored through the global binding"]();
+			let stub;
+			return {
+				C: first.change,
+				U: first.undo,
+				T: () => {
+					stub = sinon.stub(globalThis.Date, "now").returns(OTHER);
+				},
+				V: () => stub.restore()
+			};
+		};
+		const plain = await play(steps, make(), false);
+		restoreNatives();
+		expect(plain.observed).toEqual(["other", "real (the language's)", "real (the language's)"]);
+		const actual = await play(steps, make(), true);
+		expect(actual.error).toBe(null);
+		expect(actual.observed).toEqual(plain.observed);
+		expect(actual.final).toEqual(plain.final);
+	});
 });
