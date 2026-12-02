@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:34:44-08:00 (1796106884)
+ *	@Last modified time: 2026-12-01T11:57:49-08:00 (1796155069)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -83,6 +83,7 @@ import {
 	CURRENT,
 	shallowCopy,
 	builtinCopy,
+	currentBuiltinCopy,
 	isRawRunView,
 	handOutRaw,
 	handOutSettled,
@@ -424,6 +425,7 @@ function runningRecord(slothlet) {
  */
 function checkpointHandout(slothlet, value) {
 	if (value === null || typeof value !== "object" || RUN_VIEW_ACCESS !== 0) return;
+	noteHandedBuiltin(slothlet, value);
 	const domain = domainOf(slothlet);
 	if (!runsOpen(domain) || savedThisWindow(domain, value) || util.types.isProxy(value)) return;
 	checkpointBuiltin(domain, value);
@@ -536,6 +538,148 @@ function hostOnInstance(slothlet, gate) {
  * @private
  */
 let HOST_CHANGE_DEPTH = 0;
+
+/**
+ * The clock that orders the changes a run makes before it has a tree of its own: those a full-isolation run's `self`
+ * keeps, and those that reach the instance (see {@link noteInstanceChange}). Both are written into the run's tree, once
+ * it has one, in the order made.
+ * @type {number}
+ * @private
+ */
+let RUN_CHANGE_TICK = 0;
+
+/**
+ * The changes to the instance's tree a run keeps when it has no tree of its own yet (see {@link noteInstanceChange}),
+ * by the trap that made each, as a {@link RunWrite}: a member set, defined or deleted, and a prototype given to or a
+ * closing of the object itself (`prop` null). Sealing and freezing reach the traps as definitions and a closing.
+ * @type {object}
+ * @private
+ */
+const INSTANCE_CHANGES = {
+	__proto__: null,
+	set: (prop, value) => ({ __proto__: null, op: "set", prop, value }),
+	defineProperty: (prop, descriptor) => ({ __proto__: null, op: "define", prop, descriptor: { __proto__: null, ...descriptor } }),
+	deleteProperty: (prop) => ({ __proto__: null, op: "delete", prop }),
+	setPrototypeOf: (prototype) => ({ __proto__: null, op: "prototype", prop: null, prototype }),
+	preventExtensions: () => ({ __proto__: null, op: "close", prop: null })
+};
+
+/**
+ * Keep a change made in a run that has no tree of its own yet and reaching the instance (the host's change through
+ * `api`, and with partial isolation module code's through `self`): a tree the run gets later is copied from the instance
+ * as of the run's start, which leaves the change out, so the change is written into that tree too (see
+ * {@link carryRunChanges}), and reads in the run give back what was written (#1129). A full-isolation run's `self`
+ * keeps its own changes (see `makeRunSelf`); a build's and the framework's own changes are not the run's.
+ * @param {object} slothlet - The instance.
+ * @param {Array<string|symbol>} parts - The path of the object changed, from the api root.
+ * @param {string} trap - The trap that made the change (see {@link INSTANCE_CHANGES}); any other is not kept.
+ * @param {*} b - The trap's second argument (the member, or the prototype given).
+ * @param {*} c - The trap's third argument (the value set, or the descriptor defined).
+ * @returns {void}
+ * @internal
+ */
+function noteInstanceChange(slothlet, parts, trap, b, c) {
+	const make = INSTANCE_CHANGES[trap];
+	if (make === undefined) return;
+	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return;
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	const record = preForkRecord(slothlet);
+	if (record === null) return;
+	if (record.instanceChanges === null || record.instanceChanges === undefined) record.instanceChanges = [];
+	listPush(record.instanceChanges, { __proto__: null, ...make(b, c), parts: copyList(parts), tick: ++RUN_CHANGE_TICK });
+}
+
+/**
+ * The record of the run the code running now is in, when that run has no tree of its own yet and reads the instance
+ * as of its start (the runs whose tree is copied as of then, see Slothlet#startOf); null otherwise.
+ * @param {object} slothlet - The instance.
+ * @returns {object|null} The record.
+ * @private
+ */
+function preForkRecord(slothlet) {
+	const record = runningRecord(slothlet);
+	if (record === null || (record.values !== null && record.values !== undefined) || record.frameworkOps > 0) return null;
+	const snap = record.snap;
+	return snap === null || snap === undefined || snap.closed ? null : record;
+}
+
+/**
+ * Keep a built-in object (a `Map`, a `Set`, a `Date`, a typed array) the instance hands out as itself to code in a run
+ * that has no tree of its own yet (the host through `api`, and module code through `self` with partial isolation):
+ * that code changes the object itself, where slothlet sees no change, and reads it as it is. The tree the run gets
+ * later takes the object as it is then, not as of the run's start (see {@link takeHandedBuiltins}, #1129).
+ * @param {object} slothlet - The instance.
+ * @param {object} value - The object handed out.
+ * @returns {void}
+ * @private
+ */
+function noteHandedBuiltin(slothlet, value) {
+	if (VIEW_TRAP_DEPTH !== 0 || builtinKind(value) === null) return;
+	const record = preForkRecord(slothlet);
+	if (record === null) return;
+	if (record.handedBuiltins === null || record.handedBuiltins === undefined) record.handedBuiltins = new Set();
+	SetMethods.add(record.handedBuiltins, value);
+}
+
+/**
+ * Before a run's tree is copied as of the run's start: each built-in object the instance handed out as itself to the
+ * run's code (see {@link noteHandedBuiltin}) is taken into the run as it is now, so the run's tree holds what that code
+ * changed on it. A built-in the run already has a copy of its own of (one its full-isolation `self` read) keeps that
+ * copy.
+ * @param {object} record - The run's record.
+ * @param {object} snap - The run's snapshot.
+ * @returns {void}
+ * @internal
+ */
+function takeHandedBuiltins(record, snap) {
+	const handed = record.handedBuiltins ?? null;
+	record.handedBuiltins = null;
+	if (handed === null) return;
+	for (let index = 0, list = setToArray(handed); index < list.length; index++) currentBuiltinCopy(snap, list[index]);
+}
+
+/**
+ * Write into a run's new tree what the run changed before it had one: what its `self` kept (full isolation, see
+ * `makeRunSelf`) and, when the tree was copied from the instance as of the run's start, what the run's changes made on
+ * the instance since (see {@link noteInstanceChange}), in the order made.
+ * @param {object} slothlet - The instance.
+ * @param {object} record - The run's record.
+ * @param {"copy"|"reload"|"restart"} kind - What built the tree.
+ * @param {function(function(): void): void} asBuild - Runs code as the build of the run's tree.
+ * @param {boolean} fromStart - Whether the tree was copied as of the run's start.
+ * @returns {void}
+ * @internal
+ */
+function carryRunChanges(slothlet, record, kind, asBuild, fromStart) {
+	const changes = record.instanceChanges ?? null;
+	record.instanceChanges = null;
+	const carried = fromStart && kind === "copy" ? changes : null;
+	const runSelf = record[RUN_SELF];
+	if (runSelf !== undefined && runSelf !== null) {
+		runSelf.adopted(kind, asBuild, carried);
+		return;
+	}
+	if (carried === null || carried.length === 0) return;
+	asBuild(() => asRunView(() => slothlet.handlers.apiManager.carryRunWrites(carried)));
+}
+
+/**
+ * Merge two lists of a run's changes, each in the order made, into one in that order (see {@link RUN_CHANGE_TICK}).
+ * @param {object[]} first - The changes.
+ * @param {object[]} second - The other changes.
+ * @returns {object[]} Both, in the order made.
+ * @private
+ */
+function mergeChanges(first, second) {
+	const merged = [];
+	let at = 0;
+	let other = 0;
+	while (at < first.length || other < second.length) {
+		if (other >= second.length || (at < first.length && first[at].tick < second[other].tick)) listPush(merged, first[at++]);
+		else listPush(merged, second[other++]);
+	}
+	return merged;
+}
 
 /**
  * The node at a path of the tree the code running now reads: the api root's member at the path's first name, and each
@@ -1379,8 +1523,10 @@ function runViewFunction(fn) {
  * A change to a node itself — its prototype (`Object.setPrototypeOf`), its extensibility (`Object.preventExtensions`,
  * `seal`, `freeze`) — is a write at the node's path, checked by the node as an assignment is, and kept by the run: a
  * prototype it sets is the one the view reports and inherits through, and closing a view closes the run's view of the
- * node: its members as the run reads them then are fixed on it. The node itself keeps its prototype and stays open, and
- * a run that later gets a tree of its own does not change that tree's node either.
+ * node: its members as the run reads them then are fixed on it, and every other view of the node in the run reads it as
+ * that view holds it. The node itself keeps its prototype and stays open. A run that later gets a tree of its own has
+ * the prototype and the closing (and what the run changed on the closed node) written into that tree's node, in the
+ * order made, and its views then read that node closed.
  *
  * A class's `prototype` read through a node is handed out as the run's view of it, as the framework's namespace is: a
  * change made to it, or below it, is checked as a write at its path and kept by the run, also once the run has a tree of
@@ -1417,6 +1563,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		nsViews: new Map(),
 		// path key → the prototype the run gave the node there
 		protos: new Map(),
+		// path key → the node the run closed there and the view that closed it (see closedAt)
+		closes: new Map(),
 		// path key → the run's own copy of the array the node there holds, once the run changed it
 		arrays: new Map(),
 		// array copy → the tick of the run's clock it was made at (see `outerHeld`)
@@ -1492,6 +1640,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	};
 	const keyOf = (parts) => ArrayMethods.join(parts, RUN_PATH_SEPARATOR);
 	/**
+	 * What a view of the node at a path stands for, the same for every view of it whoever read it: the node's wrapper,
+	 * or what the view reads through when that is no node (an object the run wrote, a namespace only the run wrote).
+	 * @param {*} real - What the view reads through.
+	 * @returns {*} The node.
+	 */
+	const nodeOfView = (real) => (real === undefined ? run : (nodeWrapperOf(real) ?? real));
+	/**
+	 * The view that closed the node at a path in the run, when the run closed that node there: every view of the node
+	 * reads it closed as that view holds it (a run opened in this one, as of its own start). A node the run put at the
+	 * path after it closed another is not closed by that.
+	 * @param {string} key - The path key.
+	 * @param {*} real - What a view of the node there reads through.
+	 * @returns {object|Function|undefined} The view.
+	 */
+	const closedAt = (key, real) => {
+		const closes = outerHeld(run.closes);
+		const held = closes === undefined ? undefined : MapMethods.get(closes, key);
+		return held !== undefined && held.node === nodeOfView(real) ? held.view : undefined;
+	};
+	/**
 	 * Keep a change the run made.
 	 * @param {string[]} parts - The path of the node changed.
 	 * @param {string|symbol} prop - The member.
@@ -1509,7 +1677,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			members = new Map();
 			MapMethods.set(run.entries, key, members);
 		}
-		const entry = { __proto__: null, ...change, parts, prop };
+		const entry = { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK };
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		MapMethods.set(members, prop, entry);
@@ -1544,6 +1712,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 */
 	const viewAt = (parts, real, local) => {
 		const key = keyOf(parts);
+		// A node the run closed reads as the view that closed it holds it (#1133).
+		const shut = closedAt(key, real);
+		if (shut !== undefined) return shut;
 		if (real === undefined) {
 			const made = MapMethods.get(run.synthetic, key);
 			if (made !== undefined) return made;
@@ -1589,7 +1760,74 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
 			return names !== undefined && SetMethods.has(names, prop);
 		};
-		const closed = () => !Reflect.isExtensible(shell);
+		let syncing = false;
+		/**
+		 * Give this view what the view that closed the node holds (see closedAt): its members, prototype and closing.
+		 * @param {object|Function} other - The view that closed the node.
+		 * @returns {void}
+		 */
+		const syncShell = (other) => {
+			syncing = true;
+			try {
+				const keys = Reflect.ownKeys(other);
+				const held = setFrom(keys);
+				for (let index = 0, mine = Reflect.ownKeys(shell); index < mine.length; index++)
+					if (!SetMethods.has(held, mine[index])) Reflect.deleteProperty(shell, mine[index]);
+				for (let index = 0; index < keys.length; index++) {
+					const described = Reflect.getOwnPropertyDescriptor(other, keys[index]);
+					if (described !== undefined) Reflect.defineProperty(shell, keys[index], { __proto__: null, ...described });
+				}
+				if (Reflect.isExtensible(shell)) Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(other));
+				Reflect.preventExtensions(shell);
+			} finally {
+				syncing = false;
+			}
+		};
+		/**
+		 * Give this view what the node of the run's tree holds, once that node is closed: its members as the view hands
+		 * them out, with the attributes the node gives them, its prototype and its closing.
+		 * @param {object|Function} node - The node.
+		 * @returns {void}
+		 */
+		const mirrorNode = (node) => {
+			syncing = true;
+			try {
+				const keys = Reflect.ownKeys(node);
+				const held = setFrom(keys);
+				for (let index = 0, mine = Reflect.ownKeys(shell); index < mine.length; index++)
+					if (!SetMethods.has(held, mine[index])) Reflect.deleteProperty(shell, mine[index]);
+				for (let index = 0; index < keys.length; index++) {
+					const described = Reflect.getOwnPropertyDescriptor(node, keys[index]);
+					if (described === undefined) continue;
+					const given = { __proto__: null, ...described };
+					if ("value" in given) given.value = forkedHandOut(keys[index], given.value);
+					Reflect.defineProperty(shell, keys[index], given);
+				}
+				if (Reflect.isExtensible(shell)) {
+					Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
+					Reflect.preventExtensions(shell);
+				}
+			} finally {
+				syncing = false;
+			}
+		};
+		/**
+		 * Whether the view is closed: closed itself, or another view of the node closed it in the run (a view read before
+		 * that, by whoever read it), which this one then answers as; once the run has a tree of its own, whether that
+		 * tree's node is closed, which the view then answers as (#1133).
+		 * @returns {boolean} True when closed.
+		 */
+		const closed = () => {
+			if (syncing) return false;
+			if (forked()) {
+				const node = treeNode();
+				if (node !== null && !Reflect.isExtensible(node)) mirrorNode(node);
+			} else {
+				const other = closedAt(key, real);
+				if (other !== undefined && other !== view) syncShell(other);
+			}
+			return !Reflect.isExtensible(shell);
+		};
 		// The run's own copy of the array, once the run changed it: every view of the node at this path reads it.
 		const arrayCopy = () => (arrayView ? outerHeld(MapMethods.get(run.arrays, key), true) : undefined);
 		// Whether the run's copy of the array answers for `prop`: its elements and `length`, and any member it holds.
@@ -1633,6 +1871,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			});
 		};
 		const forked = () => run.forked && delegatedRunSink === null;
+		/**
+		 * The node at the view's path in the run's own tree, read there whatever the view reads through (a node read
+		 * before the run had that tree is the instance's): what a closing through the view closes once the run has a tree
+		 * of its own. The root keeps its own way (the run's view of it closes alone), so it has none.
+		 * @returns {object|Function|null} The node.
+		 */
+		const treeNode = () => {
+			if (parts.length === 0) return null;
+			const node = asRunView(() => {
+				let at = slothlet.boundApi;
+				for (let index = 0; index < parts.length && at !== null && at !== undefined; index++) at = at[parts[index]];
+				return at;
+			});
+			return node !== null && (typeof node === "object" || typeof node === "function") ? node : null;
+		};
 		/**
 		 * What awaiting the view over a stand-in settles with (see readMember): the stand-in's node loads, and the view's
 		 * path is read again from the run's root.
@@ -1982,7 +2235,36 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: op === "define"
 						? Reflect.defineProperty(target, prop, payload)
 						: Reflect.deleteProperty(target, prop);
-			if (closed()) return apply(shell);
+			if (closed()) {
+				// Once the run has a tree of its own, made on that tree's closed node, which the view then answers as.
+				if (forked()) {
+					const node = treeNode();
+					if (node === null || Reflect.isExtensible(node)) return apply(shell);
+					const done = apply(node);
+					closed();
+					return done;
+				}
+				// Made on what the view that closed the node holds, as the language makes it on a closed object.
+				const other = closedAt(key, real);
+				if (other !== undefined && other !== view) {
+					const done = apply(other);
+					syncShell(other);
+					return done;
+				}
+				const done = apply(shell);
+				// A change made to a node the run closed before it has a tree of its own is kept for that tree, in the order made.
+				if (done && other === view && !run.forked && delegatedRunSink === null && parts.length !== 0) {
+					listPush(run.log, {
+						__proto__: null,
+						op,
+						parts: copyList(parts),
+						prop,
+						...(op === "set" ? { value: payload } : op === "define" ? { descriptor: { __proto__: null, ...payload } } : {}),
+						tick: ++RUN_CHANGE_TICK
+					});
+				}
+				return done;
+			}
 			if (forked()) return apply(current());
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) return apply(real);
@@ -2071,6 +2353,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// A run opened in this one reads the prototypes this one gave as they were when it opened.
 					if (snap !== null) beforeChange(snap, run.protos, shallowCopy);
 					MapMethods.set(run.protos, key, made.prototype);
+					// Kept in the order made, for the tree the run gets later (see run.adopted).
+					listPush(run.log, {
+						__proto__: null,
+						op: "prototype",
+						parts: copyList(parts),
+						prop: null,
+						prototype: made.prototype,
+						tick: ++RUN_CHANGE_TICK
+					});
+				} else if (made.op === "close" && !local && parts.length !== 0) {
+					// Kept in the order made, for the tree the run gets later (see run.adopted, #1133).
+					listPush(run.log, { __proto__: null, op: "close", parts: copyList(parts), prop: null, tick: ++RUN_CHANGE_TICK });
 				}
 				return true;
 			};
@@ -2539,12 +2833,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						return nodeChange("prototype", prototype);
 					},
 					isExtensible() {
-						return Reflect.isExtensible(shell);
+						return !closed();
 					},
 					// Closing the view fixes the members the run reads now on the view itself, as closing an object fixes
-					// what it holds, so the view then answers as a closed object does. The node stays as it is.
+					// what it holds, so the view then answers as a closed object does, and so does every other view of the
+					// node in the run (see closedAt). The node stays as it is. Once the run has a tree of its own, the closing
+					// is made on that tree's node, the run's own, which every view of it then answers as (#1133).
 					preventExtensions() {
 						if (closed()) return true;
+						if (forked()) {
+							const node = treeNode();
+							if (node !== null) {
+								if (!Reflect.preventExtensions(node)) return false;
+								return closed();
+							}
+						}
 						// Closing the node is a write at its path, checked before the view closes.
 						if (!forked() && !nodeChange("close")) return false;
 						if (arrayView) shell.length = Reflect.get(view, "length");
@@ -2559,7 +2862,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							if (described) Reflect.defineProperty(shell, keys[index], { __proto__: null, ...described, configurable: true });
 						}
 						Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
-						return Reflect.preventExtensions(shell);
+						const done = Reflect.preventExtensions(shell);
+						if (!forked()) {
+							// A run opened in this one reads the nodes this one closed as they were when it opened.
+							if (snap !== null) beforeChange(snap, run.closes, shallowCopy);
+							MapMethods.set(run.closes, key, { __proto__: null, node: nodeOfView(real), view });
+						}
+						return done;
 					}
 				})
 			)
@@ -3002,13 +3311,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * the run) carries no runtime write, and none of these either.
 	 * @param {"copy"|"reload"|"restart"} kind - What built the tree.
 	 * @param {function(function(): void): void} asBuild - Runs code as the build of the run's tree.
+	 * @param {object[]|null} [instanceChanges=null] - What the run's changes made on the instance before it had a tree,
+	 *   when the tree was copied as of the run's start (see carryRunChanges): written in with what the run kept, in the
+	 *   order made.
 	 * @returns {void}
 	 */
-	run.adopted = (kind, asBuild) => {
+	run.adopted = (kind, asBuild, instanceChanges = null) => {
 		if (run.forked) return;
 		if (kind === "copy") {
 			const logs = [];
 			for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(logs, outer.log);
+			// The run's own log is the last; the changes it made on the instance go in among its own, in the order made.
+			if (instanceChanges !== null && instanceChanges.length !== 0) logs[logs.length - 1] = mergeChanges(run.log, instanceChanges);
 			const nsLogs = [];
 			for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(nsLogs, outer.nsLog);
 			// What the run kept is the run's: written through the root as the run's views write, never as the host's.
@@ -3074,6 +3388,9 @@ export function RunLayer(Base) {
 					RUN_VIEW_ACCESS,
 					hostOnInstance,
 					hostChange,
+					noteInstanceChange,
+					carryRunChanges,
+					takeHandedBuiltins,
 					asInstance,
 					asFrameworkOp,
 					asRunView,

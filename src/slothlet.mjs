@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:34:51-08:00 (1796106891)
+ *	@Last modified time: 2026-12-01T09:37:17-08:00 (1796146637)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -113,7 +113,6 @@ import {
 	RECORD_OPERATION,
 	SILENT_BUILD,
 	TREE_WRITE,
-	RUN_SELF,
 	untrackRunStores,
 	whenIdle,
 	WRITE_TARGET
@@ -184,7 +183,9 @@ const {
 	rootProxy,
 	rootWrites,
 	keepRootWrites,
-	checkpointLoaded
+	checkpointLoaded,
+	carryRunChanges,
+	takeHandedBuiltins
 } = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
@@ -3152,7 +3153,11 @@ class Slothlet {
 			const kept = kind === "copy" ? this.#keptScopeOf(holder) : null;
 			// A reload after a restart of the run seals its CommonJS leaves as that restart did (see `RUN_BUILD_SEAL`).
 			const seal = kind === "reload" ? (holder.restart?.seal ?? null) : null;
-			const next = await this.#buildCopy(view, history, kind, kept?.instanceID, seal, this.#startOf(holder, view, kind));
+			const start = this.#startOf(holder, view, kind);
+			// A built-in the run's code was handed as itself is taken into the run's tree as it is now (#1129).
+			if (start !== null) takeHandedBuiltins(holder, start);
+			else if (holder.handedBuiltins) holder.handedBuiltins = null;
+			const next = await this.#buildCopy(view, history, kind, kept?.instanceID, seal, start);
 			if (holder.torn === true) {
 				this.#retireTree(next);
 				return;
@@ -3161,11 +3166,11 @@ class Slothlet {
 			if (keepStart) next._startTreeEpoch = view._treeEpoch;
 			this.#adoptTree(holder, next);
 			this.#noteRunRestart(holder, kind, next);
-			// A full-isolation run's `self` writes what it kept so far into the run's new tree, as that tree's build, and
-			// from now on reads and writes that tree (see `makeRunSelf` in handlers/unified-wrapper/run).
-			const runSelf = holder[RUN_SELF];
-			if (runSelf !== undefined && runSelf !== null)
-				runSelf.adopted(kind, (write) => runInReloadBuild(this, { copyOf: this, next }, write));
+			// What the run changed before it had a tree is written into the new one, as that tree's build: what a
+			// full-isolation run's `self` kept so far (it reads and writes that tree from now on, see `makeRunSelf` in
+			// handlers/unified-wrapper/run), and, for a tree copied as of the run's start, what the run's changes made on
+			// the instance since (#1129).
+			carryRunChanges(this, holder, kind, (write) => runInReloadBuild(this, { copyOf: this, next }, write), start !== null);
 			if (kept !== null && holder.replaced !== kept) {
 				if (holder.replaced) {
 					const left = holder.replaced;
