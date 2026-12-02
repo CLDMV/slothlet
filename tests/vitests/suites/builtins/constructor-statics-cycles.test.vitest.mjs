@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T17:05:52-08:00 (1796173552)
+ *	@Last modified time: 2026-12-01T17:41:19-08:00 (1796175679)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -314,11 +314,12 @@ describe.each(["plain", "eager", "lazy"])("builtins > statics that are not the l
 		const api = await load();
 		const D = NATIVE_DATE;
 		delete D.now;
+		const observed = [typeof Date.now];
 		Object.defineProperty(Date, "now", saved);
-		const observed = [clock()];
+		observed.push(clock());
 		await down(api);
 		observed.push(isLanguagesNow(NATIVE_DATE.now), clock());
-		expect(observed).toEqual(["real", true, "real"]);
+		expect(observed).toEqual(["undefined", "real", true, "real"]);
 	});
 });
 
@@ -360,3 +361,71 @@ describe.each(["eager", "lazy"])("builtins > a forwarded static's own accessor >
 		expect(clock()).toBe("fake");
 	});
 });
+
+describe.each(["plain", "eager", "lazy"])(
+	"builtins > a descriptor of a static mocked before load, read while up, defined on the language's Date > %s",
+	(mode) => {
+		afterEach(() => {
+			globalThis.Date = NATIVE_DATE;
+			Object.defineProperty(NATIVE_DATE, "now", NOW);
+		});
+
+		const load = async () => (mode === "plain" ? null : slothlet({ base: FIXTURE, mode, silent: true }));
+		const down = async (api) => {
+			if (api !== null) await api.shutdown();
+		};
+		const tryClock = () => {
+			try {
+				return clock();
+			} catch (error) {
+				return error.constructor.name;
+			}
+		};
+		const shape = () => {
+			const { value, ...rest } = Object.getOwnPropertyDescriptor(NATIVE_DATE, "now");
+			return { ...rest, value: typeof value };
+		};
+
+		it("after the shutdown, through the global Date it reads again: the mock it held, as a data property", async () => {
+			Date.now = () => FAKE;
+			const api = await load();
+			const saved = Object.getOwnPropertyDescriptor(Date, "now");
+			await down(api);
+			Object.defineProperty(Date, "now", saved);
+			const observed = [tryClock(), tryClock(), shape()];
+			expect(observed).toEqual(["fake", "fake", { writable: true, enumerable: false, configurable: true, value: "function" }]);
+		});
+
+		it("after the shutdown, then assigned the language's own: the language's Date.now, as a data property", async () => {
+			Date.now = () => FAKE;
+			const api = await load();
+			const saved = Object.getOwnPropertyDescriptor(Date, "now");
+			await down(api);
+			Object.defineProperty(Date, "now", saved);
+			let assigned;
+			try {
+				Date.now = NOW.value;
+				assigned = "assigned";
+			} catch (error) {
+				assigned = error.constructor.name;
+			}
+			expect([assigned, tryClock(), isLanguagesNow(NATIVE_DATE.now), shape()]).toEqual([
+				"assigned",
+				"real",
+				true,
+				{ writable: true, enumerable: false, configurable: true, value: "function" }
+			]);
+		});
+
+		it("while up, through a reference to the language's Date: the mock it held, read through the global Date too", async () => {
+			const D = NATIVE_DATE;
+			Date.now = () => FAKE;
+			const api = await load();
+			Object.defineProperty(D, "now", Object.getOwnPropertyDescriptor(Date, "now"));
+			const observed = [tryClock(), D.now() === FAKE];
+			await down(api);
+			observed.push(tryClock(), shape());
+			expect(observed).toEqual(["fake", true, "fake", { writable: true, enumerable: false, configurable: true, value: "function" }]);
+		});
+	}
+);
