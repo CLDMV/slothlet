@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:36:40-08:00 (1796135800)
+ *	@Last modified time: 2026-12-02T04:00:33-08:00 (1796212833)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -164,7 +164,9 @@ function adoptAccessor(wrapper, { get, set }) {
 		return adopted;
 	};
 	return {
-		get: adopt(get, "get", (original) => () => wrapper.___runAccessor(original, node(), [])),
+		// What the getter answers is the member the node holds, as a data member is: handed out as the member read hands
+		// one out, never attributed to the node as a call's result is (#981 review).
+		get: adopt(get, "get", (original) => () => wrapper.___runAccessor(original, node(), [], false)),
 		set: adopt(set, "set", (original) => (value) => wrapper.___runAccessor(original, node(), [value]))
 	};
 }

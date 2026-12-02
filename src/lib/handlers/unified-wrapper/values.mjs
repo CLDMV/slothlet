@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:11:34-08:00 (1796199094)
+ *	@Last modified time: 2026-12-02T04:00:34-08:00 (1796212834)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -442,7 +442,9 @@ const DATA_READERS = mapFrom([
 		])
 	],
 	["weakset", setFrom(["has"])],
-	["regexp", setFrom(["exec", "test", Symbol.match, Symbol.matchAll, Symbol.search, Symbol.split, Symbol.replace])],
+	// `split`, `search` and `matchAll` are answered by `isDataReader` itself: they never change the expression, whatever
+	// flags it has (a `split` and a `matchAll` run on a fresh matcher, a `search` puts `lastIndex` back).
+	["regexp", setFrom(["exec", "test", Symbol.match, Symbol.replace])],
 	["arraybuffer", setFrom(["slice"])],
 	["sharedarraybuffer", setFrom(["slice"])],
 	["promise", setFrom(["then", "catch", "finally"])],
@@ -781,6 +783,30 @@ function isEngineMember(value, prop) {
 		// Another realm's own prototype: its constructor is the engine's, never code a module wrote.
 		const ctor = Reflect.getOwnPropertyDescriptor(proto, "constructor")?.value;
 		return proto !== value && typeof ctor === "function" && ctor.prototype === proto && isNativeFunction(ctor);
+	}
+	return false;
+}
+
+/**
+ * Whether the member `prop` a data object answers is one a module put on a prototype of the language's own after the
+ * language defined its members there: the prototype in the object's chain that holds it is one of the language's, and
+ * the member is not one it defined. A shared prototype belongs to every module, so a member any module puts there runs
+ * for whoever calls it through a view — on the view, never on the object behind it — while the language's own members
+ * (and one a module's own class defines on a prototype of its own) are the object's, as they are in plain JS.
+ * @param {object} value - The data object.
+ * @param {PropertyKey} prop - The member's key.
+ * @returns {boolean} Whether the member was added to a shared prototype of the kind.
+ * @internal
+ *
+ * @example
+ * Map.prototype.extra = function () {};
+ * isEngineAddedMember(new Map(), "extra"); // true
+ * isEngineAddedMember(new Map(), "get"); // false
+ */
+function isEngineAddedMember(value, prop) {
+	for (let proto = value; proto !== null; proto = Reflect.getPrototypeOf(proto)) {
+		if (!hasOwn(proto, prop)) continue;
+		return SetMethods.has(ENGINE_DATA_PROTOTYPES, proto) && !MapMethods.has(WeakMapMethods.get(ENGINE_MEMBERS, proto), prop);
 	}
 	return false;
 }
@@ -2856,6 +2882,8 @@ export function ValuesLayer(Base) {
 					engineMember: isEngineMember,
 					engineMemberValue,
 					engineOwnDescriptor,
+					engineAddedMember: isEngineAddedMember,
+					enginePrototypes: ENGINE_DATA_PROTOTYPES,
 					engineIteratorNext,
 					engineSubarray,
 					apiNode: isApiNode,

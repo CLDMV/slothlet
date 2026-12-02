@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:25:00-08:00 (1796167500)
+ *	@Last modified time: 2026-12-02T04:00:34-08:00 (1796212834)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -146,6 +146,9 @@ let trustedRootOwn,
 	unwrapSelfView,
 	selfView,
 	builtinBehind,
+	selfDataView,
+	unattributedReader,
+	standsForSameValue,
 	isApiNode,
 	inheritedAtStart,
 	holdsOwnMember,
@@ -203,6 +206,24 @@ function runsForHander(value, from) {
 	if (typeof value !== "function" || !from?.____slothletInternal || util.types.isProxy(value)) return false;
 	if (isSlothletValue(value) || isFrameworkInternal(value)) return false;
 	return WeakSetMethods.has(INTRINSICS, engineOf(value)) || isSharedExport(value) || runsNoModuleCode(value);
+}
+
+/**
+ * Whether the module `writer` may write the api path `parts` now: the check a change through a run's views meets, as the
+ * same change made outside the run does. False for a path no rule grants and the module does not own.
+ * @param {object} slothlet - Instance the api belongs to.
+ * @param {object} writer - The module that would write.
+ * @param {string[]} parts - Segments of the api path.
+ * @returns {boolean} Whether the write would be allowed.
+ * @private
+ */
+function mayWritePath(slothlet, writer, parts) {
+	try {
+		slothlet.handlers.apiManager.assertOwnedWrite(parts, writer);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -264,8 +285,8 @@ function takeRunWrite(node, prop) {
  * @returns {*} What it returned.
  * @internal
  */
-function runViewAccessor(accessor, half, receiver, args) {
-	return accessor.wrapper.___runAccessor(half, receiver, args);
+function runViewAccessor(accessor, half, receiver, args, attribute = true) {
+	return accessor.wrapper.___runAccessor(half, receiver, args, attribute);
 }
 
 /**
@@ -2435,10 +2456,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (!childLocal && isApiNode(value) && frontsSharedLive(value)) return value;
 			// A built-in data object (a `Map`, a `Set`, a `Date`, a typed array), or a node fronting one, is the run's own copy
 			// of it, made on the run's first read from what it held when the run started: a real object of its kind, whose
-			// changes stay in the run.
+			// changes stay in the run. A module without the write to its path is refused the change it would make on the
+			// copy, as the same change made outside the run is (#981 review): the owner's own code in the run would read what
+			// it changed. Such a module holds the copy as a view that judges each change for whoever makes it now; a module
+			// the write rules grant, and the host, keep the copy itself.
 			if (snap !== null && !childLocal && member) {
 				const builtin = builtinBehind(value);
-				if (builtin !== null) return builtinCopy(snap, builtin);
+				if (builtin !== null) {
+					const copy = builtinCopy(snap, builtin);
+					const writer = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper ?? null;
+					const writeParts = typeof prop === "string" ? concatLists(parts, [prop]) : parts;
+					if (writer !== null && slothlet.handlers.apiManager.ownershipEnforced() && !mayWritePath(slothlet, writer, writeParts))
+						return selfDataView(copy, unattributedReader, slothlet, writeParts);
+					return copy;
+				}
 				// A stand-in, or a crossing view, of an ordinary object of a module's reads the object as the run does, and
 				// what is written through it stays in the run (#1122).
 				if (typeof value === "object" && util.types.isProxy(value)) {
@@ -3085,6 +3116,40 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						return change("set", prop, value);
 					},
 					defineProperty(_t, prop, descriptor) {
+						// A definition of a member the node holds fixed with a value that stands for what it holds (its view, the
+						// value itself, or the run's own copy of it) changes nothing: the member stays as it is, and the view
+						// reports it as its reads hand it out, so the definition goes through as one (#981 review). The node
+						// decides any other definition, as a write at its path.
+						if (
+							!closed() &&
+							!forked() &&
+							real !== undefined &&
+							descriptor !== null &&
+							typeof descriptor === "object" &&
+							"value" in descriptor
+						) {
+							const fixed = Reflect.getOwnPropertyDescriptor(real, prop);
+							if (
+								fixed &&
+								!fixed.configurable &&
+								"value" in fixed &&
+								!fixed.writable &&
+								standsForSameValue(fixed.value, descriptor.value)
+							) {
+								const shown = Reflect.getOwnPropertyDescriptor(view, prop);
+								if (shown !== undefined && "value" in shown) {
+									Reflect.defineProperty(shell, prop, { __proto__: null, ...shown, configurable: false });
+									return true;
+								}
+							}
+						}
+						// A value the run holds as its view of what the member itself is (the run's own copy of a built-in, or a
+						// view of that copy) is defined as the member itself, so a definition that changes nothing goes through
+						// as one (#981 review): the node checks it against what it holds.
+						if (descriptor !== null && typeof descriptor === "object" && "value" in descriptor) {
+							const original = builtinOrigin(unwrapSelfView(descriptor.value)) ?? unwrapSelfView(descriptor.value);
+							if (original !== descriptor.value) descriptor = { __proto__: null, ...descriptor, value: original };
+						}
 						return change("define", prop, descriptor);
 					},
 					deleteProperty(_t, prop) {
@@ -3880,6 +3945,9 @@ export function RunLayer(Base) {
 					viewsShared.frontTarget = frontTargetNow;
 					selfView = methods.self.view;
 					builtinBehind = methods.views.builtinBehind;
+					selfDataView = methods.views.dataView;
+					unattributedReader = methods.views.unattributedReader;
+					standsForSameValue = methods.views.sameStandingValue;
 					isApiNode = methods.is.apiNode;
 					inheritedAtStart = methods.inherited.atStart;
 					holdsOwnMember = methods.holds.ownMember;

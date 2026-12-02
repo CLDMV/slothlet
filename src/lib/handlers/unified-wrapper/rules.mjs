@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:24:59-08:00 (1796167499)
+ *	@Last modified time: 2026-12-02T04:00:34-08:00 (1796212834)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2494,7 +2494,9 @@ export function RulesLayer(Base) {
 				if (accessor?.proxy) return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
-						? wrapper.___runAccessor(accessor.descriptor.get, accessor.receiver, [])
+						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
+							// read hands one out, never attributed to the node as a call's result is (#981 review).
+							wrapper.___runAccessor(accessor.descriptor.get, accessor.receiver, [], false)
 						: undefined;
 				return impl[prop];
 			}
