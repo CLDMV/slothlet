@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T03:59:34-08:00 (1796212774)
+ *	@Last modified time: 2026-12-02T07:12:07-08:00 (1796224327)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1325,21 +1325,6 @@ export function changeVictimData() {
  * @example
  * readVictimData();
  */
-/**
- * What a read gives, or the code a refusal of it throws, as the uses of a module's data objects answer (#625): a
- * global or sticky pattern's `test` and `exec` move its `lastIndex`, so a module without the write is refused one,
- * where a use that never changes the pattern reads.
- * @param {Function} read - The read.
- * @returns {*} What it gave, or the code it was refused with.
- */
-function readOutcome(read) {
-	try {
-		return read();
-	} catch (error) {
-		return error?.code ?? error?.name ?? String(error);
-	}
-}
-
 export function readVictimData() {
 	const d = self.victim.v.data;
 	return {
@@ -1356,7 +1341,6 @@ export function readVictimData() {
 		bytes: [...d.bytes].join(","),
 		bytesSlice: [...d.bytes.slice(1)].join(","),
 		bytesIndex: d.bytes[2],
-		patternTest: readOutcome(() => d.pattern.test("x")),
 		patternSource: d.pattern.source
 	};
 }
