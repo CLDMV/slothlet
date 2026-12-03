@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-03T02:41:02-08:00 (1796294462)
+ *	@Last modified time: 2026-12-03T04:13:23-08:00 (1796300003)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,12 @@
  * Fixture: `api_tests/api_test_permission_rules_reload`. A config rule refuses the `guest` module's
  * calls into `keeper`; `open` stays reachable. Runtime-added rules follow what reload documents for
  * runtime permission state: they are recorded for reload replay, so they come back too.
+ *
+ * The mode the config declares comes back with the instance: an `off` or `disabled` config returns
+ * with its rules registered but unenforced, exactly as a fresh instance built from it is, and a
+ * runtime enable of a disabled config (`control.mode("on")`) is runtime state, not config state, so
+ * the instance comes back disabled. The seal is runtime state reload documents as preserved, so it
+ * comes back sealed: policy changes stay refused with `PERMISSION_SEALED`.
  */
 
 import path from "node:path";
@@ -96,6 +102,57 @@ describe.each(getMatrixConfigs({}))("Permissions > config rules survive shutdown
 		expect(await api.guest.askOpen()).toEqual({ ok: false, code: "PERMISSION_DENIED" });
 		await shutdownThenReload();
 		expect(await api.guest.askOpen()).toEqual({ ok: false, code: "PERMISSION_DENIED" });
+		expect(await api.guest.ask()).toEqual({ ok: false, code: "PERMISSION_DENIED" });
+		expect(await api.keeper.read()).toBe("kept");
+	});
+
+	it("brings a mode-off config back across shutdown then reload with its rules registered but unenforced", async () => {
+		await create({ permissions: { mode: "off", policy: "allow", rules: CONFIG_RULES } });
+		expect(api.slothlet.permissions.control.report().mode).toBe("off");
+		expect(await api.guest.ask()).toEqual({ ok: true, value: "kept" });
+		expect(api.slothlet.permissions.global.rules.path("keeper.read")).toHaveLength(1);
+		await shutdownThenReload();
+		expect(api.slothlet.permissions.control.report().mode).toBe("off");
+		expect(await api.guest.ask()).toEqual({ ok: true, value: "kept" });
+		expect(await api.guest.askOpen()).toEqual({ ok: true, value: "open" });
+		expect(await api.keeper.read()).toBe("kept");
+		expect(api.slothlet.permissions.global.rules.path("keeper.read")).toHaveLength(1);
+	});
+
+	it("brings a mode-disabled config back across shutdown then reload with nothing enforced", async () => {
+		await create({ permissions: { mode: "disabled", policy: "allow", rules: CONFIG_RULES } });
+		expect(api.slothlet.permissions.control.report().mode).toBe("disabled");
+		expect(await api.guest.ask()).toEqual({ ok: true, value: "kept" });
+		await shutdownThenReload();
+		expect(api.slothlet.permissions.control.report().mode).toBe("disabled");
+		expect(await api.guest.ask()).toEqual({ ok: true, value: "kept" });
+		expect(await api.guest.askOpen()).toEqual({ ok: true, value: "open" });
+		expect(await api.keeper.read()).toBe("kept");
+	});
+
+	it("loses a runtime enable of a disabled config across shutdown then reload, coming back disabled", async () => {
+		await create({ permissions: { mode: "disabled", policy: "allow", rules: CONFIG_RULES } });
+		expect(api.slothlet.permissions.control.mode("on")).toBe("on");
+		expect(await api.guest.ask()).toEqual({ ok: false, code: "PERMISSION_DENIED" });
+		await shutdownThenReload();
+		expect(api.slothlet.permissions.control.report().mode).toBe("disabled");
+		expect(await api.guest.ask()).toEqual({ ok: true, value: "kept" });
+		expect(await api.guest.askOpen()).toEqual({ ok: true, value: "open" });
+		expect(await api.keeper.read()).toBe("kept");
+	});
+
+	it("keeps the seal across shutdown then reload and refuses policy changes after it", async () => {
+		await create({ permissions: { policy: "allow", rules: CONFIG_RULES } });
+		api.slothlet.permissions.control.seal();
+		expect(api.slothlet.permissions.control.sealed).toBe(true);
+		expect(() => api.slothlet.permissions.rules.add({ caller: "guest.**", target: "open.**", effect: "deny" })).toThrow(
+			expect.objectContaining({ code: "PERMISSION_SEALED" })
+		);
+		await shutdownThenReload();
+		expect(api.slothlet.permissions.control.sealed).toBe(true);
+		expect(() => api.slothlet.permissions.rules.add({ caller: "guest.**", target: "open.**", effect: "deny" })).toThrow(
+			expect.objectContaining({ code: "PERMISSION_SEALED" })
+		);
 		expect(await api.guest.ask()).toEqual({ ok: false, code: "PERMISSION_DENIED" });
 		expect(await api.keeper.read()).toBe("kept");
 	});
