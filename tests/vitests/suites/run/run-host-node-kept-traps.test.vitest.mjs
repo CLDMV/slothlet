@@ -93,6 +93,39 @@ describe.each(CONFIGS)("a node the host keeps past its run ($mode, $runtime)", (
 		expect(Reflect.ownKeys(kept).map(String)).toEqual(Reflect.ownKeys(api.data.list).map(String));
 	});
 
+	it("a closed node answers descriptors from the instance's object while another run is open", async () => {
+		const api = await load();
+		const kept = await keep(api, true);
+		// The instance's array since the run: the first element written, the array cut to it.
+		api.data.list[0] = 42;
+		api.data.list.length = 1;
+		// A second run, with a tree of its own, open while the host reads the node it kept.
+		let ready;
+		let release;
+		const hold = new Promise((resolve) => {
+			release = resolve;
+		});
+		const running = new Promise((resolve) => {
+			ready = resolve;
+		});
+		const second = api.slothlet.context.run({}, async () => {
+			await api.slothlet.reload("data");
+			ready();
+			await hold;
+		});
+		await running;
+		expect(Object.isExtensible(kept)).toBe(false);
+		// The descriptors and the keys answer the instance's object, the run beside it notwithstanding.
+		expect(Object.getOwnPropertyDescriptor(kept, "0")?.value).toBe(42);
+		expect(Object.getOwnPropertyDescriptor(kept, "length")?.value).toBe(1);
+		expect(Reflect.ownKeys(kept).map(String)).toEqual(Reflect.ownKeys(api.data.list).map(String));
+		expect(kept[0]).toBe(42);
+		expect(kept[1]).toBe(undefined);
+		expect("1" in kept).toBe(false);
+		release();
+		await second;
+	});
+
 	it("an open node answers descriptors and keys from the instance's object", async () => {
 		const api = await load();
 		const kept = await keep(api, false);

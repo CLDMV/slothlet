@@ -661,6 +661,15 @@ class Slothlet {
 	#treeSets = new Map();
 
 	/**
+	 * How each tree built for a copy was let go of, by the tree's epoch (see {@link Slothlet#_treeTorn}): `"torn"` when
+	 * the copy that held it was released with its run or token, `"replaced"` when the copy built a newer tree over it (a
+	 * restart, a reload, a copy of a start tree). A tree still held by a copy is in neither map.
+	 * @type {Map<number, "torn"|"replaced">}
+	 * @private
+	 */
+	#retiredTrees = new Map();
+
+	/**
 	 * Set by a restart whose runs keep trees loaded under the ID it leaves (see {@link Slothlet#keepScopeForCopies}):
 	 * the teardown leaves what slothlet keeps about that ID's files to the kept scope.
 	 * @type {boolean}
@@ -3203,7 +3212,7 @@ class Slothlet {
 		if (holder.ns !== undefined) holder.ns = ns;
 		holder.history = null;
 		WeakMapMethods.set(this.#treeOwners, next.api, holder);
-		if (replacedTree !== null) this.#retireTree(replacedTree);
+		if (replacedTree !== null) this.#retireTree(replacedTree, "replaced");
 		else {
 			holder.ownsTree = true;
 			this._treeCopies++;
@@ -3221,14 +3230,18 @@ class Slothlet {
 	/**
 	 * Let go of a tree a copy owned: what its own handlers hold (ownership, versions, event subscriptions) is cleared, as
 	 * a shutdown clears the instance's. The clearing is the copy's own, never the instance's, whoever's code triggered it.
+	 * How the tree was let go of is kept by its epoch (see {@link Slothlet#_treeTorn}).
 	 * @param {object|null} values - The set.
+	 * @param {"torn"|"replaced"} [kind="torn"] - `"torn"` when the copy that held it is gone with its run or token,
+	 *   `"replaced"` when the copy went on to a newer tree of its own.
 	 * @returns {void}
 	 * @private
 	 */
-	#retireTree(values) {
+	#retireTree(values, kind = "torn") {
 		if (values === null || values === undefined) return;
 		WeakMapMethods.delete(this.#treeOwners, values.api);
 		MapMethods.delete(this.#treeSets, values._treeEpoch);
+		MapMethods.set(this.#retiredTrees, values._treeEpoch, kind);
 		const handlers = values.handlers;
 		// A set always carries its handlers, and every runtime the suite runs carries marks. A host whose async runtime
 		// has no AsyncLocalStorage would take this return; the suite has no such host.
@@ -3582,6 +3595,23 @@ class Slothlet {
 		const own = this.#fields ?? this;
 		if (epoch === own._treeEpoch) return own.processors?.loader ?? null;
 		return this.processors?.loader ?? null;
+	}
+
+	/**
+	 * Whether the tree of the epoch a node carries was let go of torn: the copy that held it was released with its run
+	 * or token, so nothing reads through the tree but what the host kept, and a node of it stands for the instance's
+	 * object at its path (#1141). A tree a copy replaced by a newer one of its own — a restart, a reload, a copy of a
+	 * start tree — keeps the shape it was left with (#504), and one a copy still holds answers for itself; the
+	 * instance's own trees carry epochs of zero and above.
+	 * @param {number} epoch - The epoch the node's tree was built with.
+	 * @returns {boolean} True when the tree was torn.
+	 * @internal
+	 *
+	 * @example
+	 * slothlet._treeTorn(wrapper.____slothletInternal.epoch);
+	 */
+	_treeTorn(epoch) {
+		return typeof epoch === "number" && epoch < 0 && MapMethods.get(this.#retiredTrees, epoch) === "torn";
 	}
 
 	/**
