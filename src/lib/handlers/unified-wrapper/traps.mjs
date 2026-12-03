@@ -4209,7 +4209,12 @@ export function TrapsLayer(Base) {
 							return from === null ? undefined : Reflect.get(from, prop, receiver);
 						}
 						let value = getTrap(target, prop, receiver, access);
-						// A built-in handed out as itself (a `Map`, a `Date`) is saved first for the runs open (see helpers/run-snapshot).
+						// A member fixed read-only on a frozen shell must be read as the shell holds it (proxy invariant), so it
+						// carries no view bound to the reader: it is checked against whoever calls or reads it. Taken first, so the
+						// run's copy of a getter's answer (#1143) never replaces what the shell pins, which the engine holds the
+						// read to.
+						const fixed = target !== wrapper ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
+						const pinned = fixed !== undefined && "value" in fixed && !fixed.configurable && !fixed.writable;
 						if (anyRunOpen() && value !== null && (typeof value === "object" || typeof value === "function")) {
 							const held = builtinBehind(value);
 							if (held !== null) checkpointHandout(wrapper.____slothlet, held);
@@ -4217,15 +4222,12 @@ export function TrapsLayer(Base) {
 							else if (prop === "prototype") wrapper.___checkpointPrototypeHandout(wrapper.___wrapperClassPrototype());
 							// A plain object a member getter answered is the run's own copy of it (#1143): a write the reader
 							// makes through it stays in the run. The member is an accessor when the wrapper holds it as one.
-							else if (!util.types.isProxy(value)) {
+							else if (!util.types.isProxy(value) && !pinned) {
 								const described = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 								if (described !== undefined && "get" in described) value = getterCopy(wrapper.____slothlet, prop, value);
 							}
 						}
-						// A member fixed read-only on a frozen shell must be read as the shell holds it (proxy invariant), so it
-						// carries no view bound to the reader: it is checked against whoever calls or reads it.
-						const fixed = target !== wrapper ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
-						if (fixed && "value" in fixed && !fixed.configurable && !fixed.writable) return value;
+						if (pinned) return value;
 						return bindCapturedIdentity(wrapper, prop, value, access);
 					},
 					// The generator objects the node's module handed out are matched to their stand-ins around each call (#965).
