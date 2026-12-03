@@ -2157,8 +2157,7 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				(node) => Reflect[trap](node, b, c),
 				parts
 			);
-			if (noted && done !== false)
-				noteMemberChange(mirrored, b, before, heldMemberDescriptor(mirrored, b), wasNoted, trap === "deleteProperty");
+			if (noted && done !== false) noteMemberChange(mirrored, b, before, wasNoted, trap === "deleteProperty");
 			return done;
 		};
 	}

@@ -899,21 +899,21 @@ function unnoteRuntimeChange(wrapper, prop) {
 
 /**
  * Settle a member's note after a write (see {@link notingTrap}): a member noted stays a change — the capture drops it
- * when it is back at the state the node was built with — and a member not yet noted is noted only when the write
- * changed it, with the state it was built with, which is what the node held before the write. A deletion of a member
- * that was absent at build takes the note off at once, so a key set and deleted keeps none of them (#1132). `before`
- * is read only for a member not noted, so a write on a noted member reads nothing.
+ * when it reads it back at the state the node was built with — and a member not yet noted is noted with the state it
+ * was built with, which is what the node held before the write, whether the write changed it or not, since the
+ * capture can tell a write that changed nothing from one that did. A deletion of a member that was absent at build
+ * takes the note off at once, so a key set and deleted keeps none of them (#1132). `before` is read only for a member
+ * not noted, so a write on a noted member reads nothing.
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {string|symbol} prop - The member.
  * @param {PropertyDescriptor|undefined} before - The member as the node held it before the write, when it was not
  *   noted, else undefined.
- * @param {PropertyDescriptor|undefined} after - The member as the node holds it now.
  * @param {boolean} wasNoted - Whether the member was noted before the write.
  * @param {boolean} deleted - Whether the write is a deletion.
  * @returns {void}
  * @private
  */
-function noteMemberChange(wrapper, prop, before, after, wasNoted, deleted) {
+function noteMemberChange(wrapper, prop, before, wasNoted, deleted) {
 	if (wasNoted) {
 		if (deleted) {
 			const built = wrapper.____slothletInternal.runtimeBuilt;
@@ -921,7 +921,7 @@ function noteMemberChange(wrapper, prop, before, after, wasNoted, deleted) {
 		}
 		return;
 	}
-	if (!memberUnchanged(before, after)) noteRuntimeChange(wrapper, prop, before);
+	noteRuntimeChange(wrapper, prop, before);
 }
 
 /**
@@ -959,7 +959,7 @@ function notingTrap(wrapper, trap) {
 		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
 		const changed = FunctionMethods.apply(trap, undefined, args);
 		if (!changed || !noted) return changed;
-		noteMemberChange(wrapper, prop, before, heldMemberDescriptor(wrapper, prop), wasNoted, args.length < 3);
+		noteMemberChange(wrapper, prop, before, wasNoted, args.length < 3);
 		return changed;
 	};
 }

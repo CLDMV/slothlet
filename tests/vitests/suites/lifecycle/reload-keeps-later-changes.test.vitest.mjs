@@ -88,10 +88,10 @@ describe.each(configs)("a reload keeps the tree's later changes > $name", ({ mod
 		await api.data.ready();
 	}
 
-	it("a module's own write in a run is kept by the run's reload with another run open, over and over", { timeout: 120_000 }, async () => {
+	it("a module's own write in a run is kept by the run's reload with another run open, over and over", { timeout: 300_000 }, async () => {
 		await load();
 		let lost = 0;
-		for (let round = 0; round < 5; round++) {
+		for (let round = 0; round < 20; round++) {
 			const [own, quiet] = await Promise.all([
 				api.slothlet.context.run({}, async () => {
 					await api.slothlet.api.add(`extra${round}`, EXTRA, { id: `extra${round}` });

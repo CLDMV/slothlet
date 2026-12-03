@@ -1236,6 +1236,7 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.runtimeBuilt = null;
 				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload
 				// resets prototypes (#1136).
+				this.____slothletInternal.runPrototype = undefined;
 				this.____slothletInternal.keptWrites = keptWrites;
 
 				// Clear waiting proxy caches - stale references from previous materialization.
