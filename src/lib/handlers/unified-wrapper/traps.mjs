@@ -942,24 +942,28 @@ function noteMemberChange(wrapper, prop, before, wasNoted, deleted) {
  * @private
  */
 function notingTrap(wrapper, trap) {
-	return (...args) => {
-		const prop = args[1];
-		const pending = runShared.RUN_WRITE;
-		const noted =
-			!isFrameworkReservedKey(prop) &&
-			!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
-			!MapMethods.has(FRAMEWORK_WRITES, wrapper);
-		// A member noted needs nothing read: it stays a change, and the capture drops it when it is back at its built
-		// state, so a write on a noted member reads nothing at all. One not noted reads the state it was built with
-		// before the trap runs, to note the change with it. Read off the descriptors, not through the members, so no
-		// accessor of the module's runs. A deletion is the one write whose note is settled here: a member absent at
-		// build is back at its built state once deleted, and nothing else would take the note off before the capture.
-		const built = noted ? wrapper.____slothletInternal.runtimeBuilt : undefined;
+	return function (target, prop, value) {
+		const deleted = arguments.length === 2;
+		// A member noted needs no gate and reads nothing: it stays a change, and the capture drops it when it is back at
+		// its built state, so a write on a noted member checks one map and nothing more. One not noted passes the gate —
+		// a write the framework makes (a build, a mount, a sibling file merged on) and one a full-isolation run keeps in
+		// its own record take no note — and reads the state it was built with before the trap runs, to note the change
+		// with it. Read off the descriptors, not through the members, so no accessor of the module's runs. A deletion is
+		// the one write whose note is settled here: a member absent at build is back at its built state once deleted, and
+		// nothing else would take the note off before the capture.
+		const internal = wrapper.____slothletInternal;
+		const built = internal.runtimeBuilt;
 		const wasNoted = built != null && MapMethods.has(built, prop);
+		const pending = wasNoted ? null : runShared.RUN_WRITE;
+		const noted =
+			wasNoted ||
+			(!isFrameworkReservedKey(prop) &&
+				!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
+				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
 		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
-		const changed = FunctionMethods.apply(trap, undefined, args);
-		if (!changed || !noted) return changed;
-		noteMemberChange(wrapper, prop, before, wasNoted, args.length < 3);
+		const changed = deleted ? trap(target, prop) : trap(target, prop, value);
+		if (!wasNoted && (!changed || !noted)) return changed;
+		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
 		return changed;
 	};
 }
