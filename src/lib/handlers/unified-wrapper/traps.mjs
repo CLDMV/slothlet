@@ -898,29 +898,26 @@ function unnoteRuntimeChange(wrapper, prop) {
 }
 
 /**
- * Settle a member's note after a write (see {@link notingTrap}): a member already noted stays a change unless the
- * write put it back at the state the node was built with, in which case the note goes; a member not yet noted is
- * noted only when the write changed it, with the state it was built with, which is what the node held before the
- * write. `before` is read only for a member not noted, so a write on a noted member reads what it holds now alone.
+ * Settle a member's note after a write (see {@link notingTrap}): a member noted stays a change — the capture drops it
+ * when it is back at the state the node was built with — and a member not yet noted is noted only when the write
+ * changed it, with the state it was built with, which is what the node held before the write. A deletion of a member
+ * that was absent at build takes the note off at once, so a key set and deleted keeps none of them (#1132). `before`
+ * is read only for a member not noted, so a write on a noted member reads nothing.
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {string|symbol} prop - The member.
  * @param {PropertyDescriptor|undefined} before - The member as the node held it before the write, when it was not
  *   noted, else undefined.
  * @param {PropertyDescriptor|undefined} after - The member as the node holds it now.
  * @param {boolean} wasNoted - Whether the member was noted before the write.
- * @param {PropertyDescriptor|undefined} builtBefore - The state the member was built with, read when it was noted.
+ * @param {boolean} deleted - Whether the write is a deletion.
  * @returns {void}
  * @private
  */
-function noteMemberChange(wrapper, prop, before, after, wasNoted, builtBefore) {
-	const internal = wrapper.____slothletInternal;
+function noteMemberChange(wrapper, prop, before, after, wasNoted, deleted) {
 	if (wasNoted) {
-		if (memberUnchanged(builtBefore, after)) {
-			unnoteRuntimeChange(wrapper, prop);
-			// The note can go while the write runs (another write of the same member settled first). One that changed
-			// the member again notes it again, with the state it was built with.
-		} else if (internal.runtimeBuilt == null || !MapMethods.has(internal.runtimeBuilt, prop)) {
-			noteRuntimeChange(wrapper, prop, builtBefore);
+		if (deleted) {
+			const built = wrapper.____slothletInternal.runtimeBuilt;
+			if (built != null && MapMethods.get(built, prop) === undefined) unnoteRuntimeChange(wrapper, prop);
 		}
 		return;
 	}
@@ -934,10 +931,11 @@ function noteMemberChange(wrapper, prop, before, after, wasNoted, builtBefore) {
  * a same-value one) changes no member and is not noted, and neither is a write the framework makes (a build, a mount,
  * a sibling file merged on — every one of them held by `frameworkWrite`) or one a full-isolation run keeps in its own
  * record instead of on the node. A write another maker makes while a build is under way is noted as the tree's own
- * change, as a change queued through a stand-in is (see `makeStandInChange` in `unified-wrapper/waiting`). A member put
- * back at the state the node was built with loses its note again, so the file's new value wins and no note outlives
- * the churn that made it (see {@link noteMemberChange}). What the reload keeps is the member as the node holds it
- * then (see `___runtimeWrites` in `unified-wrapper/materialize`).
+ * change, as a change queued through a stand-in is (see `makeStandInChange` in `unified-wrapper/waiting`). A member
+ * deleted that was absent at build loses its note at once, and one written back at its built state loses it at the
+ * reload's capture, so the file's new value wins and no note outlives the churn that made it (see
+ * {@link noteMemberChange}). What the reload keeps is the member as the node holds it then (see `___runtimeWrites` in
+ * `unified-wrapper/materialize`).
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {Function} trap - The trap.
  * @returns {Function} The trap, noting what it changed.
@@ -951,16 +949,17 @@ function notingTrap(wrapper, trap) {
 			!isFrameworkReservedKey(prop) &&
 			!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
 			!MapMethods.has(FRAMEWORK_WRITES, wrapper);
-		// A member noted already needs only what it holds now, to see whether the write put it back at its built state;
-		// one not noted reads the state it was built with before the trap runs, to note the change with it. Read off the
-		// descriptors, not through the members, so no accessor of the module's runs.
+		// A member noted needs nothing read: it stays a change, and the capture drops it when it is back at its built
+		// state, so a write on a noted member reads nothing at all. One not noted reads the state it was built with
+		// before the trap runs, to note the change with it. Read off the descriptors, not through the members, so no
+		// accessor of the module's runs. A deletion is the one write whose note is settled here: a member absent at
+		// build is back at its built state once deleted, and nothing else would take the note off before the capture.
 		const built = noted ? wrapper.____slothletInternal.runtimeBuilt : undefined;
 		const wasNoted = built != null && MapMethods.has(built, prop);
-		const builtBefore = wasNoted ? MapMethods.get(built, prop) : undefined;
 		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
 		const changed = FunctionMethods.apply(trap, undefined, args);
 		if (!changed || !noted) return changed;
-		noteMemberChange(wrapper, prop, before, heldMemberDescriptor(wrapper, prop), wasNoted, builtBefore);
+		noteMemberChange(wrapper, prop, before, heldMemberDescriptor(wrapper, prop), wasNoted, args.length < 3);
 		return changed;
 	};
 }

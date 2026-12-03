@@ -2149,7 +2149,6 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			// one not noted reads the state it was built with before, to note the change with it.
 			const built = noted ? mirrored.____slothletInternal.runtimeBuilt : undefined;
 			const wasNoted = built != null && MapMethods.has(built, b);
-			const builtBefore = wasNoted ? MapMethods.get(built, b) : undefined;
 			const before = noted && !wasNoted ? heldMemberDescriptor(mirrored, b) : undefined;
 			const done = hostChange(
 				slothlet,
@@ -2158,7 +2157,8 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				(node) => Reflect[trap](node, b, c),
 				parts
 			);
-			if (noted && done !== false) noteMemberChange(mirrored, b, before, heldMemberDescriptor(mirrored, b), wasNoted, builtBefore);
+			if (noted && done !== false)
+				noteMemberChange(mirrored, b, before, heldMemberDescriptor(mirrored, b), wasNoted, trap === "deleteProperty");
 			return done;
 		};
 	}
