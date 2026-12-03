@@ -2126,14 +2126,16 @@ class Slothlet {
 				const token = this.#copy;
 				this.#copy = null;
 				try {
-					built = await this._runAsHost(() => this.#reloadOnto(nextScope, oldInstanceID, null));
+					built = await this._runAsHost(() => this.#reloadOnto(nextScope, oldInstanceID, null, endedBefore));
 				} catch (error) {
 					this.#copy ??= token;
 					throw error;
 				}
 				this.#keepCopyForRuns(kept, token);
 			} else {
-				built = await runInReloadBuild(this, window.mark, () => this._runAsHost(() => this.#reloadOnto(nextScope, oldInstanceID, window)));
+				built = await runInReloadBuild(this, window.mark, () =>
+					this._runAsHost(() => this.#reloadOnto(nextScope, oldInstanceID, window, endedBefore))
+				);
 			}
 		} catch (error) {
 			this.#pendingScope = null;
@@ -4047,10 +4049,14 @@ class Slothlet {
 	 *   reload switches to, or null for `instance: "keep"`.
 	 * @param {string} oldInstanceID - The instance's ID when the reload started.
 	 * @param {object|null} window - The reload's window, or null where the runtime cannot carry marks.
+	 * @param {boolean} endedBefore - Whether the instance had shut down when the reload started. A reload that brings a
+	 *   shut-down instance back comes up as a fresh build from its config does, so the mode the old set reports must not
+	 *   be applied: its own teardown reset it (an ended manager reports `"off"` whatever the config says), and a fresh
+	 *   instance has the config's mode.
 	 * @returns {Promise<Object>} The bound API.
 	 * @private
 	 */
-	async #reloadOnto(nextScope, oldInstanceID, window) {
+	async #reloadOnto(nextScope, oldInstanceID, window, endedBefore) {
 		const keepInstanceID = nextScope === null;
 
 		// Changes queued through lazy stand-ins are made first, so the reload keeps them as it keeps any change made on a
@@ -4084,7 +4090,7 @@ class Slothlet {
 		// hooks, metadata and event-delivery strategy the instance has before any module of the new copy loads (see
 		// Slothlet#carryIntoBuild), never a fresh set.
 		const carried = window === null ? { history: null } : null;
-		if (carried !== null) this.#carryOnLoad = () => this.#carryIntoBuild(oldHandlers, oldApiState, carried);
+		if (carried !== null) this.#carryOnLoad = () => this.#carryIntoBuild(oldHandlers, oldApiState, carried, endedBefore);
 
 		// 4. Do a FRESH load() with the new permanent instanceID. The new tree's lazy nodes are counted from zero, as a
 		//    fresh instance's are, in a count of their own: the replaced tree's nodes keep moving the count they joined.
@@ -4191,8 +4197,12 @@ class Slothlet {
 		//    turned on from "disabled" does not fall back to it (#625). The seal goes back on AFTER rule replay (replay
 		//    re-adds rules via addRule, which a sealed manager would reject): seal() is a one-way lock, and the fresh
 		//    PermissionManager starts unsealed, so without this a reload would silently unseal the control surface.
+		//    A reload that brings a shut-down instance back applies neither: the old manager's teardown reset its mode
+		//    (it reports "off" whatever the config says), and the instance comes back as a fresh build from its config
+		//    does — the config's mode, unsealed. The seal is teardown state the old manager keeps, so it is still read
+		//    from it as it is on a live reload.
 		const wasSealed = oldHandlers.permissionManager?.isSealed?.() === true;
-		const savedMode = oldHandlers.permissionManager?.mode?.() ?? null;
+		const savedMode = endedBefore ? null : (oldHandlers.permissionManager?.mode?.() ?? null);
 		const permissionManager = this.handlers.permissionManager;
 		if (savedMode === "on" && permissionManager?.mode?.() !== "on") permissionManager.enable();
 		else if (savedMode === "off" && permissionManager?.mode?.() !== "off") permissionManager.disable();
@@ -4341,10 +4351,13 @@ class Slothlet {
 	 * @param {object} oldHandlers - The handlers the instance had.
 	 * @param {object|null} oldApiState - Their api manager's state.
 	 * @param {{history: Array<object>|null}} carried - Receives the operations carried.
+	 * @param {boolean} endedBefore - Whether the instance had shut down when the reload started (see
+	 *   {@link Slothlet#reloadOnto}): a shut-down instance comes back with its config's mode, not the one its ended
+	 *   manager reports.
 	 * @returns {void}
 	 * @private
 	 */
-	#carryIntoBuild(oldHandlers, oldApiState, carried) {
+	#carryIntoBuild(oldHandlers, oldApiState, carried, endedBefore) {
 		// oldApiState is always the old api manager's state, whose history is always an array; the `: []` arm is never taken.
 		/* v8 ignore next */
 		carried.history = oldApiState?.operationHistory ? copyList(oldApiState.operationHistory) : [];
@@ -4363,7 +4376,7 @@ class Slothlet {
 			const operation = ofList[ofIndex];
 			if (operation.type !== "add" && operation.type !== "remove") this.#replayPermissionOperation(operation);
 		}
-		const savedMode = oldHandlers.permissionManager?.mode?.() ?? null;
+		const savedMode = endedBefore ? null : (oldHandlers.permissionManager?.mode?.() ?? null);
 		const permissionManager = this.handlers.permissionManager;
 		if (savedMode === "on" && permissionManager?.mode?.() !== "on") permissionManager.enable();
 		else if (savedMode === "off" && permissionManager?.mode?.() !== "off") permissionManager.disable();
