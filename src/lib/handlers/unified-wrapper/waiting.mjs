@@ -23,7 +23,7 @@
 
 import { segmentsOf } from "#helpers/segments";
 import { handBack } from "#helpers/promise-context";
-import { util, scheduleMacrotask } from "#helpers/platform";
+import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
@@ -108,6 +108,8 @@ let trustedRootOwn,
 	nodeBehind,
 	registerProxy,
 	isWrapper,
+	isClassInstance,
+	inherits,
 	noteRuntimeChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
@@ -524,6 +526,8 @@ export function WaitingLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					registerProxy = methods.values.registerProxy;
 					isWrapper = methods.brand.isWrapper;
+					isClassInstance = methods.is.classInstance;
+					inherits = methods.values.inherits;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
 				});
 			}
@@ -1567,13 +1571,26 @@ export function WaitingLayer(Base) {
 							lastObject = builtinCopy(___runSnap, lastObject);
 						// A member the walk read off a node's value runs on the node, as plain JavaScript calls it on the object at
 						// the path (#1132): the writes it makes go through the node's own traps, which note them, so a reload keeps
-						// them, as it keeps a write made through the node. A built-in data value and a Proxy of the module's run as
-						// themselves: their methods answer the value's own identity, as a read of the member there gives it.
+						// them, as it keeps a write made through the node. A value the node's own call machinery hands itself
+						// answers for — a class instance, an EventEmitter-derived value, a live-identity subtree, a built-in data
+						// value and a Proxy of the module's — keeps the value as the receiver, as a call of it runs on it (#340,
+						// #590), except a node of a run's tree the run holds members on, whose members the run's copy takes.
+						const ___thisRunHeld =
+							lastImplNode !== null &&
+							(lastImplNode.____slothletInternal.runHeldKeys !== undefined ||
+								lastImplNode.____slothletInternal.runHiddenKeys !== undefined);
+						const ___thisIsLiveIdentity =
+							lastObject !== null &&
+							typeof lastObject === "object" &&
+							((EventEmitter && inherits(lastObject, EventEmitter)) ||
+								isClassInstance(lastObject) ||
+								(lastImplNode !== null && lastImplNode.____slothletInternal.deferChildAdopt === true));
 						const ___receiver =
 							lastImplNode !== null &&
 							lastObject !== null &&
 							!util.types.isProxy(lastObject) &&
-							!(typeof lastObject === "object" && builtinKind(lastObject) !== null)
+							!(typeof lastObject === "object" && builtinKind(lastObject) !== null) &&
+							(!___thisIsLiveIdentity || ___thisRunHeld)
 								? (lastImplNode.____slothletInternal.proxy ?? lastWrapper)
 								: lastObject;
 						// The view's reader, checked against what the chain reached now that it has loaded, as the view checks a call of
