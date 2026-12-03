@@ -54,7 +54,7 @@ import {
 	WeakSetMethods,
 	Symbols,
 	setFrom,
-	copyList,
+	copyList as listCopy,
 	concatLists,
 	Functions,
 	ObjectProtoSetter,
@@ -612,7 +612,7 @@ function noteInstanceChange(slothlet, parts, trap, b, c) {
 	const record = preForkRecord(slothlet);
 	if (record === null) return;
 	if (record.instanceChanges === null || record.instanceChanges === undefined) record.instanceChanges = [];
-	listPush(record.instanceChanges, { __proto__: null, ...make(b, c), parts: copyList(parts), tick: ++RUN_CHANGE_TICK });
+	listPush(record.instanceChanges, { __proto__: null, ...make(b, c), parts: listCopy(parts), tick: ++RUN_CHANGE_TICK });
 }
 
 /**
@@ -1695,7 +1695,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 */
 	const keep = (parts, prop, change) => {
 		if (change.parts) {
-			parts = copyList(change.parts, 0, change.parts.length - 1);
+			parts = listCopy(change.parts, 0, change.parts.length - 1);
 			prop = change.parts[change.parts.length - 1];
 		}
 		const key = keyOf(parts);
@@ -1710,7 +1710,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		MapMethods.set(members, prop, entry);
 		listPush(run.log, entry);
 		for (let index = 0; index < parts.length; index++) {
-			const above = keyOf(copyList(parts, 0, index));
+			const above = keyOf(listCopy(parts, 0, index));
 			let names = MapMethods.get(run.below, above);
 			if (names === undefined) {
 				names = new Set();
@@ -2315,7 +2315,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					listPush(run.log, {
 						__proto__: null,
 						op,
-						parts: copyList(parts),
+						parts: listCopy(parts),
 						prop,
 						...(op === "set" ? { value: payload } : op === "define" ? { descriptor: { __proto__: null, ...payload } } : {}),
 						tick: ++RUN_CHANGE_TICK
@@ -2415,14 +2415,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					listPush(run.log, {
 						__proto__: null,
 						op: "prototype",
-						parts: copyList(parts),
+						parts: listCopy(parts),
 						prop: null,
 						prototype: made.prototype,
 						tick: ++RUN_CHANGE_TICK
 					});
 				} else if (made.op === "close" && !local && parts.length !== 0) {
 					// Kept in the order made, for the tree the run gets later (see run.adopted, #1133).
-					listPush(run.log, { __proto__: null, op: "close", parts: copyList(parts), prop: null, tick: ++RUN_CHANGE_TICK });
+					listPush(run.log, { __proto__: null, op: "close", parts: listCopy(parts), prop: null, tick: ++RUN_CHANGE_TICK });
 				}
 				return true;
 			};

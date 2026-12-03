@@ -32,7 +32,7 @@ import {
 	ArrayMethods,
 	Arrays,
 	concatLists,
-	copyList,
+	copyList as listCopy,
 	filterList,
 	FunctionMethods,
 	functionToString,
@@ -4176,7 +4176,7 @@ export function TrapsLayer(Base) {
 					// held to the rules at that node's path and each member's name, as the node's own members are.
 					const path = wrapper.____slothletInternal.apiPath;
 					const dot = typeof path === "string" ? StringMethods.lastIndexOf(path, ".") : -1;
-					if (dot < 0 || (typeof path === "string" ? StringMethods.slice(path, dot + 1) : copyList(path, dot + 1)) !== "toJSON") {
+					if (dot < 0 || (typeof path === "string" ? StringMethods.slice(path, dot + 1) : listCopy(path, dot + 1)) !== "toJSON") {
 						if (!anyRunOpen()) return applyTrap(target, thisArg, args);
 						// While a run is open, the file's exports are saved before its code runs outside every run, and what the
 						// call hands back as itself is saved before the caller has it (see helpers/run-snapshot).
@@ -4192,7 +4192,7 @@ export function TrapsLayer(Base) {
 					const keptAccess = rulesShared.capturedAccess?.wrapper === wrapper ? rulesShared.capturedAccess : null;
 					return wrapper.___redactToJSONResult(
 						applyTrap(target, thisArg, args),
-						typeof path === "string" ? StringMethods.slice(path, 0, dot) : copyList(path, 0, dot),
+						typeof path === "string" ? StringMethods.slice(path, 0, dot) : listCopy(path, 0, dot),
 						[undefined],
 						keptAccess
 					);
