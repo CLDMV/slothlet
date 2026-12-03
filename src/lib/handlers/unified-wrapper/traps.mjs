@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:08:48-08:00 (1796152128)
+ *	@Last modified time: 2026-12-02T15:12:35-08:00 (1796253155)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -809,6 +809,9 @@ function pinReader(wrapper, access) {
  * @private
  */
 function heldMemberDescriptor(wrapper, prop) {
+	// A member a node of a run's tree removed from the live value it fronts reads as absent on the node (#1136): the
+	// value keeps it, which the node answers as without.
+	if (runTreeHides(wrapper, prop)) return undefined;
 	const impl = wrapper.____slothletInternal.impl;
 	if (Arrays.isArray(impl)) {
 		const array = isCompositionLayer(impl) ? layerUnderlying(impl) : impl;
@@ -1244,6 +1247,7 @@ export function TrapsLayer(Base) {
 	return Base.layer(
 		class Traps extends Base {
 			static {
+				Base.define("traps", { heldMemberDescriptor, memberUnchanged });
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
 					runMirrored = methods.membrane.runMirrored;
@@ -3829,6 +3833,14 @@ export function TrapsLayer(Base) {
 					}
 					const runSink = takeRunWrite(wrapper, prop);
 					if (runSink !== null) return runSink({ op: "delete" });
+					// A member of a node that has not loaded yet: the removal is queued for the load, as a write through a
+					// stand-in for it is (#653), so it takes effect once the node loads instead of being absorbed here. The
+					// node is not loaded for the deletion: a member the module holds fixed is refused then, as the load makes
+					// the change (see `makeStandInChange` in `unified-wrapper/waiting`).
+					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+						wrapper.___queueStandInChange({ chain: [], op: "deleteProperty", prop });
+						return true;
+					}
 					// A node of a run's tree changes its own copy of the array it fronts (see ownRunTreeArray).
 					if (inRunTree(wrapper)) ownRunTreeArray(wrapper);
 

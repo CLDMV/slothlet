@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:13:50-08:00 (1796145230)
+ *	@Last modified time: 2026-12-02T15:12:33-08:00 (1796253153)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -104,6 +104,7 @@ let trustedRootOwn,
 	resolveWrapper,
 	registerProxy,
 	captureNode,
+	runTreeHides,
 	checkpointNodeBuiltins,
 	checkpointNodePrototypes,
 	isWrapper,
@@ -400,6 +401,7 @@ export function MaterializeLayer(Base) {
 					wrapperDebugEnabled = methods.wrapper.debugEnabled;
 					registerProxy = methods.values.registerProxy;
 					captureNode = methods.run.captureNode;
+					runTreeHides = methods.run.treeHides;
 					checkpointNodeBuiltins = methods.checkpoint.nodeBuiltins;
 					checkpointNodePrototypes = methods.checkpoint.nodePrototypes;
 					isWrapper = methods.brand.isWrapper;
@@ -1105,6 +1107,9 @@ export function MaterializeLayer(Base) {
 				if (this.____slothletInternal.state.materialized && this.____slothletInternal.impl !== newImpl) {
 					this.____slothletInternal.changeGeneration++;
 					dropRefusedChanges(this);
+					// The prototype the node took in place of its module value's goes with the value it replaces, as a reload
+					// resets prototypes (#1136).
+					this.____slothletInternal.runPrototype = undefined;
 				}
 
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
@@ -1220,6 +1225,9 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
 				this.____slothletInternal.userAssignedKeys = null;
 				this.____slothletInternal.runtimeKeys = null;
+				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload
+				// resets prototypes (#1136).
+				this.____slothletInternal.runPrototype = undefined;
 				this.____slothletInternal.keptWrites = keptWrites;
 
 				// Clear waiting proxy caches - stale references from previous materialization.
@@ -1699,6 +1707,9 @@ export function MaterializeLayer(Base) {
 			 * @private
 			 */
 			___runtimeMember(key) {
+				// A member a node of a run's tree removed from the live value it fronts reads as absent on the node (#1136):
+				// the value keeps it, which the node answers as without, so the reload keeps it gone.
+				if (runTreeHides(this, key)) return null;
 				const impl = this.____slothletInternal.impl;
 				const array = Arrays.isArray(impl) ? (isCompositionLayer(impl) ? layerUnderlying(impl) : impl) : null;
 				if (array !== null && (key === "length" || isPosition(key))) return Reflect.getOwnPropertyDescriptor(array, key) ?? null;

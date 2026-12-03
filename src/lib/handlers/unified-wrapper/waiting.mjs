@@ -420,10 +420,40 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		return true;
 	}
 	if (replayed) {
+		// A change replayed while a build is under way (its node loaded during a rebuild) lands on the node but takes no
+		// note of itself, since the node's traps do not note inside a build, and the rebuild is about to reset the node:
+		// the change is noted here, as the tree's own change, so the rebuild keeps it (#1136). One that left the member's
+		// value or presence as it was is not noted. Read off the descriptors, never through the members.
+		const holder = resolveWrapper(node);
+		const memberState = () => {
+			try {
+				return Reflect.getOwnPropertyDescriptor(node, prop) ?? null;
+			} catch {
+				return null;
+			}
+		};
+		const behind = (value) => {
+			const held = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+			return held !== null ? (held.____impl ?? value) : value;
+		};
+		const changed = (before, after) => {
+			if (before === null || after === null) return before !== after;
+			if ("value" in before !== "value" in after) return true;
+			if (!("value" in before)) return true;
+			return !Objects.is(behind(before.value), behind(after.value));
+		};
+		const noted =
+			holder !== null &&
+			holder.____slothletInternal.invalid !== true &&
+			prop !== null &&
+			prop !== undefined &&
+			!isFrameworkReservedKey(prop);
+		const before = noted ? memberState() : null;
 		if (op === "set") node[prop] = payload;
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
 		else Objects.setPrototypeOf(node, payload);
+		if (noted && changed(before, memberState())) SetMethods.add((holder.____slothletInternal.runtimeKeys ??= new Set()), prop);
 		return true;
 	}
 	if (op === "set") return Reflect.set(node, prop, payload);

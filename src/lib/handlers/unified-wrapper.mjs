@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:10-08:00 (1796146630)
+ *	@Last modified time: 2026-12-02T15:12:35-08:00 (1796253155)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -851,6 +851,24 @@ function takeHandedBuiltins(record, snap) {
  */
 function carryRunChanges(slothlet, record, kind, asBuild, fromStart) {
 	return M.run.carryRunChanges(slothlet, record, kind, asBuild, fromStart);
+}
+
+/**
+ * Forwards to the Run layer's `asRunView`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function asRunView(access) {
+	return M.run.asRunView(access);
+}
+
+/**
+ * Forwards to the Run layer's `asInstance`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function asInstance(slothlet, access) {
+	return M.run.asInstance(slothlet, access);
 }
 
 /**
@@ -1950,6 +1968,8 @@ export function internals(consumer) {
 				selfModuleReader,
 				takeRunWrite,
 				asFrameworkOp,
+				asRunView,
+				asInstance,
 				unwrapSelfView,
 				settleStandInChanges,
 				treeWrites,
