@@ -1388,6 +1388,9 @@ function contentIn(domain, instance, raw, start, base) {
  * @internal
  */
 export function ownCopy(snap, raw) {
+	// A copy of this run's own is its own copy already: a getter whose answer is such a copy hands it as itself, not as a
+	// second copy of it (#1143).
+	if (WeakMapMethods.has(snap.origins, raw)) return raw;
 	let copy = WeakMapMethods.get(snap.copies, raw);
 	if (copy === undefined) {
 		copy = shallowCopy(rawContent(snap, raw));
