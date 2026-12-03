@@ -69,6 +69,7 @@ export {
 	executionAsyncId,
 	createHook,
 	createRequire,
+	registerHooks,
 	vm,
 	childProcess,
 	loadJson,
