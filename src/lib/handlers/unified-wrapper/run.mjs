@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T13:21:09-08:00 (1796246469)
+ *	@Last modified time: 2026-12-02T16:57:09-08:00 (1796259429)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1187,8 +1187,6 @@ function pathPlace(held, parts, copy) {
 			// threw) is never held: the answer is re-resolved in full, as the uncached walk answers it.
 			if (next === SEGMENT_UNTOLD) return false;
 			const cached = segments[index + 1];
-			// A segment the cached chain could not tell either: the answer is re-resolved in full as well.
-			if (cached === SEGMENT_UNTOLD) return false;
 			const was = cached === SEGMENT_GONE || cached === null || typeof cached !== "object" ? cached : WeakRefMethods.deref(cached);
 			if (was !== next) return false;
 			raw = next === SEGMENT_GONE ? null : next;
@@ -2172,6 +2170,8 @@ function asInstance(slothlet, access) {
 function asFrontPlace(slothlet, onInstance, read) {
 	const contextManager = slothlet.contextManager;
 	const captured = contextManager.snapshotFlow(slothlet.instanceID);
+	// A front's walk runs while the instance holds its context store: the guard is for a manager that has none, as
+	// after the instance's shutdown cleaned it up.
 	/* v8 ignore next */
 	if (captured === null) return read();
 	return contextManager.runInSnapshotFlowSync(
