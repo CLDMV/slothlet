@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T23:52:09-08:00 (1796284329)
+ *	@Last modified time: 2026-12-03T03:09:35-08:00 (1796296175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3911,7 +3911,6 @@ export function MembraneLayer(Base) {
 					noteHandedArguments,
 					handedArgumentsOf,
 					membrane,
-					HOST_HANDED,
 					hostHandedOf,
 					frontingNodeNow,
 					knownPrototype,

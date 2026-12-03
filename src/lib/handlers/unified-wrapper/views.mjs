@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T23:52:10-08:00 (1796284330)
+ *	@Last modified time: 2026-12-03T03:09:36-08:00 (1796296176)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,7 @@
  * @fileoverview Views layer of the wrapper: the per-reader views `self` hands out, member and data views, and captured views.
  *
  * Upward services (from layers above this one, reached through the method table): CROSSINGS (membrane),
- *  CROSSING_ORIGINS (membrane), HOST_HANDED (membrane), INSPECT_CUSTOM (membrane), SEALED_SHELL_READER (membrane),
+ *  CROSSING_ORIGINS (membrane), INSPECT_CUSTOM (membrane), SEALED_SHELL_READER (membrane),
  *  STAND_IN_RECORDS (membrane), checkedStandIn (waiting), crossTo (membrane), frontingNodeNow (membrane),
  *  knownPrototype (membrane), methodHolderOf (membrane), ownArguments (membrane), recordOrigin (membrane).
  * @module @cldmv/slothlet/handlers/unified-wrapper/views
