@@ -205,14 +205,14 @@ describe("an instance whose code imported a module is collected after shutdown",
 		}
 	}
 
-	// A leaf that imports and then makes a permission-denied call: the denial must not keep the instance either
-	// (#1139, review 17 G3). OPEN: the instance is kept. The trigger is narrower than the import: a caught denial
-	// followed by a second api operation in the same flow keeps it (a bare self read or an await does not), on this
-	// series and on the base alike — a pre-existing leak, not one the import rework introduced. Ten stub/diag
-	// variants (the manager's own flow state, activeStore, the frame walk, the told/witness update, views and their
-	// adopt, resource marking and stamping) and frames off all still keep it; a differential snapshot shows the api
-	// tree retained (its wrapper proxies, their Maps and WeakRefs, the V8 contexts of their closures) with the root
-	// holder unnamed. Skipped until the retainer is named and fixed; the failing-first record is in the review mail.
+	// A leaf that imports and then makes a permission-denied call: the denial must not keep the instance either.
+	// OPEN: the instance is kept. The trigger is narrower than the import: a caught denial followed by a second api
+	// operation in the same flow keeps it (a bare self read or an await does not), on this series and on the base
+	// alike — a pre-existing leak. Ten stub/diag variants (the manager's own flow state, activeStore, the frame walk,
+	// the told/witness update, views and their adopt, resource marking and stamping) and frames off all still keep
+	// it; a differential snapshot shows the api tree retained (its wrapper proxies, their Maps and WeakRefs, the V8
+	// contexts of their closures) with the root holder unnamed. Skipped until the retainer is named and fixed;
+	// tracked as https://github.com/CLDMV/slothlet/issues/1144.
 	it.skip("async, eager, full, an import followed by a permission-denied call does not keep the instance", (ctx) => {
 		const out = probe(["async", "eager", "full", "deny", "perm=on"]);
 		if (out.skipped) return ctx.skip();
