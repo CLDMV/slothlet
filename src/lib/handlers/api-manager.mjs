@@ -6090,10 +6090,22 @@ export class ApiManager extends ComponentBase {
 		}
 
 		// Changes made through lazy stand-ins are made first, so the reload keeps them as it keeps any change made on a
-		// node, as in eager mode, where they were made already (#653).
+		// node, as in eager mode, where they were made already (#653). A reload rebuilds the modules that contribute to
+		// what it names, so a write waiting on an unloaded lazy node of theirs that holds what an earlier reload kept is
+		// made: the waiting write wins over the kept one (#1132). A node that holds nothing kept makes its waiting
+		// changes once it loads, after what the reload keeps. A path no cache covers restores that path alone, so only
+		// the writes at or below it are made.
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
-		const scope = moduleID ? (cacheManager?.has(moduleID) ? cacheManager.get(moduleID).endpoint : undefined) : apiPath;
-		if (scope !== undefined) await settleStandInChanges(this.slothlet, scope);
+		let rebuiltModules = null;
+		if (moduleID) {
+			// A module the cache does not hold fails the reload below; nothing of its is settled.
+			if (cacheManager?.has(moduleID)) rebuiltModules = setFrom([moduleID]);
+		} else {
+			const affected = this._findAffectedCaches(apiPath);
+			if (affected.length > 0) rebuiltModules = setFrom(affected);
+		}
+		if ((moduleID || apiPath) && (moduleID === undefined || rebuiltModules !== null))
+			await settleStandInChanges(this.slothlet, rebuiltModules === null ? apiPath : null, rebuiltModules);
 
 		if (moduleID || apiPath) {
 			// What was changed in the tree at runtime stays (#707, #1132): a module's path reloads every file of the module
@@ -6600,10 +6612,18 @@ export class ApiManager extends ComponentBase {
 			}
 			// The members the tree's runtime changed travel with the tree it is copied from: the copy reads the tree's
 			// state as of its start, and a reload of the copy keeps what it reads, this included (#1136). A member the
-			// run's code assigned (a user assignment by key) keeps its standing too.
+			// run's code assigned (a user assignment by key) keeps its standing too. The state each noted member was
+			// built with travels with it, so a later write that puts it back takes the note off there too (#1132).
 			const fromInternal = fromWrapper.____slothletInternal;
-			for (let index = 0, keys = fromInternal?.runtimeKeys ? setToArray(fromInternal.runtimeKeys) : []; index < keys.length; index++)
+			for (let index = 0, keys = fromInternal?.runtimeKeys ? setToArray(fromInternal.runtimeKeys) : []; index < keys.length; index++) {
 				SetMethods.add((toWrapper.____slothletInternal.runtimeKeys ??= new Set()), keys[index]);
+				if (fromInternal.runtimeBuilt != null && MapMethods.has(fromInternal.runtimeBuilt, keys[index]))
+					MapMethods.set(
+						(toWrapper.____slothletInternal.runtimeBuilt ??= new Map()),
+						keys[index],
+						MapMethods.get(fromInternal.runtimeBuilt, keys[index])
+					);
+			}
 			for (
 				let index = 0, keys = fromInternal?.userAssignedKeys ? setToArray(fromInternal.userAssignedKeys) : [];
 				index < keys.length;

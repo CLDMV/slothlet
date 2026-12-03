@@ -107,7 +107,8 @@ let trustedRootOwn,
 	resolveWrapper,
 	nodeBehind,
 	registerProxy,
-	isWrapper;
+	isWrapper,
+	noteRuntimeChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -453,7 +454,8 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
 		else Objects.setPrototypeOf(node, payload);
-		if (noted && changed(before, memberState())) SetMethods.add((holder.____slothletInternal.runtimeKeys ??= new Set()), prop);
+		// The change is noted with the state the node was built with, read before it lands (#1132).
+		if (noted && changed(before, memberState())) noteRuntimeChange(holder, prop, before ?? undefined);
 		return true;
 	}
 	if (op === "set") return Reflect.set(node, prop, payload);
@@ -522,6 +524,7 @@ export function WaitingLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					registerProxy = methods.values.registerProxy;
 					isWrapper = methods.brand.isWrapper;
+					noteRuntimeChange = methods.traps.noteRuntimeChange;
 				});
 			}
 
@@ -1415,6 +1418,9 @@ export function WaitingLayer(Base) {
 						let current = wrapper.___createProxy();
 						let lastWrapper = wrapper;
 						let lastObject = null; // Track the parent object for `this` binding
+						// The node a member was read off its value of, when it was: its writes are the node's own, which its
+						// traps take, so the member runs on the node rather than on the value behind it (#1132).
+						let lastImplNode = null;
 
 						for (let ofIndex = 0, ofList = propChain; ofIndex < ofList.length; ofIndex++) {
 							const prop = ofList[ofIndex];
@@ -1505,6 +1511,7 @@ export function WaitingLayer(Base) {
 								// private methods, which the exact reserved set deliberately does not name.
 								if (!isInternal && hasOwn(currentWrapper, prop)) {
 									lastObject = current; // Track parent before moving to next property
+									lastImplNode = null;
 									current = currentWrapper[prop];
 									continue;
 								}
@@ -1516,6 +1523,7 @@ export function WaitingLayer(Base) {
 									onImpl(currentWrapper, (impl) => prop in impl)
 								) {
 									lastObject = currentWrapper.____slothletInternal.impl; // Track parent object
+									lastImplNode = currentWrapper;
 									// A built-in whose method the chain is about to call on it as itself is saved first for the runs open, as
 									// one handed out as itself is (see helpers/run-snapshot).
 									if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)
@@ -1530,6 +1538,7 @@ export function WaitingLayer(Base) {
 							}
 
 							lastObject = current; // Track parent before moving to next property
+							lastImplNode = null;
 							current = current[prop];
 						}
 
@@ -1556,6 +1565,17 @@ export function WaitingLayer(Base) {
 							builtinKind(lastObject) !== null
 						)
 							lastObject = builtinCopy(___runSnap, lastObject);
+						// A member the walk read off a node's value runs on the node, as plain JavaScript calls it on the object at
+						// the path (#1132): the writes it makes go through the node's own traps, which note them, so a reload keeps
+						// them, as it keeps a write made through the node. A built-in data value and a Proxy of the module's run as
+						// themselves: their methods answer the value's own identity, as a read of the member there gives it.
+						const ___receiver =
+							lastImplNode !== null &&
+							lastObject !== null &&
+							!util.types.isProxy(lastObject) &&
+							!(typeof lastObject === "object" && builtinKind(lastObject) !== null)
+								? (lastImplNode.____slothletInternal.proxy ?? lastWrapper)
+								: lastObject;
 						// The view's reader, checked against what the chain reached now that it has loaded, as the view checks a call of
 						// a loaded node before it runs. Checked whatever the chain reached, so a reader denied it learns nothing of it.
 						if (___viewCall) {
@@ -1627,7 +1647,7 @@ export function WaitingLayer(Base) {
 									return ___handBack(
 										wrapper.____slothlet.contextManager.runInContext(
 											wrapper.____instanceID,
-											() => ___invokeChainEnd(current, lastObject),
+											() => ___invokeChainEnd(current, ___receiver),
 											null,
 											[],
 											___capturedCallerWrapper,
@@ -1655,7 +1675,7 @@ export function WaitingLayer(Base) {
 								return ___handBack(
 									wrapper.____slothlet.contextManager.runRegisteredAsHost(
 										___invocationStoreID,
-										() => ___invokeChainEnd(current, lastObject),
+										() => ___invokeChainEnd(current, ___receiver),
 										null,
 										[]
 									)
@@ -1666,13 +1686,13 @@ export function WaitingLayer(Base) {
 									? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
 									: undefined
 								: null;
-							if (!___identityStore) return ___handBack(___invokeChainEnd(current, lastObject));
+							if (!___identityStore) return ___handBack(___invokeChainEnd(current, ___receiver));
 							const ___previousAuthoritative = ___identityStore.__authoritativeWrapper;
 							const ___previousAuthoritativeCeiling = ___identityStore.__authoritativeCeiling;
 							___identityStore.__authoritativeWrapper = ___capturedCallerWrapper;
 							___identityStore.__authoritativeCeiling = ___capturedCeiling;
 							try {
-								return ___handBack(___invokeChainEnd(current, lastObject));
+								return ___handBack(___invokeChainEnd(current, ___receiver));
 							} finally {
 								___identityStore.__authoritativeWrapper = ___previousAuthoritative;
 								___identityStore.__authoritativeCeiling = ___previousAuthoritativeCeiling;
@@ -1849,6 +1869,31 @@ export function WaitingLayer(Base) {
 				if (!WeakMapMethods.has(PENDING_CHANGES, wrapper.____slothlet))
 					WeakMapMethods.set(PENDING_CHANGES, wrapper.____slothlet, new Set());
 				SetMethods.add(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
+			}
+
+			/**
+			 * Take the changes of one kind to one member of this node off the queue: a write of the same member that lands
+			 * at once (a set or a definition through the node, which do not queue) is behind them in the order made, so the
+			 * member ends as the written one, as on the plain object (#653). Changes to a path below the node are another
+			 * member's, and stay.
+			 * @param {string} op - The kind of change to drop, as a queue entry's `op` names it.
+			 * @param {string|symbol} prop - The member.
+			 * @returns {void}
+			 * @private
+			 */
+			___dropQueuedChange(op, prop) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/waiting", import.meta.url);
+				const wrapper = this;
+				const pending = wrapper.____slothletInternal.pendingChanges;
+				if (!pending) return;
+				const kept = filterList(pending, (change) => !(change.op === op && change.prop === prop && (change.chain ?? []).length === 0));
+				if (kept.length === pending.length) return;
+				if (kept.length > 0) wrapper.____slothletInternal.pendingChanges = kept;
+				else {
+					wrapper.____slothletInternal.pendingChanges = null;
+					const holders = WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet);
+					if (holders != null) SetMethods.delete(holders, wrapper);
+				}
 			}
 
 			/**

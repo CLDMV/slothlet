@@ -105,6 +105,10 @@ let trustedRootOwn,
 	registerProxy,
 	captureNode,
 	runTreeHides,
+	heldMemberDescriptor,
+	memberUnchanged,
+	noteRuntimeChange,
+	unnoteRuntimeChange,
 	checkpointNodeBuiltins,
 	checkpointNodePrototypes,
 	isWrapper,
@@ -402,6 +406,10 @@ export function MaterializeLayer(Base) {
 					registerProxy = methods.values.registerProxy;
 					captureNode = methods.run.captureNode;
 					runTreeHides = methods.run.treeHides;
+					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
+					memberUnchanged = methods.traps.memberUnchanged;
+					noteRuntimeChange = methods.traps.noteRuntimeChange;
+					unnoteRuntimeChange = methods.traps.unnoteRuntimeChange;
 					checkpointNodeBuiltins = methods.checkpoint.nodeBuiltins;
 					checkpointNodePrototypes = methods.checkpoint.nodePrototypes;
 					isWrapper = methods.brand.isWrapper;
@@ -1225,9 +1233,9 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
 				this.____slothletInternal.userAssignedKeys = null;
 				this.____slothletInternal.runtimeKeys = null;
+				this.____slothletInternal.runtimeBuilt = null;
 				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload
 				// resets prototypes (#1136).
-				this.____slothletInternal.runPrototype = undefined;
 				this.____slothletInternal.keptWrites = keptWrites;
 
 				// Clear waiting proxy caches - stale references from previous materialization.
@@ -1687,10 +1695,23 @@ export function MaterializeLayer(Base) {
 					if (below !== null) MapMethods.set(children, key, below);
 				}
 				const runtimeKeys = this.____slothletInternal.runtimeKeys;
+				const runtimeBuilt = this.____slothletInternal.runtimeBuilt;
 				for (let index = 0, keys = runtimeKeys ? setToArray(runtimeKeys) : []; index < keys.length; index++) {
 					const key = keys[index];
 					if (MapMethods.has(own, key)) continue;
 					const member = this.___runtimeMember(key);
+					// A member back at the state the node was built with is no change to keep (#1132): the file's new value
+					// wins. A write that bypassed the noting (the framework's own, a run's) can leave one behind.
+					if (
+						member !== undefined &&
+						runtimeBuilt != null &&
+						MapMethods.has(runtimeBuilt, key) &&
+						(member === null ? MapMethods.get(runtimeBuilt, key) === undefined : memberUnchanged(MapMethods.get(runtimeBuilt, key), member))
+					) {
+						unnoteRuntimeChange(this, key);
+						MapMethods.delete(changed, key);
+						continue;
+					}
 					if (member === undefined) MapMethods.delete(changed, key);
 					else MapMethods.set(changed, key, member);
 				}
@@ -1781,7 +1802,8 @@ export function MaterializeLayer(Base) {
 			 * Put back the members code changed at runtime that a reload kept (see {@link UnifiedWrapper#___runtimeMember}),
 			 * over what the module put there (#1132): a member it held is held again as it was, and one it no longer held is
 			 * taken off, as from the object itself. An array node's elements and `length` go onto its array, `length` last.
-			 * A member held fixed stays as it is. Each is noted again, so the next reload keeps it too.
+			 * A member held fixed stays as it is. Each is noted again with the state the node was built with, so the next
+			 * reload keeps it and a later write that puts it back does not.
 			 * @param {Map<string|symbol, PropertyDescriptor|null>} changed - The members.
 			 * @returns {void}
 			 * @private
@@ -1795,7 +1817,9 @@ export function MaterializeLayer(Base) {
 				for (let index = 0, list = mapEntriesToArray(changed); index < list.length; index++) {
 					const key = list[index][0];
 					const member = list[index][1];
-					SetMethods.add((internal.runtimeKeys ??= new Set()), key);
+					// The member's state as the node was built with, read before the kept one goes over it (#1132): a later
+					// write that leaves it there again takes the note off, and the file's new value wins at the next reload.
+					noteRuntimeChange(this, key, heldMemberDescriptor(this, key));
 					if (array !== null && key === "length") {
 						length = member;
 						continue;

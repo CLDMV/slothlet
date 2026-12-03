@@ -1860,19 +1860,31 @@ function mayTakeInternals(consumer, consumers) {
  * @param {object} slothlet - The instance.
  * @param {string|null} [scope=null] - The api path reloaded; only changes made at or below it are made. Null, or `"."`,
  *   for the whole instance.
+ * @param {Set<string>|null} [moduleIDs=null] - The modules the reload rebuilds; when given, the changes of the nodes of
+ *   theirs that hold what an earlier reload kept are made, and `scope` is not read. A reload by a path rebuilds every
+ *   module that contributes to it, so a write waiting on an unloaded lazy node of any of them is made before the reload
+ *   reads the tree: on a node that holds a kept state, the write that is waiting wins over what the earlier reload kept
+ *   (#1132). A node that holds nothing kept makes its waiting changes once it loads, after what the reload keeps, so
+ *   they need no settling here.
  * @returns {Promise<void>}
  * @internal
  * @example
  * await settleStandInChanges(slothlet);
  */
-async function settleStandInChanges(slothlet, scope = null) {
+async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
 	const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
 	if (!pending) return;
 	const whole = !scope || scope === ".";
 	const within = (path) => path === scope || StringMethods.startsWith(path, `${scope}.`);
-	// A holder qualifies when one of its changes is made at or below the reloaded path; loading it makes them all.
+	// A holder qualifies when one of its changes is made at or below the reloaded path; or, for the modules the reload
+	// rebuilds, when the node is one of theirs and holds what an earlier reload kept, which a write that is waiting must
+	// win over; loading it makes them all.
 	const qualifies = (holder) =>
-		whole || ArrayMethods.some(holder.____slothletInternal.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)));
+		moduleIDs !== null
+			? holder.____slothletInternal?.keptWrites != null &&
+				holder.____slothletInternal?.moduleID != null &&
+				SetMethods.has(moduleIDs, holder.____slothletInternal.moduleID)
+			: whole || ArrayMethods.some(holder.____slothletInternal.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)));
 	const tried = new Set();
 	// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
 	// queued there and made by the next. Each holder is loaded once.

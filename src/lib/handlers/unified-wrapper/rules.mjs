@@ -52,7 +52,6 @@ import {
 	PromiseMethods,
 	Reflect,
 	SetMethods,
-	setFrom,
 	splitText,
 	String,
 	StringMethods,
@@ -138,7 +137,7 @@ let trustedRootOwn,
 	noteInstanceChange,
 	runNodeAtPath,
 	heldMemberDescriptor,
-	memberUnchanged;
+	noteMemberChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -2146,7 +2145,12 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				b !== undefined &&
 				!isFrameworkReservedKey(b) &&
 				mirrored.____slothletInternal.invalid !== true;
-			const before = noted ? heldMemberDescriptor(mirrored, b) : undefined;
+			// A member noted already needs only what it holds now, to see whether this put it back at its built state;
+			// one not noted reads the state it was built with before, to note the change with it.
+			const built = noted ? mirrored.____slothletInternal.runtimeBuilt : undefined;
+			const wasNoted = built != null && MapMethods.has(built, b);
+			const builtBefore = wasNoted ? MapMethods.get(built, b) : undefined;
+			const before = noted && !wasNoted ? heldMemberDescriptor(mirrored, b) : undefined;
 			const done = hostChange(
 				slothlet,
 				kind === 1,
@@ -2154,8 +2158,7 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				(node) => Reflect[trap](node, b, c),
 				parts
 			);
-			if (noted && done !== false && !memberUnchanged(before, heldMemberDescriptor(mirrored, b)))
-				SetMethods.add((mirrored.____slothletInternal.runtimeKeys ??= setFrom([])), b);
+			if (noted && done !== false) noteMemberChange(mirrored, b, before, heldMemberDescriptor(mirrored, b), wasNoted, builtBefore);
 			return done;
 		};
 	}
@@ -2307,7 +2310,7 @@ export function RulesLayer(Base) {
 					noteInstanceChange = methods.run.noteInstanceChange;
 					runNodeAtPath = methods.run.nodeAtPath;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
-					memberUnchanged = methods.traps.memberUnchanged;
+					noteMemberChange = methods.traps.noteMemberChange;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					hasOwn = methods.has.own;
