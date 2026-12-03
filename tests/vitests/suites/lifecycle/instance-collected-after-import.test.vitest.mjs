@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T15:52:05-08:00 (1796255525)
+ *	@Last modified time: 2026-12-03T03:09:04-08:00 (1796296144)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -208,7 +208,7 @@ describe("an instance whose code imported a module is collected after shutdown",
 	// A leaf that imports and then makes a permission-denied call: the denial must not keep the instance either.
 	// The guarantee: the instance is collected after the shutdown when the flow caught a refused call and then made
 	// another api operation. The caught denial kept it — a pre-existing leak, tracked as
-	// https://github.com/CLDMV/slothlet/issues/1144, now fixed on this branch.
+	// https://github.com/CLDMV/slothlet/issues/1144.
 	it("async, eager, full, an import followed by a permission-denied call does not keep the instance", (ctx) => {
 		const out = probe(["async", "eager", "full", "deny", "perm=on"]);
 		if (out.skipped) return ctx.skip();
