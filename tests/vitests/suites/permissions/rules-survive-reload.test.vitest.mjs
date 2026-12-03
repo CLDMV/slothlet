@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T21:41:59-08:00 (1796276519)
+ *	@Last modified time: 2026-12-03T02:41:02-08:00 (1796294462)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -64,14 +64,6 @@ describe.each(getMatrixConfigs({}))("Permissions > config rules survive shutdown
 		await api.slothlet.reload();
 	}
 
-	it("keeps the allowed call working across shutdown then reload", async () => {
-		await create({ permissions: { policy: "allow", rules: CONFIG_RULES } });
-		expect(await api.guest.askOpen()).toEqual({ ok: true, value: "open" });
-		await shutdownThenReload();
-		expect(await api.guest.askOpen()).toEqual({ ok: true, value: "open" });
-		expect(await api.keeper.read()).toBe("kept");
-	});
-
 	it("refuses the guest's call into keeper again after shutdown then reload, with the same code", async () => {
 		await create({ permissions: { policy: "allow", rules: CONFIG_RULES } });
 		expect(await api.guest.ask()).toEqual({ ok: false, code: "PERMISSION_DENIED" });
@@ -79,6 +71,14 @@ describe.each(getMatrixConfigs({}))("Permissions > config rules survive shutdown
 		expect(await api.guest.ask()).toEqual({ ok: false, code: "PERMISSION_DENIED" });
 		expect(await api.keeper.read()).toBe("kept");
 		expect(api.slothlet.permissions.control.report().mode).toBe("on");
+	});
+
+	it("keeps the allowed call working across shutdown then reload", async () => {
+		await create({ permissions: { policy: "allow", rules: CONFIG_RULES } });
+		expect(await api.guest.askOpen()).toEqual({ ok: true, value: "open" });
+		await shutdownThenReload();
+		expect(await api.guest.askOpen()).toEqual({ ok: true, value: "open" });
+		expect(await api.keeper.read()).toBe("kept");
 	});
 
 	it("comes back from restart with the config's refusal and the allowed call", async () => {
