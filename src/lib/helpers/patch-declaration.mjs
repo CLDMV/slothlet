@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T03:03:28-08:00 (1796123008)
+ *	@Last modified time: 2026-12-02T16:57:14-08:00 (1796259434)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -193,6 +193,7 @@ const CONSUMERS = Objects.freeze([
 	"lib/patches/builtins",
 	"lib/patches/clone",
 	"lib/patches/code-capabilities",
+	"lib/patches/handled-promises",
 	"lib/patches/event-emitter",
 	"lib/patches/event-handler-attributes",
 	"lib/patches/event-target",

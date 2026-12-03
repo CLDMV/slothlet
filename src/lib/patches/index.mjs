@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:46:08-08:00 (1796114768)
+ *	@Last modified time: 2026-12-02T16:57:20-08:00 (1796259440)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,16 +29,17 @@ import p5 from "./event-emitter.mjs";
 import p6 from "./event-handler-attributes.mjs";
 import p7 from "./event-target.mjs";
 import p8 from "./function-source.mjs";
-import p9 from "./node-callbacks.mjs";
-import p10 from "./observers.mjs";
-import p11 from "./promise.mjs";
-import p12 from "./scheduler.mjs";
+import p9 from "./handled-promises.mjs";
+import p10 from "./node-callbacks.mjs";
+import p11 from "./observers.mjs";
+import p12 from "./promise.mjs";
+import p13 from "./scheduler.mjs";
 
 /**
  * The declarations, in file-name order.
  * @type {ReadonlyArray<object>}
  * @internal
  */
-const declarations = Objects.freeze([p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12]);
+const declarations = Objects.freeze([p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13]);
 
 export default declarations;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T03:55:22-08:00 (1796212522)
+ *	@Last modified time: 2026-12-02T16:57:21-08:00 (1796259441)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -126,7 +126,6 @@ import { internals as trustedRootInternals } from "#handlers/trusted-root";
 import { internals as translationsInternals } from "#i18n";
 import { internals as eventemitterContextInternals } from "#helpers/eventemitter-context";
 import { internals as patchSystemInternals } from "#helpers/patch-system";
-import { internals as promiseContextInternals } from "#helpers/promise-context";
 import { DEFAULT_ROUTINES, RESERVED_EXPORTS } from "#helpers/defaults";
 import { dataMemberOf, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { isGuardedInternal, internals as instanceImportsInternals } from "#helpers/instance-imports";
@@ -184,7 +183,6 @@ const trustedRootOwn = trustedRootInternals("slothlet");
 const { initI18n } = translationsInternals("slothlet");
 const { setApiContextChecker } = eventemitterContextInternals("slothlet");
 const { holdPatches, releasePatches, retainPatches } = patchSystemInternals("slothlet");
-const { holdHandledPromises, releaseHandledPromises } = promiseContextInternals("slothlet");
 const { claimInstanceScope, setInstanceSelfKind, closeInstanceSelf } = instanceImportsInternals("slothlet");
 const { forgetInstanceScripts, recordInstanceOwner, releaseModuleLoads, runAsHostWork } = framePlacementInternals("slothlet");
 const { getContextManager } = contextInternals("slothlet");
@@ -553,14 +551,6 @@ class Slothlet {
 	 * @private
 	 */
 	#patchHolder = null;
-
-	/**
-	 * Whether this instance holds the hook that tells a handler of a call's promise from slothlet's own reactions (#745),
-	 * from its first load until shutdown.
-	 * @type {boolean}
-	 * @private
-	 */
-	#holdsHandledPromises = false;
 
 	static {
 		// The first load of an instance failed: the patches it held (its brand-patch registry token among them) go, as
@@ -1825,20 +1815,15 @@ class Slothlet {
 		// only the genuine base store and scope stores explicitly descended from it are trusted.
 		Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
 
-		// A rejected promise a call hands back counts as handled when the file's own promise has a handler, as the one
-		// promise of plain JS would (#745). Held before any file is evaluated, so a handler a file attaches at its top level
-		// is seen.
-		if (!this.#holdsHandledPromises) {
-			holdHandledPromises();
-			this.#holdsHandledPromises = true;
-		}
-
 		// The patches declared in src/lib/patches/ (see helpers/patch-system): each installs with its first holder and comes
 		// off with its last. Among them the built-in capabilities (code from strings, `data:`/`blob:` imports, module
 		// hooks), whose entry points are wrapped while any instance is up, in every permission mode, and whose check is
-		// registered per holder. A plain reload loads again under a new instanceID: the new ID is held (and its check
-		// registered) before the previous one goes, so nothing is unwrapped in between and the instance is checked once per
-		// call. A reload window keeps the old ID held until #retireScope, while the old copy can still answer.
+		// registered per holder, and the hook that tells a handler of a call's promise from slothlet's own reactions
+		// (handled-promises, #745): a rejected promise a call hands back counts as handled when the file's own promise
+		// has a handler, as the one promise of plain JS would, and a handler a file attaches at its top level is seen.
+		// A plain reload loads again under a new instanceID: the new ID is held (and its check registered) before the
+		// previous one goes, so nothing is unwrapped in between and the instance is checked once per call. A reload
+		// window keeps the old ID held until #retireScope, while the old copy can still answer.
 		const previousPatchHolder = this.#patchHolder;
 		this.#patchHolder = this.instanceID;
 		holdPatches(this.instanceID, {
@@ -4753,10 +4738,6 @@ class Slothlet {
 		this.#patchHolder = null;
 		if (patchHolder !== null) releasePatches(patchHolder);
 		if (typeof this.instanceID === "string" && this.instanceID !== patchHolder) releasePatches(this.instanceID);
-		if (this.#holdsHandledPromises) {
-			this.#holdsHandledPromises = false;
-			releaseHandledPromises();
-		}
 
 		// Every front of the host's still alive records the object of the instance's at its path now (see frontNow in
 		// handlers/unified-wrapper/run): what it answers once the instance is gone, whatever was replaced at its path
