@@ -198,7 +198,7 @@ A host that freezes every built-in before slothlet loads (a `lockdown()` in the 
 
 ## Runs
 
-Inside a `run()` or `scope()`, a `Map`, `Set`, `Date`, typed array and the like is the run's own real copy, made on its first read ([CONTEXT-PROPAGATION.md](./CONTEXT-PROPAGATION.md)), so brand calls on it answer as on any object. A copy of a resizable `ArrayBuffer` is resizable to the same `maxByteLength`. A typed array or `DataView` over a `SharedArrayBuffer` is copied into new shared memory, so `Atomics.wait` works on the copy as it does on the original. A `WeakMap`, `WeakSet` or `WeakRef` cannot be copied, so a run reads the object itself, as a view for a module that may not write it; brand calls on that view follow the view's rules, as outside a run.
+Inside a `run()` or `scope()`, a `Map`, `Set`, `Date`, typed array and the like is the run's own real copy, made on its first read ([CONTEXT-PROPAGATION.md](./CONTEXT-PROPAGATION.md)), so brand calls on it answer as on any object. The host's `api` in a run that has a tree of its own hands out a Proxy over the run's copy of a built-in rather than the copy itself, so a brand call made through it answers under the front's rules instead (see [CONTEXT-PROPAGATION.md](./CONTEXT-PROPAGATION.md#isolation-modes)). A copy of a resizable `ArrayBuffer` is resizable to the same `maxByteLength`. A typed array or `DataView` over a `SharedArrayBuffer` is copied into new shared memory, so `Atomics.wait` works on the copy as it does on the original. A `WeakMap`, `WeakSet` or `WeakRef` cannot be copied, so a run reads the object itself, as a view for a module that may not write it; brand calls on that view follow the view's rules, as outside a run.
 
 ## What is not covered
 
