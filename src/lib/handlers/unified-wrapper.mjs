@@ -1878,13 +1878,22 @@ async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
 	const within = (path) => path === scope || StringMethods.startsWith(path, `${scope}.`);
 	// A holder qualifies when one of its changes is made at or below the reloaded path; or, for the modules the reload
 	// rebuilds, when the node is one of theirs and holds what an earlier reload kept, which a write that is waiting must
-	// win over; loading it makes them all.
-	const qualifies = (holder) =>
-		moduleIDs !== null
-			? holder.____slothletInternal?.keptWrites != null &&
-				holder.____slothletInternal?.moduleID != null &&
-				SetMethods.has(moduleIDs, holder.____slothletInternal.moduleID)
-			: whole || ArrayMethods.some(holder.____slothletInternal.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)));
+	// win over; or when it is one of theirs, already loading, and holds a change at or below the reloaded path: the load
+	// its write queued makes the waiting changes once it has, and the reload replaces the node while it does, which
+	// leaves them unmade, so they are made here, before the reload. A load whose changes the reload does not name is
+	// left alone: it can be waiting on anything, and the reload waits for no one.
+	const qualifies = (holder) => {
+		const internal = holder.____slothletInternal;
+		if (moduleIDs !== null) {
+			if (internal?.moduleID == null || !SetMethods.has(moduleIDs, internal.moduleID)) return false;
+			if (internal.keptWrites != null) return true;
+			return (
+				internal.state?.inFlight === true &&
+				ArrayMethods.some(internal.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)))
+			);
+		}
+		return whole || ArrayMethods.some(internal?.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)));
+	};
 	const tried = new Set();
 	// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
 	// queued there and made by the next. Each holder is loaded once.

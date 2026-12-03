@@ -6097,15 +6097,21 @@ export class ApiManager extends ComponentBase {
 		// the writes at or below it are made.
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
 		let rebuiltModules = null;
+		// What the reload names: its path, for a module the module's own mount (a write waiting on a node of its that is
+		// already loading is made before the reload only when the reload names where it sits).
+		let settlePath = apiPath ?? null;
 		if (moduleID) {
 			// A module the cache does not hold fails the reload below; nothing of its is settled.
-			if (cacheManager?.has(moduleID)) rebuiltModules = setFrom([moduleID]);
+			if (cacheManager?.has(moduleID)) {
+				rebuiltModules = setFrom([moduleID]);
+				settlePath = cacheManager.get(moduleID)?.endpoint ?? null;
+			}
 		} else {
 			const affected = this._findAffectedCaches(apiPath);
 			if (affected.length > 0) rebuiltModules = setFrom(affected);
 		}
 		if ((moduleID || apiPath) && (moduleID === undefined || rebuiltModules !== null))
-			await settleStandInChanges(this.slothlet, rebuiltModules === null ? apiPath : null, rebuiltModules);
+			await settleStandInChanges(this.slothlet, rebuiltModules === null ? apiPath : settlePath, rebuiltModules);
 
 		if (moduleID || apiPath) {
 			// What was changed in the tree at runtime stays (#707, #1132): a module's path reloads every file of the module
