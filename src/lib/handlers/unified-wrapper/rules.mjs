@@ -2046,9 +2046,11 @@ function hostChangeNode(wrapper) {
 	const slothlet = wrapper.____slothlet;
 	const internal = wrapper.____slothletInternal;
 	if (internal.invalid === true || internal.removed === true) return 0;
-	// A write the framework is making itself (a build carrying what was written into a tree, a mount, a rebuild step) is
-	// not the host's: the copy it is building takes it as its own, and the instance keeps what it has. Without this, a
-	// copy's build writing a runtime write of the tree it copies would mirror it onto the instance's tree.
+	// A write the framework makes itself is not the host's, whichever tree the node belongs to. On the tree a copy build
+	// is carrying (a build writing a runtime write of the tree it copies, a mount, a rebuild step) the copy takes it as
+	// its own — without this, the build would mirror the write onto the instance's tree. On the instance's settled tree
+	// while a build is in flight (a lazy node's integrity sync, a routine cascade install) it is not the host's either,
+	// so the check answers 0 for it too.
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return 0;
 	// The framework's own namespace (`api.slothlet`) is the run's, as the root reads it (see hostRootTraps).
 	const apiPath = internal.apiPath;

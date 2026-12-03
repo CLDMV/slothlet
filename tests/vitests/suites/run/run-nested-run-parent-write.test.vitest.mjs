@@ -24,7 +24,9 @@
  * a run() opened in the run does not change that either.
  *
  * Fixture (written to tmp/): `data` exports `cfg` with `n = 1`; `writer` sets and reads `data.cfg.n` through its own
- * `self`, so the write is module code's, not the host's.
+ * `self`, so the write is module code's, not the host's. A last variant writes the top-level path itself
+ * (`self.data = { top: 9 }`), the one the run layer's root guard answers for; it runs last because under partial
+ * isolation its write reaches the instance and replaces the `data` module.
  */
 
 import path from "node:path";
@@ -64,6 +66,14 @@ beforeAll(() => {
 		"\tawait self.data.ready();",
 		"\tself.data.cfg.n = value;",
 		"\treturn self.data.cfg.n;",
+		"}",
+		"export async function setData() {",
+		"\tawait self.data.ready();",
+		"\tself.data = { top: 9 };",
+		"\treturn self.data.top;",
+		"}",
+		"export async function readTop() {",
+		"\treturn self.data.top;",
 		"}"
 	]);
 });
@@ -226,5 +236,21 @@ describe.each(CONFIGS)("a run()'s module write with a run() opened in it ($mode,
 		expect(await run).toEqual(2);
 		expect(api.data.cfg.n).toBe(isolation === "full" ? 1 : 2);
 		expect(await api.writer.n()).toBe(isolation === "full" ? 1 : 2);
+	});
+
+	it("the parent's top-level write stays out of the instance once both runs end", async () => {
+		await api.writer.warm();
+		await loaded();
+		await api.slothlet.context.run({}, async () => {
+			await api.writer.setData();
+			await api.slothlet.api.add("extra", path.join(ROOT, "api", "extra"), { id: "extra" });
+			return api.slothlet.context.run({}, async () => {
+				await api.slothlet.api.add("extra2", path.join(ROOT, "api", "extra"), { id: "extra2" });
+				await wait(5);
+				return api.writer.readTop();
+			});
+		});
+		expect(api.data?.top).toBe(isolation === "full" ? undefined : 9);
+		expect(api.data?.cfg?.n).toBe(isolation === "full" ? 1 : undefined);
 	});
 });
