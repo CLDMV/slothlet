@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T21:27:28-08:00 (1796189248)
+ *	@Last modified time: 2026-12-02T16:57:10-08:00 (1796259430)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1474,8 +1474,9 @@ export class VersionManager extends ComponentBase {
 			previous ? PromiseMethods.then(previous, mount, mount) : mount(),
 			() => {
 				// A dispatcher mounted is a member the tree answers by: the host's fronts cache what they stand for by
-				// the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
-				this.slothlet._bumpFrontEpoch();
+				// the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run). A manager built
+				// over a stand-in for the instance (as the integration suites do) has no fronts to bump.
+				this.slothlet._bumpFrontEpoch?.();
 				if (MapMethods.get(this.#dispatcherMounts, logicalPath) === mounting) MapMethods.delete(this.#dispatcherMounts, logicalPath);
 			},
 			(error) => {
@@ -1516,8 +1517,9 @@ export class VersionManager extends ComponentBase {
 		const previous = MapMethods.get(this.#dispatcherMounts, logicalPath);
 		const removing = PromiseMethods.then(previous ? PromiseMethods.then(previous, remove, remove) : remove(), () => {
 			// A dispatcher removed is a member the tree answered by: the host's fronts cache what they stand for by the
-			// tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
-			this.slothlet._bumpFrontEpoch();
+			// tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run). A manager built over a
+			// stand-in for the instance (as the integration suites do) has no fronts to bump.
+			this.slothlet._bumpFrontEpoch?.();
 			if (MapMethods.get(this.#dispatcherMounts, logicalPath) === removing) MapMethods.delete(this.#dispatcherMounts, logicalPath);
 		});
 		MapMethods.set(this.#dispatcherMounts, logicalPath, removing);
