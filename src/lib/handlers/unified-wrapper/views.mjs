@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:01:24-08:00 (1796112084)
+ *	@Last modified time: 2026-12-02T23:52:10-08:00 (1796284330)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -128,7 +128,7 @@ let runtime_unwrapClassInstance,
 	makerOf,
 	makerInstanceID,
 	nodeAtPath,
-	HOST_HANDED,
+	hostHandedOf,
 	FUNCTION_NODES,
 	nodeRefOf,
 	LAYER_FRONTS,
@@ -1593,7 +1593,7 @@ function selfView(node, reader, from = null, access = null) {
 		if (from === null) {
 			// Handed on by no known module (the host's own value in a hook's arguments, say), it is handed on as it is,
 			// unless a module's call returned it to the host.
-			from = WeakMapMethods.get(HOST_HANDED, node) ?? null;
+			from = hostHandedOf(node) ?? null;
 			if (from === null && !WeakMapMethods.has(CROSSINGS, node)) return node;
 		}
 		return crossTo(node, reader, null, from);
@@ -2143,7 +2143,7 @@ const SELF_HOOK_VIEWED = new WeakSet();
 function argumentSource(value, caller, called) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	const behind = typeof value === "object" ? runtime_unwrapClassInstance(value) : value;
-	const relayed = WeakMapMethods.get(HOST_HANDED, value) ?? WeakMapMethods.get(HOST_HANDED, behind);
+	const relayed = hostHandedOf(value) ?? hostHandedOf(behind);
 	if (relayed) return relayed;
 	const standIn = WeakMapMethods.get(STAND_IN_RECORDS, value);
 	if (standIn) return standIn.owner;
@@ -3466,7 +3466,7 @@ export function ViewsLayer(Base) {
 					takeAccess = methods.rules.takeAccess;
 					CROSSING_ORIGINS = methods.membrane.CROSSING_ORIGINS;
 					CROSSINGS = methods.membrane.CROSSINGS;
-					HOST_HANDED = methods.membrane.HOST_HANDED;
+					hostHandedOf = methods.membrane.hostHandedOf;
 					INSPECT_CUSTOM = methods.membrane.INSPECT_CUSTOM;
 					crossTo = methods.membrane.crossTo;
 					frontingNodeNow = methods.membrane.frontingNodeNow;
