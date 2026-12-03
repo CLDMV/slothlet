@@ -334,6 +334,56 @@ describe.each(configs)("a reload in a run keeps the tree's net state > $name", (
 	});
 
 	if (mode === "lazy") {
+		it("a later change of the run wins over an earlier reload's kept one, with no load between the reloads", async () => {
+			await load();
+			const seen = await api.slothlet.context.run({}, async () => {
+				api.data.cfg.n = 2;
+				await api.slothlet.api.reload("other");
+				api.data.cfg.n = 7;
+				await api.slothlet.api.reload("other");
+				await loaded();
+				return api.data.cfg.n;
+			});
+			expect(seen).toBe(7);
+			await loaded();
+			expect(api.data.cfg.n).toBe(7);
+		});
+
+		it("a later deletion of the run wins over an earlier reload's kept one, with no load between the reloads", async () => {
+			await load();
+			const seen = await api.slothlet.context.run({}, async () => {
+				define(api.data.cfg, "e", 3);
+				await api.slothlet.api.reload("other");
+				delete api.data.cfg.e;
+				await api.slothlet.api.reload("other");
+				await loaded();
+				return "e" in api.data.cfg;
+			});
+			expect(seen).toBe(false);
+			await loaded();
+			expect("e" in api.data.cfg).toBe(false);
+		});
+
+		it("a later change outside a run wins over an earlier reload's kept one, with no load between the reloads", async () => {
+			await load();
+			api.data.cfg.n = 2;
+			await api.slothlet.api.reload("other");
+			api.data.cfg.n = 7;
+			await api.slothlet.api.reload("other");
+			await loaded();
+			expect(api.data.cfg.n).toBe(7);
+		});
+
+		it("a later deletion outside a run wins over an earlier reload's kept one, with no load between the reloads", async () => {
+			await load();
+			define(api.data.cfg, "e", 3);
+			await api.slothlet.api.reload("other");
+			delete api.data.cfg.e;
+			await api.slothlet.api.reload("other");
+			await loaded();
+			expect("e" in api.data.cfg).toBe(false);
+		});
+
 		it("a write waiting on an unloaded node is kept when another path of its module is reloaded", async () => {
 			await load();
 			api.data.cfg.n = 2;
