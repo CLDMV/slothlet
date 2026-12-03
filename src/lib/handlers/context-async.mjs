@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T10:15:39-08:00 (1796235339)
+ *	@Last modified time: 2026-12-02T15:50:38-08:00 (1796255438)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -803,8 +803,8 @@ const MODULE_LOAD_STORES = new WeakMap();
  * The stores a dynamic `import()` started in, by instance (#1139): a load Node answers from its module-load cache
  * keeps the promise it was loaded with — and with it the store the `import()` ran in, and the store the load's
  * promises were made in — for the life of the process, so an instance whose code imported is kept by its own loads
- * once it has shut down. The resolve hook below records the importing flow's store when the import starts; the
- * instance's shutdown releases what those stores hold of it (see
+ * once it has shut down. The load hook below records the importing flow's store when Node loads a module (a cache
+ * hit starts no load); the instance's shutdown releases what those stores hold of it (see
  * {@link AsyncContextManager#releaseModuleLoadStores}).
  * @type {WeakMap<object, Set<WeakRef<object>>>}
  * @private
@@ -828,6 +828,29 @@ const STAMPED_COLLECTED =
 	typeof FinalizationRegistry === "function" && typeof WeakRef === "function"
 		? new FinalizationRegistry(({ stores, ref }) => SetMethods.delete(stores, ref))
 		: null;
+
+/**
+ * What a store the shutdown released held that leads back to the instance, parked by the instance the store belongs
+ * to (#1139): the release drops the instance's api (`self`), the call identity (`currentWrapper`, `callerWrapper`),
+ * the two ceilings, the call record, the load's record and the run's copy, and keeps only what the flow reads on its
+ * own (the context values, the ID). A reload or a restart takes the released flows back and restores what was
+ * dropped (see {@link AsyncContextManager#reattachReleasedStores}), so a flow that imported reads what one that did
+ * not reads. Keyed by the instance first, so the parked fields are reachable only through the instance and are
+ * collected with it; the store is the second key, and the reattach — or the instance's collection — takes the entry.
+ * @type {WeakMap<object, Map<object, object>>}
+ * @private
+ */
+const PARKED_STORE_FIELDS = new WeakMap();
+
+/**
+ * The stores held at a shutdown because their flow was open then, by the ID of the flow that was open: a `run()` /
+ * `scope()`'s child ID, or a delivery's. A call's store made inside that flow copies the ID
+ * ({@link AsyncContextManager#runInContext} spreads the flow's store), so every store held under the ID is released
+ * together when the flow ends (see {@link AsyncContextManager#releaseHeldStore}) — not the flow's own store alone.
+ * @type {Map<string, Set<object>>}
+ * @private
+ */
+const HELD_RUN_STORES = new Map();
 
 /**
  * Record a store a dynamic `import()` starts in, so the instance's shutdown can release what the load's promise keeps
@@ -854,9 +877,10 @@ function trackStampedStore(store) {
 
 /**
  * Records the flow a dynamic `import()` starts in, for the instance's shutdown (see {@link STAMPED_STORES}). The
- * resolve hook runs synchronously inside the `import()`, in the importing flow's async context, so the store it reads
- * is the one Node's load-cache promises will carry. Runs for every import in the process: without an instance's flow
- * running there is nothing to record, and one entry is carried per import at most.
+ * load hook runs synchronously inside the importing flow's async context, so the store it reads is the one Node's
+ * load-cache promises carry, and it runs only where Node actually loads the module — a cache hit starts no load, so
+ * a leaf that imports the same loaded module on every call records nothing new. Runs for every load in the process:
+ * without an instance's flow running there is nothing to record, and one entry is carried per load at most.
  * @returns {void}
  * @private
  */
@@ -871,8 +895,12 @@ function trackImportingFlow() {
 		if (store.moduleLoad || !isFlow(store)) return;
 		if (!MapMethods.has(manager.instances, storeInstanceID(store))) return;
 		trackStampedStore(store);
+		// A flow that was open at the shutdown and imports now — its run() / scope() or delivery still returns —
+		// holds its store for its own end: no shutdown will release it (see
+		// {@link AsyncContextManager#holdStoreOfEndedInstance}).
+		manager.holdStoreOfEndedInstance?.(store);
 	} catch {
-		// A resolve hook that throws fails the import it runs in: recording the flow is best-effort.
+		// A load hook that throws fails the load it runs in: recording the flow is best-effort.
 	}
 }
 
@@ -894,6 +922,17 @@ const RELEASED = Symbol("slothlet.releasedStore");
  * @private
  */
 const HELD = Symbol("slothlet.heldStore");
+
+/**
+ * The store's own fields a release drops (see {@link AsyncContextManager#releaseModuleLoadStores}) because they lead
+ * back to the instance: the instance's api, the call identity, the two ceilings and the call record. Parked by the
+ * instance at the release (see {@link PARKED_STORE_FIELDS}) and restored by a reload or a restart (see
+ * {@link AsyncContextManager#reattachReleasedStores}); the load's record (`moduleLoad`) and the run's copy
+ * (`RUN_COPY`) go with them, restored as they were.
+ * @type {string[]}
+ * @private
+ */
+const RELEASE_DROPS = ["self", "currentWrapper", "callerWrapper", "currentCeiling", "callerCeiling", "record"];
 
 export class AsyncContextManager {
 	constructor() {
@@ -2262,11 +2301,13 @@ export class AsyncContextManager {
 	 * started in (#1139). Node keeps each load's store with its file's module, and the promise a module was loaded with
 	 * carries the store its `import()` ran in, for as long as the process runs — the module-load cache keeps the promise
 	 * — and the instance is collected only once none of them holds it. What a store holds that leads back to the
-	 * instance goes (the instance object, its wrappers and the API references, the run record), and the promise is left
-	 * a store that keeps the flow's own context values and identity, so a continuation of the flow reads what it read
-	 * while the instance was up. A store whose ID is still among the instances is a flow running now (a `run()` /
-	 * `scope()` or a delivery that was open at the shutdown): it is held for its own end (see
-	 * {@link AsyncContextManager#releaseHeldStore}).
+	 * instance goes (the instance object, its wrappers and the API references, the run record — parked by the instance,
+	 * see {@link PARKED_STORE_FIELDS}), and the promise is left a store that keeps the flow's own context values and
+	 * identity: a continuation of the flow reads those — and nothing else — until a reload takes the released flows
+	 * back (see {@link AsyncContextManager#reattachReleasedStores}), when it reads again what it read while the
+	 * instance was up. A store whose ID is still among the instances is a flow running now (a `run()` / `scope()` or a
+	 * delivery that was open at the shutdown), and so is every call's store made inside it, which copies the flow's ID:
+	 * they are held together for the flow's own end (see {@link AsyncContextManager#releaseHeldStore}).
 	 * @param {object} slothlet - The instance.
 	 * @returns {void}
 	 * @internal
@@ -2294,6 +2335,14 @@ export class AsyncContextManager {
 			// what went before the flow ends, and its continuation runs in no store, as on base.
 			if (MapMethods.has(this.instances, store.instanceID)) {
 				Objects.defineProperty(store, HELD, { __proto__: null, value: true, enumerable: false, configurable: true });
+				// The flow's ID names the run() / scope() or delivery the store belongs to; a call's store made inside it
+				// copies the ID, so every store held under it is released when the flow ends (see releaseHeldStore).
+				let heldStores = MapMethods.get(HELD_RUN_STORES, store.instanceID);
+				if (heldStores === undefined) {
+					heldStores = new Set();
+					MapMethods.set(HELD_RUN_STORES, store.instanceID, heldStores);
+				}
+				SetMethods.add(heldStores, store);
 				continue;
 			}
 			this.#releaseStore(store);
@@ -2302,7 +2351,8 @@ export class AsyncContextManager {
 
 	/**
 	 * Release one store of an instance that has shut down: what leads back to the instance goes, and the flow's own
-	 * context values and identity stay (see {@link AsyncContextManager#releaseModuleLoadStores}).
+	 * context values and identity stay (see {@link AsyncContextManager#releaseModuleLoadStores}). What goes is parked
+	 * by the instance (see {@link PARKED_STORE_FIELDS}), so a reload can restore it.
 	 * @param {object} store - The store.
 	 * @returns {void}
 	 * @private
@@ -2311,6 +2361,26 @@ export class AsyncContextManager {
 		// A continuation of the flow still refuses as the ended instance's (see #ofEndedInstance) until a reload takes
 		// the instance's released flows back.
 		Objects.defineProperty(store, RELEASED, { __proto__: null, value: true, enumerable: false, configurable: true });
+		// Park what the release drops, keyed by the instance: the parked fields are reachable only through the
+		// instance, so they are collected with it, and a reload or a restart puts them back (see
+		// reattachReleasedStores). Only the fields the store carries go on the record: a store that never had one
+		// stays without it.
+		const slothlet = store.slothlet;
+		if (slothlet !== null && typeof slothlet === "object") {
+			const parked = { __proto__: null };
+			for (let index = 0; index < RELEASE_DROPS.length; index++) {
+				const key = RELEASE_DROPS[index];
+				if (key in store) parked[key] = store[key];
+			}
+			if ("moduleLoad" in store) parked.moduleLoad = store.moduleLoad;
+			if (Reflect.has(store, RUN_COPY)) parked.runCopy = store[RUN_COPY];
+			let parkedStores = WeakMapMethods.get(PARKED_STORE_FIELDS, slothlet);
+			if (parkedStores === undefined) {
+				parkedStores = new Map();
+				WeakMapMethods.set(PARKED_STORE_FIELDS, slothlet, parkedStores);
+			}
+			MapMethods.set(parkedStores, store, parked);
+		}
 		// The instance object, its wrappers and the API references on the store, and the run record (which holds the
 		// instance): all of it leads back to the instance. The context values, the config, the owners and own keys, the
 		// timestamps and the ID stay.
@@ -2330,13 +2400,25 @@ export class AsyncContextManager {
 	/**
 	 * Release what the shutdown held back for a flow that was open then, once the flow has ended (a `run()` /
 	 * `scope()` callback's `finally`, a delivery's): the instance has ended and nothing of the flow runs any more, so
-	 * what its store holds of the instance goes (see {@link AsyncContextManager#releaseModuleLoadStores}). While the
-	 * instance is live again (a reload took it), the store is left as it is: the flow is the live instance's.
+	 * what its store holds of the instance goes (see {@link AsyncContextManager#releaseModuleLoadStores}). Every
+	 * store held under the flow's ID goes with it — the flow's own store and the call stores made inside it, which
+	 * copy its ID (#1139). While the instance is live again (a reload took it), the stores are left as they are: the
+	 * flow is the live instance's.
 	 * @param {object} store - The store the flow ran in.
 	 * @returns {void}
 	 * @internal
 	 */
 	releaseHeldStore(store) {
+		const runID = store === null || typeof store !== "object" ? undefined : store.instanceID;
+		const heldStores = runID === undefined ? undefined : MapMethods.get(HELD_RUN_STORES, runID);
+		if (heldStores !== undefined) {
+			MapMethods.delete(HELD_RUN_STORES, runID);
+			for (const heldStore of setValues(heldStores)) {
+				Reflect.deleteProperty(heldStore, HELD);
+				if (this.#ofEndedInstance(heldStore)) this.#releaseStore(heldStore);
+			}
+			return;
+		}
 		if (store === null || typeof store !== "object" || store[HELD] === undefined) return;
 		Reflect.deleteProperty(store, HELD);
 		if (!this.#ofEndedInstance(store)) return;
@@ -2344,10 +2426,34 @@ export class AsyncContextManager {
 	}
 
 	/**
+	 * Hold a store recorded after the instance has shut down: the flow it belongs to — a `run()` / `scope()` or a
+	 * delivery that was open at the shutdown and still returns — was held at the shutdown, so no shutdown will
+	 * release this store; the flow's own end does (see {@link AsyncContextManager#releaseHeldStore}). The call's
+	 * stores made inside the flow copy its ID, so the store is held under the ID the flow ends under.
+	 * @param {object} store - The store an `import()` of the still-open flow started in.
+	 * @returns {void}
+	 * @internal
+	 */
+	holdStoreOfEndedInstance(store) {
+		const owner = store.slothlet;
+		if (owner === null || typeof owner !== "object" || !WeakMapMethods.has(this.#ended, owner)) return;
+		if (store[HELD] !== undefined) return;
+		Objects.defineProperty(store, HELD, { __proto__: null, value: true, enumerable: false, configurable: true });
+		let heldStores = MapMethods.get(HELD_RUN_STORES, store.instanceID);
+		if (heldStores === undefined) {
+			heldStores = new Set();
+			MapMethods.set(HELD_RUN_STORES, store.instanceID, heldStores);
+		}
+		SetMethods.add(heldStores, store);
+	}
+
+	/**
 	 * Take the instance's released flows back, as a reload or a restart brings it: the shutdown released what a
 	 * module-load promise of the instance kept (see {@link AsyncContextManager#releaseModuleLoadStores}), and the
-	 * instance is back now under the ID it has, so its flows are its again — they answer as they did while it was up,
-	 * as they do where the store was never released.
+	 * instance is back now under the ID it has, so its flows are its again. Everything the release dropped goes back
+	 * on (see {@link PARKED_STORE_FIELDS}) — the instance's api (`self`) included — so a flow that imported reads
+	 * again what it read while the instance was up, `self` included, as a flow that was never released does. The
+	 * context values the release kept were never gone.
 	 * @param {object} slothlet - The instance.
 	 * @returns {void}
 	 * @internal
@@ -2355,6 +2461,7 @@ export class AsyncContextManager {
 	reattachReleasedStores(slothlet) {
 		const stores = WeakMapMethods.get(STAMPED_STORES, slothlet);
 		if (stores === undefined) return;
+		const parkedStores = WeakMapMethods.get(PARKED_STORE_FIELDS, slothlet);
 		for (const ref of setValues(stores)) {
 			const store = WeakRefMethods.deref(ref);
 			if (store === undefined) {
@@ -2363,10 +2470,28 @@ export class AsyncContextManager {
 			}
 			if (store[RELEASED] === undefined) continue;
 			Reflect.deleteProperty(store, RELEASED);
-			// What the release kept (the context values, the ID) stays; what it dropped and the instance carries anew
-			// goes back on. The API references (`self`) stay dropped: the flows of the build that shut down read nothing
-			// of the new one through the store.
+			// What the release kept (the context values, the ID) stays; what it dropped goes back on: the fields the
+			// store carried at the release, as they were there (an absent one stays absent). The parked entry is
+			// taken: the release that follows a later shutdown parks the fields again.
 			store.slothlet = slothlet;
+			if (parkedStores !== undefined) {
+				const parked = MapMethods.get(parkedStores, store);
+				if (parked !== undefined) {
+					MapMethods.delete(parkedStores, store);
+					for (let index = 0; index < RELEASE_DROPS.length; index++) {
+						const key = RELEASE_DROPS[index];
+						if (key in parked) store[key] = parked[key];
+					}
+					if ("moduleLoad" in parked)
+						Objects.defineProperty(store, "moduleLoad", {
+							__proto__: null,
+							value: parked.moduleLoad,
+							enumerable: false,
+							configurable: true
+						});
+					if (Reflect.has(parked, "runCopy")) store[RUN_COPY] = parked.runCopy;
+				}
+			}
 		}
 	}
 
@@ -2713,16 +2838,16 @@ function mayTakeInternals(consumer, consumers) {
 const guarded_asyncContextManager = guardInternal(asyncContextManager, "asyncContextManager", import.meta.url);
 export { guarded_asyncContextManager as asyncContextManager };
 
-// Registered once per process, as this file loads and before any instance's code can run: the resolve hook that
-// records the flow a dynamic `import()` starts in (#1139, see trackImportingFlow). It chains to whatever resolves
-// before and after it (`nextResolve`), so a loader hook of the host's, of the test runner's or of a module's composes
-// unchanged, and it changes no answer. There is nothing to take off it: it costs one store read per import in the
-// process, and records only where an instance's flow imports.
+// Registered once per process, as this file loads and before any instance's code can run: the load hook that
+// records the flow a dynamic `import()` loads a module in (#1139, see trackImportingFlow). It chains to whatever
+// loads before and after it (`nextLoad`), so a loader hook of the host's, of the test runner's or of a module's
+// composes unchanged, and it changes no answer. There is nothing to take off it: it costs one store read per module
+// load in the process (a cache hit starts no load), and records only where an instance's flow loads one.
 if (typeof registerHooks === "function") {
 	registerHooks({
-		resolve: (specifier, context, nextResolve) => {
+		load: (url, context, nextLoad) => {
 			trackImportingFlow();
-			return nextResolve(specifier, context);
+			return nextLoad(url, context);
 		}
 	});
 }
