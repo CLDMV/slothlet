@@ -87,6 +87,7 @@ import {
 	isRawRunView,
 	handOutRaw,
 	handOutSettled,
+	ownCopy,
 	rawBehind,
 	rawContent,
 	declaresPrivate,
@@ -439,6 +440,31 @@ function checkpointHandout(slothlet, value) {
  * @private
  */
 let RUN_VIEW_ACCESS = 0;
+
+/**
+ * What a reader in a full-isolation run is handed for a plain object a member getter answered (#1143): the run's own
+ * copy of it, one per original object per run (see `ownCopy` in `helpers/run-snapshot`), so a write the reader makes
+ * through it stays in the run and its identity holds within the run. Anything else is handed out as the getter returned
+ * it: a plain object the run holds of its own, a prototype, a Proxy, a built-in, and every read made outside a
+ * full-isolation run.
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The member the getter answered.
+ * @param {*} value - What the getter returned.
+ * @returns {*} The value handed out.
+ * @internal
+ */
+function runGetterCopy(slothlet, prop, value) {
+	if (prop === "prototype" || value === null || typeof value !== "object" || util.types.isProxy(value)) return value;
+	if (slothlet.____buildDepth > 0) return value;
+	const record = runningRecord(slothlet);
+	const runSelf = record === null ? undefined : record[RUN_SELF];
+	if (runSelf === undefined || runSelf === null || record.frameworkOps > 0) return value;
+	const snap = record.snap;
+	if (snap === null || snap === undefined || snap.closed) return value;
+	if (WeakSetMethods.has(runSelf.local, value)) return value;
+	const prototype = Reflect.getPrototypeOf(value);
+	return prototype === Objects.prototype || prototype === null ? ownCopy(snap, value) : value;
+}
 
 /**
  * Make a read or call a run's `self` makes through a node (see {@link RUN_VIEW_ACCESS}).
@@ -1511,7 +1537,8 @@ function runViewFunction(fn) {
  *   Nothing is kept from one read to the next, so no reader is answered from another reader's read. What the run wrote
  *   at a member is read in place of the member, after the read rules for the member it stands in for have passed.
  *   Every node read is handed out as a view of this `self`, a lazy node's function included, so a write made below it is
- *   the run's too. Data, built-in objects (a `Map`, a `Buffer`, a `Date`) and other values are handed out as read.
+ *   the run's too. Data, built-in objects (a `Map`, a `Buffer`, a `Date`) and other values are handed out as read. A
+ *   plain object a member getter answers is the run's own copy of it (#1143): a write made through it stays in the run.
  * - **Writes**, definitions and deletions are made through the node they reach, whose own checks (key validation,
  *   ownership, permission write rules, the writer as the runtime attributes it) decide them as they do any write. A
  *   change the node lets through is kept in the run's record (see `runWrite` in `handlers/unified-wrapper`)
@@ -2005,6 +2032,30 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return runViewFunction(value);
 		};
 		/**
+		 * What a member getter's answer becomes for the run, when it is a plain object of the instance's (#1143): the run's
+		 * own copy of it, one per original object per run (see `ownCopy` in `helpers/run-snapshot`), so a write made through
+		 * it stays in the run and its identity holds within the run. A plain object the run holds of its own, a node, a run's
+		 * view, a Proxy, a built-in or a prototype is handed out as the getter returned it, as `handOut` hands them out.
+		 * @param {string} prop - The member the getter answered.
+		 * @param {*} value - What the getter returned.
+		 * @returns {*} The value handed out.
+		 */
+		const getterCopy = (prop, value) => {
+			if (
+				snap === null ||
+				prop === "prototype" ||
+				value === null ||
+				typeof value !== "object" ||
+				util.types.isProxy(value) ||
+				WeakSetMethods.has(run.local, value) ||
+				WeakMapMethods.has(RUN_OF_VIEW, value) ||
+				isRawRunView(value)
+			)
+				return value;
+			const prototype = Reflect.getPrototypeOf(value);
+			return prototype === Objects.prototype || prototype === null ? ownCopy(snap, value) : value;
+		};
+		/**
 		 * What a call through the view hands back, as the run is handed it: an object the function returned as itself (one
 		 * its module keeps, say) is the run's view of it, read as of the run's start, and a built-in the run's own copy.
 		 * Nodes, views and shared live objects are handed back as they are.
@@ -2168,12 +2219,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					}
 				}
 			}
-			// A getter the module's object holds runs with the view as `this`, so it reads what the run wrote.
+			// A getter the module's object holds runs with the view as `this`, so it reads what the run wrote. A plain object
+			// it answers is the run's own copy of it (#1143), so a write made through it stays in the run.
 			const accessor = atInstanceRoot ? null : viewAccessor(real, prop);
 			if (accessor !== null) {
 				const gate = nodeWrapperOf(real);
 				if (gate) enforceRead(gate, prop, undefined);
-				return typeof accessor.get === "function" ? handOut(prop, runViewAccessor(accessor, accessor.get, receiver, []), local) : undefined;
+				return typeof accessor.get === "function"
+					? handOut(prop, getterCopy(prop, runViewAccessor(accessor, accessor.get, receiver, [])), local)
+					: undefined;
 			}
 			// What the instance changed since the run started reads as it was then. The read is made through the node all the
 			// same, so the node's own read gate decides it for the reader, against the rules the run holds.
@@ -2190,14 +2244,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						return undefined;
 					}
 				} else if (held.accessor !== undefined && !holdsOwnMember(real, prop)) {
-					// An accessor the node held then and the instance deleted since runs as it was then.
+					// An accessor the node held then and the instance deleted since runs as it was then. A plain object it
+					// answers is the run's own copy of it (#1143), as one a getter still held answers.
 					const gate = nodeWrapperOf(real);
 					if (gate) enforceRead(gate, prop, undefined);
 					const getter = held.accessor.get;
 					if (typeof getter !== "function") return undefined;
 					return handOut(
 						prop,
-						gate ? runViewAccessor({ wrapper: gate }, getter, receiver, []) : Reflect.apply(getter, receiver, []),
+						getterCopy(prop, gate ? runViewAccessor({ wrapper: gate }, getter, receiver, []) : Reflect.apply(getter, receiver, [])),
 						local
 					);
 				} else if (!held.live) {
@@ -3374,6 +3429,7 @@ export function RunLayer(Base) {
 					takeRunWrite,
 					snapshotPrototype,
 					runningRecord,
+					getterCopy: runGetterCopy,
 					snapshotBarrier,
 					fillPrototype,
 					inRunTree,

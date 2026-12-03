@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:08:48-08:00 (1796152128)
+ *	@Last modified time: 2026-12-02T19:15:52-08:00 (1796267752)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -210,6 +210,7 @@ let reservedKeysOwn,
 	pinnedCodeMember,
 	RUN_VIEW_ACCESS,
 	SETTLED_CHECKPOINTS,
+	getterCopy,
 	isCallerLocked,
 	INHERITED_MEMBER_NODES,
 	EMPTY_INHERITED_NODES,
@@ -1296,6 +1297,7 @@ export function TrapsLayer(Base) {
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
 					RUN_VIEW_ACCESS = methods.run.RUN_VIEW_ACCESS;
 					SETTLED_CHECKPOINTS = methods.run.SETTLED_CHECKPOINTS;
+					getterCopy = methods.run.getterCopy;
 					isCallerLocked = methods.is.callerLocked;
 					INHERITED_MEMBER_NODES = methods.values.INHERITED_MEMBER_NODES;
 					EMPTY_INHERITED_NODES = methods.values.EMPTY_INHERITED_NODES;
@@ -4206,13 +4208,19 @@ export function TrapsLayer(Base) {
 							const from = wrapper.___runTreeHiddenFrom();
 							return from === null ? undefined : Reflect.get(from, prop, receiver);
 						}
-						const value = getTrap(target, prop, receiver, access);
+						let value = getTrap(target, prop, receiver, access);
 						// A built-in handed out as itself (a `Map`, a `Date`) is saved first for the runs open (see helpers/run-snapshot).
 						if (anyRunOpen() && value !== null && (typeof value === "object" || typeof value === "function")) {
 							const held = builtinBehind(value);
 							if (held !== null) checkpointHandout(wrapper.____slothlet, held);
 							// So is a class's prototype, which a module's code and the host change as itself.
 							else if (prop === "prototype") wrapper.___checkpointPrototypeHandout(wrapper.___wrapperClassPrototype());
+							// A plain object a member getter answered is the run's own copy of it (#1143): a write the reader
+							// makes through it stays in the run. The member is an accessor when the wrapper holds it as one.
+							else if (!util.types.isProxy(value)) {
+								const described = Reflect.getOwnPropertyDescriptor(wrapper, prop);
+								if (described !== undefined && "get" in described) value = getterCopy(wrapper.____slothlet, prop, value);
+							}
 						}
 						// A member fixed read-only on a frozen shell must be read as the shell holds it (proxy invariant), so it
 						// carries no view bound to the reader: it is checked against whoever calls or reads it.
