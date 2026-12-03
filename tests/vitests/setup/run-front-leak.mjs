@@ -1,7 +1,7 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: api_tests/api_test_run_front_leak/leak.mjs
+ *	@Filename: tests/vitests/setup/run-front-leak.mjs
  *	@Date: 2026-12-02T07:30:00-08:00 (1796225400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
@@ -19,7 +19,7 @@
  * `--expose-gc`; the arguments are the runtime, the mode, the isolation and the number of runs. A front the host
  * dropped must be collected while its instance lives — the instance's registry of its fronts holds each front through
  * a `WeakRef`, pruned by a `FinalizationRegistry`, so nothing of the entry keeps the front or the run's copy alive.
- * @module api_tests/api_test_run_front_leak/leak
+ * @module tests/vitests/setup/run-front-leak
  */
 import path from "node:path";
 import { writeSync } from "node:fs";
@@ -29,7 +29,8 @@ import slothlet from "@cldmv/slothlet";
 const [runtime = "async", mode = "eager", isolation = "full", runsArg] = process.argv.slice(2);
 const runs = Number(runsArg ?? 60);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EXTRA = path.resolve(HERE, "../api_test_run_write_copies_extra/api");
+const API_TESTS = path.resolve(HERE, "../../api_tests");
+const EXTRA = path.resolve(API_TESTS, "api_test_run_write_copies_extra/api");
 
 if (typeof globalThis.gc !== "function") {
 	// Written synchronously: a `process.exit` after a `console.log` can cut a piped line short.
@@ -39,7 +40,7 @@ if (typeof globalThis.gc !== "function") {
 
 let n = 0;
 const api = await slothlet({
-	base: path.resolve(HERE, "../api_test_run_front_kept/api"),
+	base: path.resolve(API_TESTS, "api_test_run_front_kept/api"),
 	runtime,
 	mode,
 	silent: true,

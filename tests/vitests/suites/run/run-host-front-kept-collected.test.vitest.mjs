@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T03:58:36-08:00 (1796212716)
+ *	@Last modified time: 2026-12-02T17:00:01-08:00 (1796259601)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,7 +42,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const PROBE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_run_front_kept/kept.mjs");
-const LEAK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_run_front_leak/leak.mjs");
+const LEAK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../setup/run-front-leak.mjs");
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["full", "partial"].map((isolation) => ({ mode, isolation })));
 
