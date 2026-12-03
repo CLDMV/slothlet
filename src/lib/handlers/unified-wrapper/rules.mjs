@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:24:59-08:00 (1796167499)
+ *	@Last modified time: 2026-12-03T01:14:06-08:00 (1796289246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -133,6 +133,7 @@ let trustedRootOwn,
 	isArrayIndex,
 	SlothletTypeError,
 	RESTART_FORWARD_TRAPS,
+	setResyncStaleTargets,
 	UnifiedWrapper,
 	resolveWrapper,
 	registeredWrapper,
@@ -2120,6 +2121,21 @@ function noteNodeChange(wrapper, trap, propChain, b, c) {
  * @example
  * new Proxy(target, withRestartForwarding({ get, apply }, wrapper));
  */
+
+/**
+ * Whether the wrapper belongs to a tree a copy built for a run that is gone (see `Slothlet#ownTree`): the copy was torn
+ * down with its run, and no copy holds a tree any more, so nothing reads through the tree but what the host kept
+ * (#1141). A node of such a tree stands for the instance's object at its path, and its sealed target is brought back in
+ * step with what it forwards to. A tree a restart replaced keeps the shape it was left with (#504).
+ * @param {UnifiedWrapper} wrapper - The wrapper.
+ * @returns {boolean} True when the tree is torn.
+ * @private
+ */
+function tearingTree(wrapper) {
+	const epoch = wrapper.____slothletInternal.epoch;
+	return typeof epoch === "number" && epoch < 0 && wrapper.____slothlet._treeCopies === 0;
+}
+
 function withRestartForwarding(handler, wrapper, propChain = []) {
 	const wrapped = {};
 	for (let ofIndex = 0, ofList = Objects.entries(handler); ofIndex < ofList.length; ofIndex++) {
@@ -2135,7 +2151,17 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				handedAccessKey = null;
 				handedAccess = null;
 				rulesShared.handedEntry = null;
-				return forward(wrapper.___resolveRestartTarget(propChain), a, b, c, d);
+				const live = wrapper.___resolveRestartTarget(propChain);
+				// A node of a run's own tree whose run is gone stands for the instance's object at its path (#1141): its
+				// sealed target is brought back in step with what it forwards to, as a front's is, so its own keys and
+				// descriptors answer that object as far as the proxy invariants allow. A node a restart replaced keeps
+				// the shape it was left with (#504).
+				setResyncStaleTargets(tearingTree(wrapper));
+				try {
+					return forward(live, a, b, c, d);
+				} finally {
+					setResyncStaleTargets(false);
+				}
 			}
 			return FunctionMethods.call(original, handler, a, b, c, d);
 		};
@@ -2339,6 +2365,7 @@ export function RulesLayer(Base) {
 					behindPinnedCode = methods.root.behindPinnedCode;
 					rootGate = methods.root.gate;
 					RESTART_FORWARD_TRAPS = methods.waiting.RESTART_FORWARD_TRAPS;
+					setResyncStaleTargets = methods.waiting.setResyncStaleTargets;
 					checkedStandIn = methods.waiting.checkedStandIn;
 					ACTING_FOR = methods.uw.ACTING_FOR;
 					frameDefiner = methods.uw.frameDefiner;
