@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T10:14:50-08:00 (1796235290)
+ *	@Last modified time: 2026-12-02T15:49:51-08:00 (1796255391)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,14 +22,19 @@
  * runtime, the mode, the isolation and the scenario (`runImport`, `leafRun`, `leafNoRun`, `mount` — a run that only
  * mounts a module, the control `api.add()` alone covers — plus the no-answer-change checks `late`, `lateReload` (a
  * reload after the shutdown takes the released flows back), `openRun` (a run open at the shutdown returns after it),
- * `again`, `restart` and `two`). Prints one JSON line: the collection verdicts and what the checks read.
+ * `again`, `restart` and `two`; the leaf ones `lateLeafSelf` (a leaf import whose late continuation reads `self`
+ * after a reload — the control without the import beside it), `lateLeafSelfRestart`, `lateLeafSelfInRun`,
+ * `openRunLeafImport` and `openRunLeafInflight` (a leaf import inside a run that is open at the shutdown) and `deny`
+ * (an import followed by a permission-denied call). The fifth argument is `perm=on` for the scenarios that need the
+ * deny rule. Prints one JSON line: the collection verdicts and what the checks read.
  * @module api_test_shutdown_collected_import.import-collected
  */
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
 
-const [runtime = "async", mode = "eager", isolation = "full", scenario = "runImport"] = process.argv.slice(2);
+const [runtime = "async", mode = "eager", isolation = "full", scenario = "runImport", permArg = "perm=off"] = process.argv.slice(2);
+const perm = permArg.endsWith("=on") ? "on" : "off";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const EXTRA = path.resolve(here, "../api_test_run_write_copies_extra/api");
 const target = pathToFileURL(path.join(here, "imported.mjs")).href;
@@ -56,7 +61,10 @@ const make = () =>
 		runtime,
 		mode,
 		silent: true,
-		scope: { isolation }
+		scope: { isolation },
+		// The rule that makes a leaf's `self.secret.peek()` permission-denied, for the `deny` scenario and the
+		// `perm=on` checks.
+		...(perm === "on" ? { permissions: { rules: [{ caller: "slow.**", target: "secret.**", effect: "deny" }] } } : {})
 	});
 /** Polls the garbage collector until every registered instance is gone, or the rounds run out. */
 async function collect() {
@@ -142,6 +150,67 @@ await (async () => {
 		await api.slothlet.shutdown();
 		out.run = await T(() => runP);
 		refs.a = new WeakRef(api);
+	} else if (scenario === "lateLeafSelf" || scenario === "lateLeafSelfNoImport") {
+		const api = await make();
+		await api.calls.ping();
+		await api.slow.importThenLate(scenario === "lateLeafSelf" ? target : null, 200);
+		await api.slothlet.shutdown();
+		// The reload brings the instance back: the late work of the flow that imported reads what a flow that did not
+		// import reads.
+		await api.slothlet.reload();
+		out.late = await T(() => globalThis.__late);
+		globalThis.__late = null;
+		refs.a = new WeakRef(api);
+		await api.slothlet.shutdown();
+	} else if (scenario === "lateLeafSelfRestart" || scenario === "lateLeafSelfRestartNoImport") {
+		const api = await make();
+		await api.calls.ping();
+		await api.slow.importThenLate(scenario === "lateLeafSelfRestart" ? target : null, 200);
+		await api.slothlet.shutdown();
+		await api.slothlet.restart();
+		out.late = await T(() => globalThis.__late);
+		globalThis.__late = null;
+		refs.a = new WeakRef(api);
+		await api.shutdown();
+	} else if (scenario === "lateLeafSelfInRun" || scenario === "lateLeafSelfInRunNoImport") {
+		const api = await make();
+		await api.calls.ping();
+		await api.slothlet.context.run({ k: 1 }, () => api.slow.importThenLate(scenario === "lateLeafSelfInRun" ? target : null, 200));
+		await api.slothlet.shutdown();
+		await api.slothlet.reload();
+		out.late = await T(() => globalThis.__late);
+		globalThis.__late = null;
+		refs.a = new WeakRef(api);
+		await api.slothlet.shutdown();
+	} else if (scenario === "openRunLeafImport" || scenario === "openRunLeafInflight") {
+		const api = await make();
+		await api.calls.ping();
+		// A leaf's import inside a run that is open when the shutdown comes: the run ends after it, and the call
+		// stores the leaf's import was made in go with it.
+		const runP = api.slothlet.context.run({ k: 1 }, async () => {
+			if (scenario === "openRunLeafImport") {
+				await api.slow.importThenSleep(target, 150);
+				return 1;
+			}
+			const pending = api.slow.importThenSleep(target, 150);
+			pending.catch(() => {});
+			await sleep(10);
+			return pending.then(
+				() => 1,
+				() => 1
+			);
+		});
+		await sleep(30);
+		await api.slothlet.shutdown();
+		out.run = await T(() => runP);
+		refs.a = new WeakRef(api);
+	} else if (scenario === "deny") {
+		const api = await make();
+		await api.calls.ping();
+		// The leaf imports, then makes the call the rule denies: the denial must not keep the instance either.
+		out.r = await api.slow.importThenWait(target, 0);
+		refs.a = new WeakRef(api);
+		await api.shutdown();
 	} else if (scenario === "again") {
 		const a = await make();
 		await a.calls.ping();

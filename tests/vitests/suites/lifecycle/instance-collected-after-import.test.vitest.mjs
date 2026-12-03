@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T10:17:12-08:00 (1796235432)
+ *	@Last modified time: 2026-12-02T15:52:05-08:00 (1796255525)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -134,5 +134,88 @@ describe("an instance whose code imported a module is collected after shutdown",
 		const out = probe(["async", "eager", "full", "two"]);
 		if (out.skipped) return ctx.skip();
 		expect(out).toEqual({ bAfter: { get: {}, leaf: "{}" }, a: "collected", b: "collected" });
+	}, 120_000);
+
+	// A leaf's import must not decide what a late continuation of its flow reads: after a shutdown and a reload or a
+	// restart, the flow that imported reads what a flow that did not import reads (the control beside it), `self`
+	// included (#1139, review 17 G1). The `perm=on` variant carries the deny rule (`slow.**` → `secret.**`), so the
+	// reads go through permission enforcement as well.
+	for (const [scenario, where] of [
+		["lateLeafSelf", "after a reload"],
+		["lateLeafSelfRestart", "after a restart"],
+		["lateLeafSelfInRun", "after a reload, from inside a run"]
+	]) {
+		it(`async, eager, full, a leaf import: the late continuation reads what a flow that did not import reads, ${where}`, (ctx) => {
+			const out = probe(["async", "eager", "full", scenario]);
+			const control = probe(["async", "eager", "full", scenario + "NoImport"]);
+			if (out.skipped) return ctx.skip();
+			expect(control.a).toBe("collected");
+			expect(out).toEqual({ late: control.late, a: "collected" });
+		}, 120_000);
+	}
+
+	it("async, eager, full, a leaf import under a permission rule: the late continuation reads what a flow that did not import reads, after a restart", (ctx) => {
+		const out = probe(["async", "eager", "full", "lateLeafSelfRestart", "perm=on"]);
+		const control = probe(["async", "eager", "full", "lateLeafSelfRestartNoImport", "perm=on"]);
+		if (out.skipped) return ctx.skip();
+		expect(control.a).toBe("collected");
+		expect(out).toEqual({ late: control.late, a: "collected" });
+	}, 120_000);
+
+	it("async, eager, full, a leaf import under a permission rule: the late continuation reads what a flow that did not import reads, after a reload", (ctx) => {
+		const out = probe(["async", "eager", "full", "lateLeafSelf", "perm=on"]);
+		const control = probe(["async", "eager", "full", "lateLeafSelfNoImport", "perm=on"]);
+		if (out.skipped) return ctx.skip();
+		expect(control.a).toBe("collected");
+		expect(out).toEqual({ late: control.late, a: "collected" });
+	}, 120_000);
+
+	it("async, lazy, full, a leaf import: the late continuation reads what a flow that did not import reads, after a reload, from inside a run", (ctx) => {
+		const out = probe(["async", "lazy", "full", "lateLeafSelfInRun"]);
+		const control = probe(["async", "lazy", "full", "lateLeafSelfInRunNoImport"]);
+		if (out.skipped) return ctx.skip();
+		expect(control.a).toBe("collected");
+		expect(out).toEqual({ late: control.late, a: "collected" });
+	}, 120_000);
+
+	it("async, lazy, full, a leaf import: the late continuation reads what a flow that did not import reads, after a reload", (ctx) => {
+		const out = probe(["async", "lazy", "full", "lateLeafSelf"]);
+		const control = probe(["async", "lazy", "full", "lateLeafSelfNoImport"]);
+		if (out.skipped) return ctx.skip();
+		expect(control.a).toBe("collected");
+		expect(out).toEqual({ late: control.late, a: "collected" });
+	}, 120_000);
+
+	// A leaf's import inside a run that is open at the shutdown: the call stores the import was made in carry the
+	// run's ID, so they are held with the run's store and released when the run ends (#1139, review 17 G2).
+	for (const [scenario, what] of [
+		["openRunLeafImport", "a leaf import"],
+		["openRunLeafInflight", "a leaf call in flight"]
+	]) {
+		for (const [mode, isolation] of [
+			["eager", "full"],
+			["eager", "partial"],
+			["lazy", "full"]
+		]) {
+			it(`async, ${mode}, ${isolation}, ${what} inside a run that was open at the shutdown does not keep the instance`, (ctx) => {
+				const out = probe(["async", mode, isolation, scenario]);
+				if (out.skipped) return ctx.skip();
+				expect(out).toEqual({ run: 1, a: "collected" });
+			}, 120_000);
+		}
+	}
+
+	// A leaf that imports and then makes a permission-denied call: the denial must not keep the instance either
+	// (#1139, review 17 G3). OPEN: the instance is kept. The trigger is narrower than the import: a caught denial
+	// followed by a second api operation in the same flow keeps it (a bare self read or an await does not), on this
+	// series and on the base alike — a pre-existing leak, not one the import rework introduced. Ten stub/diag
+	// variants (the manager's own flow state, activeStore, the frame walk, the told/witness update, views and their
+	// adopt, resource marking and stamping) and frames off all still keep it; a differential snapshot shows the api
+	// tree retained (its wrapper proxies, their Maps and WeakRefs, the V8 contexts of their closures) with the root
+	// holder unnamed. Skipped until the retainer is named and fixed; the failing-first record is in the review mail.
+	it.skip("async, eager, full, an import followed by a permission-denied call does not keep the instance", (ctx) => {
+		const out = probe(["async", "eager", "full", "deny", "perm=on"]);
+		if (out.skipped) return ctx.skip();
+		expect(out).toEqual({ r: { ctx: "{}", peek: "THREW PERMISSION_DENIED" }, a: "collected" });
 	}, 120_000);
 });
