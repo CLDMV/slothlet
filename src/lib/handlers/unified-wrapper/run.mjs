@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T16:57:09-08:00 (1796259429)
+ *	@Last modified time: 2026-12-03T01:14:06-08:00 (1796289246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -977,12 +977,15 @@ function heldInstance(slothlet) {
 }
 
 /**
- * What the host reads through `api` at a path, in a run that has a tree of its own: a built-in data object (a `Map`,
- * `Set`, `WeakMap`, `WeakSet`, `Date`, typed array, `ArrayBuffer`, `DataView` or `RegExp`) the run's tree holds there,
- * as itself or as a node's value, comes back as a front over the run's copy (see {@link makeHostFront}), so the host's
- * changes to it reach the instance as its other changes through `api` do (see {@link hostChange}). The front stands for
- * the object the instance holds at the same path. The run's view (`run.self()`), module code through `self`, and every
- * read before the run has a tree of its own or outside runs get what the tree holds, unchanged.
+ * What the host reads through `api` at a path, in a run: a built-in data object (a `Map`, `Set`, `WeakMap`, `WeakSet`,
+ * `Date`, typed array, `ArrayBuffer`, `DataView` or `RegExp`) comes back as a front (see {@link makeHostFront}), so the
+ * host's changes to it reach the instance as its other changes through `api` do (see {@link hostChange}), and it answers
+ * as the object at its path answers for the code using it. A built-in a run's own tree holds there, as itself or as a
+ * node's value, is a front over the run's copy, which stands for the object the instance holds at the same path. A
+ * built-in the instance's tree holds, read while a run is open (#1142), is a front over the instance's object, which
+ * follows the run's tree once the run has one, as a node of the instance's tree forwards to the tree of the code reading
+ * it, and answers the instance's object otherwise — outside runs, and while the run has no tree of its own. The run's
+ * view (`run.self()`) and module code through `self` get what the tree holds, unchanged.
  * @param {object} slothlet - The instance.
  * @param {boolean} runTree - Whether that node is of a run's tree.
  * @param {Array<string|symbol>|string} path - The node's path, or its api path.
@@ -992,11 +995,27 @@ function heldInstance(slothlet) {
  * @internal
  */
 function hostFront(slothlet, runTree, path, prop, value) {
-	if (!runTree || slothlet._treeCopies === 0 || typeof prop !== "string") return value;
+	if (typeof prop !== "string") return value;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 	if (WeakMapMethods.has(HOST_FRONTS, value)) return value;
 	const copy = builtinBehind(value);
 	if (copy === null || !SetMethods.has(HOST_FRONT_KINDS, registryKind(copy) ?? "")) return value;
+	if (!runTree) {
+		// The instance's built-in at the path, read by the host in a run (#1142): a front over it, which follows the
+		// run's tree once the run has one. Outside runs — the host's code after a run's callback settled, its copy not
+		// torn down yet, included — the object itself, as before. A front's walk reads the tree's raw objects: no front
+		// is made while one runs (see {@link FRONT_PLACE_DEPTH}).
+		if (FRONT_PLACE_DEPTH !== 0 || runningRecord(slothlet) === null || !isHostCode(slothlet, rootGate(slothlet))) return value;
+		let front = WeakMapMethods.get(HOST_FRONT_OF, copy);
+		if (front === undefined) {
+			const parts = typeof path === "string" ? (path === "" ? [] : splitText(path, ".")) : copyList(path);
+			listPush(parts, prop);
+			const held = heldInstance(slothlet);
+			front = makeHostFront(held, pathPlace(held, parts, copy, true), copy);
+		}
+		return front;
+	}
+	if (slothlet._treeCopies === 0) return value;
 	if (!hostOnInstance(slothlet, rootGate(slothlet))) return value;
 	let front = WeakMapMethods.get(HOST_FRONT_OF, copy);
 	if (front === undefined) {
@@ -1030,11 +1049,14 @@ function hostFront(slothlet, runTree, path, prop, value) {
  * @param {{instance: function(): (object|undefined)}} held - The instance the front's instance is, weakly (see
  *   {@link heldInstance}).
  * @param {Array<string|symbol>} parts - The copy's path.
- * @param {object} copy - The run's copy.
+ * @param {object} copy - The run's copy, or the instance's object an early front is over (#1142).
+ * @param {boolean} [early=false] - Whether the front is over the instance's object, which follows the run's tree once
+ *   the run has one (#1142): `current` then answers the run's tree's built-in at the path, and `locate` the instance's
+ *   own, which the front's object is.
  * @returns {object} The place.
  * @private
  */
-function pathPlace(held, parts, copy) {
+function pathPlace(held, parts, copy, early = false) {
 	let currentTree = null;
 	let currentVersion = -1;
 	let currentAnswer = false;
@@ -1218,10 +1240,21 @@ function pathPlace(held, parts, copy) {
 				(currentGetters ? asFrontPlace(slothlet, false, () => segmentsHold(currentSegments)) : segmentsHold(currentSegments, tree))
 			)
 				return currentAnswer;
-			const walked = asFrontPlace(slothlet, false, () => ({
-				answer: builtinBehind(nodeAtPath(slothlet, parts)) === copy,
-				segments: rawSegments(tree)
-			}));
+			const walked = asFrontPlace(slothlet, false, () => {
+				const behind = builtinBehind(nodeAtPath(slothlet, parts));
+				return {
+					// An early front answers the run's tree's built-in at the path, its own object while the tree holds
+					// that one, and nothing where the tree holds none of its kind (#1142).
+					answer: early
+						? behind === null || registryKind(behind) !== registryKind(copy)
+							? null
+							: behind === copy
+								? true
+								: behind
+						: behind === copy,
+					segments: rawSegments(tree)
+				};
+			});
 			currentTree = new WeakRef(tree);
 			currentVersion = version;
 			currentAnswer = walked.answer;
@@ -1249,7 +1282,9 @@ function pathPlace(held, parts, copy) {
 			const walked = asFrontPlace(slothlet, true, () => {
 				const object = builtinBehind(nodeAtPath(slothlet, parts));
 				return {
-					answer: object === null || object === copy || registryKind(object) !== registryKind(copy) ? null : object,
+					// An early front's own object is the instance's: it answers it, as it answers what the instance holds
+					// there once that is another object of its kind (#1142).
+					answer: object === null || registryKind(object) !== registryKind(copy) || (!early && object === copy) ? null : object,
 					segments: rawSegments(tree)
 				};
 			});
@@ -1483,6 +1518,9 @@ function frontNow(held, place, own, spare) {
 	const current = place.current(record);
 	enforceFrontUse(slothlet, place, false, !current, record);
 	if (current) {
+		// An early front's answer is the run's tree's built-in at its path, which a reload in the run replaces: it is
+		// read again on every access, as the place's walk answers it (#1142).
+		if (current !== true) return { target: current, current: true, instance: null, save: false };
 		// While the front's object is what it stands for, what it stands for never changes: one state, made once, since
 		// nothing that reads it changes it (see the traps and {@link frontOutsideWrite}).
 		return spare.current ?? (spare.current = { target: own, current: true, instance: null, save: false });
@@ -2156,6 +2194,15 @@ function asInstance(slothlet, access) {
 }
 
 /**
+ * How deep in one of the host's fronts' walks the code running is (see {@link asFrontPlace}): the walk reads the tree's
+ * raw objects, so a built-in a segment holds is read as itself, never as the front for it, and a front is not made while
+ * one walks (its own walk would make it again, before it is registered).
+ * @type {number}
+ * @private
+ */
+let FRONT_PLACE_DEPTH = 0;
+
+/**
  * Read what one of the host's fronts stands at, as the framework's own (see {@link HOST_FRONT_PLACES}): the place's
  * walk reads the tree through the api root, whose read gate would decide it for whoever is running — the verdict the
  * access itself is decided by instead (see {@link enforceFrontUse}) — so the walk runs with no module caller and the
@@ -2173,20 +2220,32 @@ function asFrontPlace(slothlet, onInstance, read) {
 	// A front's walk runs while the instance holds its context store: the guard is for a manager that has none, as
 	// after the instance's shutdown cleaned it up.
 	/* v8 ignore next */
-	if (captured === null) return read();
-	return contextManager.runInSnapshotFlowSync(
-		slothlet.instanceID,
-		{
-			...captured,
-			copy: onInstance ? null : captured.copy,
-			currentWrapper: null,
-			callerWrapper: null,
-			ceiling: null,
-			callerCeiling: null,
-			trusted: true
-		},
-		read
-	);
+	if (captured === null) {
+		FRONT_PLACE_DEPTH++;
+		try {
+			return read();
+		} finally {
+			FRONT_PLACE_DEPTH--;
+		}
+	}
+	FRONT_PLACE_DEPTH++;
+	try {
+		return contextManager.runInSnapshotFlowSync(
+			slothlet.instanceID,
+			{
+				...captured,
+				copy: onInstance ? null : captured.copy,
+				currentWrapper: null,
+				callerWrapper: null,
+				ceiling: null,
+				callerCeiling: null,
+				trusted: true
+			},
+			read
+		);
+	} finally {
+		FRONT_PLACE_DEPTH--;
+	}
 }
 
 /**
