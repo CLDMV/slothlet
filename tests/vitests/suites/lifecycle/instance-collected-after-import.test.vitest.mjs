@@ -206,14 +206,10 @@ describe("an instance whose code imported a module is collected after shutdown",
 	}
 
 	// A leaf that imports and then makes a permission-denied call: the denial must not keep the instance either.
-	// OPEN: the instance is kept. The trigger is narrower than the import: a caught denial followed by a second api
-	// operation in the same flow keeps it (a bare self read or an await does not), on this series and on the base
-	// alike — a pre-existing leak. Ten stub/diag variants (the manager's own flow state, activeStore, the frame walk,
-	// the told/witness update, views and their adopt, resource marking and stamping) and frames off all still keep
-	// it; a differential snapshot shows the api tree retained (its wrapper proxies, their Maps and WeakRefs, the V8
-	// contexts of their closures) with the root holder unnamed. Skipped until the retainer is named and fixed;
-	// tracked as https://github.com/CLDMV/slothlet/issues/1144.
-	it.skip("async, eager, full, an import followed by a permission-denied call does not keep the instance", (ctx) => {
+	// The guarantee: the instance is collected after the shutdown when the flow caught a refused call and then made
+	// another api operation. The caught denial kept it — a pre-existing leak, tracked as
+	// https://github.com/CLDMV/slothlet/issues/1144, now fixed on this branch.
+	it("async, eager, full, an import followed by a permission-denied call does not keep the instance", (ctx) => {
 		const out = probe(["async", "eager", "full", "deny", "perm=on"]);
 		if (out.skipped) return ctx.skip();
 		expect(out).toEqual({ r: { ctx: "{}", peek: "THREW PERMISSION_DENIED" }, a: "collected" });
