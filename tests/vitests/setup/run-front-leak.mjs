@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T07:30:00-08:00 (1796225400)
+ *	@Last modified time: 2026-12-02T18:29:53-08:00 (1796264993)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,7 +29,7 @@ import slothlet from "@cldmv/slothlet";
 const [runtime = "async", mode = "eager", isolation = "full", runsArg] = process.argv.slice(2);
 const runs = Number(runsArg ?? 60);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const API_TESTS = path.resolve(HERE, "../../api_tests");
+const API_TESTS = path.resolve(HERE, "../../../api_tests");
 const EXTRA = path.resolve(API_TESTS, "api_test_run_write_copies_extra/api");
 
 if (typeof globalThis.gc !== "function") {
