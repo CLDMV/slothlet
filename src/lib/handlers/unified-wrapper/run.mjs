@@ -442,10 +442,10 @@ function checkpointHandout(slothlet, value) {
 let RUN_VIEW_ACCESS = 0;
 
 /**
- * What a reader in a full-isolation run is handed for a plain object a member getter answered (#1143): the run's own
- * copy of it, one per original object per run (see `ownCopy` in `helpers/run-snapshot`), so a write the reader makes
- * through it stays in the run and its identity holds within the run. Anything else is handed out as the getter returned
- * it: a plain object the run holds of its own, a prototype, a Proxy, a built-in, and every read made outside a
+ * What a reader in a full-isolation run is handed for a plain object or an array a member getter answered (#1143): the
+ * run's own copy of it, one per original object per run (see `ownCopy` in `helpers/run-snapshot`), so a write the reader
+ * makes through it stays in the run and its identity holds within the run. Anything else is handed out as the getter
+ * returned it: a plain object the run holds of its own, a prototype, a Proxy, a built-in, and every read made outside a
  * full-isolation run.
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member the getter answered.
@@ -463,7 +463,7 @@ function runGetterCopy(slothlet, prop, value) {
 	if (snap === null || snap === undefined || snap.closed) return value;
 	if (WeakSetMethods.has(runSelf.local, value)) return value;
 	const prototype = Reflect.getPrototypeOf(value);
-	return prototype === Objects.prototype || prototype === null ? ownCopy(snap, value) : value;
+	return prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null ? ownCopy(snap, value) : value;
 }
 
 /**
@@ -2032,8 +2032,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return runViewFunction(value);
 		};
 		/**
-		 * What a member getter's answer becomes for the run, when it is a plain object of the instance's (#1143): the run's
-		 * own copy of it, one per original object per run (see `ownCopy` in `helpers/run-snapshot`), so a write made through
+		 * What a member getter's answer becomes for the run, when it is a plain object or an array of the instance's (#1143):
+		 * the run's own copy of it, one per original object per run (see `ownCopy` in `helpers/run-snapshot`), so a write made through
 		 * it stays in the run and its identity holds within the run. A plain object the run holds of its own, a node, a run's
 		 * view, a Proxy, a built-in or a prototype is handed out as the getter returned it, as `handOut` hands them out.
 		 * @param {string} prop - The member the getter answered.
@@ -2052,8 +2052,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				isRawRunView(value)
 			)
 				return value;
+			// A run or scope open in this one reads through this view while its own record runs (its `self` is this view
+			// under partial isolation): what it reads is its own, on the instance as it is now — not a copy of this run's.
+			if (runningRecord(slothlet) !== record) return value;
 			const prototype = Reflect.getPrototypeOf(value);
-			return prototype === Objects.prototype || prototype === null ? ownCopy(snap, value) : value;
+			return prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null ? ownCopy(snap, value) : value;
 		};
 		/**
 		 * What a call through the view hands back, as the run is handed it: an object the function returned as itself (one
