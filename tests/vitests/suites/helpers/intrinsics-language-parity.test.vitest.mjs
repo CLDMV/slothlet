@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:50-08:00 (1795869110)
+ *	@Last modified time: 2026-12-01T00:27:38-08:00 (1796113658)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import {
 	asyncGeneratorSteps,
 	copyList,
@@ -39,6 +40,8 @@ import {
 	splitText,
 	stringOf
 } from "#helpers/intrinsics";
+
+const INTRINSICS_URL = new URL("../../../../src/lib/helpers/intrinsics.mjs", import.meta.url).href;
 
 describe("intrinsics > lists", () => {
 	it("listFromIterable with and without a map, as Array.from", () => {
@@ -345,13 +348,21 @@ describe("intrinsics > on other hosts", () => {
 		expect(mod.regExpSplit(/,/, "a,b")).toEqual("a,b".split(/,/));
 	});
 
-	it("with no Buffer and no toStringTag getter on typed arrays, those are absent", async () => {
-		without(globalThis, "Buffer");
-		without(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag);
-		const mod = await fresh();
-		expect(Object.keys(mod.BufferMethods)).toEqual([]);
-		expect(Object.keys(mod.Buffers)).toEqual([]);
-		expect(mod.PrototypeFunctions.TypedArray.toStringTag).toBe(undefined);
+	it("with no Buffer and no toStringTag getter on typed arrays, those are absent", () => {
+		// slothlet's built-ins snapshot is taken when it loads, so this host is set up in a process of its own before
+		// anything of slothlet is imported there.
+		const script = [
+			"delete globalThis.Buffer;",
+			"delete Object.getPrototypeOf(Uint8Array.prototype)[Symbol.toStringTag];",
+			`const mod = await import(${JSON.stringify(INTRINSICS_URL)});`,
+			"process.stdout.write(JSON.stringify({",
+			"	bufferMethods: Object.keys(mod.BufferMethods),",
+			"	buffers: Object.keys(mod.Buffers),",
+			"	toStringTag: typeof mod.PrototypeFunctions.TypedArray.toStringTag",
+			"}));"
+		].join("\n");
+		const output = execFileSync(process.execPath, ["--conditions=slothlet-dev", "--input-type=module", "-e", script], { encoding: "utf8" });
+		expect(JSON.parse(output)).toEqual({ bufferMethods: [], buffers: [], toStringTag: "undefined" });
 	});
 
 	it("statics that are accessors are left out", async () => {
@@ -370,7 +381,7 @@ describe("intrinsics > on other hosts", () => {
 		expect(mod.stringOf({ name: "x" })).toBe("[object Object]");
 	});
 
-	it("under another copy's toString wrapper, functionSource reads the language's own toString", async () => {
+	it("under another copy's toString wrapper, functionSource reads through the wrapper it finds", async () => {
 		const native = Function.prototype.toString;
 		const marker = Symbol.for("slothlet.functionSource.original");
 		const wrapper = function toString() {
@@ -388,6 +399,7 @@ describe("intrinsics > on other hosts", () => {
 		function sample() {
 			return 1;
 		}
-		expect(mod.functionSource(sample)).toBe(native.call(sample));
+		// toString is captured live, as found: what the wrapper carries is not followed.
+		expect(mod.functionSource(sample)).toBe("outer");
 	});
 });

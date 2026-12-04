@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:44-08:00 (1795869044)
+ *	@Last modified time: 2026-11-30T23:49:08-08:00 (1796111348)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -330,7 +330,8 @@ function disableObserverPatching() {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["slothlet"])) throw ownBindingsRefusal("lib/helpers/observer-context", import.meta.url);
+	if (!mayTakeInternals(consumer, ["slothlet", "lib/patches/observers"]))
+		throw ownBindingsRefusal("lib/helpers/observer-context", import.meta.url);
 	return { disableObserverPatching, enableObserverPatching };
 }
 

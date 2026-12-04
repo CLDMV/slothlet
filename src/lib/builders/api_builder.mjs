@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:44:26-08:00 (1795934666)
+ *	@Last modified time: 2026-12-01T00:19:43-08:00 (1796113183)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,6 +31,7 @@
 // browser graph (#123). AsyncResource.bind only captures ALS context under Node — in a browser
 // (live context) bind is identity. loadJson reads package.json for the version (Node only).
 import { segmentsOf } from "#helpers/segments";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, AsyncResource, loadJson, util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { TYPE_STATES, isCallableValue, internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
@@ -83,6 +84,9 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { codeLabel, inheritsBuiltin, isLanguageNameDescriptor } from "#helpers/builtin-forms";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/builders/api_builder");
 const {
 	resolveWrapper,
 	metadataNodeOf,
@@ -1266,7 +1270,7 @@ export class ApiBuilder extends ComponentBase {
 				return MapMethods.get(routeCache, routePath);
 			}
 
-			const proxy = new NativeProxy(value, {
+			const routeHandler = {
 				get(target, prop, receiver) {
 					if (typeof prop !== "string") {
 						const result = Reflect.get(target, prop, receiver);
@@ -1528,7 +1532,29 @@ export class ApiBuilder extends ComponentBase {
 					enforceInternalPermission(routePath);
 					return Reflect.construct(target, argArray, newTarget);
 				}
-			});
+			};
+			// A brand call on a namespace value that is a built-in data object runs the language's member on it, held to
+			// what the member path holds it to: the read gate of its path, the namespace's write rules for a member that
+			// changes it, and what comes back (results, iterator steps, what a callback is handed) as route proxies at its
+			// path. A key that is a route proxy is looked up as the object it stands for.
+			const proxy = !standsForData(value)
+				? new NativeProxy(value, routeHandler)
+				: enrollFront(value, routeHandler, () =>
+						objectRoute({
+							raw: () => value,
+							gate: (_prop, access) => {
+								enforceInternalPermission(routePath);
+								if (access !== "read" && access !== "arg0-read") assertNamespaceChange(routePath);
+							},
+							crossIn: (args) =>
+								mapList(args, (arg) =>
+									arg !== null && (typeof arg === "object" || typeof arg === "function")
+										? (WeakMapMethods.get(routeProxyTargets, arg) ?? arg)
+										: arg
+								),
+							held: (held) => createInternalRouteProxy(held, routePath, seen)
+						})
+					);
 
 			MapMethods.set(routeCache, routePath, markSlothletProxy(proxy));
 			WeakMapMethods.set(routeProxyTargets, proxy, value);

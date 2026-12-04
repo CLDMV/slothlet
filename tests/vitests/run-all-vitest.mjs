@@ -188,7 +188,15 @@ const SOLO_RUN_PATTERNS = [
 	"tests/vitests/suites/metadata/system-metadata.test.vitest.mjs",
 	"tests/vitests/suites/metadata/user-metadata.test.vitest.mjs",
 	"tests/vitests/suites/metadata/metadata-reload.test.vitest.mjs",
-	"tests/vitests/suites/metadata/metadata-external-api.test.vitest.mjs"
+	"tests/vitests/suites/metadata/metadata-external-api.test.vitest.mjs",
+	// reload-keeps-later-changes loops a reload-with-another-run-open "over and over" per test — a
+	// CPU-bound loop with no output until the test ends. Under the full parallel run on a CI runner the
+	// loop is starved and two of its tests (eager/async/full and eager/async/partial) blow vitest's
+	// 300s per-test timeout (run 47361910665's lts leg: 2 failed of 84, file 655.58s; the idle override
+	// above had already stopped the 600s watchdog kill for this file). In isolation it passes 84/84 in
+	// 255s on the same commit and Node, so this is starvation, not a regression: it runs solo like the
+	// starved files above.
+	"tests/vitests/suites/lifecycle/reload-keeps-later-changes.test.vitest.mjs"
 ];
 const PER_FILE_HEAP_OVERRIDES = [
 	{ pattern: "listener-cleanup/", heapMb: 6144 },
@@ -205,16 +213,32 @@ const PER_FILE_HEAP_OVERRIDES = [
  * 4-core CI runner: in a plain (no coverage) Node 22 run on next, all-api-structures took 23.5 minutes and
  * api-root-integrity, reload-held-code and permissions-sync-leaf-thenable 12–15, and coverage runs are
  * slower. Those files are now split so each runs in a few minutes; this limit is kept as headroom. The idle
- * limit stays at the runner's 10 minutes: every file prints as its tests finish.
+ * limit stays at the runner's 10 minutes for most files — see {@link PER_FILE_TIMEOUT_OVERRIDES} for the ones
+ * that need more.
  * @type {number}
  */
 const FILE_TIMEOUT_MS = 60 * 60 * 1000;
 
 /**
  * Per-file watchdog limits for files that outgrow {@link FILE_TIMEOUT_MS}.
+ *
+ * The idle-override entries exist because vitest prints a file's results only when the file completes, so a
+ * running file is silent from its `RUN` banner to its last test — the runner's "every file prints as its tests
+ * finish" reading of the idle limit only holds for files that finish within it. Under the full parallel suite
+ * on a 4-core CI runner the wall time of a file that takes ~3 minutes alone stretches past 10 minutes (a 1-CPU
+ * pod repro of the full-suite contention killed exactly this way at 600.7s, with the two neighbouring heavy
+ * files passing at 573s and 530s and the whole run under 1.2 GB heap — time-silence, not memory), and the
+ * watchdog then kills a healthy file mid-run: three CI legs died this way (run-host-builtin-writes-own-tree
+ * on fix/1142's lts leg, run 47132969321, and feat/981-final's 24.15 leg, run 47320921467;
+ * reload-keeps-later-changes on fix/1132-t7b's lts leg, run 47266303351 — all "[600.x]s, printed nothing for
+ * 10 min"). These two files get half an hour of idle headroom; every other file keeps the 10-minute default,
+ * so a genuinely hung file is still caught fast.
  * @type {Array<{ pattern: string, timeoutMs?: number, idleTimeoutMs?: number }>}
  */
-const PER_FILE_TIMEOUT_OVERRIDES = [];
+const PER_FILE_TIMEOUT_OVERRIDES = [
+	{ pattern: "run/run-host-builtin-writes-own-tree", idleTimeoutMs: 30 * 60 * 1000 },
+	{ pattern: "lifecycle/reload-keeps-later-changes", idleTimeoutMs: 30 * 60 * 1000 }
+];
 
 // Scratch dirs (gitignored, same pair the repo's own eslint/prettier ignores use) that test
 // discovery must never enter. `tmp/` holds per-agent git worktrees (tmp/agents/*/wt) and staged
