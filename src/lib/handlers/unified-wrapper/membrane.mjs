@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:34:44-08:00 (1796106884)
+ *	@Last modified time: 2026-12-03T03:09:35-08:00 (1796296175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1285,10 +1285,10 @@ function attributeResultTo(owner, value, callerIsHost, caller) {
 	// guard.
 	if (toModule) return crossTo(handed, caller, owner.____slothlet, owner);
 	// The host holds it as it is; where it came from is kept for when the host hands it on.
-	if (permissionsOn(owner) && !WeakMapMethods.has(HOST_HANDED, handed) && !isShared(handed)) {
-		WeakMapMethods.set(HOST_HANDED, handed, owner);
+	if (permissionsOn(owner) && !hostHandedHas(handed) && !isShared(handed)) {
+		WeakMapMethods.set(HOST_HANDED, handed, new WeakRef(owner));
 		// The value a stand-in stands for is what the module itself holds once the host hands the stand-in back to it.
-		if (handed !== value && !WeakMapMethods.has(HOST_HANDED, value) && !isShared(value)) WeakMapMethods.set(HOST_HANDED, value, owner);
+		if (handed !== value && !hostHandedHas(value) && !isShared(value)) WeakMapMethods.set(HOST_HANDED, value, new WeakRef(owner));
 	}
 	return handed;
 }
@@ -2313,11 +2313,35 @@ function kindStandIn(maker, owner, original, made = maker.made) {
 /**
  * The module whose call returned each object or function to the host while the permission system was on. The host
  * holds the value itself; handed on by the host to another module as it is, it reaches that module as a value the
- * first module handed it ({@link crossArguments}), and the module it came from as itself.
- * @type {WeakMap<object, object>}
+ * first module handed it ({@link crossArguments}), and the module it came from as itself. The module is held weakly
+ * (a `WeakRef`): the host may keep a value it was handed for as long as it likes, and once the instance that module
+ * belongs to is gone — shut down, dropped — the record must not keep the module, and with it the instance, alive.
+ * @type {WeakMap<object, WeakRef<object>>}
  * @private
  */
 const HOST_HANDED = new WeakMap();
+
+/**
+ * The module a value the host holds was handed out by, or null when the record's module is gone or no record is.
+ * @param {*} value - The value the host holds.
+ * @returns {object|null} The wrapper of the module whose call returned it to the host.
+ * @private
+ */
+function hostHandedOf(value) {
+	const ref = WeakMapMethods.get(HOST_HANDED, value);
+	return ref === undefined ? null : (WeakRefMethods.deref(ref) ?? null);
+}
+
+/**
+ * Whether the host holds a value a live module handed out (see {@link HOST_HANDED}).
+ * @param {*} value - The value the host holds.
+ * @returns {boolean} The answer.
+ * @private
+ */
+function hostHandedHas(value) {
+	const ref = WeakMapMethods.get(HOST_HANDED, value);
+	return ref !== undefined && WeakRefMethods.deref(ref) !== undefined;
+}
 
 /**
  * {@link frontingNode}, bound to the module reading now as a read of that node is (see
@@ -3887,7 +3911,7 @@ export function MembraneLayer(Base) {
 					noteHandedArguments,
 					handedArgumentsOf,
 					membrane,
-					HOST_HANDED,
+					hostHandedOf,
 					frontingNodeNow,
 					knownPrototype,
 					carryTo,
@@ -4104,10 +4128,7 @@ export function MembraneLayer(Base) {
 					if (caller === null) {
 						// The host's own values are handed in as they are. What a module's call returned to the host, passed on as it
 						// is, still comes from that module.
-						from =
-							WeakMapMethods.get(HOST_HANDED, value) ??
-							(typeof value === "object" ? WeakMapMethods.get(HOST_HANDED, runtime_unwrapClassInstance(value)) : null) ??
-							null;
+						from = hostHandedOf(value) ?? (typeof value === "object" ? hostHandedOf(runtime_unwrapClassInstance(value)) : null) ?? null;
 						if (from === null && !WeakMapMethods.has(CROSSINGS, value) && !WeakMapMethods.has(RUN_INSTANCE_VIEWS, value)) continue;
 					} else {
 						// What the caller holds as itself is its own: handed back to it later, it is the value again.
