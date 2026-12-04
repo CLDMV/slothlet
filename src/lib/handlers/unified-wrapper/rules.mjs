@@ -143,7 +143,10 @@ let trustedRootOwn,
 	isPrivateFunctionMember,
 	hostOnInstance,
 	hostChange,
-	noteInstanceChange;
+	noteInstanceChange,
+	runNodeAtPath,
+	heldMemberDescriptor,
+	noteMemberChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -2201,7 +2204,24 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			const kind = hostChangeNode(wrapper);
 			if (kind === 0) return changed(a, b, c, d);
 			const parts = concatLists(splitText(wrapper.____slothletInternal.apiPath, "."), propChain);
-			return hostChange(
+			// The node of the run's tree the change is mirrored to, and the member as it holds it before either
+			// application — the first application reaches it through the value the two trees share — so the mirror is
+			// noted as the tree's own change when the member's value or presence changed (#1136). A change the mirror
+			// refused, and a change to the node itself (a prototype, a closing), is not noted.
+			const mirrored = kind === 1 ? resolveWrapper(runNodeAtPath(slothlet, parts)) : wrapper;
+			const noted =
+				mirrored !== null &&
+				mirrored !== undefined &&
+				b !== null &&
+				b !== undefined &&
+				!isFrameworkReservedKey(b) &&
+				mirrored.____slothletInternal.invalid !== true;
+			// A member noted already needs only what it holds now, to see whether this put it back at its built state;
+			// one not noted reads the state it was built with before, to note the change with it.
+			const built = noted ? mirrored.____slothletInternal.runtimeBuilt : undefined;
+			const wasNoted = built != null && MapMethods.has(built, b);
+			const before = noted && !wasNoted ? heldMemberDescriptor(mirrored, b) : undefined;
+			const done = hostChange(
 				slothlet,
 				kind === 1,
 				() => answer(a, b, c, d),
@@ -2210,6 +2230,8 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				trap,
 				c
 			);
+			if (noted && done !== false) noteMemberChange(mirrored, b, before, wasNoted, trap === "deleteProperty");
+			return done;
 		};
 	}
 	return wrapped;
@@ -2358,6 +2380,9 @@ export function RulesLayer(Base) {
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
+					runNodeAtPath = methods.run.nodeAtPath;
+					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
+					noteMemberChange = methods.traps.noteMemberChange;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					hasOwn = methods.has.own;
