@@ -227,11 +227,15 @@ export function familySuite(name, rows, options = {}) {
 	});
 
 	it(`finds rows for every entry of the ${name} suite on this Node`, () => {
-		for (const entry of entries)
+		for (const entry of entries) {
+			// A Node without the entry's own members has nothing to classify (the Uint8Array base64/hex pair needs
+			// Node 26); a Node that has them but yields no rows is a classification change and still fails here.
+			if (!rows.hasClassifiableMembers(entry)) continue;
 			expect(
 				all.some((row) => row.family === entry.family),
 				entry.label
 			).toBe(true);
+		}
 	});
 
 	const configs = (options.configs ?? CONFIGS).map((config) => (wrap ? { ...config, objectToStringWrap: true } : config));

@@ -41,7 +41,10 @@ const rows = await rowsModule();
 /** Every prototype family the design wraps members of. */
 const HOSTS = Object.values(rows.SUITES)
 	.flat()
-	.filter((entry) => entry.call !== "arg0");
+	.filter((entry) => entry.call !== "arg0")
+	// A Node without the entry's own members has nothing to classify (the Uint8Array base64/hex pair needs Node 26);
+	// the describe would come up empty and vitest fails an empty suite.
+	.filter((entry) => rows.hasClassifiableMembers(entry));
 
 /**
  * Collect family objects from the index module's exports.
