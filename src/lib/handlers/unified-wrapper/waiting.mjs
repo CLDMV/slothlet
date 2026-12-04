@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:34:45-08:00 (1796106885)
+ *	@Last modified time: 2026-12-03T01:14:07-08:00 (1796289247)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,6 +23,7 @@
 
 import { segmentsOf } from "#helpers/segments";
 import { handBack } from "#helpers/promise-context";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -66,6 +67,9 @@ import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-s
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { registryKind, enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/waiting");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -266,9 +270,78 @@ function checkedStandIn(check, value) {
 		const trap = ofList[ofIndex];
 		handler[trap] = checked(trap);
 	}
-	const standIn = new NativeProxy(value, handler);
+	// A brand call on the stand-in runs the language's member on the value, after the same check every use runs.
+	const standIn = !standsForData(value)
+		? new NativeProxy(value, handler)
+		: enrollFront(value, handler, () => objectRoute({ raw: () => value, gate: () => check() }));
 	WeakMapMethods.set(PINNED_CODE_MEMBERS, standIn, value);
 	return standIn;
+}
+
+/**
+ * Whether the traps of {@link RESTART_FORWARD_TRAPS} bring a sealed target back in step with the node they forward to
+ * before answering its own keys and descriptors: set by {@link withRestartForwarding} for a node of a tree a torn copy
+ * left behind (#1141), never for one a restart replaced, whose sealed target holds the shape it was left with (#504).
+ * @type {boolean}
+ * @private
+ */
+let RESYNC_STALE_TARGETS = false;
+
+/**
+ * Set whether the forwarding traps resync a sealed target (see {@link RESYNC_STALE_TARGETS}).
+ * @param {boolean} on - Whether they do.
+ * @returns {void}
+ * @internal
+ */
+export function setResyncStaleTargets(on) {
+	RESYNC_STALE_TARGETS = on;
+}
+
+/**
+ * Bring a sealed target back in step with the node it forwards to, before a read answers its own keys or descriptors
+ * (#1141): what the node lost since, the target loses too (a configurable member — a non-configurable one it can never
+ * take back), what its writable members now hold, they hold, and what the node made of a member the target still holds
+ * configurable — a seal or a freeze of it, a member made non-configurable or non-writable, one turned accessor, one
+ * made writable again — the target takes as a whole, since a configurable member can take any redefinition, even on a
+ * non-extensible target. A non-configurable member is tightened only: what it holds when the node's member is writable
+ * no more, and the value while it is still writable. The answers then follow the node as far as the proxy invariants
+ * allow, as a front's closed target follows the object it stands for.
+ * @param {*} live - The node forwarded to.
+ * @param {object} target - The proxy's target.
+ * @returns {void}
+ * @private
+ */
+function resyncStaleTarget(live, target) {
+	if (live === null || typeof live !== "object" || target === live || Reflect.isExtensible(target)) return;
+	const keys = Reflect.ownKeys(target);
+	for (let ofIndex = 0; ofIndex < keys.length; ofIndex++) {
+		const key = keys[ofIndex];
+		let described;
+		try {
+			described = Reflect.getOwnPropertyDescriptor(NativeObject(live), key);
+		} catch {
+			// A member of the node's that cannot be described is left as the target holds it, as the read that answers
+			// it would refuse whoever made it too.
+			continue;
+		}
+		if (described === undefined) {
+			if (Reflect.getOwnPropertyDescriptor(target, key)?.configurable) Reflect.deleteProperty(target, key);
+			continue;
+		}
+		const current = Reflect.getOwnPropertyDescriptor(target, key);
+		if (current === undefined) continue;
+		if (current.configurable) {
+			Reflect.defineProperty(target, key, { __proto__: null, ...described });
+			continue;
+		}
+		// A non-configurable member is tightened only: what it holds when the node's member is writable no more, and
+		// the value while it is still writable.
+		if ("value" in current && "value" in described) {
+			if (current.writable && described.writable === false) {
+				Reflect.defineProperty(target, key, { __proto__: null, writable: false, value: described.value });
+			} else if (current.writable) Reflect.set(target, key, described.value, target);
+		}
+	}
 }
 
 /**
@@ -297,7 +370,10 @@ const RESTART_FORWARD_TRAPS = {
 		return true;
 	},
 	ownKeys: (live, target) => {
-		if (!Reflect.isExtensible(target)) return Reflect.ownKeys(target);
+		if (!Reflect.isExtensible(target)) {
+			if (RESYNC_STALE_TARGETS) resyncStaleTarget(live, target);
+			return Reflect.ownKeys(target);
+		}
 		const keys = setFrom(Reflect.ownKeys(NativeObject(live)));
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(target); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
@@ -306,7 +382,19 @@ const RESTART_FORWARD_TRAPS = {
 		return setToArray(keys);
 	},
 	getOwnPropertyDescriptor: (live, target, prop) => {
-		if (isFixedOnTarget(target, prop) || !Reflect.isExtensible(target)) return Reflect.getOwnPropertyDescriptor(target, prop);
+		if (isFixedOnTarget(target, prop) || !Reflect.isExtensible(target)) {
+			if (!RESYNC_STALE_TARGETS) return Reflect.getOwnPropertyDescriptor(target, prop);
+			resyncStaleTarget(live, target);
+			const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
+			if (fixed === undefined) return undefined;
+			// A non-configurable writable member (an array's `length`) is not pinned: its value answers the node, as
+			// reading the member does.
+			if ("value" in fixed && fixed.writable) {
+				const described = Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
+				if (described !== undefined && "value" in described) return { __proto__: null, ...fixed, value: described.value };
+			}
+			return fixed;
+		}
 		const descriptor = Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
 		return descriptor ? { __proto__: null, ...descriptor, configurable: true } : undefined;
 	},
@@ -341,6 +429,36 @@ function standInNode(wrapper, propChain) {
 		node = node[key];
 	}
 	return node;
+}
+
+/**
+ * The registry kind of what a stand-in stands for (see {@link registryKind}), read through the wrappers' own state:
+ * the child each key names (an own data member of the wrapper), never a proxy, a trap or a gate, so a classifier
+ * (`ArrayBuffer.isView`, `Error.isError`) runs no code of anyone's, starts no load and is refused nothing.
+ * Undefined when the chain can't be followed that way (a node not loaded yet, an accessor, a value no wrapper holds
+ * partway).
+ * @param {object} wrapper - The wrapper the stand-in waits for.
+ * @param {Array<string|symbol>} propChain - The keys read from it.
+ * @returns {string|undefined} The kind.
+ * @private
+ */
+function standInKind(wrapper, propChain) {
+	let current = wrapper;
+	for (let index = 0; ; index++) {
+		const internal = current.____slothletInternal;
+		if (internal.invalid || !internal.state.materialized) return undefined;
+		if (index === propChain.length) return registryKind(internal.impl);
+		let descriptor;
+		try {
+			descriptor = Reflect.getOwnPropertyDescriptor(current, propChain[index]);
+		} catch {
+			return undefined;
+		}
+		if (descriptor === undefined || !("value" in descriptor)) return undefined;
+		const child = resolveWrapper(descriptor.value);
+		if (child === null) return index === propChain.length - 1 ? registryKind(descriptor.value) : undefined;
+		current = child;
+	}
 }
 
 /**
@@ -450,6 +568,7 @@ export function WaitingLayer(Base) {
 					dropRefusedChanges,
 					checkedStandIn,
 					RESTART_FORWARD_TRAPS,
+					setResyncStaleTargets,
 					takeRefusedChange
 				});
 				Base.define("stand", { inPath: standInPath, inNode: standInNode, inMember: standInMember });
@@ -1693,7 +1812,33 @@ export function WaitingLayer(Base) {
 					}
 				};
 				// Once a restart() replaces this wrapper's tree, the waiting proxy forwards to the live tree too (#504).
-				const waitingProxy = new NativeProxy(waitingTarget, withRestartForwarding(waitingHandler, wrapper, propChain));
+				// A brand call on the stand-in goes to what it stands for once the node has loaded, read as a read of the same
+				// path reads it. Before that it gets the language's refusal, as on any Proxy (a brand call answers now, and a
+				// load does not), and starts the load as a member read of the stand-in does, so the next call answers. A
+				// classifier reads the kind through the wrappers' own state: it runs no code, loads nothing and is refused
+				// nothing (standInKind).
+				// A chain that ends on data handed out as it is (a built-in no node fronts) is answered on that object, as the
+				// stand-in's own member read runs on it: the read of the chain already gated it.
+				const resolvedData = () => {
+					const node = standInNode(wrapper, propChain);
+					return node === STAND_IN_UNLOADED ? undefined : node;
+				};
+				const waitingProxy = enrollFront(waitingTarget, withRestartForwarding(waitingHandler, wrapper, propChain), () => ({
+					...objectRoute({ raw: resolvedData }),
+					forward: () => {
+						const node = standInNode(wrapper, propChain);
+						if (node === STAND_IN_UNLOADED) {
+							const internal = wrapper.____slothletInternal;
+							/* v8 ignore next -- the load's error reaches whoever awaits the node; this start must never be unhandled. */
+							if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight)
+								PromiseMethods.catch(wrapper.___materialize(), () => {});
+							return undefined;
+						}
+						// Raw data answers here (null); a front answers through its own record.
+						return registryKind(node) !== undefined ? null : node;
+					},
+					kind: () => standInKind(wrapper, propChain)
+				}));
 
 				// Register waiting proxy in the global registry so resolveWrapper() can find the
 				// root wrapper from it - mirrors the old .____slothletInternal.wrapper path that

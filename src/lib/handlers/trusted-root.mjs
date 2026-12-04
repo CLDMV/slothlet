@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:00:56-08:00 (1796022056)
+ *	@Last modified time: 2026-12-01T01:52:13-08:00 (1796118733)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -47,6 +47,7 @@ import {
 	filterList,
 	listPush,
 	Map,
+	mapKeys,
 	mapKeysToArray,
 	mapList,
 	MapMethods,
@@ -55,14 +56,13 @@ import {
 	NumberMethods,
 	Objects,
 	Reflect,
-	Set,
-	SetMethods,
-	setValues,
 	String,
 	StringMethods,
 	Symbol,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -107,17 +107,48 @@ const genuineWrappers = new WeakSet();
 
 /**
  * Each leaf function slothlet wraps, to the wrapper it is the function of (#597): a leaf's function handed to another
- * call as a value — imported raw from its file rather than read from `self` — is recognised as that api node.
+ * call as a value — imported raw from its file rather than read from `self` — is recognised as that api node. Read it
+ * through {@link implWrapperOf}: a wrapper that belongs to an instance is held here weakly (a reference in
+ * {@link IMPL_REFS}) and pinned to its instance in {@link implKeysOf}. The functions are a module's own, which Node keeps
+ * for as long as the process runs: an entry that held the wrapper would hold its instance, and an instance dropped
+ * without shutting down would never be collected.
  * @type {WeakMap<Function, object>}
  * @internal
  */
 const implWrappers = new WeakMap();
 
 /**
- * The functions each instance recorded in {@link implWrappers}, so its shutdown can take them out again (#1080). The
- * functions are a module's own, which Node keeps for as long as the process runs (an ES module is never unloaded): an
- * entry left in `implWrappers` would hold the wrapper, and through it the instance, for good.
- * @type {WeakMap<object, Set<Function>>}
+ * The references {@link implWrappers} holds in place of a wrapper.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const IMPL_REFS = new WeakSet();
+
+/**
+ * The wrapper a leaf function is the function of (see {@link implWrappers}).
+ * @param {*} impl - The function.
+ * @returns {object|undefined} The wrapper, or undefined when none is recorded or its instance is gone.
+ * @internal
+ */
+function implWrapperOf(impl) {
+	const entry = WeakMapMethods.get(implWrappers, impl);
+	return entry !== undefined && WeakSetMethods.has(IMPL_REFS, entry) ? WeakRefMethods.deref(entry) : entry;
+}
+
+/**
+ * Whether a leaf function has a wrapper recorded (see {@link implWrappers}).
+ * @param {*} impl - The function.
+ * @returns {boolean} True when it has one.
+ * @internal
+ */
+function hasImplWrapper(impl) {
+	return implWrapperOf(impl) !== undefined;
+}
+
+/**
+ * The functions each instance recorded in {@link implWrappers}, with their wrappers: the wrappers live as long as the
+ * instance does, and its shutdown takes the functions out again (#1080).
+ * @type {WeakMap<object, Map<Function, object>>}
  * @private
  */
 const implKeysOf = new WeakMap();
@@ -130,20 +161,25 @@ const implKeysOf = new WeakMap();
  * @internal
  */
 function recordImplWrapper(impl, wrapper) {
-	WeakMapMethods.set(implWrappers, impl, wrapper);
 	const owner = wrapper?.____slothlet;
-	if (owner === null || (typeof owner !== "object" && typeof owner !== "function")) return;
+	if (owner === null || (typeof owner !== "object" && typeof owner !== "function")) {
+		WeakMapMethods.set(implWrappers, impl, wrapper);
+		return;
+	}
+	const ref = new WeakRef(wrapper);
+	WeakSetMethods.add(IMPL_REFS, ref);
+	WeakMapMethods.set(implWrappers, impl, ref);
 	let keys = WeakMapMethods.get(implKeysOf, owner);
 	if (keys === undefined) {
-		keys = new Set();
+		keys = new Map();
 		WeakMapMethods.set(implKeysOf, owner, keys);
 	}
-	SetMethods.add(keys, impl);
+	MapMethods.set(keys, impl, wrapper);
 }
 
 /**
  * Take an instance's leaf functions out of {@link implWrappers} as it shuts down (#1080): its wrappers have no standing
- * after it, and the entries would otherwise keep the instance alive for as long as the process runs.
+ * after it.
  * @param {object} slothlet - The instance.
  * @returns {void}
  * @internal
@@ -152,8 +188,8 @@ function releaseImplWrappers(slothlet) {
 	const keys = WeakMapMethods.get(implKeysOf, slothlet);
 	if (keys === undefined) return;
 	WeakMapMethods.delete(implKeysOf, slothlet);
-	for (const impl of setValues(keys)) {
-		if (WeakMapMethods.get(implWrappers, impl)?.____slothlet === slothlet) WeakMapMethods.delete(implWrappers, impl);
+	for (const impl of mapKeys(keys)) {
+		if (implWrapperOf(impl)?.____slothlet === slothlet) WeakMapMethods.delete(implWrappers, impl);
 	}
 }
 
@@ -646,6 +682,8 @@ export function internals(consumer) {
 		get implWrappers() {
 			return implWrappers;
 		},
+		implWrapperOf,
+		hasImplWrapper,
 		recordImplWrapper,
 		releaseImplWrappers,
 		readProtectedContextValue,

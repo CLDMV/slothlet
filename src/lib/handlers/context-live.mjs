@@ -25,6 +25,8 @@ import { pinToCurrentCaller, internals as callerPinningInternals } from "#helper
 import { internals as schedulerContextInternals } from "#helpers/scheduler-context";
 import { combineCeilings, internals as trustedRootInternals } from "#handlers/trusted-root";
 import {
+	forgetInstanceWeakly,
+	holdInstanceWeakly,
 	holdRunWorkOnce,
 	releaseWhenCollected,
 	RUN_COPY,
@@ -37,7 +39,7 @@ import { nativeThen, ownDerive } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { runtime_isClassInstance, internals as classInstanceWrapperInternals } from "#helpers/class-instance-wrapper";
 import {
-	FRAMEWORK_DIR,
+	isFrameworkPath,
 	callerHeldCode,
 	carriesCallerCode,
 	handsOutAsModule,
@@ -1878,7 +1880,7 @@ export class LiveContextManager {
 			let below = [];
 			// Slothlet's own frames are passed over by their path alone, so they are read no further than that.
 			for (const frame of framesOf(frames)) {
-				if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) continue;
+				if (isFrameworkPath(frame.path)) continue;
 				// Code compiled under another module's location runs in a script of its own: it places on nothing (#597).
 				if (isForeignScript(frame)) continue;
 				if (frame.async) syncEnded = true;
@@ -3017,7 +3019,7 @@ export class LiveContextManager {
 		const walk = Arrays.isArray(frames) ? listSteps(frames) : frames[Symbol.iterator]();
 		for (let step = walk.next(); !step.done; step = walk.next()) {
 			const frame = step.value;
-			if (!StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) continue;
+			if (!isFrameworkPath(frame.path)) continue;
 			if (StringMethods.includes(frame.head ?? "", "slothlet_liveRunBody")) return true;
 		}
 		return false;
@@ -3165,14 +3167,20 @@ export class LiveContextManager {
 			throw new SlothletError("CONTEXT_ALREADY_EXISTS", { instance: instanceID });
 		}
 
-		const store = {
-			instanceID,
-			self: {},
-			context: {},
-			config: { ...config },
-			createdAt: clock.now()
-		};
-
+		// The manager is the process's: the store holds the instance and its api weakly, and goes once an instance dropped
+		// without shutting down is collected (see holdInstanceWeakly).
+		const store = holdInstanceWeakly(
+			{
+				instanceID,
+				self: {},
+				context: {},
+				config: { ...config },
+				createdAt: clock.now()
+			},
+			() => {
+				if (MapMethods.get(this.instances, instanceID) === store) this.cleanup(instanceID);
+			}
+		);
 		MapMethods.set(this.instances, instanceID, store);
 		// Every flow is carried across its promise jobs for as long as the instance lives (see holdFlowHooks).
 		store.__holdsFlowHooks = true;
@@ -3866,6 +3874,7 @@ export class LiveContextManager {
 
 		// Remove from instances map
 		MapMethods.delete(this.instances, instanceID);
+		forgetInstanceWeakly(store);
 		// A store an earlier full reload of the instance left for calls still waiting in it (see retire) goes with it.
 		const owner = store.slothlet;
 		if (!keepFlows && owner !== null && typeof owner === "object") {
