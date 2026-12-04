@@ -872,7 +872,7 @@ const NO_FRONTS = Symbol("no fronts");
  * itself, like any foreign object: the write is never dropped.
  * @param {object} slothlet - The instance.
  * @param {ArrayLike<*>} values - The values.
- * @returns {(function(): (Map<object, object>|null))|null|symbol} The finder, null when a front stands for none, or
+ * @returns {((function(): (Map<object, object>|null))|null|symbol)} The finder, null when a front stands for none, or
  *   {@link NO_FRONTS}.
  * @private
  */
