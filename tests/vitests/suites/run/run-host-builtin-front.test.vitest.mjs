@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:29:23-08:00 (1796153363)
+ *	@Last modified time: 2026-12-03T01:16:55-08:00 (1796289415)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -255,11 +255,11 @@ describe.each(
 			});
 		}
 
-		it("is no Proxy outside runs, nor in a run before it has a tree of its own", async () => {
+		it("is no Proxy outside runs, and in a run before it has a tree of its own it is the front that follows the run's tree (#1142)", async () => {
 			const api = await load();
 			expect(util.types.isProxy(api.data.map)).toBe(false);
 			const inRun = await api.slothlet.context.run({}, () => util.types.isProxy(api.data.map));
-			expect(inRun).toBe(false);
+			expect(inRun).toBe(true);
 			await inOwnTree(api, () => null);
 			expect(util.types.isProxy(api.data.map)).toBe(false);
 		});
