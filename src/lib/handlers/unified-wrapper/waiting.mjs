@@ -23,7 +23,7 @@
 
 import { segmentsOf } from "#helpers/segments";
 import { handBack } from "#helpers/promise-context";
-import { util, scheduleMacrotask } from "#helpers/platform";
+import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
@@ -107,7 +107,10 @@ let trustedRootOwn,
 	resolveWrapper,
 	nodeBehind,
 	registerProxy,
-	isWrapper;
+	isWrapper,
+	isClassInstance,
+	inherits,
+	noteRuntimeChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -420,10 +423,41 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		return true;
 	}
 	if (replayed) {
+		// A change replayed while a build is under way (its node loaded during a rebuild) lands on the node but takes no
+		// note of itself, since the node's traps do not note inside a build, and the rebuild is about to reset the node:
+		// the change is noted here, as the tree's own change, so the rebuild keeps it (#1136). One that left the member's
+		// value or presence as it was is not noted. Read off the descriptors, never through the members.
+		const holder = resolveWrapper(node);
+		const memberState = () => {
+			try {
+				return Reflect.getOwnPropertyDescriptor(node, prop) ?? null;
+			} catch {
+				return null;
+			}
+		};
+		const behind = (value) => {
+			const held = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+			return held !== null ? (held.____impl ?? value) : value;
+		};
+		const changed = (before, after) => {
+			if (before === null || after === null) return before !== after;
+			if ("value" in before !== "value" in after) return true;
+			if (!("value" in before)) return true;
+			return !Objects.is(behind(before.value), behind(after.value));
+		};
+		const noted =
+			holder !== null &&
+			holder.____slothletInternal.invalid !== true &&
+			prop !== null &&
+			prop !== undefined &&
+			!isFrameworkReservedKey(prop);
+		const before = noted ? memberState() : null;
 		if (op === "set") node[prop] = payload;
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
 		else Objects.setPrototypeOf(node, payload);
+		// The change is noted with the state the node was built with, read before it lands (#1132).
+		if (noted && changed(before, memberState())) noteRuntimeChange(holder, prop, before ?? undefined);
 		return true;
 	}
 	if (op === "set") return Reflect.set(node, prop, payload);
@@ -492,6 +526,9 @@ export function WaitingLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					registerProxy = methods.values.registerProxy;
 					isWrapper = methods.brand.isWrapper;
+					isClassInstance = methods.is.classInstance;
+					inherits = methods.values.inherits;
+					noteRuntimeChange = methods.traps.noteRuntimeChange;
 				});
 			}
 
@@ -1385,6 +1422,9 @@ export function WaitingLayer(Base) {
 						let current = wrapper.___createProxy();
 						let lastWrapper = wrapper;
 						let lastObject = null; // Track the parent object for `this` binding
+						// The node a member was read off its value of, when it was: its writes are the node's own, which its
+						// traps take, so the member runs on the node rather than on the value behind it (#1132).
+						let lastImplNode = null;
 
 						for (let ofIndex = 0, ofList = propChain; ofIndex < ofList.length; ofIndex++) {
 							const prop = ofList[ofIndex];
@@ -1475,6 +1515,7 @@ export function WaitingLayer(Base) {
 								// private methods, which the exact reserved set deliberately does not name.
 								if (!isInternal && hasOwn(currentWrapper, prop)) {
 									lastObject = current; // Track parent before moving to next property
+									lastImplNode = null;
 									current = currentWrapper[prop];
 									continue;
 								}
@@ -1486,6 +1527,7 @@ export function WaitingLayer(Base) {
 									onImpl(currentWrapper, (impl) => prop in impl)
 								) {
 									lastObject = currentWrapper.____slothletInternal.impl; // Track parent object
+									lastImplNode = currentWrapper;
 									// A built-in whose method the chain is about to call on it as itself is saved first for the runs open, as
 									// one handed out as itself is (see helpers/run-snapshot).
 									if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)
@@ -1500,6 +1542,7 @@ export function WaitingLayer(Base) {
 							}
 
 							lastObject = current; // Track parent before moving to next property
+							lastImplNode = null;
 							current = current[prop];
 						}
 
@@ -1526,6 +1569,30 @@ export function WaitingLayer(Base) {
 							builtinKind(lastObject) !== null
 						)
 							lastObject = builtinCopy(___runSnap, lastObject);
+						// A member the walk read off a node's value runs on the node, as plain JavaScript calls it on the object at
+						// the path (#1132): the writes it makes go through the node's own traps, which note them, so a reload keeps
+						// them, as it keeps a write made through the node. A value the node's own call machinery hands itself
+						// answers for — a class instance, an EventEmitter-derived value, a live-identity subtree, a built-in data
+						// value and a Proxy of the module's — keeps the value as the receiver, as a call of it runs on it (#340,
+						// #590), except a node of a run's tree the run holds members on, whose members the run's copy takes.
+						const ___thisRunHeld =
+							lastImplNode !== null &&
+							(lastImplNode.____slothletInternal.runHeldKeys !== undefined ||
+								lastImplNode.____slothletInternal.runHiddenKeys !== undefined);
+						const ___thisIsLiveIdentity =
+							lastObject !== null &&
+							typeof lastObject === "object" &&
+							((EventEmitter && inherits(lastObject, EventEmitter)) ||
+								isClassInstance(lastObject) ||
+								(lastImplNode !== null && lastImplNode.____slothletInternal.deferChildAdopt === true));
+						const ___receiver =
+							lastImplNode !== null &&
+							lastObject !== null &&
+							!util.types.isProxy(lastObject) &&
+							!(typeof lastObject === "object" && builtinKind(lastObject) !== null) &&
+							(!___thisIsLiveIdentity || ___thisRunHeld)
+								? (lastImplNode.____slothletInternal.proxy ?? lastWrapper)
+								: lastObject;
 						// The view's reader, checked against what the chain reached now that it has loaded, as the view checks a call of
 						// a loaded node before it runs. Checked whatever the chain reached, so a reader denied it learns nothing of it.
 						if (___viewCall) {
@@ -1597,7 +1664,7 @@ export function WaitingLayer(Base) {
 									return ___handBack(
 										wrapper.____slothlet.contextManager.runInContext(
 											wrapper.____instanceID,
-											() => ___invokeChainEnd(current, lastObject),
+											() => ___invokeChainEnd(current, ___receiver),
 											null,
 											[],
 											___capturedCallerWrapper,
@@ -1625,7 +1692,7 @@ export function WaitingLayer(Base) {
 								return ___handBack(
 									wrapper.____slothlet.contextManager.runRegisteredAsHost(
 										___invocationStoreID,
-										() => ___invokeChainEnd(current, lastObject),
+										() => ___invokeChainEnd(current, ___receiver),
 										null,
 										[]
 									)
@@ -1636,13 +1703,13 @@ export function WaitingLayer(Base) {
 									? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
 									: undefined
 								: null;
-							if (!___identityStore) return ___handBack(___invokeChainEnd(current, lastObject));
+							if (!___identityStore) return ___handBack(___invokeChainEnd(current, ___receiver));
 							const ___previousAuthoritative = ___identityStore.__authoritativeWrapper;
 							const ___previousAuthoritativeCeiling = ___identityStore.__authoritativeCeiling;
 							___identityStore.__authoritativeWrapper = ___capturedCallerWrapper;
 							___identityStore.__authoritativeCeiling = ___capturedCeiling;
 							try {
-								return ___handBack(___invokeChainEnd(current, lastObject));
+								return ___handBack(___invokeChainEnd(current, ___receiver));
 							} finally {
 								___identityStore.__authoritativeWrapper = ___previousAuthoritative;
 								___identityStore.__authoritativeCeiling = ___previousAuthoritativeCeiling;
@@ -1819,6 +1886,31 @@ export function WaitingLayer(Base) {
 				if (!WeakMapMethods.has(PENDING_CHANGES, wrapper.____slothlet))
 					WeakMapMethods.set(PENDING_CHANGES, wrapper.____slothlet, new Set());
 				SetMethods.add(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
+			}
+
+			/**
+			 * Take the changes of one kind to one member of this node off the queue: a write of the same member that lands
+			 * at once (a set or a definition through the node, which do not queue) is behind them in the order made, so the
+			 * member ends as the written one, as on the plain object (#653). Changes to a path below the node are another
+			 * member's, and stay.
+			 * @param {string} op - The kind of change to drop, as a queue entry's `op` names it.
+			 * @param {string|symbol} prop - The member.
+			 * @returns {void}
+			 * @private
+			 */
+			___dropQueuedChange(op, prop) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/waiting", import.meta.url);
+				const wrapper = this;
+				const pending = wrapper.____slothletInternal.pendingChanges;
+				if (!pending) return;
+				const kept = filterList(pending, (change) => !(change.op === op && change.prop === prop && (change.chain ?? []).length === 0));
+				if (kept.length === pending.length) return;
+				if (kept.length > 0) wrapper.____slothletInternal.pendingChanges = kept;
+				else {
+					wrapper.____slothletInternal.pendingChanges = null;
+					const holders = WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet);
+					if (holders != null) SetMethods.delete(holders, wrapper);
+				}
 			}
 
 			/**

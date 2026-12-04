@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:08:48-08:00 (1796152128)
+ *	@Last modified time: 2026-12-02T15:12:35-08:00 (1796253155)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -800,6 +800,175 @@ function pinReader(wrapper, access) {
 }
 
 /**
+ * A member as the node holds it now, to tell a change of its value or presence from one of its other attributes: an
+ * array node's element or `length` is its array's (see `___runtimeMember` in `unified-wrapper/materialize`), any other
+ * member the node's own store holds first, then its value. Undefined when the node holds no member there.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {PropertyDescriptor|undefined} What was read.
+ * @private
+ */
+function heldMemberDescriptor(wrapper, prop) {
+	// A member a node of a run's tree removed from the live value it fronts reads as absent on the node (#1136): the
+	// value keeps it, which the node answers as without.
+	if (runTreeHides(wrapper, prop)) return undefined;
+	const impl = wrapper.____slothletInternal.impl;
+	if (Arrays.isArray(impl)) {
+		const array = isCompositionLayer(impl) ? layerUnderlying(impl) : impl;
+		if (prop === "length" || isPosition(prop)) return Reflect.getOwnPropertyDescriptor(array, prop) ?? undefined;
+	}
+	const descriptor = Reflect.getOwnPropertyDescriptor(wrapper, prop);
+	if (descriptor !== undefined) return descriptor;
+	const holdsIt =
+		impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) && Objects.hasOwn(impl, prop);
+	return holdsIt ? (Reflect.getOwnPropertyDescriptor(impl, prop) ?? undefined) : undefined;
+}
+
+/**
+ * What a member's stored value stands for, to compare two of them as a read of the member gives them: a child node
+ * stands for the value it fronts (see `sameSnapshotMember` in `unified-wrapper/run`), and any other value is itself.
+ * @param {*} value - The value as the node holds it.
+ * @returns {*} The value, or undefined when the value is no node's to stand for.
+ * @private
+ */
+function heldValueOf(value) {
+	const wrapper = resolveWrapper(value);
+	if (wrapper === null) return undefined;
+	const internal = wrapper.____slothletInternal;
+	return internal.impl !== undefined ? internal.impl : internal.sourceValue;
+}
+
+/**
+ * Whether a member's value and presence are as they were (see {@link heldMemberDescriptor}): a closing (`freeze`,
+ * `seal`, `preventExtensions`) and any other definition or assignment that leaves them as they were change no member,
+ * so a reload does not keep it; a different value, an added member, a deletion and a changed accessor do (#1132).
+ * @param {PropertyDescriptor|undefined} before - The member as the node held it before the trap ran.
+ * @param {PropertyDescriptor|undefined} after - The member as the node holds it after the trap ran.
+ * @returns {boolean} True when neither changed.
+ * @private
+ */
+function memberUnchanged(before, after) {
+	if (before === undefined || after === undefined) return before === after;
+	if ("value" in before !== "value" in after) return false;
+	if ("value" in before) {
+		if (Objects.is(before.value, after.value)) return true;
+		const held = heldValueOf(before.value);
+		if (held === undefined) return false;
+		return Objects.is(held, after.value) || Objects.is(held, heldValueOf(after.value));
+	}
+	const was = originalAccessor(before);
+	const is = originalAccessor(after);
+	return was.get === is.get && was.set === is.set;
+}
+
+/**
+ * Note that a member is a change code made at runtime, with the state the node held it in when the change began, so a
+ * reload keeps the member as the node holds it then and can tell a later write that put it back (see
+ * {@link noteMemberChange}). `built` is the member's descriptor, or undefined when the node held no member there — the
+ * state the node was built with is absence as much as a value.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor|undefined} built - The member as the node was built with.
+ * @returns {void}
+ * @private
+ */
+function noteRuntimeChange(wrapper, prop, built) {
+	const internal = wrapper.____slothletInternal;
+	SetMethods.add((internal.runtimeKeys ??= new Set()), prop);
+	MapMethods.set((internal.runtimeBuilt ??= new Map()), prop, built);
+}
+
+/**
+ * Take a member's note off: the node holds it again as it was built with, so the file's new value wins at the next
+ * reload, and no note is kept for a member whose churn is over (#1132).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {void}
+ * @private
+ */
+function unnoteRuntimeChange(wrapper, prop) {
+	const internal = wrapper.____slothletInternal;
+	const built = internal.runtimeBuilt;
+	if (built != null && MapMethods.delete(built, prop) && built.size === 0) internal.runtimeBuilt = null;
+	const noted = internal.runtimeKeys;
+	if (noted != null) {
+		SetMethods.delete(noted, prop);
+		if (noted.size === 0) internal.runtimeKeys = null;
+	}
+}
+
+/**
+ * Settle a member's note after a write (see {@link notingTrap}): a member noted stays a change — the capture drops it
+ * when it reads it back at the state the node was built with — and a member not yet noted is noted with the state it
+ * was built with, which is what the node held before the write, whether the write changed it or not, since the
+ * capture can tell a write that changed nothing from one that did. A deletion of a member that was absent at build
+ * takes the note off at once, so a key set and deleted keeps none of them (#1132). `before` is read only for a member
+ * not noted, so a write on a noted member reads nothing.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor|undefined} before - The member as the node held it before the write, when it was not
+ *   noted, else undefined.
+ * @param {boolean} wasNoted - Whether the member was noted before the write.
+ * @param {boolean} deleted - Whether the write is a deletion.
+ * @returns {void}
+ * @private
+ */
+function noteMemberChange(wrapper, prop, before, wasNoted, deleted) {
+	if (wasNoted) {
+		if (deleted) {
+			const built = wrapper.____slothletInternal.runtimeBuilt;
+			if (built != null && MapMethods.get(built, prop) === undefined) unnoteRuntimeChange(wrapper, prop);
+		}
+		return;
+	}
+	noteRuntimeChange(wrapper, prop, before);
+}
+
+/**
+ * A node's `set`, `defineProperty` or `deleteProperty` trap that notes the member it changed, when code changed it at
+ * runtime, so a reload keeps the change (#1132): an assignment, a definition and a deletion alike, on any node, an
+ * array's elements and `length` included. A trap that leaves the member's value and presence as they were (a closing,
+ * a same-value one) changes no member and is not noted, and neither is a write the framework makes (a build, a mount,
+ * a sibling file merged on — every one of them held by `frameworkWrite`) or one a full-isolation run keeps in its own
+ * record instead of on the node. A write another maker makes while a build is under way is noted as the tree's own
+ * change, as a change queued through a stand-in is (see `makeStandInChange` in `unified-wrapper/waiting`). A member
+ * deleted that was absent at build loses its note at once, and one written back at its built state loses it at the
+ * reload's capture, so the file's new value wins and no note outlives the churn that made it (see
+ * {@link noteMemberChange}). What the reload keeps is the member as the node holds it then (see `___runtimeWrites` in
+ * `unified-wrapper/materialize`).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {Function} trap - The trap.
+ * @returns {Function} The trap, noting what it changed.
+ * @private
+ */
+function notingTrap(wrapper, trap) {
+	return function (target, prop, value) {
+		const deleted = arguments.length === 2;
+		// A member noted needs no gate and reads nothing: it stays a change, and the capture drops it when it is back at
+		// its built state, so a write on a noted member checks one map and nothing more. One not noted passes the gate —
+		// a write the framework makes (a build, a mount, a sibling file merged on) and one a full-isolation run keeps in
+		// its own record take no note — and reads the state it was built with before the trap runs, to note the change
+		// with it. Read off the descriptors, not through the members, so no accessor of the module's runs. A deletion is
+		// the one write whose note is settled here: a member absent at build is back at its built state once deleted, and
+		// nothing else would take the note off before the capture.
+		const internal = wrapper.____slothletInternal;
+		const built = internal.runtimeBuilt;
+		const wasNoted = built != null && MapMethods.has(built, prop);
+		const pending = wasNoted ? null : runShared.RUN_WRITE;
+		const noted =
+			wasNoted ||
+			(!isFrameworkReservedKey(prop) &&
+				!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
+				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
+		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
+		const changed = deleted ? trap(target, prop) : trap(target, prop, value);
+		if (!wasNoted && (!changed || !noted)) return changed;
+		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
+		return changed;
+	};
+}
+
+/**
  * Check a member read through a node that holds built-in data or an error (a file's default export that is a `Map`, a
  * `Date`, an error, …) as a read of that value at the node's path: the node is the value there, as the same value
  * exported by name is, so a read rule naming the path refuses every member read through it, a getter of the engine's
@@ -1153,6 +1322,7 @@ export function TrapsLayer(Base) {
 	return Base.layer(
 		class Traps extends Base {
 			static {
+				Base.define("traps", { heldMemberDescriptor, memberUnchanged, noteRuntimeChange, unnoteRuntimeChange, noteMemberChange });
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
 					runMirrored = methods.membrane.runMirrored;
@@ -3354,6 +3524,11 @@ export function TrapsLayer(Base) {
 					) {
 						wrapper.___materialize();
 					}
+					// A deletion of the member queued through a stand-in is behind this write, which lands at once: the member
+					// ends as the written one, as on the plain object (#653). The load still starts, so the member the module
+					// holds is there to be written over.
+					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
+						wrapper.___dropQueuedChange("deleteProperty", prop);
 					// A node of a run's tree changes values the instance's tree shares: what it writes stays on the node itself.
 					const runTreeNode = inRunTree(wrapper);
 					if (runTreeNode) ownRunTreeArray(wrapper);
@@ -3667,6 +3842,10 @@ export function TrapsLayer(Base) {
 				 */
 				const definePropertyTrap = (target, prop, descriptor) => {
 					const arrayImpl = wrapper.____slothletInternal.impl;
+					// A deletion of the member queued through a stand-in is behind this definition, which lands at once: the
+					// member ends as the defined one, as on the plain object (#653).
+					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
+						wrapper.___dropQueuedChange("deleteProperty", prop);
 					if (!Arrays.isArray(arrayImpl) || arrayImpl === target) {
 						if (!Reflect.defineProperty(target, prop, descriptor)) return false;
 						if (Arrays.isArray(arrayImpl) && hasOwn(wrapper, prop)) delete wrapper[prop];
@@ -3738,6 +3917,14 @@ export function TrapsLayer(Base) {
 					}
 					const runSink = takeRunWrite(wrapper, prop);
 					if (runSink !== null) return runSink({ op: "delete" });
+					// A member of a node that has not loaded yet: the removal is queued for the load, as a write through a
+					// stand-in for it is (#653), so it takes effect once the node loads instead of being absorbed here. The
+					// node is not loaded for the deletion: a member the module holds fixed is refused then, as the load makes
+					// the change (see `makeStandInChange` in `unified-wrapper/waiting`).
+					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+						wrapper.___queueStandInChange({ chain: [], op: "deleteProperty", prop });
+						return true;
+					}
 					// A node of a run's tree changes its own copy of the array it fronts (see ownRunTreeArray).
 					if (inRunTree(wrapper)) ownRunTreeArray(wrapper);
 
@@ -4522,6 +4709,10 @@ export function TrapsLayer(Base) {
 						return reportedPrototype(target, () => takeCapturedAccess(wrapper));
 					}
 				};
+				// What code changes on the node at runtime is noted, so a reload keeps it (#1132).
+				proxyHandler.set = notingTrap(wrapper, proxyHandler.set);
+				proxyHandler.defineProperty = notingTrap(wrapper, proxyHandler.defineProperty);
+				proxyHandler.deleteProperty = notingTrap(wrapper, proxyHandler.deleteProperty);
 				// A run that started before a change reads the node as it was (see helpers/run-snapshot): every trap that changes
 				// the node saves it first, once per window, while a run is open.
 				{
