@@ -642,6 +642,28 @@ function defaultArgs(family, name) {
 }
 
 /**
+ * Whether the running Node gives the entry's host any own member the classification could see: a function value or a
+ * getter, other than `constructor` (and, for an argument-0 family, the two excluded statics). A Node that lacks the
+ * family's own members — the `Uint8Array` base64/hex pair needs Node 26 — has nothing to classify, and the suites
+ * skip its entry there; a Node that HAS members but classifies none of them is a behaviour change to catch, and the
+ * suites still fail on it.
+ * @param {object} entry - The suite entry.
+ * @returns {boolean} Whether at least one classifiable own member exists.
+ */
+export function hasClassifiableMembers(entry) {
+	const host = entry.host();
+	for (const key of Reflect.ownKeys(host)) {
+		if (key === "constructor") continue;
+		const descriptor = Reflect.getOwnPropertyDescriptor(host, key);
+		if (typeof descriptor.value !== "function" && typeof descriptor.get !== "function") continue;
+		const name = keyName(key);
+		if (entry.call === "arg0" && (name === "isLockFree" || name === "pause")) continue;
+		return true;
+	}
+	return false;
+}
+
+/**
  * Every row of one suite entry: each own member the language refuses on a Proxy (or answers without it), as found
  * on the running Node.
  * @param {object} entry - The suite entry.
