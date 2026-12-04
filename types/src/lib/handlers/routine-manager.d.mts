@@ -212,7 +212,7 @@ export class RoutineManager extends ComponentBase {
      * @example
      * const priorEntry = routineManager.snapshotRawEntry("thing.initialize", moduleID);
      * const wrapper = new UnifiedWrapper(...);
-     * const assigned = assignToApiPath(targetApi, "thing", wrapper.createProxy(), {...});
+     * const assigned = assignToApiPath(targetApi, "thing", wrapper.___createProxy(), {...});
      * if (!assigned) routineManager.revertRawEntry("thing.initialize", moduleID, priorEntry);
      */
     public snapshotRawEntry(apiPath: string, moduleID: string): {

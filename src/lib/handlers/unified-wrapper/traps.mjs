@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:55:56-08:00 (1796201756)
+ *	@Last modified time: 2026-12-02T19:15:52-08:00 (1796267752)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,7 @@ import {
 	ArrayMethods,
 	Arrays,
 	concatLists,
-	copyList,
+	copyList as listCopy,
 	filterList,
 	FunctionMethods,
 	functionToString,
@@ -220,6 +220,7 @@ let reservedKeysOwn,
 	pinnedCodeMember,
 	RUN_VIEW_ACCESS,
 	SETTLED_CHECKPOINTS,
+	getterCopy,
 	isCallerLocked,
 	INHERITED_MEMBER_NODES,
 	EMPTY_INHERITED_NODES,
@@ -1478,6 +1479,7 @@ export function TrapsLayer(Base) {
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
 					RUN_VIEW_ACCESS = methods.run.RUN_VIEW_ACCESS;
 					SETTLED_CHECKPOINTS = methods.run.SETTLED_CHECKPOINTS;
+					getterCopy = methods.run.getterCopy;
 					isCallerLocked = methods.is.callerLocked;
 					INHERITED_MEMBER_NODES = methods.values.INHERITED_MEMBER_NODES;
 					EMPTY_INHERITED_NODES = methods.values.EMPTY_INHERITED_NODES;
@@ -4423,7 +4425,7 @@ export function TrapsLayer(Base) {
 					// held to the rules at that node's path and each member's name, as the node's own members are.
 					const path = wrapper.____slothletInternal.apiPath;
 					const dot = typeof path === "string" ? StringMethods.lastIndexOf(path, ".") : -1;
-					if (dot < 0 || (typeof path === "string" ? StringMethods.slice(path, dot + 1) : copyList(path, dot + 1)) !== "toJSON") {
+					if (dot < 0 || (typeof path === "string" ? StringMethods.slice(path, dot + 1) : listCopy(path, dot + 1)) !== "toJSON") {
 						if (!anyRunOpen()) return applyTrap(target, thisArg, args);
 						// While a run is open, the file's exports are saved before its code runs outside every run, and what the
 						// call hands back as itself is saved before the caller has it (see helpers/run-snapshot).
@@ -4439,7 +4441,7 @@ export function TrapsLayer(Base) {
 					const keptAccess = rulesShared.capturedAccess?.wrapper === wrapper ? rulesShared.capturedAccess : null;
 					return wrapper.___redactToJSONResult(
 						applyTrap(target, thisArg, args),
-						typeof path === "string" ? StringMethods.slice(path, 0, dot) : copyList(path, 0, dot),
+						typeof path === "string" ? StringMethods.slice(path, 0, dot) : listCopy(path, 0, dot),
 						[undefined],
 						keptAccess
 					);
@@ -4455,18 +4457,29 @@ export function TrapsLayer(Base) {
 							const from = wrapper.___runTreeHiddenFrom();
 							return from === null ? undefined : Reflect.get(from, prop, receiver);
 						}
-						const value = getTrap(target, prop, receiver, access);
-						// A built-in handed out as itself (a `Map`, a `Date`) is saved first for the runs open (see helpers/run-snapshot).
+						let value = getTrap(target, prop, receiver, access);
+						// A member fixed read-only on a frozen shell must be read as the shell holds it (proxy invariant), so it
+						// carries no view bound to the reader: it is checked against whoever calls or reads it. Taken first, so the
+						// run's copy of a getter's answer (#1143) never replaces what the shell pins, which the engine holds the
+						// read to.
+						const fixed = target !== wrapper ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
+						const pinned = fixed !== undefined && "value" in fixed && !fixed.configurable && !fixed.writable;
 						if (anyRunOpen() && value !== null && (typeof value === "object" || typeof value === "function")) {
 							const held = builtinBehind(value);
 							if (held !== null) checkpointHandout(wrapper.____slothlet, held);
 							// So is a class's prototype, which a module's code and the host change as itself.
 							else if (prop === "prototype") wrapper.___checkpointPrototypeHandout(wrapper.___wrapperClassPrototype());
+							// A plain object a member getter answered is the run's own copy of it (#1143): a write the reader
+							// makes through it stays in the run. The member is an accessor when the wrapper holds it as one.
+							else if (!util.types.isProxy(value) && !pinned) {
+								const described = Reflect.getOwnPropertyDescriptor(wrapper, prop);
+								if (described !== undefined && "get" in described) value = getterCopy(wrapper.____slothlet, prop, value);
+							}
 						}
 						// A member fixed read-only on a frozen shell must be read as the shell holds it (proxy invariant), so it
-						// carries no view bound to the reader: it is checked against whoever calls or reads it.
-						const fixed = target !== wrapper ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
-						if (fixed && "value" in fixed && !fixed.configurable && !fixed.writable) return value;
+						// carries no view bound to the reader: it is checked against whoever calls or reads it. The outer trap
+						// computed it before the getter ran, so the run's copy of a getter's answer never replaces it (#1143).
+						if (pinned) return value;
 						// The host reads a built-in a run's own tree holds as a front over the run's copy (see hostFront).
 						const internal = wrapper.____slothletInternal;
 						const fronted = hostFront(wrapper.____slothlet, inRunTree(wrapper), internal.apiPath ?? "", prop, value);

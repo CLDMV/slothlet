@@ -24,6 +24,22 @@ export function compilePattern(pattern: string, options?: {
     onMaxDepth?: Function | undefined;
 }): Function;
 /**
+ * The first segment of a path pattern that no api path can hold (`__proto__`, `constructor`, `prototype`), if any.
+ * Braces are expanded and a leading whole-pattern `!` is read past, so `{a,constructor}.x` and `!*.prototype` are
+ * found; globs (`*`, `**`, `?`) and the exclusion form `!(a|b)` never name one. `toString`, `valueOf` and the like are
+ * ordinary api names and pass.
+ * @param {string} pattern - Glob path pattern.
+ * @returns {{ segment: string, index: number }|null} The offending segment and its index, or null when the pattern names none.
+ * @example
+ * unsafeSegmentOf("db.constructor"); // { segment: "constructor", index: 1 }
+ * unsafeSegmentOf("db.toString"); // null
+ * @package
+ */
+export function unsafeSegmentOf(pattern: string): {
+    segment: string;
+    index: number;
+} | null;
+/**
  * Expand brace patterns {a,b,c} into multiple patterns.
  * Supports nested braces with configurable depth limit.
  *
