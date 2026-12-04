@@ -468,7 +468,7 @@ await api.slothlet.restart(); // both gone — the instance is back to its origi
 A restart:
 
 1. emits `restart` on the old instance,
-2. shuts the old instance down through the normal teardown path — `mode: "shutdown"` routines, the root `shutdown` hook, then the internal teardown (emits `shutdown`; clears the context store, ownership, the permission / version / event managers, the EventEmitter and scheduler patches it holds, and the TypeScript transform cache),
+2. shuts the old instance down through the normal teardown path — `mode: "shutdown"` routines, the root `shutdown` hook, then the internal teardown (emits `shutdown`; clears the context store, ownership, the permission / version / event managers, the old instance's hold on the patched built-ins, and the TypeScript transform cache; the restart keeps those built-ins patched until the new instance has loaded, see [LIFECYCLE.md](LIFECYCLE.md#instance-events)),
 3. builds a **new instance** from the **original config** under a new instance ID — every module is imported fresh (cache-busted), so module-scope state starts over — and emits `init` on it,
 4. swaps it in behind the existing `api` root proxy, re-points held references, and emits `restarted`.
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T15:42:36-08:00 (1795995756)
+ *	@Last modified time: 2026-12-01T01:52:12-08:00 (1796118732)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { fromQueryTag } from "#helpers/query-tag";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
 import { AsyncResource, isNode, util } from "#helpers/platform";
@@ -92,6 +93,9 @@ import {
 import { SlothletError } from "#errors";
 import { hasEngineStack, readStack, stackBudget, unreadError } from "#helpers/stack-read";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { registryFile } = builtinsJoinInternals("lib/handlers/frame-placement");
 const {
 	instanceCommonJSFiles,
 	instanceCommonJSVersion,
@@ -704,17 +708,23 @@ function* runtime_siteFrames(callSites, lean, skip = 0) {
 		const sourceURL = site.getScriptNameOrSourceURL?.() ?? null;
 		const fileName = site.getFileName?.() ?? null;
 		const location = sourceURL ?? fileName;
+		// A registry wrapper's frame stands for the built-in member it wraps: passed over as a builtin's is (MF-1).
+		const builtinWrapper = Boolean(location) && isRegistryPath(runtime_comparableLocation(location).path);
 		if (skip > 0) {
 			// A frame the walk would yield, passed over: whether a site has a location (or an eval origin) alone says that.
-			if (location || (site.isEval?.() && String(site.getEvalOrigin?.() ?? ""))) {
+			if (!builtinWrapper && (location || (site.isEval?.() && String(site.getEvalOrigin?.() ?? "")))) {
 				skip--;
 				gap = false;
 			} else gap = true;
 			continue;
 		}
+		if (builtinWrapper) {
+			gap = true;
+			continue;
+		}
 		if (lean && location) {
 			const described = runtime_comparableLocation(location);
-			if (StringMethods.startsWith(described.path, FRAMEWORK_PREFIX)) {
+			if (isFrameworkPath(described.path)) {
 				yield { path: described.path, enter: runtime_entryKind(site.getFunctionName?.() ?? site.getMethodName?.() ?? "") };
 				gap = false;
 				continue;
@@ -760,13 +770,15 @@ function* runtime_siteFrames(callSites, lean, skip = 0) {
 
 /**
  * Whether a V8 call site is a builtin's (`Reflect.get`, a bound function's target): it has no location and was not
- * evaluated.
+ * evaluated, or it is a brand-patch registry wrapper's, which stands for the built-in it wraps.
  * @param {object} site - A V8 call site.
  * @returns {boolean} True for a builtin's.
  * @private
  */
 function runtime_isBuiltinSite(site) {
-	return !(site.getScriptNameOrSourceURL?.() ?? site.getFileName?.()) && !site.isEval?.();
+	const location = site.getScriptNameOrSourceURL?.() ?? site.getFileName?.();
+	if (location) return isRegistryPath(runtime_comparableLocation(location).path);
+	return !site.isEval?.();
 }
 
 /**
@@ -1199,10 +1211,10 @@ function runtime_learnEntered(frames) {
 	let depth = 0;
 	for (let index = 0; index < frames.length; index++) {
 		const frame = frames[index];
-		if (frame.enter !== "leaf" || !StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) continue;
+		if (frame.enter !== "leaf" || !isFrameworkPath(frame.path)) continue;
 		const entering = ENTERING[ENTERING.length - 1 - depth++];
 		const own = frames[index - 1];
-		if (!entering?.learnable || frame.gap || !own?.hash || !own.key || StringMethods.startsWith(own.path, FRAMEWORK_DIR + "/")) continue;
+		if (!entering?.learnable || frame.gap || !own?.hash || !own.key || isFrameworkPath(own.path)) continue;
 		// A run build's script is recognised for as long as its seal is held (see `SEALED_BUILDS` in
 		// helpers/instance-imports): learning it too would keep it past that, and push the location's other scripts out.
 		if (loadedScriptLookup(own.key, own.hash).stamp != null) continue;
@@ -1310,6 +1322,63 @@ export const FRAMEWORK_DIR = toComparablePath(URLMethods.href(new URL("../../", 
  * @private
  */
 const FRAMEWORK_PREFIX = FRAMEWORK_DIR + "/";
+
+/**
+ * Whether a frame's path is slothlet's own code: this copy's sources. A frame of the brand-patch registry's file is not
+ * one: it stands for the built-in member it wraps (see {@link isRegistryPath}).
+ * @param {string} path - The frame's comparable path.
+ * @returns {boolean} True for a framework frame.
+ * @internal
+ */
+export function isFrameworkPath(path) {
+	return StringMethods.startsWith(path, FRAMEWORK_PREFIX) && !isRegistryPath(path);
+}
+
+/**
+ * What a registry's `file` must end with: the registry is always slothlet's own `lib/helpers/builtins-registry.mjs`.
+ * @type {string}
+ * @private
+ */
+const REGISTRY_SUFFIX = "/lib/helpers/builtins-registry.mjs";
+
+/**
+ * The comparable path a registry's `file` names, when it is a file frames may be read as built-in frames from: this
+ * copy's own registry file, or another copy's, inside a package whose `package.json` names `@cldmv/slothlet` (#981,
+ * SF-7). A registry found on the global is trusted for its answers (R8), but never to make an arbitrary file's frames
+ * invisible: any other `file` gives null, and that copy's wrapper frames then read as the file they are in.
+ * @param {*} file - The registry's `file` (a URL or path).
+ * @returns {string|null} Its comparable path, or null.
+ * @private
+ */
+function runtime_acceptedRegistryPath(file) {
+	if (typeof file !== "string" || file === "") return null;
+	const path = toComparablePath(file);
+	if (path === FRAMEWORK_DIR + REGISTRY_SUFFIX) return path;
+	if (!isNode || !StringMethods.endsWith(path, REGISTRY_SUFFIX)) return null;
+	const root = runtime_packageRootOf(path);
+	return root !== null && runtime_packageName(root) === "@cldmv/slothlet" ? path : null;
+}
+
+/**
+ * The registry file's comparable path as {@link runtime_acceptedRegistryPath} accepts it: decided at its first use
+ * (the package lookups it needs are declared further down this file), then kept. `undefined` until then.
+ * @type {string|null|undefined}
+ * @private
+ */
+let registryPath;
+
+/**
+ * Whether a frame's path is the brand-patch registry's file (#981, MF-1): a wrapper's frame stands for the built-in it
+ * wraps, which has no location, so a walk treats it as it treats a builtin's (passed over, marking a gap). Never a
+ * framework frame, or an engine-only chain a module queues through a wrapper would read as slothlet's own work.
+ * @param {string} path - The frame's comparable path.
+ * @returns {boolean} True for a registry frame.
+ * @internal
+ */
+export function isRegistryPath(path) {
+	if (registryPath === undefined) registryPath = runtime_acceptedRegistryPath(registryFile);
+	return registryPath !== null && path === registryPath;
+}
 
 /**
  * Descriptions of a call's wrapper, by wrapper: what a frame is compared against. Kept with the
@@ -1879,7 +1948,7 @@ function stackHoldsInstanceCode(sources) {
 	}
 	const holds = (frames) => {
 		for (const frame of framesOf(frames)) {
-			if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) continue;
+			if (isFrameworkPath(frame.path)) continue;
 			const tag = runtime_frameInstanceTag(frame.line);
 			if (tag && SetMethods.has(families, tag)) return true;
 			if (ArrayMethods.some(locations, (set) => SetMethods.has(set, frame.path))) return true;
@@ -2246,7 +2315,7 @@ function handedLeafFunctions(thisArg, args, slothlet = null) {
 		value = inboundOriginal(value);
 		if (typeof value === "function") {
 			// A module's copy of a leaf's function (see leafOfCopy) is the leaf's function as well.
-			const wrapper = WeakMapMethods.get(trustedRootOwn.implWrappers, value) ?? (slothlet === null ? null : leafOfCopy(slothlet, value));
+			const wrapper = trustedRootOwn.implWrapperOf(value) ?? (slothlet === null ? null : leafOfCopy(slothlet, value));
 			if (wrapper) listPush((found ??= []), wrapper);
 			return;
 		}
@@ -2477,8 +2546,7 @@ function resolveSupplier(record, capture = null) {
 		const range = [];
 		for (const frame of framesOf(frames)) {
 			listPush(range, frame);
-			if ((frame.enter && StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) || frame.async || isRunnerFrame(frame))
-				return { range, complete: true };
+			if ((frame.enter && isFrameworkPath(frame.path)) || frame.async || isRunnerFrame(frame)) return { range, complete: true };
 		}
 		return { range, complete: !frames.truncated };
 	};
@@ -2492,7 +2560,7 @@ function resolveSupplier(record, capture = null) {
 		let leafSeen = false;
 		for (let index = 0; index < range.length; index++) {
 			const frame = range[index];
-			if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) continue;
+			if (isFrameworkPath(frame.path)) continue;
 			if (frame.async || isRunnerFrame(frame)) break;
 			// Code compiled by someone, under whatever location it chose: it cannot be anyone's own.
 			if (frame.evaluated || isForeignScript(frame) || (conflicts == null ? undefined : SetMethods.has(conflicts, frame.key)))
@@ -2566,8 +2634,7 @@ function resolveSupplier(record, capture = null) {
 		const deeper = collect(runtime_captureFrames(80));
 		answer = decide(deeper);
 		// Still cut short: the leaf's own frames, as far as they were read, decide.
-		if (answer === undefined)
-			answer = ArrayMethods.some(deeper.range, (frame) => !StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) ? leaf : fallback;
+		if (answer === undefined) answer = ArrayMethods.some(deeper.range, (frame) => !isFrameworkPath(frame.path)) ? leaf : fallback;
 	}
 	if (answer === AUTHORED) return authored;
 	return answer === leaf ? null : runtime_supplierAnswer(record, answer);
@@ -2596,7 +2663,7 @@ function runtime_outerCallers(frames, index, slothlet = null, throughOwnEntry = 
 	for (const frame of framesOf(frames)) {
 		position++;
 		if (position <= index) continue;
-		if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+		if (isFrameworkPath(frame.path)) {
 			if (frame.enter) {
 				if (!throughOwnEntry || passedCode) break;
 				throughOwnEntry = false;
@@ -2681,7 +2748,7 @@ function runtime_topLevelRunning(record) {
 		let helper = null;
 		for (const frame of framesOf(frames)) {
 			index++;
-			if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+			if (isFrameworkPath(frame.path)) {
 				if (frame.enter) {
 					if (passedOwnEntry || passedCode) return helper ? helperFlow(helper) : null;
 					passedOwnEntry = true;
@@ -2792,7 +2859,7 @@ function runtime_outerHelperModules(frames, index, slothlet) {
 	for (const frame of framesOf(frames)) {
 		position++;
 		if (position <= index) continue;
-		if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+		if (isFrameworkPath(frame.path)) {
 			if (frame.enter) {
 				if (passedOwnEntry || passedCode) break;
 				passedOwnEntry = true;
@@ -2833,7 +2900,7 @@ function runtime_madeCodeDefiner(record) {
 	// Slothlet's own frames are passed over by their path and what they enter alone, so they are read no further.
 	for (const frame of framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames)) {
 		index++;
-		if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+		if (isFrameworkPath(frame.path)) {
 			if (frame.enter) return undefined;
 			continue;
 		}
@@ -3191,11 +3258,7 @@ function runtime_packageRootOf(path) {
 function recordInstanceOwner(slothlet) {
 	if (!isNode) return;
 	for (const frame of framesOf(runtime_captureFrames(32))) {
-		if (
-			StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/") ||
-			StringMethods.startsWith(frame.path, "node:") ||
-			SetMethods.has(PACKAGE_ENTRIES, frame.path)
-		)
+		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:") || SetMethods.has(PACKAGE_ENTRIES, frame.path))
 			continue;
 		if (frame.evaluated) return;
 		const root = runtime_packageRootOf(frame.path);
@@ -3328,7 +3391,7 @@ function runtime_registeredScript(entry, called = false) {
 	let runner = null;
 	for (const frame of framesOf(frames)) {
 		if (!own) {
-			if (called && StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) continue;
+			if (called && isFrameworkPath(frame.path)) continue;
 			own = frame;
 			continue;
 		}
@@ -3337,14 +3400,7 @@ function runtime_registeredScript(entry, called = false) {
 		runner = frame;
 		break;
 	}
-	if (
-		!own?.hash ||
-		!own.key ||
-		own.evaluated ||
-		StringMethods.startsWith(own.path, FRAMEWORK_DIR + "/") ||
-		StringMethods.startsWith(own.path, "node:")
-	)
-		return null;
+	if (!own?.hash || !own.key || own.evaluated || isFrameworkPath(own.path) || StringMethods.startsWith(own.path, "node:")) return null;
 	if (!runner?.hash || runner.evaluated || StringMethods.startsWith(runner.path, "node:")) return null;
 	const runnerRoot = runtime_packageRootOf(runner.path);
 	if (!runnerRoot || !SetMethods.has(VITE_RUNNERS, runtime_packageName(runnerRoot)) || !runtime_runsFileSource(runner)) return null;
@@ -4275,34 +4331,49 @@ function runtime_fileModuleOf(leaves) {
  * loading.wrapper(); // null while the file loads, then the node at `sync`
  */
 function createModuleLoad(slothlet, filePath, moduleID) {
-	let record = null;
-	// The instance, until it shuts down (see releaseModuleLoads): the load outlives it wherever Node keeps the file's
-	// module, which is for as long as the process runs, so the load lets go of it then.
-	let owner = slothlet;
+	// The instance, weakly, until it shuts down (see releaseModuleLoads): the load outlives it wherever Node keeps the
+	// file's module, which is for as long as the process runs, so the load lets go of it then, and an instance dropped
+	// without shutting down is collected all the same.
+	let owner = slothlet === null || slothlet === undefined ? null : new WeakRef(slothlet);
+	const ownerNow = () => (owner === null ? null : (WeakRefMethods.deref(owner) ?? null));
+	// The call record the load's code runs under: kept while the module stays the same node. Held weakly, pinned to the
+	// node it stands for, so the load keeps no node (and through it no instance) alive.
+	let recordRef = null;
+	let pins = new WeakMap();
 	const loading = {
-		slothlet,
+		get slothlet() {
+			return ownerNow();
+		},
+		set slothlet(value) {
+			owner = value === null || value === undefined ? null : new WeakRef(value);
+		},
 		filePath,
 		moduleID: moduleID ?? null,
 		// The context the instance runs in now: a reload moves it to a new ID once that ID's context is set up.
 		instanceID() {
-			const instances = owner?.contextManager?.instances;
+			const instance = ownerNow();
+			const instances = instance?.contextManager?.instances;
 			if (!instances?.has) return null;
-			const current = owner.instanceID;
+			const current = instance.instanceID;
 			return current && MapMethods.has(instances, current) ? current : null;
 		},
 		wrapper() {
-			if (typeof filePath !== "string" || owner === null || !runtime_instanceRuns(owner)) return null;
-			const leaves = runtime_leavesAtFile(owner, toComparablePath(filePath), null, moduleID || null);
+			const instance = ownerNow();
+			if (typeof filePath !== "string" || instance === null || !runtime_instanceRuns(instance)) return null;
+			const leaves = runtime_leavesAtFile(instance, toComparablePath(filePath), null, moduleID || null);
 			if (!leaves.length) return null;
 			const narrowed = runtime_fileModuleOf(leaves);
 			return narrowed.length === 1 ? narrowed[0] : null;
 		},
-		// The call record the load's code runs under: kept while the module stays the same node.
 		record() {
 			const wrapper = loading.wrapper();
 			if (!wrapper) return null;
-			if (record?.wrapper !== wrapper)
+			let record = recordRef === null ? undefined : WeakRefMethods.deref(recordRef);
+			if (record?.wrapper !== wrapper) {
 				record = { wrapper, parent: null, flagged: false, ceiling: null, topLevel: true, file: filePath, moduleID: moduleID ?? null };
+				WeakMapMethods.set(pins, wrapper, record);
+				recordRef = new WeakRef(record);
+			}
 			return record;
 		}
 	};
@@ -4313,8 +4384,8 @@ function createModuleLoad(slothlet, filePath, moduleID) {
 	}
 	SetMethods.add(loads, () => {
 		owner = null;
-		record = null;
-		loading.slothlet = null;
+		recordRef = null;
+		pins = new WeakMap();
 	});
 	return loading;
 }
@@ -4356,7 +4427,7 @@ function releaseModuleLoads(slothlet) {
  */
 function loadOnStack(loads) {
 	for (const frame of framesOf(runtime_captureFrames(32))) {
-		if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+		if (isFrameworkPath(frame.path)) {
 			// A call slothlet entered is running: its code is the call's, not a load's.
 			if (frame.enter) return null;
 			continue;
@@ -4491,11 +4562,7 @@ function outerCallerCeiling(contextManager, instanceID, slothlet = null, origin 
 			// only slothlet's and Node's own frames on the stack, nothing runs the code, and it stays its definer's.
 			let running = false;
 			for (const frame of framesOf(runtime_captureFrames(FAR_FRAMES))) {
-				if (
-					!frame.evaluated &&
-					(StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/") || StringMethods.startsWith(frame.path, "node:"))
-				)
-					continue;
+				if (!frame.evaluated && (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:"))) continue;
 				running = true;
 				break;
 			}
@@ -4746,7 +4813,7 @@ function runningOutsideFlow(instanceID, owners, making = false) {
 		let leading = making;
 		let pastHook = false;
 		for (const frame of framesOf(frames)) {
-			if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+			if (isFrameworkPath(frame.path)) {
 				if (pastHook) leading = false;
 				if (frame.enter) {
 					ended = true;
@@ -4868,7 +4935,7 @@ function runtime_definerAt(frames, running) {
 	let helper = null;
 	for (const frame of framesOf(frames)) {
 		index++;
-		if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) continue;
+		if (isFrameworkPath(frame.path)) continue;
 		// A helper's code with no leaf's code calling it (the helper's function handed out as it is): the modules of the
 		// files that import it stand for it, all of them.
 		if (frame.async || isRunnerFrame(frame)) return helper ? (runtime_leafOfHelper(helper) ?? null) : null;
@@ -4951,7 +5018,7 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 	if (typeof loader?.loadingFile !== "function") return null;
 	if (importer !== null) return loader.loadingFile(toComparablePath(importer), runtime_frameModuleTag(importer));
 	for (const frame of framesOf(runtime_captureFrames(24))) {
-		if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/") || StringMethods.startsWith(frame.path, "node:")) continue;
+		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) return null;
 		const mount = runtime_frameModuleTag(frame.line);
 		return (
@@ -5091,7 +5158,7 @@ function runtime_jobLetGo(frames, slothlet) {
 			if (!syncEnded) {
 				// Slothlet's own code running the instance's (a trap it reads while it builds or settles something) began
 				// the job: it is no flow a module let go of.
-				if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+				if (isFrameworkPath(frame.path)) {
 					if (!frame.async) {
 						outermostOwn = false;
 						continue;
@@ -5107,13 +5174,7 @@ function runtime_jobLetGo(frames, slothlet) {
 				}
 			}
 			// The flows awaiting it: the innermost one that is someone's code says whose flow this is.
-			if (
-				!frame.async ||
-				!frame.path ||
-				StringMethods.startsWith(frame.path, "node:") ||
-				StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")
-			)
-				continue;
+			if (!frame.async || !frame.path || StringMethods.startsWith(frame.path, "node:") || isFrameworkPath(frame.path)) continue;
 			if (instanceCode(frame)) return true;
 			// A package a module loaded awaits it for that module; any other file's code is the host's.
 			return SetMethods.size(runtime_packageImportingLeaves(slothlet, frame.path)) > 0;
@@ -5876,7 +5937,7 @@ function runtime_runnerCopies(instanceID, file) {
 function runtime_indexCopy(slothlet, file, copy) {
 	const reference = new WeakRef(slothlet);
 	const add = (fn, key) => {
-		if (typeof fn !== "function" || WeakMapMethods.has(trustedRootOwn.implWrappers, fn) || WeakMapMethods.has(COPY_FUNCTIONS, fn)) return;
+		if (typeof fn !== "function" || trustedRootOwn.hasImplWrapper(fn) || WeakMapMethods.has(COPY_FUNCTIONS, fn)) return;
 		WeakMapMethods.set(COPY_FUNCTIONS, fn, { slothlet: reference, file, key });
 	};
 	const members = (holder, prefix) => {
@@ -5999,7 +6060,7 @@ function runtime_codeWritersOnStack(slothlet) {
 	const store = slothlet.contextManager?.als?.getStore?.();
 	const hostWork = store !== undefined && WeakMapMethods.get(HOST_WORK_STORES, store) === slothlet;
 	for (const frame of framesOf(runtime_captureFrames(48))) {
-		if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+		if (isFrameworkPath(frame.path)) {
 			if (hostWork && runtime_isHostWorkFrame(frame)) return [];
 			continue;
 		}
@@ -6095,7 +6156,7 @@ function runtime_foreignCodeRunning(record, capture = null) {
 		// Slothlet's own frames are passed over by their path and what they enter alone, so they are read no further.
 		for (const frame of framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames)) {
 			index++;
-			if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+			if (isFrameworkPath(frame.path)) {
 				if (frame.enter) return null;
 				builtinSince = false;
 				continue;
@@ -6180,7 +6241,7 @@ function runtime_unaccountedInside(record) {
 	// The frames that decide sit near the top of the stack: the capture is widened only when it was cut short first.
 	const decide = (frames) => {
 		for (const frame of framesOf(frames)) {
-			if (StringMethods.startsWith(frame.path, FRAMEWORK_DIR + "/")) {
+			if (isFrameworkPath(frame.path)) {
 				if (frame.enter) return null;
 				continue;
 			}
@@ -6556,6 +6617,8 @@ const guarded_isLeafFileFunction = guardInternal(isLeafFileFunction, "isLeafFile
 const guarded_registerLeafFile = guardInternal(registerLeafFile, "registerLeafFile", import.meta.url);
 /** @type {typeof runtime_loadingFileRunning} */
 const guarded_runtime_loadingFileRunning = guardInternal(runtime_loadingFileRunning, "runtime_loadingFileRunning", import.meta.url);
+/** @type {typeof runtime_acceptedRegistryPath} */
+const guarded_runtime_acceptedRegistryPath = guardInternal(runtime_acceptedRegistryPath, "runtime_acceptedRegistryPath", import.meta.url);
 /** @type {typeof runtime_codeWritersOnStack} */
 const guarded_runtime_codeWritersOnStack = guardInternal(runtime_codeWritersOnStack, "runtime_codeWritersOnStack", import.meta.url);
 export {
@@ -6589,6 +6652,7 @@ export {
 	guarded_frameDefiner as frameDefiner,
 	guarded_isLeafFileFunction as isLeafFileFunction,
 	guarded_registerLeafFile as registerLeafFile,
+	guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath,
 	guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack,
 	guarded_runtime_loadingFileRunning as runtime_loadingFileRunning
 };

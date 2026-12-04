@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:09-08:00 (1796146629)
+ *	@Last modified time: 2026-12-03T01:14:06-08:00 (1796289246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,8 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -67,6 +69,12 @@ import { INSTANCE_FIELD } from "#helpers/flow-stores";
 import { anyRunOpen } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/rules");
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
 
 /**
@@ -125,6 +133,7 @@ let trustedRootOwn,
 	isArrayIndex,
 	SlothletTypeError,
 	RESTART_FORWARD_TRAPS,
+	setResyncStaleTargets,
 	UnifiedWrapper,
 	resolveWrapper,
 	registeredWrapper,
@@ -392,7 +401,23 @@ function frameworkViewOf(member, slothlet, reader, path) {
 	// Once the instance has shut down, the view reads, lists, describes, calls and changes nothing: it is only ever handed
 	// to module code.
 	const refuseEnded = () => refuseEndedAccess(slothlet, reader);
-	const view = new NativeProxy(member, {
+	// A brand call on a view of a namespace member that is a built-in data object runs the language's member on it as
+	// the reader, as a use of the view does; a member that changes it is a change to the namespace at its path. What it
+	// hands back (a result, an iterator's steps, what a callback is handed) is a view at the member's path, as the view's
+	// own reads hand out what the member holds, and the member itself is the view; a view passed in is the member it
+	// stands for.
+	const brandRoute = () =>
+		objectRoute({
+			raw: () => member,
+			gate: (_prop, access) => {
+				refuseEnded();
+				if (access !== "read" && access !== "arg0-read") refuseChange(null);
+			},
+			crossIn: (args) => mapList(args, unwrap),
+			held: (value) => frameworkViewOf(value, slothlet, reader, path),
+			around: asReader
+		});
+	const viewHandler = {
 		get(target, prop) {
 			refuseEnded();
 			return asReader(() => {
@@ -478,7 +503,8 @@ function frameworkViewOf(member, slothlet, reader, path) {
 			refuseEnded();
 			return Reflect.isExtensible(target);
 		}
-	});
+	};
+	const view = standsForData(member) ? enrollFront(member, viewHandler, brandRoute) : new NativeProxy(member, viewHandler);
 	WeakMapMethods.set(byReader, reader, view);
 	WeakMapMethods.set(FRAMEWORK_VIEW_TARGETS, view, member);
 	return view;
@@ -1337,7 +1363,7 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
  */
 function memberHoldsCode(member, depth, budget) {
 	if (member === null || (typeof member !== "object" && typeof member !== "function")) return false;
-	if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, member) || isSharedValue(member)) return false;
+	if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, engineOf(member)) || isSharedValue(member)) return false;
 	if (util.types.isProxy(member)) return true;
 	if (typeof member === "function") return !isBuiltinFunction(member);
 	return holdsCode(member, depth - 1, budget);
@@ -1362,7 +1388,7 @@ function memberHoldsCode(member, depth, budget) {
  */
 function gateLeafCopy(slothlet, original, args, thisArg, ownToo = false) {
 	if (typeof original !== "function" || !slothlet?.handlers?.permissionManager?.isEnabled?.()) return;
-	const leaf = WeakMapMethods.get(trustedRootOwn.implWrappers, original);
+	const leaf = trustedRootOwn.implWrapperOf(original);
 	if (leaf !== undefined) {
 		if (ownToo && WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf) && leaf.____slothlet === slothlet)
 			enforcePermission(leaf, args, false, null, null, null, thisArg);
@@ -2046,6 +2072,9 @@ function hostChangeNode(wrapper) {
 	const slothlet = wrapper.____slothlet;
 	const internal = wrapper.____slothletInternal;
 	if (internal.invalid === true || internal.removed === true) return 0;
+	// The framework's own write onto the node (a copy's build carrying what was written into the tree it copies) is never
+	// the host's, whichever run the code running is in (a build is told apart in hostOnInstance as well).
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return 0;
 	// The framework's own namespace (`api.slothlet`) is the run's, as the root reads it (see hostRootTraps).
 	const apiPath = internal.apiPath;
 	if (typeof apiPath !== "string" || apiPath === "" || apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet.")) return 0;
@@ -2092,6 +2121,35 @@ function noteNodeChange(wrapper, trap, propChain, b, c) {
  * @example
  * new Proxy(target, withRestartForwarding({ get, apply }, wrapper));
  */
+
+/**
+ * Whether the wrapper belongs to a tree a copy built for a run that is gone (see `Slothlet#ownTree`): the copy was torn
+ * down with its run or token, so nothing reads through the tree but what the host kept (#1141). A node of such a tree
+ * stands for the instance's object at its path, and its sealed target is brought back in step with what it forwards to.
+ * A tree a copy replaced by a newer one of its own — a restart, a reload, a copy of a start tree — keeps the shape it
+ * was left with (#504), and one a copy still holds answers for itself (see `Slothlet#_treeTorn`).
+ * @param {UnifiedWrapper} wrapper - The wrapper.
+ * @returns {boolean} True when the tree is torn.
+ * @private
+ */
+function tearingTree(wrapper) {
+	return wrapper.____slothlet._treeTorn?.(wrapper.____slothletInternal.epoch) === true;
+}
+
+/**
+ * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
+ * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
+ * original traps run unchanged; the check is one epoch comparison per trap.
+ *
+ * @param {object} handler - The proxy handler (as passed to `new Proxy`).
+ * @param {UnifiedWrapper} wrapper - The wrapper whose epoch decides staleness.
+ * @param {string[]} [propChain=[]] - Property chain below the wrapper (waiting proxies).
+ * @returns {object} The wrapped handler.
+ * @private
+ *
+ * @example
+ * new Proxy(target, withRestartForwarding({ get, apply }, wrapper));
+ */
 function withRestartForwarding(handler, wrapper, propChain = []) {
 	const wrapped = {};
 	for (let ofIndex = 0, ofList = Objects.entries(handler); ofIndex < ofList.length; ofIndex++) {
@@ -2099,6 +2157,10 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			trap = ofEntry[0],
 			original = ofEntry[1];
 		const forward = RESTART_FORWARD_TRAPS[trap];
+		// Only these two answer the sealed target's own keys and descriptors, so only they bring it back in step with
+		// what they forward to before answering: a node of a torn tree answers the instance's object at its path as far
+		// as the proxy invariants allow (#1141); a node a restart replaced keeps the shape it was left with (#504).
+		const resyncs = trap === "ownKeys" || trap === "getOwnPropertyDescriptor";
 		// Fixed arity (no rest/spread): these traps sit on every property access and call, so the
 		// common, non-stale path must not allocate. No trap takes more than four arguments.
 		const answer = function slothlet_restartForwardingAnswer(a, b, c, d) {
@@ -2107,7 +2169,16 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				handedAccessKey = null;
 				handedAccess = null;
 				rulesShared.handedEntry = null;
-				return forward(wrapper.___resolveRestartTarget(propChain), a, b, c, d);
+				const live = wrapper.___resolveRestartTarget(propChain);
+				if (resyncs) {
+					setResyncStaleTargets(tearingTree(wrapper));
+					try {
+						return forward(live, a, b, c, d);
+					} finally {
+						setResyncStaleTargets(false);
+					}
+				}
+				return forward(live, a, b, c, d);
 			}
 			return FunctionMethods.call(original, handler, a, b, c, d);
 		};
@@ -2135,7 +2206,9 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				kind === 1,
 				() => answer(a, b, c, d),
 				(node) => Reflect[trap](node, b, c),
-				parts
+				parts,
+				trap,
+				c
 			);
 		};
 	}
@@ -2309,6 +2382,7 @@ export function RulesLayer(Base) {
 					behindPinnedCode = methods.root.behindPinnedCode;
 					rootGate = methods.root.gate;
 					RESTART_FORWARD_TRAPS = methods.waiting.RESTART_FORWARD_TRAPS;
+					setResyncStaleTargets = methods.waiting.setResyncStaleTargets;
 					checkedStandIn = methods.waiting.checkedStandIn;
 					ACTING_FOR = methods.uw.ACTING_FOR;
 					frameDefiner = methods.uw.frameDefiner;

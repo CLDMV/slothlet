@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:14-08:00 (1796146634)
+ *	@Last modified time: 2026-12-02T03:55:13-08:00 (1796212513)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,20 +43,30 @@
  * @internal
  */
 import {
+	ArrayBuffer,
 	ArrayBufferMethods,
 	ArrayMethods,
 	Arrays,
+	BigInt64Array,
+	BigUint64Array,
 	DataView,
 	Date,
 	EventTarget,
+	Float16Array,
+	Float32Array,
+	Float64Array,
 	FunctionMethods,
 	functionSource,
+	Int16Array,
+	Int32Array,
+	Int8Array,
 	IteratorMethods,
 	listPush,
 	Map,
 	MapMethods,
 	mapEntries,
 	NativeProxy,
+	Number,
 	Objects,
 	Promise,
 	PrototypeFunctions,
@@ -66,9 +76,14 @@ import {
 	Set,
 	SetMethods,
 	setValues,
+	SharedArrayBuffer,
 	StringMethods,
 	Symbol,
 	TypedArrayMethods,
+	Uint16Array,
+	Uint32Array,
+	Uint8Array,
+	Uint8ClampedArray,
 	WeakMap,
 	WeakMapMethods
 } from "#helpers/intrinsics";
@@ -509,6 +524,10 @@ export function closeRunSnapshot(snap) {
 	snap.builtins = new WeakMap();
 	snap.builtinList = [];
 	snap.promises = new WeakMap();
+	// The tree the run started on is read through no more once it is closed, and its copies and views reach it (a copy
+	// is keyed to the snapshot that made it, a view reads through it): dropped, so a copy or view something kept holds
+	// does not keep the tree — and with it the instance — alive (#981).
+	snap.root = null;
 }
 
 /**
@@ -940,6 +959,91 @@ function inherits(value, ctor) {
 }
 
 /**
+ * The typed array classes by the name a typed array's tag gives (an engine without `Float16Array` has no entry for it).
+ * @type {Readonly<Record<string, Function>>}
+ * @private
+ */
+const TYPED_ARRAYS = Objects.freeze({
+	__proto__: null,
+	Int8Array,
+	Uint8Array,
+	Uint8ClampedArray,
+	Int16Array,
+	Uint16Array,
+	Int32Array,
+	Uint32Array,
+	...(Float16Array === undefined ? {} : { Float16Array }),
+	Float32Array,
+	Float64Array,
+	BigInt64Array,
+	BigUint64Array
+});
+
+/**
+ * Whether a buffer is a `SharedArrayBuffer`, told by its slots.
+ * @param {object} buffer - An `ArrayBuffer` or `SharedArrayBuffer`.
+ * @returns {boolean} True for shared memory.
+ * @private
+ */
+function isSharedBuffer(buffer) {
+	return SharedArrayBuffer !== undefined && brand(PrototypeFunctions.SharedArrayBuffer.byteLength, buffer);
+}
+
+/**
+ * The bytes `start` to `end` of a buffer, in a new buffer of the same kind: shared memory is copied into new shared
+ * memory, as `SharedArrayBuffer.prototype.slice` makes it, so what the language allows only on shared memory (`Atomics.wait`)
+ * still works on a copy of it.
+ * @param {object} buffer - An `ArrayBuffer` or `SharedArrayBuffer`.
+ * @param {number} start - The first byte.
+ * @param {number} end - The byte after the last.
+ * @returns {object} The new buffer.
+ * @private
+ */
+function bytesCopy(buffer, start, end) {
+	return isSharedBuffer(buffer)
+		? FunctionMethods.call(PrototypeFunctions.SharedArrayBuffer.slice, buffer, start, end)
+		: ArrayBufferMethods.slice(buffer, start, end);
+}
+
+/**
+ * A copy of an `ArrayBuffer`, as plain JavaScript would make one to stand for it: a resizable buffer's copy is
+ * resizable to the same `maxByteLength` (the constructor's second argument), any other is `slice(0)`.
+ * @param {ArrayBuffer} raw - The buffer.
+ * @returns {ArrayBuffer} The copy.
+ * @private
+ */
+function bufferCopy(raw) {
+	const resizable = PrototypeFunctions.ArrayBuffer.resizable;
+	const detached = PrototypeFunctions.ArrayBuffer.detached;
+	// A detached buffer is copied as `slice` copies it: refused, with the language's own error.
+	if (
+		typeof resizable !== "function" ||
+		!FunctionMethods.call(resizable, raw) ||
+		(typeof detached === "function" && FunctionMethods.call(detached, raw))
+	)
+		return ArrayBufferMethods.slice(raw, 0);
+	const length = FunctionMethods.call(PrototypeFunctions.ArrayBuffer.byteLength, raw);
+	const copy = new ArrayBuffer(length, { maxByteLength: FunctionMethods.call(PrototypeFunctions.ArrayBuffer.maxByteLength, raw) });
+	TypedArrayMethods.set(new Uint8Array(copy), new Uint8Array(raw));
+	return copy;
+}
+
+/**
+ * A copy of a typed array: `slice()`, except that a view of shared memory is copied into new shared memory (see
+ * {@link bytesCopy}).
+ * @param {object} raw - The typed array.
+ * @returns {object} The copy.
+ * @private
+ */
+function typedCopy(raw) {
+	const buffer = FunctionMethods.call(PrototypeFunctions.TypedArray.buffer, raw);
+	const Kind = TYPED_ARRAYS[FunctionMethods.call(PrototypeFunctions.TypedArray.toStringTag, raw)];
+	if (Kind === undefined || !isSharedBuffer(buffer)) return TypedArrayMethods.slice(raw);
+	const offset = FunctionMethods.call(PrototypeFunctions.TypedArray.byteOffset, raw);
+	return new Kind(bytesCopy(buffer, offset, offset + FunctionMethods.call(PrototypeFunctions.TypedArray.byteLength, raw)));
+}
+
+/**
  * A shallow copy of an object's own state, keeping its prototype: a built-in of the same kind holding the same entries,
  * or an object holding the same own members (data members as values, accessors as they are), each with the attributes
  * it has, and closed to new members when the object is.
@@ -961,12 +1065,12 @@ export function shallowCopy(raw, prototype = Reflect.getPrototypeOf(raw)) {
 	else if (kind === "regexp") {
 		copy = new RegExp(raw);
 		copy.lastIndex = raw.lastIndex;
-	} else if (kind === "typed") copy = TypedArrayMethods.slice(raw);
-	else if (kind === "buffer") copy = ArrayBufferMethods.slice(raw, 0);
+	} else if (kind === "typed") copy = typedCopy(raw);
+	else if (kind === "buffer") copy = bufferCopy(raw);
 	else if (kind === "dataview") {
 		const offset = FunctionMethods.call(PrototypeFunctions.DataView.byteOffset, raw);
 		const length = FunctionMethods.call(PrototypeFunctions.DataView.byteLength, raw);
-		copy = new DataView(ArrayBufferMethods.slice(FunctionMethods.call(PrototypeFunctions.DataView.buffer, raw), offset, offset + length));
+		copy = new DataView(bytesCopy(FunctionMethods.call(PrototypeFunctions.DataView.buffer, raw), offset, offset + length));
 	} else if (Arrays.isArray(raw)) copy = [];
 	else copy = Objects.create(prototype);
 	if (Reflect.getPrototypeOf(copy) !== prototype) Reflect.setPrototypeOf(copy, prototype);
@@ -1594,14 +1698,31 @@ function makeBuiltinCopy(snap, raw, source) {
 			const described = Reflect.getOwnPropertyDescriptor(source, keys[index]);
 			if (described !== undefined) Reflect.defineProperty(copy, keys[index], { __proto__: null, ...described });
 		}
-		if (!Reflect.isExtensible(source)) Reflect.preventExtensions(copy);
 	}
+	// A view over an object the instance closed before the run starts closed; so does a copy of one (see
+	// `shallowCopy`, which takes the source's closing as it copies its members). A `Map` or `Set` copy is built new, so
+	// it takes the closing here: the run reads it closed, as plain JS reads the source, and may still change its
+	// entries, as a closing of a `Map`'s or `Set`'s own never stopped.
+	if (!Reflect.isExtensible(source)) Reflect.preventExtensions(copy);
 	WeakMapMethods.set(OWN_BUILTINS, copy, snap);
 	WeakMapMethods.set(snap.created, copy, snap.clock);
 	WeakMapMethods.set(snap.origins, copy, raw);
 	WeakMapMethods.set(snap.builtins, raw, copy);
 	listPush(snap.builtinList, copy);
 	return copy;
+}
+
+/**
+ * The object a run's own copy of a built-in (see {@link builtinCopy}) was made from, followed out to the instance's:
+ * what the copy stands for. Undefined for anything that is no run's copy.
+ * @param {*} value - A value.
+ * @returns {object|undefined} The object.
+ * @internal
+ */
+export function builtinOrigin(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
+	const snap = WeakMapMethods.get(OWN_BUILTINS, value);
+	return snap === undefined ? undefined : WeakMapMethods.get(snap.origins, value);
 }
 
 /**
@@ -1654,6 +1775,12 @@ function privateMethod(view, raw, fn) {
 /**
  * The run's view of a plain object, an array or a class instance it reached through a raw value: reads answer the
  * object as of the run's start (or the run's own copy, once the run changed it), and writes go to the run's own copy.
+ *
+ * The view takes a closing (`Object.preventExtensions`, `seal`, `freeze`) as a plain object does: the run's own copy of
+ * the object is closed as the run's other writes close it, and the view's empty shell is closed with it — every own
+ * key of the copy is defined on the shell first, with the values reads hand out, so the view's own answers (its keys,
+ * descriptors and extensibility) are the shell's own from then on, as a Proxy invariant needs. A view of an object the
+ * instance closed before the run starts out closed the same way, on its first extensibility or descriptor read.
  * @param {RunSnapshot} snap - The run.
  * @param {object} raw - The object.
  * @returns {object} The view.
@@ -1665,6 +1792,65 @@ export function viewOf(snap, raw) {
 	if (view !== undefined) return view;
 	const shell = Arrays.isArray(raw) ? [] : Objects.create(Reflect.getPrototypeOf(raw));
 	const hidden = declaresPrivate(raw);
+	/**
+	 * Close the shell the way the content it reads stands: the run's own copy of the object takes the closing (as the
+	 * run's other writes make it), and the copy's own members are defined on the shell, with the values reads hand out
+	 * (memoized per raw value, so a non-writable, non-configurable one is handed out as the same object every time),
+	 * before the shell is closed.
+	 * @returns {void}
+	 */
+	const closeShell = () => {
+		if (!Reflect.isExtensible(shell)) return;
+		const copy = ownCopy(snap, raw);
+		// The run's own copy takes the closing, as the run's other closings close it: its keys are the shell's from
+		// then on, so nothing can be written past either.
+		if (Reflect.isExtensible(copy)) Reflect.preventExtensions(copy);
+		Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(copy));
+		for (let index = 0, keys = Reflect.ownKeys(copy); index < keys.length; index++) {
+			const described = Reflect.getOwnPropertyDescriptor(copy, keys[index]);
+			if (described === undefined) continue;
+			if ("value" in described)
+				described.value =
+					hidden && typeof described.value === "function" ? privateMethod(view, raw, described.value) : handOutRaw(snap, described.value);
+			Reflect.defineProperty(shell, keys[index], described);
+		}
+		Reflect.preventExtensions(shell);
+	};
+	/**
+	 * Close the shell when the content the view reads stands closed, so the view's answers are its shell's own: a view
+	 * of an object the instance closed before the run starts out closed, as plain JS reads it.
+	 * @returns {void}
+	 */
+	const closeAsContent = () => {
+		if (Reflect.isExtensible(shell) && !Reflect.isExtensible(rawContent(snap, raw))) closeShell();
+	};
+	/**
+	 * Bring a closed shell's own member back in step with the run's copy after a write the view took: the copy holds
+	 * the member as the write left it, and the shell answers what the copy holds — a Proxy-invariant TypeError would
+	 * follow from a stale one, once the closing fixed it (a `seal`, then a write, then a `freeze`: the freeze's own
+	 * definition carries no value, so the shell would freeze the stale one and every later read of it would throw).
+	 * A write to an array's `length` drops the indices past it, which the shell drops too.
+	 * @param {object} copy - The run's own copy the write was made on.
+	 * @param {string|symbol} prop - The member the write touched.
+	 * @returns {void}
+	 */
+	const syncClosedMember = (copy, prop) => {
+		if (Arrays.isArray(shell) && prop === "length") {
+			const length = Reflect.get(copy, "length");
+			const keys = Reflect.ownKeys(shell);
+			for (let index = 0; index < keys.length; index++) {
+				const key = keys[index];
+				if (typeof key === "string" && key !== "length" && RegExpMethods.test(/^\d+$/, key) && Number(key) >= length)
+					Reflect.deleteProperty(shell, key);
+			}
+		}
+		const described = Reflect.getOwnPropertyDescriptor(copy, prop);
+		if (described === undefined) return;
+		if ("value" in described)
+			described.value =
+				hidden && typeof described.value === "function" ? privateMethod(view, raw, described.value) : handOutRaw(snap, described.value);
+		Reflect.defineProperty(shell, prop, described);
+	};
 	view = new NativeProxy(shell, {
 		__proto__: null,
 		get: (_t, prop) => {
@@ -1672,16 +1858,35 @@ export function viewOf(snap, raw) {
 			if (hidden && typeof value === "function") return privateMethod(view, raw, value);
 			return handOutRaw(snap, value);
 		},
-		set: (_t, prop, value) => Reflect.set(ownCopy(snap, raw), prop, unwrapFor(snap, value)),
+		set: (_t, prop, value) => {
+			const copy = ownCopy(snap, raw);
+			const written = Reflect.set(copy, prop, unwrapFor(snap, value));
+			// A closed shell answers the copy's members: the write is brought onto it, so its answers stay in step.
+			if (written && !Reflect.isExtensible(shell)) syncClosedMember(copy, prop);
+			return written;
+		},
 		has: (_t, prop) => Reflect.has(rawContent(snap, raw), prop),
-		deleteProperty: (_t, prop) => Reflect.deleteProperty(ownCopy(snap, raw), prop),
-		defineProperty: (_t, prop, descriptor) =>
-			Reflect.defineProperty(
-				ownCopy(snap, raw),
+		deleteProperty: (_t, prop) => {
+			const deleted = Reflect.deleteProperty(ownCopy(snap, raw), prop);
+			// A closed shell answers the copy's members: a deletion it takes is mirrored, so its answers stay in step.
+			if (deleted && !Reflect.isExtensible(shell)) Reflect.deleteProperty(shell, prop);
+			return deleted;
+		},
+		defineProperty: (_t, prop, descriptor) => {
+			const copy = ownCopy(snap, raw);
+			const defined = Reflect.defineProperty(
+				copy,
 				prop,
 				"value" in descriptor ? { __proto__: null, ...descriptor, value: unwrapFor(snap, descriptor.value) } : descriptor
-			),
+			);
+			// A closed shell answers the copy's members: the copy's full resulting descriptor is brought onto it — the
+			// value with it, which the incoming descriptor may not carry (a `freeze`'s per-key definition carries none,
+			// and the shell must freeze the value the copy holds, not the stale one).
+			if (defined && !Reflect.isExtensible(shell)) syncClosedMember(copy, prop);
+			return defined;
+		},
 		ownKeys: (target) => {
+			closeAsContent();
 			const keys = Reflect.ownKeys(rawContent(snap, raw));
 			// The shell is an array only for an array, whose content (it or a copy of it) always holds `length`; added
 			// should it not, since a Proxy over an array must report it.
@@ -1690,18 +1895,40 @@ export function viewOf(snap, raw) {
 			return keys;
 		},
 		getOwnPropertyDescriptor: (target, prop) => {
+			closeAsContent();
 			const described = Reflect.getOwnPropertyDescriptor(rawContent(snap, raw), prop);
 			if (described === undefined) return undefined;
 			if (Arrays.isArray(target) && prop === "length") {
+				// A closed shell's `length` is its own answer: assigning it would throw once the closing fixed it, and
+				// the shell's `length` is kept in step with the copy's by the writes the view took.
+				if (!Reflect.isExtensible(target)) return Reflect.getOwnPropertyDescriptor(target, prop);
 				target.length = described.value;
 				return Reflect.getOwnPropertyDescriptor(target, prop);
 			}
 			if ("value" in described) described.value = handOutRaw(snap, described.value);
+			// A closed shell holds the copy's members as the copy holds them: the attributes are answered as they stand,
+			// and the shell holds the same ones. While it is open none of the copy's members is fixed on it, so every
+			// descriptor is answered configurable, as a read of a plain object's is.
+			if (!Reflect.isExtensible(target)) return described;
 			described.configurable = true;
 			return described;
 		},
+		isExtensible: () => {
+			closeAsContent();
+			return Reflect.isExtensible(shell);
+		},
+		preventExtensions: () => {
+			closeShell();
+			return true;
+		},
 		getPrototypeOf: () => Reflect.getPrototypeOf(rawContent(snap, raw)),
-		setPrototypeOf: (_t, prototype) => Reflect.setPrototypeOf(ownCopy(snap, raw), prototype)
+		setPrototypeOf: (_t, prototype) => {
+			const changed = Reflect.setPrototypeOf(ownCopy(snap, raw), prototype);
+			// A closed shell answers the copy's prototype (a Proxy invariant once it is closed): it takes the change the
+			// copy took.
+			if (changed && !Reflect.isExtensible(shell)) Reflect.setPrototypeOf(shell, prototype);
+			return changed;
+		}
 	});
 	view = markView(view);
 	WeakMapMethods.set(RAW_VIEWS, view, { snap, raw });

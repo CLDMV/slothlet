@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:44:30-08:00 (1796049870)
+ *	@Last modified time: 2026-12-02T16:57:10-08:00 (1796259430)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,7 @@
 
 import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { ComponentBase } from "#factories/component-base";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { identityCeilings } from "#handlers/trusted-root";
@@ -46,7 +47,6 @@ import {
 	MapMethods,
 	mapValues,
 	NativeObject,
-	NativeProxy,
 	Objects,
 	parseInt,
 	promiseAll,
@@ -65,6 +65,9 @@ import {
 	WeakMap,
 	WeakMapMethods
 } from "#helpers/intrinsics";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { delegateFront } = brandRecordInternals("lib/handlers/version-manager");
 const { markFrameworkInternal, registerVersionDispatcher } = frameworkInternalsInternals("lib/handlers/version-manager");
 
 // `util.inspect` is reached only from the Node-only custom-inspect handlers; in a browser the
@@ -1397,7 +1400,8 @@ export class VersionManager extends ComponentBase {
 		};
 
 		let dispatcherProxy;
-		dispatcherProxy = new NativeProxy(target, handlers);
+		// A brand call on the dispatcher goes to the node of the version it resolves to now, as every other access does.
+		dispatcherProxy = delegateFront(target, handlers, () => resolveVersionedWrapper() ?? undefined);
 		// The mounted value is the proxy; brand it too so a merge/detection recognizes the dispatcher
 		// by identity (#283) rather than by reading its marker through the gated getTrap.
 		markFrameworkInternal(dispatcherProxy);
@@ -1469,6 +1473,10 @@ export class VersionManager extends ComponentBase {
 		const mounting = PromiseMethods.then(
 			previous ? PromiseMethods.then(previous, mount, mount) : mount(),
 			() => {
+				// A dispatcher mounted is a member the tree answers by: the host's fronts cache what they stand for by
+				// the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run). A manager built
+				// over a stand-in for the instance (as the integration suites do) has no fronts to bump.
+				this.slothlet._bumpFrontEpoch?.();
 				if (MapMethods.get(this.#dispatcherMounts, logicalPath) === mounting) MapMethods.delete(this.#dispatcherMounts, logicalPath);
 			},
 			(error) => {
@@ -1508,6 +1516,10 @@ export class VersionManager extends ComponentBase {
 		};
 		const previous = MapMethods.get(this.#dispatcherMounts, logicalPath);
 		const removing = PromiseMethods.then(previous ? PromiseMethods.then(previous, remove, remove) : remove(), () => {
+			// A dispatcher removed is a member the tree answered by: the host's fronts cache what they stand for by the
+			// tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run). A manager built over a
+			// stand-in for the instance (as the integration suites do) has no fronts to bump.
+			this.slothlet._bumpFrontEpoch?.();
 			if (MapMethods.get(this.#dispatcherMounts, logicalPath) === removing) MapMethods.delete(this.#dispatcherMounts, logicalPath);
 		});
 		MapMethods.set(this.#dispatcherMounts, logicalPath, removing);
