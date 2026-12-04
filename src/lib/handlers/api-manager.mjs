@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:07-08:00 (1796146627)
+ *	@Last modified time: 2026-12-01T21:27:24-08:00 (1796189244)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3602,8 +3602,14 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
-		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+		try {
+			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+		} finally {
+			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
+			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
+			this.slothlet?._bumpFrontEpoch();
+		}
 	}
 
 	/**
@@ -5216,8 +5222,14 @@ export class ApiManager extends ComponentBase {
 	 * await manager.removeApiComponent("plugins-core", { scopedApiPath: "plugins.tools" }); // just that node
 	 */
 	async removeApiComponent(pathOrModuleId, options = {}) {
-		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#removeApiComponentNow(pathOrModuleId, options));
+		try {
+			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#removeApiComponentNow(pathOrModuleId, options));
+		} finally {
+			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
+			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
+			this.slothlet?._bumpFrontEpoch();
+		}
 	}
 
 	/**
@@ -6015,8 +6027,14 @@ export class ApiManager extends ComponentBase {
 	 * await manager.reloadApiComponent({ apiPath: "plugins" });
 	 */
 	async reloadApiComponent(params) {
-		// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-		return unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadApiComponentNow(params));
+		try {
+			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadApiComponentNow(params));
+		} finally {
+			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
+			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
+			this.slothlet?._bumpFrontEpoch();
+		}
 	}
 
 	/**
@@ -6407,10 +6425,12 @@ export class ApiManager extends ComponentBase {
 	 * @param {object|Function} toRoot - The copy's root (this api manager's tree).
 	 * @param {object|null} fromOwnership - The copied tree's ownership records.
 	 * @param {object|null} [snap=null] - The snapshot of the run the copy is built for, or null to carry what the tree holds now.
+	 * @param {object|null} [builtinSnap=snap] - The snapshot of the run whose own copies of built-ins the copy holds: a
+	 *   nested run's, or a run's whose copy carries what the tree holds now, so what its code changes in them stays in it.
 	 * @returns {Promise<void>}
 	 * @internal
 	 */
-	async carryRuntimeMembers(fromRoot, toRoot, fromOwnership, snap = null) {
+	async carryRuntimeMembers(fromRoot, toRoot, fromOwnership, snap = null, builtinSnap = snap) {
 		const visited = new WeakSet();
 		// What a node of the copied tree held as of the run's start: its members then (by key, in their order), or null
 		// while it is as it was then (and without a snapshot). A member saved as a module's object held it is the node
@@ -6447,10 +6467,10 @@ export class ApiManager extends ComponentBase {
 		// run's own copy of it, as the run read it before (see `builtinCopy` in helpers/run-snapshot): what the instance
 		// changes in it after the start does not reach the run, and what the run changes stays in the run.
 		const ownBuiltin = (target, key, value, path) => {
-			if (snap === null || value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+			if (builtinSnap === null || value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const builtin = builtinBehind(value);
 			if (builtin === null) return false;
-			write(target, key, builtinCopy(snap, builtin), path);
+			write(target, key, builtinCopy(builtinSnap, builtin), path);
 			return true;
 		};
 		const carryValue = (value) => {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:39-08:00 (1795869039)
+ *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,7 @@
  * @internal
  */
 import { SlothletError } from "#errors";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	FunctionMethods,
 	MapMethods,
@@ -47,6 +48,9 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { delegateFront } = brandRecordInternals("lib/handlers/unified-wrapper/runtime-bridge");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -461,7 +465,9 @@ function runtimeTraps(contextManager, runtime) {
 	};
 
 	// `self` for an api whose root is an object: an object target, as the api root's own is.
-	const objectSelf = new NativeProxy(
+	// A brand call on `self` goes to the running call's api root, as every other use of `self` does.
+	const runningSelf = () => current(null)?.self;
+	const objectSelf = delegateFront(
 		{},
 		{
 			...selfTraps,
@@ -471,7 +477,8 @@ function runtimeTraps(contextManager, runtime) {
 				const ctx = current(null);
 				return ctx ? Reflect.getPrototypeOf(ctx.self) : Reflect.getPrototypeOf(target);
 			}
-		}
+		},
+		runningSelf
 	);
 
 	// The target of the callable `self`: a bound function, as the api root's own target is when its root is a function,
@@ -480,19 +487,23 @@ function runtimeTraps(contextManager, runtime) {
 
 	// `self` for an api whose root is a function (#803): a call or construction of it is one of the api root, held to the
 	// root's call rule as `self.call()` is, and it reports the root's prototype.
-	const callableSelf = new NativeProxy(callableTarget, {
-		...selfTraps,
-		apply(_, thisArg, args) {
-			return selfUse((root) => Reflect.apply(root, thisArg, args));
+	const callableSelf = delegateFront(
+		callableTarget,
+		{
+			...selfTraps,
+			apply(_, thisArg, args) {
+				return selfUse((root) => Reflect.apply(root, thisArg, args));
+			},
+			construct(_, args) {
+				return selfUse((root) => Reflect.construct(root, args));
+			},
+			getPrototypeOf() {
+				const ctx = current(null);
+				return ctx ? Reflect.getPrototypeOf(ctx.self) : Reflect.getPrototypeOf(callableTarget);
+			}
 		},
-		construct(_, args) {
-			return selfUse((root) => Reflect.construct(root, args));
-		},
-		getPrototypeOf() {
-			const ctx = current(null);
-			return ctx ? Reflect.getPrototypeOf(ctx.self) : Reflect.getPrototypeOf(callableTarget);
-		}
-	});
+		runningSelf
+	);
 
 	// The user-provided context: what `slothlet.context.run()` / `scope()` set, read in the running call's store.
 	const context = new NativeProxy(

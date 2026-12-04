@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:17-08:00 (1796146637)
+ *	@Last modified time: 2026-12-02T16:57:21-08:00 (1796259441)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,6 +112,7 @@ import {
 	RUN_BUILD_SEAL,
 	RECORD_OPERATION,
 	SILENT_BUILD,
+	IN_BUILD,
 	TREE_WRITE,
 	untrackRunStores,
 	whenIdle,
@@ -124,16 +125,7 @@ import { isFrameworkInternal, internals as frameworkInternalsInternals } from "#
 import { internals as trustedRootInternals } from "#handlers/trusted-root";
 import { internals as translationsInternals } from "#i18n";
 import { internals as eventemitterContextInternals } from "#helpers/eventemitter-context";
-import { internals as schedulerContextInternals } from "#helpers/scheduler-context";
-import { internals as eventtargetContextInternals } from "#helpers/eventtarget-context";
-import { internals as eventtargetPropertyContextInternals } from "#helpers/eventtarget-property-context";
-import { internals as observerContextInternals } from "#helpers/observer-context";
-import { internals as promiseContextInternals } from "#helpers/promise-context";
-import { internals as cloneContextInternals } from "#helpers/clone-context";
-import { internals as asyncResourceContextInternals } from "#helpers/async-resource-context";
-import { internals as nodeCallbackContextInternals } from "#helpers/node-callback-context";
-import { internals as functionSourceContextInternals } from "#helpers/function-source-context";
-import { internals as capabilityContextInternals } from "#helpers/capability-context";
+import { internals as patchSystemInternals } from "#helpers/patch-system";
 import { DEFAULT_ROUTINES, RESERVED_EXPORTS } from "#helpers/defaults";
 import { dataMemberOf, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { isGuardedInternal, internals as instanceImportsInternals } from "#helpers/instance-imports";
@@ -168,8 +160,6 @@ import {
 	splitText,
 	StringMethods,
 	Symbol,
-	URLSearchParams,
-	URLSearchParamsMethods,
 	WeakMap,
 	WeakMapMethods
 } from "#helpers/intrinsics";
@@ -185,24 +175,14 @@ const {
 	keepRootWrites,
 	checkpointLoaded,
 	carryRunChanges,
-	takeHandedBuiltins
+	takeHandedBuiltins,
+	refreshFrontStood
 } = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
 const { initI18n } = translationsInternals("slothlet");
-const { enableEventEmitterPatching, disableEventEmitterPatching, cleanupEventEmitterResources, setApiContextChecker } =
-	eventemitterContextInternals("slothlet");
-const { enableSchedulerPatching, disableSchedulerPatching } = schedulerContextInternals("slothlet");
-const { enableEventTargetPatching, disableEventTargetPatching } = eventtargetContextInternals("slothlet");
-const { enableEventTargetPropertyPatching, disableEventTargetPropertyPatching } = eventtargetPropertyContextInternals("slothlet");
-const { enableObserverPatching, disableObserverPatching } = observerContextInternals("slothlet");
-const { enablePromisePatching, disablePromisePatching, holdHandledPromises, releaseHandledPromises } = promiseContextInternals("slothlet");
-const { enableClonePatching, disableClonePatching } = cloneContextInternals("slothlet");
-const { enableAsyncResourcePatching, disableAsyncResourcePatching } = asyncResourceContextInternals("slothlet");
-const { enableNodeCallbackPatching, disableNodeCallbackPatching, enableAsyncCallbackServing, disableAsyncCallbackServing } =
-	nodeCallbackContextInternals("slothlet");
-const { enableFunctionSourcePatching, disableFunctionSourcePatching } = functionSourceContextInternals("slothlet");
-const { registerCapabilityCheck, releaseCapabilityCheck, assertCapability } = capabilityContextInternals("slothlet");
+const { setApiContextChecker } = eventemitterContextInternals("slothlet");
+const { holdPatches, releasePatches, retainPatches } = patchSystemInternals("slothlet");
 const { claimInstanceScope, setInstanceSelfKind, closeInstanceSelf } = instanceImportsInternals("slothlet");
 const { forgetInstanceScripts, recordInstanceOwner, releaseModuleLoads, runAsHostWork } = framePlacementInternals("slothlet");
 const { getContextManager } = contextInternals("slothlet");
@@ -214,6 +194,14 @@ const { getContextManager } = contextInternals("slothlet");
  * @private
  */
 let typescriptInternals = null;
+
+/**
+ * Let go of the patches an instance whose first load failed holds (set by a static block of {@link Slothlet}, which
+ * reads its private holder).
+ * @type {function(Slothlet): void}
+ * @private
+ */
+let releaseFailedFirstLoad;
 
 /**
  * The mark of the build a reload, a restart or a run's copy is under way in (see {@link Slothlet#reload}): while a
@@ -438,38 +426,6 @@ const TORN_DOWN = Objects.freeze({ __proto__: null, values: null, users: 0 });
 const RETIRE_BATCH = 128;
 
 /**
- * Instances currently relying on the globally-patched boundaries.
- *
- * The boundary patches — EventEmitter registration, the schedulers, `EventTarget` — are process-global
- * because that is where the functions being patched live. Unpatching is therefore global too, so one
- * instance shutting down must not take them away from instances still running: their deferred work
- * would stop carrying caller identity, and enforcement would start refusing reads that ought to
- * succeed. Held as a set of instance IDs rather than a counter so a repeated enable or a double
- * shutdown cannot skew the count.
- *
- * @type {Set<string>}
- * @private
- */
-const boundaryPatchHolders = new Set();
-
-/**
- * Live-runtime instances holding the `Promise.prototype.then` patch. Only the live runtime needs it, and it
- * runs on every `then` in the process, so it is removed once no live instance holds it even while
- * async-runtime instances keep the other boundary patches.
- * @type {Set<string>}
- * @private
- */
-const promisePatchHolders = new Set();
-
-/**
- * Async-runtime instances holding the `crypto.randomInt` patch that hands each callback its value in the caller's async
- * context (see `enableAsyncCallbackServing` in `helpers/node-callback-context`), removed once no async instance holds it.
- * @type {Set<string>}
- * @private
- */
-const asyncCallbackHolders = new Set();
-
-/**
  * Top-level config keys retained by identity when the original config is snapshotted for
  * `restart()`: `reference` and `context` are user-owned live objects the instance exposes as-is, so
  * a restart hands the new instance the same objects the original `slothlet({...})` call received.
@@ -589,38 +545,26 @@ class Slothlet {
 	#importScope = null;
 
 	/**
-	 * The id this instance's capability check was registered under (see helpers/capability-context), or null.
+	 * The id this instance holds the process-wide patches under (see helpers/patch-system), or null. A plain reload
+	 * holds the new ID before it lets this one go (in load()); a reload window hands the old ID to #retireScope.
 	 * @type {string|null}
 	 * @private
 	 */
-	#capabilityHolder = null;
+	#patchHolder = null;
 
-	/**
-	 * Whether this instance holds the hook that tells a handler of a call's promise from slothlet's own reactions (#745),
-	 * from its first load until shutdown.
-	 * @type {boolean}
-	 * @private
-	 */
-	#holdsHandledPromises = false;
-
-	/**
-	 * Whether a URL is one of this instance's own files: it carries this instance's tag, or that of the instance it was
-	 * reloaded from.
-	 * @param {string|null} url - An importer's URL.
-	 * @returns {boolean} True for this instance's file.
-	 * @private
-	 */
-	#importsAsOwnFile(url) {
-		if (typeof url !== "string") return false;
-		const tag = URLSearchParamsMethods.get(
-			new URLSearchParams(StringMethods.includes(url, "?") ? StringMethods.slice(url, StringMethods.indexOf(url, "?") + 1) : ""),
-			"slothlet_instance"
-		);
-		if (!tag) return false;
-		const own = `${this.instanceID ?? ""}`;
-		return (
-			tag === own || StringMethods.startsWith(own, `${tag}_reload_`) || StringMethods.startsWith(tag, `${splitText(own, "_reload_")[0]}`)
-		);
+	static {
+		// The first load of an instance failed: the patches it held (its brand-patch registry token among them) go, as
+		// they would at its shutdown, so a failed `slothlet({...})` leaves nothing installed (#981).
+		releaseFailedFirstLoad = (instance) => {
+			const holder = instance.#patchHolder;
+			instance.#patchHolder = null;
+			if (holder === null) return;
+			try {
+				releasePatches(holder);
+			} catch {
+				// The load's own error is what the caller gets.
+			}
+		};
 	}
 
 	/**
@@ -997,6 +941,9 @@ class Slothlet {
 		this._runRestarts = 0;
 		// The epoch of the tree this set answers from: the live one for the instance, a copy's own for a run's tree.
 		this._treeEpoch = 0;
+		// The version of what the trees hold at their paths, bumped by `_bumpFrontEpoch()`: the host's fronts cache what
+		// they stand for by it and the tree they read (see `pathPlace` in handlers/unified-wrapper/run).
+		this._frontEpoch = 0;
 		// For a copy kept for runs when the instance changed the tree they started on, that tree's epoch: its nodes answer
 		// as themselves to those runs while they stand (see Slothlet#copyForSharers). Null for every other set.
 		this._startTreeEpoch = null;
@@ -1868,84 +1815,22 @@ class Slothlet {
 		// only the genuine base store and scope stores explicitly descended from it are trusted.
 		Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
 
-		// A rejected promise a call hands back counts as handled when the file's own promise has a handler, as the one
-		// promise of plain JS would (#745). Held before any file is evaluated, so a handler a file attaches at its top level
-		// is seen.
-		if (!this.#holdsHandledPromises) {
-			holdHandledPromises();
-			this.#holdsHandledPromises = true;
-		}
-
-		// Enable EventEmitter context patching (once globally, safe to call multiple times)
-		// This ensures EventEmitter callbacks preserve AsyncLocalStorage context
-		enableEventEmitterPatching();
-
-		// Carry the scheduling module's identity across timers and microtasks. Same reason as the
-		// EventEmitter patch above: a callback registered inside a module call runs after that call has
-		// returned, so the identity has to be captured while it still exists.
-		enableSchedulerPatching();
-
-		// Same for DOM-style events, the boundary a browser reaches for. Also restores the async store,
-		// which `EventTarget` drops entirely — `self` was unusable inside a listener.
-		enableEventTargetPatching();
-
-		// `addEventListener` only covers listener registration; assigning `thing.onmessage = fn` writes
-		// straight to the interface's own IDL accessor and bypasses it entirely.
-		enableEventTargetPropertyPatching();
-
-		// Observer constructors (Mutation/Resize/Intersection) take their callback as a constructor
-		// argument rather than a registered listener or an assigned property — a third boundary shape.
-		enableObserverPatching();
-
-		// A fire-and-forget promise reaction (`p.then(cb)` nobody awaits) runs after the registering call
-		// returned, the same way a timer callback does (#595). `catch`/`finally` register through `then`.
-		// Live runtime only: the async runtime carries identity through promise reactions itself, so it pays
-		// nothing for this patch, which runs on every `then` in the process (#601 review).
-		if (typeof this.contextManager.runRegisteredAsHost === "function") {
-			enablePromisePatching();
-			// `AsyncLocalStorage.snapshot()` / `bind()` and `AsyncResource` restore Node's async context, which the live
-			// runtime's identity is not part of: what they run is pinned to the caller that made them. Live runtime
-			// only, as the promise patch is, and released with it.
-			enableAsyncResourcePatching();
-			// `fs.readFile(file, cb)`, `dns.lookup(host, cb)`, `crypto.randomBytes(n, cb)`: Node calls these callbacks from
-			// the event loop, past every boundary above, so each is pinned to the flow and caller that handed it in.
-			enableNodeCallbackPatching();
-			SetMethods.add(promisePatchHolders, this.instanceID);
-		} else {
-			// Node calls the callbacks of overlapping `crypto.randomInt(n, cb)` calls from the async context of the one that
-			// started its shared refill: each is handed its value through `process.nextTick()` in the caller's own.
-			enableAsyncCallbackServing();
-			SetMethods.add(asyncCallbackHolders, this.instanceID);
-		}
-
-		// The platform's cloning functions (`structuredClone`, `v8.serialize`, `postMessage`) refuse a Proxy, and what one
-		// module hands another is a view while the permission system is on: the patch lets them copy the data behind it.
-		enableClonePatching();
-
-		// `Function.prototype.toString.call(node)` answers native code for any Proxy, and an api node of a function is
-		// one: the patch answers the function's source, as `node.toString()` does (#750).
-		enableFunctionSourcePatching();
-
-		// Built-in capabilities (code from strings, `data:`/`blob:` imports, module hooks): refused to module code while
-		// the permission system is on, unless a rule opens one. The entry points are wrapped while any instance is up, in
-		// every permission mode, and unwrapped with the last: with the permission system off or disabled nothing is
-		// refused, but code a module compiles is still marked as the module's, so the leaf-file and internal-file import
-		// refusals, which hold in every mode, hold for it too, whoever calls it and whatever file name it is compiled under.
-		// A reload loads again under a new instanceID: the check held under the previous one goes once the new one is
-		// registered, so the instance is checked once per call and the entry points are not unwrapped in between.
-		const previousCapabilityHolder = this.#capabilityHolder;
-		this.#capabilityHolder = null;
-		const instanceID = this.instanceID;
-		registerCapabilityCheck(instanceID, (name, route, importer, filename, runnerCompile) =>
-			assertCapability(this, name, route, this.#importsAsOwnFile(importer) ? importer : null, filename, runnerCompile)
-		);
-		this.#capabilityHolder = instanceID;
-		if (previousCapabilityHolder !== null && previousCapabilityHolder !== this.#capabilityHolder) {
-			releaseCapabilityCheck(previousCapabilityHolder);
-		}
-
-		// Claim a share in the global patches, released on this instance's shutdown.
-		SetMethods.add(boundaryPatchHolders, this.instanceID);
+		// The patches declared in src/lib/patches/ (see helpers/patch-system): each installs with its first holder and comes
+		// off with its last. Among them the built-in capabilities (code from strings, `data:`/`blob:` imports, module
+		// hooks), whose entry points are wrapped while any instance is up, in every permission mode, and whose check is
+		// registered per holder, and the hook that tells a handler of a call's promise from slothlet's own reactions
+		// (handled-promises, #745): a rejected promise a call hands back counts as handled when the file's own promise
+		// has a handler, as the one promise of plain JS would, and a handler a file attaches at its top level is seen.
+		// A plain reload loads again under a new instanceID: the new ID is held (and its check registered) before the
+		// previous one goes, so nothing is unwrapped in between and the instance is checked once per call. A reload
+		// window keeps the old ID held until #retireScope, while the old copy can still answer.
+		const previousPatchHolder = this.#patchHolder;
+		this.#patchHolder = this.instanceID;
+		holdPatches(this.instanceID, {
+			runtime: typeof this.contextManager.runRegisteredAsHost === "function" ? "live" : "async",
+			instance: this
+		});
+		if (previousPatchHolder !== null && previousPatchHolder !== this.instanceID) releasePatches(previousPatchHolder);
 
 		// Register context checker for EventEmitter tracking (must be after patching)
 		// registerEventEmitterContextChecker is always defined in both context managers.
@@ -2214,6 +2099,10 @@ class Slothlet {
 				this.#reloadWindow = null;
 				window.finish();
 			}
+			// The tree swapped in (or kept, on a failure) is final, and code that ran as it was built may have read a
+			// front of it: their cached answers are of the tree as it stood mid-build, so none is kept past the reload
+			// (see `pathPlace` in handlers/unified-wrapper/run).
+			this._bumpFrontEpoch();
 		}
 		// A reload of an instance that had shut down brings it back: its subscribers released what they held at `shutdown`,
 		// and are told it is up again, once the new copy is in place. A reload of a live instance is the same instance
@@ -2556,6 +2445,8 @@ class Slothlet {
 	 * @private
 	 */
 	#writeField(field, value) {
+		// A set written here can be a tree swapped in (see `this.api = …` in a build): the fronts' cache answers by it.
+		this._bumpFrontEpoch();
 		const mark = currentBuildMark(this);
 		const instance = mark !== undefined && this.#inInstanceWork(mark);
 		const next = mark === undefined || instance ? null : this.#buildNext(mark);
@@ -2979,6 +2870,19 @@ class Slothlet {
 	}
 
 	/**
+	 * Note a change that can change what a tree holds at a path: a member written, defined or deleted on a tree, a
+	 * prototype set on one of its nodes or on the root, a tree built or swapped in, an api object replaced, or a lazy
+	 * node's implementation applied. The host's fronts cache what they stand for by this version and the tree they read
+	 * (see `pathPlace` in handlers/unified-wrapper/run), so the next read of one walks its path again instead of
+	 * answering what it cached, and no read answers differently than it would uncached.
+	 * @returns {void}
+	 * @internal
+	 */
+	_bumpFrontEpoch() {
+		this._frontEpoch = (this._frontEpoch | 0) + 1;
+	}
+
+	/**
 	 * The copy record of a run opened in a run that holds a fork (see `copyForRun` in `helpers/flow-stores`): it starts
 	 * with a copy of the parent's handlers namespace, so neither run's later writes reach the other.
 	 * @param {object} parent - The parent run's record.
@@ -3153,11 +3057,11 @@ class Slothlet {
 			const kept = kind === "copy" ? this.#keptScopeOf(holder) : null;
 			// A reload after a restart of the run seals its CommonJS leaves as that restart did (see `RUN_BUILD_SEAL`).
 			const seal = kind === "reload" ? (holder.restart?.seal ?? null) : null;
-			const start = this.#startOf(holder, view, kind);
+			const asOf = this.#startOf(holder, view, kind);
 			// A built-in the run's code was handed as itself is taken into the run's tree as it is now (#1129).
-			if (start !== null) takeHandedBuiltins(holder, start);
+			if (asOf !== null) takeHandedBuiltins(holder, asOf);
 			else if (holder.handedBuiltins) holder.handedBuiltins = null;
-			const next = await this.#buildCopy(view, history, kind, kept?.instanceID, seal, start);
+			const next = await this.#buildCopy(view, history, kind, kept?.instanceID, seal, asOf, this.#builtinsOf(holder, view, kind, asOf));
 			if (holder.torn === true) {
 				this.#retireTree(next);
 				return;
@@ -3170,7 +3074,7 @@ class Slothlet {
 			// full-isolation run's `self` kept so far (it reads and writes that tree from now on, see `makeRunSelf` in
 			// handlers/unified-wrapper/run), and, for a tree copied as of the run's start, what the run's changes made on
 			// the instance since (#1129).
-			carryRunChanges(this, holder, kind, (write) => runInReloadBuild(this, { copyOf: this, next }, write), start !== null);
+			carryRunChanges(this, holder, kind, (write) => runInReloadBuild(this, { copyOf: this, next }, write), asOf !== null);
 			if (kept !== null && holder.replaced !== kept) {
 				if (holder.replaced) {
 					const left = holder.replaced;
@@ -3181,6 +3085,9 @@ class Slothlet {
 				kept.users++;
 			}
 		} finally {
+			// The tree built is in place, and code that ran as it was built may have read a front of it: their cached
+			// answers are of the tree as it stood mid-build, so none is kept past the build (see `pathPlace`).
+			this._bumpFrontEpoch();
 			holder.treeBusy = null;
 			release();
 		}
@@ -3203,6 +3110,28 @@ class Slothlet {
 		if (snap === null || snap.closed || snap.root === null || snap.root === undefined) return null;
 		const owner = WeakMapMethods.get(this.#treeOwners, view.api);
 		return owner === undefined || owner.ns === undefined ? snap : null;
+	}
+
+	/**
+	 * The run whose own copies of built-ins a copy's tree holds (see `builtinCopy` in helpers/run-snapshot): the run's
+	 * snapshot it carries what was written into the tree as of (see {@link Slothlet#startOf}), else, for a run's first
+	 * copy of a tree that is not its own (the instance's tree read by a nested run, or the tree of the run it was opened
+	 * in), the run's own snapshot. A `Map` the copied tree holds is then the run's own copy of it, read as the run read
+	 * it, so what the run's code changes in it stays in the run: a nested run's never reaches the run it was opened in.
+	 * Null to carry what the tree holds.
+	 * @param {object} holder - A run's record or a kept token.
+	 * @param {object} view - The set copied.
+	 * @param {"copy"|"reload"|"restart"} kind - What the build is.
+	 * @param {object|null} asOf - The snapshot the copy is carried as of.
+	 * @returns {object|null} The run's snapshot, or null.
+	 * @private
+	 */
+	#builtinsOf(holder, view, kind, asOf) {
+		if (asOf !== null) return asOf;
+		if (kind !== "copy" || holder.ns === undefined) return null;
+		const snap = holder.snap ?? null;
+		if (snap === null || snap.closed) return null;
+		return WeakMapMethods.get(this.#treeOwners, view.api) === holder ? null : snap;
 	}
 
 	/**
@@ -3332,10 +3261,12 @@ class Slothlet {
 	 *   `RUN_BUILD_SEAL`); a restart draws its own.
 	 * @param {object|null} [asOf=null] - For a run's copy, the run's snapshot: what was written into the tree is carried
 	 *   as the run read it, as of its start (see {@link Slothlet#startOf}).
+	 * @param {object|null} [builtinsOf=asOf] - For a run's copy, the snapshot of the run whose own copies of built-ins the
+	 *   tree holds (see {@link Slothlet#builtinsOf}).
 	 * @returns {Promise<object>} The new set.
 	 * @private
 	 */
-	async #buildCopy(view, history, kind, loadID, seal = null, asOf = null) {
+	async #buildCopy(view, history, kind, loadID, seal = null, asOf = null, builtinsOf = asOf) {
 		const next = this.#copyOfFields(view);
 		const epoch = --this.#copyEpochs;
 		next._buildEpoch = epoch;
@@ -3352,7 +3283,16 @@ class Slothlet {
 		next._materializeCallbackCalled = true;
 		next._moduleIncarnations = kind === "restart" ? new Map() : this.#copyMap(view._moduleIncarnations);
 		next._retiredIncarnations = kind === "restart" ? new Map() : this.#copyMap(view._retiredIncarnations);
-		const mark = { copyOf: this, next, view, kind, silent: kind === "copy", bust: kind === "copy" ? null : this.#clock.now(), asOf };
+		const mark = {
+			copyOf: this,
+			next,
+			view,
+			kind,
+			silent: kind === "copy",
+			bust: kind === "copy" ? null : this.#clock.now(),
+			asOf,
+			builtinsOf
+		};
 		mark.seal = kind === "restart" ? Objects.freeze({ stamp: `${mark.bust}` }) : kind === "reload" ? seal : null;
 		MapMethods.set(this.#treeSets, epoch, { values: next, bust: mark.bust, seal: mark.seal });
 		const build = () => this._runAsHost(() => this.#buildCopyOnto(mark, history));
@@ -3566,7 +3506,13 @@ class Slothlet {
 			// What code wrote into the copied tree at runtime (`self.x = …`, a member the host set) is in the copy too.
 			// A run's first copy carries it as the run read it, as of its start (see Slothlet#startOf).
 			const asOf = mark.asOf ?? null;
-			await handlers.apiManager?.carryRuntimeMembers?.(asOf?.root ?? view.api, apiWithBuiltins, oldHandlers.ownership, asOf);
+			await handlers.apiManager?.carryRuntimeMembers?.(
+				asOf?.root ?? view.api,
+				apiWithBuiltins,
+				oldHandlers.ownership,
+				asOf,
+				mark.builtinsOf ?? asOf
+			);
 			// Which version is the default and each version's metadata are the copied set's too.
 			handlers.versionManager?.carryState?.(oldHandlers.versionManager);
 		}
@@ -3713,6 +3659,17 @@ class Slothlet {
 	}
 
 	/**
+	 * [IN_BUILD] - Whether the calling code is one of the instance's own builds still going on (see
+	 * {@link runInReloadBuild}): a run's copy of a tree, a reload, a lazy node's load.
+	 * @returns {boolean} True in such a build.
+	 * @internal
+	 */
+	[IN_BUILD]() {
+		const mark = currentBuildMark(this);
+		return mark !== undefined && mark !== null && typeof mark === "object" && mark.copyOf === this;
+	}
+
+	/**
 	 * [COPY_SOURCE_URL] - What a build for a run tells the loader (see {@link Slothlet#buildCopy}): for a copy, the
 	 * loader of the copied tree, whose URLs and CommonJS namespaces the copy takes so it uses the very modules the copied
 	 * tree uses; for a run's own reload or restart, the stamp that has every file read again; null otherwise.
@@ -3792,6 +3749,8 @@ class Slothlet {
 		if (window !== null) {
 			// The copy the instance has keeps answering calls until the swap: what slothlet keeps about its files (its
 			// import graph, its CommonJS copies, its share of the global patches, its TS transform cache) stays until then.
+			// The old ID's share of the patches goes with the rest, in #retireScope.
+			if (this.#patchHolder === oldInstanceID) this.#patchHolder = null;
 			window.replaced = {
 				instanceID: oldInstanceID,
 				scope: oldScope,
@@ -3805,11 +3764,6 @@ class Slothlet {
 		// The previous instanceID's private CommonJS helper copies (#518, #534) can no longer be served.
 		forgetInstanceScripts(oldInstanceID);
 		this.#adoptImportScope(scope);
-		// The global patches are held under the new ID once load() goes on; the old ID's share goes now, or the patches
-		// could never be released. Nothing is unpatched here: the new ID takes the share straight back.
-		SetMethods.delete(boundaryPatchHolders, oldInstanceID);
-		SetMethods.delete(promisePatchHolders, oldInstanceID);
-		SetMethods.delete(asyncCallbackHolders, oldInstanceID);
 
 		// The TS transform cache dirs from the previous instanceID are stale: the startup sweep only removes dirs whose
 		// owning PID is dead (same-PID dirs from prior rotations are kept), so without this they'd accumulate one dir per
@@ -3849,11 +3803,9 @@ class Slothlet {
 			setInstanceSelfKind(replaced.scope.instanceID, null);
 			replaced.scope.release();
 		}
-		// The global patches are held under the new ID; the old ID's share goes, or the patches could never be released.
-		// Nothing is unpatched here: the new ID holds its share.
-		SetMethods.delete(boundaryPatchHolders, instanceID);
-		SetMethods.delete(promisePatchHolders, instanceID);
-		SetMethods.delete(asyncCallbackHolders, instanceID);
+		// The declared patches are held under the new ID (see load()); the old ID's share goes, or they could never be
+		// released. Nothing is unpatched here: the new ID holds its share.
+		releasePatches(instanceID);
 		// The TS transform cache dirs of the previous instanceID are stale (see switchToPendingScope).
 		if (isNode && replaced.typescriptCacheDirs.length) {
 			await promiseAllSettled(mapList(replaced.typescriptCacheDirs, (dir) => fsp.rm(dir, { recursive: true, force: true })));
@@ -4487,6 +4439,11 @@ class Slothlet {
 		const previousInstanceID = this.instanceID;
 		let teardownError = null;
 		this._restarting = true;
+		// The patches stay on through the teardown and the rebuild: a token holds what the instance holds now, and goes
+		// once the rebuild's load() has held the new ID (or the rebuild failed). It registers no capability check, so
+		// between the two none of this instance's is registered (see docs/LIFECYCLE.md).
+		const patchToken = this.#patchHolder === null ? null : `restart:${this.#patchHolder}`;
+		if (patchToken !== null) retainPatches(patchToken, this.#patchHolder);
 		try {
 			// 1. `restart` — before anything is torn down.
 			await this.handlers.lifecycle.emit("restart", { instance: previousInstanceID });
@@ -4555,6 +4512,11 @@ class Slothlet {
 			this._treeEpoch = this._liveEpoch;
 		} finally {
 			this._restarting = false;
+			if (patchToken !== null) releasePatches(patchToken);
+			// The tree swapped in (or kept, on a failure) is final, and code that ran as it was built may have read a
+			// front of it: their cached answers are of the tree as it stood mid-build, so none is kept past the restart
+			// (see `pathPlace` in handlers/unified-wrapper/run).
+			this._bumpFrontEpoch();
 			// The runs open across the restart, kept by the teardown, run on under the instance's ID now. A rebuild that
 			// failed has moved the instance to its new ID too (load() claims it before any module loads): without the move,
 			// those runs would name an ID with no store, and be read as no flow of the instance.
@@ -4768,42 +4730,19 @@ class Slothlet {
 		// down now, and the scopes of IDs kept copies loaded from are retired. A restart keeps open runs' copies.
 		if (!this._restarting) await this.#teardownAllRuns();
 
-		// Release this instance's share of the global boundary patches, and unpatch only once nothing holds
-		// them. Unpatching while another instance is live would leave its deferred work unattributed —
-		// which fails closed rather than leaking, but still refuses reads that should have succeeded.
-		SetMethods.delete(boundaryPatchHolders, this.instanceID);
-		if (this.#capabilityHolder !== null) {
-			releaseCapabilityCheck(this.#capabilityHolder);
-			this.#capabilityHolder = null;
-		}
-		if (this.#holdsHandledPromises) {
-			this.#holdsHandledPromises = false;
-			releaseHandledPromises();
-		}
-		if (SetMethods.delete(promisePatchHolders, this.instanceID) && SetMethods.size(promisePatchHolders) === 0) {
-			disablePromisePatching();
-			disableAsyncResourcePatching();
-			disableNodeCallbackPatching();
-		}
-		if (SetMethods.delete(asyncCallbackHolders, this.instanceID) && SetMethods.size(asyncCallbackHolders) === 0) {
-			disableAsyncCallbackServing();
-		}
-		if (SetMethods.size(boundaryPatchHolders) === 0) {
-			disableEventEmitterPatching();
-			disableSchedulerPatching();
-			disableEventTargetPatching();
-			disableEventTargetPropertyPatching();
-			disableObserverPatching();
-			disableClonePatching();
-			disableFunctionSourcePatching();
+		// The declared patches (see helpers/patch-system): what this instance holds goes, and each patch comes off once no
+		// instance or restart token holds it. Unpatching while another instance is live would leave its deferred work
+		// unattributed — which fails closed rather than leaking, but still refuses reads that should have succeeded — and
+		// the emitter cleanup runs once the last holder goes (the event-emitter declaration's `release`).
+		const patchHolder = this.#patchHolder;
+		this.#patchHolder = null;
+		if (patchHolder !== null) releasePatches(patchHolder);
+		if (typeof this.instanceID === "string" && this.instanceID !== patchHolder) releasePatches(this.instanceID);
 
-			// Emitter cleanup is held to the same refcount: the tracking structures span every instance in
-			// the process, so running this on each shutdown would rip a still-live sibling's listeners off
-			// its emitters and clear the original→wrapped mapping its patched removeListener resolves
-			// through. Deferral costs only that an earlier instance's listeners stay attached until the
-			// last instance shuts down — at which point everything tracked is released together.
-			cleanupEventEmitterResources();
-		}
+		// Every front of the host's still alive records the object of the instance's at its path now (see frontNow in
+		// handlers/unified-wrapper/run): what it answers once the instance is gone, whatever was replaced at its path
+		// without the front reading it since.
+		refreshFrontStood(this);
 
 		// From here on, an api node a module was handed reads nothing for it (see refuseEndedAccess): the context
 		// and the permission rules its accesses were decided against go now. A restart brings the instance back.
@@ -5018,7 +4957,13 @@ export async function slothlet(config) {
 	recordInstanceOwner(instance);
 	// Retain the config as passed, before anything reads it, so restart() can rebuild from it (#504).
 	instance._retainOriginalConfig(config);
-	const api = await instance.load(config);
+	let api;
+	try {
+		api = await instance.load(config);
+	} catch (error) {
+		releaseFailedFirstLoad(instance);
+		throw error;
+	}
 
 	// API already has builtins attached from load()
 	return api;
