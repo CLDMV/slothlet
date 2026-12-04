@@ -188,7 +188,15 @@ const SOLO_RUN_PATTERNS = [
 	"tests/vitests/suites/metadata/system-metadata.test.vitest.mjs",
 	"tests/vitests/suites/metadata/user-metadata.test.vitest.mjs",
 	"tests/vitests/suites/metadata/metadata-reload.test.vitest.mjs",
-	"tests/vitests/suites/metadata/metadata-external-api.test.vitest.mjs"
+	"tests/vitests/suites/metadata/metadata-external-api.test.vitest.mjs",
+	// reload-keeps-later-changes loops a reload-with-another-run-open "over and over" per test — a
+	// CPU-bound loop with no output until the test ends. Under the full parallel run on a CI runner the
+	// loop is starved and two of its tests (eager/async/full and eager/async/partial) blow vitest's
+	// 300s per-test timeout (run 47361910665's lts leg: 2 failed of 84, file 655.58s; the idle override
+	// above had already stopped the 600s watchdog kill for this file). In isolation it passes 84/84 in
+	// 255s on the same commit and Node, so this is starvation, not a regression: it runs solo like the
+	// starved files above.
+	"tests/vitests/suites/lifecycle/reload-keeps-later-changes.test.vitest.mjs"
 ];
 const PER_FILE_HEAP_OVERRIDES = [
 	{ pattern: "listener-cleanup/", heapMb: 6144 },
