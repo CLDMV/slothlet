@@ -201,6 +201,26 @@ export function isHandedOut(value: any): boolean;
  */
 export function carriesCallerCode(thisArg: any, args: ArrayLike<any> | null | undefined, slothlet?: object | null): boolean;
 /**
+ * The code a module's call into another leaf is handed, as its caller handed it (#1026): each argument that can carry
+ * code, and the functions and code objects nested in plain data among them, within the instance's `permissions.search`
+ * ({@link searchDepth}, {@link searchProperties}). What the callee returns of these is handed back to the caller as the
+ * very value it handed in, as in plain JavaScript: the caller already holds it, so nothing is granted.
+ *
+ * Read from the arguments as the caller handed them, recorded before the class prototype guard and the hand-in turn
+ * them into what the callee holds, and as the call starts, before the callee's code runs, so nothing the callee puts
+ * into the caller's data counts. A list nothing recorded (made by a hook) gives nothing. A view the caller holds (a
+ * Proxy) counts as itself and is not looked into, and an accessor is not read: decided from `typeof` and property
+ * descriptors, so nothing of the caller's runs.
+ *
+ * @param {ArrayLike<*>|null|undefined} args - The arguments the call's code receives.
+ * @param {object|null} [slothlet=null] - The instance whose `permissions.search` bounds the search.
+ * @returns {WeakSet<object>|null} The values, or null when there are none.
+ * @internal
+ * @example
+ * callerHeldCode([fn, { inner: { cb } }], slothlet); // holds fn and cb, when the caller handed that list
+ */
+export function callerHeldCode(args: ArrayLike<any> | null | undefined, slothlet?: object | null): WeakSet<object> | null;
+/**
  * Whether what a module hands out and is handed is set up as that module's code (#597, #726): only while the
  * permission system of the wrapper's instance is on and `permissions.caller.attribution` is `"precise"` (the default). Then a
  * value that is itself code (a function, a class, a class instance, a generator, a promise, a Proxy export) is a
@@ -503,10 +523,13 @@ declare function setResultAttributor(attributor: (arg0: object, arg1: any, arg2:
  * @param {*} value - What the call returned.
  * @param {boolean} [callerIsHost=false] - Whether the host made the call, so is the one receiving what it returned.
  * @param {object|null} [caller=null] - The wrapper of the module that made the call, when one did.
+ * @param {object|null} [receiver=null] - The call whose own code receives the value (see {@link ownReceiver}).
+ * @param {WeakSet<object>|null} [held=null] - The code the caller handed the call (see {@link callerHeldCode}): what of
+ *   it comes back is the caller's value as it handed it.
  * @returns {*} What the caller gets.
  * @internal
  */
-declare function attributeResult(wrapper: object, value: any, callerIsHost?: boolean, caller?: object | null, receiver?: null): any;
+declare function attributeResult(wrapper: object, value: any, callerIsHost?: boolean, caller?: object | null, receiver?: object | null, held?: WeakSet<object> | null): any;
 /**
  * Register how a prototype of a module's class handed to the host is recognised (see {@link isHostPrototype}).
  * @param {function(object, *): boolean} check - Takes the call's wrapper and its result; true for such a prototype.

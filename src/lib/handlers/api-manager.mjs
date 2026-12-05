@@ -136,6 +136,64 @@ const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/ap
 // Rule 18 (M09): Removal remove-if-sole vs revert-if-shared — ~L2874 / ~L3095
 
 /**
+ * The member a node holds at `key`, for a carry to tell a change from a write that changed nothing (#1132): its
+ * descriptor, or null when the node holds none. Read off the node's own answer, never through the member, so no
+ * accessor of the module's runs.
+ * @param {object} node - The node (a wrapper proxy, or the api root).
+ * @param {string|symbol} key - The member.
+ * @returns {PropertyDescriptor|null} What the node holds, or null for none.
+ * @private
+ */
+function runtimeMemberState(node, key) {
+	try {
+		return Reflect.getOwnPropertyDescriptor(node, key) ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * What a member's stored value stands for, to compare two holds of one value: a node's value is what it fronts (see
+ * `carried` in `ApiManager#carryRunWrites`).
+ * @param {*} value - The value as the node holds it.
+ * @returns {*} The value behind it.
+ * @private
+ */
+function runtimeValueOf(value) {
+	const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+	return wrapper !== null ? (wrapper.____impl ?? value) : value;
+}
+
+/**
+ * Whether a member's value or presence changed from one hold to the other (see {@link runtimeMemberState}).
+ * @param {PropertyDescriptor|null} before - What the node held before.
+ * @param {PropertyDescriptor|null} after - What it holds now.
+ * @returns {boolean} True when it did.
+ * @private
+ */
+function runtimeMemberChanged(before, after) {
+	if (before === null || after === null) return before !== after;
+	if ("value" in before !== "value" in after) return true;
+	if (!("value" in before)) return true;
+	return !Objects.is(runtimeValueOf(before.value), runtimeValueOf(after.value));
+}
+
+/**
+ * Note a member a tree's runtime changed on its node, for a reload to keep (#1132): the key goes to the runtime keys
+ * the node's capture reads (see `___runtimeWrites` in `unified-wrapper/materialize`). A framework write takes no note
+ * of itself (see `notingTrap` in `unified-wrapper/traps`), so the carry notes its own.
+ * @param {object} node - The node written (a wrapper proxy, or the api root, which tracks its own).
+ * @param {string|symbol} key - The member.
+ * @returns {void}
+ * @private
+ */
+function noteRuntimeWrite(node, key) {
+	const wrapper = resolveWrapper(node);
+	if (wrapper === null) return;
+	SetMethods.add((wrapper.____slothletInternal.runtimeKeys ??= new Set()), key);
+}
+
+/**
  * The key {@link ApiManager#carryRuntimeMembers} keeps an array node's length as of a run's start under, among the
  * members it held then.
  * @type {symbol}
@@ -6050,20 +6108,43 @@ export class ApiManager extends ComponentBase {
 		}
 
 		// Changes made through lazy stand-ins are made first, so the reload keeps them as it keeps any change made on a
-		// node, as in eager mode, where they were made already (#653).
+		// node, as in eager mode, where they were made already (#653). A reload rebuilds the modules that contribute to
+		// what it names, so a write waiting on an unloaded lazy node of theirs that holds what an earlier reload kept is
+		// made: the waiting write wins over the kept one (#1132). A node that holds nothing kept makes its waiting
+		// changes once it loads, after what the reload keeps. A path no cache covers restores that path alone, so only
+		// the writes at or below it are made.
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
-		const scope = moduleID ? (cacheManager?.has(moduleID) ? cacheManager.get(moduleID).endpoint : undefined) : apiPath;
-		if (scope !== undefined) await settleStandInChanges(this.slothlet, scope);
-
-		// ModuleID-based reload: rebuild single cache and restore all paths
+		let rebuiltModules = null;
+		// What the reload names: its path, for a module the module's own mount (a write waiting on a node of its that is
+		// already loading is made before the reload only when the reload names where it sits).
+		let settlePath = apiPath ?? null;
 		if (moduleID) {
-			await this._reloadByModuleID(moduleID);
-			return;
+			// A module the cache does not hold fails the reload below; nothing of its is settled.
+			if (cacheManager?.has(moduleID)) {
+				rebuiltModules = setFrom([moduleID]);
+				settlePath = cacheManager.get(moduleID)?.endpoint ?? null;
+			}
+		} else {
+			const affected = this._findAffectedCaches(apiPath);
+			if (affected.length > 0) rebuiltModules = setFrom(affected);
 		}
+		if ((moduleID || apiPath) && (moduleID === undefined || rebuiltModules !== null))
+			await settleStandInChanges(this.slothlet, rebuiltModules === null ? apiPath : settlePath, rebuiltModules);
 
-		// ApiPath-based reload: rebuild all contributing caches
-		if (apiPath) {
-			await this._reloadByApiPath(apiPath, options);
+		if (moduleID || apiPath) {
+			// What was changed in the tree at runtime stays (#707, #1132): a module's path reloads every file of the module
+			// that holds it, which builds its members again from those files, so the changes made since go back on after.
+			// The tree the reload rebuilds is resolved once, here, before it runs: the run's own when the reload happens in
+			// a run that has (or gets) a tree of its own, the instance's otherwise — what `api` answers now. What is kept
+			// goes back onto this same tree, and `api` is never read for it again: after the reload it may answer a tree
+			// the reload built for a run (#1136).
+			const target = this.slothlet.api;
+			const runtimeWrites = unifiedWrapperOwn.treeWrites(target);
+			// ModuleID-based reload: rebuild single cache and restore all paths
+			if (moduleID) await this._reloadByModuleID(moduleID);
+			// ApiPath-based reload: rebuild all contributing caches
+			else await this._reloadByApiPath(apiPath, options);
+			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
 			return;
 		}
 
@@ -6485,6 +6566,7 @@ export class ApiManager extends ComponentBase {
 			return null;
 		};
 		const write = (target, key, value, path) => {
+			const before = runtimeMemberState(target, key);
 			try {
 				frameworkWrite(target, () => {
 					target[key] = value;
@@ -6492,6 +6574,9 @@ export class ApiManager extends ComponentBase {
 			} catch {
 				return;
 			}
+			// What the build writes over what the modules built is the tree's state as the run read it (see
+			// `carryRunChanges`), which a reload of the tree keeps (#1136): a write that changed the member is noted.
+			if (runtimeMemberChanged(before, runtimeMemberState(target, key))) noteRuntimeWrite(target, key);
 			const creator = createdBy(path);
 			if (creator !== null) this.recordCreated(splitText(path, "."), creator, value);
 		};
@@ -6551,6 +6636,26 @@ export class ApiManager extends ComponentBase {
 			if (fromWrapper.____slothletInternal?.state?.materialized && !toWrapper.____slothletInternal?.state?.materialized) {
 				await toWrapper.___materialize?.();
 			}
+			// The members the tree's runtime changed travel with the tree it is copied from: the copy reads the tree's
+			// state as of its start, and a reload of the copy keeps what it reads, this included (#1136). A member the
+			// run's code assigned (a user assignment by key) keeps its standing too. The state each noted member was
+			// built with travels with it, so a later write that puts it back takes the note off there too (#1132).
+			const fromInternal = fromWrapper.____slothletInternal;
+			for (let index = 0, keys = fromInternal?.runtimeKeys ? setToArray(fromInternal.runtimeKeys) : []; index < keys.length; index++) {
+				SetMethods.add((toWrapper.____slothletInternal.runtimeKeys ??= new Set()), keys[index]);
+				if (fromInternal.runtimeBuilt != null && MapMethods.has(fromInternal.runtimeBuilt, keys[index]))
+					MapMethods.set(
+						(toWrapper.____slothletInternal.runtimeBuilt ??= new Map()),
+						keys[index],
+						MapMethods.get(fromInternal.runtimeBuilt, keys[index])
+					);
+			}
+			for (
+				let index = 0, keys = fromInternal?.userAssignedKeys ? setToArray(fromInternal.userAssignedKeys) : [];
+				index < keys.length;
+				index++
+			)
+				SetMethods.add((toWrapper.____slothletInternal.userAssignedKeys ??= new Set()), keys[index]);
 			const toProxy = toWrapper.____slothletInternal.proxy;
 			const atStart = startMembers(fromWrapper);
 			if (atStart !== null) {
@@ -6571,6 +6676,7 @@ export class ApiManager extends ComponentBase {
 						continue;
 					}
 					if (isTreeNode(toValue) && !writtenNode(toValue)) continue;
+					const before = runtimeMemberState(toProxy, key);
 					try {
 						frameworkWrite(toProxy, () => {
 							delete toProxy[key];
@@ -6578,6 +6684,9 @@ export class ApiManager extends ComponentBase {
 					} catch {
 						// A member the copy holds fixed stays.
 					}
+					// The member's absence is the tree's as of the start, which a reload of the copy keeps (#1136).
+					if (before !== null && runtimeMemberState(toProxy, key) === null)
+						SetMethods.add((toWrapper.____slothletInternal.runtimeKeys ??= new Set()), key);
 				}
 			}
 			for (
@@ -6647,6 +6756,34 @@ export class ApiManager extends ComponentBase {
 			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 			return wrapper !== null ? (wrapper.____impl ?? value) : value;
 		};
+		// A member the tree's runtime changed is noted for a reload to keep (#1132): the carry is the tree's own change,
+		// and a framework write takes no note of itself (see `notingTrap` in `unified-wrapper/traps`). A write that left
+		// the member as it was is not noted, and only the marks the write took are undone — ones the tree carried in stay.
+		const noted = (node, key) => {
+			const wrapper = resolveWrapper(node);
+			return wrapper === null
+				? null
+				: {
+						runtime:
+							wrapper.____slothletInternal.runtimeKeys == null ? false : SetMethods.has(wrapper.____slothletInternal.runtimeKeys, key),
+						assigned:
+							wrapper.____slothletInternal.userAssignedKeys == null
+								? false
+								: SetMethods.has(wrapper.____slothletInternal.userAssignedKeys, key)
+					};
+		};
+		const note = (node, key, had, changed) => {
+			const wrapper = resolveWrapper(node);
+			if (wrapper === null) return;
+			const internal = wrapper.____slothletInternal;
+			if (changed) {
+				SetMethods.add((internal.runtimeKeys ??= new Set()), key);
+				return;
+			}
+			if (had === null) return;
+			had.runtime ? undefined : internal.runtimeKeys == null ? undefined : SetMethods.delete(internal.runtimeKeys, key);
+			had.assigned ? undefined : internal.userAssignedKeys == null ? undefined : SetMethods.delete(internal.userAssignedKeys, key);
+		};
 		for (let ofIndex = 0; ofIndex < log.length; ofIndex++) {
 			const entry = log[ofIndex];
 			if (entry.prop === null) {
@@ -6675,6 +6812,8 @@ export class ApiManager extends ComponentBase {
 				continue;
 			}
 			const key = entry.prop;
+			const before = runtimeMemberState(parent, key);
+			const had = noted(parent, key);
 			let value;
 			try {
 				frameworkWrite(parent, () => {
@@ -6694,6 +6833,7 @@ export class ApiManager extends ComponentBase {
 			} catch {
 				continue;
 			}
+			note(parent, key, had, runtimeMemberChanged(before, runtimeMemberState(parent, key)));
 			if (entry.created && typeof key === "string") this.recordCreated(mapList(parts, String), entry.created, value);
 		}
 	}

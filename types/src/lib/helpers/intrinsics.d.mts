@@ -399,13 +399,13 @@ export function mapFrom(entries: ArrayLike<ArrayLike<unknown>>): Map<unknown, un
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /src/lib/helpers/intrinsics.mjs
+ *	@Filename: src/lib/helpers/intrinsics.mjs
  *	@Date: 2026-11-11T10:41:20-08:00 (1794422480)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-17T21:05:03-08:00 (1794978303)
+ *	@Last modified time: 2026-11-29T23:33:59-08:00 (1796024039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1119,6 +1119,16 @@ export const isNaN: typeof globalThis.isNaN;
  * @type {HostProcess|undefined}
  */
 export const NativeProcess: HostProcess | undefined;
+/**
+ * vitest's worker global, as it was when slothlet loaded, or undefined outside vitest: what the permission baseline
+ * reads to tell whether it runs under vitest.
+ * @internal
+ * @example
+ * import { VitestWorker } from "#helpers/intrinsics";
+ * const underVitest = (VitestWorker ?? null) !== null;
+ * @type {object|undefined}
+ */
+export const VitestWorker: object | undefined;
 /**
  * The functions of `process` slothlet calls (`cwd`, `getBuiltinModule`, `nextTick`, `binding`, `kill`, `getuid`,
  * `exit`, `send`), as they were when slothlet loaded, each called on that `process`. A function the host lacks is

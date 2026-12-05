@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T00:14:24-08:00 (1796026464)
+ *	@Last modified time: 2026-12-02T10:15:47-08:00 (1796235347)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -148,6 +148,8 @@ let createHook = null;
 /** @type {any} */
 let createRequire = null;
 /** @type {any} */
+let registerHooks = null;
+/** @type {any} */
 let vm = null;
 /** @type {any} */
 let childProcess = null;
@@ -190,7 +192,12 @@ function useNodeBuiltins(modules) {
 	util = Objects.freeze({ ...utilMod, inspect: Objects.freeze(inspect), types: { ...utilMod.types } });
 	({ EventEmitter } = eventsMod);
 	({ AsyncLocalStorage, AsyncResource, executionAsyncResource, executionAsyncId, createHook } = asyncHooksMod);
-	({ createRequire } = moduleMod);
+	({ createRequire, registerHooks } = moduleMod);
+	// Node older than the synchronous module hooks API (23.5, under this package's floor) — or a stand-in `node:module`
+	// without it — has no hooks to install. Unreachable in either coverage run: the node run's Node has the API, and the
+	// browser run never calls this (the browser arm fills the stand-ins in instead).
+	/* v8 ignore next */
+	if (typeof registerHooks !== "function") registerHooks = null;
 	// `node:vm` and `child_process` for the loader, as they were imported: code that replaces `vm.compileFunction` or
 	// `child_process.fork` on Node's modules later does not run inside the loader.
 	vm = modules.vm;
@@ -538,6 +545,7 @@ export {
 	executionAsyncId,
 	createHook,
 	createRequire,
+	registerHooks,
 	vm,
 	childProcess,
 	loadJson,

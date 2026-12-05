@@ -16,6 +16,11 @@ export function settleHookCount(): number;
  */
 export function internals(consumer: string): object;
 export class LiveContextManager {
+    /**
+     * Runtime identity, checked instead of the class name (a minified bundle renames classes).
+     * @type {"live"}
+     */
+    kind: "live";
     instances: Map<any, any>;
     /**
      * Whether a flow a call starts carries that call however long it runs: not here. Once the call that started an
@@ -457,6 +462,21 @@ export class LiveContextManager {
     public cleanup(instanceID: string, { keepFlows }?: {
         keepFlows?: boolean;
     }): void;
+    /**
+     * Empty the stores the instance's module loads kept, as it shuts down (#1080, #1138): a promise made in one of the
+     * instance's `run()` / `scope()` flows carries the flow's store for as long as the promise lives (see
+     * {@link promiseFlowStamp}). The promise's own settled hook reduces its record once the promise settles, so a
+     * settling promise lets the store go by itself; one that has not settled — Node keeps the promise a module was
+     * loaded with, in its module-load cache, for as long as the process runs, and a load that never finished never
+     * settles — would keep the store, and with it the instance, past the shutdown. What each store holds of the
+     * instance goes now, and the record such a promise carries drops the store, so the promise holds an inert record
+     * and the store itself goes with it. No flow of the instance can be reopened any more (its own store is gone from
+     * the instances), so nothing reads what went.
+     * @param {object} slothlet - The instance object.
+     * @returns {void}
+     * @internal
+     */
+    releaseModuleLoadStores(slothlet: object): void;
     /**
      * Diagnostics for one instance (#837): what this manager holds for that instance only, never the other instances
      * the process-wide manager also serves.

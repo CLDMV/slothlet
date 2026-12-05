@@ -26,6 +26,17 @@ export function checkCapability(name: string, route: string, importer?: string |
  */
 export function hasCapabilityCheck(instanceID: any): boolean;
 /**
+ * Whether an instance id is held by an instance that is up, in any permission mode (one with the permission system off
+ * registers no capability check, see {@link hasCapabilityCheck}). An id no instance holds (an unknown one, or one
+ * released as its instance shut down or took a new id) answers false.
+ * @param {*} instanceID - The instance id a name is tagged with.
+ * @returns {boolean} True while an instance holds that id.
+ * @internal
+ * @example
+ * instanceIsUp("b"); // true while instance "b" is up
+ */
+export function instanceIsUp(instanceID: any): boolean;
+/**
  * Whether code compiled under a name would name a real file outside a leaf's own folder: the folder holding the file
  * the leaf was built from, and everything beneath it. A name no file holds, or a file in that folder, is not.
  * @param {*} filename - The name code is compiled under.

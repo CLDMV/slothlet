@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-03T01:14:07-08:00 (1796289247)
+ *	@Last modified time: 2026-12-05T02:36:57-08:00 (1796467017)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,9 +22,9 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { handBack } from "#helpers/promise-context";
+import { handBack, ownReaction } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
-import { util, scheduleMacrotask } from "#helpers/platform";
+import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
@@ -111,7 +111,10 @@ let trustedRootOwn,
 	resolveWrapper,
 	nodeBehind,
 	registerProxy,
-	isWrapper;
+	isWrapper,
+	isClassInstance,
+	inherits,
+	noteRuntimeChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -132,6 +135,46 @@ const REFUSED_CHANGES = new WeakMap();
  * @private
  */
 const PENDING_CHANGES = new WeakMap();
+
+/**
+ * The calls made through stand-ins of unloaded lazy nodes that have not applied yet, per instance (#1132): `tail` is
+ * the entry of the outermost call made last, and `depth` counts the applications whose code is running. Each entry
+ * holds `done`, the promise the call settles once its application is done, `settled`, whether it has, and `deferred`,
+ * the changes queued through stand-ins while the call was waiting, which apply when it does (#1132). Each call waits
+ * for the one made before it, so the calls apply in the order they were made, whichever node's load finishes first; a
+ * call made from inside another call's application waits for none, as it runs within it.
+ * @type {WeakMap<object, {tail: {done: Promise<void>, settled: boolean, deferred: Array<{holder: object, change: object}>}|null, depth: number, pending: number}>}
+ * @private
+ */
+const PENDING_CALLS = new WeakMap();
+
+/**
+ * Apply the changes a settled call held back (#1132): the ones queued through stand-ins while that call was waiting,
+ * in the order they were queued, each as the code that made it. One already taken off its holder's queue (a write of
+ * the same member landed at once, see `___dropQueuedChange`) is skipped, and a holder whose queue empties leaves the
+ * instance's pending set.
+ * @param {{deferred: Array<{holder: object, change: object}>}} entry - The call entry that settled.
+ * @returns {void}
+ * @private
+ */
+function flushDeferredChanges(entry) {
+	const deferred = entry.deferred;
+	entry.deferred = [];
+	for (let ofIndex = 0, ofList = deferred; ofIndex < ofList.length; ofIndex++) {
+		const { holder, change } = ofList[ofIndex];
+		const pending = holder.____slothletInternal.pendingChanges;
+		if (!pending) continue;
+		const index = ArrayMethods.indexOf(pending, change);
+		if (index === -1) continue;
+		listSplice(pending, index, 1);
+		if (pending.length === 0) {
+			holder.____slothletInternal.pendingChanges = null;
+			const holders = WeakMapMethods.get(PENDING_CHANGES, holder.____slothlet);
+			if (holders != null) SetMethods.delete(holders, holder);
+		}
+		holder.___makeQueuedChange(change, holder.____slothletInternal.changeGeneration);
+	}
+}
 
 /**
  * The api path of the node a stand-in stands for: its wrapper's path and the chain read below it.
@@ -279,72 +322,6 @@ function checkedStandIn(check, value) {
 }
 
 /**
- * Whether the traps of {@link RESTART_FORWARD_TRAPS} bring a sealed target back in step with the node they forward to
- * before answering its own keys and descriptors: set by {@link withRestartForwarding} for a node of a tree a torn copy
- * left behind (#1141), never for one a restart replaced, whose sealed target holds the shape it was left with (#504).
- * @type {boolean}
- * @private
- */
-let RESYNC_STALE_TARGETS = false;
-
-/**
- * Set whether the forwarding traps resync a sealed target (see {@link RESYNC_STALE_TARGETS}).
- * @param {boolean} on - Whether they do.
- * @returns {void}
- * @internal
- */
-export function setResyncStaleTargets(on) {
-	RESYNC_STALE_TARGETS = on;
-}
-
-/**
- * Bring a sealed target back in step with the node it forwards to, before a read answers its own keys or descriptors
- * (#1141): what the node lost since, the target loses too (a configurable member — a non-configurable one it can never
- * take back), what its writable members now hold, they hold, and what the node made of a member the target still holds
- * configurable — a seal or a freeze of it, a member made non-configurable or non-writable, one turned accessor, one
- * made writable again — the target takes as a whole, since a configurable member can take any redefinition, even on a
- * non-extensible target. A non-configurable member is tightened only: what it holds when the node's member is writable
- * no more, and the value while it is still writable. The answers then follow the node as far as the proxy invariants
- * allow, as a front's closed target follows the object it stands for.
- * @param {*} live - The node forwarded to.
- * @param {object} target - The proxy's target.
- * @returns {void}
- * @private
- */
-function resyncStaleTarget(live, target) {
-	if (live === null || typeof live !== "object" || target === live || Reflect.isExtensible(target)) return;
-	const keys = Reflect.ownKeys(target);
-	for (let ofIndex = 0; ofIndex < keys.length; ofIndex++) {
-		const key = keys[ofIndex];
-		let described;
-		try {
-			described = Reflect.getOwnPropertyDescriptor(NativeObject(live), key);
-		} catch {
-			// A member of the node's that cannot be described is left as the target holds it, as the read that answers
-			// it would refuse whoever made it too.
-			continue;
-		}
-		if (described === undefined) {
-			if (Reflect.getOwnPropertyDescriptor(target, key)?.configurable) Reflect.deleteProperty(target, key);
-			continue;
-		}
-		const current = Reflect.getOwnPropertyDescriptor(target, key);
-		if (current === undefined) continue;
-		if (current.configurable) {
-			Reflect.defineProperty(target, key, { __proto__: null, ...described });
-			continue;
-		}
-		// A non-configurable member is tightened only: what it holds when the node's member is writable no more, and
-		// the value while it is still writable.
-		if ("value" in current && "value" in described) {
-			if (current.writable && described.writable === false) {
-				Reflect.defineProperty(target, key, { __proto__: null, writable: false, value: described.value });
-			} else if (current.writable) Reflect.set(target, key, described.value, target);
-		}
-	}
-}
-
-/**
  * Proxy traps used once a wrapper's tree has been replaced by restart() (#504): each forwards the
  * operation to the node at the same path in the live tree, staying within the proxy invariants of the
  * original target (a function target's non-configurable `prototype`, a non-extensible target).
@@ -370,10 +347,7 @@ const RESTART_FORWARD_TRAPS = {
 		return true;
 	},
 	ownKeys: (live, target) => {
-		if (!Reflect.isExtensible(target)) {
-			if (RESYNC_STALE_TARGETS) resyncStaleTarget(live, target);
-			return Reflect.ownKeys(target);
-		}
+		if (!Reflect.isExtensible(target)) return Reflect.ownKeys(target);
 		const keys = setFrom(Reflect.ownKeys(NativeObject(live)));
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(target); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
@@ -382,19 +356,7 @@ const RESTART_FORWARD_TRAPS = {
 		return setToArray(keys);
 	},
 	getOwnPropertyDescriptor: (live, target, prop) => {
-		if (isFixedOnTarget(target, prop) || !Reflect.isExtensible(target)) {
-			if (!RESYNC_STALE_TARGETS) return Reflect.getOwnPropertyDescriptor(target, prop);
-			resyncStaleTarget(live, target);
-			const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
-			if (fixed === undefined) return undefined;
-			// A non-configurable writable member (an array's `length`) is not pinned: its value answers the node, as
-			// reading the member does.
-			if ("value" in fixed && fixed.writable) {
-				const described = Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
-				if (described !== undefined && "value" in described) return { __proto__: null, ...fixed, value: described.value };
-			}
-			return fixed;
-		}
+		if (isFixedOnTarget(target, prop) || !Reflect.isExtensible(target)) return Reflect.getOwnPropertyDescriptor(target, prop);
 		const descriptor = Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
 		return descriptor ? { __proto__: null, ...descriptor, configurable: true } : undefined;
 	},
@@ -523,7 +485,10 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 	if (nodeWrapper && nodeWrapper.____slothletInternal.mode === "lazy" && !nodeWrapper.____slothletInternal.state.materialized) {
 		replayHolders = holders;
 		try {
-			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload });
+			// The change keeps its place in the order it was made in (#1132): what it waits for goes with it, so a change
+			// that was waiting for a call still does at the node it lands on. One made now, not off the queue, carries no
+			// `after` and is placed by the queue it lands on.
+			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload, after: change.after });
 		} finally {
 			replayHolders = null;
 		}
@@ -538,10 +503,41 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		return true;
 	}
 	if (replayed) {
+		// A change replayed while a build is under way (its node loaded during a rebuild) lands on the node but takes no
+		// note of itself, since the node's traps do not note inside a build, and the rebuild is about to reset the node:
+		// the change is noted here, as the tree's own change, so the rebuild keeps it (#1136). One that left the member's
+		// value or presence as it was is not noted. Read off the descriptors, never through the members.
+		const holder = resolveWrapper(node);
+		const memberState = () => {
+			try {
+				return Reflect.getOwnPropertyDescriptor(node, prop) ?? null;
+			} catch {
+				return null;
+			}
+		};
+		const behind = (value) => {
+			const held = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+			return held !== null ? (held.____impl ?? value) : value;
+		};
+		const changed = (before, after) => {
+			if (before === null || after === null) return before !== after;
+			if ("value" in before !== "value" in after) return true;
+			if (!("value" in before)) return true;
+			return !Objects.is(behind(before.value), behind(after.value));
+		};
+		const noted =
+			holder !== null &&
+			holder.____slothletInternal.invalid !== true &&
+			prop !== null &&
+			prop !== undefined &&
+			!isFrameworkReservedKey(prop);
+		const before = noted ? memberState() : null;
 		if (op === "set") node[prop] = payload;
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
 		else Objects.setPrototypeOf(node, payload);
+		// The change is noted with the state the node was built with, read before it lands (#1132).
+		if (noted && changed(before, memberState())) noteRuntimeChange(holder, prop, before ?? undefined);
 		return true;
 	}
 	if (op === "set") return Reflect.set(node, prop, payload);
@@ -565,10 +561,10 @@ export function WaitingLayer(Base) {
 				Base.define("waiting", {
 					REFUSED_CHANGES,
 					PENDING_CHANGES,
+					PENDING_CALLS,
 					dropRefusedChanges,
 					checkedStandIn,
 					RESTART_FORWARD_TRAPS,
-					setResyncStaleTargets,
 					takeRefusedChange
 				});
 				Base.define("stand", { inPath: standInPath, inNode: standInNode, inMember: standInMember });
@@ -611,6 +607,9 @@ export function WaitingLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					registerProxy = methods.values.registerProxy;
 					isWrapper = methods.brand.isWrapper;
+					isClassInstance = methods.is.classInstance;
+					inherits = methods.values.inherits;
+					noteRuntimeChange = methods.traps.noteRuntimeChange;
 				});
 			}
 
@@ -1366,7 +1365,53 @@ export function WaitingLayer(Base) {
 					// engine runs to adopt it would read as the caller handling it (#745). The body's promise joins the call's class.
 					apply(___target, ___thisArg, args, invoke) {
 						const ___cell = { outer: undefined };
-						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke);
+						// A call whose node has not loaded applies once it has; the continuation its application awaits can run
+						// behind another call's, so the calls would land out of the order they were made. Each one waits for the
+						// call made before it (#1132). One made from inside another's application runs within it and waits for
+						// none, or the two would wait on each other.
+						let ___entry = null;
+						if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+							let ___calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+							if (___calls === undefined) {
+								___calls = { tail: null, depth: 0, pending: 0 };
+								WeakMapMethods.set(PENDING_CALLS, wrapper.____slothlet, ___calls);
+							}
+							let ___settled = false;
+							let ___settle;
+							const ___done = new Promise((resolve) => {
+								___settle = resolve;
+							});
+							___calls.pending++;
+							___entry = {
+								prev: ___calls.depth > 0 ? null : ___calls.tail,
+								done: ___done,
+								settled: false,
+								deferred: [],
+								settle: () => {
+									if (___settled) return;
+									___settled = true;
+									___entry.settled = true;
+									___calls.pending--;
+									// The changes queued through stand-ins while this call was waiting apply now, after it and before
+									// whatever waits for it (#1132): the next call's application awaits `done`, which resolves below.
+									flushDeferredChanges(___entry);
+									___settle();
+								}
+							};
+							// A call made inside another's application settles before the one it is within does, so the tail stays
+							// the outermost call's: waiting for it waits for every call made before it as well.
+							if (___calls.depth === 0) ___calls.tail = ___entry;
+						}
+						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke, ___entry);
+						if (___entry !== null)
+							// A body that comes back without running the chain's end (a chain that reaches no callable, a refused
+							// caller) settles its entry here; one that hangs on the call's own promise was settled by its invoke.
+							ownReaction(
+								PrototypeFunctions.Promise.then,
+								___cell.outer,
+								() => ___entry.settle(),
+								() => ___entry.settle()
+							);
 						return ___cell.outer;
 					},
 					/**
@@ -1378,8 +1423,31 @@ export function WaitingLayer(Base) {
 					 * @param {function(Function, *): *} [invoke] - Runs the chain's end.
 					 * @returns {Promise<*>} What the call returns.
 					 */
-					async ___applyLoaded(___cell, ___target, ___thisArg, args, invoke = (fn, self) => Reflect.apply(fn, self, args)) {
+					async ___applyLoaded(
+						___cell,
+						___target,
+						___thisArg,
+						args,
+						invoke = (fn, self) => Reflect.apply(fn, self, args),
+						___entry = null
+					) {
 						const ___handBack = (value) => handBack(value, () => ___cell.outer);
+						// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
+						// made (#1132): each application waits for the previous entry's, whoever's node loads first. One made from
+						// inside another's application has no entry to wait for, as it runs within that application.
+						const ___outerInvoke = invoke;
+						if (___entry !== null) {
+							invoke = (fn, self) => {
+								const ___calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+								___calls === undefined ? undefined : ___calls.depth++;
+								try {
+									return ___outerInvoke(fn, self);
+								} finally {
+									___calls === undefined ? undefined : ___calls.depth--;
+									___entry.settle();
+								}
+							};
+						}
 						// As get: a kept node's access offered to a stand-in is dropped first (#661).
 						takeCapturedAccess(wrapper);
 						// The reader of a view of `self` the call was made through, checked once the chain has loaded (#1006).
@@ -1463,6 +1531,11 @@ export function WaitingLayer(Base) {
 						const chain = mapList(propChain, (prop) => String(prop));
 						const chainPath = wrapper.____slothletInternal.apiPath ? splitText(wrapper.____slothletInternal.apiPath, ".") : [];
 
+						// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
+						// made (#1132): this application waits for the previous entry's, whoever's node loads first. Waited on
+						// after the caller's frames were read, so the wait cannot lose who made the call.
+						if (___entry !== null && ___entry.prev !== null) await ___entry.prev.done;
+
 						if (
 							wrapper.____slothletInternal.mode === "lazy" &&
 							!wrapper.____slothletInternal.state.materialized &&
@@ -1504,6 +1577,9 @@ export function WaitingLayer(Base) {
 						let current = wrapper.___createProxy();
 						let lastWrapper = wrapper;
 						let lastObject = null; // Track the parent object for `this` binding
+						// The node a member was read off its value of, when it was: its writes are the node's own, which its
+						// traps take, so the member runs on the node rather than on the value behind it (#1132).
+						let lastImplNode = null;
 
 						for (let ofIndex = 0, ofList = propChain; ofIndex < ofList.length; ofIndex++) {
 							const prop = ofList[ofIndex];
@@ -1594,6 +1670,7 @@ export function WaitingLayer(Base) {
 								// private methods, which the exact reserved set deliberately does not name.
 								if (!isInternal && hasOwn(currentWrapper, prop)) {
 									lastObject = current; // Track parent before moving to next property
+									lastImplNode = null;
 									current = currentWrapper[prop];
 									continue;
 								}
@@ -1605,6 +1682,7 @@ export function WaitingLayer(Base) {
 									onImpl(currentWrapper, (impl) => prop in impl)
 								) {
 									lastObject = currentWrapper.____slothletInternal.impl; // Track parent object
+									lastImplNode = currentWrapper;
 									// A built-in whose method the chain is about to call on it as itself is saved first for the runs open, as
 									// one handed out as itself is (see helpers/run-snapshot).
 									if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)
@@ -1619,6 +1697,7 @@ export function WaitingLayer(Base) {
 							}
 
 							lastObject = current; // Track parent before moving to next property
+							lastImplNode = null;
 							current = current[prop];
 						}
 
@@ -1645,6 +1724,30 @@ export function WaitingLayer(Base) {
 							builtinKind(lastObject) !== null
 						)
 							lastObject = builtinCopy(___runSnap, lastObject);
+						// A member the walk read off a node's value runs on the node, as plain JavaScript calls it on the object at
+						// the path (#1132): the writes it makes go through the node's own traps, which note them, so a reload keeps
+						// them, as it keeps a write made through the node. A value the node's own call machinery hands itself
+						// answers for — a class instance, an EventEmitter-derived value, a live-identity subtree, a built-in data
+						// value and a Proxy of the module's — keeps the value as the receiver, as a call of it runs on it (#340,
+						// #590), except a node of a run's tree the run holds members on, whose members the run's copy takes.
+						const ___thisRunHeld =
+							lastImplNode !== null &&
+							(lastImplNode.____slothletInternal.runHeldKeys !== undefined ||
+								lastImplNode.____slothletInternal.runHiddenKeys !== undefined);
+						const ___thisIsLiveIdentity =
+							lastObject !== null &&
+							typeof lastObject === "object" &&
+							((EventEmitter && inherits(lastObject, EventEmitter)) ||
+								isClassInstance(lastObject) ||
+								(lastImplNode !== null && lastImplNode.____slothletInternal.deferChildAdopt === true));
+						const ___receiver =
+							lastImplNode !== null &&
+							lastObject !== null &&
+							!util.types.isProxy(lastObject) &&
+							!(typeof lastObject === "object" && builtinKind(lastObject) !== null) &&
+							(!___thisIsLiveIdentity || ___thisRunHeld)
+								? (lastImplNode.____slothletInternal.proxy ?? lastWrapper)
+								: lastObject;
 						// The view's reader, checked against what the chain reached now that it has loaded, as the view checks a call of
 						// a loaded node before it runs. Checked whatever the chain reached, so a reader denied it learns nothing of it.
 						if (___viewCall) {
@@ -1716,7 +1819,7 @@ export function WaitingLayer(Base) {
 									return ___handBack(
 										wrapper.____slothlet.contextManager.runInContext(
 											wrapper.____instanceID,
-											() => ___invokeChainEnd(current, lastObject),
+											() => ___invokeChainEnd(current, ___receiver),
 											null,
 											[],
 											___capturedCallerWrapper,
@@ -1744,7 +1847,7 @@ export function WaitingLayer(Base) {
 								return ___handBack(
 									wrapper.____slothlet.contextManager.runRegisteredAsHost(
 										___invocationStoreID,
-										() => ___invokeChainEnd(current, lastObject),
+										() => ___invokeChainEnd(current, ___receiver),
 										null,
 										[]
 									)
@@ -1755,13 +1858,13 @@ export function WaitingLayer(Base) {
 									? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
 									: undefined
 								: null;
-							if (!___identityStore) return ___handBack(___invokeChainEnd(current, lastObject));
+							if (!___identityStore) return ___handBack(___invokeChainEnd(current, ___receiver));
 							const ___previousAuthoritative = ___identityStore.__authoritativeWrapper;
 							const ___previousAuthoritativeCeiling = ___identityStore.__authoritativeCeiling;
 							___identityStore.__authoritativeWrapper = ___capturedCallerWrapper;
 							___identityStore.__authoritativeCeiling = ___capturedCeiling;
 							try {
-								return ___handBack(___invokeChainEnd(current, lastObject));
+								return ___handBack(___invokeChainEnd(current, ___receiver));
 							} finally {
 								___identityStore.__authoritativeWrapper = ___previousAuthoritative;
 								___identityStore.__authoritativeCeiling = ___previousAuthoritativeCeiling;
@@ -1960,10 +2063,45 @@ export function WaitingLayer(Base) {
 				const captured = wrapper.___captureChange(change);
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.
 				if (replayHolders) captured.holders = replayHolders;
+				// A change made while calls through stand-ins of unloaded nodes are still waiting applies once they have
+				// (#1132): the calls made before it are the ones still pending, and the last of them settles last, so it
+				// waits for the tail. One moving down from another queue keeps the call it was waiting for. A call that has
+				// settled takes no new waiters — its changes were flushed when it did.
+				if (change.after !== undefined) captured.after = change.after;
+				else {
+					const calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+					captured.after = calls != null && calls.pending > 0 && calls.tail != null && !calls.tail.settled ? calls.tail : null;
+				}
+				if (captured.after != null && !captured.after.settled) listPush(captured.after.deferred, { holder: wrapper, change: captured });
 				listPush(wrapper.____slothletInternal.pendingChanges, captured);
 				if (!WeakMapMethods.has(PENDING_CHANGES, wrapper.____slothlet))
 					WeakMapMethods.set(PENDING_CHANGES, wrapper.____slothlet, new Set());
 				SetMethods.add(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
+			}
+
+			/**
+			 * Take the changes of one kind to one member of this node off the queue: a write of the same member that lands
+			 * at once (a set or a definition through the node, which do not queue) is behind them in the order made, so the
+			 * member ends as the written one, as on the plain object (#653). Changes to a path below the node are another
+			 * member's, and stay.
+			 * @param {string} op - The kind of change to drop, as a queue entry's `op` names it.
+			 * @param {string|symbol} prop - The member.
+			 * @returns {void}
+			 * @private
+			 */
+			___dropQueuedChange(op, prop) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/waiting", import.meta.url);
+				const wrapper = this;
+				const pending = wrapper.____slothletInternal.pendingChanges;
+				if (!pending) return;
+				const kept = filterList(pending, (change) => !(change.op === op && change.prop === prop && (change.chain ?? []).length === 0));
+				if (kept.length === pending.length) return;
+				if (kept.length > 0) wrapper.____slothletInternal.pendingChanges = kept;
+				else {
+					wrapper.____slothletInternal.pendingChanges = null;
+					const holders = WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet);
+					if (holders != null) SetMethods.delete(holders, wrapper);
+				}
 			}
 
 			/**

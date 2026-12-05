@@ -35,6 +35,10 @@ declare function enableEventTargetPatching(): void;
 /**
  * Restore the original `EventTarget` methods.
  *
+ * What is in flight is let finish: while listeners added under the patch are still attached (a `fetch` in flight puts
+ * one on its signal, and takes it off when it finishes), the `removeEventListener` patch stays, so they are still
+ * removed by the listener code passed. It puts back what it wrapped once the last of them is gone (#1076).
+ *
  * Restores a method only when the patch installed here is still in place, so anything that replaced
  * it afterwards keeps ownership of its own restore. A patch left in place passes through from then
  * on, and a restore puts back what is under every such patch (see boundary-patch-layers).
