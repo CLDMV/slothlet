@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:57:49-08:00 (1796155069)
+ *	@Last modified time: 2026-12-02T15:12:34-08:00 (1796253154)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -680,13 +680,23 @@ function carryRunChanges(slothlet, record, kind, asBuild, fromStart) {
 	const changes = record.instanceChanges ?? null;
 	record.instanceChanges = null;
 	const carried = fromStart && kind === "copy" ? changes : null;
+	// What the runs this one is in changed on the instance before they had a tree of their own: a tree this run gets is
+	// built as of the outermost run's start (see `RunSnapshot`'s base), which leaves their changes out, so they go in
+	// with the run's own, in the order made (#1136, #1135).
+	const outer = [];
+	for (let above = record.parent; above !== null && above !== undefined; above = above.parent) {
+		const held = above.instanceChanges;
+		if (held !== null && held !== undefined) listUnshift(outer, held);
+	}
 	const runSelf = record[RUN_SELF];
 	if (runSelf !== undefined && runSelf !== null) {
-		runSelf.adopted(kind, asBuild, carried);
+		runSelf.adopted(kind, asBuild, carried, outer);
 		return;
 	}
 	if (carried === null || carried.length === 0) return;
-	asBuild(() => asRunView(() => slothlet.handlers.apiManager.carryRunWrites(carried)));
+	let merged = carried;
+	for (let index = 0; index < outer.length; index++) merged = mergeChanges(merged, outer[index]);
+	asBuild(() => asRunView(() => slothlet.handlers.apiManager.carryRunWrites(merged)));
 }
 
 /**
@@ -3374,19 +3384,24 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 *   order made.
 	 * @returns {void}
 	 */
-	run.adopted = (kind, asBuild, instanceChanges = null) => {
+	run.adopted = (kind, asBuild, instanceChanges = null, outerChanges = null) => {
 		if (run.forked) return;
 		if (kind === "copy") {
 			const logs = [];
 			for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(logs, outer.log);
-			// The run's own log is the last; the changes it made on the instance go in among its own, in the order made.
-			if (instanceChanges !== null && instanceChanges.length !== 0) logs[logs.length - 1] = mergeChanges(run.log, instanceChanges);
+			// Every change goes in among the others in the order made: the runs' own, and what they changed on the
+			// instance before they had a tree of their own, the runs above included (#1136).
+			let merged = [];
+			for (let index = 0; index < logs.length; index++) merged = mergeChanges(merged, logs[index]);
+			if (outerChanges !== null)
+				for (let index = 0; index < outerChanges.length; index++) merged = mergeChanges(merged, outerChanges[index]);
+			if (instanceChanges !== null && instanceChanges.length !== 0) merged = mergeChanges(merged, instanceChanges);
 			const nsLogs = [];
 			for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(nsLogs, outer.nsLog);
 			// What the run kept is the run's: written through the root as the run's views write, never as the host's.
 			asBuild(() =>
 				asRunView(() => {
-					for (let index = 0; index < logs.length; index++) slothlet.handlers.apiManager.carryRunWrites(logs[index]);
+					if (merged.length !== 0) slothlet.handlers.apiManager.carryRunWrites(merged);
 					for (let index = 0; index < nsLogs.length; index++) carryFrameworkWrites(nsLogs[index]);
 				})
 			);
@@ -3449,6 +3464,7 @@ export function RunLayer(Base) {
 					hostChange,
 					noteInstanceChange,
 					carryRunChanges,
+					nodeAtPath,
 					takeHandedBuiltins,
 					asInstance,
 					asFrameworkOp,
