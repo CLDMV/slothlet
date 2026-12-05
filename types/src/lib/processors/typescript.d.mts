@@ -150,10 +150,12 @@ export function rewriteRelativeSpecifiers(code: string, sourcePath: string, reso
  * @param {string} instanceID - Slothlet instance ID (used as cache namespace)
  * @param {(filePath: string) => Promise<string>} [transform] - Transpiles a `.ts`/`.mts`
  *   file to JavaScript; enables following relative `.ts`/`.mts` imports.
+ * @param {(from: string, to: string) => void} [checkEdge] - Asked for each relative import of the graph, by the
+ *   importing file's and the imported file's paths; throws to refuse it (a leaf file, see the loader).
  * @returns {Promise<{url: string, cacheDir: string}>} Entry file URL and the cache directory for this instance
  * @public
  */
-export function writeTransformedToCache(originalPath: string, code: string, instanceID: string, transform?: (filePath: string) => Promise<string>): Promise<{
+export function writeTransformedToCache(originalPath: string, code: string, instanceID: string, transform?: (filePath: string) => Promise<string>, checkEdge?: (from: string, to: string) => void): Promise<{
     url: string;
     cacheDir: string;
 }>;
