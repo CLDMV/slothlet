@@ -1,3 +1,14 @@
+/**
+ * The path pattern of a rule target: the target with its level suffix (`:call`, `:read`, `:access`, `:write`,
+ * `:full`) or hook-type suffix left off, as the access checks match it (see PermissionManager#parseLevelTarget and
+ * PermissionManager#parseHookTarget). A target with no such suffix is its own pattern.
+ * @param {string} target - A rule target.
+ * @returns {string} Its path pattern.
+ * @example
+ * rulePathPattern("vault.secret:call"); // "vault.secret"
+ * rulePathPattern("db.*:error"); // "db.*"
+ */
+export function rulePathPattern(target: string): string;
 export class PermissionManager extends ComponentBase {
     [x: symbol]: () => PermissionManager;
     /**
@@ -339,6 +350,19 @@ export class PermissionManager extends ComponentBase {
         via?: ReadonlyArray<string>;
     } | null): boolean;
     /**
+     * Refuse a rule module code writes — through `rules.add`, the `permissions` of an `api.add` it makes, or a module's
+     * manifest — that names a host-only caller-identity utility (`slothlet.pin`, `slothlet.pin.caller`,
+     * `slothlet.pin.as`, `slothlet.bind`) by its literal prefix: only the host grants or changes those. A broader
+     * pattern (`slothlet.**`, `**`) is not refused; it never grants one either (see {@link #evaluate}).
+     *
+     * @param {object} rule - The rule (`{ target, … }`).
+     * @returns {void}
+     * @throws {SlothletError} `PERMISSION_RULE_HOST_ONLY` when the rule names one.
+     * @example
+     * pm.assertNotHostOnlyRule({ caller: "mod.**", target: "slothlet.pin", effect: "allow" }); // throws
+     */
+    assertNotHostOnlyRule(rule: object): void;
+    /**
      * Place a rule module code is registering — through `slothlet.permissions.rules.add` / `rules.remove`, or the
      * `permissions` option of an `api.add` it makes (#625) — and refuse it when the module may not.
      *
@@ -467,11 +491,11 @@ export class PermissionManager extends ComponentBase {
      * valid, so a malformed call reports what is wrong with it first; the call gate leaves the built-in deny to this
      * check, and weighs every other rule on the target as usual. Host code is not checked.
      *
-     * @param {object|null} module - The calling module's wrapper ({@link runtime_selfModuleReader}), or null.
+     * @param {object|null} module - The calling module's wrapper ({@link selfModuleReader}), or null.
      * @returns {void}
      * @throws {SlothletError} `PERMISSION_DENIED` when no allow lifts the built-in deny for the module.
      * @example
-     * pm.assertGlobalMetadataWrite(runtime_selfModuleReader(slothlet));
+     * pm.assertGlobalMetadataWrite(selfModuleReader(slothlet));
      */
     assertGlobalMetadataWrite(module: object | null): void;
     /**
@@ -623,18 +647,24 @@ export class PermissionManager extends ComponentBase {
     /**
      * Enforce whether a caller may register or fire a hook of `hookType` on `hookPath`.
      *
-     * Layered resolution: hook-target rules (`pattern:type`) decide when any match; otherwise the
+     * Layered resolution: module privacy first, so another module's private member is never hooked whatever a rule
+     * allows; then hook-target rules (`pattern:type`) decide when any match; otherwise the
      * decision falls back to the CALL decision for `hookPath` — a path the caller may not call may
      * not be hooked either. A specific-type rule (`:before`) outranks an any-type rule (`:hook`).
-     * Host-registered hooks (no owner identity) are always allowed (the trusted host). Emits audit
-     * events; use {@link checkHookAccess} for a silent query (fire-time filtering).
+     * Host-registered hooks (no owner identity) are always allowed (the trusted host). A hook on a leaf in
+     * the owner's own source file (`callerFilePath === targetFilePath`) is allowed ahead of every rule, as a
+     * call to that leaf is, and emits `permission:self-bypass` (#995); the framework surface (`slothlet.*`)
+     * and module privacy are decided before that bypass. Emits audit events; use {@link checkHookAccess}
+     * for a silent query (fire-time filtering).
      *
      * @param {string|null} callerPath - Hook owner's API path (the registering module); null for a
      *   host-registered hook (no owner identity), which is always allowed.
      * @param {string} hookPath - Concrete API path (fire-time) or registration pattern (registration).
      * @param {string} hookType - Hook type: "before", "after", "always", "error", or "around".
-     * @param {string|null} [callerFilePath=null] - Owner's source file path (for self-hook bypass).
-     * @param {string|null} [targetFilePath=null] - Hooked path's source file path (for self-hook bypass).
+     * @param {string|null} [callerFilePath=null] - Owner's source file path (for the self-hook bypass).
+     * @param {string|null} [targetFilePath=null] - Source file slothlet recorded for the leaf at `hookPath`
+     *   (for the self-hook bypass). Pass it only for a hook on an exact path, never for a pattern; null when
+     *   there is no record, which means no bypass.
      * @param {object|null} [runtimeContext=null] - Per-request ALS context for condition evaluation.
      * @returns {boolean} True if hooking is allowed.
      * @example
@@ -650,10 +680,11 @@ export class PermissionManager extends ComponentBase {
      * @param {string|null} callerPath - Hook owner's API path; null for a host-registered hook (always allowed).
      * @param {string} hookPath - Concrete API path being hooked.
      * @param {string} hookType - Hook type: "before", "after", "always", "error", or "around".
-     * @param {string|null} [callerFilePath=null] - Owner's source file path (for self-hook bypass).
-     * @param {string|null} [targetFilePath=null] - Hooked path's source file path (for self-hook bypass).
-     *   Typically null at fire time, where the target's source file isn't resolved — the filepath
-     *   self-bypass is registration-only, so a self-hook is admitted at on()-time, not re-checked here.
+     * @param {string|null} [callerFilePath=null] - Owner's source file path (for the self-hook bypass).
+     * @param {string|null} [targetFilePath=null] - Source file slothlet recorded for the leaf at `hookPath`
+     *   (for the self-hook bypass, #995). The hook manager passes it for a hook registered on exactly
+     *   `hookPath`, so a self-hook admitted at on()-time keeps firing; a pattern hook passes null and goes
+     *   through the rules for every concrete path.
      * @param {object|null} [runtimeContext=null] - Per-request ALS context for condition evaluation.
      * @returns {boolean} True if hooking is allowed.
      * @example
@@ -690,6 +721,19 @@ export class PermissionManager extends ComponentBase {
      * const rules = pm.getRulesForCaller("payments.charge");
      */
     getRulesForCaller(callerPath: string): Array<object>;
+    /**
+     * Whether a rule deciding calls for `callerPath` names `targetPath` apart from `broaderPath`: its path pattern (the
+     * target without its level suffix) matches `targetPath` and not `broaderPath`. A rule that decides no call (a
+     * `:read` or `:write` level, a hook target) plays no part.
+     *
+     * @param {string} callerPath - The caller's api path.
+     * @param {string} targetPath - The path asked about.
+     * @param {string} broaderPath - The path it would otherwise be decided under.
+     * @returns {boolean} True when such a rule exists.
+     * @example
+     * pm.callRuleNamesBeyond("mod.fn", "slothlet.context.run.self", "slothlet.context.run");
+     */
+    callRuleNamesBeyond(callerPath: string, targetPath: string, broaderPath: string): boolean;
     /**
      * Enable the permission system globally.
      *
@@ -853,6 +897,14 @@ export class PermissionManager extends ComponentBase {
      * if (pm.isCaptureEnabled()) { ... }
      */
     isCaptureEnabled(): boolean;
+    /**
+     * Whether `permissions.owner` is on (#509): a module may reach every leaf it currently owns.
+     *
+     * @returns {boolean} True when the owner grant applies.
+     * @example
+     * if (pm.isOwnerGrantEnabled()) { ... }
+     */
+    isOwnerGrantEnabled(): boolean;
     /**
      * Whether an api path targets a module-private (`_`/`__`-prefixed) member (#260).
      *

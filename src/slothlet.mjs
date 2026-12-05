@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T16:57:21-08:00 (1796259441)
+ *	@Last modified time: 2026-12-02T10:15:50-08:00 (1796235350)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -171,8 +171,8 @@ const {
 	settleStandInChanges,
 	frameworkWrite,
 	rootProxy,
-	rootWrites,
-	keepRootWrites,
+	treeWrites,
+	keepTreeWrites,
 	checkpointLoaded,
 	carryRunChanges,
 	takeHandedBuiltins,
@@ -1806,6 +1806,8 @@ class Slothlet {
 			store.self = this.boundApi;
 			store.context = this.context || {};
 			store.slothlet = this;
+			// The instance is back (a reload): its released flows are its again (see reattachReleasedStores).
+			this.contextManager?.reattachReleasedStores?.(this);
 		}
 		// Mark this base store as the trusted root immediately, before any internal tree walk
 		// (ownership registration, materialization) reads through the permission read-gate. A
@@ -1944,6 +1946,8 @@ class Slothlet {
 		// Stash the slothlet instance on the store so runtime set-traps can reach
 		// `apiManager.setOwnedProperty` when handling `self.X = …` assignments.
 		store.slothlet = this;
+		// The instance is back (a reload, a restart): its released flows are its again (see reattachReleasedStores).
+		this.contextManager?.reattachReleasedStores?.(this);
 
 		// TODO: Merge reference object using add API system for ownership tracking
 		// For now, directly assign to boundApi (will be replaced with proper add API)
@@ -3881,6 +3885,9 @@ class Slothlet {
 		store.self = this.boundApi;
 		store.context = this.context || {};
 		store.slothlet = this;
+		// The instance is back (a reload that failed and kept the copy it built): its released flows are its again (see
+		// reattachReleasedStores).
+		this.contextManager?.reattachReleasedStores?.(this);
 	}
 
 	/**
@@ -3906,31 +3913,14 @@ class Slothlet {
 
 	/**
 	 * What was written at runtime onto the nodes of a tree's root, by the root's keys, for a reload to keep (#707): see
-	 * `___runtimeWrites` in `handlers/unified-wrapper/materialize`.
+	 * `treeWrites` in `handlers/unified-wrapper/root`.
 	 * @param {object|Function|null} root - The tree's root.
 	 * @returns {{nodes: Map<string, object>, root: Array<Array<*>>}} The writes into the root's nodes, by key, and the
 	 *   members written onto the root itself.
 	 * @private
 	 */
 	#runtimeWritesOf(root) {
-		const nodes = new Map();
-		const writes = { nodes, root: rootWrites(root) };
-		if (root === null || root === undefined) return writes;
-		for (let index = 0, keys = Objects.keys(root); index < keys.length; index++) {
-			const key = keys[index];
-			if (key === "slothlet" || key === "shutdown" || key === "destroy") continue;
-			let value;
-			try {
-				value = root[key];
-			} catch {
-				continue;
-			}
-			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-			if (wrapper === null || wrapper.____slothletInternal?.userAssigned === true) continue;
-			const below = wrapper.___runtimeWrites?.() ?? null;
-			if (below !== null) MapMethods.set(nodes, key, below);
-		}
-		return writes;
+		return treeWrites(root);
 	}
 
 	/**
@@ -3942,20 +3932,7 @@ class Slothlet {
 	 * @private
 	 */
 	#keepRuntimeWrites(root, writes) {
-		if (root === null || root === undefined) return;
-		// The members written onto the root itself go back first, over what the modules put there; a node one of them
-		// holds is the one written, kept as it was.
-		keepRootWrites(root, writes.root);
-		for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
-			let value;
-			try {
-				value = root[list[index][0]];
-			} catch {
-				continue;
-			}
-			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-			if (wrapper !== null) wrapper.___keepRuntimeWrites?.(list[index][1]);
-		}
+		keepTreeWrites(root, writes);
 	}
 
 	/**
@@ -3967,11 +3944,14 @@ class Slothlet {
 	#runtimeWritePaths(writes) {
 		const paths = [];
 		for (let index = 0; index < writes.root.length; index++) {
-			if (typeof writes.root[index][0] === "string") listPush(paths, writes.root[index][0]);
+			// A member deleted at runtime has no owner to keep.
+			if (typeof writes.root[index][0] === "string" && writes.root[index][1] !== null) listPush(paths, writes.root[index][0]);
 		}
 		const walk = (tree, path) => {
 			for (let index = 0, list = mapEntriesToArray(tree.own); index < list.length; index++)
 				if (typeof list[index][0] === "string") listPush(paths, `${path}.${list[index][0]}`);
+			for (let index = 0, list = tree.changed ? mapEntriesToArray(tree.changed) : []; index < list.length; index++)
+				if (typeof list[index][0] === "string" && list[index][1] !== null) listPush(paths, `${path}.${list[index][0]}`);
 			for (let index = 0, list = mapEntriesToArray(tree.children); index < list.length; index++)
 				if (typeof list[index][0] === "string") walk(list[index][1], `${path}.${list[index][0]}`);
 		};

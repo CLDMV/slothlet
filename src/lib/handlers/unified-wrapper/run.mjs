@@ -66,6 +66,7 @@ import {
 	Symbols,
 	setFrom,
 	copyList,
+	copyList as listCopy,
 	concatLists,
 	mapList,
 	Functions,
@@ -100,6 +101,7 @@ import {
 	isRawRunView,
 	handOutRaw,
 	handOutSettled,
+	ownCopy,
 	rawBehind,
 	builtinOrigin,
 	rawContent,
@@ -477,6 +479,31 @@ function checkpointHandout(slothlet, value) {
 let RUN_VIEW_ACCESS = 0;
 
 /**
+ * What a reader in a full-isolation run is handed for a plain object or an array a member getter answered (#1143): the
+ * run's own copy of it, one per original object per run (see `ownCopy` in `helpers/run-snapshot`), so a write the reader
+ * makes through it stays in the run and its identity holds within the run. Anything else is handed out as the getter
+ * returned it: a plain object the run holds of its own, a prototype, a Proxy, a built-in, and every read made outside a
+ * full-isolation run.
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The member the getter answered.
+ * @param {*} value - What the getter returned.
+ * @returns {*} The value handed out.
+ * @internal
+ */
+function runGetterCopy(slothlet, prop, value) {
+	if (prop === "prototype" || value === null || typeof value !== "object" || util.types.isProxy(value)) return value;
+	if (slothlet.____buildDepth > 0) return value;
+	const record = runningRecord(slothlet);
+	const runSelf = record === null ? undefined : record[RUN_SELF];
+	if (runSelf === undefined || runSelf === null || record.frameworkOps > 0) return value;
+	const snap = record.snap;
+	if (snap === null || snap === undefined || snap.closed) return value;
+	if (WeakSetMethods.has(runSelf.local, value)) return value;
+	const prototype = Reflect.getPrototypeOf(value);
+	return prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null ? ownCopy(snap, value) : value;
+}
+
+/**
  * Make a read or call a run's `self` makes through a node (see {@link RUN_VIEW_ACCESS}).
  * @template T
  * @param {function(): T} access - The read or call.
@@ -625,7 +652,7 @@ function noteInstanceChange(slothlet, parts, trap, b, c) {
 	const record = preForkRecord(slothlet);
 	if (record === null) return;
 	if (record.instanceChanges === null || record.instanceChanges === undefined) record.instanceChanges = [];
-	listPush(record.instanceChanges, { __proto__: null, ...make(b, c), parts: copyList(parts), tick: ++RUN_CHANGE_TICK });
+	listPush(record.instanceChanges, { __proto__: null, ...make(b, c), parts: listCopy(parts), tick: ++RUN_CHANGE_TICK });
 }
 
 /**
@@ -693,13 +720,23 @@ function carryRunChanges(slothlet, record, kind, asBuild, fromStart) {
 	const changes = record.instanceChanges ?? null;
 	record.instanceChanges = null;
 	const carried = fromStart && kind === "copy" ? changes : null;
+	// What the runs this one is in changed on the instance before they had a tree of their own: a tree this run gets is
+	// built as of the outermost run's start (see `RunSnapshot`'s base), which leaves their changes out, so they go in
+	// with the run's own, in the order made (#1136, #1135).
+	const outer = [];
+	for (let above = record.parent; above !== null && above !== undefined; above = above.parent) {
+		const held = above.instanceChanges;
+		if (held !== null && held !== undefined) listUnshift(outer, held);
+	}
 	const runSelf = record[RUN_SELF];
 	if (runSelf !== undefined && runSelf !== null) {
-		runSelf.adopted(kind, asBuild, carried);
+		runSelf.adopted(kind, asBuild, carried, outer);
 		return;
 	}
 	if (carried === null || carried.length === 0) return;
-	asBuild(() => asRunView(() => slothlet.handlers.apiManager.carryRunWrites(carried)));
+	let merged = carried;
+	for (let index = 0; index < outer.length; index++) merged = mergeChanges(merged, outer[index]);
+	asBuild(() => asRunView(() => slothlet.handlers.apiManager.carryRunWrites(merged)));
 }
 
 /**
@@ -3102,7 +3139,8 @@ function runViewFunction(fn) {
  *   Nothing is kept from one read to the next, so no reader is answered from another reader's read. What the run wrote
  *   at a member is read in place of the member, after the read rules for the member it stands in for have passed.
  *   Every node read is handed out as a view of this `self`, a lazy node's function included, so a write made below it is
- *   the run's too. Data, built-in objects (a `Map`, a `Buffer`, a `Date`) and other values are handed out as read.
+ *   the run's too. Data, built-in objects (a `Map`, a `Buffer`, a `Date`) and other values are handed out as read. A
+ *   plain object a member getter answers is the run's own copy of it (#1143): a write made through it stays in the run.
  * - **Writes**, definitions and deletions are made through the node they reach, whose own checks (key validation,
  *   ownership, permission write rules, the writer as the runtime attributes it) decide them as they do any write. A
  *   change the node lets through is kept in the run's record (see `runWrite` in `handlers/unified-wrapper`)
@@ -3263,7 +3301,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 */
 	const keep = (parts, prop, change) => {
 		if (change.parts) {
-			parts = copyList(change.parts, 0, change.parts.length - 1);
+			parts = listCopy(change.parts, 0, change.parts.length - 1);
 			prop = change.parts[change.parts.length - 1];
 		}
 		const key = keyOf(parts);
@@ -3278,7 +3316,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		MapMethods.set(members, prop, entry);
 		listPush(run.log, entry);
 		for (let index = 0; index < parts.length; index++) {
-			const above = keyOf(copyList(parts, 0, index));
+			const above = keyOf(listCopy(parts, 0, index));
 			let names = MapMethods.get(run.below, above);
 			if (names === undefined) {
 				names = new Set();
@@ -3603,6 +3641,33 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return runViewFunction(value);
 		};
 		/**
+		 * What a member getter's answer becomes for the run, when it is a plain object or an array of the instance's (#1143):
+		 * the run's own copy of it, one per original object per run (see `ownCopy` in `helpers/run-snapshot`), so a write made through
+		 * it stays in the run and its identity holds within the run. A plain object the run holds of its own, a node, a run's
+		 * view, a Proxy, a built-in or a prototype is handed out as the getter returned it, as `handOut` hands them out.
+		 * @param {string} prop - The member the getter answered.
+		 * @param {*} value - What the getter returned.
+		 * @returns {*} The value handed out.
+		 */
+		const getterCopy = (prop, value) => {
+			if (
+				snap === null ||
+				prop === "prototype" ||
+				value === null ||
+				typeof value !== "object" ||
+				util.types.isProxy(value) ||
+				WeakSetMethods.has(run.local, value) ||
+				WeakMapMethods.has(RUN_OF_VIEW, value) ||
+				isRawRunView(value)
+			)
+				return value;
+			// A run or scope open in this one reads through this view while its own record runs (its `self` is this view
+			// under partial isolation): what it reads is its own, on the instance as it is now — not a copy of this run's.
+			if (runningRecord(slothlet) !== record) return value;
+			const prototype = Reflect.getPrototypeOf(value);
+			return prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null ? ownCopy(snap, value) : value;
+		};
+		/**
 		 * What a call through the view hands back, as the run is handed it: an object the function returned as itself (one
 		 * its module keeps, say) is the run's view of it, read as of the run's start, and a built-in the run's own copy.
 		 * Nodes, views and shared live objects are handed back as they are.
@@ -3766,12 +3831,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					}
 				}
 			}
-			// A getter the module's object holds runs with the view as `this`, so it reads what the run wrote.
+			// A getter the module's object holds runs with the view as `this`, so it reads what the run wrote. A plain object
+			// it answers is the run's own copy of it (#1143), so a write made through it stays in the run.
 			const accessor = atInstanceRoot ? null : viewAccessor(real, prop);
 			if (accessor !== null) {
 				const gate = nodeWrapperOf(real);
 				if (gate) enforceRead(gate, prop, undefined);
-				return typeof accessor.get === "function" ? handOut(prop, runViewAccessor(accessor, accessor.get, receiver, []), local) : undefined;
+				return typeof accessor.get === "function"
+					? handOut(prop, getterCopy(prop, runViewAccessor(accessor, accessor.get, receiver, [])), local)
+					: undefined;
 			}
 			// What the instance changed since the run started reads as it was then. The read is made through the node all the
 			// same, so the node's own read gate decides it for the reader, against the rules the run holds.
@@ -3788,14 +3856,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						return undefined;
 					}
 				} else if (held.accessor !== undefined && !holdsOwnMember(real, prop)) {
-					// An accessor the node held then and the instance deleted since runs as it was then.
+					// An accessor the node held then and the instance deleted since runs as it was then. A plain object it
+					// answers is the run's own copy of it (#1143), as one a getter still held answers.
 					const gate = nodeWrapperOf(real);
 					if (gate) enforceRead(gate, prop, undefined);
 					const getter = held.accessor.get;
 					if (typeof getter !== "function") return undefined;
 					return handOut(
 						prop,
-						gate ? runViewAccessor({ wrapper: gate }, getter, receiver, []) : Reflect.apply(getter, receiver, []),
+						getterCopy(prop, gate ? runViewAccessor({ wrapper: gate }, getter, receiver, []) : Reflect.apply(getter, receiver, [])),
 						local
 					);
 				} else if (!held.live) {
@@ -3855,7 +3924,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					listPush(run.log, {
 						__proto__: null,
 						op,
-						parts: copyList(parts),
+						parts: listCopy(parts),
 						prop,
 						...(op === "set" ? { value: payload } : op === "define" ? { descriptor: { __proto__: null, ...payload } } : {}),
 						tick: ++RUN_CHANGE_TICK
@@ -3955,14 +4024,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					listPush(run.log, {
 						__proto__: null,
 						op: "prototype",
-						parts: copyList(parts),
+						parts: listCopy(parts),
 						prop: null,
 						prototype: made.prototype,
 						tick: ++RUN_CHANGE_TICK
 					});
 				} else if (made.op === "close" && !local && parts.length !== 0) {
 					// Kept in the order made, for the tree the run gets later (see run.adopted, #1133).
-					listPush(run.log, { __proto__: null, op: "close", parts: copyList(parts), prop: null, tick: ++RUN_CHANGE_TICK });
+					listPush(run.log, { __proto__: null, op: "close", parts: listCopy(parts), prop: null, tick: ++RUN_CHANGE_TICK });
 				}
 				return true;
 			};
@@ -4950,19 +5019,24 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 *   order made.
 	 * @returns {void}
 	 */
-	run.adopted = (kind, asBuild, instanceChanges = null) => {
+	run.adopted = (kind, asBuild, instanceChanges = null, outerChanges = null) => {
 		if (run.forked) return;
 		if (kind === "copy") {
 			const logs = [];
 			for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(logs, outer.log);
-			// The run's own log is the last; the changes it made on the instance go in among its own, in the order made.
-			if (instanceChanges !== null && instanceChanges.length !== 0) logs[logs.length - 1] = mergeChanges(run.log, instanceChanges);
+			// Every change goes in among the others in the order made: the runs' own, and what they changed on the
+			// instance before they had a tree of their own, the runs above included (#1136).
+			let merged = [];
+			for (let index = 0; index < logs.length; index++) merged = mergeChanges(merged, logs[index]);
+			if (outerChanges !== null)
+				for (let index = 0; index < outerChanges.length; index++) merged = mergeChanges(merged, outerChanges[index]);
+			if (instanceChanges !== null && instanceChanges.length !== 0) merged = mergeChanges(merged, instanceChanges);
 			const nsLogs = [];
 			for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(nsLogs, outer.nsLog);
 			// What the run kept is the run's: written through the root as the run's views write, never as the host's.
 			asBuild(() =>
 				asRunView(() => {
-					for (let index = 0; index < logs.length; index++) slothlet.handlers.apiManager.carryRunWrites(logs[index]);
+					if (merged.length !== 0) slothlet.handlers.apiManager.carryRunWrites(merged);
 					for (let index = 0; index < nsLogs.length; index++) carryFrameworkWrites(nsLogs[index]);
 				})
 			);
@@ -5008,6 +5082,7 @@ export function RunLayer(Base) {
 					takeRunWrite,
 					snapshotPrototype,
 					runningRecord,
+					getterCopy: runGetterCopy,
 					snapshotBarrier,
 					fillPrototype,
 					inRunTree,
@@ -5025,6 +5100,7 @@ export function RunLayer(Base) {
 					hostFront,
 					noteInstanceChange,
 					carryRunChanges,
+					nodeAtPath,
 					takeHandedBuiltins,
 					asInstance,
 					asFrameworkOp,

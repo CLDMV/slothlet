@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T03:55:07-08:00 (1796212507)
+ *	@Last modified time: 2026-12-05T02:36:58-08:00 (1796467018)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -698,6 +698,7 @@ let isPrototypeHandle,
 	STAND_INS,
 	REFUSED_CHANGES,
 	PENDING_CHANGES,
+	PENDING_CALLS,
 	standInPath,
 	fillPrototype,
 	moduleObjectFor,
@@ -869,6 +870,24 @@ function carryRunChanges(slothlet, record, kind, asBuild, fromStart) {
 }
 
 /**
+ * Forwards to the Run layer's `asRunView`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function asRunView(access) {
+	return M.run.asRunView(access);
+}
+
+/**
+ * Forwards to the Run layer's `asInstance`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function asInstance(slothlet, access) {
+	return M.run.asInstance(slothlet, access);
+}
+
+/**
  * Forwards to the Views layer's `builtinBehind`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -977,21 +996,21 @@ function unwrapSelfView(value) {
 }
 
 /**
- * Forwards to the Root layer's `writes`: this file hands it out (see {@link internals}) before the chain may exist.
+ * Forwards to the Root layer's `treeWrites`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
  */
-function rootWrites(api) {
-	return M.root.writes(api);
+function treeWrites(root) {
+	return M.root.treeWrites(root);
 }
 
 /**
- * Forwards to the Root layer's `keepWrites`: this file hands it out (see {@link internals}) before the chain may exist.
+ * Forwards to the Root layer's `keepTreeWrites`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
  */
-function keepRootWrites(api, writes) {
-	return M.root.keepWrites(api, writes);
+function keepTreeWrites(root, writes) {
+	return M.root.keepTreeWrites(root, writes);
 }
 
 /**
@@ -1186,6 +1205,7 @@ class UnifiedWrapper extends TrapsLayer(
 			uncross = methods.membrane.uncross;
 			STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 			PENDING_CHANGES = methods.waiting.PENDING_CHANGES;
+			PENDING_CALLS = methods.waiting.PENDING_CALLS;
 			REFUSED_CHANGES = methods.waiting.REFUSED_CHANGES;
 			standInPath = methods.stand.inPath;
 			implToAdopt = methods.impl.toAdopt;
@@ -1858,30 +1878,67 @@ function mayTakeInternals(consumer, consumers) {
  * @param {object} slothlet - The instance.
  * @param {string|null} [scope=null] - The api path reloaded; only changes made at or below it are made. Null, or `"."`,
  *   for the whole instance.
+ * @param {Set<string>|null} [moduleIDs=null] - The modules the reload rebuilds; when given, the changes of the nodes of
+ *   theirs that hold what an earlier reload kept are made, and `scope` is not read. A reload by a path rebuilds every
+ *   module that contributes to it, so a write waiting on an unloaded lazy node of any of them is made before the reload
+ *   reads the tree: on a node that holds a kept state, the write that is waiting wins over what the earlier reload kept
+ *   (#1132). A node that holds nothing kept makes its waiting changes once it loads, after what the reload keeps, so
+ *   they need no settling here.
  * @returns {Promise<void>}
  * @internal
  * @example
  * await settleStandInChanges(slothlet);
  */
-async function settleStandInChanges(slothlet, scope = null) {
-	const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
-	if (!pending) return;
+async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
 	const whole = !scope || scope === ".";
 	const within = (path) => path === scope || StringMethods.startsWith(path, `${scope}.`);
-	// A holder qualifies when one of its changes is made at or below the reloaded path; loading it makes them all.
-	const qualifies = (holder) =>
-		whole || ArrayMethods.some(holder.____slothletInternal.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)));
-	const tried = new Set();
-	// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
-	// queued there and made by the next. Each holder is loaded once.
-	for (;;) {
-		const holders = filterList(setToArray(pending), (holder) => !SetMethods.has(tried, holder) && qualifies(holder));
-		if (holders.length === 0) return;
-		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
-			const holder = ofList[ofIndex];
-			SetMethods.add(tried, holder);
+	// A holder qualifies when one of its changes is made at or below the reloaded path; or, for the modules the reload
+	// rebuilds, when the node is one of theirs and holds what an earlier reload kept, which a write that is waiting must
+	// win over; or when it is one of theirs, already loading, and holds a change at or below the reloaded path: the load
+	// its write queued makes the waiting changes once it has, and the reload replaces the node while it does, which
+	// leaves them unmade, so they are made here, before the reload. A load whose changes the reload does not name is
+	// left alone: it can be waiting on anything, and the reload waits for no one.
+	const qualifies = (holder) => {
+		const internal = holder.____slothletInternal;
+		if (moduleIDs !== null) {
+			if (internal?.moduleID == null || !SetMethods.has(moduleIDs, internal.moduleID)) return false;
+			if (internal.keptWrites != null) return true;
+			return (
+				internal.state?.inFlight === true &&
+				ArrayMethods.some(internal.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)))
+			);
 		}
-		await promiseAll(mapList(holders, (holder) => PromiseMethods.catch(holder.___materialize(), () => {})));
+		return whole || ArrayMethods.some(internal?.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)));
+	};
+	const tried = new Set();
+	// Calls made through stand-ins of unloaded nodes apply once their nodes load, which can be while the reload is
+	// reading the tree: their writes would land after the capture the reload keeps, and what they changed would be lost
+	// (#1132). Each is applied here first, in the order the calls were made, and the changes their applications queue are
+	// made as well; a call that queues another is waited for by the next pass.
+	for (;;) {
+		const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
+		const calls = WeakMapMethods.get(PENDING_CALLS, slothlet);
+		const waitingCalls = calls != null && calls.pending > 0;
+		if (!waitingCalls && !pending) return;
+		if (waitingCalls) {
+			await PromiseMethods.catch(calls.tail.done, () => {});
+			continue;
+		}
+		// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
+		// queued there and made by the next. Each holder is loaded once. When no holder left qualifies, the reload names
+		// none of what is left: it is made when its node loads, as before, and the settle is done unless calls an
+		// application made since are still applying.
+		for (;;) {
+			const holders = filterList(setToArray(pending), (holder) => !SetMethods.has(tried, holder) && qualifies(holder));
+			if (holders.length === 0) break;
+			for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
+				const holder = ofList[ofIndex];
+				SetMethods.add(tried, holder);
+			}
+			await promiseAll(mapList(holders, (holder) => PromiseMethods.catch(holder.___materialize(), () => {})));
+		}
+		const calls2 = WeakMapMethods.get(PENDING_CALLS, slothlet);
+		if (calls2 == null || calls2.pending === 0) return;
 	}
 }
 
@@ -1966,8 +2023,12 @@ export function internals(consumer) {
 				selfModuleReader,
 				takeRunWrite,
 				asFrameworkOp,
+				asRunView,
+				asInstance,
 				unwrapSelfView,
 				settleStandInChanges,
+				treeWrites,
+				keepTreeWrites,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind
@@ -2030,8 +2091,8 @@ export function internals(consumer) {
 				settleStandInChanges,
 				frameworkWrite,
 				rootProxy,
-				rootWrites,
-				keepRootWrites,
+				treeWrites,
+				keepTreeWrites,
 				checkpointLoaded,
 				carryRunChanges,
 				takeHandedBuiltins,
