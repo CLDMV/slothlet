@@ -55,4 +55,14 @@ export function closeLayer(layer: {
  * @internal
  */
 export function holdsValue(host: object, key: PropertyKey, value: any): boolean;
+/**
+ * Give a wrapper the `name` and `length` of the function it stands in for, so code that reads them (a library that
+ * checks `setTimeout.length`, a log that prints `fn.name`) sees what it sees without the patch. Defined as a function's
+ * own are: read-only, not enumerable, configurable.
+ * @param {Function} wrapper - The wrapper.
+ * @param {Function} original - The function it replaces.
+ * @returns {void}
+ * @internal
+ */
+export function matchShape(wrapper: Function, original: Function): void;
 //# sourceMappingURL=boundary-patch-layers.d.mts.map
