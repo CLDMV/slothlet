@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T04:40:22-08:00 (1796474422)
+ *	@Last modified time: 2026-12-05T15:27:04-08:00 (1796513224)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,6 +147,28 @@ const PENDING_CHANGES = new WeakMap();
  * @private
  */
 const PENDING_CALLS = new WeakMap();
+
+/**
+ * A load a caller waits on settles with the instance's shutdown instead of hanging past a teardown that will never
+ * finish it (#1132): the wait is registered with the instance, and the shutdown rejects the waits still registered
+ * (a restart keeps them, since the load they wait for carries to the new copy). The registration is dropped once the
+ * wait settles, so a call that finished waiting holds nothing of the instance, and the shutdown's rejections reach
+ * only waits that are still waiting.
+ * @param {object} slothlet - The instance the load belongs to.
+ * @param {Promise<*>} promise - The load to wait for.
+ * @returns {Promise<*>} The load, settling with the instance's shutdown too.
+ * @private
+ */
+function ___awaitEndedLoad(slothlet, promise) {
+	let ___reject = null;
+	const ___waited = new Promise((resolve, reject) => {
+		___reject = reject;
+		PromiseMethods.then(promise, resolve, reject);
+	});
+	const ___unregister = slothlet.___registerEndedWaiter({ promise: ___waited, reject: ___reject });
+	ownReaction(PrototypeFunctions.Promise.then, ___waited, ___unregister, ___unregister);
+	return ___waited;
+}
 
 /**
  * Apply the changes a settled call held back (#1132): the ones queued through stand-ins while that call was waiting,
@@ -983,12 +1005,7 @@ export function WaitingLayer(Base) {
 								const runSnap = anyRunOpen() ? (runningRecord(wrapper.____slothlet)?.snap ?? null) : null;
 								// A load this await waits on settles with the instance's shutdown instead of hanging past a teardown
 								// that will never finish it (#1132), as a call's load does (see ___applyLoaded's ___awaitLoad).
-								const ___endedSignal = wrapper.____slothlet.___endedSignal;
-								const ___awaitLoad = (promise) =>
-									new Promise((resolve, reject) => {
-										PromiseMethods.then(promise, resolve, reject);
-										PromiseMethods.then(___endedSignal, resolve, reject);
-									});
+								const ___awaitLoad = (promise) => ___awaitEndedLoad(wrapper.____slothlet, promise);
 								const waitingProxy_thenResolve = async () => {
 									// Ensure materialization completes
 									if (!wrapper.____slothletInternal.state.materialized) {
@@ -1504,13 +1521,17 @@ export function WaitingLayer(Base) {
 								() => ___entry.settle()
 							);
 							// A queued call the instance never applies rejects with `INSTANCE_SHUT_DOWN` at shutdown instead of
-							// hanging past the teardown (#1132): the shutdown rejects the signal, and the application it beat
-							// settles on its own or keeps no one waiting.
-							const ___queuedSignal = wrapper.____slothlet.___endedSignal;
-							return new Promise((resolve, reject) => {
+							// hanging past the teardown (#1132): the call waits on its application and on the instance's end
+							// through a registration the shutdown settles, and the application it beat settles on its own or
+							// keeps no one waiting.
+							let ___queuedReject = null;
+							const ___queued = new Promise((resolve, reject) => {
+								___queuedReject = reject;
 								ownReaction(PrototypeFunctions.Promise.then, ___cell.outer, resolve, reject);
-								PromiseMethods.then(___queuedSignal, resolve, reject);
 							});
+							const ___unregister = wrapper.____slothlet.___registerEndedWaiter({ promise: ___queued, reject: ___queuedReject });
+							ownReaction(PrototypeFunctions.Promise.then, ___queued, ___unregister, ___unregister);
+							return ___queued;
 						}
 						return ___cell.outer;
 					},
@@ -1637,14 +1658,9 @@ export function WaitingLayer(Base) {
 						if (___entry !== null && ___entry.prev !== null) await ___entry.prev.done;
 
 						// A load this call waits on settles with the instance's shutdown instead of hanging past a teardown that
-						// will never finish it (#1132): the shutdown rejects the signal, and a load it beat settles or rejects
-						// on its own, which the reactions here keep from reporting unhandled.
-						const ___endedSignal = wrapper.____slothlet.___endedSignal;
-						const ___awaitLoad = (promise) =>
-							new Promise((resolve, reject) => {
-								PromiseMethods.then(promise, resolve, reject);
-								PromiseMethods.then(___endedSignal, resolve, reject);
-							});
+						// will never finish it (#1132): the wait is registered with the instance, and a load it beat settles or
+						// rejects on its own, which the reactions here keep from reporting unhandled.
+						const ___awaitLoad = (promise) => ___awaitEndedLoad(wrapper.____slothlet, promise);
 						if (
 							wrapper.____slothletInternal.mode === "lazy" &&
 							!wrapper.____slothletInternal.state.materialized &&
