@@ -160,16 +160,21 @@ export function isSharedLive(value: any): boolean;
 export function isEmitterLike(value: object): boolean;
 /**
  * A shallow copy of an object's own state, keeping its prototype: a built-in of the same kind holding the same entries,
- * or an object holding the same own members (data members as values, accessors as they are).
+ * or an object holding the same own members (data members as values, accessors as they are), each with the attributes
+ * it has, and closed to new members when the object is.
  * @param {object} raw - The object.
+ * @param {object|null} [prototype] - The prototype the copy has, when it is not the object's own.
  * @returns {object} The copy.
  * @internal
  */
-export function shallowCopy(raw: object): object;
+export function shallowCopy(raw: object, prototype?: object | null): object;
 /**
  * Save a value the instance is about to hand out as itself, and what it reaches, once per window: a `Map`, a `Date`, an
  * object a leaf returned. The instance's code may then change it where slothlet does not see the change, and the runs
- * open read it as it was. Shared live objects are left alone.
+ * open read it as it was. Shared live objects are left alone. Walked with a list of its own, not the call stack, so a
+ * structure of any depth is saved. An object that holds just what its last version holds keeps that version for the
+ * runs that started since (see {@link keepUnchanged}): a large value handed out again in every new window is compared,
+ * not copied again.
  * @param {Domain|null} domain - The instance's domain.
  * @param {*} raw - The value.
  * @param {Set<object>} [seen] - Objects already walked.
@@ -218,6 +223,16 @@ export function rawContent(snap: RunSnapshot, raw: object): object;
  */
 export function originOf(snap: RunSnapshot, value: object): object;
 /**
+ * The run's own copy of `raw`, made on its first change — or on its first read, for a plain object the run reached
+ * through a member getter (#1143): one copy per original object per run, so what the run writes through it stays in the
+ * run, and every read of the object in the run answers the same copy.
+ * @param {RunSnapshot} snap - The run.
+ * @param {object} raw - The object.
+ * @returns {object} The copy.
+ * @internal
+ */
+export function ownCopy(snap: RunSnapshot, raw: object): object;
+/**
  * What a run hands out for a raw value it read (not a node of the tree): a shared live object as itself, a built-in as
  * the run's own copy of it, any other object as the run's view of it, read as of the run's start.
  * @param {RunSnapshot|null} snap - The run.
@@ -248,6 +263,18 @@ export function handOutSettled(snap: RunSnapshot | null, promise: Promise<any>, 
  */
 export function builtinCopy(snap: RunSnapshot, raw: object): object;
 /**
+ * The run's own copy of a built-in (see {@link builtinCopy}), holding the content the built-in has now rather than as
+ * of the run's start: for a built-in the run's own code was handed as itself and could change where slothlet sees no
+ * change (#1129). A copy the run already has (one its full-isolation `self` read) takes that content too while it holds
+ * what the run's start had, so it is the same object the run's code holds; a copy the run's code changed keeps what it
+ * holds.
+ * @param {RunSnapshot} snap - The run.
+ * @param {object} raw - The built-in.
+ * @returns {object} The copy.
+ * @internal
+ */
+export function currentBuiltinCopy(snap: RunSnapshot, raw: object): object;
+/**
  * The run's view of a plain object, an array or a class instance it reached through a raw value: reads answer the
  * object as of the run's start (or the run's own copy, once the run changed it), and writes go to the run's own copy.
  * @param {RunSnapshot} snap - The run.
@@ -272,6 +299,17 @@ export function snapshotCounts(): {
  */
 export const CURRENT: symbol;
 /**
+ * The versions a domain keeps that the same open runs read (see {@link keep}): how many there are, and whether they have
+ * gone. Each version knows its group, and the group knows nothing of its versions: a version lives in its object's own
+ * list and goes with the object, and one whose group has gone is read by no open run, and is cleared out of its list
+ * when the object is next saved (see {@link beforeChange}).
+ */
+export type ReaderGroup = {
+    size: number;
+    released: boolean;
+    into: ReaderGroup | null;
+};
+/**
  * A domain owns objects and opens runs: an instance (one per instance object), or a run, for the copies it made and the
  * runs opened in it.
  * @private
@@ -295,8 +333,12 @@ declare class Domain {
     count: number;
     /** Key → the window (newest start) it was last checkpointed in (see {@link checkpointOnce}). */
     windows: Map<any, any>;
-    /** The objects it keeps versions of, while a run is open: pruned as runs end. */
-    subjects: Set<any>;
+    /**
+     * The groups of versions it keeps, by who reads them (see {@link keep}): the newest open start that reads a
+     * version → the oldest open start that did when it was counted → the group. A group holds a count, not the
+     * versions: a version goes with the object it is a version of.
+     */
+    readers: Map<any, any>;
 }
 /**
  * The snapshot state of one run: its start on its domain, the start it reads the instance at, and its own copies and
@@ -314,6 +356,12 @@ declare class RunSnapshot extends Domain {
     start: any;
     /** The tick of the instance's clock the run reads the instance at: its outermost run's start. */
     base: any;
+    /**
+     * The root of the api tree its outermost run started on, whose nodes the instance saves versions of (set by
+     * `copyForRun` in `helpers/flow-stores`): a copy of that tree built for the run later reads as of the start
+     * through it.
+     */
+    root: any;
     /** Raw object → the run's own copy, made on its first change. */
     copies: WeakMap<object, any>;
     /** Raw object → the run's view of it. */
@@ -324,8 +372,9 @@ declare class RunSnapshot extends Domain {
     created: WeakMap<object, any>;
     /** The run's own copy → the object it is a copy of. */
     origins: WeakMap<object, any>;
-    /** The run's own copies of built-ins, which it changes where nothing sees it: saved when a run opens in it. */
-    builtinList: any[];
+    /** The run's own copies (its built-ins, and the plain objects it reached through a member getter), which it changes
+     * where nothing sees it: saved when a run opens in it. */
+    copyList: any[];
     /** Promise a call handed the run → the promise the run is handed (see {@link handOutSettled}). */
     promises: WeakMap<object, any>;
     closed: boolean;

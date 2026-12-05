@@ -1,10 +1,12 @@
 /**
  * One change a full-isolation run's `self` kept before the run had a tree of its own (see `makeRunSelf` in
- * `builders/api_builder`), replayed by {@link ApiManager#carryRunWrites}.
+ * `handlers/unified-wrapper/run`), replayed by {@link ApiManager#carryRunWrites}.
  * @typedef {object} RunWrite
  * @property {string[]} parts - The path of the object changed, from the api root.
- * @property {string|symbol} prop - The member changed.
- * @property {string} op - The change: `"set"`, `"define"` or `"delete"`.
+ * @property {string|symbol|null} prop - The member changed, or null for a change to the object itself.
+ * @property {string} op - The change: `"set"`, `"define"` or `"delete"` of a member, `"prototype"` or `"close"` of the
+ *   object itself.
+ * @property {object|null} [prototype] - The prototype given, for `"prototype"`.
  * @property {*} [value] - The value set, for `"set"`.
  * @property {object} [descriptor] - The descriptor defined, for `"define"`.
  * @property {string|null} [created] - The module that created the member, when the run's module created it.
@@ -175,7 +177,9 @@ export class ApiManager extends ComponentBase {
      * @param {unknown} value - Value to write. Functions/objects are wrapped via UnifiedWrapper; primitives stored as-is.
      * @param {object|Array<object>|null} callerWrapper - Caller's wrapper from ALS (may be null for external code); a list,
      *   the executing wrapper first, when the writer acts for several modules (#597) — each has to own the path.
-     * @returns {void}
+     * @returns {boolean} Whether the write was made, as `Reflect.set` answers it: false when the parent refuses the member
+     *   (a closed root or node, a read-only member), so the caller's set trap answers false and an assignment in strict
+     *   code throws, as it would on a plain object (#960).
      * @throws {SlothletError} `LOOSE_SET_NOT_OWNED` when a module-bound caller
      *   writes outside its own namespace.
      * @throws {SlothletError} `LOOSE_SET_RESERVED_KEY` when any path segment is
@@ -185,7 +189,7 @@ export class ApiManager extends ComponentBase {
      *   (`slothlet`, `shutdown`, `destroy`).
      * @public
      */
-    public setOwnedProperty(apiPath: string, value: unknown, callerWrapper: object | Array<object> | null): void;
+    public setOwnedProperty(apiPath: string, value: unknown, callerWrapper: object | Array<object> | null): boolean;
     /**
      * Refuse a write a module makes outside the subtree it owns.
      *
@@ -243,8 +247,8 @@ export class ApiManager extends ComponentBase {
      * JavaScript's creator owns what it creates. The entry is an ordinary ownership entry, so removing the module
      * removes the member with its other paths, and the owner grant, module privacy, and the write rules read it as they
      * read a loaded member's. A node the write built for an object or function registered it already, for the same
-     * module ({@link ApiManager#writeOwnerOf}); the entry is marked as created either way. A runtime write is not
-     * replayed by a reload, and neither is its entry: the rebuilt api records only what it loads.
+     * module ({@link ApiManager#writeOwnerOf}); the entry is marked as created either way. A reload keeps the member
+     * and this entry with it (see {@link ApiManager#keepCreatedOwners}).
      *
      * @param {string[]} parts - Segments of the api path created.
      * @param {string} moduleID - The creating module.
@@ -256,6 +260,18 @@ export class ApiManager extends ComponentBase {
      * apiManager.recordCreated(["p", "counter"], "B", 1);
      */
     public recordCreated(parts: string[], moduleID: string, value: any): void;
+    /**
+     * Keep, after a full reload, the owner a module had for the members it created at runtime that the reload keeps
+     * (#707): each `created` ownership entry the replaced tree's ownership held at one of `paths`, or below one, is
+     * registered again, so the member stays its creator's as it was before the reload. A lazy node that has not loaded
+     * yet holds its kept members until it does, and their owner is recorded now.
+     *
+     * @param {object|null} fromOwnership - The replaced tree's ownership records.
+     * @param {string[]} paths - The api paths of the members the reload kept.
+     * @returns {void}
+     * @internal
+     */
+    keepCreatedOwners(fromOwnership: object | null, paths: string[]): void;
     /**
      * Drop the record of a member module code created at runtime once it is deleted: nothing is left to own, and a module
      * that creates the member anew creates it as its own. A member anything else contributed to keeps its record, as a
@@ -473,7 +489,7 @@ export class ApiManager extends ComponentBase {
      * @private
      *
      * @description
-     * `createProxy()` can kick off a wrapper's `___materialize()` in the background before
+     * `___createProxy()` can kick off a wrapper's `___materialize()` in the background before
      * `setValueAtPath()`'s collision decision is even known. When that decision rejects the
      * candidate, `revertSpeculativeSubtree()` correctly undoes ownership/raw-capture state
      * immediately — but the in-flight materialization is a separate, already-running async
@@ -677,12 +693,24 @@ export class ApiManager extends ComponentBase {
         options?: Record<string, unknown> | undefined;
     }): Promise<string | string[]>;
     /**
+     * The state whose history an add records into: that of the api manager the instance (or the run's copy) has now. It
+     * is this manager's own, except for an add that began before a full reload swapped in its new copy and finishes
+     * after: that add mounts into the new tree, so it goes in the new copy's history, and is replayed by the reloads
+     * after it.
+     * @returns {{addHistory: object[], operationHistory: object[]}} The state.
+     * @private
+     *
+     * @example
+     * listPush(this._historyState().operationHistory, entry);
+     */
+    private _historyState;
+    /**
      * Roll back a failed versioned add.
      *
      * @description
      * Called when `versionManager.registerVersion()` throws after the API tree, cache,
      * ownership, and history have already been mutated by `addApiComponent()`. Scrubs
-     * the orphaned "add" entry from `operationHistory`, then delegates tree/cache/ownership
+     * the "add" entries this add recorded (and no other) from the history, then delegates tree/cache/ownership
      * and `addHistory` cleanup to `removeApiComponent({ recordHistory: false })` so that
      * no spurious "remove" entry is pushed into `operationHistory`.
      *
@@ -692,17 +720,20 @@ export class ApiManager extends ComponentBase {
      * @param {object} opts - Rollback context.
      * @param {string} opts.moduleID - The moduleID of the just-added component.
      * @param {string} opts.effectivePath - The effective (versioned) mount path, e.g. "v1.auth".
-     * @param {string} opts.normalizedPath - The logical path, e.g. "auth".
+     * @param {object|null} [opts.recordedAdd=null] - The `addHistory` entry the add pushed, or null when it pushed none.
+     * @param {object|null} [opts.recordedOperation=null] - The `operationHistory` entry the add pushed, or null when it
+     *   pushed none.
      * @returns {Promise<void>}
      * @package
      *
      * @example
-     * await this._rollbackFailedVersionedAdd({ moduleID, effectivePath, normalizedPath });
+     * await this._rollbackFailedVersionedAdd({ moduleID, effectivePath, recordedAdd, recordedOperation });
      */
-    _rollbackFailedVersionedAdd({ moduleID, effectivePath, normalizedPath }: {
+    _rollbackFailedVersionedAdd({ moduleID, effectivePath, recordedAdd, recordedOperation }: {
         moduleID: string;
         effectivePath: string;
-        normalizedPath: string;
+        recordedAdd?: object | null | undefined;
+        recordedOperation?: object | null | undefined;
     }): Promise<void>;
     /**
      * Does `apiPath` have any descendant currently owned by a module other than `moduleIDKey`?
@@ -826,16 +857,23 @@ export class ApiManager extends ComponentBase {
      * node the copied tree loaded is loaded in the copy first. A member a module created stays that module's in the copy.
      * A plain object or array written at runtime is the same object in both trees, as a shallow copy shares it.
      *
+     * With a run's snapshot (a copy built for a run that changes the tree it started on), what is carried is what the
+     * tree held as of the run's start (see `helpers/run-snapshot`): `fromRoot` is the root the run started on, a node the
+     * instance changed since is read from its version for the start, and a member a node of the copy took from a module's
+     * object that the instance changed since is written back as it was then.
+     *
      * @param {object|Function} fromRoot - The copied tree's root.
      * @param {object|Function} toRoot - The copy's root (this api manager's tree).
      * @param {object|null} fromOwnership - The copied tree's ownership records.
+     * @param {object|null} [snap=null] - The snapshot of the run the copy is built for, or null to carry what the tree holds now.
      * @returns {Promise<void>}
      * @internal
      */
-    carryRuntimeMembers(fromRoot: object | Function, toRoot: object | Function, fromOwnership: object | null): Promise<void>;
+    carryRuntimeMembers(fromRoot: object | Function, toRoot: object | Function, fromOwnership: object | null, snap?: object | null): Promise<void>;
     /**
      * Write what a full-isolation run's `self` kept before the run had a tree of its own (see `makeRunSelf` in
-     * `builders/api_builder`) into the tree built for the run, in the order the run made the changes, as
+     * `handlers/unified-wrapper/run`), and what the run's changes made on the instance then (see `noteInstanceChange`
+     * there), into the tree built for the run, in the order the run made the changes, as
      * {@link ApiManager#carryRuntimeMembers} carries what was written into a tree at runtime: each change was checked when
      * the run made it, so it is made here as the framework's own write, a node written being carried as what was written
      * for the copy to make its own node of. A member the run's module created is recorded as that module's.
@@ -1021,7 +1059,7 @@ export class ApiManager extends ComponentBase {
 }
 /**
  * One change a full-isolation run's `self` kept before the run had a tree of its own (see `makeRunSelf` in
- * `builders/api_builder`), replayed by {@link ApiManager#carryRunWrites}.
+ * `handlers/unified-wrapper/run`), replayed by {@link ApiManager#carryRunWrites}.
  */
 export type RunWrite = {
     /**
@@ -1029,13 +1067,18 @@ export type RunWrite = {
      */
     parts: string[];
     /**
-     * - The member changed.
+     * - The member changed, or null for a change to the object itself.
      */
-    prop: string | symbol;
+    prop: string | symbol | null;
     /**
-     * - The change: `"set"`, `"define"` or `"delete"`.
+     * - The change: `"set"`, `"define"` or `"delete"` of a member, `"prototype"` or `"close"` of the
+     * object itself.
      */
     op: string;
+    /**
+     * - The prototype given, for `"prototype"`.
+     */
+    prototype?: object | null | undefined;
     /**
      * - The value set, for `"set"`.
      */

@@ -376,6 +376,15 @@ export type InstanceImportState = {
      * generates for a CommonJS helper (see requireCJSFromRunner).
      */
     requireCJS: (filePath: string, instanceID: string) => any;
+    /**
+     * - Records another copy's package folder (see noteCopyForCopy); taken
+     * only from slothlet's own code.
+     */
+    noteCopy: (root: string) => void;
+    /**
+     * - Whether a package folder is a copy of slothlet the process loaded.
+     */
+    isCopy: (root: string) => boolean;
 };
 /** @type {typeof registerOwnModule} */
 declare const guarded_registerOwnModule: typeof registerOwnModule;

@@ -22,6 +22,29 @@ export function isFrameworkMarkerKey(key: string): boolean;
  */
 export function isFrameworkInternal(obj: any): boolean;
 /**
+ * How a definition of a name with the framework's prefix is answered, on a node, the api root or a view of either:
+ * absorbed (success, nothing defined), as an assignment of such a name is.
+ *
+ * @param {object} target - The proxy target.
+ * @param {string|symbol} prop - The member's name.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @param {object|null} [wrapper=null] - The node defined on, when it is one: one the framework branded keeps its marker
+ *   keys (see {@link isFrameworkMarkerKey}).
+ * @returns {boolean|undefined} True when the definition is absorbed, false when it is refused, undefined when the name
+ *   is not the framework's (or is its own `___materialize` or impl metadata).
+ * @internal
+ *
+ * @description
+ * A proxy invariant refuses a handler that reports success for a member the target does not hold when the target is
+ * closed or the definition fixes it (`configurable: false`): those definitions are refused (`false`) instead, so the name
+ * is still never stored.
+ *
+ * @example
+ * absorbsFrameworkName(target, "___createChildWrapper", { value: fn, configurable: true }); // true, nothing defined
+ * absorbsFrameworkName(target, "label", { value: 1 }); // undefined: defined as usual
+ */
+export function absorbsFrameworkName(target: object, prop: string | symbol, descriptor: PropertyDescriptor, wrapper?: object | null): boolean | undefined;
+/**
  * Whether `key` on `holder` is a marker slothlet stamped on a routine callable it built: the framework's own member,
  * which nothing written by a module installs or takes over. Decided by the holder's identity, never by the name alone.
  * @param {*} holder - The object or function carrying the key.

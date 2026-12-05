@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:04:29-08:00 (1796133869)
+ *	@Last modified time: 2026-12-05T04:43:42-08:00 (1796474622)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -80,7 +80,39 @@ export const ALLOWED = {
 		{ line: /^await (wrapper|current)\.___materialize\(\);$/, why: LOAD },
 		{ line: /^await wrapper\.____slothletInternal\.materializationPromise;$/, why: LOAD },
 		{ line: /^await new Promise\(\(resolve\) => scheduleMacrotask\(/, why: "a timer" },
-		{ line: /^if \(___(viewGate|principalGate)\) await ___(viewGate|principalGate);$/, why: GATE }
+		{ line: /^if \(___(viewGate|principalGate)\) await ___(viewGate|principalGate);$/, why: GATE },
+		{
+			line: /^if \(___entry !== null && ___entry\.prev !== null\) await ___entry\.prev\.done;$/,
+			why: "the FIFO settle promise of the stand-in calls made before this one (#1132), not the call's"
+		},
+		{
+			line: /^PromiseMethods\.then\(promise, resolve, reject\);$/,
+			why: "the node's load raced against the instance's shutdown signal, so a queued call settles instead of hanging (#1132)"
+		},
+		{
+			line: /^PromiseMethods\.then\(___endedSignal, resolve, reject\);$/,
+			why: "the instance's shutdown signal, not a call's (#1132)"
+		},
+		{
+			line: /^await ___awaitLoad\(wrapper\.___materialize\(\)\);$/,
+			why: LOAD
+		},
+		{
+			line: /^await ___awaitLoad\(current\.___materialize\(\)\);$/,
+			why: LOAD
+		},
+		{
+			line: /^await ___awaitLoad\(wrapper\.____slothletInternal\.materializationPromise\);$/,
+			why: LOAD
+		},
+		{
+			line: /^await ___awaitLoad\(new Promise\(\(resolve\) => scheduleMacrotask\(/,
+			why: "a timer"
+		},
+		{
+			line: /^PromiseMethods\.then\(___queuedSignal, resolve, reject\);$/,
+			why: "the instance's shutdown signal, not a call's (#1132)"
+		}
 	],
 	"handlers/unified-wrapper/run.mjs": [
 		{ line: /const read = PromiseMethods\.then\(loaded, /, why: "a run's view of a stand-in: the node's load" },
