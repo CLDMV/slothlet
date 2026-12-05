@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T15:24:59-08:00 (1796167499)
+ *	@Last modified time: 2026-12-02T15:12:34-08:00 (1796253154)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -142,7 +142,10 @@ let trustedRootOwn,
 	isPrivateFunctionMember,
 	hostOnInstance,
 	hostChange,
-	noteInstanceChange;
+	noteInstanceChange,
+	runNodeAtPath,
+	heldMemberDescriptor,
+	noteMemberChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -2071,8 +2074,11 @@ function hostChangeNode(wrapper) {
 	const slothlet = wrapper.____slothlet;
 	const internal = wrapper.____slothletInternal;
 	if (internal.invalid === true || internal.removed === true) return 0;
-	// The framework's own write onto the node (a copy's build carrying what was written into the tree it copies) is never
-	// the host's, whichever run the code running is in (a build is told apart in hostOnInstance as well).
+	// A write the framework makes itself is not the host's, whichever tree the node belongs to. On the tree a copy build
+	// is carrying (a build writing a runtime write of the tree it copies, a mount, a rebuild step) the copy takes it as
+	// its own — without this, the build would mirror the write onto the instance's tree. On the instance's settled tree
+	// while a build is in flight (a lazy node's integrity sync, a routine cascade install) it is not the host's either,
+	// so the check answers 0 for it too.
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return 0;
 	// The framework's own namespace (`api.slothlet`) is the run's, as the root reads it (see hostRootTraps).
 	const apiPath = internal.apiPath;
@@ -2158,7 +2164,24 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			const kind = hostChangeNode(wrapper);
 			if (kind === 0) return changed(a, b, c, d);
 			const parts = concatLists(splitText(wrapper.____slothletInternal.apiPath, "."), propChain);
-			return hostChange(
+			// The node of the run's tree the change is mirrored to, and the member as it holds it before either
+			// application — the first application reaches it through the value the two trees share — so the mirror is
+			// noted as the tree's own change when the member's value or presence changed (#1136). A change the mirror
+			// refused, and a change to the node itself (a prototype, a closing), is not noted.
+			const mirrored = kind === 1 ? resolveWrapper(runNodeAtPath(slothlet, parts)) : wrapper;
+			const noted =
+				mirrored !== null &&
+				mirrored !== undefined &&
+				b !== null &&
+				b !== undefined &&
+				!isFrameworkReservedKey(b) &&
+				mirrored.____slothletInternal.invalid !== true;
+			// A member noted already needs only what it holds now, to see whether this put it back at its built state;
+			// one not noted reads the state it was built with before, to note the change with it.
+			const built = noted ? mirrored.____slothletInternal.runtimeBuilt : undefined;
+			const wasNoted = built != null && MapMethods.has(built, b);
+			const before = noted && !wasNoted ? heldMemberDescriptor(mirrored, b) : undefined;
+			const done = hostChange(
 				slothlet,
 				kind === 1,
 				() => answer(a, b, c, d),
@@ -2167,6 +2190,8 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				trap,
 				c
 			);
+			if (noted && done !== false) noteMemberChange(mirrored, b, before, wasNoted, trap === "deleteProperty");
+			return done;
 		};
 	}
 	return wrapped;
@@ -2315,6 +2340,9 @@ export function RulesLayer(Base) {
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
+					runNodeAtPath = methods.run.nodeAtPath;
+					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
+					noteMemberChange = methods.traps.noteMemberChange;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					hasOwn = methods.has.own;

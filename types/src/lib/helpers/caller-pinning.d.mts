@@ -86,7 +86,8 @@ export function recordOfCurrentFlow(): object | null;
 export function releaseAfterCall(callback: Function, release: Function): Function;
 /**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
- * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
+ * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`). Each file is given
+ * what it uses.
  * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
  * @returns {object} The bindings.
  * @internal
