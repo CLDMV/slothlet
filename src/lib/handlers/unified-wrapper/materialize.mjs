@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T15:12:33-08:00 (1796253153)
+ *	@Last modified time: 2026-12-05T01:52:21-08:00 (1796464341)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1766,17 +1766,24 @@ export function MaterializeLayer(Base) {
 				if (this.____slothletInternal.mode === "lazy" && !this.____slothletInternal.state.materialized) {
 					const kept = this.____slothletInternal.keptWrites;
 					if (kept) {
+						// What this node already keeps wins over what goes back onto it: the node's own capture is at least as
+						// fresh as the one the reload took before it ran (#1136). A write a stand-in made while the reload was
+						// reading the tree is in this node's capture, taken as the rebuild reset it, and the earlier capture has
+						// none of it — putting the earlier one over it would lose the write. Entries this node keeps already are
+						// left as they are; the ones it lacks are filled in from `writes`.
 						kept.changed ??= new Map();
 						for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
+							if (MapMethods.has(kept.own, list[index][0]) || MapMethods.has(kept.changed, list[index][0])) continue;
 							MapMethods.set(kept.own, list[index][0], list[index][1]);
 							MapMethods.delete(kept.changed, list[index][0]);
 							MapMethods.delete(kept.children, list[index][0]);
 						}
 						for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++) {
-							if (!MapMethods.has(kept.own, list[index][0])) MapMethods.set(kept.changed, list[index][0], list[index][1]);
+							if (!MapMethods.has(kept.own, list[index][0]) && !MapMethods.has(kept.changed, list[index][0]))
+								MapMethods.set(kept.changed, list[index][0], list[index][1]);
 						}
 						for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++)
-							MapMethods.set(kept.children, list[index][0], list[index][1]);
+							if (!MapMethods.has(kept.children, list[index][0])) MapMethods.set(kept.children, list[index][0], list[index][1]);
 					} else this.____slothletInternal.keptWrites = writes;
 					return;
 				}

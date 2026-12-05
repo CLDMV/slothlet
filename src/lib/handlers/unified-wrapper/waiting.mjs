@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:34:45-08:00 (1796106885)
+ *	@Last modified time: 2026-12-05T01:52:23-08:00 (1796464343)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { handBack } from "#helpers/promise-context";
+import { handBack, ownReaction } from "#helpers/promise-context";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -131,6 +131,16 @@ const REFUSED_CHANGES = new WeakMap();
  * @private
  */
 const PENDING_CHANGES = new WeakMap();
+
+/**
+ * The calls made through stand-ins of unloaded lazy nodes that have not applied yet, per instance (#1132): `tail` is
+ * the promise the call made last settles once its application is done, and `depth` counts the applications whose code
+ * is running. Each call waits for the one made before it, so the calls apply in the order they were made, whichever
+ * node's load finishes first; a call made from inside another call's application waits for none, as it runs within it.
+ * @type {WeakMap<object, {tail: Promise<void>|null, depth: number}>}
+ * @private
+ */
+const PENDING_CALLS = new WeakMap();
 
 /**
  * The api path of the node a stand-in stands for: its wrapper's path and the chain read below it.
@@ -481,6 +491,7 @@ export function WaitingLayer(Base) {
 				Base.define("waiting", {
 					REFUSED_CHANGES,
 					PENDING_CHANGES,
+					PENDING_CALLS,
 					dropRefusedChanges,
 					checkedStandIn,
 					RESTART_FORWARD_TRAPS,
@@ -1284,7 +1295,47 @@ export function WaitingLayer(Base) {
 					// engine runs to adopt it would read as the caller handling it (#745). The body's promise joins the call's class.
 					apply(___target, ___thisArg, args, invoke) {
 						const ___cell = { outer: undefined };
-						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke);
+						// A call whose node has not loaded applies once it has; the continuation its application awaits can run
+						// behind another call's, so the calls would land out of the order they were made. Each one waits for the
+						// call made before it (#1132). One made from inside another's application runs within it and waits for
+						// none, or the two would wait on each other.
+						let ___entry = null;
+						if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+							let ___calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+							if (___calls === undefined) {
+								___calls = { tail: null, depth: 0, pending: 0 };
+								WeakMapMethods.set(PENDING_CALLS, wrapper.____slothlet, ___calls);
+							}
+							let ___settled = false;
+							let ___settle;
+							const ___done = new Promise((resolve) => {
+								___settle = resolve;
+							});
+							___calls.pending++;
+							___entry = {
+								prev: ___calls.depth > 0 ? null : ___calls.tail,
+								done: ___done,
+								settle: () => {
+									if (___settled) return;
+									___settled = true;
+									___calls.pending--;
+									___settle();
+								}
+							};
+							// A call made inside another's application settles before the one it is within does, so the tail stays
+							// the outermost call's: waiting for it waits for every call made before it as well.
+							if (___calls.depth === 0) ___calls.tail = ___done;
+						}
+						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke, ___entry);
+						if (___entry !== null)
+							// A body that comes back without running the chain's end (a chain that reaches no callable, a refused
+							// caller) settles its entry here; one that hangs on the call's own promise was settled by its invoke.
+							ownReaction(
+								PrototypeFunctions.Promise.then,
+								___cell.outer,
+								() => ___entry.settle(),
+								() => ___entry.settle()
+							);
 						return ___cell.outer;
 					},
 					/**
@@ -1296,8 +1347,31 @@ export function WaitingLayer(Base) {
 					 * @param {function(Function, *): *} [invoke] - Runs the chain's end.
 					 * @returns {Promise<*>} What the call returns.
 					 */
-					async ___applyLoaded(___cell, ___target, ___thisArg, args, invoke = (fn, self) => Reflect.apply(fn, self, args)) {
+					async ___applyLoaded(
+						___cell,
+						___target,
+						___thisArg,
+						args,
+						invoke = (fn, self) => Reflect.apply(fn, self, args),
+						___entry = null
+					) {
 						const ___handBack = (value) => handBack(value, () => ___cell.outer);
+						// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
+						// made (#1132): each application waits for the previous entry's, whoever's node loads first. One made from
+						// inside another's application has no entry to wait for, as it runs within that application.
+						const ___outerInvoke = invoke;
+						if (___entry !== null) {
+							invoke = (fn, self) => {
+								const ___calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+								___calls === undefined ? undefined : ___calls.depth++;
+								try {
+									return ___outerInvoke(fn, self);
+								} finally {
+									___calls === undefined ? undefined : ___calls.depth--;
+									___entry.settle();
+								}
+							};
+						}
 						// As get: a kept node's access offered to a stand-in is dropped first (#661).
 						takeCapturedAccess(wrapper);
 						// The reader of a view of `self` the call was made through, checked once the chain has loaded (#1006).
@@ -1380,6 +1454,11 @@ export function WaitingLayer(Base) {
 						});
 						const chain = mapList(propChain, (prop) => String(prop));
 						const chainPath = wrapper.____slothletInternal.apiPath ? splitText(wrapper.____slothletInternal.apiPath, ".") : [];
+
+						// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
+						// made (#1132): this application waits for the previous entry's, whoever's node loads first. Waited on
+						// after the caller's frames were read, so the wait cannot lose who made the call.
+						if (___entry !== null && ___entry.prev !== null) await ___entry.prev;
 
 						if (
 							wrapper.____slothletInternal.mode === "lazy" &&

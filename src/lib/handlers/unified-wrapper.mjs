@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T15:12:35-08:00 (1796253155)
+ *	@Last modified time: 2026-12-05T01:52:23-08:00 (1796464343)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -694,6 +694,7 @@ let isPrototypeHandle,
 	STAND_INS,
 	REFUSED_CHANGES,
 	PENDING_CHANGES,
+	PENDING_CALLS,
 	standInPath,
 	fillPrototype,
 	moduleObjectFor,
@@ -1188,6 +1189,7 @@ class UnifiedWrapper extends TrapsLayer(
 			uncross = methods.membrane.uncross;
 			STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 			PENDING_CHANGES = methods.waiting.PENDING_CHANGES;
+			PENDING_CALLS = methods.waiting.PENDING_CALLS;
 			REFUSED_CHANGES = methods.waiting.REFUSED_CHANGES;
 			standInPath = methods.stand.inPath;
 			implToAdopt = methods.impl.toAdopt;
@@ -1872,8 +1874,6 @@ function mayTakeInternals(consumer, consumers) {
  * await settleStandInChanges(slothlet);
  */
 async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
-	const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
-	if (!pending) return;
 	const whole = !scope || scope === ".";
 	const within = (path) => path === scope || StringMethods.startsWith(path, `${scope}.`);
 	// A holder qualifies when one of its changes is made at or below the reloaded path; or, for the modules the reload
@@ -1895,16 +1895,34 @@ async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
 		return whole || ArrayMethods.some(internal?.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)));
 	};
 	const tried = new Set();
-	// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
-	// queued there and made by the next. Each holder is loaded once.
+	// Calls made through stand-ins of unloaded nodes apply once their nodes load, which can be while the reload is
+	// reading the tree: their writes would land after the capture the reload keeps, and what they changed would be lost
+	// (#1132). Each is applied here first, in the order the calls were made, and the changes their applications queue are
+	// made as well; a call that queues another is waited for by the next pass.
 	for (;;) {
-		const holders = filterList(setToArray(pending), (holder) => !SetMethods.has(tried, holder) && qualifies(holder));
-		if (holders.length === 0) return;
-		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
-			const holder = ofList[ofIndex];
-			SetMethods.add(tried, holder);
+		const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
+		const calls = WeakMapMethods.get(PENDING_CALLS, slothlet);
+		const waitingCalls = calls != null && calls.pending > 0;
+		if (!waitingCalls && !pending) return;
+		if (waitingCalls) {
+			await PromiseMethods.catch(calls.tail, () => {});
+			continue;
 		}
-		await promiseAll(mapList(holders, (holder) => PromiseMethods.catch(holder.___materialize(), () => {})));
+		// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
+		// queued there and made by the next. Each holder is loaded once. When no holder left qualifies, the reload names
+		// none of what is left: it is made when its node loads, as before, and the settle is done unless calls an
+		// application made since are still applying.
+		for (;;) {
+			const holders = filterList(setToArray(pending), (holder) => !SetMethods.has(tried, holder) && qualifies(holder));
+			if (holders.length === 0) break;
+			for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
+				const holder = ofList[ofIndex];
+				SetMethods.add(tried, holder);
+			}
+			await promiseAll(mapList(holders, (holder) => PromiseMethods.catch(holder.___materialize(), () => {})));
+		}
+		const calls2 = WeakMapMethods.get(PENDING_CALLS, slothlet);
+		if (calls2 == null || calls2.pending === 0) return;
 	}
 }
 
