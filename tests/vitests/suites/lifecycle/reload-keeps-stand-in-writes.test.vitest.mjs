@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-04T18:14:47-08:00 (1796436887)
+ *	@Last modified time: 2026-12-05T02:38:55-08:00 (1796467135)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -141,6 +141,33 @@ describe.each(lazyConfigs)("a reload keeps what a stand-in wrote > $name", ({ mo
 		await api.slothlet.api.reload("other");
 		await loaded();
 		expect([...api.data.list]).toEqual([1, 2]);
+	});
+
+	it("a set made after a call through the same stand-in lands after the call", async () => {
+		await loadUnwarmed();
+		api.data.list.pop();
+		api.data.list[2] = 9;
+		await api.slothlet.api.reload("other");
+		await loaded();
+		expect([...api.data.list]).toEqual([1, undefined, 9]);
+	});
+
+	it("a deletion made after a call through the same stand-in lands after the call", async () => {
+		await loadUnwarmed();
+		api.data.list.push(3);
+		delete api.data.list[2];
+		await api.slothlet.api.reload("other");
+		await loaded();
+		expect([...api.data.list]).toEqual([1, 2]);
+	});
+
+	it("a definition made after a call through the same stand-in lands after the call", async () => {
+		await loadUnwarmed();
+		api.data.list.push(3);
+		define(api.data.list, 2, 9);
+		await api.slothlet.api.reload("other");
+		await loaded();
+		expect([...api.data.list]).toEqual([1, 2, 9]);
 	});
 
 	it("a push through a stand-in in a run is kept by a reload, and the instance reads it after", async () => {
