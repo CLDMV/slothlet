@@ -1207,7 +1207,6 @@ function pathPlace(held, parts, copy) {
 	 * built for it, so an access pays the walk alone.
 	 * @param {Array<object|null>} segments - The cached segments: the raw root, then each segment's — each a `WeakRef`,
 	 *   a primitive, or `SEGMENT_GONE`.
-	 * @param {object} tree - The api root the walk reads.
 	 * @returns {boolean} True when they are, or when they were never told.
 	 */
 	const segmentsHold = (segments) => {
@@ -1252,7 +1251,7 @@ function pathPlace(held, parts, copy) {
 				// A segment that held a getter is re-read as the framework's own (see asFrontPlace), as the walk that
 				// computed the answer read it: the getter runs then, for no caller. One that did not is re-read off its
 				// descriptor alone, which runs nothing.
-				(currentGetters ? asFrontPlace(slothlet, false, () => segmentsHold(currentSegments)) : segmentsHold(currentSegments, tree))
+				(currentGetters ? asFrontPlace(slothlet, false, () => segmentsHold(currentSegments)) : segmentsHold(currentSegments))
 			)
 				return currentAnswer;
 			const walked = asFrontPlace(slothlet, false, () => ({
@@ -1280,7 +1279,7 @@ function pathPlace(held, parts, copy) {
 				// A segment that held a getter is re-read as the framework's own (see asFrontPlace), as the walk that
 				// computed the answer read it: the getter runs then, for no caller. One that did not is re-read off its
 				// descriptor alone, which runs nothing.
-				(locateGetters ? asFrontPlace(slothlet, true, () => segmentsHold(locateSegments)) : segmentsHold(locateSegments, tree))
+				(locateGetters ? asFrontPlace(slothlet, true, () => segmentsHold(locateSegments)) : segmentsHold(locateSegments))
 			)
 				return locateAnswer;
 			const walked = asFrontPlace(slothlet, true, () => {
@@ -2299,7 +2298,7 @@ function enforceFrontUse(slothlet, place, write, onInstance = !place.current(), 
 			? rootGate(slothlet)
 			: asFrontPlace(slothlet, onInstance, () => {
 					const node = nodeAtPath(slothlet, holderParts);
-					if (node === null || node === undefined) return null;
+					if (node === undefined) return null;
 					// The gate reads the wrapper's own internals, which its proxy hides: the wrapper behind it decides.
 					return resolveWrapper(node) ?? node;
 				});
