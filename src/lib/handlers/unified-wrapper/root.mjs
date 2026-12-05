@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:09-08:00 (1796146629)
+ *	@Last modified time: 2026-12-01T22:09:11-08:00 (1796191751)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,12 +22,15 @@
  */
 
 import { util } from "#helpers/platform";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
 	listPush,
 	Map,
 	MapMethods,
+	mapEntriesToArray,
 	Objects,
 	PrototypeFunctions,
 	Reflect,
@@ -40,14 +43,19 @@ import {
 	WeakMapMethods,
 	WeakSetMethods,
 	FunctionMethods,
-	Functions,
-	NativeProxy
+	Functions
 } from "#helpers/intrinsics";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/root");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-wrapper/root");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -69,6 +77,7 @@ let trustedRootOwn,
 	takeRunWrite,
 	hostOnInstance,
 	hostChange,
+	hostFront,
 	noteInstanceChange,
 	enforceRead,
 	isTerminalData,
@@ -123,7 +132,7 @@ function behindPinnedCode(value) {
  */
 function pinsAsCode(value, slothlet) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
-	if (WeakMapMethods.has(PINNED_CODE_MEMBERS, value) || resolveWrapper(value) !== null || WeakSetMethods.has(INTRINSICS, value))
+	if (WeakMapMethods.has(PINNED_CODE_MEMBERS, value) || resolveWrapper(value) !== null || WeakSetMethods.has(INTRINSICS, engineOf(value)))
 		return false;
 	return memberHoldsCode(value, searchDepth(slothlet) + 1, searchBudget(slothlet));
 }
@@ -377,6 +386,15 @@ const ROOT_INVOKERS = new WeakMap();
 const ROOT_WRITES = new WeakMap();
 
 /**
+ * The members code deleted from an api root at runtime (`delete api.x`), by the api object they were deleted from, so a
+ * reload keeps them deleted (#1132). A removal the framework makes (a `remove()`, a rebuild) is not one, and a member
+ * the api holds again is no deletion to keep.
+ * @type {WeakMap<object, Set<string|symbol>>}
+ * @private
+ */
+const ROOT_DELETES = new WeakMap();
+
+/**
  * Note a member written onto an api root at runtime, or one removed from it (see {@link ROOT_WRITES}).
  * @param {object} slothlet - The instance.
  * @param {object|Function} api - The api object written.
@@ -386,23 +404,39 @@ const ROOT_WRITES = new WeakMap();
  * @private
  */
 function noteRootWrite(slothlet, api, prop, written) {
+	const own = slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
 	if (!written) {
 		const keys = WeakMapMethods.get(ROOT_WRITES, api);
 		if (keys !== undefined) SetMethods.delete(keys, prop);
+		if (!own) noteRootKey(ROOT_DELETES, api, prop);
 		return;
 	}
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
-	let keys = WeakMapMethods.get(ROOT_WRITES, api);
-	if (keys === undefined) WeakMapMethods.set(ROOT_WRITES, api, (keys = new Set()));
+	const deleted = WeakMapMethods.get(ROOT_DELETES, api);
+	if (deleted !== undefined) SetMethods.delete(deleted, prop);
+	if (own) return;
+	noteRootKey(ROOT_WRITES, api, prop);
+}
+
+/**
+ * Note a member in one of the records of an api root's runtime changes ({@link ROOT_WRITES}, {@link ROOT_DELETES}).
+ * @param {WeakMap<object, Set<string|symbol>>} records - The record.
+ * @param {object|Function} api - The api object.
+ * @param {string|symbol} prop - The member.
+ * @returns {void}
+ * @private
+ */
+function noteRootKey(records, api, prop) {
+	let keys = WeakMapMethods.get(records, api);
+	if (keys === undefined) WeakMapMethods.set(records, api, (keys = new Set()));
 	SetMethods.add(keys, prop);
 }
 
 /**
- * Put members a full reload kept (see {@link rootWrites}) onto the reloaded api object, over what its modules put
- * there, and note them as written, so the next reload keeps them too (#707). A member the reloaded api holds fixed
- * stays as it is.
+ * Put members a reload kept (see {@link rootWrites}) onto the reloaded api object, over what its modules put there,
+ * and note them as written, so the next reload keeps them too (#707). A member deleted at runtime (a null descriptor)
+ * is taken off it again and noted as deleted (#1132). A member the reloaded api holds fixed stays as it is.
  * @param {object|Function|null} api - The reloaded api object.
- * @param {Array<Array<string|symbol|PropertyDescriptor>>} writes - `[key, descriptor]` pairs.
+ * @param {Array<Array<string|symbol|PropertyDescriptor|null>>} writes - `[key, descriptor]` pairs.
  * @returns {void}
  * @internal
  */
@@ -410,30 +444,94 @@ function keepRootWrites(api, writes) {
 	if (api === null || api === undefined) return;
 	for (let index = 0; index < writes.length; index++) {
 		const key = writes[index][0];
+		const descriptor = writes[index][1];
 		const current = Reflect.getOwnPropertyDescriptor(api, key);
 		if (current !== undefined && !current.configurable) continue;
-		if (!Reflect.defineProperty(api, key, writes[index][1])) continue;
-		let keys = WeakMapMethods.get(ROOT_WRITES, api);
-		if (keys === undefined) WeakMapMethods.set(ROOT_WRITES, api, (keys = new Set()));
-		SetMethods.add(keys, key);
+		if (descriptor === null) {
+			if (current !== undefined && !Reflect.deleteProperty(api, key)) continue;
+			noteRootKey(ROOT_DELETES, api, key);
+			continue;
+		}
+		if (!Reflect.defineProperty(api, key, descriptor)) continue;
+		noteRootKey(ROOT_WRITES, api, key);
 	}
 }
 
 /**
- * The members code wrote onto an api root at runtime and that it still holds, with their descriptors (#707).
+ * The members code wrote onto an api root at runtime and that it still holds, with their descriptors (#707), and the
+ * members code deleted from it that it still does not hold, with a null descriptor (#1132).
  * @param {object|Function|null} api - The api object.
- * @returns {Array<Array<string|symbol|PropertyDescriptor>>} `[key, descriptor]` pairs.
+ * @returns {Array<Array<string|symbol|PropertyDescriptor|null>>} `[key, descriptor]` pairs.
  * @internal
  */
 function rootWrites(api) {
-	const keys = api === null || api === undefined ? undefined : WeakMapMethods.get(ROOT_WRITES, api);
-	if (keys === undefined) return [];
 	const writes = [];
-	for (let index = 0, list = setToArray(keys); index < list.length; index++) {
+	if (api === null || api === undefined) return writes;
+	const keys = WeakMapMethods.get(ROOT_WRITES, api);
+	for (let index = 0, list = keys === undefined ? [] : setToArray(keys); index < list.length; index++) {
 		const descriptor = Reflect.getOwnPropertyDescriptor(api, list[index]);
 		if (descriptor !== undefined) listPush(writes, [list[index], descriptor]);
 	}
+	const deleted = WeakMapMethods.get(ROOT_DELETES, api);
+	for (let index = 0, list = deleted === undefined ? [] : setToArray(deleted); index < list.length; index++) {
+		if (!Objects.hasOwn(api, list[index])) listPush(writes, [list[index], null]);
+	}
 	return writes;
+}
+
+/**
+ * What was changed at runtime in a tree, for a reload to keep (#707, #1132): the members written onto and deleted from
+ * its root (see {@link rootWrites}), and what was changed in each node at the root's keys and the nodes below it (see
+ * `___runtimeWrites` in `unified-wrapper/materialize`), by the root's keys. A member written onto the root that holds
+ * a node is kept as that member, not walked.
+ * @param {object|Function|null} root - The tree's root.
+ * @returns {{nodes: Map<string, object>, root: Array<Array<*>>}} The changes in the root's nodes, by key, and the
+ *   members written onto or deleted from the root itself.
+ * @internal
+ */
+function treeWrites(root) {
+	const nodes = new Map();
+	const writes = { nodes, root: rootWrites(root) };
+	if (root === null || root === undefined) return writes;
+	for (let index = 0, keys = Objects.keys(root); index < keys.length; index++) {
+		const key = keys[index];
+		if (key === "slothlet" || key === "shutdown" || key === "destroy") continue;
+		let value;
+		try {
+			value = root[key];
+		} catch {
+			continue;
+		}
+		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		if (wrapper === null || wrapper.____slothletInternal?.userAssigned === true) continue;
+		const below = wrapper.___runtimeWrites?.() ?? null;
+		if (below !== null) MapMethods.set(nodes, key, below);
+	}
+	return writes;
+}
+
+/**
+ * Put what {@link treeWrites} kept back onto a reloaded tree: the root's members first, over what the modules put
+ * there (a node one of them holds is the one written, kept as it was), then each node's at the same key (#707, #1132).
+ * A lazy node holds them until it loads.
+ * @param {object|Function|null} root - The reloaded tree's root.
+ * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - What was kept.
+ * @returns {void}
+ * @internal
+ */
+function keepTreeWrites(root, writes) {
+	if (root === null || root === undefined) return;
+	keepRootWrites(root, writes.root);
+	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
+		let value;
+		try {
+			value = root[list[index][0]];
+		} catch {
+			continue;
+		}
+		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		if (wrapper !== null) wrapper.___keepRuntimeWrites?.(list[index][1]);
+	}
 }
 
 /**
@@ -782,6 +880,8 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
  * @internal
  */
 function rootDefine(slothlet, target, prop, descriptor) {
+	// A member defined can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+	slothlet._bumpFrontEpoch();
 	const api = slothlet.api;
 	// A definition that changes nothing (freezing a root already frozen) is no write, as on a node (#667).
 	if (!Reflect.isExtensible(target) && isUnchangingDefinition(target, prop, descriptor)) return true;
@@ -825,6 +925,8 @@ function rootDefine(slothlet, target, prop, descriptor) {
  * @internal
  */
 function rootAssign(slothlet, target, prop, value) {
+	// A member assigned can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+	slothlet._bumpFrontEpoch();
 	assertRootChange(slothlet, prop);
 	// A name with the framework's prefix is absorbed as a node's assignment absorbs it.
 	if (isFrameworkMemberName(prop)) return true;
@@ -889,7 +991,8 @@ const EMPTY_PATH = Objects.freeze([]);
  * (see `hostOnInstance` in the run layer) made on the instance's root and on the run's tree's root alike (see `hostChange`
  * in the run layer): `api` is the instance's api in a run, so the change reaches the instance, and the host reads and
  * calls what it changed in the run's tree as well. Reads and calls answer from the run's tree. The framework's own
- * namespace (`api.slothlet`) is the run's, so the host's `api.slothlet.api.add()` and the like act for the run.
+ * namespace (`api.slothlet`) is the run's, so the host's `api.slothlet.api.add()` and the like act for the run. A
+ * built-in data object the run's tree holds at the root is read as a front over the run's copy (see `hostFront`).
  * @param {object} slothlet - The instance.
  * @param {function(): boolean} inRunTree - Whether the root reads a tree a run has of its own.
  * @param {object} handler - The root's handler.
@@ -902,6 +1005,20 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 	for (let index = 0, keys = Reflect.ownKeys(handler); index < keys.length; index++) {
 		const name = keys[index];
 		const trap = handler[name];
+		// The host reads a built-in a run's own tree holds at the root as a front over the run's copy (see `hostFront` in
+		// the run layer).
+		if (name === "get") {
+			traps[name] = function slothlet_rootGet(a, b, c) {
+				const value = FunctionMethods.call(trap, handler, a, b, c);
+				if (!slothlet.api) return value;
+				const fronted = hostFront(slothlet, inRunTree(), "", b, value);
+				if (fronted === value) return value;
+				// A member the target holds fixed read-only is read as the target holds it (proxy invariant).
+				const fixed = Reflect.getOwnPropertyDescriptor(a, b);
+				return fixed && "value" in fixed && !fixed.configurable && !fixed.writable ? value : fronted;
+			};
+			continue;
+		}
 		if (ROOT_HOST_CHANGES[name] !== true) {
 			traps[name] = trap;
 			continue;
@@ -915,7 +1032,7 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 			) {
 				const change = () => FunctionMethods.call(trap, handler, a, b, c, d);
 				// The root is one proxy over both trees: the change is made through its own trap on each.
-				return hostChange(slothlet, true, change, change, EMPTY_PATH);
+				return hostChange(slothlet, true, change, change, EMPTY_PATH, name, c);
 			}
 			const done = FunctionMethods.call(trap, handler, a, b, c, d);
 			// A change to the instance's root made in a run that has no tree of its own yet is kept for the tree the run
@@ -1027,7 +1144,7 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	defineRootInspect(slothlet, proxyTarget);
 
 	return registerRoot(
-		new NativeProxy(
+		enrollFront(
 			proxyTarget,
 			hostRootTraps(slothlet, inRunTree, {
 				// A member is read as a node reads its own: the same gate, at the member's name (see unified-wrapper.mjs).
@@ -1087,6 +1204,8 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 				deleteProperty: (target, prop) => {
 					if (!slothlet.api) return true;
 					rootBarrier();
+					// A member deleted can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+					slothlet._bumpFrontEpoch();
 					assertRootChange(slothlet, prop);
 					// A full-isolation run's `self` keeps a removal on the root in its own record (see runWrite).
 					const runSink = takeRunWrite(slothlet.boundApi, prop);
@@ -1115,6 +1234,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 				// reports it. A function root takes it on its own record, and its function keeps the one it has.
 				setPrototypeOf: (target, proto) => {
 					if (!slothlet.api) return Reflect.setPrototypeOf(target, proto);
+					// A member read off the root's prototype can be one a front's path answers by (see `pathPlace` in run):
+					// its cache answers by it.
+					slothlet._bumpFrontEpoch();
 					assertRootChange(slothlet, null);
 					rootBarrier();
 					instanceRootBarrier();
@@ -1168,7 +1290,11 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					}
 					return undefined;
 				}
-			})
+			}),
+			// A brand call on the root runs on the root's value, which is the api slothlet composed (an object or a function),
+			// never a built-in data object: it gets the language's refusal. Enrolled so the fronts that stand for the root
+			// (`self`'s root view, the runtime's `self`) forward to it.
+			() => objectRoute({ raw: () => slothlet.api, barrier: rootBarrier })
 		)
 	);
 }
@@ -1195,8 +1321,8 @@ export function RootLayer(Base) {
 					fileOf: rootFileOf,
 					noteRootFile,
 					proxy: rootProxy,
-					writes: rootWrites,
-					keepWrites: keepRootWrites
+					treeWrites,
+					keepTreeWrites
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;
@@ -1226,6 +1352,7 @@ export function RootLayer(Base) {
 					takeRunWrite = methods.run.takeRunWrite;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
+					hostFront = methods.run.hostFront;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					hasOwn = methods.has.own;

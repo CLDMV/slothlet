@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:41-08:00 (1795869041)
+ *	@Last modified time: 2026-12-01T01:52:17-08:00 (1796118737)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -61,9 +61,14 @@ import {
 	URLMethods,
 	Set,
 	SetMethods,
+	splitText,
 	String,
+	URLSearchParams,
+	URLSearchParamsMethods,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -101,8 +106,35 @@ const CHECKS = new Map();
  */
 export function checkCapability(name, route, importer = null, filename = null, runnerCompile = false) {
 	if (MapMethods.size(CHECKS) === 0) return;
-	for (const check of mapValues(CHECKS)) check(name, route, importer, filename, runnerCompile);
+	// One instance can be registered under two ids for a moment (a reload holds the new id before the old one goes): it
+	// is asked once per call, as a check can count what it lets through (vitest's one compile per load).
+	let asked = null;
+	for (const check of mapValues(CHECKS)) {
+		const owner = WeakMapMethods.get(CHECK_OWNERS, check);
+		if (owner !== undefined) {
+			if (asked === null) asked = new Set();
+			if (SetMethods.has(asked, owner)) continue;
+			SetMethods.add(asked, owner);
+		}
+		check(name, route, importer, filename, runnerCompile);
+	}
 }
+
+/**
+ * What stands for the instance each check registered through the `code-capabilities` patch asks for (see
+ * {@link holdCapabilityCheck}): one token per instance, so an instance registered under two ids is asked once. A token,
+ * not the instance: {@link CHECKS} is the process's, and an entry in it must not keep an instance alive.
+ * @type {WeakMap<Function, object>}
+ * @private
+ */
+const CHECK_OWNERS = new WeakMap();
+
+/**
+ * Each instance's token in {@link CHECK_OWNERS}.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const OWNER_TOKENS = new WeakMap();
 
 /**
  * Whether an instance is up with a capability check of its own registered: code compiled under a name tagged with
@@ -560,7 +592,8 @@ function runtime_syncBuiltins() {
 }
 
 /**
- * Start asking an instance about the capabilities, installing the wrappers with the first such instance.
+ * Start asking an instance about the capabilities. Only the check registry changes: the wrappers are the
+ * `code-capabilities` patch's, put on and taken off by the patch manager (see `helpers/patch-system`).
  * @param {string} instanceID - The instance.
  * @param {function(string, string, ?string): void} check - Its check (see {@link CHECKS}).
  * @returns {void}
@@ -570,11 +603,10 @@ function runtime_syncBuiltins() {
  */
 function registerCapabilityCheck(instanceID, check) {
 	MapMethods.set(CHECKS, instanceID, check);
-	runtime_enable();
 }
 
 /**
- * Stop asking an instance, removing the wrappers with the last one.
+ * Stop asking an instance. Only the check registry changes (see {@link registerCapabilityCheck}).
  * @param {string} instanceID - The instance.
  * @returns {void}
  * @internal
@@ -582,8 +614,56 @@ function registerCapabilityCheck(instanceID, check) {
  * releaseCapabilityCheck(instanceID);
  */
 function releaseCapabilityCheck(instanceID) {
-	if (!MapMethods.delete(CHECKS, instanceID) || MapMethods.size(CHECKS) > 0) return;
-	runtime_disable();
+	MapMethods.delete(CHECKS, instanceID);
+}
+
+/**
+ * Whether a URL is one of an instance's own files: it carries the instance's tag, or that of the instance it was
+ * reloaded from. The instance's id is read at each call, so a check registered before a reload still knows the
+ * instance's files after it.
+ * @param {{instanceID: string}} instance - The instance.
+ * @param {string|null} url - An importer's URL.
+ * @returns {boolean} True for the instance's file.
+ * @private
+ */
+function importsAsOwnFile(instance, url) {
+	if (typeof url !== "string") return false;
+	const tag = URLSearchParamsMethods.get(
+		new URLSearchParams(StringMethods.includes(url, "?") ? StringMethods.slice(url, StringMethods.indexOf(url, "?") + 1) : ""),
+		"slothlet_instance"
+	);
+	if (!tag) return false;
+	const own = `${instance.instanceID ?? ""}`;
+	return (
+		tag === own || StringMethods.startsWith(own, `${tag}_reload_`) || StringMethods.startsWith(tag, `${splitText(own, "_reload_")[0]}`)
+	);
+}
+
+/**
+ * Register one holder's check: the `code-capabilities` patch's `hold`. A lifecycle token (no instance) registers none:
+ * between a restart's teardown and its rebuild no instance's check is registered, as before (see `docs/LIFECYCLE.md`).
+ * @param {string} holder - The instance ID, or a lifecycle token.
+ * @param {object|null} instance - The instance, or null for a token.
+ * @returns {void}
+ * @private
+ */
+function holdCapabilityCheck(holder, instance) {
+	if (instance === null || instance === undefined) return;
+	// The check is the process's (see CHECKS) and holds the instance weakly: an instance dropped without shutting down is
+	// collected, and the patch manager then lets its holder go, which takes the check out.
+	const ref = new WeakRef(instance);
+	const check = (name, route, importer, filename, runnerCompile) => {
+		const of = WeakRefMethods.deref(ref);
+		if (of === undefined) return;
+		assertCapability(of, name, route, importsAsOwnFile(of, importer) ? importer : null, filename, runnerCompile);
+	};
+	let token = WeakMapMethods.get(OWNER_TOKENS, instance);
+	if (token === undefined) {
+		token = Objects.freeze({ __proto__: null });
+		WeakMapMethods.set(OWNER_TOKENS, instance, token);
+	}
+	WeakMapMethods.set(CHECK_OWNERS, check, token);
+	registerCapabilityCheck(holder, check);
 }
 
 setCapabilityCheck(checkCapability);
@@ -826,10 +906,22 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["lib/handlers/unified-wrapper/rules", "lib/handlers/unified-wrapper/views", "slothlet"]))
+	if (
+		!mayTakeInternals(consumer, [
+			"lib/handlers/unified-wrapper/rules",
+			"lib/handlers/unified-wrapper/views",
+			"lib/patches/code-capabilities"
+		])
+	)
 		throw ownBindingsRefusal("lib/helpers/capability-context", import.meta.url);
-	if (consumer !== "slothlet") return { UNATTRIBUTED_READER };
-	return { registerCapabilityCheck, releaseCapabilityCheck, assertCapability };
+	if (consumer === "lib/patches/code-capabilities")
+		return {
+			installCapabilityWrappers: runtime_enable,
+			removeCapabilityWrappers: runtime_disable,
+			holdCapabilityCheck,
+			releaseCapabilityCheck
+		};
+	return { UNATTRIBUTED_READER };
 }
 
 /**

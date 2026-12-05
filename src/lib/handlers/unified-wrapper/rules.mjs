@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:09-08:00 (1796146629)
+ *	@Last modified time: 2026-12-02T15:12:34-08:00 (1796253154)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,8 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -67,6 +69,12 @@ import { INSTANCE_FIELD } from "#helpers/flow-stores";
 import { anyRunOpen } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/rules");
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
 
 /**
@@ -134,7 +142,10 @@ let trustedRootOwn,
 	isPrivateFunctionMember,
 	hostOnInstance,
 	hostChange,
-	noteInstanceChange;
+	noteInstanceChange,
+	runNodeAtPath,
+	heldMemberDescriptor,
+	noteMemberChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -392,7 +403,23 @@ function frameworkViewOf(member, slothlet, reader, path) {
 	// Once the instance has shut down, the view reads, lists, describes, calls and changes nothing: it is only ever handed
 	// to module code.
 	const refuseEnded = () => refuseEndedAccess(slothlet, reader);
-	const view = new NativeProxy(member, {
+	// A brand call on a view of a namespace member that is a built-in data object runs the language's member on it as
+	// the reader, as a use of the view does; a member that changes it is a change to the namespace at its path. What it
+	// hands back (a result, an iterator's steps, what a callback is handed) is a view at the member's path, as the view's
+	// own reads hand out what the member holds, and the member itself is the view; a view passed in is the member it
+	// stands for.
+	const brandRoute = () =>
+		objectRoute({
+			raw: () => member,
+			gate: (_prop, access) => {
+				refuseEnded();
+				if (access !== "read" && access !== "arg0-read") refuseChange(null);
+			},
+			crossIn: (args) => mapList(args, unwrap),
+			held: (value) => frameworkViewOf(value, slothlet, reader, path),
+			around: asReader
+		});
+	const viewHandler = {
 		get(target, prop) {
 			refuseEnded();
 			return asReader(() => {
@@ -478,7 +505,8 @@ function frameworkViewOf(member, slothlet, reader, path) {
 			refuseEnded();
 			return Reflect.isExtensible(target);
 		}
-	});
+	};
+	const view = standsForData(member) ? enrollFront(member, viewHandler, brandRoute) : new NativeProxy(member, viewHandler);
 	WeakMapMethods.set(byReader, reader, view);
 	WeakMapMethods.set(FRAMEWORK_VIEW_TARGETS, view, member);
 	return view;
@@ -1337,7 +1365,7 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
  */
 function memberHoldsCode(member, depth, budget) {
 	if (member === null || (typeof member !== "object" && typeof member !== "function")) return false;
-	if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, member) || isSharedValue(member)) return false;
+	if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, engineOf(member)) || isSharedValue(member)) return false;
 	if (util.types.isProxy(member)) return true;
 	if (typeof member === "function") return !isBuiltinFunction(member);
 	return holdsCode(member, depth - 1, budget);
@@ -1362,7 +1390,7 @@ function memberHoldsCode(member, depth, budget) {
  */
 function gateLeafCopy(slothlet, original, args, thisArg, ownToo = false) {
 	if (typeof original !== "function" || !slothlet?.handlers?.permissionManager?.isEnabled?.()) return;
-	const leaf = WeakMapMethods.get(trustedRootOwn.implWrappers, original);
+	const leaf = trustedRootOwn.implWrapperOf(original);
 	if (leaf !== undefined) {
 		if (ownToo && WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf) && leaf.____slothlet === slothlet)
 			enforcePermission(leaf, args, false, null, null, null, thisArg);
@@ -2136,13 +2164,34 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			const kind = hostChangeNode(wrapper);
 			if (kind === 0) return changed(a, b, c, d);
 			const parts = concatLists(splitText(wrapper.____slothletInternal.apiPath, "."), propChain);
-			return hostChange(
+			// The node of the run's tree the change is mirrored to, and the member as it holds it before either
+			// application — the first application reaches it through the value the two trees share — so the mirror is
+			// noted as the tree's own change when the member's value or presence changed (#1136). A change the mirror
+			// refused, and a change to the node itself (a prototype, a closing), is not noted.
+			const mirrored = kind === 1 ? resolveWrapper(runNodeAtPath(slothlet, parts)) : wrapper;
+			const noted =
+				mirrored !== null &&
+				mirrored !== undefined &&
+				b !== null &&
+				b !== undefined &&
+				!isFrameworkReservedKey(b) &&
+				mirrored.____slothletInternal.invalid !== true;
+			// A member noted already needs only what it holds now, to see whether this put it back at its built state;
+			// one not noted reads the state it was built with before, to note the change with it.
+			const built = noted ? mirrored.____slothletInternal.runtimeBuilt : undefined;
+			const wasNoted = built != null && MapMethods.has(built, b);
+			const before = noted && !wasNoted ? heldMemberDescriptor(mirrored, b) : undefined;
+			const done = hostChange(
 				slothlet,
 				kind === 1,
 				() => answer(a, b, c, d),
 				(node) => Reflect[trap](node, b, c),
-				parts
+				parts,
+				trap,
+				c
 			);
+			if (noted && done !== false) noteMemberChange(mirrored, b, before, wasNoted, trap === "deleteProperty");
+			return done;
 		};
 	}
 	return wrapped;
@@ -2291,6 +2340,9 @@ export function RulesLayer(Base) {
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
+					runNodeAtPath = methods.run.nodeAtPath;
+					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
+					noteMemberChange = methods.traps.noteMemberChange;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					hasOwn = methods.has.own;

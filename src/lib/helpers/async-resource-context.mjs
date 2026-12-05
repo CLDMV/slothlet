@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:40-08:00 (1795869040)
+ *	@Last modified time: 2026-11-30T23:49:02-08:00 (1796111342)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -352,7 +352,8 @@ function disableAsyncResourcePatching() {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["slothlet"])) throw ownBindingsRefusal("lib/helpers/async-resource-context", import.meta.url);
+	if (!mayTakeInternals(consumer, ["slothlet", "lib/patches/async-resource"]))
+		throw ownBindingsRefusal("lib/helpers/async-resource-context", import.meta.url);
 	return { disableAsyncResourcePatching, enableAsyncResourcePatching };
 }
 

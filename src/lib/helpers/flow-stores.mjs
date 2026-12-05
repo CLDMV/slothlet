@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:42-08:00 (1795869042)
+ *	@Last modified time: 2026-12-01T04:00:28-08:00 (1796126428)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,6 +35,7 @@ import {
 	FinalizationRegistry,
 	FinalizationRegistryMethods,
 	listPush,
+	Objects,
 	queueMicrotask,
 	Reflect,
 	setImmediate,
@@ -169,6 +170,15 @@ export const RECORD_OPERATION = Symbol("slothlet.recordOperation");
  * @internal
  */
 export const SILENT_BUILD = Symbol("slothlet.silentBuild");
+
+/**
+ * The key of the instance's method that says whether the calling code is one of the instance's own builds (a load, a
+ * reload, a copy of a tree for a run, a lazy node's load): what a build reads and writes is the framework's, never the
+ * host's, whichever run it builds for.
+ * @type {symbol}
+ * @internal
+ */
+export const IN_BUILD = Symbol("slothlet.inBuild");
 
 /**
  * The key of the instance's method that hands a copy build the URL the copied tree imported a file from, so the copy
@@ -792,4 +802,218 @@ export function forgetFlowStores(slothlet) {
 	if (slothlet === null || typeof slothlet !== "object") return;
 	WeakMapMethods.delete(STORES, slothlet);
 	WeakMapMethods.delete(RUN_STORES, slothlet);
+}
+
+/**
+ * The values each instance's own context stores hold of it (its api as `self`), by instance and then by store (see
+ * {@link holdInstanceWeakly}): kept for as long as the instance and the store are, never longer.
+ * @type {WeakMap<object, WeakMap<object, *>>}
+ * @private
+ */
+const PINNED = new WeakMap();
+
+/**
+ * Takes an instance's context store out once the instance is collected without shutting down (see
+ * {@link holdInstanceWeakly}). What went wrong has no caller to report to by then, so it is not thrown.
+ * @type {FinalizationRegistry<function(): void>}
+ * @private
+ */
+// Null on a platform with no FinalizationRegistry or no WeakRef: the stores then hold the instance as before.
+const STORE_OWNERS_COLLECTED =
+	typeof FinalizationRegistry === "function" && typeof WeakRef === "function"
+		? new FinalizationRegistry((release) => {
+				try {
+					release();
+				} catch {
+					// The instance is gone, and its store with it: there is no one to tell.
+				}
+			})
+		: null;
+
+/**
+ * Whether a value can be held weakly.
+ * @param {*} value - The value.
+ * @returns {boolean} True for an object or a function.
+ * @private
+ */
+function isHeldObject(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+/**
+ * Make an instance's own context store (the one a context manager keeps for the instance's ID, for the life of the
+ * process) hold the instance (`slothlet`) and its api (`self`) weakly: the context managers are the process's, and an
+ * instance dropped without `shutdown()` must be collected. Both read and write as before; `self` stays as long as the
+ * instance does, pinned to it, so it never goes while the instance is up. Once the instance is collected, `release`
+ * runs (it takes the store out of its manager), unless {@link forgetInstanceWeakly} ran first. On a platform with no
+ * `FinalizationRegistry` or no `WeakRef` the store is returned as it is. Stores made from this one
+ * by spreading it hold what they read, as before: they are the flows' own and last only as long as those.
+ *
+ * The store handed back is a new object with the given store's own properties, in the same order, `slothlet` and
+ * `self` read and written through the instance's weak hold. Every held store shares the same two accessors, which read
+ * the hold from the store's own {@link HELD_HOLD} property (so a store made by copying this one's properties, accessors
+ * and all, reads and writes the same hold, as it did when each store had accessors of its own), and each store is built
+ * a property at a time: V8 keeps such stores in one fast shape. Turning a property that already exists into an accessor, or giving
+ * each store accessors of its own, leaves the store in V8's slow dictionary form instead, and every call from the host
+ * spreads this store into its own, which then costs several times as much (#981).
+ * @param {object} fields - The store's properties, as a plain object nothing else holds.
+ * @param {function(): void} release - What takes the store out once its instance is collected.
+ * @returns {object} The store to keep.
+ * @internal
+ */
+export function holdInstanceWeakly(fields, release) {
+	// Nothing to hold weakly with on this platform: the store keeps what it is given.
+	if (STORE_OWNERS_COLLECTED === null) return fields;
+	const store = {};
+	const hold = {
+		__proto__: null,
+		store,
+		release,
+		instanceRef: null,
+		instanceValue: fields.slothlet,
+		selfRef: null,
+		selfValue: fields.self,
+		watched: false
+	};
+	// Each property is added where it stood, `slothlet` last when the store has none: the order spreading reads.
+	for (let keyIndex = 0, keys = Reflect.ownKeys(fields); keyIndex < keys.length; keyIndex++) {
+		const key = keys[keyIndex];
+		const accessor = typeof key === "string" ? HELD_ACCESSORS[key] : undefined;
+		Objects.defineProperty(store, key, accessor ?? Reflect.getOwnPropertyDescriptor(fields, key));
+	}
+	if (!Objects.hasOwn(store, "slothlet")) Objects.defineProperty(store, "slothlet", HELD_ACCESSORS.slothlet);
+	if (!Objects.hasOwn(store, "self")) Objects.defineProperty(store, "self", HELD_ACCESSORS.self);
+	Objects.defineProperty(store, HELD_HOLD, { __proto__: null, value: hold, writable: false, enumerable: false, configurable: true });
+	if (isHeldObject(hold.instanceValue)) writeHeldInstance(hold, hold.instanceValue);
+	return store;
+}
+
+/**
+ * The key a store {@link holdInstanceWeakly} made keeps its weak hold under: not enumerable, so a spread of the store
+ * does not copy it.
+ * @type {symbol}
+ * @private
+ */
+const HELD_HOLD = Symbol("slothlet.heldInstance");
+
+/**
+ * The weak hold of the held store a value is read through.
+ * @param {*} receiver - What the property was read or written through.
+ * @returns {object|undefined} The hold, or undefined when there is none.
+ * @private
+ */
+function heldStoreOf(receiver) {
+	return isHeldObject(receiver) ? receiver[HELD_HOLD] : undefined;
+}
+
+/**
+ * A held store's instance, as it is now.
+ * @param {object} hold - The store's hold.
+ * @returns {*} The instance, or undefined once it is collected.
+ * @private
+ */
+function readHeldInstance(hold) {
+	return hold.instanceRef === null ? hold.instanceValue : WeakRefMethods.deref(hold.instanceRef);
+}
+
+/**
+ * A held store's api, as it is now.
+ * @param {object} hold - The store's hold.
+ * @returns {*} The api, or undefined once it is collected.
+ * @private
+ */
+function readHeldSelf(hold) {
+	return hold.selfRef === null ? hold.selfValue : WeakRefMethods.deref(hold.selfRef);
+}
+
+/**
+ * Set a held store's api: held weakly and pinned to the instance while there is one, kept as it is otherwise.
+ * @param {object} hold - The store's hold.
+ * @param {*} value - The api.
+ * @returns {void}
+ * @private
+ */
+function writeHeldSelf(hold, value) {
+	const owner = hold.instanceRef === null ? undefined : WeakRefMethods.deref(hold.instanceRef);
+	if (owner === undefined || !isHeldObject(value)) {
+		hold.selfValue = value;
+		hold.selfRef = null;
+		return;
+	}
+	let pins = WeakMapMethods.get(PINNED, owner);
+	if (pins === undefined) {
+		pins = new WeakMap();
+		WeakMapMethods.set(PINNED, owner, pins);
+	}
+	WeakMapMethods.set(pins, hold.store, value);
+	hold.selfRef = new WeakRef(value);
+	hold.selfValue = undefined;
+}
+
+/**
+ * Set a held store's instance: held weakly, and watched for collection the first time there is one.
+ * @param {object} hold - The store's hold.
+ * @param {*} value - The instance.
+ * @returns {void}
+ * @private
+ */
+function writeHeldInstance(hold, value) {
+	const self = readHeldSelf(hold);
+	if (isHeldObject(value)) {
+		hold.instanceRef = new WeakRef(value);
+		hold.instanceValue = undefined;
+		if (!hold.watched) {
+			hold.watched = true;
+			FinalizationRegistryMethods.register(STORE_OWNERS_COLLECTED, value, hold.release, hold.store);
+		}
+	} else {
+		hold.instanceRef = null;
+		hold.instanceValue = value;
+	}
+	writeHeldSelf(hold, self);
+}
+
+/**
+ * The `slothlet` and `self` accessors every held store shares (see {@link holdInstanceWeakly}).
+ * @type {{slothlet: PropertyDescriptor, self: PropertyDescriptor}}
+ * @private
+ */
+const HELD_ACCESSORS = {
+	__proto__: null,
+	slothlet: {
+		__proto__: null,
+		get: function slothlet() {
+			const hold = heldStoreOf(this);
+			return hold === undefined ? undefined : readHeldInstance(hold);
+		},
+		set: function slothlet(value) {
+			const hold = heldStoreOf(this);
+			if (hold !== undefined) writeHeldInstance(hold, value);
+		},
+		enumerable: true,
+		configurable: true
+	},
+	self: {
+		__proto__: null,
+		get: function self() {
+			const hold = heldStoreOf(this);
+			return hold === undefined ? undefined : readHeldSelf(hold);
+		},
+		set: function self(value) {
+			const hold = heldStoreOf(this);
+			if (hold !== undefined) writeHeldSelf(hold, value);
+		},
+		enumerable: true,
+		configurable: true
+	}
+};
+
+/**
+ * Stop watching for a store's instance to be collected (see {@link holdInstanceWeakly}): the store has been taken out.
+ * @param {object} store - The store.
+ * @returns {void}
+ * @internal
+ */
+export function forgetInstanceWeakly(store) {
+	if (STORE_OWNERS_COLLECTED !== null) FinalizationRegistryMethods.unregister(STORE_OWNERS_COLLECTED, store);
 }

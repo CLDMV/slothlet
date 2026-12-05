@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:33:59-08:00 (1796024039)
+ *	@Last modified time: 2026-11-30T23:49:07-08:00 (1796111347)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,21 +34,16 @@
  * Slothlet's own reads of a function's text never go through the wrapper: they use the `toString` taken when slothlet
  * loaded (see {@link module:@cldmv/slothlet/helpers/intrinsics}), so what the handlers decide from a function's text
  * (whether it is one of the engine's own) is decided as before. The handlers recognise this copy's wrapper by identity
- * ({@link isFunctionSourcePatch}), never by its marker, which any code could put on a function of its own.
+ * ({@link isFunctionSourcePatch}), and take it for the language's `toString` only when what it wrapped at birth is the
+ * language's own (the builtins registry's `isOriginal`); one born over anything else, another copy's wrapper included,
+ * is judged as code. The wrapper carries no marker.
  *
- * The wrapper carries the function it wraps under a `Symbol.for` key, so a patch is recognisable from any copy of
- * slothlet in the realm, and this copy installs its wrapper once however many instances ask.
+ * While installed, the wrapper also answers a wrapper of the builtins registry (a brand-family member or constructor,
+ * see helpers/builtins-registry) with the text of the function it wraps, so `String(Uint8Array)` reads as the language's.
  */
 import { openLayer, closeLayer, holdsValue, markLayer } from "#helpers/boundary-patch-layers";
-import { Functions, functionToString, Reflect, Symbols, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
+import { builtinsRegistry, Functions, functionToString, Reflect, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-
-/**
- * The key the wrapper holds the function it wraps under: the watermark of this patch.
- * @type {symbol}
- * @private
- */
-const ORIGINAL_TO_STRING = Symbols.for("slothlet.functionSource.original");
 
 const { apply, getOwnPropertyDescriptor, defineProperty } = Reflect;
 const FunctionPrototype = Functions.prototype;
@@ -93,6 +88,21 @@ let installed = null;
  */
 const OWN_WRAPPERS = new WeakSet();
 
+/**
+ * This copy's wrappers that were born over the language's own `toString`: the only ones taken for it.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const TRUSTED_WRAPPERS = new WeakSet();
+
+/**
+ * Whether a function is a wrapper of the builtins registry, which answers with the text of what it wraps.
+ * @param {*} fn - The receiver.
+ * @returns {boolean} True for a registry wrapper.
+ * @private
+ */
+const runtime_isRegistryWrapper = (fn) => builtinsRegistry !== null && builtinsRegistry.isWrapper(fn);
+
 const runtime_descriptorValue = (descriptor) => descriptor?.value;
 
 /**
@@ -123,6 +133,8 @@ function enableFunctionSourcePatching() {
 			if (layer.active) {
 				// Asked about itself, the wrapper answers as the function it wraps does.
 				if (this === wrapper) return apply(below, below, []);
+				// A registry wrapper reads as the function it wraps.
+				if (runtime_isRegistryWrapper(this)) return apply(below, builtinsRegistry.engineOf(this), []);
 				let behind;
 				try {
 					behind = standsFor(this);
@@ -137,7 +149,6 @@ function enableFunctionSourcePatching() {
 		}
 	}.toString;
 	try {
-		defineProperty(wrapper, ORIGINAL_TO_STRING, { __proto__: null, value: below });
 		// The member is a data property that is configurable or writable (checked above), so changing its value is allowed and
 		// the definition succeeds; the refusal and the catch guard an exotic prototype.
 		/* v8 ignore if */
@@ -149,6 +160,8 @@ function enableFunctionSourcePatching() {
 	/* v8 ignore stop */
 	markLayer(wrapper, layer);
 	WeakSetMethods.add(OWN_WRAPPERS, wrapper);
+	if (builtinsRegistry !== null && builtinsRegistry.isOriginal(FunctionPrototype, "toString", below))
+		WeakSetMethods.add(TRUSTED_WRAPPERS, wrapper);
 	installed = { layer, wrapper };
 }
 
@@ -172,30 +185,31 @@ function disableFunctionSourcePatching() {
 }
 
 /**
- * Whether a function is a `toString` wrapper this copy of slothlet installed: told by identity, so a function that
- * only carries the patch's marker is not one. It runs none of a module's code, and the handlers treat it as the
- * engine's own `toString`, which it stands in for.
+ * Whether a function is a `toString` wrapper this copy of slothlet installed over the language's own `toString`: told
+ * by identity. It runs none of a module's code, and the handlers treat it as the engine's own `toString`, which it
+ * stands in for. A wrapper of this copy's born over anything else (another copy's wrapper, a host's replacement) is
+ * not one: it is judged as code.
  * @param {*} fn - A function.
- * @returns {boolean} True for this copy's wrapper.
+ * @returns {boolean} True for this copy's wrapper over the language's `toString`.
  * @internal
  * @example
  * isFunctionSourcePatch(Function.prototype.toString); // true while an instance is up
  */
 export function isFunctionSourcePatch(fn) {
-	return typeof fn === "function" && WeakSetMethods.has(OWN_WRAPPERS, fn);
+	return typeof fn === "function" && WeakSetMethods.has(TRUSTED_WRAPPERS, fn);
 }
 
 /**
- * Whether a function is a `toString` wrapper of any copy of slothlet's, by its marker. For diagnostics and tests only:
- * the marker is a registered symbol any code can put on a function, so nothing is decided from it.
+ * Whether a function is a `toString` wrapper this copy of slothlet installed, wherever it was born. For diagnostics
+ * and tests: nothing is decided from it.
  * @param {*} fn - A function.
- * @returns {boolean} True for one carrying the marker.
+ * @returns {boolean} True for this copy's wrapper.
  * @internal
  * @example
  * isFunctionSourcePatched(Function.prototype.toString); // true while an instance with the patch is up
  */
 export function isFunctionSourcePatched(fn) {
-	return typeof fn === "function" && typeof fn[ORIGINAL_TO_STRING] === "function";
+	return typeof fn === "function" && WeakSetMethods.has(OWN_WRAPPERS, fn);
 }
 
 /**
@@ -206,7 +220,7 @@ export function isFunctionSourcePatched(fn) {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["lib/handlers/unified-wrapper", "slothlet"]))
+	if (!mayTakeInternals(consumer, ["lib/handlers/unified-wrapper", "slothlet", "lib/patches/function-source"]))
 		throw ownBindingsRefusal("lib/helpers/function-source-context", import.meta.url);
 	return { disableFunctionSourcePatching, enableFunctionSourcePatching, setFunctionSourceReader };
 }

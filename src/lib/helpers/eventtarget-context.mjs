@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:18:31-08:00 (1796023111)
+ *	@Last modified time: 2026-12-01T03:23:32-08:00 (1796124212)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -94,6 +94,14 @@ const originalMethods = new Map();
 let lingeringRemove = null;
 
 /**
+ * What to tell once {@link lingeringRemove} has put back what it wrapped: the patch manager's `settled` for this
+ * patch (see `helpers/patch-system`), handed to {@link disableEventTargetPatching}. Null when nothing waits on it.
+ * @type {?function(): void}
+ * @private
+ */
+let lingeringSettled = null;
+
+/**
  * How many wrapped listeners are attached now: each is counted from the registration that made its wrapper until it
  * is removed, runs as a `once` listener, is taken off by its `signal`, or is collected with its target.
  * @type {number}
@@ -110,6 +118,16 @@ let attachedWrappers = 0;
 // arm guards a copy of this file loaded on its own.
 const COLLECTED_WRAPPERS =
 	typeof FinalizationRegistry === "function" ? new FinalizationRegistry(() => runtime_wrapperGone()) : /* v8 ignore next */ null;
+
+/**
+ * How many wrapped listeners are attached now (see {@link attachedWrappers}): while any is, a `removeEventListener`
+ * patch stays in place after the patching is turned off (#1076).
+ * @returns {number} The count.
+ * @private
+ */
+function eventTargetPending() {
+	return attachedWrappers;
+}
 
 /**
  * Count a wrapper as attached (see {@link attachedWrappers}).
@@ -137,6 +155,9 @@ function runtime_wrapperGone() {
 		lingeringRemove = null;
 		const restore = closeLayer(layer);
 		if (holdsValue(EventTarget.prototype, "removeEventListener", patch)) EventTarget.prototype.removeEventListener = restore;
+		const settled = lingeringSettled;
+		lingeringSettled = null;
+		if (settled !== null) settled();
 	}
 }
 
@@ -464,6 +485,7 @@ function enableEventTargetPatching() {
 	if (lingeringRemove !== null) {
 		MapMethods.set(originalMethods, "removeEventListener", lingeringRemove);
 		lingeringRemove = null;
+		lingeringSettled = null;
 	} else runtime_patchRemove();
 
 	isPatchingEnabled = true;
@@ -480,10 +502,12 @@ function enableEventTargetPatching() {
  * it afterwards keeps ownership of its own restore. A patch left in place passes through from then
  * on, and a restore puts back what is under every such patch (see boundary-patch-layers).
  *
+ * @param {{settled?: function(): void}} [context] - From the patch manager: `settled` is called once a
+ *   `removeEventListener` patch left in place has put back what it wrapped.
  * @returns {void}
  * @public
  */
-function disableEventTargetPatching() {
+function disableEventTargetPatching(context) {
 	if (!isPatchingEnabled) return;
 
 	for (const ofEntry of mapEntries(originalMethods)) {
@@ -492,6 +516,7 @@ function disableEventTargetPatching() {
 		// The layer stays active: a patch another copy put over this one still hands it the removals it resolves.
 		if (name === "removeEventListener" && attachedWrappers !== 0) {
 			lingeringRemove = ofEntry[1];
+			lingeringSettled = typeof context?.settled === "function" ? context.settled : null;
 			continue;
 		}
 		const restore = closeLayer(layer);
@@ -510,7 +535,9 @@ function disableEventTargetPatching() {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["slothlet"])) throw ownBindingsRefusal("lib/helpers/eventtarget-context", import.meta.url);
+	if (!mayTakeInternals(consumer, ["slothlet", "lib/patches/event-target"]))
+		throw ownBindingsRefusal("lib/helpers/eventtarget-context", import.meta.url);
+	if (consumer === "lib/patches/event-target") return { disableEventTargetPatching, enableEventTargetPatching, eventTargetPending };
 	return { disableEventTargetPatching, enableEventTargetPatching };
 }
 

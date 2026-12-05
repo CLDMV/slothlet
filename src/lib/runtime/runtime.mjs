@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:01:05-08:00 (1796022065)
+ *	@Last modified time: 2026-12-01T00:19:59-08:00 (1796113199)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,11 +42,15 @@ import { internals as sharedValuesInternals } from "#handlers/shared-values";
 // This module's own namespace, recorded below as made by no module.
 import * as runtimeNamespace from "./runtime.mjs";
 import { Reflect, NativeProxy, Objects, Symbols } from "#helpers/intrinsics";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { internals as instanceImportsInternals } from "#helpers/instance-imports";
 // Both runtime modules, imported statically: nothing in slothlet's graph awaits at its top level (#1034). Each is read
 // only inside the functions below, so the import order between them and this file does not matter.
 import * as asyncRuntimeModule from "#runtime/async";
 import * as liveRuntimeModule from "#runtime/live";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { delegateFront } = brandRecordInternals("lib/runtime/runtime");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/runtime/runtime");
 const { recordSharedExports } = sharedValuesInternals("lib/runtime/runtime");
 const { registerOwnModule, registerSelfForms, callableSelfOf, bindInstanceSelf, SELF_BIND_KEY } =
@@ -191,17 +195,35 @@ const selfTraps = {
 };
 
 /**
+ * The active runtime's `self`, which a brand call on this file's `self` goes to (#981): it stands for the running call's
+ * api root. Undefined with no runtime active.
+ * @returns {object|undefined} The runtime's `self`.
+ * @private
+ */
+function activeSelf() {
+	try {
+		return getCurrentRuntime().self;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * `self` for an api whose root is an object: an object target, as the api root's own is.
  * @type {Proxy}
  * @private
  */
-const objectSelf = new NativeProxy(runtime_selfShell(), {
-	...selfTraps,
-	// The prototype the api root reports now, as `api` reports it to the host (#914).
-	getPrototypeOf() {
-		return Reflect.getPrototypeOf(getCurrentRuntime().self);
-	}
-});
+const objectSelf = delegateFront(
+	runtime_selfShell(),
+	{
+		...selfTraps,
+		// The prototype the api root reports now, as `api` reports it to the host (#914).
+		getPrototypeOf() {
+			return Reflect.getPrototypeOf(getCurrentRuntime().self);
+		}
+	},
+	activeSelf
+);
 
 /**
  * `self` for an api whose root is a function (#803): a call or construction goes to the active runtime's callable
@@ -210,18 +232,22 @@ const objectSelf = new NativeProxy(runtime_selfShell(), {
  * @private
  */
 // The bound target only makes the proxy callable and constructible; its traps answer every call, so it never runs.
-const callableSelf = new NativeProxy(runtime_selfShell(/* v8 ignore next */ function () {}.bind()), {
-	...selfTraps,
-	apply(_, thisArg, args) {
-		return Reflect.apply(callableSelfOf(getCurrentRuntime()), thisArg, args);
+const callableSelf = delegateFront(
+	runtime_selfShell(/* v8 ignore next */ function () {}.bind()),
+	{
+		...selfTraps,
+		apply(_, thisArg, args) {
+			return Reflect.apply(callableSelfOf(getCurrentRuntime()), thisArg, args);
+		},
+		construct(_, args) {
+			return Reflect.construct(callableSelfOf(getCurrentRuntime()), args);
+		},
+		getPrototypeOf() {
+			return Reflect.getPrototypeOf(callableSelfOf(getCurrentRuntime()));
+		}
 	},
-	construct(_, args) {
-		return Reflect.construct(callableSelfOf(getCurrentRuntime()), args);
-	},
-	getPrototypeOf() {
-		return Reflect.getPrototypeOf(callableSelfOf(getCurrentRuntime()));
-	}
-});
+	activeSelf
+);
 
 /**
  * Live binding to the current API instance. Resolves to the running Slothlet proxy,

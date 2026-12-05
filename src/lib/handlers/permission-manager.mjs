@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T04:45:46-08:00 (1796042746)
+ *	@Last modified time: 2026-12-02T04:44:29-08:00 (1796215469)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -737,6 +737,13 @@ export class PermissionManager extends ComponentBase {
 	 * @type {number}
 	 */
 	#ruleEpoch = nextEpoch();
+
+	/**
+	 * Whether an allowed read verdict may be kept beside the place it was made for and reused for the same caller (see
+	 * {@link isVerdictMemoizable}): computed once per rule change, null until first asked.
+	 * @type {boolean|null}
+	 */
+	#verdictsMemoizable = null;
 
 	/**
 	 * Whether the control surface is sealed. When true, policy-mutating methods (`enable`,
@@ -3515,6 +3522,7 @@ export class PermissionManager extends ComponentBase {
 		MapMethods.clear(this.#writeRules);
 		MapMethods.clear(this.#principals);
 		this.#requiresRuleCount = 0;
+		this.#verdictsMemoizable = null;
 		MapMethods.clear(this.#resolvedCache);
 		MapMethods.clear(this.#compiledCache);
 		if (this.#enabled) this.#endedOn = true;
@@ -3573,6 +3581,7 @@ export class PermissionManager extends ComponentBase {
 		this.#nodeKeyRuleIds = setFrom(setToArray(from.#nodeKeyRuleIds));
 		this.#compiledCache = mapFrom(mapEntriesToArray(from.#compiledCache));
 		this.#requiresRuleCount = from.#requiresRuleCount;
+		this.#verdictsMemoizable = from.#verdictsMemoizable;
 		// A condition's pin is the condition's own: the copies share it, so a module's removal revokes it in both.
 		for (const ofEntry of mapEntries(from.#conditionPins)) MapMethods.set(this.#conditionPins, ofEntry[0], setFrom(setToArray(ofEntry[1])));
 		for (const ofEntry of mapEntries(from.#principals)) {
@@ -4570,6 +4579,7 @@ export class PermissionManager extends ComponentBase {
 		MapMethods.clear(this.#subtreeCache);
 		MapMethods.clear(this.#readSubtreeCache);
 		MapMethods.clear(this.#writeRulesForCache);
+		this.#verdictsMemoizable = null;
 		this.#ruleEpoch = nextEpoch();
 	}
 
@@ -4585,6 +4595,35 @@ export class PermissionManager extends ComponentBase {
 	 */
 	get ruleEpoch() {
 		return this.#ruleEpoch;
+	}
+
+	/**
+	 * Whether an allowed read verdict this manager makes may be kept beside the place it was made for and reused for
+	 * the same caller, until a rule changes: false while the audit is verbose (every allowed read is reported), and
+	 * while any call or read rule carries a condition or requires a principal, whose verdicts depend on the call's
+	 * context. Computed once per rule change.
+	 * @returns {boolean} True when verdicts may be kept.
+	 * @internal
+	 * @example
+	 * if (!pm.isVerdictMemoizable()) decideEveryAccess();
+	 */
+	isVerdictMemoizable() {
+		if (this.#verdictsMemoizable === null) {
+			let memoizable = this.#audit !== "verbose" && this.#requiresRuleCount === 0 && MapMethods.size(this.#principals) === 0;
+			if (memoizable) {
+				for (const ofEntry of mapEntries(this.#callRules)) {
+					const entry = ofEntry[1];
+					// A call or read rule with a condition: its verdict depends on the call's context, so it is made
+					// every time. A hook rule's condition decides hooks, not reads.
+					if (entry.hookType == null && entry.condition != null) {
+						memoizable = false;
+						break;
+					}
+				}
+			}
+			this.#verdictsMemoizable = memoizable;
+		}
+		return this.#verdictsMemoizable;
 	}
 
 	/**

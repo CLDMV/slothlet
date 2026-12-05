@@ -22,6 +22,7 @@
  */
 
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
@@ -66,10 +67,17 @@ import {
 	Map
 } from "#helpers/intrinsics";
 import { anyRunOpen, runsOpen, domainOf } from "#helpers/run-snapshot";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { handsOutAsModule } from "#handlers/frame-placement";
 import { absorbsFrameworkName, isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/traps");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-wrapper/traps");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -109,6 +117,7 @@ let reservedKeysOwn,
 	snapshotBarrier,
 	takeCapturedAccess,
 	withKeptAccessorRead,
+	isRestartStale,
 	takeAccess,
 	enforceRead,
 	WRAPPER_ANSWERED_PROPS,
@@ -120,6 +129,7 @@ let reservedKeysOwn,
 	behindGivenView,
 	prototypeGiven,
 	inRunTree,
+	hostFront,
 	ownRunTreeArray,
 	markRunTreeHeld,
 	runTreeHides,
@@ -801,6 +811,175 @@ function pinReader(wrapper, access) {
 }
 
 /**
+ * A member as the node holds it now, to tell a change of its value or presence from one of its other attributes: an
+ * array node's element or `length` is its array's (see `___runtimeMember` in `unified-wrapper/materialize`), any other
+ * member the node's own store holds first, then its value. Undefined when the node holds no member there.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {PropertyDescriptor|undefined} What was read.
+ * @private
+ */
+function heldMemberDescriptor(wrapper, prop) {
+	// A member a node of a run's tree removed from the live value it fronts reads as absent on the node (#1136): the
+	// value keeps it, which the node answers as without.
+	if (runTreeHides(wrapper, prop)) return undefined;
+	const impl = wrapper.____slothletInternal.impl;
+	if (Arrays.isArray(impl)) {
+		const array = isCompositionLayer(impl) ? layerUnderlying(impl) : impl;
+		if (prop === "length" || isPosition(prop)) return Reflect.getOwnPropertyDescriptor(array, prop) ?? undefined;
+	}
+	const descriptor = Reflect.getOwnPropertyDescriptor(wrapper, prop);
+	if (descriptor !== undefined) return descriptor;
+	const holdsIt =
+		impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) && Objects.hasOwn(impl, prop);
+	return holdsIt ? (Reflect.getOwnPropertyDescriptor(impl, prop) ?? undefined) : undefined;
+}
+
+/**
+ * What a member's stored value stands for, to compare two of them as a read of the member gives them: a child node
+ * stands for the value it fronts (see `sameSnapshotMember` in `unified-wrapper/run`), and any other value is itself.
+ * @param {*} value - The value as the node holds it.
+ * @returns {*} The value, or undefined when the value is no node's to stand for.
+ * @private
+ */
+function heldValueOf(value) {
+	const wrapper = resolveWrapper(value);
+	if (wrapper === null) return undefined;
+	const internal = wrapper.____slothletInternal;
+	return internal.impl !== undefined ? internal.impl : internal.sourceValue;
+}
+
+/**
+ * Whether a member's value and presence are as they were (see {@link heldMemberDescriptor}): a closing (`freeze`,
+ * `seal`, `preventExtensions`) and any other definition or assignment that leaves them as they were change no member,
+ * so a reload does not keep it; a different value, an added member, a deletion and a changed accessor do (#1132).
+ * @param {PropertyDescriptor|undefined} before - The member as the node held it before the trap ran.
+ * @param {PropertyDescriptor|undefined} after - The member as the node holds it after the trap ran.
+ * @returns {boolean} True when neither changed.
+ * @private
+ */
+function memberUnchanged(before, after) {
+	if (before === undefined || after === undefined) return before === after;
+	if ("value" in before !== "value" in after) return false;
+	if ("value" in before) {
+		if (Objects.is(before.value, after.value)) return true;
+		const held = heldValueOf(before.value);
+		if (held === undefined) return false;
+		return Objects.is(held, after.value) || Objects.is(held, heldValueOf(after.value));
+	}
+	const was = originalAccessor(before);
+	const is = originalAccessor(after);
+	return was.get === is.get && was.set === is.set;
+}
+
+/**
+ * Note that a member is a change code made at runtime, with the state the node held it in when the change began, so a
+ * reload keeps the member as the node holds it then and can tell a later write that put it back (see
+ * {@link noteMemberChange}). `built` is the member's descriptor, or undefined when the node held no member there — the
+ * state the node was built with is absence as much as a value.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor|undefined} built - The member as the node was built with.
+ * @returns {void}
+ * @private
+ */
+function noteRuntimeChange(wrapper, prop, built) {
+	const internal = wrapper.____slothletInternal;
+	SetMethods.add((internal.runtimeKeys ??= new Set()), prop);
+	MapMethods.set((internal.runtimeBuilt ??= new Map()), prop, built);
+}
+
+/**
+ * Take a member's note off: the node holds it again as it was built with, so the file's new value wins at the next
+ * reload, and no note is kept for a member whose churn is over (#1132).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {void}
+ * @private
+ */
+function unnoteRuntimeChange(wrapper, prop) {
+	const internal = wrapper.____slothletInternal;
+	const built = internal.runtimeBuilt;
+	if (built != null && MapMethods.delete(built, prop) && built.size === 0) internal.runtimeBuilt = null;
+	const noted = internal.runtimeKeys;
+	if (noted != null) {
+		SetMethods.delete(noted, prop);
+		if (noted.size === 0) internal.runtimeKeys = null;
+	}
+}
+
+/**
+ * Settle a member's note after a write (see {@link notingTrap}): a member noted stays a change — the capture drops it
+ * when it reads it back at the state the node was built with — and a member not yet noted is noted with the state it
+ * was built with, which is what the node held before the write, whether the write changed it or not, since the
+ * capture can tell a write that changed nothing from one that did. A deletion of a member that was absent at build
+ * takes the note off at once, so a key set and deleted keeps none of them (#1132). `before` is read only for a member
+ * not noted, so a write on a noted member reads nothing.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @param {PropertyDescriptor|undefined} before - The member as the node held it before the write, when it was not
+ *   noted, else undefined.
+ * @param {boolean} wasNoted - Whether the member was noted before the write.
+ * @param {boolean} deleted - Whether the write is a deletion.
+ * @returns {void}
+ * @private
+ */
+function noteMemberChange(wrapper, prop, before, wasNoted, deleted) {
+	if (wasNoted) {
+		if (deleted) {
+			const built = wrapper.____slothletInternal.runtimeBuilt;
+			if (built != null && MapMethods.get(built, prop) === undefined) unnoteRuntimeChange(wrapper, prop);
+		}
+		return;
+	}
+	noteRuntimeChange(wrapper, prop, before);
+}
+
+/**
+ * A node's `set`, `defineProperty` or `deleteProperty` trap that notes the member it changed, when code changed it at
+ * runtime, so a reload keeps the change (#1132): an assignment, a definition and a deletion alike, on any node, an
+ * array's elements and `length` included. A trap that leaves the member's value and presence as they were (a closing,
+ * a same-value one) changes no member and is not noted, and neither is a write the framework makes (a build, a mount,
+ * a sibling file merged on — every one of them held by `frameworkWrite`) or one a full-isolation run keeps in its own
+ * record instead of on the node. A write another maker makes while a build is under way is noted as the tree's own
+ * change, as a change queued through a stand-in is (see `makeStandInChange` in `unified-wrapper/waiting`). A member
+ * deleted that was absent at build loses its note at once, and one written back at its built state loses it at the
+ * reload's capture, so the file's new value wins and no note outlives the churn that made it (see
+ * {@link noteMemberChange}). What the reload keeps is the member as the node holds it then (see `___runtimeWrites` in
+ * `unified-wrapper/materialize`).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {Function} trap - The trap.
+ * @returns {Function} The trap, noting what it changed.
+ * @private
+ */
+function notingTrap(wrapper, trap) {
+	return function (target, prop, value) {
+		const deleted = arguments.length === 2;
+		// A member noted needs no gate and reads nothing: it stays a change, and the capture drops it when it is back at
+		// its built state, so a write on a noted member checks one map and nothing more. One not noted passes the gate —
+		// a write the framework makes (a build, a mount, a sibling file merged on) and one a full-isolation run keeps in
+		// its own record take no note — and reads the state it was built with before the trap runs, to note the change
+		// with it. Read off the descriptors, not through the members, so no accessor of the module's runs. A deletion is
+		// the one write whose note is settled here: a member absent at build is back at its built state once deleted, and
+		// nothing else would take the note off before the capture.
+		const internal = wrapper.____slothletInternal;
+		const built = internal.runtimeBuilt;
+		const wasNoted = built != null && MapMethods.has(built, prop);
+		const pending = wasNoted ? null : runShared.RUN_WRITE;
+		const noted =
+			wasNoted ||
+			(!isFrameworkReservedKey(prop) &&
+				!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
+				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
+		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
+		const changed = deleted ? trap(target, prop) : trap(target, prop, value);
+		if (!wasNoted && (!changed || !noted)) return changed;
+		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
+		return changed;
+	};
+}
+
+/**
  * Check a member read through a node that holds built-in data or an error (a file's default export that is a `Map`, a
  * `Date`, an error, …) as a read of that value at the node's path: the node is the value there, as the same value
  * exported by name is, so a read rule naming the path refuses every member read through it, a getter of the engine's
@@ -909,7 +1088,7 @@ function instanceShellPrototype(wrapper) {
 	const site = wrapper.___instancePrototypeSite();
 	if (site === undefined) return undefined;
 	const { prototype, checked } = site;
-	if (prototype === null || WeakSetMethods.has(INTRINSICS, prototype) || isSharedValue(prototype) || !wrapper.____slothlet)
+	if (prototype === null || WeakSetMethods.has(INTRINSICS, engineOf(prototype)) || isSharedValue(prototype) || !wrapper.____slothlet)
 		return prototype;
 	recordPrototypePath(wrapper.____slothlet, checked.___exposePrototype(prototype), site.site);
 	return prototypeHandleOf(wrapper.____slothlet, prototype);
@@ -927,7 +1106,7 @@ function instanceShellPrototype(wrapper) {
  * @private
  */
 function sealedShellPrototype(wrapper, prototype) {
-	if (!wrapper.____slothlet || WeakSetMethods.has(INTRINSICS, prototype) || isSharedValue(prototype)) return prototype;
+	if (!wrapper.____slothlet || WeakSetMethods.has(INTRINSICS, engineOf(prototype)) || isSharedValue(prototype)) return prototype;
 	recordPrototypePath(wrapper.____slothlet, prototype, prototypeSiteOf(wrapper, null));
 	return prototypeHandleOf(wrapper.____slothlet, prototype);
 }
@@ -988,7 +1167,7 @@ function recordFunctionNode(wrapper) {
 function markWritten(wrapper, value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
 	if (!wrapper?.____slothlet?.instanceID || !wrapper.____slothlet.contextManager?.runInContext || !handsOutAsModule(wrapper)) return;
-	if (isSlothletValue(value) || WeakSetMethods.has(INTRINSICS, value)) return;
+	if (isSlothletValue(value) || WeakSetMethods.has(INTRINSICS, engineOf(value))) return;
 	const maker = makerOf(wrapper);
 	if (WeakMapMethods.has(maker.made, value)) return;
 	const writer = wrapper.____slothlet.contextManager.tryGetContext?.(wrapper.____slothlet.instanceID)?.currentWrapper ?? null;
@@ -1154,6 +1333,7 @@ export function TrapsLayer(Base) {
 	return Base.layer(
 		class Traps extends Base {
 			static {
+				Base.define("traps", { heldMemberDescriptor, memberUnchanged, noteRuntimeChange, unnoteRuntimeChange, noteMemberChange });
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
 					runMirrored = methods.membrane.runMirrored;
@@ -1224,11 +1404,13 @@ export function TrapsLayer(Base) {
 					takeAccess = methods.rules.takeAccess;
 					takeCapturedAccess = methods.rules.takeCapturedAccess;
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
+					isRestartStale = methods.is.restartStale;
 					withRestartForwarding = methods.rules.withRestartForwarding;
 					runShared = methods.run.shared;
 					checkpointHandout = methods.checkpoint.handout;
 					guardPromotedResult = methods.run.guardPromotedResult;
 					inRunTree = methods.run.inRunTree;
+					hostFront = methods.run.hostFront;
 					markRunTreeHeld = methods.run.markRunTreeHeld;
 					ownRunTreeArray = methods.run.ownRunTreeArray;
 					runTreeHides = methods.run.treeHides;
@@ -1317,6 +1499,34 @@ export function TrapsLayer(Base) {
 			constructor(slothlet) {
 				if (new.target !== realClass) throw ownBindingsRefusal("lib/handlers/unified-wrapper/traps", import.meta.url);
 				super(slothlet);
+			}
+
+			/**
+			 * The route a brand call on this node's proxy takes (#981, see `brand-record.mjs`): the language's member of the
+			 * built-in data object the node holds, run on that object as the node's own member read hands it out
+			 * (`frontedDataMember`): the read gate a member of built-in data is (`gateDataNodeMember`), the run barrier
+			 * before a method, and the result as it is. A node a restart left behind answers as the live node it forwards
+			 * to. An unloaded lazy node holds no object yet: the call gets the language's refusal.
+			 *
+			 * @returns {object} The route.
+			 * @internal
+			 */
+			___brandRoute() {
+				const wrapper = this;
+				const route = objectRoute({
+					raw: () => wrapper.____slothletInternal.impl,
+					gate: (prop) => {
+						const kept = takeCapturedAccess(wrapper);
+						if (kept) withKeptAccessorRead(kept, () => gateDataNodeMember(wrapper, prop, kept, null));
+						else gateDataNodeMember(wrapper, prop, null, null);
+					},
+					barrier: () => {
+						if (anyRunOpen()) snapshotBarrier(wrapper);
+					}
+				});
+				// A node a restart replaced forwards every operation to the live tree (#504), brand calls included.
+				route.forward = () => (isRestartStale(wrapper) ? wrapper.___resolveRestartTarget([]) : null);
+				return route;
 			}
 
 			/**
@@ -2279,6 +2489,9 @@ export function TrapsLayer(Base) {
 				const applyTrap = (target, thisArg, args, ___gatePassed = false, ___gateEntry = null) => {
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
 					const wrapperInternal = wrapper.____slothletInternal;
+					// Whether the call may leave a module's own exported object changed (#757): the structure version the
+					// host's fronts cache by is bumped when the call settles or throws (see `pathPlace` in run).
+					const frontsBump = wrapper.___frontsDirty();
 					// An identity handed over for this call (see applyWithEntry) is taken once, as the trap starts, before
 					// any code this call runs. One handed for another node's call is dropped: it reaches no call made later.
 					let ___handed = null;
@@ -2483,7 +2696,9 @@ export function TrapsLayer(Base) {
 									}
 									settled =
 										raw && typeof raw === "object" && typeof raw.then === "function" ? await ownAwaitable(raw, ___promotedCell.outer) : raw;
+									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 								} catch (error) {
+									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 									// Target failure: same error-hook + suppression semantics as the sync path. Read as the target (#599).
 									const failure = wrapper.___readTargetFailure(error);
 									const originalError = failure.originalError();
@@ -2584,42 +2799,46 @@ export function TrapsLayer(Base) {
 											if (typeof impl === "function") {
 												if (wrapper.____slothlet.contextManager) {
 													// rawErrors: a leaf's throw is application data — never re-typed (#252).
-													settle(
-														wrapper.____slothlet.contextManager.runInContext(
-															wrapper.____instanceID,
-															impl,
-															effectiveThisArg,
-															args,
-															wrapper,
-															true,
-															false,
-															null,
-															___entryIdentity,
-															true
-														)
+													const answered = wrapper.____slothlet.contextManager.runInContext(
+														wrapper.____instanceID,
+														impl,
+														effectiveThisArg,
+														args,
+														wrapper,
+														true,
+														false,
+														null,
+														___entryIdentity,
+														true
 													);
+													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+													settle(answered);
 												} else {
-													settle(FunctionMethods.apply(impl, effectiveThisArg, args));
+													const answered = FunctionMethods.apply(impl, effectiveThisArg, args);
+													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+													settle(answered);
 												}
 											} else if (impl && typeof impl === "object" && typeof impl.default === "function") {
 												if (wrapper.____slothlet.contextManager) {
 													// rawErrors: a leaf's throw is application data — never re-typed (#252).
-													settle(
-														wrapper.____slothlet.contextManager.runInContext(
-															wrapper.____instanceID,
-															impl.default,
-															impl,
-															args,
-															wrapper,
-															true,
-															false,
-															null,
-															___entryIdentity,
-															true
-														)
+													const answered = wrapper.____slothlet.contextManager.runInContext(
+														wrapper.____instanceID,
+														impl.default,
+														impl,
+														args,
+														wrapper,
+														true,
+														false,
+														null,
+														___entryIdentity,
+														true
 													);
+													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+													settle(answered);
 												} else {
-													settle(FunctionMethods.apply(impl.default, impl, args));
+													const answered = FunctionMethods.apply(impl.default, impl, args);
+													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+													settle(answered);
 												}
 											} else {
 												reject(
@@ -2703,6 +2922,10 @@ export function TrapsLayer(Base) {
 							});
 						}
 
+						// The call's synchronous part is done: what a module's own object may have been left as is set, so the
+						// structure version the host's fronts cache by is bumped now, and again when an async result settles.
+						if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+
 						// Check if result is a Promise (async function). A promise of the engine's own is reacted to with the language's
 						// `then`, as `await` reacts to it, so a `then` module code put on `Promise.prototype` never sees it.
 						const enginePromise = isEnginePromise(result);
@@ -2711,10 +2934,12 @@ export function TrapsLayer(Base) {
 							isAsync = true;
 							// With no hook to run and no error to suppress, a reaction would hand on what the call settles with as it is.
 							// A promise the runtime made for the call already settles that way, with the `Promise` taken at load: it is
-							// handed on as it is.
+							// handed on as it is. A call that may have left a module's own object changed is reacted to all the same,
+							// so the structure version is bumped once it settles (see `pathPlace` in run).
 							if (
 								enginePromise &&
 								!hasHooks &&
+								!frontsBump &&
 								wrapper.____slothlet.config?.hook?.errors !== "suppress" &&
 								wrapper.____slothlet.contextManager?.ownsResult?.(result)
 							)
@@ -2733,6 +2958,7 @@ export function TrapsLayer(Base) {
 							)(
 								(resolvedResult) => {
 									try {
+										if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 										// Execute after hooks synchronously with resolved value
 										if (hasHooks) {
 											const afterResult = reportedByHooks(() =>
@@ -2768,6 +2994,7 @@ export function TrapsLayer(Base) {
 									}
 								},
 								(error) => {
+									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 									// Async function error, classified as the target before anything reads it (#599)
 									if (hasHooks) {
 										const failure = wrapper.___readTargetFailure(error);
@@ -2801,6 +3028,7 @@ export function TrapsLayer(Base) {
 						}
 						return finalResult;
 					} catch (error) {
+						if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 						// Synchronous error (from before hook or function)
 						lastSyncError = error; // Flag for finally block
 						syncThrew = true;
@@ -3343,6 +3571,8 @@ export function TrapsLayer(Base) {
 				 * Allows attaching properties directly to callable proxies.
 				 */
 				const setTrap = (target, prop, value) => {
+					// A member written can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+					wrapper.____slothlet._bumpFrontEpoch();
 					// A view `self` handed out stands for its node: the node is what is stored (#625).
 					value = unwrapSelfView(value);
 					// A value another module or the host writes onto the node is theirs, handed to this one (#597).
@@ -3356,6 +3586,11 @@ export function TrapsLayer(Base) {
 					) {
 						wrapper.___materialize();
 					}
+					// A deletion of the member queued through a stand-in is behind this write, which lands at once: the member
+					// ends as the written one, as on the plain object (#653). The load still starts, so the member the module
+					// holds is there to be written over.
+					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
+						wrapper.___dropQueuedChange("deleteProperty", prop);
 					// A node of a run's tree changes values the instance's tree shares: what it writes stays on the node itself.
 					const runTreeNode = inRunTree(wrapper);
 					if (runTreeNode) ownRunTreeArray(wrapper);
@@ -3669,6 +3904,10 @@ export function TrapsLayer(Base) {
 				 */
 				const definePropertyTrap = (target, prop, descriptor) => {
 					const arrayImpl = wrapper.____slothletInternal.impl;
+					// A deletion of the member queued through a stand-in is behind this definition, which lands at once: the
+					// member ends as the defined one, as on the plain object (#653).
+					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
+						wrapper.___dropQueuedChange("deleteProperty", prop);
 					if (!Arrays.isArray(arrayImpl) || arrayImpl === target) {
 						if (!Reflect.defineProperty(target, prop, descriptor)) return false;
 						if (Arrays.isArray(arrayImpl) && hasOwn(wrapper, prop)) delete wrapper[prop];
@@ -3694,6 +3933,8 @@ export function TrapsLayer(Base) {
 				};
 
 				const deletePropertyTrap = (target, prop) => {
+					// A member deleted can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+					wrapper.____slothlet._bumpFrontEpoch();
 					// Don't materialize when deleting - just delete directly
 					// If lazy wrapper hasn't materialized yet, that's fine - we're deleting it anyway
 					// if (wrapper.mode === "lazy" && !wrapper.____slothletInternal.state.materialized && !wrapper.____slothletInternal.state.inFlight) {
@@ -3740,6 +3981,14 @@ export function TrapsLayer(Base) {
 					}
 					const runSink = takeRunWrite(wrapper, prop);
 					if (runSink !== null) return runSink({ op: "delete" });
+					// A member of a node that has not loaded yet: the removal is queued for the load, as a write through a
+					// stand-in for it is (#653), so it takes effect once the node loads instead of being absorbed here. The
+					// node is not loaded for the deletion: a member the module holds fixed is refused then, as the load makes
+					// the change (see `makeStandInChange` in `unified-wrapper/waiting`).
+					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+						wrapper.___queueStandInChange({ chain: [], op: "deleteProperty", prop });
+						return true;
+					}
 					// A node of a run's tree changes its own copy of the array it fronts (see ownRunTreeArray).
 					if (inRunTree(wrapper)) ownRunTreeArray(wrapper);
 
@@ -4227,7 +4476,14 @@ export function TrapsLayer(Base) {
 								if (described !== undefined && "get" in described) value = getterCopy(wrapper.____slothlet, prop, value);
 							}
 						}
+						// A member fixed read-only on a frozen shell must be read as the shell holds it (proxy invariant), so it
+						// carries no view bound to the reader: it is checked against whoever calls or reads it. The outer trap
+						// computed it before the getter ran, so the run's copy of a getter's answer never replaces it (#1143).
 						if (pinned) return value;
+						// The host reads a built-in a run's own tree holds as a front over the run's copy (see hostFront).
+						const internal = wrapper.____slothletInternal;
+						const fronted = hostFront(wrapper.____slothlet, inRunTree(wrapper), internal.apiPath ?? "", prop, value);
+						if (fronted !== value) return fronted;
 						return bindCapturedIdentity(wrapper, prop, value, access);
 					},
 					// The generator objects the node's module handed out are matched to their stand-ins around each call (#965).
@@ -4268,6 +4524,8 @@ export function TrapsLayer(Base) {
 					defineProperty: placingTrap(
 						wrapper,
 						(target, prop, descriptor) => {
+							// A member defined can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+							wrapper.____slothlet._bumpFrontEpoch();
 							if (prop === "then" && isAwaitableThen(descriptor)) {
 								throw new wrapper.____SlothletError("API_MEMBER_THEN_RESERVED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
 							}
@@ -4472,6 +4730,9 @@ export function TrapsLayer(Base) {
 					// A prototype set on an array member is set on its array, under a composed node's layer, which refuses
 					// one itself; a sealed shell keeps the one it reports.
 					setPrototypeOf: (target, proto) => {
+						// A member read off the prototype can be one a front's path answers by (see `pathPlace` in run): its
+						// cache answers by it.
+						wrapper.____slothlet._bumpFrontEpoch();
 						// A prototype set on a node is set on its module's value: a module may do it only to a node it owns (#625).
 						assertOwnedWrite(wrapper, null);
 						// A full-isolation run's `self` keeps the prototype in the run once the change is allowed (see runWrite).
@@ -4532,6 +4793,10 @@ export function TrapsLayer(Base) {
 						return reportedPrototype(target, () => takeCapturedAccess(wrapper));
 					}
 				};
+				// What code changes on the node at runtime is noted, so a reload keeps it (#1132).
+				proxyHandler.set = notingTrap(wrapper, proxyHandler.set);
+				proxyHandler.defineProperty = notingTrap(wrapper, proxyHandler.defineProperty);
+				proxyHandler.deleteProperty = notingTrap(wrapper, proxyHandler.deleteProperty);
 				// A run that started before a change reads the node as it was (see helpers/run-snapshot): every trap that changes
 				// the node saves it first, once per window, while a run is open.
 				{
@@ -4547,7 +4812,7 @@ export function TrapsLayer(Base) {
 				}
 				// Once a restart() replaces this wrapper's tree, every trap forwards to the live tree (#504).
 				const proxyTraps = withRestartForwarding(proxyHandler, wrapper);
-				wrapper.____slothletInternal.proxy = new NativeProxy(proxyTarget, proxyTraps);
+				wrapper.____slothletInternal.proxy = enrollFront(proxyTarget, proxyTraps, () => wrapper.___brandRoute());
 				WeakMapMethods.set(NODE_TARGETS, wrapper, proxyTarget);
 				if (Arrays.isArray(proxyTarget)) adoptArrayIntegrity(wrapper);
 				else adoptObjectIntegrity(wrapper);

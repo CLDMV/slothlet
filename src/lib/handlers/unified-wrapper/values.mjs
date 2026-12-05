@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T12:59:00-08:00 (1796072340)
+ *	@Last modified time: 2026-12-02T04:44:31-08:00 (1796215471)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,6 +30,7 @@
  */
 
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -49,6 +50,7 @@ import {
 	BigUint64Array,
 	Blob,
 	Boolean,
+	capturedDescriptor,
 	concatLists,
 	copyList,
 	DataView,
@@ -125,6 +127,9 @@ const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrap
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/values");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -266,7 +271,8 @@ function gatherIntrinsics() {
  * @private
  */
 function isIntrinsic(value) {
-	return WeakSetMethods.has(REALM_INTRINSICS, value);
+	// A brand wrapper the registry installed in a built-in's place (a constructor, a prototype's method) is that built-in.
+	return WeakSetMethods.has(REALM_INTRINSICS, value) || WeakSetMethods.has(REALM_INTRINSICS, engineOf(value));
 }
 
 /**
@@ -351,37 +357,74 @@ function isErrorValue(value) {
 /**
  * The checks {@link dataKind} tells the kinds apart by: the engine's own brand checks where the host has them
  * (so a `SharedArrayBuffer`, and an object made in another realm, are told apart as the engine knows them), the
- * realm's constructors otherwise.
- * @type {Array<[string, function(*): boolean]>}
+ * realm's constructors otherwise. Each entry says whether its check asks the object's own slots: only an answer that
+ * came from one is memoized (see {@link dataKind}) — the browser realm's checks for a promise, a regular expression
+ * and an error read the prototype or the tag, which module code can set, so their answers are made again every time.
+ * @type {Array<[string, function(*): boolean, boolean]>}
  * @private
  */
 const DATA_KINDS = (() => {
 	const types = util?.types ?? {};
-	const brand = (name, kind) => (typeof types[name] === "function" ? (value) => types[name](value) : (value) => inherits(value, kind));
+	// The realm's own check when it has one, else the realm's constructor: only the former asks the object's own
+	// slots, so only its answer is memoized (see {@link dataKind}).
+	const of = (name, kind) => (typeof types[name] === "function" ? (value) => types[name](value) : (value) => inherits(value, kind));
+	const ofSlots = (name) => typeof types[name] === "function";
 	return [
-		["map", brand("isMap", Map)],
-		["set", brand("isSet", Set)],
-		["weakmap", brand("isWeakMap", WeakMap)],
-		["weakset", brand("isWeakSet", WeakSet)],
-		["date", brand("isDate", Date)],
-		["regexp", brand("isRegExp", RegExp)],
-		["promise", brand("isPromise", Promise)],
-		["dataview", brand("isDataView", DataView)],
+		["map", of("isMap", Map), ofSlots("isMap")],
+		["set", of("isSet", Set), ofSlots("isSet")],
+		["weakmap", of("isWeakMap", WeakMap), ofSlots("isWeakMap")],
+		["weakset", of("isWeakSet", WeakSet), ofSlots("isWeakSet")],
+		["date", of("isDate", Date), ofSlots("isDate")],
+		// The engine's own check is a brand check, and so is the browser realm's (`RegExp.prototype.source`); memoizing
+		// nothing only costs the check again. Only `isPromise` reads the tag in a browser realm.
+		["regexp", of("isRegExp", RegExp), false],
+		// The browser realm's check reads the tag, which a module can set.
+		["promise", of("isPromise", Promise), false],
+		["dataview", of("isDataView", DataView), ofSlots("isDataView")],
 		[
 			"typedarray",
 			typeof types.isTypedArray === "function"
 				? (value) => types.isTypedArray(value)
-				: (value) => ArrayBuffers.isView(value) && !inherits(value, DataView)
+				: (value) => ArrayBuffers.isView(value) && !inherits(value, DataView),
+			typeof types.isTypedArray === "function"
 		],
-		["sharedarraybuffer", brand("isSharedArrayBuffer", typeof SharedArrayBuffer === "function" ? SharedArrayBuffer : null)],
-		["arraybuffer", brand("isArrayBuffer", ArrayBuffer)],
+		[
+			"sharedarraybuffer",
+			of("isSharedArrayBuffer", typeof SharedArrayBuffer === "function" ? SharedArrayBuffer : null),
+			ofSlots("isSharedArrayBuffer")
+		],
+		["arraybuffer", of("isArrayBuffer", ArrayBuffer), ofSlots("isArrayBuffer")],
 		// No brand check exists for a WeakRef, and reading its tag would run a proxy's traps: this realm's only.
-		["weakref", (value) => isWeakRef(value)],
-		["error", brand("isNativeError", Error)],
+		["weakref", (value) => isWeakRef(value), true],
+		// The engine's own check is a brand check, and so is the browser realm's (`Error.isError`); memoizing nothing
+		// only costs the check again. Only `isPromise` reads the tag in a browser realm.
+		["error", of("isNativeError", Error), false],
 		// A `String`, `Number`, `Boolean`, `BigInt` or `Symbol` object. A realm without the brand check has no way to ask.
-		["boxed", typeof types.isBoxedPrimitive === "function" ? (value) => types.isBoxedPrimitive(value) : () => false]
+		[
+			"boxed",
+			typeof types.isBoxedPrimitive === "function" ? (value) => types.isBoxedPrimitive(value) : () => false,
+			typeof types.isBoxedPrimitive === "function"
+		]
 	];
 })();
+
+/**
+ * What {@link dataKind} keeps for an object none of the slot checks answers for: only the checks that read the
+ * prototype or the tag are made again for it, since module code can set either (see {@link DATA_KINDS}).
+ * @type {symbol}
+ * @private
+ */
+const NO_BRANDED_KIND = Symbol("slothlet.noBrandedKind");
+
+/**
+ * The kind {@link dataKind} decided for an object by a check that asks its own slots — the checks ask an object's
+ * slots one by one, a `WeakRef`'s by `deref` refusing everything else, so such an answer is made once and read after —
+ * or {@link NO_BRANDED_KIND} for one none of them answers for, whose prototype- and tag-based checks are made again. A
+ * kind such a check decided is not kept (see {@link DATA_KINDS}): the answer is made again every time.
+ * @type {WeakMap<object, string|symbol>}
+ * @private
+ */
+const DATA_KINDS_OF = new WeakMap();
 
 /**
  * Which kind of data object `value` is (#625): `"map"`, `"set"`, `"weakmap"`, `"weakset"`, `"date"`, `"regexp"`,
@@ -396,12 +439,28 @@ function dataKind(value) {
 	// Slothlet's own values (a node, a view, a stand-in) are no data object, and asking one would read through its traps:
 	// its prototype, which a closed node reports only to a caller that may call it (#632).
 	if (isSlothletValue(value)) return null;
+	const known = WeakMapMethods.get(DATA_KINDS_OF, value);
+	if (known !== undefined) {
+		// A kind a slot check decided is kept: the slots never change. That none did is kept too, and only the checks
+		// that read the prototype or the tag are made again for it, since module code can set either.
+		if (typeof known === "string") return known;
+		for (let ofIndex = 0, ofList = DATA_KINDS; ofIndex < ofList.length; ofIndex++) {
+			const ofEntry = ofList[ofIndex];
+			if (ofEntry[2]) continue;
+			if (ofEntry[1](value)) return ofEntry[0];
+		}
+		return null;
+	}
 	for (let ofIndex = 0, ofList = DATA_KINDS; ofIndex < ofList.length; ofIndex++) {
 		const ofEntry = ofList[ofIndex],
-			kind = ofEntry[0],
 			is = ofEntry[1];
-		if (is(value)) return kind;
+		if (is(value)) {
+			// A kind a slot check decided is kept; one the prototype or the tag decided is made again every time.
+			if (ofEntry[2]) WeakMapMethods.set(DATA_KINDS_OF, value, ofEntry[0]);
+			return ofEntry[0];
+		}
 	}
+	WeakMapMethods.set(DATA_KINDS_OF, value, NO_BRANDED_KIND);
 	return null;
 }
 
@@ -572,16 +631,16 @@ const ENGINE_CONSTRUCTORS = new WeakSet();
 		const proto = list[index];
 		const members = new Map();
 		for (let at = 0, keys = Reflect.ownKeys(proto); at < keys.length; at++)
-			MapMethods.set(members, keys[at], Reflect.getOwnPropertyDescriptor(proto, keys[at]));
+			MapMethods.set(members, keys[at], capturedDescriptor(proto, keys[at]));
 		WeakMapMethods.set(ENGINE_MEMBERS, proto, members);
 		const ctor = MapMethods.get(members, "constructor")?.value;
 		if (typeof ctor === "function") WeakSetMethods.add(ENGINE_CONSTRUCTORS, ctor);
-		const species = typeof ctor === "function" ? Reflect.getOwnPropertyDescriptor(ctor, Symbol.species) : undefined;
+		const species = typeof ctor === "function" ? capturedDescriptor(ctor, Symbol.species) : undefined;
 		if (species !== undefined) WeakMapMethods.set(ENGINE_SPECIES, ctor, species);
 	}
 	const typedArray = Reflect.getPrototypeOf(Uint8Array);
 	WeakSetMethods.add(ENGINE_CONSTRUCTORS, typedArray);
-	const typedSpecies = Reflect.getOwnPropertyDescriptor(typedArray, Symbol.species);
+	const typedSpecies = capturedDescriptor(typedArray, Symbol.species);
 	if (typedSpecies !== undefined) WeakMapMethods.set(ENGINE_SPECIES, typedArray, typedSpecies);
 	const iterators = [
 		Reflect.getPrototypeOf(new Map()[Symbol.iterator]()),
@@ -589,7 +648,7 @@ const ENGINE_CONSTRUCTORS = new WeakSet();
 		Reflect.getPrototypeOf(new Uint8Array(0)[Symbol.iterator]())
 	];
 	for (let index = 0; index < iterators.length; index++) {
-		const next = Reflect.getOwnPropertyDescriptor(iterators[index], "next")?.value;
+		const next = capturedDescriptor(iterators[index], "next")?.value;
 		if (typeof next === "function") WeakMapMethods.set(ENGINE_ITERATOR_NEXT, iterators[index], next);
 	}
 }
@@ -608,9 +667,28 @@ function engineDescriptor(value, prop) {
 		if (!hasOwn(proto, prop)) continue;
 		const members = WeakMapMethods.get(ENGINE_MEMBERS, proto);
 		if (members === undefined) return undefined;
-		return MapMethods.get(members, prop) ?? null;
+		return liveConstructor(proto, prop, MapMethods.get(members, prop)) ?? null;
 	}
 	return undefined;
+}
+
+/**
+ * A language prototype's `constructor` as it is now when it is the language's constructor behind a registry wrapper
+ * (#981, S2): while the brand patches are installed `Uint8Array.prototype.constructor` holds the wrapper the global
+ * binding holds too, so `node.constructor === Uint8Array` answers as `raw.constructor === Uint8Array` does. Any other
+ * member, and a `constructor` a module replaced, answers from the capture.
+ * @param {object} holder - The language's prototype holding the member.
+ * @param {PropertyKey} prop - The member's key.
+ * @param {PropertyDescriptor|undefined} captured - The member as captured.
+ * @returns {PropertyDescriptor|undefined} The descriptor to answer with.
+ * @private
+ */
+function liveConstructor(holder, prop, captured) {
+	if (prop !== "constructor" || captured === undefined || !("value" in captured)) return captured;
+	const live = Reflect.getOwnPropertyDescriptor(holder, prop);
+	return live !== undefined && "value" in live && live.value !== captured.value && engineOf(live.value) === captured.value
+		? live
+		: captured;
 }
 
 /**
@@ -627,7 +705,7 @@ function engineOwnDescriptor(holder, prop) {
 	const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
 	if (descriptor === undefined) return undefined;
 	const members = WeakMapMethods.get(ENGINE_MEMBERS, holder);
-	return (members === undefined ? undefined : MapMethods.get(members, prop)) ?? descriptor;
+	return (members === undefined ? undefined : liveConstructor(holder, prop, MapMethods.get(members, prop))) ?? descriptor;
 }
 
 /**
@@ -677,9 +755,9 @@ function engineSpeciesOf(array) {
 	if (typeof ctor !== "function") return undefined;
 	for (let holder = ctor; holder !== null; holder = Reflect.getPrototypeOf(holder)) {
 		// The language's constructor answers with its own species, whatever a module put on it since.
-		const engine = WeakSetMethods.has(ENGINE_CONSTRUCTORS, holder);
+		const engine = WeakSetMethods.has(ENGINE_CONSTRUCTORS, engineOf(holder));
 		const species = engine
-			? WeakMapMethods.get(ENGINE_SPECIES, holder)
+			? WeakMapMethods.get(ENGINE_SPECIES, engineOf(holder))
 			: hasOwn(holder, Symbol.species)
 				? Reflect.getOwnPropertyDescriptor(holder, Symbol.species)
 				: undefined;
@@ -729,6 +807,7 @@ function engineSubarray(array, args) {
  * @private
  */
 function isNativeFunction(fn) {
+	fn = engineOf(fn);
 	try {
 		const source = functionSource(fn);
 		return RegExpMethods.exec(/\{\s*\[native code\]\s*\}$/, source) !== null && !StringMethods.startsWith(String(fn.name), "bound ");
@@ -907,7 +986,7 @@ function inheritedPrivate(slothlet, value, prop) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || util.types.isProxy(value) || hasOwn(value, prop))
 		return null;
 	for (let holder = Reflect.getPrototypeOf(value), depth = 0; holder !== null && depth < 64; depth++) {
-		if (util.types.isProxy(holder) || WeakSetMethods.has(INTRINSICS, holder) || isSharedValue(holder)) return null;
+		if (util.types.isProxy(holder) || WeakSetMethods.has(INTRINSICS, engineOf(holder)) || isSharedValue(holder)) return null;
 		if (hasOwn(holder, prop)) {
 			const record = WeakMapMethods.get(SELF_MEMBER_VIEWS, prototypeHandleOf(slothlet, holder));
 			return record?.reader === PROTOTYPE_HANDLE_READER && record.refusePrivate ? record : null;
@@ -1351,14 +1430,15 @@ const INTRINSICS = (() => {
  * @private
  */
 function isBindingMethod(fn, holder) {
-	if (holder === null || typeof holder !== "object" || WeakSetMethods.has(INTRINSICS, holder) || util.types.isProxy(holder)) return false;
+	if (holder === null || typeof holder !== "object" || WeakSetMethods.has(INTRINSICS, engineOf(holder)) || util.types.isProxy(holder))
+		return false;
 	if (!isBuiltinFunction(fn)) return false;
 	const constructor = Reflect.getOwnPropertyDescriptor(holder, "constructor")?.value;
 	return (
 		typeof constructor === "function" &&
 		constructor !== fn &&
 		!util.types.isProxy(constructor) &&
-		!WeakSetMethods.has(INTRINSICS, constructor) &&
+		!WeakSetMethods.has(INTRINSICS, engineOf(constructor)) &&
 		isBuiltinFunction(constructor) &&
 		Reflect.getOwnPropertyDescriptor(constructor, "prototype")?.value === holder
 	);
@@ -1419,7 +1499,7 @@ function recordNodeObjectPrototypes() {
 		const sample = ofList[ofIndex];
 		for (
 			let link = Objects.getPrototypeOf(sample);
-			link !== null && !WeakSetMethods.has(INTRINSICS, link);
+			link !== null && !WeakSetMethods.has(INTRINSICS, engineOf(link));
 			link = Objects.getPrototypeOf(link)
 		) {
 			recordSharedExports(link);
@@ -1483,7 +1563,8 @@ function recordNodeStreamState() {
 			const member = Reflect.getOwnPropertyDescriptor(sample, key)?.value;
 			if (member === null || typeof member !== "object" || util.types.isProxy(member)) continue;
 			const prototype = Objects.getPrototypeOf(member);
-			if (prototype !== null && !WeakSetMethods.has(INTRINSICS, prototype)) WeakSetMethods.add(NODE_STREAM_STATE_PROTOTYPES, prototype);
+			if (prototype !== null && !WeakSetMethods.has(INTRINSICS, engineOf(prototype)))
+				WeakSetMethods.add(NODE_STREAM_STATE_PROTOTYPES, prototype);
 		}
 	}
 	socket.destroy();
@@ -1510,7 +1591,7 @@ function holdsOnlySharedCode(value, budget, seen) {
 			const member = ArrayMethods.pop(pending);
 			if (member === null || (typeof member !== "object" && typeof member !== "function") || SetMethods.has(seen, member)) continue;
 			SetMethods.add(seen, member);
-			if (WeakSetMethods.has(INTRINSICS, member) || isSlothletValue(member)) continue;
+			if (WeakSetMethods.has(INTRINSICS, engineOf(member)) || isSlothletValue(member)) continue;
 			if (util.types.isProxy(member)) return false;
 			if (typeof member === "function" && !isBuiltinFunction(member) && !isSharedExport(member)) return false;
 			const keys = Reflect.ownKeys(member);
@@ -1625,6 +1706,8 @@ const THROW_TYPE_ERROR = Reflect.getOwnPropertyDescriptor(
  * @private
  */
 function isBuiltinFunction(fn) {
+	// A registry wrapper over one of the language's members is that member (#981).
+	fn = engineOf(fn);
 	// The language's own thrower behind a strict arguments object's `callee` reports native code with no name, as a bound
 	// function does; it is told by identity.
 	if (fn === THROW_TYPE_ERROR) return true;
@@ -1783,7 +1866,7 @@ function isNodeStreamState(member) {
 function slotHoldsCode(value, depth, budget) {
 	for (
 		let link = Reflect.getPrototypeOf(value);
-		link !== null && !WeakSetMethods.has(INTRINSICS, link);
+		link !== null && !WeakSetMethods.has(INTRINSICS, engineOf(link));
 		link = Reflect.getPrototypeOf(link)
 	) {
 		if (util.types.isProxy(link) || !isSharedValue(link)) return true;
@@ -1983,7 +2066,7 @@ function holdsCode(value, depth, budget) {
 		// still read below.
 		if (
 			prototype !== null &&
-			!WeakSetMethods.has(INTRINSICS, prototype) &&
+			!WeakSetMethods.has(INTRINSICS, engineOf(prototype)) &&
 			!(WeakSetMethods.has(NODE_DATA_PROTOTYPES, prototype) && isSharedValue(prototype))
 		)
 			return true;
@@ -2004,7 +2087,7 @@ function holdsCode(value, depth, budget) {
 			}
 			const member = descriptor.value;
 			if (member === null || (typeof member !== "object" && typeof member !== "function")) continue;
-			if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, member) || isSharedValue(member)) continue;
+			if (isSlothletValue(member) || WeakSetMethods.has(INTRINSICS, engineOf(member)) || isSharedValue(member)) continue;
 			if (util.types.isProxy(member)) return true;
 			if (typeof member === "function") {
 				if (!isBuiltinFunction(member)) return true;
@@ -2014,7 +2097,11 @@ function holdsCode(value, depth, budget) {
 		}
 		// One of the language's own objects given the prototype of plain data (an array's iterator, an iterator helper)
 		// keeps what it holds where no member shows it.
-		if (!Arrays.isArray(value) && (prototype === null || WeakSetMethods.has(INTRINSICS, prototype)) && keepsHiddenState(value, depth))
+		if (
+			!Arrays.isArray(value) &&
+			(prototype === null || WeakSetMethods.has(INTRINSICS, engineOf(prototype))) &&
+			keepsHiddenState(value, depth)
+		)
 			return true;
 		return false;
 	} catch {
@@ -2079,7 +2166,7 @@ function isCodeObject(value) {
 	try {
 		for (
 			let link = Reflect.getPrototypeOf(value);
-			link !== null && !WeakSetMethods.has(INTRINSICS, link);
+			link !== null && !WeakSetMethods.has(INTRINSICS, engineOf(link));
 			link = Reflect.getPrototypeOf(link)
 		) {
 			if (util.types.isProxy(link) || !isSharedValue(link)) return true;
@@ -2108,7 +2195,7 @@ function isCodeObject(value) {
  * @private
  */
 function isShared(value) {
-	if (WeakSetMethods.has(INTRINSICS, value) || isSharedValue(value)) return true;
+	if (WeakSetMethods.has(INTRINSICS, engineOf(value)) || isSharedValue(value)) return true;
 	return !WeakMapMethods.has(STAND_IN_RECORDS, value) && isSlothletValue(value);
 }
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:30-08:00 (1795869090)
+ *	@Last modified time: 2026-12-01T00:27:14-08:00 (1796113634)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,12 +17,12 @@
  * @fileoverview `helpers/promise-context` loaded while another copy's `then` patch is installed, and its own patch.
  *
  * @description
- * A copy of slothlet loaded into a realm where another copy has already wrapped `Promise.prototype.then` follows the
- * wrappers down (each keeps the function it replaced under `Symbol.for("slothlet.promise.originalThen")`) to the
- * engine's own `then`, and registers its reactions through that. Its own patch, once enabled, pins the reactions it
- * registers for the promise a call returned through the runtime's `forResult` form; a receiver whose derived promise
- * the engine would build from code of its own (an own `constructor`) gets a promise made by slothlet that settles the
- * same way.
+ * A copy of slothlet loaded into a realm where another copy has already wrapped `Promise.prototype.then` captures the
+ * wrapper it finds as `then` and registers its reactions through it: a marker a wrapper carries naming the function it
+ * replaced is not followed, and the engine's own `then` under it is not taken for this copy's. Its own patch, once
+ * enabled, pins the reactions it registers for the promise a call returned through the runtime's `forResult` form; a
+ * receiver whose derived promise the engine would build from code of its own (an own `constructor`) gets a promise made
+ * by slothlet that settles the same way.
  *
  * The copy is loaded over intrinsics that hold that wrapper as `Promise.prototype.then`.
  * @module tests/vitests/suites/context/promise-then-layered
@@ -71,8 +71,8 @@ afterAll(() => {
 });
 
 describe("Context > promise context > loaded under another copy's then", () => {
-	it("takes the engine's then from under the other copy's wrappers", () => {
-		expect(copy.engineThenOf(engineThen)).toBe(engineThen);
+	it("takes the other copy's wrapper as then, not the engine's own under it", () => {
+		expect(copy.engineThenOf(engineThen)).toBe(null);
 		expect(copy.engineThenOf(function then() {})).toBe(null);
 	});
 
