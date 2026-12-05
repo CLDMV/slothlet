@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T04:40:30-08:00 (1796474430)
+ *	@Last modified time: 2026-12-05T15:27:17-08:00 (1796513237)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -613,12 +613,13 @@ class Slothlet {
 	#ended = false;
 
 	/**
-	 * The signal shutdown rejects, for code waiting on a load or a queued call of this instance to settle instead of
-	 * hanging once the instance is gone (#1132). Made on first use; a load or restart that clears #ended drops it, so
-	 * the next one is made fresh.
-	 * @type {{promise: Promise<void>, reject: function(Error): void}|null}
+	 * The calls waiting on a load or a queue of this instance, each as `{promise, reject}`, so the shutdown settles
+	 * them instead of leaving them hanging past a teardown that will never finish them (#1132). Entries are taken off
+	 * as the wait they belong to settles, so a call that finished waiting holds nothing of the instance; a restart
+	 * keeps the ones still waiting, since the load each waits for carries to the new copy.
+	 * @type {Array<{promise: Promise<*>, reject: function(Error): void}>|null}
 	 */
-	#endedSignal = null;
+	#endedWaiters = null;
 
 	/**
 	 * The token of the copy the instance has, once a `run()` / `scope()` recorded it (see {@link CURRENT_COPY}); null
@@ -820,21 +821,34 @@ class Slothlet {
 	}
 
 	/**
-	 * The promise that rejects when the instance shuts down, so a call waiting on a load settles with
-	 * `INSTANCE_SHUT_DOWN` instead of hanging (#1132). Read only where the wait must outlive the load it waits for;
-	 * a load or restart clears it (see `#ended`), so the next shutdown rejects the fresh one.
-	 * @returns {Promise<void>} The signal, rejecting at shutdown.
+	 * Register a call waiting on a load or a queue of this instance, so its wait settles with the shutdown instead
+	 * of hanging once the instance is gone (#1132). The registration is dropped once the wait it belongs to settles,
+	 * so the shutdown's rejections reach only the calls still waiting. A call registering on an instance already
+	 * gone (a real shutdown, not a restart, whose calls carry over) is rejected at once rather than left waiting.
+	 * @param {{promise: Promise<*>, reject: function(Error): void}} waiter - The waiting call: the promise it waits
+	 *   through and the rejection that settles it.
+	 * @returns {function(): void} Takes the registration back off, once the wait settles.
 	 * @internal
 	 */
-	get ___endedSignal() {
-		if (this.#endedSignal === null) {
-			let reject;
-			const promise = new Promise((_, rej) => {
-				reject = rej;
-			});
-			this.#endedSignal = { promise, reject };
+	___registerEndedWaiter(waiter) {
+		// An instance already gone for good rejects the call now: nothing would settle it otherwise. Unreachable
+		// through the api (a call on a shut-down instance is refused before the wrapper registers), kept so the
+		// registry cannot hold a wait no shutdown will ever settle.
+		/* v8 ignore if */
+		if (this.#ended === true && this._restarting !== true) {
+			PromiseMethods.catch(waiter.promise, () => {});
+			waiter.reject(new SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] }));
+			return () => {};
 		}
-		return this.#endedSignal.promise;
+		let waiters = this.#endedWaiters;
+		if (waiters === null) waiters = this.#endedWaiters = [];
+		listPush(waiters, waiter);
+		return () => {
+			const held = this.#endedWaiters;
+			if (held === null) return;
+			const at = ArrayMethods.indexOf(held, waiter);
+			if (at !== -1) listSplice(held, at, 1);
+		};
 	}
 
 	/**
@@ -2004,7 +2018,9 @@ class Slothlet {
 
 		this.isLoaded = true;
 		this.#ended = false;
-		this.#endedSignal = null;
+		// A load finished: the calls still waiting on it settle on their own from here, and none of them is the
+		// shutdown's to take anymore (see `#endedWaiters`).
+		this.#endedWaiters = null;
 
 		// `loader.materialize` given a function: call it now when everything is already materialized (eager mode, or a lazy
 		// tree that finished during load); otherwise _checkMaterializationComplete() calls it when the last wrapper loads.
@@ -2124,7 +2140,9 @@ class Slothlet {
 			if (window !== null) this.#closeReloadWindow(window, false);
 			this.#restoreFailedReload(kept);
 			this.#ended = endedBefore;
-			this.#endedSignal = null;
+			// The reload it beat failed and the tree it had is back: the calls still waiting settle on their own from
+			// here, and none of them is the shutdown's to take anymore (see `#endedWaiters`).
+			this.#endedWaiters = null;
 			// The fresh scope was claimed but never taken: let the ID go again.
 			if (nextScope !== null && this.#importScope !== nextScope) nextScope.release();
 			if (nextScope !== null) this.#settleFailedReload(oldInstanceID);
@@ -3571,7 +3589,9 @@ class Slothlet {
 		}
 		this.isLoaded = kind === "copy" ? view.isLoaded : true;
 		if (this.isLoaded) this.#ended = false;
-		if (this.#ended === false) this.#endedSignal = null;
+		// A reload, restart or copy finished: the calls it beat carry over and settle on what it built, and none of
+		// them is the shutdown's to take anymore (see `#endedWaiters`).
+		if (this.isLoaded) this.#endedWaiters = null;
 		if (kind === "restart") await handlers.lifecycle.emit("init", { instance: this.instanceID, restart: true });
 	}
 
@@ -4788,9 +4808,23 @@ class Slothlet {
 		// and the permission rules its accesses were decided against go now. A restart brings the instance back.
 		this.#ended = true;
 		// A call still waiting on a load or a queue of this instance settles now, instead of hanging on a teardown that
-		// will never finish it (#1132).
-		this.#endedSignal?.reject(new SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] }));
-		settleQueuedStandInCalls(this);
+		// will never finish it (#1132). A restart takes none of them: the calls it beat carry over and settle on the
+		// new copy, so only a shutdown that is going away for good takes the ones still waiting.
+		if (this._restarting !== true) {
+			const waiters = this.#endedWaiters;
+			this.#endedWaiters = null;
+			if (waiters !== null) {
+				const ended = new SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] });
+				for (let waiterIndex = 0; waiterIndex < waiters.length; waiterIndex++) {
+					const waiter = waiters[waiterIndex];
+					// The rejection is the framework's own: it is marked handled as it is made, so a caller that never
+					// took the promise reports no unhandled rejection, and one that does still sees it.
+					PromiseMethods.catch(waiter.promise, () => {});
+					waiter.reject(ended);
+				}
+			}
+			settleQueuedStandInCalls(this);
+		}
 
 		// Cleanup context
 		if (this.instanceID && this.contextManager) {
