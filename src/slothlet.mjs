@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:17-08:00 (1796146637)
+ *	@Last modified time: 2026-12-02T10:15:50-08:00 (1796235350)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1859,6 +1859,8 @@ class Slothlet {
 			store.self = this.boundApi;
 			store.context = this.context || {};
 			store.slothlet = this;
+			// The instance is back (a reload): its released flows are its again (see reattachReleasedStores).
+			this.contextManager?.reattachReleasedStores?.(this);
 		}
 		// Mark this base store as the trusted root immediately, before any internal tree walk
 		// (ownership registration, materialization) reads through the permission read-gate. A
@@ -2059,6 +2061,8 @@ class Slothlet {
 		// Stash the slothlet instance on the store so runtime set-traps can reach
 		// `apiManager.setOwnedProperty` when handling `self.X = …` assignments.
 		store.slothlet = this;
+		// The instance is back (a reload, a restart): its released flows are its again (see reattachReleasedStores).
+		this.contextManager?.reattachReleasedStores?.(this);
 
 		// TODO: Merge reference object using add API system for ownership tracking
 		// For now, directly assign to boundApi (will be replaced with proper add API)
@@ -3929,6 +3933,9 @@ class Slothlet {
 		store.self = this.boundApi;
 		store.context = this.context || {};
 		store.slothlet = this;
+		// The instance is back (a reload that failed and kept the copy it built): its released flows are its again (see
+		// reattachReleasedStores).
+		this.contextManager?.reattachReleasedStores?.(this);
 	}
 
 	/**

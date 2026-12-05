@@ -20,6 +20,38 @@
  */
 export function isFrameworkReservedKey(key: string | symbol): boolean;
 /**
+ * Whether a name a module supplies (an export, a file or folder, a member of an exported value, a mount-path segment)
+ * carries the framework's prefix, three or more leading underscores.
+ *
+ * @param {string|symbol} name - The name.
+ * @returns {boolean} True for a name only the framework's own members carry.
+ * @package
+ *
+ * @description
+ * An api node keeps its members as its own properties, beside the wrapper's own `___` / `____` members, so a module
+ * member under such a name would stand in for one of the framework's. {@link isFrameworkReservedKey} names the ones
+ * other code looks up and hides; this covers every name of the prefix, for the places a module's names enter the tree.
+ *
+ * @example
+ * isFrameworkName("___createChildWrapper"); // true
+ * isFrameworkName("__priv"); // false — a module's own name
+ */
+export function isFrameworkName(name: string | symbol): boolean;
+/**
+ * Whether a member a write would create on a node (a set, a definition through any trap, a member of a value adopted
+ * as the node's) carries the framework's prefix, so the node must not take it.
+ *
+ * @param {string|symbol} name - The member's name.
+ * @returns {boolean} True for every name with the prefix but the impl metadata (`____filePath` and the like), which the
+ *   framework itself carries on a module's value.
+ * @package
+ *
+ * @example
+ * isFrameworkMemberName("___createChildWrapper"); // true
+ * isFrameworkMemberName("____filePath"); // false — impl metadata
+ */
+export function isFrameworkMemberName(name: string | symbol): boolean;
+/**
  * The literal prefix of a write rule's path pattern: its segments before the first one holding a glob character.
  * @param {string} pattern - The path pattern (`victim.store.*`).
  * @returns {string[]} The literal segments (`["victim", "store"]`).

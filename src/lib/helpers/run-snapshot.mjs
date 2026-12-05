@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:14-08:00 (1796146634)
+ *	@Last modified time: 2026-12-02T19:15:57-08:00 (1796267757)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -460,16 +460,17 @@ class RunSnapshot extends Domain {
 		this.created = new WeakMap();
 		/** The run's own copy → the object it is a copy of. */
 		this.origins = new WeakMap();
-		/** The run's own copies of built-ins, which it changes where nothing sees it: saved when a run opens in it. */
-		this.builtinList = [];
+		/** The run's own copies (its built-ins, and the plain objects it reached through a member getter), which it changes
+		 * where nothing sees it: saved when a run opens in it. */
+		this.copyList = [];
 		/** Promise a call handed the run → the promise the run is handed (see {@link handOutSettled}). */
 		this.promises = new WeakMap();
 		this.closed = false;
 		openSnapshots++;
-		// What the run it was opened in holds in its own built-in copies is saved now, as of this run's start: the outer run
-		// changes them as itself, where nothing sees the change.
+		// What the run it was opened in holds in its own copies is saved now, as of this run's start: the outer run changes
+		// them as itself, where nothing sees the change.
 		if (parent !== null) {
-			const list = parent.builtinList;
+			const list = parent.copyList;
 			for (let index = 0; index < list.length; index++) beforeChange(parent, list[index], shallowCopy);
 		}
 	}
@@ -507,7 +508,7 @@ export function closeRunSnapshot(snap) {
 	snap.copies = new WeakMap();
 	snap.views = new WeakMap();
 	snap.builtins = new WeakMap();
-	snap.builtinList = [];
+	snap.copyList = [];
 	snap.promises = new WeakMap();
 }
 
@@ -1378,19 +1379,25 @@ function contentIn(domain, instance, raw, start, base) {
 }
 
 /**
- * The run's own copy of `raw`, made on its first change.
+ * The run's own copy of `raw`, made on its first change — or on its first read, for a plain object the run reached
+ * through a member getter (#1143): one copy per original object per run, so what the run writes through it stays in the
+ * run, and every read of the object in the run answers the same copy.
  * @param {RunSnapshot} snap - The run.
  * @param {object} raw - The object.
  * @returns {object} The copy.
- * @private
+ * @internal
  */
-function ownCopy(snap, raw) {
+export function ownCopy(snap, raw) {
+	// A copy of this run's own is its own copy already: a getter whose answer is such a copy hands it as itself, not as a
+	// second copy of it (#1143).
+	if (WeakMapMethods.has(snap.origins, raw)) return raw;
 	let copy = WeakMapMethods.get(snap.copies, raw);
 	if (copy === undefined) {
 		copy = shallowCopy(rawContent(snap, raw));
 		WeakMapMethods.set(snap.created, copy, snap.clock);
 		WeakMapMethods.set(snap.origins, copy, raw);
 		WeakMapMethods.set(snap.copies, raw, copy);
+		listPush(snap.copyList, copy);
 	} else beforeChange(snap, copy, shallowCopy);
 	return copy;
 }
@@ -1600,7 +1607,7 @@ function makeBuiltinCopy(snap, raw, source) {
 	WeakMapMethods.set(snap.created, copy, snap.clock);
 	WeakMapMethods.set(snap.origins, copy, raw);
 	WeakMapMethods.set(snap.builtins, raw, copy);
-	listPush(snap.builtinList, copy);
+	listPush(snap.copyList, copy);
 	return copy;
 }
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:44:26-08:00 (1795934666)
+ *	@Last modified time: 2026-12-02T10:15:39-08:00 (1796235339)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5229,6 +5229,9 @@ export class ApiBuilder extends ComponentBase {
 						MapMethods.delete(contextManager.instances, childInstanceID);
 						// The callback has settled; the run's copy lives on while work it began is still to finish.
 						if (childStore[RUN_COPY] !== null) releaseRunWork(childStore[RUN_COPY]);
+						// A run that was open at the shutdown holds its store (see releaseModuleLoadStores): released now,
+						// once the instance has ended and the run is over.
+						contextManager.releaseHeldStore?.(childStore);
 					}
 				}
 
