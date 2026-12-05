@@ -279,7 +279,8 @@ let built = false;
 /**
  * Make the changes queued through stand-ins for a wrapper that has just loaded, in the order they were made, each as
  * the code that made it (#653). One the node refuses is kept for the next await or call through that node (see
- * {@link takeRefusedChange}); the rest still land.
+ * {@link takeRefusedChange}); the rest still land. A change a call made before it still holds back waits for that call
+ * (#1132): it stays queued, and the call applies it when it settles (see `flushDeferredChanges` in waiting).
  * @param {object} wrapper - The wrapper, loaded.
  * @param {number} generation - Its change generation when the load started.
  * @returns {void}
@@ -288,11 +289,16 @@ let built = false;
 function replayStandInChanges(wrapper, generation) {
 	const pending = wrapper.____slothletInternal.pendingChanges;
 	if (!pending) return;
-	wrapper.____slothletInternal.pendingChanges = null;
-	WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet) == null
-		? undefined
-		: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
-	for (let i = 0; i < pending.length; i++) wrapper.___makeQueuedChange(pending[i], generation);
+	const ready = filterList(pending, (change) => change.after == null || change.after.settled);
+	if (ready.length === pending.length) {
+		wrapper.____slothletInternal.pendingChanges = null;
+		WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet) == null
+			? undefined
+			: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
+	} else {
+		wrapper.____slothletInternal.pendingChanges = filterList(pending, (change) => change.after != null && !change.after.settled);
+	}
+	for (let i = 0; i < ready.length; i++) wrapper.___makeQueuedChange(ready[i], generation);
 }
 
 /**
@@ -1772,17 +1778,24 @@ export function MaterializeLayer(Base) {
 				if (this.____slothletInternal.mode === "lazy" && !this.____slothletInternal.state.materialized) {
 					const kept = this.____slothletInternal.keptWrites;
 					if (kept) {
+						// What this node already keeps wins over what goes back onto it: the node's own capture is at least as
+						// fresh as the one the reload took before it ran (#1136). A write a stand-in made while the reload was
+						// reading the tree is in this node's capture, taken as the rebuild reset it, and the earlier capture has
+						// none of it — putting the earlier one over it would lose the write. Entries this node keeps already are
+						// left as they are; the ones it lacks are filled in from `writes`.
 						kept.changed ??= new Map();
 						for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
+							if (MapMethods.has(kept.own, list[index][0]) || MapMethods.has(kept.changed, list[index][0])) continue;
 							MapMethods.set(kept.own, list[index][0], list[index][1]);
 							MapMethods.delete(kept.changed, list[index][0]);
 							MapMethods.delete(kept.children, list[index][0]);
 						}
 						for (let index = 0, list = writes.changed ? mapEntriesToArray(writes.changed) : []; index < list.length; index++) {
-							if (!MapMethods.has(kept.own, list[index][0])) MapMethods.set(kept.changed, list[index][0], list[index][1]);
+							if (!MapMethods.has(kept.own, list[index][0]) && !MapMethods.has(kept.changed, list[index][0]))
+								MapMethods.set(kept.changed, list[index][0], list[index][1]);
 						}
 						for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++)
-							MapMethods.set(kept.children, list[index][0], list[index][1]);
+							if (!MapMethods.has(kept.children, list[index][0])) MapMethods.set(kept.children, list[index][0], list[index][1]);
 					} else this.____slothletInternal.keptWrites = writes;
 					return;
 				}

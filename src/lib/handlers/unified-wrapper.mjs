@@ -698,6 +698,7 @@ let isPrototypeHandle,
 	STAND_INS,
 	REFUSED_CHANGES,
 	PENDING_CHANGES,
+	PENDING_CALLS,
 	standInPath,
 	fillPrototype,
 	moduleObjectFor,
@@ -1204,6 +1205,7 @@ class UnifiedWrapper extends TrapsLayer(
 			uncross = methods.membrane.uncross;
 			STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 			PENDING_CHANGES = methods.waiting.PENDING_CHANGES;
+			PENDING_CALLS = methods.waiting.PENDING_CALLS;
 			REFUSED_CHANGES = methods.waiting.REFUSED_CHANGES;
 			standInPath = methods.stand.inPath;
 			implToAdopt = methods.impl.toAdopt;
@@ -1888,8 +1890,6 @@ function mayTakeInternals(consumer, consumers) {
  * await settleStandInChanges(slothlet);
  */
 async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
-	const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
-	if (!pending) return;
 	const whole = !scope || scope === ".";
 	const within = (path) => path === scope || StringMethods.startsWith(path, `${scope}.`);
 	// A holder qualifies when one of its changes is made at or below the reloaded path; or, for the modules the reload
@@ -1911,17 +1911,52 @@ async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
 		return whole || ArrayMethods.some(internal?.pendingChanges ?? [], (change) => within(standInPath(holder, change.chain)));
 	};
 	const tried = new Set();
-	// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
-	// queued there and made by the next. Each holder is loaded once.
+	// Calls made through stand-ins of unloaded nodes apply once their nodes load, which can be while the reload is
+	// reading the tree: their writes would land after the capture the reload keeps, and what they changed would be lost
+	// (#1132). Each is applied here first, in the order the calls were made, and the changes their applications queue are
+	// made as well; a call that queues another is waited for by the next pass.
 	for (;;) {
-		const holders = filterList(setToArray(pending), (holder) => !SetMethods.has(tried, holder) && qualifies(holder));
-		if (holders.length === 0) return;
-		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
-			const holder = ofList[ofIndex];
-			SetMethods.add(tried, holder);
+		const pending = WeakMapMethods.get(PENDING_CHANGES, slothlet);
+		const calls = WeakMapMethods.get(PENDING_CALLS, slothlet);
+		const waitingCalls = calls != null && calls.pending > 0;
+		if (!waitingCalls && !pending) return;
+		if (waitingCalls) {
+			await PromiseMethods.catch(calls.tail.done, () => {});
+			continue;
 		}
-		await promiseAll(mapList(holders, (holder) => PromiseMethods.catch(holder.___materialize(), () => {})));
+		// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
+		// queued there and made by the next. Each holder is loaded once. When no holder left qualifies, the reload names
+		// none of what is left: it is made when its node loads, as before, and the settle is done unless calls an
+		// application made since are still applying.
+		for (;;) {
+			const holders = filterList(setToArray(pending), (holder) => !SetMethods.has(tried, holder) && qualifies(holder));
+			if (holders.length === 0) break;
+			for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
+				const holder = ofList[ofIndex];
+				SetMethods.add(tried, holder);
+			}
+			await promiseAll(mapList(holders, (holder) => PromiseMethods.catch(holder.___materialize(), () => {})));
+		}
+		const calls2 = WeakMapMethods.get(PENDING_CALLS, slothlet);
+		if (calls2 == null || calls2.pending === 0) return;
 	}
+}
+
+/**
+ * Settle the calls still queued through stand-ins of an instance, without the changes they held back: the instance is
+ * going away, and the nodes their applications wait for with it. Without this, a queued call's promise hangs past the
+ * teardown (#1132); with it, its caller is released by the shutdown's ended signal and the instance's queue is empty
+ * for whatever comes after (a restart loads anew). The tail chain holds the outermost entries, oldest last; a nested
+ * entry's application runs within an outer one's and is covered by dropping the record.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function settleQueuedStandInCalls(slothlet) {
+	const calls = WeakMapMethods.get(PENDING_CALLS, slothlet);
+	if (calls == null) return;
+	for (let entry = calls.tail; entry != null; entry = entry.prev) entry.settle(true);
+	WeakMapMethods.delete(PENDING_CALLS, slothlet);
 }
 
 /**
@@ -2071,6 +2106,7 @@ export function internals(consumer) {
 				releaseModuleMakers,
 				releaseStandInChanges,
 				settleStandInChanges,
+				settleQueuedStandInCalls,
 				frameworkWrite,
 				rootProxy,
 				treeWrites,

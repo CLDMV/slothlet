@@ -22,7 +22,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { handBack } from "#helpers/promise-context";
+import { handBack, ownReaction } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
@@ -135,6 +135,44 @@ const REFUSED_CHANGES = new WeakMap();
  * @private
  */
 const PENDING_CHANGES = new WeakMap();
+
+/**
+ * The calls made through stand-ins of unloaded lazy nodes that have not applied yet, per instance (#1132): `tail` is
+ * the entry of the outermost call made last, and `depth` counts the applications whose code is running. Each entry
+ * holds `done`, the promise the call settles once its application is done, `settled`, whether it has, and `deferred`,
+ * the changes queued through stand-ins while the call was waiting, which apply when it does (#1132). Each call waits
+ * for the one made before it, so the calls apply in the order they were made, whichever node's load finishes first; a
+ * call made from inside another call's application waits for none, as it runs within it.
+ * @type {WeakMap<object, {tail: {done: Promise<void>, settled: boolean, deferred: Array<{holder: object, change: object}>}|null, depth: number, pending: number}>}
+ * @private
+ */
+const PENDING_CALLS = new WeakMap();
+
+/**
+ * Apply the changes a settled call held back (#1132): the ones queued through stand-ins while that call was waiting,
+ * in the order they were queued, each as the code that made it. One already taken off its holder's queue (a write of
+ * the same member landed at once, see `___dropQueuedChange`) is skipped, and a holder whose queue empties leaves the
+ * instance's pending set.
+ * @param {{deferred: Array<{holder: object, change: object}>}} entry - The call entry that settled.
+ * @returns {void}
+ * @private
+ */
+function flushDeferredChanges(deferred) {
+	for (let ofIndex = 0, ofList = deferred; ofIndex < ofList.length; ofIndex++) {
+		const { holder, change } = ofList[ofIndex];
+		const pending = holder.____slothletInternal.pendingChanges;
+		if (!pending) continue;
+		const index = ArrayMethods.indexOf(pending, change);
+		if (index === -1) continue;
+		listSplice(pending, index, 1);
+		if (pending.length === 0) {
+			holder.____slothletInternal.pendingChanges = null;
+			const holders = WeakMapMethods.get(PENDING_CHANGES, holder.____slothlet);
+			if (holders != null) SetMethods.delete(holders, holder);
+		}
+		holder.___makeQueuedChange(change, holder.____slothletInternal.changeGeneration);
+	}
+}
 
 /**
  * The api path of the node a stand-in stands for: its wrapper's path and the chain read below it.
@@ -526,7 +564,10 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 	if (nodeWrapper && nodeWrapper.____slothletInternal.mode === "lazy" && !nodeWrapper.____slothletInternal.state.materialized) {
 		replayHolders = holders;
 		try {
-			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload });
+			// The change keeps its place in the order it was made in (#1132): what it waits for goes with it, so a change
+			// that was waiting for a call still does at the node it lands on. One made now, not off the queue, carries no
+			// `after` and is placed by the queue it lands on.
+			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload, after: change.after });
 		} finally {
 			replayHolders = null;
 		}
@@ -599,6 +640,7 @@ export function WaitingLayer(Base) {
 				Base.define("waiting", {
 					REFUSED_CHANGES,
 					PENDING_CHANGES,
+					PENDING_CALLS,
 					dropRefusedChanges,
 					checkedStandIn,
 					RESTART_FORWARD_TRAPS,
@@ -939,10 +981,18 @@ export function WaitingLayer(Base) {
 								// Read for a run: what the read settles with is handed to it as the run is handed a value it reads
 								// (see helpers/run-snapshot), not as the instance holds it now.
 								const runSnap = anyRunOpen() ? (runningRecord(wrapper.____slothlet)?.snap ?? null) : null;
+								// A load this await waits on settles with the instance's shutdown instead of hanging past a teardown
+								// that will never finish it (#1132), as a call's load does (see ___applyLoaded's ___awaitLoad).
+								const ___endedSignal = wrapper.____slothlet.___endedSignal;
+								const ___awaitLoad = (promise) =>
+									new Promise((resolve, reject) => {
+										PromiseMethods.then(promise, resolve, reject);
+										PromiseMethods.then(___endedSignal, resolve, reject);
+									});
 								const waitingProxy_thenResolve = async () => {
 									// Ensure materialization completes
 									if (!wrapper.____slothletInternal.state.materialized) {
-										await wrapper.___materialize();
+										await ___awaitLoad(wrapper.___materialize());
 									}
 
 									// Walk propChain through wrapper/impl to resolve the value
@@ -1003,7 +1053,7 @@ export function WaitingLayer(Base) {
 												current = _childW;
 												// Ensure child is materialized too
 												if (current.____slothletInternal.mode === "lazy" && !current.____slothletInternal.state.materialized) {
-													await current.___materialize();
+													await ___awaitLoad(current.___materialize());
 												}
 												continue;
 											}
@@ -1403,7 +1453,65 @@ export function WaitingLayer(Base) {
 					// engine runs to adopt it would read as the caller handling it (#745). The body's promise joins the call's class.
 					apply(___target, ___thisArg, args, invoke) {
 						const ___cell = { outer: undefined };
-						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke);
+						// A call whose node has not loaded applies once it has; the continuation its application awaits can run
+						// behind another call's, so the calls would land out of the order they were made. Each one waits for the
+						// call made before it (#1132). One made from inside another's application runs within it and waits for
+						// none, or the two would wait on each other.
+						let ___entry = null;
+						if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+							let ___calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+							if (___calls === undefined) {
+								___calls = { tail: null, depth: 0, pending: 0 };
+								WeakMapMethods.set(PENDING_CALLS, wrapper.____slothlet, ___calls);
+							}
+							let ___settled = false;
+							let ___settle;
+							const ___done = new Promise((resolve) => {
+								___settle = resolve;
+							});
+							___calls.pending++;
+							___entry = {
+								prev: ___calls.depth > 0 ? null : ___calls.tail,
+								done: ___done,
+								settled: false,
+								deferred: [],
+								settle: (___skipFlush) => {
+									if (___settled) return;
+									___settled = true;
+									___entry.settled = true;
+									___calls.pending--;
+									// The changes queued through stand-ins while this call was waiting apply now, after it and before
+									// whatever waits for it (#1132): the next call's application awaits `done`, which resolves below.
+									// A shutdown takes the entry without them: the instance is going away, and its nodes with it.
+									const ___waiting = ___entry.deferred;
+									___entry.deferred = [];
+									if (___skipFlush !== true) flushDeferredChanges(___waiting);
+									___settle();
+								}
+							};
+							// A call made inside another's application settles before the one it is within does, so the tail stays
+							// the outermost call's: waiting for it waits for every call made before it as well.
+							if (___calls.depth === 0) ___calls.tail = ___entry;
+						}
+						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke, ___entry);
+						if (___entry !== null) {
+							// A body that comes back without running the chain's end (a chain that reaches no callable, a refused
+							// caller) settles its entry here; one that hangs on the call's own promise was settled by its invoke.
+							ownReaction(
+								PrototypeFunctions.Promise.then,
+								___cell.outer,
+								() => ___entry.settle(),
+								() => ___entry.settle()
+							);
+							// A queued call the instance never applies rejects with `INSTANCE_SHUT_DOWN` at shutdown instead of
+							// hanging past the teardown (#1132): the shutdown rejects the signal, and the application it beat
+							// settles on its own or keeps no one waiting.
+							const ___queuedSignal = wrapper.____slothlet.___endedSignal;
+							return new Promise((resolve, reject) => {
+								ownReaction(PrototypeFunctions.Promise.then, ___cell.outer, resolve, reject);
+								PromiseMethods.then(___queuedSignal, resolve, reject);
+							});
+						}
 						return ___cell.outer;
 					},
 					/**
@@ -1415,8 +1523,31 @@ export function WaitingLayer(Base) {
 					 * @param {function(Function, *): *} [invoke] - Runs the chain's end.
 					 * @returns {Promise<*>} What the call returns.
 					 */
-					async ___applyLoaded(___cell, ___target, ___thisArg, args, invoke = (fn, self) => Reflect.apply(fn, self, args)) {
+					async ___applyLoaded(
+						___cell,
+						___target,
+						___thisArg,
+						args,
+						invoke = (fn, self) => Reflect.apply(fn, self, args),
+						___entry = null
+					) {
 						const ___handBack = (value) => handBack(value, () => ___cell.outer);
+						// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
+						// made (#1132): each application waits for the previous entry's, whoever's node loads first. One made from
+						// inside another's application has no entry to wait for, as it runs within that application.
+						const ___outerInvoke = invoke;
+						if (___entry !== null) {
+							invoke = (fn, self) => {
+								const ___calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+								___calls === undefined ? undefined : ___calls.depth++;
+								try {
+									return ___outerInvoke(fn, self);
+								} finally {
+									___calls === undefined ? undefined : ___calls.depth--;
+									___entry.settle();
+								}
+							};
+						}
 						// As get: a kept node's access offered to a stand-in is dropped first (#661).
 						takeCapturedAccess(wrapper);
 						// The reader of a view of `self` the call was made through, checked once the chain has loaded (#1006).
@@ -1500,6 +1631,20 @@ export function WaitingLayer(Base) {
 						const chain = mapList(propChain, (prop) => String(prop));
 						const chainPath = wrapper.____slothletInternal.apiPath ? splitText(wrapper.____slothletInternal.apiPath, ".") : [];
 
+						// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
+						// made (#1132): this application waits for the previous entry's, whoever's node loads first. Waited on
+						// after the caller's frames were read, so the wait cannot lose who made the call.
+						if (___entry !== null && ___entry.prev !== null) await ___entry.prev.done;
+
+						// A load this call waits on settles with the instance's shutdown instead of hanging past a teardown that
+						// will never finish it (#1132): the shutdown rejects the signal, and a load it beat settles or rejects
+						// on its own, which the reactions here keep from reporting unhandled.
+						const ___endedSignal = wrapper.____slothlet.___endedSignal;
+						const ___awaitLoad = (promise) =>
+							new Promise((resolve, reject) => {
+								PromiseMethods.then(promise, resolve, reject);
+								PromiseMethods.then(___endedSignal, resolve, reject);
+							});
 						if (
 							wrapper.____slothletInternal.mode === "lazy" &&
 							!wrapper.____slothletInternal.state.materialized &&
@@ -1509,7 +1654,7 @@ export function WaitingLayer(Base) {
 								key: "DEBUG_MODE_WAITING_APPLY_MATERIALIZE",
 								apiPath: wrapper.____slothletInternal.apiPath
 							});
-							await wrapper.___materialize();
+							await ___awaitLoad(wrapper.___materialize());
 							wrapper.____slothlet.debug("wrapper", {
 								key: "DEBUG_MODE_WAITING_APPLY_MATERIALIZED",
 								apiPath: wrapper.____slothletInternal.apiPath
@@ -1523,12 +1668,12 @@ export function WaitingLayer(Base) {
 							// We MUST await the existing materialization promise before walking the chain.
 							// materializationPromise is always set when inFlight=true; the else branch is an unreachable defensive fallback.
 							if (wrapper.____slothletInternal.materializationPromise) {
-								await wrapper.____slothletInternal.materializationPromise;
+								await ___awaitLoad(wrapper.____slothletInternal.materializationPromise);
 								// materializationPromise is always present when inFlight=true; the else path is an unreachable defensive fallback.
 								/* v8 ignore start */
 							} else {
 								// No promise but inFlight - spin until materialized or error
-								await wrapper.___materialize();
+								await ___awaitLoad(wrapper.___materialize());
 							}
 							/* v8 ignore stop */
 						}
@@ -1605,7 +1750,7 @@ export function WaitingLayer(Base) {
 									// ___materialize() is always callable and inFlight is always false here; the else path is dead.
 									/* v8 ignore else */
 									if (!state.inFlight && typeof current.___materialize === "function") {
-										await current.___materialize();
+										await ___awaitLoad(current.___materialize());
 									}
 									// While body only runs if ___materialize() doesn't synchronously set materialized;
 									// in all tests it completes before the while condition re-evaluates.
@@ -1619,7 +1764,7 @@ export function WaitingLayer(Base) {
 												prop: String(prop)
 											});
 										}
-										await new Promise((resolve) => scheduleMacrotask(resolve, undefined, wrapper.____clock));
+										await ___awaitLoad(new Promise((resolve) => scheduleMacrotask(resolve, undefined, wrapper.____clock)));
 									}
 									/* v8 ignore stop */
 								}
@@ -2027,6 +2172,16 @@ export function WaitingLayer(Base) {
 				const captured = wrapper.___captureChange(change);
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.
 				if (replayHolders) captured.holders = replayHolders;
+				// A change made while calls through stand-ins of unloaded nodes are still waiting applies once they have
+				// (#1132): the calls made before it are the ones still pending, and the last of them settles last, so it
+				// waits for the tail. One moving down from another queue keeps the call it was waiting for. A call that has
+				// settled takes no new waiters — its changes were flushed when it did.
+				if (change.after !== undefined) captured.after = change.after;
+				else {
+					const calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+					captured.after = calls != null && calls.pending > 0 && calls.tail != null && !calls.tail.settled ? calls.tail : null;
+				}
+				if (captured.after != null && !captured.after.settled) listPush(captured.after.deferred, { holder: wrapper, change: captured });
 				listPush(wrapper.____slothletInternal.pendingChanges, captured);
 				if (!WeakMapMethods.has(PENDING_CHANGES, wrapper.____slothlet))
 					WeakMapMethods.set(PENDING_CHANGES, wrapper.____slothlet, new Set());
