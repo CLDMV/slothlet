@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T04:42:16-08:00 (1796474536)
+ *	@Last modified time: 2026-12-05T05:43:54-08:00 (1796478234)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,5 +103,18 @@ describe.each(lazyConfigs)("calls through stand-ins order as they were made > $n
 		await api.slothlet.shutdown();
 		// A queued call rejects with INSTANCE_SHUT_DOWN: nothing hangs, and the instance it was made on is gone.
 		await expect(queued).rejects.toThrow();
+	});
+
+	it("a change queued behind a call that never resolves still lands", async () => {
+		await loadUnwarmed();
+		// A call whose chain-end waits on a promise nothing resolves: it never settles. A change made after it queues
+		// behind it and still lands, as the plain object's own order gives: the write happens once the call has run its
+		// synchronous part, not once its promise settles (#1132).
+		const hung = api.alpha.hold(new Promise(() => {}));
+		api.data.cfg = 5;
+		await api.slothlet.api.reload("other");
+		await api.data.ready();
+		expect(api.data.cfg).toBe(5);
+		expect(hung).toBeInstanceOf(Promise);
 	});
 });
