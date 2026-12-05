@@ -14,9 +14,6 @@
  */
 
 /**
- */
-
-/**
  * @fileoverview Rules layer of the wrapper: read gates, capabilities, ownership and standing checks, the framework's own writes and members, and access attribution.
  *
  * Upward services (from layers above this one, reached through the method table): ANY_MEMBER_SEGMENT (membrane),
