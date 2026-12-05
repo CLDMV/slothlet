@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T01:52:21-08:00 (1796464341)
+ *	@Last modified time: 2026-12-05T02:36:56-08:00 (1796467016)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -279,7 +279,8 @@ let built = false;
 /**
  * Make the changes queued through stand-ins for a wrapper that has just loaded, in the order they were made, each as
  * the code that made it (#653). One the node refuses is kept for the next await or call through that node (see
- * {@link takeRefusedChange}); the rest still land.
+ * {@link takeRefusedChange}); the rest still land. A change a call made before it still holds back waits for that call
+ * (#1132): it stays queued, and the call applies it when it settles (see `flushDeferredChanges` in waiting).
  * @param {object} wrapper - The wrapper, loaded.
  * @param {number} generation - Its change generation when the load started.
  * @returns {void}
@@ -288,11 +289,16 @@ let built = false;
 function replayStandInChanges(wrapper, generation) {
 	const pending = wrapper.____slothletInternal.pendingChanges;
 	if (!pending) return;
-	wrapper.____slothletInternal.pendingChanges = null;
-	WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet) == null
-		? undefined
-		: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
-	for (let i = 0; i < pending.length; i++) wrapper.___makeQueuedChange(pending[i], generation);
+	const ready = filterList(pending, (change) => change.after == null || change.after.settled);
+	if (ready.length === pending.length) {
+		wrapper.____slothletInternal.pendingChanges = null;
+		WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet) == null
+			? undefined
+			: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
+	} else {
+		wrapper.____slothletInternal.pendingChanges = filterList(pending, (change) => change.after != null && !change.after.settled);
+	}
+	for (let i = 0; i < ready.length; i++) wrapper.___makeQueuedChange(ready[i], generation);
 }
 
 /**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T01:55:41-08:00 (1796464541)
+ *	@Last modified time: 2026-12-05T02:40:30-08:00 (1796467230)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -82,7 +82,7 @@ export const ALLOWED = {
 		{ line: /^await new Promise\(\(resolve\) => scheduleMacrotask\(/, why: "a timer" },
 		{ line: /^if \(___(viewGate|principalGate)\) await ___(viewGate|principalGate);$/, why: GATE },
 		{
-			line: /^if \(___entry !== null && ___entry\.prev !== null\) await ___entry\.prev;$/,
+			line: /^if \(___entry !== null && ___entry\.prev !== null\) await ___entry\.prev\.done;$/,
 			why: "the FIFO settle promise of the stand-in calls made before this one (#1132), not the call's"
 		}
 	],

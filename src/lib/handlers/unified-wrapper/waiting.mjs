@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T01:52:23-08:00 (1796464343)
+ *	@Last modified time: 2026-12-05T02:36:57-08:00 (1796467017)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -138,13 +138,43 @@ const PENDING_CHANGES = new WeakMap();
 
 /**
  * The calls made through stand-ins of unloaded lazy nodes that have not applied yet, per instance (#1132): `tail` is
- * the promise the call made last settles once its application is done, and `depth` counts the applications whose code
- * is running. Each call waits for the one made before it, so the calls apply in the order they were made, whichever
- * node's load finishes first; a call made from inside another call's application waits for none, as it runs within it.
- * @type {WeakMap<object, {tail: Promise<void>|null, depth: number}>}
+ * the entry of the outermost call made last, and `depth` counts the applications whose code is running. Each entry
+ * holds `done`, the promise the call settles once its application is done, `settled`, whether it has, and `deferred`,
+ * the changes queued through stand-ins while the call was waiting, which apply when it does (#1132). Each call waits
+ * for the one made before it, so the calls apply in the order they were made, whichever node's load finishes first; a
+ * call made from inside another call's application waits for none, as it runs within it.
+ * @type {WeakMap<object, {tail: {done: Promise<void>, settled: boolean, deferred: Array<{holder: object, change: object}>}|null, depth: number, pending: number}>}
  * @private
  */
 const PENDING_CALLS = new WeakMap();
+
+/**
+ * Apply the changes a settled call held back (#1132): the ones queued through stand-ins while that call was waiting,
+ * in the order they were queued, each as the code that made it. One already taken off its holder's queue (a write of
+ * the same member landed at once, see `___dropQueuedChange`) is skipped, and a holder whose queue empties leaves the
+ * instance's pending set.
+ * @param {{deferred: Array<{holder: object, change: object}>}} entry - The call entry that settled.
+ * @returns {void}
+ * @private
+ */
+function flushDeferredChanges(entry) {
+	const deferred = entry.deferred;
+	entry.deferred = [];
+	for (let ofIndex = 0, ofList = deferred; ofIndex < ofList.length; ofIndex++) {
+		const { holder, change } = ofList[ofIndex];
+		const pending = holder.____slothletInternal.pendingChanges;
+		if (!pending) continue;
+		const index = ArrayMethods.indexOf(pending, change);
+		if (index === -1) continue;
+		listSplice(pending, index, 1);
+		if (pending.length === 0) {
+			holder.____slothletInternal.pendingChanges = null;
+			const holders = WeakMapMethods.get(PENDING_CHANGES, holder.____slothlet);
+			if (holders != null) SetMethods.delete(holders, holder);
+		}
+		holder.___makeQueuedChange(change, holder.____slothletInternal.changeGeneration);
+	}
+}
 
 /**
  * The api path of the node a stand-in stands for: its wrapper's path and the chain read below it.
@@ -455,7 +485,10 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 	if (nodeWrapper && nodeWrapper.____slothletInternal.mode === "lazy" && !nodeWrapper.____slothletInternal.state.materialized) {
 		replayHolders = holders;
 		try {
-			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload });
+			// The change keeps its place in the order it was made in (#1132): what it waits for goes with it, so a change
+			// that was waiting for a call still does at the node it lands on. One made now, not off the queue, carries no
+			// `after` and is placed by the queue it lands on.
+			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload, after: change.after });
 		} finally {
 			replayHolders = null;
 		}
@@ -1352,16 +1385,22 @@ export function WaitingLayer(Base) {
 							___entry = {
 								prev: ___calls.depth > 0 ? null : ___calls.tail,
 								done: ___done,
+								settled: false,
+								deferred: [],
 								settle: () => {
 									if (___settled) return;
 									___settled = true;
+									___entry.settled = true;
 									___calls.pending--;
+									// The changes queued through stand-ins while this call was waiting apply now, after it and before
+									// whatever waits for it (#1132): the next call's application awaits `done`, which resolves below.
+									flushDeferredChanges(___entry);
 									___settle();
 								}
 							};
 							// A call made inside another's application settles before the one it is within does, so the tail stays
 							// the outermost call's: waiting for it waits for every call made before it as well.
-							if (___calls.depth === 0) ___calls.tail = ___done;
+							if (___calls.depth === 0) ___calls.tail = ___entry;
 						}
 						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke, ___entry);
 						if (___entry !== null)
@@ -1495,7 +1534,7 @@ export function WaitingLayer(Base) {
 						// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
 						// made (#1132): this application waits for the previous entry's, whoever's node loads first. Waited on
 						// after the caller's frames were read, so the wait cannot lose who made the call.
-						if (___entry !== null && ___entry.prev !== null) await ___entry.prev;
+						if (___entry !== null && ___entry.prev !== null) await ___entry.prev.done;
 
 						if (
 							wrapper.____slothletInternal.mode === "lazy" &&
@@ -2024,6 +2063,16 @@ export function WaitingLayer(Base) {
 				const captured = wrapper.___captureChange(change);
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.
 				if (replayHolders) captured.holders = replayHolders;
+				// A change made while calls through stand-ins of unloaded nodes are still waiting applies once they have
+				// (#1132): the calls made before it are the ones still pending, and the last of them settles last, so it
+				// waits for the tail. One moving down from another queue keeps the call it was waiting for. A call that has
+				// settled takes no new waiters — its changes were flushed when it did.
+				if (change.after !== undefined) captured.after = change.after;
+				else {
+					const calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+					captured.after = calls != null && calls.pending > 0 && calls.tail != null && !calls.tail.settled ? calls.tail : null;
+				}
+				if (captured.after != null && !captured.after.settled) listPush(captured.after.deferred, { holder: wrapper, change: captured });
 				listPush(wrapper.____slothletInternal.pendingChanges, captured);
 				if (!WeakMapMethods.has(PENDING_CHANGES, wrapper.____slothlet))
 					WeakMapMethods.set(PENDING_CHANGES, wrapper.____slothlet, new Set());
