@@ -10,4 +10,11 @@
  * @package
  */
 export function segmentsOf(path: string | ReadonlyArray<string> | null | undefined): string[] | null;
+/**
+ * The segments no api path can hold: they name members every object already has. A mount path, a loose `self.x = …`
+ * write and a hook pattern all refuse them.
+ * @type {Set<string>}
+ * @package
+ */
+export const UNSAFE_PATH_SEGMENTS: Set<string>;
 //# sourceMappingURL=segments.d.mts.map

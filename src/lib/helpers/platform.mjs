@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:44-08:00 (1795869044)
+ *	@Last modified time: 2026-12-02T10:15:47-08:00 (1796235347)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -68,6 +68,7 @@ export {
 	executionAsyncId,
 	createHook,
 	createRequire,
+	registerHooks,
 	vm,
 	childProcess,
 	loadJson,

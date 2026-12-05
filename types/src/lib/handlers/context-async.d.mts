@@ -30,12 +30,8 @@ export function promiseProbeResult(): boolean | null;
  * @internal
  */
 export function internals(consumer: string): object;
-/**
- * AsyncLocalStorage-based context manager for async runtime
- * Uses ALS for full context isolation across async operations
- * @public
- */
 export class AsyncContextManager {
+    kind: string;
     store: SealedStorage | null;
     dormant: DormantStore | null;
     instances: Map<any, any>;
@@ -222,6 +218,14 @@ export class AsyncContextManager {
         record: () => (object | null);
     }, fn: () => any): any;
     /**
+     * Empty the stores the instance's files loaded in, as it shuts down (#1080): Node keeps each with its file's module
+     * for as long as the process runs, and the instance is collected only once none of them holds it.
+     * @param {object} slothlet - The instance.
+     * @returns {void}
+     * @internal
+     */
+    releaseModuleLoadStores(slothlet: object): void;
+    /**
      * Whether no flow of an instance is active: no store at all, or another instance's. Code running then was started
      * by nothing slothlet entered, so only its frames can say whose it is.
      * @param {string} instanceID - The instance.
@@ -379,6 +383,30 @@ declare class SealedStorage {
      * @returns {object|undefined} The active store.
      */
     getStore(): object | undefined;
+    /**
+     * Whether the store Node's storage answers now was written onto the running async resource by code (see
+     * {@link MadeWith}) rather than copied there by Node as the resource was made, entered by a `run()` running now, or
+     * put there by slothlet. Only while Node keeps a storage's value on async resources; never otherwise.
+     * @returns {{made: object|undefined}|undefined} Undefined when what Node answers is genuine; otherwise the store the
+     *   code really runs in: the store of the `run()` running now, or the store the resource was made in.
+     */
+    writtenOver(): {
+        made: object | undefined;
+    } | undefined;
+    /**
+     * The store the code running now really runs in: what Node's storage answers, or, where code wrote a store onto the
+     * running resource, the one Node would have answered without it (see {@link SealedStorage#writtenOver}).
+     * @returns {object|undefined} The store.
+     */
+    genuineStore(): object | undefined;
+    /**
+     * Stamp an async resource being made with the token Node copies onto it: the token of the store running where it is
+     * made, as {@link SealedStorage#genuineStore} answers it (a token code wrote onto the resource making it is not copied
+     * as genuine). Run from the job hook's `init`, while the code making the resource is the running one.
+     * @param {object} resource - The resource being made.
+     * @returns {void}
+     */
+    stamp(resource: object): void;
     /**
      * @param {*} store - The store.
      * @param {Function} fn - The callback.

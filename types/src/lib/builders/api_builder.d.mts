@@ -57,6 +57,8 @@ export class ApiBuilder extends ComponentBase {
     private createRunFunction;
     /**
      * Create root-level scope function (structured per-request context with options)
+     * @param {boolean} [forRun=false] - Whether it serves `run()` / `run.self()`, whose own call was already decided:
+     *   `scope({ self: true })` called as itself is decided under the rules on `slothlet.context.run.self` as well.
      * @returns {Function} Scope function that executes functions with isolated context
      * @private
      */
