@@ -125,11 +125,11 @@ describe.each(
 			});
 		}
 
-		it("is no Proxy outside runs, nor in a run before it has a tree of its own", async () => {
+		it("is no Proxy outside runs, and in a run before it has a tree of its own it is the front that follows the run's tree (#1142)", async () => {
 			const api = await load();
 			expect(util.types.isProxy(api.data.map)).toBe(false);
 			const inRun = await api.slothlet.context.run({}, () => util.types.isProxy(api.data.map));
-			expect(inRun).toBe(false);
+			expect(inRun).toBe(true);
 			await inOwnTree(api, () => null);
 			expect(util.types.isProxy(api.data.map)).toBe(false);
 		});
