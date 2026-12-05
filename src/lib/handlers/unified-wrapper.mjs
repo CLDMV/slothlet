@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T01:52:23-08:00 (1796464343)
+ *	@Last modified time: 2026-12-05T02:36:58-08:00 (1796467018)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1905,7 +1905,7 @@ async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
 		const waitingCalls = calls != null && calls.pending > 0;
 		if (!waitingCalls && !pending) return;
 		if (waitingCalls) {
-			await PromiseMethods.catch(calls.tail, () => {});
+			await PromiseMethods.catch(calls.tail.done, () => {});
 			continue;
 		}
 		// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
