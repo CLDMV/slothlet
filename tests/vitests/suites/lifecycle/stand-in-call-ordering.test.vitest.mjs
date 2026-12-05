@@ -109,12 +109,14 @@ describe.each(lazyConfigs)("calls through stand-ins order as they were made > $n
 		await loadUnwarmed();
 		// A call whose chain-end waits on a promise nothing resolves: it never settles. A change made after it queues
 		// behind it and still lands, as the plain object's own order gives: the write happens once the call has run its
-		// synchronous part, not once its promise settles (#1132).
+		// synchronous part, not once its promise settles (#1132). The hung call's own promise the shutdown then rejects
+		// (the instance it was made on is going away), which the test reads so nothing is left unhandled.
 		const hung = api.alpha.hold(new Promise(() => {}));
 		api.data.cfg = 5;
 		await api.slothlet.api.reload("other");
 		await api.data.ready();
 		expect(api.data.cfg).toBe(5);
-		expect(hung).toBeInstanceOf(Promise);
+		await api.slothlet.shutdown();
+		await expect(hung).rejects.toThrow();
 	});
 });
