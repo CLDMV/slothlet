@@ -320,6 +320,72 @@ function checkedStandIn(check, value) {
 }
 
 /**
+ * Whether the traps of {@link RESTART_FORWARD_TRAPS} bring a sealed target back in step with the node they forward to
+ * before answering its own keys and descriptors: set by {@link withRestartForwarding} for a node of a tree a torn copy
+ * left behind (#1141), never for one a restart replaced, whose sealed target holds the shape it was left with (#504).
+ * @type {boolean}
+ * @private
+ */
+let RESYNC_STALE_TARGETS = false;
+
+/**
+ * Set whether the forwarding traps resync a sealed target (see {@link RESYNC_STALE_TARGETS}).
+ * @param {boolean} on - Whether they do.
+ * @returns {void}
+ * @internal
+ */
+export function setResyncStaleTargets(on) {
+	RESYNC_STALE_TARGETS = on;
+}
+
+/**
+ * Bring a sealed target back in step with the node it forwards to, before a read answers its own keys or descriptors
+ * (#1141): what the node lost since, the target loses too (a configurable member — a non-configurable one it can never
+ * take back), what its writable members now hold, they hold, and what the node made of a member the target still holds
+ * configurable — a seal or a freeze of it, a member made non-configurable or non-writable, one turned accessor, one
+ * made writable again — the target takes as a whole, since a configurable member can take any redefinition, even on a
+ * non-extensible target. A non-configurable member is tightened only: what it holds when the node's member is writable
+ * no more, and the value while it is still writable. The answers then follow the node as far as the proxy invariants
+ * allow, as a front's closed target follows the object it stands for.
+ * @param {*} live - The node forwarded to.
+ * @param {object} target - The proxy's target.
+ * @returns {void}
+ * @private
+ */
+function resyncStaleTarget(live, target) {
+	if (live === null || typeof live !== "object" || target === live || Reflect.isExtensible(target)) return;
+	const keys = Reflect.ownKeys(target);
+	for (let ofIndex = 0; ofIndex < keys.length; ofIndex++) {
+		const key = keys[ofIndex];
+		let described;
+		try {
+			described = Reflect.getOwnPropertyDescriptor(NativeObject(live), key);
+		} catch {
+			// A member of the node's that cannot be described is left as the target holds it, as the read that answers
+			// it would refuse whoever made it too.
+			continue;
+		}
+		if (described === undefined) {
+			if (Reflect.getOwnPropertyDescriptor(target, key)?.configurable) Reflect.deleteProperty(target, key);
+			continue;
+		}
+		const current = Reflect.getOwnPropertyDescriptor(target, key);
+		if (current === undefined) continue;
+		if (current.configurable) {
+			Reflect.defineProperty(target, key, { __proto__: null, ...described });
+			continue;
+		}
+		// A non-configurable member is tightened only: what it holds when the node's member is writable no more, and
+		// the value while it is still writable.
+		if ("value" in current && "value" in described) {
+			if (current.writable && described.writable === false) {
+				Reflect.defineProperty(target, key, { __proto__: null, writable: false, value: described.value });
+			} else if (current.writable) Reflect.set(target, key, described.value, target);
+		}
+	}
+}
+
+/**
  * Proxy traps used once a wrapper's tree has been replaced by restart() (#504): each forwards the
  * operation to the node at the same path in the live tree, staying within the proxy invariants of the
  * original target (a function target's non-configurable `prototype`, a non-extensible target).
@@ -345,7 +411,10 @@ const RESTART_FORWARD_TRAPS = {
 		return true;
 	},
 	ownKeys: (live, target) => {
-		if (!Reflect.isExtensible(target)) return Reflect.ownKeys(target);
+		if (!Reflect.isExtensible(target)) {
+			if (RESYNC_STALE_TARGETS) resyncStaleTarget(live, target);
+			return Reflect.ownKeys(target);
+		}
 		const keys = setFrom(Reflect.ownKeys(NativeObject(live)));
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(target); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
@@ -354,7 +423,19 @@ const RESTART_FORWARD_TRAPS = {
 		return setToArray(keys);
 	},
 	getOwnPropertyDescriptor: (live, target, prop) => {
-		if (isFixedOnTarget(target, prop) || !Reflect.isExtensible(target)) return Reflect.getOwnPropertyDescriptor(target, prop);
+		if (isFixedOnTarget(target, prop) || !Reflect.isExtensible(target)) {
+			if (!RESYNC_STALE_TARGETS) return Reflect.getOwnPropertyDescriptor(target, prop);
+			resyncStaleTarget(live, target);
+			const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
+			if (fixed === undefined) return undefined;
+			// A non-configurable writable member (an array's `length`) is not pinned: its value answers the node, as
+			// reading the member does.
+			if ("value" in fixed && fixed.writable) {
+				const described = Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
+				if (described !== undefined && "value" in described) return { __proto__: null, ...fixed, value: described.value };
+			}
+			return fixed;
+		}
 		const descriptor = Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
 		return descriptor ? { __proto__: null, ...descriptor, configurable: true } : undefined;
 	},
@@ -563,6 +644,7 @@ export function WaitingLayer(Base) {
 					dropRefusedChanges,
 					checkedStandIn,
 					RESTART_FORWARD_TRAPS,
+					setResyncStaleTargets,
 					takeRefusedChange
 				});
 				Base.define("stand", { inPath: standInPath, inNode: standInNode, inMember: standInMember });

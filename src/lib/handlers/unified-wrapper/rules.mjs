@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T15:12:34-08:00 (1796253154)
+ *	@Last modified time: 2026-12-05T05:30:26-08:00 (1796477426)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -133,6 +133,7 @@ let trustedRootOwn,
 	isArrayIndex,
 	SlothletTypeError,
 	RESTART_FORWARD_TRAPS,
+	setResyncStaleTargets,
 	UnifiedWrapper,
 	resolveWrapper,
 	registeredWrapper,
@@ -2126,6 +2127,35 @@ function noteNodeChange(wrapper, trap, propChain, b, c) {
  * @example
  * new Proxy(target, withRestartForwarding({ get, apply }, wrapper));
  */
+
+/**
+ * Whether the wrapper belongs to a tree a copy built for a run that is gone (see `Slothlet#ownTree`): the copy was torn
+ * down with its run or token, so nothing reads through the tree but what the host kept (#1141). A node of such a tree
+ * stands for the instance's object at its path, and its sealed target is brought back in step with what it forwards to.
+ * A tree a copy replaced by a newer one of its own — a restart, a reload, a copy of a start tree — keeps the shape it
+ * was left with (#504), and one a copy still holds answers for itself (see `Slothlet#_treeTorn`).
+ * @param {UnifiedWrapper} wrapper - The wrapper.
+ * @returns {boolean} True when the tree is torn.
+ * @private
+ */
+function tearingTree(wrapper) {
+	return wrapper.____slothlet._treeTorn?.(wrapper.____slothletInternal.epoch) === true;
+}
+
+/**
+ * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
+ * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
+ * original traps run unchanged; the check is one epoch comparison per trap.
+ *
+ * @param {object} handler - The proxy handler (as passed to `new Proxy`).
+ * @param {UnifiedWrapper} wrapper - The wrapper whose epoch decides staleness.
+ * @param {string[]} [propChain=[]] - Property chain below the wrapper (waiting proxies).
+ * @returns {object} The wrapped handler.
+ * @private
+ *
+ * @example
+ * new Proxy(target, withRestartForwarding({ get, apply }, wrapper));
+ */
 function withRestartForwarding(handler, wrapper, propChain = []) {
 	const wrapped = {};
 	for (let ofIndex = 0, ofList = Objects.entries(handler); ofIndex < ofList.length; ofIndex++) {
@@ -2133,6 +2163,10 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			trap = ofEntry[0],
 			original = ofEntry[1];
 		const forward = RESTART_FORWARD_TRAPS[trap];
+		// Only these two answer the sealed target's own keys and descriptors, so only they bring it back in step with
+		// what they forward to before answering: a node of a torn tree answers the instance's object at its path as far
+		// as the proxy invariants allow (#1141); a node a restart replaced keeps the shape it was left with (#504).
+		const resyncs = trap === "ownKeys" || trap === "getOwnPropertyDescriptor";
 		// Fixed arity (no rest/spread): these traps sit on every property access and call, so the
 		// common, non-stale path must not allocate. No trap takes more than four arguments.
 		const answer = function slothlet_restartForwardingAnswer(a, b, c, d) {
@@ -2141,7 +2175,16 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				handedAccessKey = null;
 				handedAccess = null;
 				rulesShared.handedEntry = null;
-				return forward(wrapper.___resolveRestartTarget(propChain), a, b, c, d);
+				const live = wrapper.___resolveRestartTarget(propChain);
+				if (resyncs) {
+					setResyncStaleTargets(tearingTree(wrapper));
+					try {
+						return forward(live, a, b, c, d);
+					} finally {
+						setResyncStaleTargets(false);
+					}
+				}
+				return forward(live, a, b, c, d);
 			}
 			return FunctionMethods.call(original, handler, a, b, c, d);
 		};
@@ -2367,6 +2410,7 @@ export function RulesLayer(Base) {
 					behindPinnedCode = methods.root.behindPinnedCode;
 					rootGate = methods.root.gate;
 					RESTART_FORWARD_TRAPS = methods.waiting.RESTART_FORWARD_TRAPS;
+					setResyncStaleTargets = methods.waiting.setResyncStaleTargets;
 					checkedStandIn = methods.waiting.checkedStandIn;
 					ACTING_FOR = methods.uw.ACTING_FOR;
 					frameDefiner = methods.uw.frameDefiner;
