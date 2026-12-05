@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:41-08:00 (1795869041)
+ *	@Last modified time: 2026-12-01T08:31:04-08:00 (1796142664)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,11 +27,13 @@
 // Node-only EventEmitter resolved in the platform module so node:events stays out of the
 // browser static graph (#123).
 import { EventEmitter, inheritsFrom } from "#helpers/platform";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { internals as framePlacementInternals } from "#handlers/frame-placement";
 import {
 	ArrayBuffer,
 	Boolean,
+	copyList,
 	DataView,
 	Date,
 	Error,
@@ -55,6 +57,9 @@ import {
 	WeakSet
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, isBufferKind, registryKind, viewConstructor, UNHANDLED } = brandRecordInternals("lib/helpers/class-instance-wrapper");
 const { outerCallerCeiling } = framePlacementInternals("lib/helpers/class-instance-wrapper");
 
 /**
@@ -308,7 +313,34 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 	// Cache for wrapped methods to avoid creating new function instances on repeated access
 	const methodCache = new Map();
 
-	const wrappedInstance = new NativeProxy(instance, {
+	// A brand call on the wrapped instance of a built-in's subclass (`class Registry extends Map`) runs the language's
+	// member on the instance in its context binding, as one of its methods called through the wrapper runs.
+	const runBrand = (fn, args) => {
+		const ceiling = capturedWrapper ? outerCallerCeiling(contextManager, instanceID, capturedWrapper.____slothlet) : null;
+		const result = contextManager.runInContext(instanceID, fn, instance, args, capturedWrapper, true, false, ceiling);
+		if (result != null && runtime_isClassInstance(result))
+			return runtime_wrapClassInstance(result, contextManager, instanceID, instanceCache, capturedWrapper);
+		return result;
+	};
+	// A typed array or `DataView` built over the instance of a buffer's subclass (`class Pool extends SharedArrayBuffer`)
+	// is built over the instance itself, as in plain JavaScript: none of its code runs. A typed array is never wrapped, so
+	// no static (`Atomics.*`) takes one here.
+	const brandRoute = () => ({
+		kind: () => registryKind(instance),
+		method: (prop, fn) =>
+			function (...args) {
+				return runBrand(fn, args);
+			},
+		getter: (prop, get) => runBrand(get, []),
+		construct: (name, args, newTarget) => {
+			const native = viewConstructor(name);
+			if (native === undefined || !isBufferKind(registryKind(instance))) return UNHANDLED;
+			const passed = copyList(args);
+			passed[0] = instance;
+			return Reflect.construct(native, passed, newTarget);
+		}
+	});
+	const instanceHandler = {
 		get(target, prop) {
 			// Sentinel probe: identify Proxies we created so re-wrap stays idempotent (#124).
 			if (prop === SLOTHLET_CLASS_WRAPPED) {
@@ -370,7 +402,9 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 			// Written on the instance itself, as it is read: a setter over a private field works only on the object.
 			return Reflect.set(target, prop, value, target);
 		}
-	});
+	};
+	const wrappedInstance =
+		registryKind(instance) === undefined ? new NativeProxy(instance, instanceHandler) : enrollFront(instance, instanceHandler, brandRoute);
 
 	WeakMapMethods.set(instanceCache, instance, wrappedInstance);
 	WeakMapMethods.set(WRAPPED_INSTANCES, wrappedInstance, instance);

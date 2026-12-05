@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T09:37:09-08:00 (1796146629)
+ *	@Last modified time: 2026-12-01T22:09:11-08:00 (1796191751)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,8 @@
  */
 
 import { util } from "#helpers/platform";
+import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
@@ -41,14 +43,19 @@ import {
 	WeakMapMethods,
 	WeakSetMethods,
 	FunctionMethods,
-	Functions,
-	NativeProxy
+	Functions
 } from "#helpers/intrinsics";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+
+// This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
+const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/root");
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-wrapper/root");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -70,6 +77,7 @@ let trustedRootOwn,
 	takeRunWrite,
 	hostOnInstance,
 	hostChange,
+	hostFront,
 	noteInstanceChange,
 	enforceRead,
 	isTerminalData,
@@ -124,7 +132,7 @@ function behindPinnedCode(value) {
  */
 function pinsAsCode(value, slothlet) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
-	if (WeakMapMethods.has(PINNED_CODE_MEMBERS, value) || resolveWrapper(value) !== null || WeakSetMethods.has(INTRINSICS, value))
+	if (WeakMapMethods.has(PINNED_CODE_MEMBERS, value) || resolveWrapper(value) !== null || WeakSetMethods.has(INTRINSICS, engineOf(value)))
 		return false;
 	return memberHoldsCode(value, searchDepth(slothlet) + 1, searchBudget(slothlet));
 }
@@ -872,6 +880,8 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
  * @internal
  */
 function rootDefine(slothlet, target, prop, descriptor) {
+	// A member defined can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+	slothlet._bumpFrontEpoch();
 	const api = slothlet.api;
 	// A definition that changes nothing (freezing a root already frozen) is no write, as on a node (#667).
 	if (!Reflect.isExtensible(target) && isUnchangingDefinition(target, prop, descriptor)) return true;
@@ -915,6 +925,8 @@ function rootDefine(slothlet, target, prop, descriptor) {
  * @internal
  */
 function rootAssign(slothlet, target, prop, value) {
+	// A member assigned can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+	slothlet._bumpFrontEpoch();
 	assertRootChange(slothlet, prop);
 	// A name with the framework's prefix is absorbed as a node's assignment absorbs it.
 	if (isFrameworkMemberName(prop)) return true;
@@ -979,7 +991,8 @@ const EMPTY_PATH = Objects.freeze([]);
  * (see `hostOnInstance` in the run layer) made on the instance's root and on the run's tree's root alike (see `hostChange`
  * in the run layer): `api` is the instance's api in a run, so the change reaches the instance, and the host reads and
  * calls what it changed in the run's tree as well. Reads and calls answer from the run's tree. The framework's own
- * namespace (`api.slothlet`) is the run's, so the host's `api.slothlet.api.add()` and the like act for the run.
+ * namespace (`api.slothlet`) is the run's, so the host's `api.slothlet.api.add()` and the like act for the run. A
+ * built-in data object the run's tree holds at the root is read as a front over the run's copy (see `hostFront`).
  * @param {object} slothlet - The instance.
  * @param {function(): boolean} inRunTree - Whether the root reads a tree a run has of its own.
  * @param {object} handler - The root's handler.
@@ -992,6 +1005,20 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 	for (let index = 0, keys = Reflect.ownKeys(handler); index < keys.length; index++) {
 		const name = keys[index];
 		const trap = handler[name];
+		// The host reads a built-in a run's own tree holds at the root as a front over the run's copy (see `hostFront` in
+		// the run layer).
+		if (name === "get") {
+			traps[name] = function slothlet_rootGet(a, b, c) {
+				const value = FunctionMethods.call(trap, handler, a, b, c);
+				if (!slothlet.api) return value;
+				const fronted = hostFront(slothlet, inRunTree(), "", b, value);
+				if (fronted === value) return value;
+				// A member the target holds fixed read-only is read as the target holds it (proxy invariant).
+				const fixed = Reflect.getOwnPropertyDescriptor(a, b);
+				return fixed && "value" in fixed && !fixed.configurable && !fixed.writable ? value : fronted;
+			};
+			continue;
+		}
 		if (ROOT_HOST_CHANGES[name] !== true) {
 			traps[name] = trap;
 			continue;
@@ -1005,7 +1032,7 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 			) {
 				const change = () => FunctionMethods.call(trap, handler, a, b, c, d);
 				// The root is one proxy over both trees: the change is made through its own trap on each.
-				return hostChange(slothlet, true, change, change, EMPTY_PATH);
+				return hostChange(slothlet, true, change, change, EMPTY_PATH, name, c);
 			}
 			const done = FunctionMethods.call(trap, handler, a, b, c, d);
 			// A change to the instance's root made in a run that has no tree of its own yet is kept for the tree the run
@@ -1117,7 +1144,7 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	defineRootInspect(slothlet, proxyTarget);
 
 	return registerRoot(
-		new NativeProxy(
+		enrollFront(
 			proxyTarget,
 			hostRootTraps(slothlet, inRunTree, {
 				// A member is read as a node reads its own: the same gate, at the member's name (see unified-wrapper.mjs).
@@ -1177,6 +1204,8 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 				deleteProperty: (target, prop) => {
 					if (!slothlet.api) return true;
 					rootBarrier();
+					// A member deleted can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
+					slothlet._bumpFrontEpoch();
 					assertRootChange(slothlet, prop);
 					// A full-isolation run's `self` keeps a removal on the root in its own record (see runWrite).
 					const runSink = takeRunWrite(slothlet.boundApi, prop);
@@ -1205,6 +1234,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 				// reports it. A function root takes it on its own record, and its function keeps the one it has.
 				setPrototypeOf: (target, proto) => {
 					if (!slothlet.api) return Reflect.setPrototypeOf(target, proto);
+					// A member read off the root's prototype can be one a front's path answers by (see `pathPlace` in run):
+					// its cache answers by it.
+					slothlet._bumpFrontEpoch();
 					assertRootChange(slothlet, null);
 					rootBarrier();
 					instanceRootBarrier();
@@ -1258,7 +1290,11 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					}
 					return undefined;
 				}
-			})
+			}),
+			// A brand call on the root runs on the root's value, which is the api slothlet composed (an object or a function),
+			// never a built-in data object: it gets the language's refusal. Enrolled so the fronts that stand for the root
+			// (`self`'s root view, the runtime's `self`) forward to it.
+			() => objectRoute({ raw: () => slothlet.api, barrier: rootBarrier })
 		)
 	);
 }
@@ -1316,6 +1352,7 @@ export function RootLayer(Base) {
 					takeRunWrite = methods.run.takeRunWrite;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
+					hostFront = methods.run.hostFront;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					hasOwn = methods.has.own;

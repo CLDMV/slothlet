@@ -22,6 +22,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
+import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
 	isCompositionLayer,
@@ -42,7 +43,6 @@ import {
 	Map,
 	MapMethods,
 	mapEntriesToArray,
-	NativeProxy,
 	Objects,
 	Reflect,
 	Set,
@@ -60,6 +60,9 @@ import { anyRunOpen, domainOf, runsOpen, beforeChange } from "#helpers/run-snaps
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
+
+// This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
+const { enrollFront } = brandRecordInternals("lib/handlers/unified-wrapper/materialize");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -780,6 +783,9 @@ export function MaterializeLayer(Base) {
 			 * @private
 			 */
 			___applyNewImpl(newImpl, forceReuseChildren = false) {
+				// What the node holds at its path changes: the host's fronts cache what they stand for by the tree and the
+				// structure version (see `pathPlace` in handlers/unified-wrapper/run).
+				this.____slothlet._bumpFrontEpoch();
 				// Refresh the impl's module origin (#484) from the value as exported, before it is cloned. A new
 				// impl that is not a known export of this wrapper's file keeps the origin already recorded.
 				const originIndex = this.____slothlet.handlers?.ownership;
@@ -927,7 +933,7 @@ export function MaterializeLayer(Base) {
 
 				const target = createNamedProxyTarget(internal.apiPath, "callableProxy");
 				defineProxyInspect(wrapper, target);
-				const newProxy = new NativeProxy(target, withRestartForwarding(internal.proxyHandler, wrapper));
+				const newProxy = enrollFront(target, withRestartForwarding(internal.proxyHandler, wrapper), () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
@@ -976,7 +982,7 @@ export function MaterializeLayer(Base) {
 				const target = Arrays.isArray(internal.impl) ? [] : Objects.create(null);
 				defineProxyInspect(wrapper, target);
 				const traps = withRestartForwarding(handler, wrapper);
-				const newProxy = new NativeProxy(target, traps);
+				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
 				registerProxy(newProxy, wrapper);

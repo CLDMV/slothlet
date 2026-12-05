@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T10:52:23-08:00 (1795978343)
+ *	@Last modified time: 2026-11-30T23:49:07-08:00 (1796111347)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -415,7 +415,8 @@ function disableEventTargetPropertyPatching() {
  * @internal
  */
 export function internals(consumer) {
-	if (!mayTakeInternals(consumer, ["slothlet"])) throw ownBindingsRefusal("lib/helpers/eventtarget-property-context", import.meta.url);
+	if (!mayTakeInternals(consumer, ["slothlet", "lib/patches/event-handler-attributes"]))
+		throw ownBindingsRefusal("lib/helpers/eventtarget-property-context", import.meta.url);
 	return { disableEventTargetPropertyPatching, enableEventTargetPropertyPatching };
 }
 

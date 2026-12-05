@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:13-08:00 (1795869133)
+ *	@Last modified time: 2026-12-01T00:28:04-08:00 (1796113684)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,7 +31,7 @@ import slothlet from "@cldmv/slothlet";
 import { apiPart } from "../../setup/vitest-helper.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_crossing_rules");
-const WATERMARK = Symbol.for("slothlet.clone.original");
+const nativeClone = globalThis.structuredClone;
 
 const matrix = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) =>
@@ -90,17 +90,16 @@ describe.each(matrix)("cloning another module's data > $mode / $runtime / $name"
 
 describe("cloning another module's data > the wrappers", () => {
 	it("are installed once for any number of instances and removed with the last one", async () => {
-		expect(globalThis.structuredClone[WATERMARK]).toBeUndefined();
+		expect(globalThis.structuredClone).toBe(nativeClone);
 		const first = await mount({ permissions: { policy: "allow" } });
 		const installed = globalThis.structuredClone;
-		expect(typeof installed[WATERMARK]).toBe("function");
+		expect(installed).not.toBe(nativeClone);
 		const second = await mount({ permissions: { policy: "allow" } });
 		expect(globalThis.structuredClone).toBe(installed);
-		expect(installed[WATERMARK][WATERMARK]).toBeUndefined();
 		await first.shutdown();
 		expect(globalThis.structuredClone).toBe(installed);
 		await second.shutdown();
-		expect(globalThis.structuredClone[WATERMARK]).toBeUndefined();
+		expect(globalThis.structuredClone).toBe(nativeClone);
 		expect(structuredClone({ a: 1 })).toEqual({ a: 1 });
 	});
 });
