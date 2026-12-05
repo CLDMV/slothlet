@@ -1,7 +1,7 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: tests/vitests/suites/lifecycle/reload-keeps-later-changes-lazy-live.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/lifecycle/reload-keeps-later-changes-lazy-async-partial.test.vitest.mjs
  *	@Date: 2026-12-05T00:05:35-08:00 (1796457935)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
@@ -15,8 +15,8 @@
 
 /**
  * @fileoverview What a reload keeps when the tree changed after the last reload (#1136): a module's own write in a
- * run is kept by the run's reload with another run open, over and over. This file runs the lazy / live part of the
- * config matrix; its siblings cover the other mode / runtime pairs, so every config runs once.
+ * run is kept by the run's reload with another run open, over and over. This file runs the lazy / async part of the
+ * config matrix; its siblings cover the other mode / runtime / isolation triples, so every config runs once.
  *
  * @description
  * Writes made through unloaded lazy nodes land before the reload that rebuilds them: a method called through a
@@ -25,7 +25,7 @@
  *
  * Fixture: `api_tests/api_test_run_host_writes_before_tree`, with `other` as another folder of the same root module,
  * and `api_test_run_write_copies_extra` as the module each run mounts.
- * @module tests/vitests/suites/lifecycle/reload-keeps-later-changes-lazy-live
+ * @module tests/vitests/suites/lifecycle/reload-keeps-later-changes-lazy-async-partial
  */
 
 import path from "node:path";
@@ -43,7 +43,7 @@ const configs = ["eager", "lazy"].flatMap((mode) =>
 	)
 );
 
-describe.each(configs.filter(({ mode, runtime }) => mode === "lazy" && runtime === "live"))(
+describe.each(configs.filter(({ mode, runtime, isolation }) => mode === "lazy" && runtime === "async" && isolation === "partial"))(
 	"a reload keeps the tree's later changes > $name",
 	({ mode, runtime, isolation }) => {
 		let api;
