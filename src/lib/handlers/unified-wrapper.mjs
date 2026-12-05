@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T02:36:58-08:00 (1796467018)
+ *	@Last modified time: 2026-12-05T04:40:22-08:00 (1796474422)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1943,6 +1943,23 @@ async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
 }
 
 /**
+ * Settle the calls still queued through stand-ins of an instance, without the changes they held back: the instance is
+ * going away, and the nodes their applications wait for with it. Without this, a queued call's promise hangs past the
+ * teardown (#1132); with it, its caller is released by the shutdown's ended signal and the instance's queue is empty
+ * for whatever comes after (a restart loads anew). The tail chain holds the outermost entries, oldest last; a nested
+ * entry's application runs within an outer one's and is covered by dropping the record.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function settleQueuedStandInCalls(slothlet) {
+	const calls = WeakMapMethods.get(PENDING_CALLS, slothlet);
+	if (calls == null) return;
+	for (let entry = calls.tail; entry != null; entry = entry.prev) entry.settle(true);
+	WeakMapMethods.delete(PENDING_CALLS, slothlet);
+}
+
+/**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
  * it loads, and is given only the bindings it uses; anyone else is refused (see `ownBindingsRefusal` in
  * `helpers/instance-imports`).
@@ -2089,6 +2106,7 @@ export function internals(consumer) {
 				releaseModuleMakers,
 				releaseStandInChanges,
 				settleStandInChanges,
+				settleQueuedStandInCalls,
 				frameworkWrite,
 				rootProxy,
 				treeWrites,

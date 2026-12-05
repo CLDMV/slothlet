@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T02:36:57-08:00 (1796467017)
+ *	@Last modified time: 2026-12-05T04:40:22-08:00 (1796474422)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -157,9 +157,7 @@ const PENDING_CALLS = new WeakMap();
  * @returns {void}
  * @private
  */
-function flushDeferredChanges(entry) {
-	const deferred = entry.deferred;
-	entry.deferred = [];
+function flushDeferredChanges(deferred) {
 	for (let ofIndex = 0, ofList = deferred; ofIndex < ofList.length; ofIndex++) {
 		const { holder, change } = ofList[ofIndex];
 		const pending = holder.____slothletInternal.pendingChanges;
@@ -901,10 +899,18 @@ export function WaitingLayer(Base) {
 								// Read for a run: what the read settles with is handed to it as the run is handed a value it reads
 								// (see helpers/run-snapshot), not as the instance holds it now.
 								const runSnap = anyRunOpen() ? (runningRecord(wrapper.____slothlet)?.snap ?? null) : null;
+								// A load this await waits on settles with the instance's shutdown instead of hanging past a teardown
+								// that will never finish it (#1132), as a call's load does (see ___applyLoaded's ___awaitLoad).
+								const ___endedSignal = wrapper.____slothlet.___endedSignal;
+								const ___awaitLoad = (promise) =>
+									new Promise((resolve, reject) => {
+										PromiseMethods.then(promise, resolve, reject);
+										PromiseMethods.then(___endedSignal, resolve, reject);
+									});
 								const waitingProxy_thenResolve = async () => {
 									// Ensure materialization completes
 									if (!wrapper.____slothletInternal.state.materialized) {
-										await wrapper.___materialize();
+										await ___awaitLoad(wrapper.___materialize());
 									}
 
 									// Walk propChain through wrapper/impl to resolve the value
@@ -965,7 +971,7 @@ export function WaitingLayer(Base) {
 												current = _childW;
 												// Ensure child is materialized too
 												if (current.____slothletInternal.mode === "lazy" && !current.____slothletInternal.state.materialized) {
-													await current.___materialize();
+													await ___awaitLoad(current.___materialize());
 												}
 												continue;
 											}
@@ -1387,14 +1393,17 @@ export function WaitingLayer(Base) {
 								done: ___done,
 								settled: false,
 								deferred: [],
-								settle: () => {
+								settle: (___skipFlush) => {
 									if (___settled) return;
 									___settled = true;
 									___entry.settled = true;
 									___calls.pending--;
 									// The changes queued through stand-ins while this call was waiting apply now, after it and before
 									// whatever waits for it (#1132): the next call's application awaits `done`, which resolves below.
-									flushDeferredChanges(___entry);
+									// A shutdown takes the entry without them: the instance is going away, and its nodes with it.
+									const ___waiting = ___entry.deferred;
+									___entry.deferred = [];
+									if (___skipFlush !== true) flushDeferredChanges(___waiting);
 									___settle();
 								}
 							};
@@ -1403,7 +1412,7 @@ export function WaitingLayer(Base) {
 							if (___calls.depth === 0) ___calls.tail = ___entry;
 						}
 						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke, ___entry);
-						if (___entry !== null)
+						if (___entry !== null) {
 							// A body that comes back without running the chain's end (a chain that reaches no callable, a refused
 							// caller) settles its entry here; one that hangs on the call's own promise was settled by its invoke.
 							ownReaction(
@@ -1412,6 +1421,15 @@ export function WaitingLayer(Base) {
 								() => ___entry.settle(),
 								() => ___entry.settle()
 							);
+							// A queued call the instance never applies rejects with `INSTANCE_SHUT_DOWN` at shutdown instead of
+							// hanging past the teardown (#1132): the shutdown rejects the signal, and the application it beat
+							// settles on its own or keeps no one waiting.
+							const ___queuedSignal = wrapper.____slothlet.___endedSignal;
+							return new Promise((resolve, reject) => {
+								ownReaction(PrototypeFunctions.Promise.then, ___cell.outer, resolve, reject);
+								PromiseMethods.then(___queuedSignal, resolve, reject);
+							});
+						}
 						return ___cell.outer;
 					},
 					/**
@@ -1536,6 +1554,15 @@ export function WaitingLayer(Base) {
 						// after the caller's frames were read, so the wait cannot lose who made the call.
 						if (___entry !== null && ___entry.prev !== null) await ___entry.prev.done;
 
+						// A load this call waits on settles with the instance's shutdown instead of hanging past a teardown that
+						// will never finish it (#1132): the shutdown rejects the signal, and a load it beat settles or rejects
+						// on its own, which the reactions here keep from reporting unhandled.
+						const ___endedSignal = wrapper.____slothlet.___endedSignal;
+						const ___awaitLoad = (promise) =>
+							new Promise((resolve, reject) => {
+								PromiseMethods.then(promise, resolve, reject);
+								PromiseMethods.then(___endedSignal, resolve, reject);
+							});
 						if (
 							wrapper.____slothletInternal.mode === "lazy" &&
 							!wrapper.____slothletInternal.state.materialized &&
@@ -1545,7 +1572,7 @@ export function WaitingLayer(Base) {
 								key: "DEBUG_MODE_WAITING_APPLY_MATERIALIZE",
 								apiPath: wrapper.____slothletInternal.apiPath
 							});
-							await wrapper.___materialize();
+							await ___awaitLoad(wrapper.___materialize());
 							wrapper.____slothlet.debug("wrapper", {
 								key: "DEBUG_MODE_WAITING_APPLY_MATERIALIZED",
 								apiPath: wrapper.____slothletInternal.apiPath
@@ -1559,12 +1586,12 @@ export function WaitingLayer(Base) {
 							// We MUST await the existing materialization promise before walking the chain.
 							// materializationPromise is always set when inFlight=true; the else branch is an unreachable defensive fallback.
 							if (wrapper.____slothletInternal.materializationPromise) {
-								await wrapper.____slothletInternal.materializationPromise;
+								await ___awaitLoad(wrapper.____slothletInternal.materializationPromise);
 								// materializationPromise is always present when inFlight=true; the else path is an unreachable defensive fallback.
 								/* v8 ignore start */
 							} else {
 								// No promise but inFlight - spin until materialized or error
-								await wrapper.___materialize();
+								await ___awaitLoad(wrapper.___materialize());
 							}
 							/* v8 ignore stop */
 						}
@@ -1641,7 +1668,7 @@ export function WaitingLayer(Base) {
 									// ___materialize() is always callable and inFlight is always false here; the else path is dead.
 									/* v8 ignore else */
 									if (!state.inFlight && typeof current.___materialize === "function") {
-										await current.___materialize();
+										await ___awaitLoad(current.___materialize());
 									}
 									// While body only runs if ___materialize() doesn't synchronously set materialized;
 									// in all tests it completes before the while condition re-evaluates.
@@ -1655,7 +1682,7 @@ export function WaitingLayer(Base) {
 												prop: String(prop)
 											});
 										}
-										await new Promise((resolve) => scheduleMacrotask(resolve, undefined, wrapper.____clock));
+										await ___awaitLoad(new Promise((resolve) => scheduleMacrotask(resolve, undefined, wrapper.____clock)));
 									}
 									/* v8 ignore stop */
 								}
