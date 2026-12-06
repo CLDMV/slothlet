@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:05-08:00 (1795869065)
+ *	@Last modified time: 2026-12-05T22:38:50-08:00 (1796539130)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -89,6 +89,7 @@ export const TEST_DIRS = {
 	API_TEST_PERMISSIONS: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_permissions`),
 	API_TEST_EXPORT_SHADOW: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_export_shadow`),
 	API_TEST_FUNCTION_MEMBERS: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_function_members`),
+	API_TEST_EMITTER_LISTENERS: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_emitter_listeners`),
 	API_TEST_PERMISSION_PRINCIPALS: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_permission_principals`),
 	API_TEST_EVENTS: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_events`),
 	API_TEST_CROSS_INSTANCE: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_cross_instance`),

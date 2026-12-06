@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-03T03:09:36-08:00 (1796296176)
+ *	@Last modified time: 2026-12-06T03:44:39-08:00 (1796557479)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -98,7 +98,7 @@ const {
 	viewConstructor
 } = brandRecordInternals("lib/handlers/unified-wrapper/views");
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/views");
-const { markCallerLocked, isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/views");
+const { markCallerLocked, isCallerLocked, registeredOwnerOf } = callerPinningInternals("lib/handlers/unified-wrapper/views");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -1233,6 +1233,9 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 		view: null,
 		parent: through === undefined ? null : new WeakRef(through)
 	};
+	// The view's own record, reachable where the handler's local `record` names the receiver's instead (see the `apply`
+	// trap's listener-table answer, #700).
+	const viewRecord = record;
 	// A shadow of the same kind, so the view calls, constructs, and answers `Array.isArray` as the value does,
 	// and carries no fixed member the value lacks.
 	let shadow;
@@ -1559,6 +1562,9 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 				(result === receiver || (WeakMapMethods.get(CROSSINGS, result)?.original ?? result) === behind)
 			)
 				return thisArg;
+			// What an emitter's listener-table readers hand back is held to the rules as its code members are (#700).
+			const answered = emitterListenerAnswer(viewRecord, receiver, result);
+			if (answered !== result) return answered;
 			return selfViewResult(result, who());
 		},
 		construct(_, args, newTarget) {
@@ -2728,6 +2734,67 @@ function sameModule(a, b) {
 	if (a === b) return true;
 	const left = moduleKey(a);
 	return left !== null && left === moduleKey(b) && a.____slothlet === b.____slothlet;
+}
+
+/**
+ * What an emitter node's `listeners()` / `rawListeners()` hand a module reader back (#700): the table they read holds
+ * the code of whoever registered each listener, so the answer is held to the rules as the node's other code members
+ * are. Each listener whose registering module the instance recorded is handed to the reader as a call of that
+ * module's node decides it — the reader's own among them, as it may call its own node — and one no module of the
+ * instance recorded as registering (the host's, one registered outside any call, one another instance's) as the
+ * table holds it. Nothing changes for the host, with the permission system off, or for a member read that is not one
+ * of the two readers.
+ * @param {{slothlet: object, reader: object, parts: string[]}} record - The member view's own record.
+ * @param {*} receiver - The value the method ran on.
+ * @param {*} result - What the method returned.
+ * @returns {*} The answer as the reader gets it, or what the method returned when nothing is held.
+ * @private
+ */
+function emitterListenerAnswer(record, receiver, result) {
+	if (!Arrays.isArray(result)) return result;
+	if (!EventEmitter || typeof receiver !== "object" || !inherits(receiver, EventEmitter)) return result;
+	const { slothlet, reader } = record;
+	const permissionManager = slothlet?.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled() || !reader?.____slothletInternal) return result;
+	const parts = record.parts;
+	const name = parts.length === 0 ? null : parts[parts.length - 1];
+	if (name !== "listeners" && name !== "rawListeners") return result;
+	// A listener whose registering module is not held to the reader here stays as the table holds it; only a decision
+	// replaces one, so an answer that holds nothing to decide is handed as it is. The record is the first module of
+	// the instance to register the function, found through what the entry answers through (a wrapped listener's
+	// `____slothletOriginal`, a once wrapper's alike).
+	for (let ofIndex = 0, ofList = result; ofIndex < ofList.length; ofIndex++) {
+		const entry = ofList[ofIndex];
+		if (typeof entry !== "function") continue;
+		if (registeredOwnerOf(entry, slothlet) ?? registeredOwnerOf(entry.____slothletOriginal, slothlet))
+			return heldListenerAnswer(record, result);
+	}
+	return result;
+}
+
+/**
+ * The answer {@link emitterListenerAnswer} hands a reader one of whose listener reads is held: each listener whose
+ * registering module is not of the instance is the function itself, and every other one is the function itself while
+ * the reader may call the node that registered it — the reader's own among them, as it may call its own node — and a
+ * stand-in every use of which is checked as a call of that node otherwise (#700).
+ * @param {{slothlet: object}} record - The member view's own record.
+ * @param {Array<*>} result - What the method returned.
+ * @returns {Array<*>} The answer.
+ * @private
+ */
+function heldListenerAnswer(record, result) {
+	const { slothlet } = record;
+	return mapList(result, (entry) => {
+		if (typeof entry !== "function") return entry;
+		const owner = registeredOwnerOf(entry, slothlet) ?? registeredOwnerOf(entry.____slothletOriginal, slothlet);
+		if (!owner) return entry;
+		try {
+			enforceCodeMember(owner, entry, null);
+		} catch {
+			return checkedStandIn(() => enforceCodeMember(owner, entry, null), entry);
+		}
+		return entry;
+	});
 }
 
 /**
