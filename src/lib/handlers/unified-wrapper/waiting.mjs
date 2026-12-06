@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T19:59:01-08:00 (1796529541)
+ *	@Last modified time: 2026-12-06T04:56:45-08:00 (1796561805)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { handBack, ownReaction } from "#helpers/promise-context";
+import { handBack, joinClass, joinedRejects, ownReaction } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
@@ -1515,18 +1515,35 @@ export function WaitingLayer(Base) {
 							// A queued call the instance never applies rejects with `INSTANCE_SHUT_DOWN` at shutdown instead of
 							// hanging past the teardown (#1132): the call waits on its application and on the instance's end
 							// through a registration the shutdown settles, and the application it beat settles on its own or
-							// keeps no one waiting. This forwarding is the application's own promise's only reaction, and the
-							// caller's await is the queued promise's only one: the engine reads a suspended application's
-							// caller off the promise chain, promise by promise, and a second reaction on either one stops that
-							// read before it reaches the caller. The registration is released by a reaction on the forwarding's
-							// own promise — settled when the application's is, and on no chain the engine reads a caller off —
-							// so a call still waiting keeps its registration and one that settled holds nothing of the instance.
+							// keeps no one waiting. While the application is suspended, the forwarding is the application's
+							// own promise's only reaction, and the caller's await is the queued promise's only one: the
+							// engine reads a suspended application's caller off the promise chain, promise by promise, and
+							// a second reaction on either one stops that read before it reaches the caller. Once the
+							// application has settled, the class may quiet the application's promise with a no-op reaction
+							// of its own when the queued promise took the reporter role and the class is still unhandled
+							// (see joinedRejects) — it can only land at or after the application's rejection, so no read of
+							// a suspended caller is left for it to stop. The registration is released by a reaction on the
+							// forwarding's own promise — settled when the application's is, and on no chain the engine reads
+							// a caller off — so a call still waiting keeps its registration and one that settled holds
+							// nothing of the instance.
 							let ___queuedReject = null;
 							let ___forwarded = null;
 							const ___queued = new Promise((resolve, reject) => {
 								___queuedReject = reject;
-								___forwarded = ownReaction(PrototypeFunctions.Promise.then, ___cell.outer, resolve, reject);
+								___forwarded = ownReaction(PrototypeFunctions.Promise.then, ___cell.outer, resolve, (reason) => {
+									// The queued promise joins the application's promise's class (see promise-context,
+									// "Handled call promises"): the class's reporter role and the quieting of its members
+									// are what decide whether the rejection the caller holds reports, as the one promise
+									// plain JavaScript would report on (#745). The class is told here, before the queued
+									// promise rejects, so its members are quieted with the class's own reaction rather
+									// than one reported unhandled. The rejection is still handed on through the queued
+									// promise's own `reject` — the engine reads a suspended application's caller along
+									// the resolution, and a wrapper in `resolve`'s place stops that read (#1163).
+									joinedRejects(___cell.outer, ___queued, reason);
+									reject(reason);
+								});
 							});
+							joinClass(___cell.outer, ___queued);
 							const ___unregister = wrapper.____slothlet.___registerEndedWaiter({ promise: ___queued, reject: ___queuedReject });
 							ownReaction(PrototypeFunctions.Promise.then, ___forwarded, ___unregister, ___unregister);
 							return ___queued;
