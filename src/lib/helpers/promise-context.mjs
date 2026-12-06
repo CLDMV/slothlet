@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T18:29:25-08:00 (1796264965)
+ *	@Last modified time: 2026-12-06T04:56:52-08:00 (1796561812)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -765,6 +765,24 @@ export function ownAwaitable(source, outer) {
 export function joinClass(source, member) {
 	if (typeof IS_PROMISE !== "function" || !IS_PROMISE(member)) return;
 	runtime_join(source, member);
+}
+
+/**
+ * A member {@link joinClass} joined to `source`'s class rejects with what `source` rejected with: quieted when the
+ * class is handled or another member of it is the reporter, left to report when it is the reporter of a class nobody
+ * handled, and reported as any promise when the rejection is its own. Told by whoever settles the member with
+ * `source`'s settlement through the member's own `reject` — told before it rejects, so a member the class holds quiet
+ * never reports (see {@link runtime_memberRejects}).
+ * @param {*} source - The promise (or one of slothlet's views over one) whose class the member joined.
+ * @param {Promise<*>} member - The member.
+ * @param {*} reason - What it rejects with.
+ * @returns {void}
+ * @internal
+ * @example
+ * joinedRejects(cell.outer, queued, reason);
+ */
+export function joinedRejects(source, member, reason) {
+	runtime_memberRejects(member, runtime_rejectedFromClass(source, reason));
 }
 
 /**
