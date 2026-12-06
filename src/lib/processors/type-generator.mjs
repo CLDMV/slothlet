@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:53:05-08:00 (1796025185)
+ *	@Last modified time: 2026-12-06T06:10:49-08:00 (1796566249)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,7 @@ import { SlothletError } from "#errors";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { docLinesFor } from "#processors/type-docs";
+import { isRuntimeAssigned } from "#processors/type-runtime-assignments";
 import {
 	ArrayMethods,
 	Arrays,
@@ -43,6 +44,7 @@ import {
 	regExpReplace,
 	Set,
 	setFrom,
+	setToArray,
 	SetMethods,
 	splitText,
 	StringMethods
@@ -115,7 +117,11 @@ export async function generateTypes(api, options) {
 		ownership: findOwnership(api),
 		routineNames: findRoutineNames(api),
 		outputDir,
-		docs: options.includeDocumentation !== false ? new Map() : null
+		docs: options.includeDocumentation !== false ? new Map() : null,
+		// Per-generation scan of the leaves' sources for members their modules assign onto their exports at
+		// runtime (#975): filePath → dotted export path → assigned member keys, or `null` for a file that
+		// could not be read.
+		assignments: new Map()
 	};
 
 	// Describe the api, then render it.
@@ -233,10 +239,12 @@ function findRoutineNames(api) {
  * @param {string} apiPath - Dotted path of `value` ("" at the root).
  * @param {object} context - Shared generation state (`ownership`, `routineNames`, `outputDir`).
  * @param {Set<*>} ancestors - Values on the current descent path (cycle guard).
+ * @param {boolean} [runtime=false] - The level sits under a member assigned at runtime, so its members are
+ *   typed from the values they hold, not from any export reference.
  * @returns {Array<{key: string, type: string, comment: (string|null), docs?: (string[]|null)}>} One entry per member.
  * @private
  */
-function describeMembers(value, apiPath, context, ancestors) {
+function describeMembers(value, apiPath, context, ancestors, runtime = false) {
 	if (!value || (typeof value !== "object" && typeof value !== "function")) {
 		return [];
 	}
@@ -252,7 +260,7 @@ function describeMembers(value, apiPath, context, ancestors) {
 				continue;
 			}
 			const childPath = apiPath ? `${apiPath}.${key}` : key;
-			listPush(members, { key, ...describeNode(value[key], childPath, context, ancestors) });
+			listPush(members, { key, ...describeNode(value[key], childPath, context, ancestors, runtime) });
 		}
 		return members;
 	} finally {
@@ -266,12 +274,39 @@ function describeMembers(value, apiPath, context, ancestors) {
  * @param {string} apiPath - Dotted api path of the node.
  * @param {object} context - Shared generation state.
  * @param {Set<*>} ancestors - Cycle guard.
+ * @param {boolean} [runtime=false] - The node sits under a member assigned at runtime, so it is typed from
+ *   the values it holds, not from any export reference.
  * @returns {{type: string, comment: (string|null), docs: (string[]|null)}} The type, plus a comment when it needs
  *   one and the export's JSDoc lines when documentation is on.
  * @private
  */
-function describeNode(value, apiPath, context, ancestors) {
-	const origin = context.ownership?.getOrigin(apiPath) ?? null;
+function describeNode(value, apiPath, context, ancestors, runtime = false) {
+	let origin = runtime ? null : (context.ownership?.getOrigin(apiPath) ?? null);
+	if (!runtime && (!origin || !origin.exportPath) && StringMethods.indexOf(apiPath, ".") !== -1) {
+		// A member slothlet records no export path for at its own path — a null or undefined value has no
+		// identity to register, or its entry is a value-less marker — is still judged against the export
+		// its parent came from, so a member assigned onto it at runtime is typed from its value rather
+		// than left unrecorded (#975).
+		const parent = context.ownership?.getOrigin(StringMethods.slice(apiPath, 0, StringMethods.lastIndexOf(apiPath, "."))) ?? null;
+		if (parent?.exportPath) {
+			origin = {
+				filePath: parent.filePath,
+				exportPath: concatLists(parent.exportPath, [StringMethods.slice(apiPath, StringMethods.lastIndexOf(apiPath, ".") + 1)])
+			};
+		}
+	}
+	if (runtime || isRuntimeAssigned(origin, context.assignments, context.ownership)) {
+		// A member the module assigned onto its export after the literal that declares it (#975): the
+		// export's declared type does not describe it — TypeScript does not expand a `const` object
+		// binding with later property assignments — so `typeof import(…)["settings"]["b"]` would not
+		// even resolve. The member is typed from the value it holds instead.
+		const fromValue = runtimeValueType(value, apiPath, context, ancestors);
+		if (fromValue) return { type: fromValue, comment: null };
+		return {
+			type: "unknown",
+			comment: "Assigned onto the export at runtime: not part of its declared type, and its value carries no type of its own."
+		};
+	}
 	const base = originType(origin, context);
 	const isComposite = (typeof value === "object" && value !== null) || typeof value === "function";
 
@@ -281,7 +316,7 @@ function describeNode(value, apiPath, context, ancestors) {
 		if (StringMethods.indexOf(apiPath, ".") === -1 && typeof value === "function" && SetMethods.has(context.routineNames, apiPath)) {
 			return { type: "(...args: unknown[]) => Promise<unknown>", comment: `Routine cascade: runs every \`${apiPath}\` contribution.` };
 		}
-		const children = isComposite ? describeMembers(value, apiPath, context, ancestors) : [];
+		const children = isComposite ? describeMembers(value, apiPath, context, ancestors, runtime) : [];
 		if (children.length > 0) {
 			const comment = typeof value === "function" ? "Callable with no module origin: only its members are typed." : null;
 			return { type: renderObject(children, 1), comment };
@@ -290,9 +325,10 @@ function describeNode(value, apiPath, context, ancestors) {
 	}
 
 	// A member the base type already describes (it is that export's own property) is not repeated;
-	// the rest — members merged onto an export from elsewhere — are added to it.
-	const children = isComposite ? describeMembers(value, apiPath, context, ancestors) : [];
-	const extra = filterList(children, (child) => !isCoveredBy(origin, context.ownership.getOrigin(`${apiPath}.${child.key}`)));
+	// the rest — members merged onto an export from elsewhere, or assigned onto it at runtime — are
+	// added to it.
+	const children = isComposite ? describeMembers(value, apiPath, context, ancestors, runtime) : [];
+	const extra = filterList(children, (child) => !isCoveredBy(origin, context.ownership.getOrigin(`${apiPath}.${child.key}`), context));
 	const docs = nodeDocs(origin, context);
 	if (extra.length === 0) {
 		return { type: base, comment: null, docs };
@@ -310,17 +346,96 @@ function describeNode(value, apiPath, context, ancestors) {
 }
 
 /**
- * Whether a child's origin is exactly the parent export's own property of the same name.
+ * The type of a value a module assigned onto its export at runtime, when the value itself gives one: a
+ * primitive widens to its language type, and a plain object or an array of them renders from its
+ * members. Anything else (a function, a class instance, a `Map`, …) carries no type to copy — the
+ * caller emits `unknown` for it.
+ * @param {*} value - The assigned value.
+ * @param {string} apiPath - Dotted api path of the value.
+ * @param {object} context - Shared generation state.
+ * @param {Set<*>} ancestors - Cycle guard.
+ * @returns {string|null} The type expression, or `null` when the value gives none.
+ * @private
+ */
+function runtimeValueType(value, apiPath, context, ancestors) {
+	if (value === null) return "null";
+	switch (typeof value) {
+		case "number":
+			return "number";
+		case "string":
+			return "string";
+		case "boolean":
+			return "boolean";
+		case "undefined":
+			return "undefined";
+		case "bigint":
+			return "bigint";
+		case "symbol":
+			return "symbol";
+	}
+	if (Arrays.isArray(value)) {
+		// An array holding itself: reading its element through the live api overflows in the wrapper's
+		// apiPath chain before the walk reaches here (a pre-existing wrapper recursion, on the unmodified
+		// branch too), so no composed api reaches this guard today. It is defensive for a tree composed by
+		// another road.
+		/* v8 ignore next */
+		if (SetMethods.has(ancestors, value)) return "unknown";
+		SetMethods.add(ancestors, value);
+		try {
+			// An element the declaration can name with a single-line type is kept (a primitive, an array of
+			// primitives); a plain object renders across lines, which a union cannot carry, so it is
+			// `unknown`.
+			const kinds = setFrom(
+				filterList(
+					mapList(value, (element) => {
+						const type = runtimeValueType(element, apiPath, context, ancestors);
+						return type && StringMethods.indexOf(type, "\n") === -1 ? type : "unknown";
+					}),
+					Boolean
+				)
+			);
+			if (kinds.size === 0 || SetMethods.has(kinds, "unknown")) return "unknown[]";
+			const union = ArrayMethods.join(setToArray(kinds), " | ");
+			return kinds.size === 1 ? `${union}[]` : `(${union})[]`;
+		} finally {
+			SetMethods.delete(ancestors, value);
+		}
+	}
+	if (isPlainObject(value)) {
+		return renderObject(describeMembers(value, apiPath, context, ancestors, true), 1);
+	}
+	return null;
+}
+
+/**
+ * Whether a value is a plain object: created by an object literal, or with no prototype.
+ * @param {*} value - The value.
+ * @returns {boolean} True for a plain object.
+ * @private
+ */
+function isPlainObject(value) {
+	if (typeof value !== "object" || value === null) return false;
+	const prototype = Objects.getPrototypeOf(value);
+	return prototype === Objects.prototype || prototype === null;
+}
+
+/**
+ * Whether a child's origin is exactly the parent export's own property of the same name, and not one
+ * the module assigned onto the export at runtime (#975) — that one is not part of the export's
+ * declared type, so the parent's reference does not describe it.
  * @param {object} parentOrigin - The parent node's origin (with an exportPath).
  * @param {object|null} childOrigin - The child's origin.
+ * @param {object} context - Shared generation state (`assignments`, `ownership`).
  * @returns {boolean} True when the parent's type already describes the child.
  * @private
  */
-function isCoveredBy(parentOrigin, childOrigin) {
+function isCoveredBy(parentOrigin, childOrigin, context) {
 	if (!childOrigin?.exportPath || childOrigin.filePath !== parentOrigin.filePath) return false;
 	const parentPath = parentOrigin.exportPath;
 	const childPath = childOrigin.exportPath;
-	return childPath.length === parentPath.length + 1 && ArrayMethods.every(parentPath, (segment, index) => segment === childPath[index]);
+	const covered =
+		childPath.length === parentPath.length + 1 && ArrayMethods.every(parentPath, (segment, index) => segment === childPath[index]);
+	return covered && !isRuntimeAssigned(childOrigin, context.assignments, context.ownership);
 }
 
 /**
