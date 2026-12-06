@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T22:00:33-08:00 (1796536833)
+ *	@Last modified time: 2026-12-06T00:28:31-08:00 (1796545711)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,4 +30,13 @@ import { self } from "@cldmv/slothlet/runtime";
 export async function roundTrip() {
 	const x = await new self.victim.v.Account();
 	return (await self.victim.v.echo(x)) === x;
+}
+
+/**
+ * Have the class's own file make a fresh instance and hand it back, for the contrast that an instance the caller did
+ * not hand in still comes back with its context-preserving wrapper (#328).
+ * @returns {Promise<object>} An instance the maker did not make and did not hand in.
+ */
+export async function carry() {
+	return self.victim.v.make();
 }
