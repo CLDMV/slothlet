@@ -2289,6 +2289,17 @@ export function carriesCallerCode(thisArg, args, slothlet = null) {
 }
 
 /**
+ * The arguments of a call as its caller handed them, by the list the call's code receives (#1026), or null when none
+ * was recorded. Read at call time, so it answers whoever registered the finder (see {@link callerHeldCode}).
+ * @param {ArrayLike<*>|null} args - The list the call's code receives.
+ * @returns {ArrayLike<*>|null} The arguments as handed, or null.
+ * @internal
+ */
+function handedCallArguments(args) {
+	return handedArguments(args);
+}
+
+/**
  * The api nodes whose own leaf functions a call is handed as values (#597): a receiver or an argument that is a leaf
  * function slothlet wraps — imported raw from its file instead of read from `self` — or one held in plain data the
  * call is handed, within the instance's `permissions.search` ({@link searchDepth}, {@link searchProperties}). A leaf
@@ -6497,6 +6508,7 @@ export function internals(consumer) {
 		fileNodes,
 		forgetInstanceScripts,
 		frameDefiner,
+		handedCallArguments,
 		handedLeafFunctions,
 		isLeafFileFunction,
 		leafOfCopy,

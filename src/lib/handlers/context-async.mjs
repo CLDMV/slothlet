@@ -89,7 +89,8 @@ import {
 	listPush
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-const { runtime_wrapClassInstance } = classInstanceWrapperInternals("lib/handlers/context-async");
+
+const { runtime_unwrapClassInstance, runtime_wrapClassInstance } = classInstanceWrapperInternals("lib/handlers/context-async");
 const { setApiContextChecker, setListenerFlow } = eventemitterContextInternals("lib/handlers/context-async");
 const trustedRootOwn = trustedRootInternals("lib/handlers/context-async");
 
@@ -129,8 +130,16 @@ function currentJobResource() {
 	}
 }
 const { buildCapturedFlowStore } = trustedRootOwn;
-const { attributeResult, enterCall, ownReceiver, resolveSupplier, runningOutsideFlow, sampleStoreScripts, scopeEnteredByCode } =
-	framePlacementInternals("lib/handlers/context-async");
+const {
+	attributeResult,
+	enterCall,
+	handedCallArguments,
+	ownReceiver,
+	resolveSupplier,
+	runningOutsideFlow,
+	sampleStoreScripts,
+	scopeEnteredByCode
+} = framePlacementInternals("lib/handlers/context-async");
 
 /**
  * Marks the stand-in store {@link AsyncContextManager} hands code that entered a flow by itself when no single leaf
@@ -2073,10 +2082,10 @@ export class AsyncContextManager {
 					// error contract pinned by sync-leaf-error-propagation (#252).
 					if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
 						return ownDerive(result, (value) =>
-							this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost)
+							this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost, held, args)
 						);
 					}
-					return this.#wrapClassInstanceResult(attributed(result), instanceID, executionStore.currentWrapper, callerIsHost);
+					return this.#wrapClassInstanceResult(attributed(result), instanceID, executionStore.currentWrapper, callerIsHost, held, args);
 				} catch (error) {
 					// Rethrow framework errors directly so they propagate with their original code.
 					// rawErrors also opts out non-SlothletError throws so framework callbacks keep
@@ -2105,10 +2114,10 @@ export class AsyncContextManager {
 				// error contract pinned by sync-leaf-error-propagation (#252).
 				if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
 					return ownDerive(result, (value) =>
-						this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost)
+						this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost, held, args)
 					);
 				}
-				return this.#wrapClassInstanceResult(attributed(result), instanceID, executionStore.currentWrapper, callerIsHost);
+				return this.#wrapClassInstanceResult(attributed(result), instanceID, executionStore.currentWrapper, callerIsHost, held, args);
 			} catch (error) {
 				// Rethrow framework errors directly so they propagate with their original code.
 				// rawErrors also opts out non-SlothletError throws so framework callbacks keep
@@ -2135,9 +2144,13 @@ export class AsyncContextManager {
 	 * @param {string} instanceID - Instance whose context the value belongs to.
 	 * @param {Object} [currentWrapper] - Wrapper of the creating module (caller identity for later self.* calls).
 	 * @param {boolean} [callerIsHost=false] - Whether the host made the call (see {@link attributeResult}).
+	 * @param {WeakSet<object>|null} [held=null] - What the caller handed the call, as it holds it (#1026); null when the
+	 *   permission system did not compute it for the call.
+	 * @param {ArrayLike<*>|null} [args=null] - The call's arguments, from which the caller-held set is read when `held`
+	 *   is null (see {@link callerHeldCode}).
 	 * @returns {*} A context-preserving proxy for a class instance, otherwise `value` unchanged.
 	 */
-	#wrapClassInstanceResult(value, instanceID, currentWrapper, callerIsHost = false) {
+	#wrapClassInstanceResult(value, instanceID, currentWrapper, callerIsHost = false, held = null, args = null) {
 		// A prototype of a module's class is no instance (#667): the host is handed the object itself, as the live runtime
 		// hands it, its handle included; a module gets it as it was handed on, the object itself or its handle.
 		if (currentWrapper && value !== null && typeof value === "object" && isHostPrototype(currentWrapper, value))
@@ -2147,6 +2160,26 @@ export class AsyncContextManager {
 			// A class instance a module made runs as that module, as everything else it hands out does; one handed to
 			// the module comes back as itself (#597).
 			if (currentWrapper && handsOutAsModule(currentWrapper)) return attributeResult(currentWrapper, value, callerIsHost);
+			// What the caller handed the call and gets back is its value as it handed it (#1026): the caller already holds
+			// it, so handing back a second wrapper of it would break plain JavaScript's identity (#1121). The caller-held
+			// set is known when the permission system computed it for the call; with the system off the call's arguments
+			// are the caller's own values, so they are read here, once, on the path that would otherwise wrap.
+			const callers = held ?? callerHeldCode(args, currentWrapper?.____slothlet ?? null);
+			if (callers !== null) {
+				if (WeakSetMethods.has(callers, value)) return value;
+				// A context wrapper (#328) the caller handed in reaches the class's own module as the instance behind it (see
+				// `___ownInstances`), so what the call returns of that instance is the wrapper the caller holds, as handing
+				// the wrapper over and getting it back would (#1121).
+				const asHanded = args === null || typeof args !== "object" ? null : handedCallArguments(args);
+				if (asHanded !== null) {
+					for (let index = 0, count = asHanded.length ?? 0; index < count; index++) {
+						const form = asHanded[index];
+						if (form === null || typeof form !== "object") continue;
+						const behind = runtime_unwrapClassInstance(form);
+						if (behind !== form && behind === value) return form;
+					}
+				}
+			}
 			// Otherwise 3.23.0's context wrapper (#328): each method runs as its creator, under the caller running it as its
 			// ceiling, so it grants nothing (#726).
 			const instanceCache = new WeakMap();
