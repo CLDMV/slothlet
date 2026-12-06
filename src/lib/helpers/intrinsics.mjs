@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:31:43-08:00 (1796106703)
+ *	@Last modified time: 2026-12-05T21:11:58-08:00 (1796533918)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2633,5 +2633,33 @@ export function mapFrom(entries) {
 	for (let i = 0; i < entries.length; i++) MapMethods.set(map, entries[i][0], entries[i][1]);
 	return map;
 }
+
+/**
+ * Make the engine take a prototype back into fast mode (the toFastProperties idiom, the same construct
+ * `helpers/builtins-registry` runs after it redefines a prototype's members): taking the prototype as a fresh
+ * function's `prototype` and constructing once asks the engine to re-take it as a prototype, and for a prototype it
+ * took to dictionary mode that re-take is back into fast mode.
+ * @param {object} proto - The prototype.
+ * @returns {void}
+ * @private
+ */
+function reoptimize(proto) {
+	try {
+		const Shape = function () {};
+		Shape.prototype = proto;
+		new Shape();
+	} catch {
+		// An engine without the effect, or a host that can't be a prototype: nothing to do.
+	}
+}
+
+// The engine installs `Date.prototype.toTemporalInstant` lazily (V8 14 and newer): the member is stored as a native
+// accessor until the first read of its value or its descriptor, and that first read — the registry's snapshot of the
+// family's members, or the sweeps above where there is no registry this copy can use — installs the function and takes
+// the whole prototype to dictionary mode, where a member read costs several times what it costs in fast mode. The
+// construct above takes it back, and it is a no-op where the prototype is already fast. It runs for `Date.prototype`
+// only: the same construct takes an already-fast prototype to dictionary mode on some of the others (observed on the
+// `String`, `Number` and `Boolean` prototypes), so it must not run for every prototype the sweeps above touch.
+reoptimize(capturedValue(globalThis, "Date").prototype);
 
 export { NativeJSON as JSON, NativeMath as Math };
