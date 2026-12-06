@@ -3087,7 +3087,14 @@ export class ApiManager extends ComponentBase {
 			// the stack again for every member it describes.
 			const value = readApiMember(parent, key);
 			if (holdsHidden(value)) break;
-			if (value && (typeof value === "object" || typeof value === "function") && !holdsApiMembers(value)) {
+			// A callable node is a leaf value a module composed, not a container: a function another module's
+			// folder merged under holds those members until that module's removal takes them, and emptied of
+			// them it is still the creating module's function (#596) — pruning it as an "empty" ancestor would
+			// take the creator's leaf off the api with what the removed module added. Only a namespace whose
+			// own impl is not callable is an emptied container.
+			const raw = resolveWrapper(value);
+			const callableImpl = Boolean(raw) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(raw.____slothletInternal?.impl);
+			if (value && (typeof value === "object" || typeof value === "function") && !holdsApiMembers(value) && !callableImpl) {
 				// Same as the detach above: a frozen parent answers `false` rather than throwing (#485).
 				this.#beforeRootChange(parent);
 				frameworkWrite(parent, () => Reflect.deleteProperty(parent, key));
