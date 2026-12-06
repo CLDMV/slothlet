@@ -152,7 +152,9 @@ export const TEST_DIRS = {
 	// #653 — writes through a lazy node that has not loaded yet.
 	API_TEST_LAZY_UNLOADED_WRITE: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_lazy_unloaded_write`),
 	// A module file compiling code under its own name as vitest's module runner compiles it.
-	API_TEST_VITEST_RUNNER_COMPILE: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_vitest_runner_compile`)
+	API_TEST_VITEST_RUNNER_COMPILE: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_vitest_runner_compile`),
+	// #1121 — a maker module round-tripping a class instance through the class's own file.
+	API_TEST_1121: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_1121`)
 };
 
 /**

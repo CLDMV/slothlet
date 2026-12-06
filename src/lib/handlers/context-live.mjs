@@ -100,12 +100,13 @@ const { setApiCallerPinner } = callerPinningInternals("lib/handlers/context-live
 const { reinstateSchedulerPatching } = schedulerContextInternals("lib/handlers/context-live");
 const trustedRootOwn = trustedRootInternals("lib/handlers/context-live");
 const { buildCapturedFlowStore, INSTANCE_FLOW, REOPENED_FLOW } = trustedRootOwn;
-const { runtime_wrapClassInstance } = classInstanceWrapperInternals("lib/handlers/context-live");
+const { runtime_unwrapClassInstance, runtime_wrapClassInstance } = classInstanceWrapperInternals("lib/handlers/context-live");
 const {
 	attributeResult,
 	enterCall,
 	createFramePlacer,
 	describeCall,
+	handedCallArguments,
 	resolveSupplier,
 	loadOnStack,
 	ownReceiver,
@@ -3399,9 +3400,11 @@ export class LiveContextManager {
 							attributeResult(currentWrapper, value, callerIsHost, entryCaller, receiver, held),
 							targetInstanceID,
 							creator,
-							callerIsHost
+							callerIsHost,
+							held,
+							args
 						)
-				: (value) => this.#wrapClassInstanceResult(value, targetInstanceID, creator, callerIsHost);
+				: (value) => this.#wrapClassInstanceResult(value, targetInstanceID, creator, callerIsHost, held, args);
 
 		try {
 			let result;
@@ -3529,9 +3532,13 @@ export class LiveContextManager {
 	 * @param {string} instanceID - Instance whose context the value belongs to.
 	 * @param {Object|null} currentWrapper - Wrapper of the creating module.
 	 * @param {boolean} [callerIsHost=false] - Whether the host made the call (see {@link attributeResult}).
+	 * @param {WeakSet<object>|null} [held=null] - What the caller handed the call, as it holds it (#1026); null when the
+	 *   permission system did not compute it for the call.
+	 * @param {ArrayLike<*>|null} [args=null] - The call's arguments, from which the caller-held set is read when `held`
+	 *   is null (see {@link callerHeldCode}).
 	 * @returns {*} The value as the caller gets it.
 	 */
-	#wrapClassInstanceResult(value, instanceID, currentWrapper, callerIsHost = false) {
+	#wrapClassInstanceResult(value, instanceID, currentWrapper, callerIsHost = false, held = null, args = null) {
 		if (value === null || typeof value !== "object") return value;
 		// A prototype of a module's class the host is handed is the object itself (#667): its handle included, which is
 		// otherwise handed on as it is.
@@ -3541,6 +3548,26 @@ export class LiveContextManager {
 		if (currentWrapper && handsOutAsModule(currentWrapper)) return attributeResult(currentWrapper, value, callerIsHost);
 		// Otherwise a module's instance comes back raw in the live runtime: its methods are told by their frames (#726).
 		if (currentWrapper) return value;
+		// What the caller handed the call and gets back is its value as it handed it (#1026): the caller already holds it,
+		// so handing back a second wrapper of it would break plain JavaScript's identity (#1121). Only a call made as the
+		// host reaches here (a module's call comes back raw above), and the host-held set is read from the call's
+		// arguments, once, on the path that would otherwise wrap.
+		const callers = held ?? callerHeldCode(args, null);
+		if (callers !== null) {
+			if (WeakSetMethods.has(callers, value)) return value;
+			// A context wrapper (#328) the caller handed in reaches the class's own module as the instance behind it (see
+			// `___ownInstances`), so what the call returns of that instance is the wrapper the caller holds, as handing
+			// the wrapper over and getting it back would (#1121).
+			const asHanded = args === null || typeof args !== "object" ? null : handedCallArguments(args);
+			if (asHanded !== null) {
+				for (let index = 0, count = asHanded.length ?? 0; index < count; index++) {
+					const form = asHanded[index];
+					if (form === null || typeof form !== "object") continue;
+					const behind = runtime_unwrapClassInstance(form);
+					if (behind !== form && behind === value) return form;
+				}
+			}
+		}
 		return runtime_wrapClassInstance(value, this, instanceID, new WeakMap(), undefined);
 	}
 
