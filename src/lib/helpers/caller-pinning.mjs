@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:41-08:00 (1795869041)
+ *	@Last modified time: 2026-12-06T03:44:41-08:00 (1796557481)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,7 +35,18 @@
  * pinner; the async manager leaves it unset and its boundaries pass callbacks through untouched.
  */
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-import { ArrayMethods, FunctionMethods, mapList, Objects, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
+import {
+	ArrayMethods,
+	FunctionMethods,
+	mapList,
+	Map,
+	MapMethods,
+	Objects,
+	WeakMap,
+	WeakMapMethods,
+	WeakSet,
+	WeakSetMethods
+} from "#helpers/intrinsics";
 
 /**
  * Binds a callback to the caller active at registration, or `null` when the runtime does not need it.
@@ -44,6 +55,51 @@ import { ArrayMethods, FunctionMethods, mapList, Objects, WeakSet, WeakSetMethod
  * @private
  */
 let pinner = null;
+
+/**
+ * The module wrapper each listener registered on an emitter runs for, keyed by the function the registering code
+ * passed and then by the instance it was registered on: recorded by whoever resolves the registering caller at that
+ * moment — the live runtime's pinner (see `pinManyFor` in `handlers/context-live`), and, for the async runtime, the
+ * store the registering code acts in (see `runtime_wrapEventListener` in `helpers/eventemitter-context`). What an
+ * emitter's `listeners()` and `rawListeners()` hand a module reader back is held to the rules of the module that
+ * registered each listener (#700), and this is where that module is found.
+ * @type {WeakMap<Function, Map<object, object>>}
+ * @private
+ */
+const registeredOwners = new WeakMap();
+
+/**
+ * Record the module wrapper a listener registered on an emitter runs for, on the function the registering code
+ * passed. The first module of an instance to register a function owns the record of it: one the function was handed
+ * to, registering the same function later, does not take the record over, so what the emitter's `listeners()` hands
+ * back is decided by whose code the listener is, not by the order of registrations (#700).
+ * @param {Function} listener - The listener as the registering code passed it.
+ * @param {object|null} wrapper - The wrapper of the module that registered it, or null for the host's and for code
+ *   no module accounts for.
+ * @returns {void}
+ * @internal
+ */
+export function recordRegisteredOwner(listener, wrapper) {
+	if (typeof listener !== "function" || !wrapper?.____slothletInternal) return;
+	let byInstance = WeakMapMethods.get(registeredOwners, listener);
+	if (!byInstance) WeakMapMethods.set(registeredOwners, listener, (byInstance = new Map()));
+	const instance = wrapper.____slothlet;
+	if (!MapMethods.has(byInstance, instance)) MapMethods.set(byInstance, instance, wrapper);
+}
+
+/**
+ * The module wrapper a listener registered on an emitter runs for (see {@link recordRegisteredOwner}).
+ * @param {Function} listener - The listener as it was registered, or the function the registering code passed read
+ *   back through a wrapper of slothlet's (a wrapped listener's `____slothletOriginal`).
+ * @param {object} slothlet - The instance the listener was registered on.
+ * @returns {object|undefined} The wrapper, or undefined when none was recorded for the instance.
+ * @internal
+ */
+export function registeredOwnerOf(listener, slothlet) {
+	if (typeof listener !== "function" || slothlet === null || slothlet === undefined) return undefined;
+	const byInstance = WeakMapMethods.get(registeredOwners, listener);
+	return byInstance === undefined ? undefined : MapMethods.get(byInstance, slothlet);
+}
 
 /**
  * Register the strategy for binding a callback to whoever scheduled it.
@@ -262,10 +318,10 @@ export function internals(consumer) {
 		])
 	)
 		throw ownBindingsRefusal("lib/helpers/caller-pinning", import.meta.url);
-	if (consumer === "lib/handlers/context-live") return { setApiCallerPinner };
+	if (consumer === "lib/handlers/context-live") return { setApiCallerPinner, recordRegisteredOwner };
 	if (consumer === "lib/builders/api_builder") return { markCallerLocked };
 	if (consumer === "lib/handlers/unified-wrapper/run") return { isCallerLocked };
-	return { markCallerLocked, isCallerLocked };
+	return { markCallerLocked, isCallerLocked, registeredOwnerOf };
 }
 
 /**

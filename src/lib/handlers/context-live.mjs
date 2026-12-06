@@ -96,7 +96,7 @@ import {
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 const { setApiContextChecker } = eventemitterContextInternals("lib/handlers/context-live");
-const { setApiCallerPinner } = callerPinningInternals("lib/handlers/context-live");
+const { setApiCallerPinner, recordRegisteredOwner } = callerPinningInternals("lib/handlers/context-live");
 const { reinstateSchedulerPatching } = schedulerContextInternals("lib/handlers/context-live");
 const trustedRootOwn = trustedRootInternals("lib/handlers/context-live");
 const { buildCapturedFlowStore, INSTANCE_FLOW, REOPENED_FLOW } = trustedRootOwn;
@@ -2129,19 +2129,32 @@ export class LiveContextManager {
 			if (!registration?.wrapper && SetMethods.size(this.#loads)) {
 				const loading = loadOnStack(this.#loads);
 				if (loading !== null)
-					return mapList(listeners, (listener) => (typeof listener === "function" ? pinLoad(listener, loading) : listener));
+					return mapList(listeners, (listener) => {
+						if (typeof listener !== "function") return listener;
+						recordRegisteredOwner(listener, loading.record()?.wrapper ?? null);
+						return pinLoad(listener, loading);
+					});
 			}
 			if (!store) return listeners;
 			const { wrapper, ceiling, inFlight, ambiguous, loading } = registration;
-			if (loading) return mapList(listeners, (listener) => (typeof listener === "function" ? pinLoad(listener, loading) : listener));
+			if (loading)
+				return mapList(listeners, (listener) => {
+					if (typeof listener !== "function") return listener;
+					recordRegisteredOwner(listener, loading.record()?.wrapper ?? null);
+					return pinLoad(listener, loading);
+				});
 			// Registered by the host with nothing in flight: no identity to pin. Unattributable module code: not handed the
 			// host's standing either. Either way the callback still runs in the flow it was registered in, so it never
 			// sees the context of a run() / scope() flow open when it fires.
 			if (ambiguous || (!wrapper && !inFlight))
 				return mapList(listeners, (listener) => (typeof listener === "function" ? carryFlow(listener, store) : listener));
-			return mapList(listeners, (listener) =>
-				typeof listener === "function" ? carryFlow(pinListener(listener, store.instanceID, wrapper, ceiling ?? null), store) : listener
-			);
+			return mapList(listeners, (listener) => {
+				if (typeof listener !== "function") return listener;
+				// What the listener runs for is recorded on the function the code registered, so what the emitter's
+				// `listeners()` hands back is held to the rules of the module that registered each listener (#700).
+				recordRegisteredOwner(listener, wrapper);
+				return carryFlow(pinListener(listener, store.instanceID, wrapper, ceiling ?? null), store);
+			});
 		};
 		/**
 		 * The replacement for one callback that runs it in the flow it was registered in: the store's id is the active
