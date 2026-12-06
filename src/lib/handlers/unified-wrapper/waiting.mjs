@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T15:27:04-08:00 (1796513224)
+ *	@Last modified time: 2026-12-05T19:59:01-08:00 (1796529541)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1512,25 +1512,23 @@ export function WaitingLayer(Base) {
 						}
 						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke, ___entry);
 						if (___entry !== null) {
-							// A body that comes back without running the chain's end (a chain that reaches no callable, a refused
-							// caller) settles its entry here; one that hangs on the call's own promise was settled by its invoke.
-							ownReaction(
-								PrototypeFunctions.Promise.then,
-								___cell.outer,
-								() => ___entry.settle(),
-								() => ___entry.settle()
-							);
 							// A queued call the instance never applies rejects with `INSTANCE_SHUT_DOWN` at shutdown instead of
 							// hanging past the teardown (#1132): the call waits on its application and on the instance's end
 							// through a registration the shutdown settles, and the application it beat settles on its own or
-							// keeps no one waiting.
+							// keeps no one waiting. This forwarding is the application's own promise's only reaction, and the
+							// caller's await is the queued promise's only one: the engine reads a suspended application's
+							// caller off the promise chain, promise by promise, and a second reaction on either one stops that
+							// read before it reaches the caller. The registration is released by a reaction on the forwarding's
+							// own promise — settled when the application's is, and on no chain the engine reads a caller off —
+							// so a call still waiting keeps its registration and one that settled holds nothing of the instance.
 							let ___queuedReject = null;
+							let ___forwarded = null;
 							const ___queued = new Promise((resolve, reject) => {
 								___queuedReject = reject;
-								ownReaction(PrototypeFunctions.Promise.then, ___cell.outer, resolve, reject);
+								___forwarded = ownReaction(PrototypeFunctions.Promise.then, ___cell.outer, resolve, reject);
 							});
 							const ___unregister = wrapper.____slothlet.___registerEndedWaiter({ promise: ___queued, reject: ___queuedReject });
-							ownReaction(PrototypeFunctions.Promise.then, ___queued, ___unregister, ___unregister);
+							ownReaction(PrototypeFunctions.Promise.then, ___forwarded, ___unregister, ___unregister);
 							return ___queued;
 						}
 						return ___cell.outer;
@@ -1552,472 +1550,481 @@ export function WaitingLayer(Base) {
 						invoke = (fn, self) => Reflect.apply(fn, self, args),
 						___entry = null
 					) {
-						const ___handBack = (value) => handBack(value, () => ___cell.outer);
-						// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
-						// made (#1132): each application waits for the previous entry's, whoever's node loads first. One made from
-						// inside another's application has no entry to wait for, as it runs within that application.
-						const ___outerInvoke = invoke;
-						if (___entry !== null) {
-							invoke = (fn, self) => {
-								const ___calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
-								___calls === undefined ? undefined : ___calls.depth++;
-								try {
-									return ___outerInvoke(fn, self);
-								} finally {
-									___calls === undefined ? undefined : ___calls.depth--;
-									___entry.settle();
-								}
-							};
-						}
-						// As get: a kept node's access offered to a stand-in is dropped first (#661).
-						takeCapturedAccess(wrapper);
-						// The reader of a view of `self` the call was made through, checked once the chain has loaded (#1006).
-						const ___viewCall = viewsShared.standInViewCall?.standIn === waitingProxy ? viewsShared.standInViewCall : null;
-						viewsShared.standInViewCall = null;
-						// Called from a run: a built-in the chain ends on is the run's own copy of it (see helpers/run-snapshot).
-						const ___runSnap = anyRunOpen() ? (runningRecord(wrapper.____slothlet)?.snap ?? null) : null;
-						// Capture caller context synchronously before any await.
-						// In LAZY_LIVE mode, the outer runInContext's finally block restores
-						// context before this Promise settles, losing caller identity.
-						// Capturing here (synchronous part of async fn) preserves it for
-						// permission enforcement in the target's applyTrap.
-						// Falls back to the reader snapshotted when this proxy was created. The capture above runs at
-						// invocation, which is enough when a module calls the chain itself, but a reference read into
-						// a variable can be invoked later from a boundary that carries no caller at all — a scheduler
-						// slothlet did not patch, or one in another realm. The creation-time reader is the identity of
-						// whoever took the reference, and it is the only thing left to attribute the call to. The
-						// proxy cache is keyed by that reader, so a snapshot is never shared across modules.
-						// Scoped to this instance, as every other identity read is (#592): with another instance in flight
-						// an unscoped read could answer for that one.
-						const ___liveIdentity = wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____instanceID);
-						const ___liveCallerWrapper = ___liveIdentity?.currentWrapper ?? null;
-						// The call the invoking code ran inside, when that code was supplied to it (#597); travels with the
-						// identity reinstated below so it is enforced there too.
-						const ___liveCeiling = ___liveCallerWrapper ? (___liveIdentity?.ceiling ?? null) : null;
-						// The store the call was made in — a `run()` / `scope()` store of this instance when the call
-						// came from inside one — so a deferred host invocation keeps that flow's context.
-						const ___invocationStoreID =
-							wrapper.____slothlet.contextManager?.tryGetContext?.(wrapper.____instanceID)?.instanceID ?? wrapper.____instanceID;
-						const ___capture = wrapper.____slothlet.handlers?.permissionManager?.isCaptureEnabled() !== false;
-						const ___creationCallerWrapper = ___capture ? (__readGateCaller?.currentWrapper ?? null) : null;
-						const ___creationCeiling = ___creationCallerWrapper ? (__readGateCaller?.ceiling ?? null) : null;
-						// Code a module handed out, run while no call runs or no call accounts for it, makes the call as its definer,
-						// told by its frames, as its `self` read was (#726). With `references.capture` off only the live caller counts.
-						const ___definerRead = {};
-						const ___capturedCallerWrapper =
-							___liveCallerWrapper ??
-							___creationCallerWrapper ??
-							(___capture ? hostRunDefiner(wrapper.____slothlet, true, ___definerRead) : null);
-						// A node read by such code and called later by it: the code making the call is read now, while its frames are
-						// on the stack, as the gate reads them when the call is made at once (eager mode, or a loaded node). The
-						// modules further out on the stack, and every other module importing a helper whose code it is, are held to
-						// as well; deciding after the load, with those frames gone, would drop them (#691).
-						const ___callingCode =
-							!___liveCallerWrapper && ___creationCallerWrapper && ___capture
-								? hostRunDefiner(wrapper.____slothlet, true, ___definerRead)
-								: null;
-						const ___capturedCeiling = ___liveCallerWrapper
-							? ___liveCeiling
-							: ___creationCallerWrapper
-								? combineCeilings(
-										___creationCeiling,
-										___definerRead.ceiling ?? null,
-										___callingCode && ___callingCode !== ___creationCallerWrapper ? ___callingCode : null
-									)
-								: (___definerRead.ceiling ?? null);
-						// A caller the live runtime cannot determine is refused now, as the node's own gate refuses it (#726): calls
-						// in flight it cannot tell apart, or code it cannot place. Only code no call accounts for, settled by the
-						// node's reader or the code's definer, goes on. Run after the load instead, the call would be gated on
-						// whoever the runtime finds then, the host once the other calls have settled.
-						if (
-							___liveIdentity?.unresolved &&
-							(!___liveIdentity.unaccounted || !___capturedCallerWrapper) &&
-							wrapper.____slothlet.handlers?.permissionManager?.isEnabled?.()
-						) {
-							const ___deniedPath = ArrayMethods.join(
-								filterList(concatLists([wrapper.____slothletInternal.apiPath], mapList(propChain, String)), Boolean),
-								"."
-							);
-							throw new wrapper.____slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(___deniedPath) });
-						}
-
-						wrapper.____slothlet.debug("wrapper", {
-							key: "DEBUG_MODE_WAITING_APPLY_ENTRY",
-							apiPath: wrapper.____slothletInternal.apiPath,
-							propChain: ArrayMethods.join(propChain, ","),
-							// The count only: joining would convert each argument, running the caller's own
-							// toString / Symbol.toPrimitive before the leaf sees it, and throws for a Symbol.
-							argCount: args.length
-						});
-						const chain = mapList(propChain, (prop) => String(prop));
-						const chainPath = wrapper.____slothletInternal.apiPath ? splitText(wrapper.____slothletInternal.apiPath, ".") : [];
-
-						// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
-						// made (#1132): this application waits for the previous entry's, whoever's node loads first. Waited on
-						// after the caller's frames were read, so the wait cannot lose who made the call.
-						if (___entry !== null && ___entry.prev !== null) await ___entry.prev.done;
-
-						// A load this call waits on settles with the instance's shutdown instead of hanging past a teardown that
-						// will never finish it (#1132): the wait is registered with the instance, and a load it beat settles or
-						// rejects on its own, which the reactions here keep from reporting unhandled.
-						const ___awaitLoad = (promise) => ___awaitEndedLoad(wrapper.____slothlet, promise);
-						if (
-							wrapper.____slothletInternal.mode === "lazy" &&
-							!wrapper.____slothletInternal.state.materialized &&
-							!wrapper.____slothletInternal.state.inFlight
-						) {
-							wrapper.____slothlet.debug("wrapper", {
-								key: "DEBUG_MODE_WAITING_APPLY_MATERIALIZE",
-								apiPath: wrapper.____slothletInternal.apiPath
-							});
-							await ___awaitLoad(wrapper.___materialize());
-							wrapper.____slothlet.debug("wrapper", {
-								key: "DEBUG_MODE_WAITING_APPLY_MATERIALIZED",
-								apiPath: wrapper.____slothletInternal.apiPath
-							});
-						} else if (
-							wrapper.____slothletInternal.mode === "lazy" &&
-							!wrapper.____slothletInternal.state.materialized &&
-							wrapper.____slothletInternal.state.inFlight
-						) {
-							// Materialization already in-flight (triggered by the get trap).
-							// We MUST await the existing materialization promise before walking the chain.
-							// materializationPromise is always set when inFlight=true; the else branch is an unreachable defensive fallback.
-							if (wrapper.____slothletInternal.materializationPromise) {
-								await ___awaitLoad(wrapper.____slothletInternal.materializationPromise);
-								// materializationPromise is always present when inFlight=true; the else path is an unreachable defensive fallback.
-								/* v8 ignore start */
-							} else {
-								// No promise but inFlight - spin until materialized or error
-								await ___awaitLoad(wrapper.___materialize());
-							}
-							/* v8 ignore stop */
-						}
-
-						wrapper.____slothlet.debug("wrapper", {
-							key: "DEBUG_MODE_WAITING_APPLY_START_WALK",
-							apiPath: wrapper.____slothletInternal.apiPath,
-							propChain: ArrayMethods.join(propChain, ",")
-						});
-						let current = wrapper.___createProxy();
-						let lastWrapper = wrapper;
-						let lastObject = null; // Track the parent object for `this` binding
-						// The node a member was read off its value of, when it was: its writes are the node's own, which its
-						// traps take, so the member runs on the node rather than on the value behind it (#1132).
-						let lastImplNode = null;
-
-						for (let ofIndex = 0, ofList = propChain; ofIndex < ofList.length; ofIndex++) {
-							const prop = ofList[ofIndex];
-							wrapper.____slothlet.debug("wrapper", {
-								key: "DEBUG_MODE_WAITING_APPLY_WALK",
-								prop: String(prop),
-								typeOf: typeof current,
-								constructorName: current?.constructor?.name
-							});
-							if (!current) {
-								// PRIORITY 1: If the chain involves ANY symbol access (like util.inspect.custom), silently return undefined
-								// Check the entire propChain, not just what we've iterated so far
-								// This prevents errors during Node.js inspection operations, regardless of wrapper state
-								// ___createWaitingProxy joins propChain with "," so Symbol props can never be passed in; this if is unreachable via the API.
-								/* v8 ignore start */
-								if (ArrayMethods.some(propChain, (p) => typeof p === "symbol")) {
-									return undefined;
-								}
-								/* v8 ignore stop */
-								// PRIORITY 2: Check if root wrapper or last tracked wrapper was invalidated/deleted during async materialization
-								// This happens when api.remove() is called while lazy wrappers are still materializing
-								// Requires a concurrent api.remove() to fire during propChain walk (race condition); not reproducible in tests.
-								/* v8 ignore start */
-								if (
-									wrapper.____slothletInternal.invalid ||
-									wrapper.____slothletInternal.impl === null ||
-									(lastWrapper && (lastWrapper.____invalid || lastWrapper.____impl === null))
-								) {
-									return undefined;
-								}
-								/* v8 ignore stop */
-								// PRIORITY 3: If we're trying to access hasAttribute, toJSON, or other inspect/serialization
-								// properties on undefined, return undefined instead of throwing - this happens when
-								// Node.js util.inspect, JSON.stringify, or Vitest's pretty-format probes every object property.
-								const finalProp = propChain[propChain.length - 1];
-								if (
-									finalProp === "hasAttribute" ||
-									finalProp === "toJSON" ||
-									finalProp === Symbol.toStringTag ||
-									finalProp === "constructor" ||
-									typeof finalProp === "symbol" ||
-									typeof prop === "symbol"
-								) {
-									return undefined;
-								}
-								throw new wrapper.____slothlet.SlothletError("CHAIN_ACCESS_UNDEFINED", {
-									path: chainPath,
-									chain,
-									prop: String(prop)
-								});
-							}
-
-							const currentWrapper = resolveWrapper(current);
-							// currentWrapper is always truthy when current resolved from a valid wrapper; the falsy-wrapper else path is unreachable.
-							/* v8 ignore else */
-							if (currentWrapper) {
-								const state = currentWrapper.____slothletInternal.state;
-								if (!state.materialized) {
-									// ___materialize() is always callable and inFlight is always false here; the else path is dead.
-									/* v8 ignore else */
-									if (!state.inFlight && typeof current.___materialize === "function") {
-										await ___awaitLoad(current.___materialize());
+						try {
+							const ___handBack = (value) => handBack(value, () => ___cell.outer);
+							// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
+							// made (#1132): each application waits for the previous entry's, whoever's node loads first. One made from
+							// inside another's application has no entry to wait for, as it runs within that application.
+							const ___outerInvoke = invoke;
+							if (___entry !== null) {
+								invoke = (fn, self) => {
+									const ___calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
+									___calls === undefined ? undefined : ___calls.depth++;
+									try {
+										return ___outerInvoke(fn, self);
+									} finally {
+										___calls === undefined ? undefined : ___calls.depth--;
+										___entry.settle();
 									}
-									// While body only runs if ___materialize() doesn't synchronously set materialized;
-									// in all tests it completes before the while condition re-evaluates.
+								};
+							}
+							// As get: a kept node's access offered to a stand-in is dropped first (#661).
+							takeCapturedAccess(wrapper);
+							// The reader of a view of `self` the call was made through, checked once the chain has loaded (#1006).
+							const ___viewCall = viewsShared.standInViewCall?.standIn === waitingProxy ? viewsShared.standInViewCall : null;
+							viewsShared.standInViewCall = null;
+							// Called from a run: a built-in the chain ends on is the run's own copy of it (see helpers/run-snapshot).
+							const ___runSnap = anyRunOpen() ? (runningRecord(wrapper.____slothlet)?.snap ?? null) : null;
+							// Capture caller context synchronously before any await.
+							// In LAZY_LIVE mode, the outer runInContext's finally block restores
+							// context before this Promise settles, losing caller identity.
+							// Capturing here (synchronous part of async fn) preserves it for
+							// permission enforcement in the target's applyTrap.
+							// Falls back to the reader snapshotted when this proxy was created. The capture above runs at
+							// invocation, which is enough when a module calls the chain itself, but a reference read into
+							// a variable can be invoked later from a boundary that carries no caller at all — a scheduler
+							// slothlet did not patch, or one in another realm. The creation-time reader is the identity of
+							// whoever took the reference, and it is the only thing left to attribute the call to. The
+							// proxy cache is keyed by that reader, so a snapshot is never shared across modules.
+							// Scoped to this instance, as every other identity read is (#592): with another instance in flight
+							// an unscoped read could answer for that one.
+							const ___liveIdentity = wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____instanceID);
+							const ___liveCallerWrapper = ___liveIdentity?.currentWrapper ?? null;
+							// The call the invoking code ran inside, when that code was supplied to it (#597); travels with the
+							// identity reinstated below so it is enforced there too.
+							const ___liveCeiling = ___liveCallerWrapper ? (___liveIdentity?.ceiling ?? null) : null;
+							// The store the call was made in — a `run()` / `scope()` store of this instance when the call
+							// came from inside one — so a deferred host invocation keeps that flow's context.
+							const ___invocationStoreID =
+								wrapper.____slothlet.contextManager?.tryGetContext?.(wrapper.____instanceID)?.instanceID ?? wrapper.____instanceID;
+							const ___capture = wrapper.____slothlet.handlers?.permissionManager?.isCaptureEnabled() !== false;
+							const ___creationCallerWrapper = ___capture ? (__readGateCaller?.currentWrapper ?? null) : null;
+							const ___creationCeiling = ___creationCallerWrapper ? (__readGateCaller?.ceiling ?? null) : null;
+							// Code a module handed out, run while no call runs or no call accounts for it, makes the call as its definer,
+							// told by its frames, as its `self` read was (#726). With `references.capture` off only the live caller counts.
+							const ___definerRead = {};
+							const ___capturedCallerWrapper =
+								___liveCallerWrapper ??
+								___creationCallerWrapper ??
+								(___capture ? hostRunDefiner(wrapper.____slothlet, true, ___definerRead) : null);
+							// A node read by such code and called later by it: the code making the call is read now, while its frames are
+							// on the stack, as the gate reads them when the call is made at once (eager mode, or a loaded node). The
+							// modules further out on the stack, and every other module importing a helper whose code it is, are held to
+							// as well; deciding after the load, with those frames gone, would drop them (#691).
+							const ___callingCode =
+								!___liveCallerWrapper && ___creationCallerWrapper && ___capture
+									? hostRunDefiner(wrapper.____slothlet, true, ___definerRead)
+									: null;
+							const ___capturedCeiling = ___liveCallerWrapper
+								? ___liveCeiling
+								: ___creationCallerWrapper
+									? combineCeilings(
+											___creationCeiling,
+											___definerRead.ceiling ?? null,
+											___callingCode && ___callingCode !== ___creationCallerWrapper ? ___callingCode : null
+										)
+									: (___definerRead.ceiling ?? null);
+							// A caller the live runtime cannot determine is refused now, as the node's own gate refuses it (#726): calls
+							// in flight it cannot tell apart, or code it cannot place. Only code no call accounts for, settled by the
+							// node's reader or the code's definer, goes on. Run after the load instead, the call would be gated on
+							// whoever the runtime finds then, the host once the other calls have settled.
+							if (
+								___liveIdentity?.unresolved &&
+								(!___liveIdentity.unaccounted || !___capturedCallerWrapper) &&
+								wrapper.____slothlet.handlers?.permissionManager?.isEnabled?.()
+							) {
+								const ___deniedPath = ArrayMethods.join(
+									filterList(concatLists([wrapper.____slothletInternal.apiPath], mapList(propChain, String)), Boolean),
+									"."
+								);
+								throw new wrapper.____slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(___deniedPath) });
+							}
+
+							wrapper.____slothlet.debug("wrapper", {
+								key: "DEBUG_MODE_WAITING_APPLY_ENTRY",
+								apiPath: wrapper.____slothletInternal.apiPath,
+								propChain: ArrayMethods.join(propChain, ","),
+								// The count only: joining would convert each argument, running the caller's own
+								// toString / Symbol.toPrimitive before the leaf sees it, and throws for a Symbol.
+								argCount: args.length
+							});
+							const chain = mapList(propChain, (prop) => String(prop));
+							const chainPath = wrapper.____slothletInternal.apiPath ? splitText(wrapper.____slothletInternal.apiPath, ".") : [];
+
+							// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
+							// made (#1132): this application waits for the previous entry's, whoever's node loads first. Waited on
+							// after the caller's frames were read, so the wait cannot lose who made the call.
+							if (___entry !== null && ___entry.prev !== null) await ___entry.prev.done;
+
+							// A load this call waits on settles with the instance's shutdown instead of hanging past a teardown that
+							// will never finish it (#1132): the wait is registered with the instance, and a load it beat settles or
+							// rejects on its own, which the reactions here keep from reporting unhandled.
+							const ___awaitLoad = (promise) => ___awaitEndedLoad(wrapper.____slothlet, promise);
+							if (
+								wrapper.____slothletInternal.mode === "lazy" &&
+								!wrapper.____slothletInternal.state.materialized &&
+								!wrapper.____slothletInternal.state.inFlight
+							) {
+								wrapper.____slothlet.debug("wrapper", {
+									key: "DEBUG_MODE_WAITING_APPLY_MATERIALIZE",
+									apiPath: wrapper.____slothletInternal.apiPath
+								});
+								await ___awaitLoad(wrapper.___materialize());
+								wrapper.____slothlet.debug("wrapper", {
+									key: "DEBUG_MODE_WAITING_APPLY_MATERIALIZED",
+									apiPath: wrapper.____slothletInternal.apiPath
+								});
+							} else if (
+								wrapper.____slothletInternal.mode === "lazy" &&
+								!wrapper.____slothletInternal.state.materialized &&
+								wrapper.____slothletInternal.state.inFlight
+							) {
+								// Materialization already in-flight (triggered by the get trap).
+								// We MUST await the existing materialization promise before walking the chain.
+								// materializationPromise is always set when inFlight=true; the else branch is an unreachable defensive fallback.
+								if (wrapper.____slothletInternal.materializationPromise) {
+									await ___awaitLoad(wrapper.____slothletInternal.materializationPromise);
+									// materializationPromise is always present when inFlight=true; the else path is an unreachable defensive fallback.
 									/* v8 ignore start */
-									while (!currentWrapper.____slothletInternal.state.materialized) {
-										const nextState = currentWrapper.____slothletInternal.state;
-										if (!nextState.inFlight && !nextState.materialized) {
-											throw new wrapper.____slothlet.SlothletError("CHAIN_MATERIALIZE_FAILED", {
-												path: chainPath,
-												chain,
-												prop: String(prop)
-											});
-										}
-										await ___awaitLoad(new Promise((resolve) => scheduleMacrotask(resolve, undefined, wrapper.____clock)));
+								} else {
+									// No promise but inFlight - spin until materialized or error
+									await ___awaitLoad(wrapper.___materialize());
+								}
+								/* v8 ignore stop */
+							}
+
+							wrapper.____slothlet.debug("wrapper", {
+								key: "DEBUG_MODE_WAITING_APPLY_START_WALK",
+								apiPath: wrapper.____slothletInternal.apiPath,
+								propChain: ArrayMethods.join(propChain, ",")
+							});
+							let current = wrapper.___createProxy();
+							let lastWrapper = wrapper;
+							let lastObject = null; // Track the parent object for `this` binding
+							// The node a member was read off its value of, when it was: its writes are the node's own, which its
+							// traps take, so the member runs on the node rather than on the value behind it (#1132).
+							let lastImplNode = null;
+
+							for (let ofIndex = 0, ofList = propChain; ofIndex < ofList.length; ofIndex++) {
+								const prop = ofList[ofIndex];
+								wrapper.____slothlet.debug("wrapper", {
+									key: "DEBUG_MODE_WAITING_APPLY_WALK",
+									prop: String(prop),
+									typeOf: typeof current,
+									constructorName: current?.constructor?.name
+								});
+								if (!current) {
+									// PRIORITY 1: If the chain involves ANY symbol access (like util.inspect.custom), silently return undefined
+									// Check the entire propChain, not just what we've iterated so far
+									// This prevents errors during Node.js inspection operations, regardless of wrapper state
+									// ___createWaitingProxy joins propChain with "," so Symbol props can never be passed in; this if is unreachable via the API.
+									/* v8 ignore start */
+									if (ArrayMethods.some(propChain, (p) => typeof p === "symbol")) {
+										return undefined;
 									}
 									/* v8 ignore stop */
-								}
-							}
-
-							// current and currentWrapper are always truthy at this point; the false branch is dead.
-							/* v8 ignore else */
-							if (currentWrapper) {
-								lastWrapper = currentWrapper; // Track the wrapper we're accessing
-								const isInternal = isFrameworkReservedKey(prop);
-								// Own members only — see the type-walk note: `in` would reach the wrapper prototype's
-								// private methods, which the exact reserved set deliberately does not name.
-								if (!isInternal && hasOwn(currentWrapper, prop)) {
-									lastObject = current; // Track parent before moving to next property
-									lastImplNode = null;
-									current = currentWrapper[prop];
-									continue;
-								}
-								// Check if ____impl is an object before using 'in' operator
-								if (
-									currentWrapper.____slothletInternal.impl &&
-									typeof currentWrapper.____slothletInternal.impl === "object" &&
-									currentWrapper.____slothletInternal.impl !== null &&
-									onImpl(currentWrapper, (impl) => prop in impl)
-								) {
-									lastObject = currentWrapper.____slothletInternal.impl; // Track parent object
-									lastImplNode = currentWrapper;
-									// A built-in whose method the chain is about to call on it as itself is saved first for the runs open, as
-									// one handed out as itself is (see helpers/run-snapshot).
-									if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)
-										checkpointHandout(wrapper.____slothlet, lastObject);
-									// An accessor or a Proxy of the module's runs as that module (#597).
-									current = currentWrapper.___readImplMember(prop);
-									// A built-in handed out as itself is saved first for the runs open (see helpers/run-snapshot).
-									if (anyRunOpen() && current !== null && typeof current === "object" && builtinKind(current) !== null)
-										checkpointHandout(wrapper.____slothlet, current);
-									continue;
-								}
-							}
-
-							lastObject = current; // Track parent before moving to next property
-							lastImplNode = null;
-							current = current[prop];
-						}
-
-						// A change queued through a stand-in that the node it reached refused fails this call (#653).
-						const refusedChange = takeRefusedChange(wrapper, propChain);
-						if (refusedChange) throw refusedChange;
-
-						wrapper.____slothlet.debug("wrapper", {
-							key: "DEBUG_MODE_WAITING_APPLY",
-							apiPath: wrapper.____slothletInternal.apiPath,
-							propChain: ArrayMethods.join(propChain, ","),
-							typeOf: typeof current,
-							currentName: current?.name,
-							isFunction: typeof current === "function"
-						});
-
-						// A method of a built-in called from a run runs on the run's own copy of the built-in, as it would through the run's
-						// view of the node.
-						if (
-							___runSnap !== null &&
-							!___runSnap.closed &&
-							lastObject !== null &&
-							typeof lastObject === "object" &&
-							builtinKind(lastObject) !== null
-						)
-							lastObject = builtinCopy(___runSnap, lastObject);
-						// A member the walk read off a node's value runs on the node, as plain JavaScript calls it on the object at
-						// the path (#1132): the writes it makes go through the node's own traps, which note them, so a reload keeps
-						// them, as it keeps a write made through the node. A value the node's own call machinery hands itself
-						// answers for — a class instance, an EventEmitter-derived value, a live-identity subtree, a built-in data
-						// value and a Proxy of the module's — keeps the value as the receiver, as a call of it runs on it (#340,
-						// #590), except a node of a run's tree the run holds members on, whose members the run's copy takes.
-						const ___thisRunHeld =
-							lastImplNode !== null &&
-							(lastImplNode.____slothletInternal.runHeldKeys !== undefined ||
-								lastImplNode.____slothletInternal.runHiddenKeys !== undefined);
-						const ___thisIsLiveIdentity =
-							lastObject !== null &&
-							typeof lastObject === "object" &&
-							((EventEmitter && inherits(lastObject, EventEmitter)) ||
-								isClassInstance(lastObject) ||
-								(lastImplNode !== null && lastImplNode.____slothletInternal.deferChildAdopt === true));
-						const ___receiver =
-							lastImplNode !== null &&
-							lastObject !== null &&
-							!util.types.isProxy(lastObject) &&
-							!(typeof lastObject === "object" && builtinKind(lastObject) !== null) &&
-							(!___thisIsLiveIdentity || ___thisRunHeld)
-								? (lastImplNode.____slothletInternal.proxy ?? lastWrapper)
-								: lastObject;
-						// The view's reader, checked against what the chain reached now that it has loaded, as the view checks a call of
-						// a loaded node before it runs. Checked whatever the chain reached, so a reader denied it learns nothing of it.
-						if (___viewCall) {
-							const ___viewPath =
-								resolveWrapper(current)?.____slothletInternal?.apiPath ??
-								ArrayMethods.join(filterList(concatLists([wrapper.____slothletInternal.apiPath], chain), Boolean), ".");
-							const ___viewGate = wrapper.___enforceCapturedPair(___viewCall.reader, ___viewCall.ceiling, ___viewPath, args, true);
-							if (___viewGate) await ___viewGate;
-						}
-						if (typeof current === "function") {
-							// A function the walk reached as a member of a node rather than as a node of its own — a static method, a
-							// method of a function's `prototype` — carries no gate of its own: running it is a call of the last node
-							// the walk passed through, checked as the call runs, under the caller the call is made for (#632).
-							const ___memberOf = resolveWrapper(current) === null ? lastWrapper : null;
-							const ___invokeChainEnd = ___memberOf
-								? (fn, self) => {
-										enforceCodeMember(___memberOf, fn);
-										return invoke(fn, self);
+									// PRIORITY 2: Check if root wrapper or last tracked wrapper was invalidated/deleted during async materialization
+									// This happens when api.remove() is called while lazy wrappers are still materializing
+									// Requires a concurrent api.remove() to fire during propChain walk (race condition); not reproducible in tests.
+									/* v8 ignore start */
+									if (
+										wrapper.____slothletInternal.invalid ||
+										wrapper.____slothletInternal.impl === null ||
+										(lastWrapper && (lastWrapper.____invalid || lastWrapper.____impl === null))
+									) {
+										return undefined;
 									}
-								: invoke;
-							// Both the module that captured this chain and the one invoking it have to pass. The live
-							// caller is enforced by the resolved leaf's own applyTrap below; the capturer is enforced
-							// here, because by then it is no longer anywhere in the flow. Without this a module could
-							// have work it is denied carried out for it by a permitted module it hands the reference
-							// to — and eager composition, where the captured view enforces both, would disagree.
-							// A reader that took the chain as code supplied to another call keeps that call as a ceiling (#597),
-							// which is enforced here too even when the same module invokes it later on its own account.
-							if (
-								___creationCallerWrapper &&
-								(___creationCallerWrapper !== ___capturedCallerWrapper || (___creationCeiling && ___creationCeiling !== ___capturedCeiling))
-							) {
-								const ___resolvedInner = resolveWrapper(current);
-								// The join fallback covers a resolved chain end that is not itself a wrapper, so it carries no
-								// apiPath of its own. A lazy chain resolves to a wrapper in every shape the suite builds.
-								/* v8 ignore next 3 */
-								const ___targetPath =
-									___resolvedInner?.____slothletInternal?.apiPath ??
-									ArrayMethods.join(filterList(concatLists([wrapper.____slothletInternal.apiPath], propChain), Boolean), ".");
-								// Lazy captured chain: thread the resolved leaf's call args for resource-scoped conditions (#455).
-								// This apply is already async, so a stale principal (#459) is simply awaited here.
-								const ___principalGate = wrapper.___enforceCapturedPair(
-									___creationCallerWrapper,
-									___creationCeiling,
-									___targetPath,
-									args,
-									true
-								);
-								if (___principalGate) await ___principalGate;
+									/* v8 ignore stop */
+									// PRIORITY 3: If we're trying to access hasAttribute, toJSON, or other inspect/serialization
+									// properties on undefined, return undefined instead of throwing - this happens when
+									// Node.js util.inspect, JSON.stringify, or Vitest's pretty-format probes every object property.
+									const finalProp = propChain[propChain.length - 1];
+									if (
+										finalProp === "hasAttribute" ||
+										finalProp === "toJSON" ||
+										finalProp === Symbol.toStringTag ||
+										finalProp === "constructor" ||
+										typeof finalProp === "symbol" ||
+										typeof prop === "symbol"
+									) {
+										return undefined;
+									}
+									throw new wrapper.____slothlet.SlothletError("CHAIN_ACCESS_UNDEFINED", {
+										path: chainPath,
+										chain,
+										prop: String(prop)
+									});
+								}
+
+								const currentWrapper = resolveWrapper(current);
+								// currentWrapper is always truthy when current resolved from a valid wrapper; the falsy-wrapper else path is unreachable.
+								/* v8 ignore else */
+								if (currentWrapper) {
+									const state = currentWrapper.____slothletInternal.state;
+									if (!state.materialized) {
+										// ___materialize() is always callable and inFlight is always false here; the else path is dead.
+										/* v8 ignore else */
+										if (!state.inFlight && typeof current.___materialize === "function") {
+											await ___awaitLoad(current.___materialize());
+										}
+										// While body only runs if ___materialize() doesn't synchronously set materialized;
+										// in all tests it completes before the while condition re-evaluates.
+										/* v8 ignore start */
+										while (!currentWrapper.____slothletInternal.state.materialized) {
+											const nextState = currentWrapper.____slothletInternal.state;
+											if (!nextState.inFlight && !nextState.materialized) {
+												throw new wrapper.____slothlet.SlothletError("CHAIN_MATERIALIZE_FAILED", {
+													path: chainPath,
+													chain,
+													prop: String(prop)
+												});
+											}
+											await ___awaitLoad(new Promise((resolve) => scheduleMacrotask(resolve, undefined, wrapper.____clock)));
+										}
+										/* v8 ignore stop */
+									}
+								}
+
+								// current and currentWrapper are always truthy at this point; the false branch is dead.
+								/* v8 ignore else */
+								if (currentWrapper) {
+									lastWrapper = currentWrapper; // Track the wrapper we're accessing
+									const isInternal = isFrameworkReservedKey(prop);
+									// Own members only — see the type-walk note: `in` would reach the wrapper prototype's
+									// private methods, which the exact reserved set deliberately does not name.
+									if (!isInternal && hasOwn(currentWrapper, prop)) {
+										lastObject = current; // Track parent before moving to next property
+										lastImplNode = null;
+										current = currentWrapper[prop];
+										continue;
+									}
+									// Check if ____impl is an object before using 'in' operator
+									if (
+										currentWrapper.____slothletInternal.impl &&
+										typeof currentWrapper.____slothletInternal.impl === "object" &&
+										currentWrapper.____slothletInternal.impl !== null &&
+										onImpl(currentWrapper, (impl) => prop in impl)
+									) {
+										lastObject = currentWrapper.____slothletInternal.impl; // Track parent object
+										lastImplNode = currentWrapper;
+										// A built-in whose method the chain is about to call on it as itself is saved first for the runs open, as
+										// one handed out as itself is (see helpers/run-snapshot).
+										if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)
+											checkpointHandout(wrapper.____slothlet, lastObject);
+										// An accessor or a Proxy of the module's runs as that module (#597).
+										current = currentWrapper.___readImplMember(prop);
+										// A built-in handed out as itself is saved first for the runs open (see helpers/run-snapshot).
+										if (anyRunOpen() && current !== null && typeof current === "object" && builtinKind(current) !== null)
+											checkpointHandout(wrapper.____slothlet, current);
+										continue;
+									}
+								}
+
+								lastObject = current; // Track parent before moving to next property
+								lastImplNode = null;
+								current = current[prop];
 							}
 
-							// Call with proper `this` binding - use lastObject as `this` if available
-							// This preserves `this` binding for methods called on objects
-							// Use Reflect.apply to avoid accessing .apply property on proxy (which triggers another trap)
+							// A change queued through a stand-in that the node it reached refused fails this call (#653).
+							const refusedChange = takeRefusedChange(wrapper, propChain);
+							if (refusedChange) throw refusedChange;
 
-							// LAZY_LIVE context restoration: after the async boundary the live
-							// context stack has already unwound (runInContext.finally restored state).
-							// Use the captured caller + runInContext (with the explicit instanceID)
-							// to re-establish context properly. This is multi-instance safe because
-							// runInContext looks up the store by instanceID, not currentInstanceID.
-							if (___capturedCallerWrapper && wrapper.____slothlet.contextManager) {
-								const ___instanceStore =
-									wrapper.____slothlet.contextManager.instances instanceof Map
-										? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
-										: undefined;
-								// False path (store missing or currentWrapper already set) only occurs in re-entrant reads.
-								if (___instanceStore && !___instanceStore.currentWrapper) {
-									// rawErrors: a leaf's own throw is application data — it must reach the caller
-									// unchanged (an async leaf's rejection already does; #252).
+							wrapper.____slothlet.debug("wrapper", {
+								key: "DEBUG_MODE_WAITING_APPLY",
+								apiPath: wrapper.____slothletInternal.apiPath,
+								propChain: ArrayMethods.join(propChain, ","),
+								typeOf: typeof current,
+								currentName: current?.name,
+								isFunction: typeof current === "function"
+							});
+
+							// A method of a built-in called from a run runs on the run's own copy of the built-in, as it would through the run's
+							// view of the node.
+							if (
+								___runSnap !== null &&
+								!___runSnap.closed &&
+								lastObject !== null &&
+								typeof lastObject === "object" &&
+								builtinKind(lastObject) !== null
+							)
+								lastObject = builtinCopy(___runSnap, lastObject);
+							// A member the walk read off a node's value runs on the node, as plain JavaScript calls it on the object at
+							// the path (#1132): the writes it makes go through the node's own traps, which note them, so a reload keeps
+							// them, as it keeps a write made through the node. A value the node's own call machinery hands itself
+							// answers for — a class instance, an EventEmitter-derived value, a live-identity subtree, a built-in data
+							// value and a Proxy of the module's — keeps the value as the receiver, as a call of it runs on it (#340,
+							// #590), except a node of a run's tree the run holds members on, whose members the run's copy takes.
+							const ___thisRunHeld =
+								lastImplNode !== null &&
+								(lastImplNode.____slothletInternal.runHeldKeys !== undefined ||
+									lastImplNode.____slothletInternal.runHiddenKeys !== undefined);
+							const ___thisIsLiveIdentity =
+								lastObject !== null &&
+								typeof lastObject === "object" &&
+								((EventEmitter && inherits(lastObject, EventEmitter)) ||
+									isClassInstance(lastObject) ||
+									(lastImplNode !== null && lastImplNode.____slothletInternal.deferChildAdopt === true));
+							const ___receiver =
+								lastImplNode !== null &&
+								lastObject !== null &&
+								!util.types.isProxy(lastObject) &&
+								!(typeof lastObject === "object" && builtinKind(lastObject) !== null) &&
+								(!___thisIsLiveIdentity || ___thisRunHeld)
+									? (lastImplNode.____slothletInternal.proxy ?? lastWrapper)
+									: lastObject;
+							// The view's reader, checked against what the chain reached now that it has loaded, as the view checks a call of
+							// a loaded node before it runs. Checked whatever the chain reached, so a reader denied it learns nothing of it.
+							if (___viewCall) {
+								const ___viewPath =
+									resolveWrapper(current)?.____slothletInternal?.apiPath ??
+									ArrayMethods.join(filterList(concatLists([wrapper.____slothletInternal.apiPath], chain), Boolean), ".");
+								const ___viewGate = wrapper.___enforceCapturedPair(___viewCall.reader, ___viewCall.ceiling, ___viewPath, args, true);
+								if (___viewGate) await ___viewGate;
+							}
+							if (typeof current === "function") {
+								// A function the walk reached as a member of a node rather than as a node of its own — a static method, a
+								// method of a function's `prototype` — carries no gate of its own: running it is a call of the last node
+								// the walk passed through, checked as the call runs, under the caller the call is made for (#632).
+								const ___memberOf = resolveWrapper(current) === null ? lastWrapper : null;
+								const ___invokeChainEnd = ___memberOf
+									? (fn, self) => {
+											enforceCodeMember(___memberOf, fn);
+											return invoke(fn, self);
+										}
+									: invoke;
+								// Both the module that captured this chain and the one invoking it have to pass. The live
+								// caller is enforced by the resolved leaf's own applyTrap below; the capturer is enforced
+								// here, because by then it is no longer anywhere in the flow. Without this a module could
+								// have work it is denied carried out for it by a permitted module it hands the reference
+								// to — and eager composition, where the captured view enforces both, would disagree.
+								// A reader that took the chain as code supplied to another call keeps that call as a ceiling (#597),
+								// which is enforced here too even when the same module invokes it later on its own account.
+								if (
+									___creationCallerWrapper &&
+									(___creationCallerWrapper !== ___capturedCallerWrapper ||
+										(___creationCeiling && ___creationCeiling !== ___capturedCeiling))
+								) {
+									const ___resolvedInner = resolveWrapper(current);
+									// The join fallback covers a resolved chain end that is not itself a wrapper, so it carries no
+									// apiPath of its own. A lazy chain resolves to a wrapper in every shape the suite builds.
+									/* v8 ignore next 3 */
+									const ___targetPath =
+										___resolvedInner?.____slothletInternal?.apiPath ??
+										ArrayMethods.join(filterList(concatLists([wrapper.____slothletInternal.apiPath], propChain), Boolean), ".");
+									// Lazy captured chain: thread the resolved leaf's call args for resource-scoped conditions (#455).
+									// This apply is already async, so a stale principal (#459) is simply awaited here.
+									const ___principalGate = wrapper.___enforceCapturedPair(
+										___creationCallerWrapper,
+										___creationCeiling,
+										___targetPath,
+										args,
+										true
+									);
+									if (___principalGate) await ___principalGate;
+								}
+
+								// Call with proper `this` binding - use lastObject as `this` if available
+								// This preserves `this` binding for methods called on objects
+								// Use Reflect.apply to avoid accessing .apply property on proxy (which triggers another trap)
+
+								// LAZY_LIVE context restoration: after the async boundary the live
+								// context stack has already unwound (runInContext.finally restored state).
+								// Use the captured caller + runInContext (with the explicit instanceID)
+								// to re-establish context properly. This is multi-instance safe because
+								// runInContext looks up the store by instanceID, not currentInstanceID.
+								if (___capturedCallerWrapper && wrapper.____slothlet.contextManager) {
+									const ___instanceStore =
+										wrapper.____slothlet.contextManager.instances instanceof Map
+											? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
+											: undefined;
+									// False path (store missing or currentWrapper already set) only occurs in re-entrant reads.
+									if (___instanceStore && !___instanceStore.currentWrapper) {
+										// rawErrors: a leaf's own throw is application data — it must reach the caller
+										// unchanged (an async leaf's rejection already does; #252).
+										return ___handBack(
+											wrapper.____slothlet.contextManager.runInContext(
+												wrapper.____instanceID,
+												() => ___invokeChainEnd(current, ___receiver),
+												null,
+												[],
+												___capturedCallerWrapper,
+												true,
+												false,
+												___capturedCeiling
+											)
+										);
+									}
+								}
+								// Context could not be re-established (the slot is occupied by another in-flight
+								// call), but the caller captured above was resolved while its own frame was still
+								// on the stack — which it will not be by the time the target's applyTrap runs.
+								// Publish it as authoritative for the duration of that synchronous invocation so
+								// enforcement uses the reliable answer instead of re-deriving a degraded one.
+								// The host made the call (nothing was captured at invocation). Under the live runtime the
+								// deferred invocation runs as the host, rather than leaving the target's apply trap to
+								// guess — with one call suspended meanwhile, it would be attributed to that call (#595).
+								// An identity that was unresolved at invocation is not the host's, and is not handed its standing.
+								if (
+									!___capturedCallerWrapper &&
+									!___liveIdentity?.unresolved &&
+									typeof wrapper.____slothlet.contextManager?.runRegisteredAsHost === "function"
+								) {
 									return ___handBack(
-										wrapper.____slothlet.contextManager.runInContext(
-											wrapper.____instanceID,
+										wrapper.____slothlet.contextManager.runRegisteredAsHost(
+											___invocationStoreID,
 											() => ___invokeChainEnd(current, ___receiver),
 											null,
-											[],
-											___capturedCallerWrapper,
-											true,
-											false,
-											___capturedCeiling
+											[]
 										)
 									);
 								}
+								const ___identityStore = ___capturedCallerWrapper
+									? wrapper.____slothlet.contextManager?.instances instanceof Map
+										? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
+										: undefined
+									: null;
+								if (!___identityStore) return ___handBack(___invokeChainEnd(current, ___receiver));
+								const ___previousAuthoritative = ___identityStore.__authoritativeWrapper;
+								const ___previousAuthoritativeCeiling = ___identityStore.__authoritativeCeiling;
+								___identityStore.__authoritativeWrapper = ___capturedCallerWrapper;
+								___identityStore.__authoritativeCeiling = ___capturedCeiling;
+								try {
+									return ___handBack(___invokeChainEnd(current, ___receiver));
+								} finally {
+									___identityStore.__authoritativeWrapper = ___previousAuthoritative;
+									___identityStore.__authoritativeCeiling = ___previousAuthoritativeCeiling;
+								}
 							}
-							// Context could not be re-established (the slot is occupied by another in-flight
-							// call), but the caller captured above was resolved while its own frame was still
-							// on the stack — which it will not be by the time the target's applyTrap runs.
-							// Publish it as authoritative for the duration of that synchronous invocation so
-							// enforcement uses the reliable answer instead of re-deriving a degraded one.
-							// The host made the call (nothing was captured at invocation). Under the live runtime the
-							// deferred invocation runs as the host, rather than leaving the target's apply trap to
-							// guess — with one call suspended meanwhile, it would be attributed to that call (#595).
-							// An identity that was unresolved at invocation is not the host's, and is not handed its standing.
-							if (
-								!___capturedCallerWrapper &&
-								!___liveIdentity?.unresolved &&
-								typeof wrapper.____slothlet.contextManager?.runRegisteredAsHost === "function"
-							) {
-								return ___handBack(
-									wrapper.____slothlet.contextManager.runRegisteredAsHost(
-										___invocationStoreID,
-										() => ___invokeChainEnd(current, ___receiver),
-										null,
-										[]
-									)
-								);
-							}
-							const ___identityStore = ___capturedCallerWrapper
-								? wrapper.____slothlet.contextManager?.instances instanceof Map
-									? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
-									: undefined
-								: null;
-							if (!___identityStore) return ___handBack(___invokeChainEnd(current, ___receiver));
-							const ___previousAuthoritative = ___identityStore.__authoritativeWrapper;
-							const ___previousAuthoritativeCeiling = ___identityStore.__authoritativeCeiling;
-							___identityStore.__authoritativeWrapper = ___capturedCallerWrapper;
-							___identityStore.__authoritativeCeiling = ___capturedCeiling;
-							try {
-								return ___handBack(___invokeChainEnd(current, ___receiver));
-							} finally {
-								___identityStore.__authoritativeWrapper = ___previousAuthoritative;
-								___identityStore.__authoritativeCeiling = ___previousAuthoritativeCeiling;
-							}
-						}
 
-						// Handle serialization/inspection sentinel properties on non-function chain ends.
-						// util.inspect, JSON.stringify, and Vitest's pretty-format call these on every object;
-						// returning undefined rather than throwing avoids unhandled rejections when wrappers
-						// don't implement these methods (e.g., lazy interop subdirectory after reload).
-						const _finalChainProp = propChain[propChain.length - 1];
-						if (_finalChainProp === "hasAttribute" || _finalChainProp === "toJSON") {
-							return undefined;
-						}
+							// Handle serialization/inspection sentinel properties on non-function chain ends.
+							// util.inspect, JSON.stringify, and Vitest's pretty-format call these on every object;
+							// returning undefined rather than throwing avoids unhandled rejections when wrappers
+							// don't implement these methods (e.g., lazy interop subdirectory after reload).
+							const _finalChainProp = propChain[propChain.length - 1];
+							if (_finalChainProp === "hasAttribute" || _finalChainProp === "toJSON") {
+								return undefined;
+							}
 
-						// If current is undefined/null after traversing the chain, throw an error
-						// The property doesn't exist after materialization
-						if (current === undefined || current === null) {
+							// If current is undefined/null after traversing the chain, throw an error
+							// The property doesn't exist after materialization
+							if (current === undefined || current === null) {
+								throw new wrapper.____slothlet.SlothletError("CHAIN_NOT_CALLABLE", {
+									path: chainPath,
+									chain
+								});
+							}
+
 							throw new wrapper.____slothlet.SlothletError("CHAIN_NOT_CALLABLE", {
 								path: chainPath,
 								chain
 							});
+						} finally {
+							// A body that comes back without running the chain's end (a chain that reaches no callable, a refused
+							// caller) settles its entry here; one that ran it was settled by its invoke. The registration with
+							// the instance's end is kept until the call itself settles (see `apply`): a call whose chain end is
+							// still waiting keeps its registration, and one that settled holds nothing of the instance.
+							if (___entry !== null) ___entry.settle();
 						}
-
-						throw new wrapper.____slothlet.SlothletError("CHAIN_NOT_CALLABLE", {
-							path: chainPath,
-							chain
-						});
 					},
 					// `new` before the chain loads: an instance of what it stands for, once loaded, as a lazy node's own construction
 					// in flight answers (#685). The engine's default would read `prototype` through the stand-in.
