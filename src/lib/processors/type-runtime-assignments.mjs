@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T06:10:49-08:00 (1796566249)
+ *	@Last modified time: 2026-12-06T07:18:56-08:00 (1796570336)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -135,9 +135,10 @@ const EXPORT_LIST = /export\s*\{([^}]*)\}/g;
 const EXPORT_ITEM = /^\s*([\w$]+)(?:\s+as\s+([\w$]+))?\s*$/;
 
 /**
- * Whether the character at `position` (the one after a member name) writes to the member: `=` itself,
- * a compound assignment (`+=`, `**=`, `&&=`, …), but not a comparison (`==`, `===`) or the `=>` of an
- * arrow function.
+ * Whether the character at `position` (the one after a member name) writes to the member: `=` itself or
+ * one of the compound assignment operators — `+=`, `-=`, `*=`, `/=`, `%=`, `**=`, `&=`, `|=`, `^=`,
+ * `<<=`, `>>=`, `>>>=`, `&&=`, `||=`, `??=` — but not a comparison (`==`, `===`) or the `=>` of an arrow
+ * function.
  * @param {string} text - Source text.
  * @param {number} position - Index of the candidate character.
  * @returns {boolean} True when the member is assigned.
@@ -147,9 +148,16 @@ function writesAt(text, position) {
 	const char = text[position];
 	const next = text[position + 1];
 	const after = text[position + 2];
+	const third = text[position + 3];
 	if (char === "=") return next !== "=" && next !== ">";
+	// One operator character followed by `=` (`+=`, `&=`, `^=`, …), or doubled first (`**=`, `&&=`, `||=`,
+	// `??=` — `?` has no single-character form). `!` starts no assignment, so `!=` / `!==` stay
+	// comparisons; `<` / `=`-after is `<=`, and the shift forms are handled below.
+	if (next === "=") return char !== "?" && char !== "!" && char !== "<" && char !== ">";
 	if (char === "*" || char === "&" || char === "|" || char === "?") return next === char && after === "=";
-	return (char === "+" || char === "-" || char === "/" || char === "%" || char === "^") && next === "=";
+	// A shift, single (`<<=` / `>>=`) or unsigned-triple (`>>>=`).
+	if ((char === "<" || char === ">") && next === char) return after === "=" || (after === char && third === "=");
+	return false;
 }
 
 /**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T06:13:58-08:00 (1796566438)
+ *	@Last modified time: 2026-12-06T07:22:10-08:00 (1796570530)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,7 +32,9 @@ import path from "node:path";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { describe, it, expect, afterAll, vi } from "vitest";
 import ts from "typescript";
+import slothlet from "@cldmv/slothlet";
 import { generate } from "@cldmv/slothlet/typegen";
+import { generateTypes as generateFromInstance } from "#processors/type-generator";
 import { isRuntimeAssigned } from "#processors/type-runtime-assignments";
 import { makeTestTmpDir } from "../../setup/test-fixtures-tmp.mjs";
 
@@ -147,6 +149,32 @@ describe("typegen > a member assigned onto its export at runtime (#975)", () => 
 		// CommonJS: the member its source assigns onto `module.exports` IS part of the declared type, so
 		// the export keeps its plain reference.
 		expect(content).toContain(`counts: typeof import(${spec("counts.cjs")});`);
+
+		// A function binding's expando member is typed by TypeScript itself, and an annotated
+		// declaration's type is final: both keep their plain reference end to end.
+		expect(content).toContain(`build: typeof import(${spec("build.mjs")})["build"];`);
+		expect(content).toContain(`rate: typeof import(${spec("rate.mjs")})["rate"];`);
+	});
+
+	it("leaves a member the leaf never assigned unknown, even one the host added", async () => {
+		const tmp = await makeTestTmpDir("typegen-runtime-assigned-host");
+		roots.push(tmp);
+		const output = path.join(tmp, "types", "host.d.mts");
+		const api = await slothlet({ base: FIXTURE, mode: "eager", typescript: { mode: "fast" }, silent: true });
+		try {
+			// A member the host adds after load: the leaf's source never assigned it, so the scan cannot
+			// judge it — and the judgement must not borrow the parent's export for the member's type
+			// either, which would emit an indexed access TypeScript cannot resolve.
+			api.conf.settings.mut = null;
+			api.conf.settings.undef = undefined;
+			const { output: content } = await generateFromInstance(api, { output, interfaceName: "HostApi" });
+			expect(content).toContain("\t\tmut: unknown;");
+			expect(content).toContain("\t\tundef: unknown;");
+			expect(content).not.toContain('["settings"]["mut"]');
+			expect(content).not.toContain('["settings"]["undef"]');
+		} finally {
+			await api.slothlet.shutdown();
+		}
 	});
 
 	it("records the assignment forms the source scan covers", async () => {
@@ -162,11 +190,25 @@ describe("typegen > a member assigned onto its export at runtime (#975)", () => 
 		};
 		const assigned = async (source) => (await scan(source))(["settings", "b"]);
 
-		// The dot form, both bracket quote forms, and a compound assignment.
+		// The dot form, both bracket quote forms, and the compound assignments.
 		expect(await assigned("export const settings = { a: 1 };\nsettings.b = 2;\n")).toBe(true);
 		expect(await assigned('export const settings = { a: 1 };\nsettings["b"] = 2;\n')).toBe(true);
 		expect(await assigned("export const settings = { a: 1 };\nsettings['b'] = 2;\n")).toBe(true);
 		expect(await assigned("export const settings = { a: 1 };\nsettings.b += 1;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b -= 1;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b *= 2;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b /= 2;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b %= 2;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b **= 2;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b &= 1;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b |= 1;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b ^= 1;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b <<= 1;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b >>= 1;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b >>>= 1;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b &&= true;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b ||= true;\n")).toBe(true);
+		expect(await assigned("export const settings = { a: 1 };\nsettings.b ??= 2;\n")).toBe(true);
 		// An object literal re-exported under another name, and through `export default`.
 		const aliased = await scan("const settings = { a: 1 };\nexport { settings as conf };\nsettings.b = 2;\n");
 		expect(aliased(["conf", "b"])).toBe(true);

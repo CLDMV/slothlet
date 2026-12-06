@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T06:10:49-08:00 (1796566249)
+ *	@Last modified time: 2026-12-06T07:18:55-08:00 (1796570335)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -281,21 +281,23 @@ function describeMembers(value, apiPath, context, ancestors, runtime = false) {
  * @private
  */
 function describeNode(value, apiPath, context, ancestors, runtime = false) {
-	let origin = runtime ? null : (context.ownership?.getOrigin(apiPath) ?? null);
-	if (!runtime && (!origin || !origin.exportPath) && StringMethods.indexOf(apiPath, ".") !== -1) {
-		// A member slothlet records no export path for at its own path — a null or undefined value has no
-		// identity to register, or its entry is a value-less marker — is still judged against the export
-		// its parent came from, so a member assigned onto it at runtime is typed from its value rather
-		// than left unrecorded (#975).
+	const origin = runtime ? null : (context.ownership?.getOrigin(apiPath) ?? null);
+	// The runtime-assignment judgement can see past a missing record through the export the member's
+	// parent came from — a null or undefined value has no identity to register, and a value-less entry
+	// carries no export path (#975). The judgement alone borrows that origin: the member's own type
+	// stays what the record holds, so a member the leaf never assigned is `unknown` with its note, not
+	// an export reference TypeScript cannot resolve.
+	let judged = origin;
+	if (!runtime && (!judged || !judged.exportPath) && StringMethods.indexOf(apiPath, ".") !== -1) {
 		const parent = context.ownership?.getOrigin(StringMethods.slice(apiPath, 0, StringMethods.lastIndexOf(apiPath, "."))) ?? null;
 		if (parent?.exportPath) {
-			origin = {
+			judged = {
 				filePath: parent.filePath,
 				exportPath: concatLists(parent.exportPath, [StringMethods.slice(apiPath, StringMethods.lastIndexOf(apiPath, ".") + 1)])
 			};
 		}
 	}
-	if (runtime || isRuntimeAssigned(origin, context.assignments, context.ownership)) {
+	if (runtime || isRuntimeAssigned(judged, context.assignments, context.ownership)) {
 		// A member the module assigned onto its export after the literal that declares it (#975): the
 		// export's declared type does not describe it — TypeScript does not expand a `const` object
 		// binding with later property assignments — so `typeof import(…)["settings"]["b"]` would not
