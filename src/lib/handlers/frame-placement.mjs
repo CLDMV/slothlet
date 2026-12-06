@@ -6162,9 +6162,11 @@ function fileNodes(slothlet, filePath) {
 }
 
 /**
- * Drop every dead reference the instance's file index holds (see {@link LEAF_FILES}) — the entries a reload or restart
- * left behind for the nodes it replaced (#1041). The references are weak, so they keep nothing alive; the sets and
- * the Maps holding them are not, and a reload that never sweeps them grows both by the nodes it replaces.
+ * Drop every dead reference the {@link LEAF_FILES} index holds — the entries a reload or restart left behind for the
+ * nodes it replaced (#1041). The references are weak, so they keep nothing alive; the sets and the Maps holding them
+ * are not, and a reload that never sweeps them grows both by the nodes it replaces. The {@link LEAF_FILE_PATHS}
+ * records need no sweep: they are plain `{apiPath, root, moduleID}` values keyed by apiPath NUL moduleID, hold no
+ * wrapper, and a re-registration overwrites the key, so they do not grow by the nodes a reload replaces.
  * @param {object} slothlet - The instance.
  * @returns {void}
  * @internal

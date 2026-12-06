@@ -30,7 +30,7 @@
  *
  * The tolerance does not sit at that number alone, because a reload costs more than Node's records even when it
  * releases everything it replaces: the per-reload re-import tail (the load records and stores that ride on the
- * module records Node keeps, and the per-reload instance scope) measured ≈ 50–60 KB/reload on the base branch of this
+ * module records Node keeps, and the per-reload instance scope) measured ≈ 48–70 KB/reload on the base branch of this
  * same fixture, in every mode and reload kind, before and after the fix — it is not part of what this issue describes,
  * and it is identical with the leak subtracted. The tolerance therefore sits between the two: above the worst slope
  * the fix leaves (≈ 70 KB/reload, eager, full reload), below the smallest slope the leak produces on the base branch

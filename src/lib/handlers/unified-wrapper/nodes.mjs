@@ -552,6 +552,11 @@ function releaseModuleObjectNodes(wrapper) {
 	if (nodes !== undefined && moduleObject !== null && moduleObject !== undefined && WeakMapMethods.get(nodes, moduleObject) === wrapper) {
 		WeakMapMethods.delete(nodes, moduleObject);
 	}
+	// The seen-members record goes with it unconditionally. A member the module changes on its object between this
+	// release and the record's next read is then not followed as a change (the retained record would have compared it
+	// against what the node last saw): a node a reload replaced answers nothing of its own, and where the node keeps
+	// answering (a value change, which releases here and registers again just below) the record is rebuilt at once;
+	// {@link objectNodeInCycle} still finds the object itself through the node's own record and walks up.
 	WeakMapMethods.delete(MODULE_OBJECT_SEEN, wrapper);
 }
 
