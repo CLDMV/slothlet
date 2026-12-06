@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T03:44:39-08:00 (1796557479)
+ *	@Last modified time: 2026-12-06T03:57:26-08:00 (1796558246)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2373,14 +2373,15 @@ function argumentSource(value, caller, called) {
  * back — the args or result it was given, or an array of them — reaches the pipeline as the call's own
  * values again, and a change it makes to the `args` array in place reaches the call too.
  *
- * @param {Function} handler - The handler, pinned to its module.
+ * @param {Function} handler - The handler, pinned to its module when pinning applies (#633: an
+ *   unpinned one is viewed the same way).
  * @param {object} slothlet - Instance the hook is registered on.
  * @param {object} reader - The module that registered the hook.
  * @returns {Function} The handler with its payload viewed for the module.
  * @internal
  *
  * @example
- * hook.handler = selfHookHandler(pinned, slothlet, ownerWrapper);
+ * hook.handler = selfHookHandler(effectiveHandler, slothlet, ownerModule);
  */
 function selfHookHandler(handler, slothlet, reader) {
 	if (WeakSetMethods.has(SELF_HOOK_VIEWED, handler)) return handler;

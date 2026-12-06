@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:01:21-08:00 (1796112081)
+ *	@Last modified time: 2026-12-06T03:57:25-08:00 (1796558245)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -587,8 +587,11 @@ export class HookManager extends ComponentBase {
 	 *   call triggered it. On by default; pass `false` to opt out — the handler then
 	 *   runs un-pinned, with whatever async context is ambient when it fires (for a
 	 *   `before` hook, typically none, so a `self.*` call inside it has no context).
-	 *   No effect when the hook is registered outside a module (no caller identity to
-	 *   capture) or when `handler` is already a `pin`-wrapped function.
+	 *   The opt-out changes whose identity the handler's own calls carry, not what the
+	 *   payload hands it: a module's handler gets its registering module's views of the
+	 *   payload either way (#633). No effect when the hook is registered outside a
+	 *   module (no caller identity to capture) or when `handler` is already a
+	 *   `pin`-wrapped function.
 	 * @param {boolean} [options.async] - Declare the handler asynchronous when its async-ness cannot be detected (a plain function returning a Promise)
 	 * @param {object} [options.versioning] - Version dispatch for the hook's pattern.
 	 * @param {boolean} [options.versioning.enabled=false] - Resolve `pattern` (written against the logical path) through the instance's configured
@@ -822,9 +825,13 @@ export class HookManager extends ComponentBase {
 		const handlerIsAsync =
 			options.async === true || util.types.isAsyncFunction(isCallerLocked(handler) ? handler.____slothletOriginal : handler);
 		let effectiveHandler = lockCaller ? this.#pinHandler(handler) : handler;
-		// A handler pinned to a module is handed its payload as that module reads the api through `self`:
-		// its own views of the call's nodes and a root view as `api`, never the values themselves (#625).
-		if (lockCaller && ownerWrapper) effectiveHandler = selfHookHandler(effectiveHandler, this.slothlet, ownerWrapper);
+		// A handler a module registered is handed its payload as that module reads the api through `self`,
+		// pinned or not (#633): its own views of the call's nodes and a root view as `api`, never the values
+		// themselves (#625). The pin decides whose identity the handler's own calls carry; the views decide
+		// what the payload lets it reach, and opting out of the pin does not hand a module the raw payload.
+		// `ownerModule` (not `ownerWrapper`) keeps the views through a reload replay, which re-registers
+		// outside any caller context; a replayed handler is already viewed and passes through.
+		if (ownerModule) effectiveHandler = selfHookHandler(effectiveHandler, this.slothlet, ownerModule);
 
 		// Create hook object
 		const hook = {
