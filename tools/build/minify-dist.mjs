@@ -14,18 +14,21 @@
  */
 
 /**
- * @fileoverview Minifies all `.mjs` files in `dist/` using esbuild.
+ * @fileoverview Fully minifies all `.mjs` files in `dist/` using esbuild.
  *
  * @description
  * Runs after `build:dist` (which copies src/ → dist/) and before
- * `build:prepend-license` (which prepends the Apache copyright header).
- * That ordering is intentional: esbuild strips all comments during
- * processing, so the license header must be added after, not before.
+ * `build:prepend-license` (which prepends the Apache copyright header plus
+ * the version watermark). That ordering is intentional: esbuild strips all
+ * comments during processing, so the license header must be added after,
+ * not before.
  *
  * Each file is transformed individually (not bundled) so the existing
  * self-referencing import graph (`@cldmv/slothlet/...`) is preserved
- * unchanged — only whitespace and comments are removed; identifiers and
- * syntax structure are left as-is.
+ * unchanged — one file per module, no merging, splitting or moving of code
+ * between files. Identifiers and syntax are minified; `keepNames` keeps
+ * every function's and class's original `name`, so introspection and stack
+ * traces stay meaningful.
  *
  * The `.mjs` extension is kept on every output file to maintain ESM
  * semantics and stay compatible with the package exports map.
@@ -91,9 +94,11 @@ async function collectMjs(dir) {
 }
 
 /**
- * Strip comments and whitespace from all `.mjs` files in `dist/` in-place
- * using esbuild's transform API. Identifiers and syntax are left untouched.
- * The `.mjs` extension is preserved on every output file.
+ * Minify all `.mjs` files in `dist/` in-place using esbuild's transform API:
+ * whitespace, comments, identifiers and syntax are all minified, with
+ * `keepNames` preserving every function's and class's original `name`.
+ * Each file is transformed individually (never bundled). The `.mjs`
+ * extension is preserved on every output file.
  *
  * @returns {Promise<void>}
  * @throws {Error} When dist/ does not exist or esbuild transform fails for a file.
@@ -126,7 +131,7 @@ async function minifyDist() {
 		process.exit(0);
 	}
 
-	console.log(`🗜️  Stripping comments and whitespace from ${files.length} files…`);
+	console.log(`🗜️  Minifying ${files.length} files…`);
 
 	let minified = 0;
 	let failed = 0;
@@ -146,14 +151,17 @@ async function minifyDist() {
 				// fields) which breaks TypeScript's ability to generate declarations.
 				target: "esnext",
 				format: "esm",
-				// Strip whitespace and comments only — identifiers and syntax
-				// are intentionally left unchanged so the output stays readable
-				// and debuggable while still being compact.
+				// Full minification: whitespace, identifiers and syntax — while
+				// keepNames keeps every function's and class's original `name`,
+				// so runtime introspection (fn.name, constructor.name) and stack
+				// traces stay meaningful.
 				minifyWhitespace: true,
-				minifyIdentifiers: false,
-				minifySyntax: false,
-				// Drop all comments including legal ones — the Apache header is
-				// prepended as the single canonical notice by build:prepend-license.
+				minifyIdentifiers: true,
+				minifySyntax: true,
+				keepNames: true,
+				// Drop all comments including legal ones — the Apache header and
+				// the version watermark are prepended as the single canonical
+				// notice by build:prepend-license.
 				legalComments: "none"
 			});
 		} catch (err) {
@@ -172,7 +180,7 @@ async function minifyDist() {
 	}
 
 	const savedKb = (savedBytes / 1024).toFixed(1);
-	console.log(`✅  Stripped ${minified}/${files.length} files — saved ${savedKb} KB`);
+	console.log(`✅  Minified ${minified}/${files.length} files — saved ${savedKb} KB`);
 
 	if (failed > 0) {
 		console.error(`❌  ${failed} file(s) failed — see errors above.`);
