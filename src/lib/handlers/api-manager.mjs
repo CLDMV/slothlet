@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T05:17:08-08:00 (1796476628)
+ *	@Last modified time: 2026-12-05T23:28:58-08:00 (1796542138)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4636,6 +4636,30 @@ export class ApiManager extends ComponentBase {
 		// it was never actually composed onto the api (#366 review).
 		// Nothing assigned (a skip / warn collision) registers nothing.
 		if (anyAssignmentSucceeded && this.slothlet.handlers.ownership && moduleID) {
+			// Where the mount really landed: a mount path that runs through an alias — another node stored at
+			// one of its segments — merges into the node the alias stands for (#625), so the ownership of what
+			// the add placed is recorded where the content is, not at the path it was asked for (#673).
+			// Otherwise removing the module takes the alias off the tree and leaves the content where it
+			// landed, owned by nobody's removal. The walk runs after the assignment, so it sees the tree as
+			// the mount left it: a merge into an alias reads the aliased node's own api path, while a replace
+			// that swapped a node in at the path reads the path itself. A path through an accessor (or a
+			// stored Proxy) is not walked — what it answers is not known without running it — and registers
+			// at the path as asked, as before.
+			const landed = this.#walkReach(effectiveParts);
+			const landingPath =
+				landed.opaque || landed.paths.length === 0 ? effectivePath : ArrayMethods.join(landed.paths[landed.paths.length - 1], ".");
+			if (landingPath !== effectivePath) {
+				// Nothing of this add is live at the path it was asked for: the registrations the build's
+				// construction made there are speculative and come off — restored where the module genuinely
+				// owned a path before — before the subtree is recorded where it landed. The same revert a
+				// rejected candidate gets, taken for a mount that landed through an alias (#673). Driven by
+				// the module's own registrations, not a walk of the content: reading a built wrapper's
+				// members through its traps is held to the read rules like any read, and a gated walk
+				// silently misses them. The routine captures the build recorded keep the path they were
+				// asked at: a revert here tears down the wrappers it captured, and they are the content
+				// now live where the mount landed.
+				this.slothlet.handlers.ownership.revertSpeculativeState(moduleID, priorEntriesForModule);
+			}
 			if (parts.length === 0) {
 				// Root-level add: register ownership per succeeded key only. Walking the whole
 				// apiToMerge (as the nested branch below does) would re-register every key, including
@@ -4648,14 +4672,14 @@ export class ApiManager extends ComponentBase {
 				// Passing the real collision mode lets a "replace"/"merge-replace" add claim every path it
 				// placed, over registrations that landed during the collision itself — in lazy mode the
 				// replaced module's wrappers materialize there and register after this module's (#524).
-				this.slothlet.handlers.ownership.registerSubtree(apiToMerge, moduleID, effectivePath, { collisionMode });
+				this.slothlet.handlers.ownership.registerSubtree(apiToMerge, moduleID, landingPath, { collisionMode });
 			}
 			// Record the mount endpoint so setOwnedProperty can resolve this
 			// module's ownership root without consulting apiCacheManager.
-			this.slothlet.handlers.ownership.setModuleEndpoint(moduleID, effectivePath);
+			this.slothlet.handlers.ownership.setModuleEndpoint(moduleID, landingPath);
 			MapMethods.set(
 				this.mountedBy,
-				this.mountKey(moduleID, effectivePath),
+				this.mountKey(moduleID, landingPath),
 				mountedBy === null ? null : splitText(String(mountedBy), MODULE_ID_SEPARATOR)[0]
 			);
 		}
@@ -5331,6 +5355,9 @@ export class ApiManager extends ComponentBase {
 		// Loaded modules a scoped removal left owning nothing on the api: they stay loaded until removed by their own
 		// moduleID, whatever else a removal takes off the api (a reload brings their members back).
 		let ownerless = [];
+		// Whether the module was matched from the argument by its auto-generated id's prefix — the argument names a
+		// path, and the module mounted there carries it in its id (`<path>_<hash>`).
+		let matchedFromPath = false;
 
 		if (this.slothlet.handlers.ownership) {
 			const ownedModules = mapKeysToArray(this.slothlet.handlers.ownership.moduleToPath);
@@ -5362,6 +5389,7 @@ export class ApiManager extends ComponentBase {
 					const candidate = registeredModules[i];
 					if (StringMethods.startsWith(candidate, `${candidateModuleID}_`)) {
 						matchingModule = candidate;
+						matchedFromPath = true;
 						break;
 					}
 				}
@@ -5965,6 +5993,12 @@ export class ApiManager extends ComponentBase {
 				// Without this the reload re-adds it over that module again.
 				listPush(this.state.operationHistory, { type: "remove", apiPath: moduleIDKey });
 			}
+			// The removal named a path that matched this module by its id's prefix — remove("guest.mine")
+			// for a module mounted as "guest.mine_<hash>": what the path holds is removed too, as
+			// remove(path) removes it. A mount that landed through an alias (#673) records its ownership
+			// where the content is, so the alias member standing at the named path is not the module's
+			// content and nothing above took it; what the module's own paths covered is already gone.
+			if (matchedFromPath) await this.#removeAlias(pathOrModuleId, options);
 			// Return true if we actually removed something
 			return pathsToDelete.length > 0 || pathsToRollback.length > 0 || ownerlessLoaded;
 		}
