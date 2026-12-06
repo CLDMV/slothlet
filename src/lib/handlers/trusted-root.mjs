@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:52:13-08:00 (1796118733)
+ *	@Last modified time: 2026-12-06T03:04:56-08:00 (1796555096)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -174,7 +174,10 @@ function recordImplWrapper(impl, wrapper) {
 		keys = new Map();
 		WeakMapMethods.set(implKeysOf, owner, keys);
 	}
-	MapMethods.set(keys, impl, wrapper);
+	// The reference, not the wrapper: the map's own keys are the functions, which Node keeps for as long as the process
+	// runs, so a value holding the wrapper would hold every node a reload replaced for the instance's whole life
+	// (#1041). Only the keys are read back (see releaseImplWrappers).
+	MapMethods.set(keys, impl, ref);
 }
 
 /**

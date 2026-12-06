@@ -178,7 +178,9 @@ const {
 	checkpointLoaded,
 	carryRunChanges,
 	takeHandedBuiltins,
-	refreshFrontStood
+	refreshFrontStood,
+	releaseModuleObjectNodes,
+	pruneDeadLeafRefs
 } = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
@@ -4094,6 +4096,8 @@ class Slothlet {
 		this._unmaterializedLazyCount = 0;
 		this._materializationComplete = false;
 		this.#carriedContext = this.context;
+		// The tree this reload replaces, read before load() puts the new one in its place (#1041).
+		const replacedApi = this.api;
 		try {
 			await this.load(this.config, loadInstanceID);
 		} finally {
@@ -4223,7 +4227,90 @@ class Slothlet {
 			else this.contextManager.cleanup(oldInstanceID);
 		}
 
+		// 11. What the reload replaced goes here, once the new tree answers and nothing reads the old one but what was
+		//     handed out or kept for a later restore (#1041): a replaced wrapper's module-object records are keyed by the
+		//     module's own object, which the ESM loader keeps for as long as the process runs, so leaving them holds the
+		//     replaced tree — and every tree before it — reachable for the instance's whole life.
+		this.#releaseReplacedTree(replacedApi);
+
 		return this.boundApi;
+	}
+
+	/**
+	 * Let go of the module-object records the wrappers of a replaced tree filled (see
+	 * `releaseModuleObjectNodes`): every wrapper the tree the reload built still holds keeps its records, so only what
+	 * the reload genuinely replaced loses them. The file index's dead references (see `pruneDeadLeafRefs`) go with them.
+	 * @param {object|null} replacedApi - The api tree the reload replaced, or null when there was none.
+	 * @returns {void}
+	 * @private
+	 */
+	#releaseReplacedTree(replacedApi) {
+		if (replacedApi === null || replacedApi === undefined) return;
+		// The api root is not itself a node, so a tree walk steps through it by descriptor (which runs no accessor)
+		// and through every node below by its own raw members, which are the nodes and plain values it holds.
+		const membersOf = (node) => {
+			const members = [];
+			let keys;
+			try {
+				keys = Reflect.ownKeys(node);
+			} catch {
+				return members;
+			}
+			for (let ofIndex = 0, ofList = keys; ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				if (isFrameworkReservedKey(key)) continue;
+				let descriptor;
+				try {
+					descriptor = Objects.getOwnPropertyDescriptor(node, key);
+				} catch {
+					continue;
+				}
+				if (descriptor !== undefined && "value" in descriptor) listPush(members, descriptor.value);
+			}
+			return members;
+		};
+		// A raw wrapper's members are read off the wrapper itself; the api root is not a wrapper, so its own members
+		// are read through it (by descriptor, which runs no accessor).
+		const kept = new Set();
+		const seenContainers = new Set();
+		const collect = (node) => {
+			const raw = resolveWrapper(node);
+			if (raw !== null && raw !== undefined) {
+				if (!SetMethods.has(kept, raw)) {
+					SetMethods.add(kept, raw);
+					const members = membersOf(raw);
+					for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) collect(ofList[ofIndex]);
+				}
+				return;
+			}
+			if (node === null || node === undefined || (typeof node !== "object" && typeof node !== "function")) return;
+			if (SetMethods.has(seenContainers, node)) return;
+			SetMethods.add(seenContainers, node);
+			const members = membersOf(node);
+			for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) collect(ofList[ofIndex]);
+		};
+		const replaced = new Set();
+		const walk = (node) => {
+			const raw = resolveWrapper(node);
+			if (raw !== null && raw !== undefined) {
+				if (!SetMethods.has(replaced, raw)) {
+					SetMethods.add(replaced, raw);
+					const members = membersOf(raw);
+					for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
+				}
+				return;
+			}
+			if (node === null || node === undefined || (typeof node !== "object" && typeof node !== "function")) return;
+			if (SetMethods.has(seenContainers, node)) return;
+			SetMethods.add(seenContainers, node);
+			const members = membersOf(node);
+			for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
+		};
+		collect(this.api);
+		SetMethods.clear(seenContainers);
+		walk(replacedApi);
+		for (const raw of setValues(replaced)) if (!SetMethods.has(kept, raw)) releaseModuleObjectNodes(raw);
+		pruneDeadLeafRefs(this);
 	}
 
 	/**

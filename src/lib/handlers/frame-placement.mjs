@@ -6162,6 +6162,27 @@ function fileNodes(slothlet, filePath) {
 }
 
 /**
+ * Drop every dead reference the instance's file index holds (see {@link LEAF_FILES}) — the entries a reload or restart
+ * left behind for the nodes it replaced (#1041). The references are weak, so they keep nothing alive; the sets and
+ * the Maps holding them are not, and a reload that never sweeps them grows both by the nodes it replaces.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * pruneDeadLeafRefs(slothlet);
+ */
+function pruneDeadLeafRefs(slothlet) {
+	const files = WeakMapMethods.get(LEAF_FILES, slothlet);
+	if (files === undefined) return;
+	for (const ofEntry of mapEntries(files)) {
+		const held = ofEntry[1];
+		for (const reference of setValues(held)) if (WeakRefMethods.deref(reference) === undefined) SetMethods.delete(held, reference);
+		if (held.size === 0) MapMethods.delete(files, ofEntry[0]);
+	}
+}
+
+/**
  * The functions found in the copies of an instance's leaf files that a module's own import or require loaded (see
  * {@link leafOfCopy}), each with the file and the place in its exports it holds: a WeakRef of the instance, the file
  * (as {@link LEAF_FILES} keys it), and the export path joined by NUL.
@@ -6802,6 +6823,7 @@ export function internals(consumer) {
 		forgetInstanceScripts,
 		frameDefiner,
 		handedCallArguments,
+		pruneDeadLeafRefs,
 		handedLeafFunctions,
 		isLeafFileFunction,
 		leafOfCopy,

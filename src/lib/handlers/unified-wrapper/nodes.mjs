@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:55:55-08:00 (1796201755)
+ *	@Last modified time: 2026-12-06T03:04:57-08:00 (1796555097)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -492,6 +492,10 @@ function moduleObjectNodesOf(instance, create) {
  * @private
  */
 function moduleObjectFor(wrapper, value, asMember) {
+	// The node fronts one module object at a time: whatever it registered under before goes here, so a reload that
+	// gives the node a new value does not leave its record under the old module's object — which the ESM loader keeps
+	// for as long as the process runs — holding the node, and the tree it holds, reachable (#1041).
+	releaseModuleObjectNodes(wrapper);
 	let root = value;
 	for (let depth = 0; depth < 8; depth++) {
 		const source =
@@ -506,12 +510,80 @@ function moduleObjectFor(wrapper, value, asMember) {
 	const filePath = wrapper.____slothletInternal.filePath;
 	if (!ownership || !filePath) return null;
 	if (ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
-		moduleObjectKeys(root);
-		WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, { object: root, members: moduleObjectMembers(root) });
-		WeakMapMethods.set(moduleObjectNodesOf(wrapper.____slothlet, true), root, wrapper);
+		registerModuleObject(wrapper, root);
 		return root;
 	}
 	return null;
+}
+
+/**
+ * Record that `wrapper` fronts the module's own object `object` (#746): the members the object has held since
+ * slothlet first built a node from it (see {@link MODULE_OBJECT_KEYS} and {@link MODULE_OBJECT_SEEN}), and the node
+ * itself, found from the object (see {@link MODULE_OBJECT_NODES}).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {object} object - The module's object.
+ * @returns {void}
+ * @private
+ */
+function registerModuleObject(wrapper, object) {
+	moduleObjectKeys(object);
+	WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, { object, members: moduleObjectMembers(object) });
+	WeakMapMethods.set(moduleObjectNodesOf(wrapper.____slothlet, true), object, wrapper);
+}
+
+/**
+ * Let go of the module-object records a replaced wrapper filled (#1041): its node entry is keyed by the module's own
+ * object, which the ESM loader keeps for as long as the process runs, and its seen-members record is keyed by the
+ * wrapper itself, so a reload that leaves them keeps the replaced node — and the tree it still holds — reachable for
+ * the instance's whole life. The records are only ever read back through the wrapper that filled them or for a node
+ * still at its path (see {@link objectNodeInCycle}), so a wrapper the reload replaced loses nothing it still answers.
+ * @param {UnifiedWrapper} wrapper - The wrapper the reload replaced.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * releaseModuleObjectNodes(wrapper);
+ */
+function releaseModuleObjectNodes(wrapper) {
+	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
+	const moduleObject = wrapper.____slothletInternal?.moduleObject;
+	// Only the wrapper the object's entry still holds gives it up: a reuse or a re-registration may have given the
+	// object's slot to another node since, and that node's record is its own.
+	if (nodes !== undefined && moduleObject !== null && moduleObject !== undefined && WeakMapMethods.get(nodes, moduleObject) === wrapper) {
+		WeakMapMethods.delete(nodes, moduleObject);
+	}
+	WeakMapMethods.delete(MODULE_OBJECT_SEEN, wrapper);
+}
+
+/**
+ * Release the module-object records of every wrapper of a subtree a reload let go of, except the ones `kept` still
+ * holds (see {@link releaseModuleObjectNodes}): a record is keyed by the module's own object, which the ESM loader
+ * keeps for as long as the process runs, so a reload that leaves them keeps the replaced nodes — and every tree they
+ * still hold — reachable for the instance's whole life (#1041).
+ * @param {object} root - The replaced subtree's top, raw wrapper or proxy.
+ * @param {Set<object>|null} [kept] - The wrappers the tree the reload built still holds, or null when none does.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * releaseReplacedSubtree(oldChild, keptWrappers);
+ */
+function releaseReplacedSubtree(root, kept = null) {
+	const seen = new Set();
+	const walk = (node) => {
+		const wrapper = resolveWrapper(node);
+		if (wrapper === null || SetMethods.has(seen, wrapper)) return;
+		SetMethods.add(seen, wrapper);
+		if (kept !== null && SetMethods.has(kept, wrapper)) return;
+		releaseModuleObjectNodes(wrapper);
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (isFrameworkReservedKey(key)) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+			if (descriptor !== undefined && "value" in descriptor) walk(descriptor.value);
+		}
+	};
+	walk(root);
 }
 
 /**
@@ -1562,7 +1634,15 @@ export function NodesLayer(Base) {
 					harborsCode: nodeHarborsCode,
 					behind: nodeBehind
 				});
-				Base.define("module", { objectOf: moduleObjectOf, objectFor: moduleObjectFor, objectKeys: moduleObjectKeys, key: moduleKey });
+				Base.define("module", {
+					objectOf: moduleObjectOf,
+					objectFor: moduleObjectFor,
+					objectKeys: moduleObjectKeys,
+					key: moduleKey,
+					releaseModuleObjectNodes,
+					releaseReplacedSubtree,
+					registerModuleObject
+				});
 				Base.define("prototype", {
 					given: prototypeGiven,
 					classNode: prototypeClassNode,

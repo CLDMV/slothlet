@@ -110,6 +110,7 @@ const {
 	unwrapSelfView,
 	dataReadOptions,
 	releaseModuleMakers,
+	releaseReplacedSubtree,
 	nodeVersion,
 	sameSnapshotMember,
 	builtinBehind
@@ -2168,10 +2169,26 @@ export class ApiManager extends ComponentBase {
 
 			// Clear existing children by deleting properties — but keep user-assigned overrides attached
 			// and pristine so a selective reload preserves them (#329).
+			// What a member the merge deletes held goes with it (#1041): its module-object records are keyed by the
+			// module's own object, which the ESM loader keeps for as long as the process runs, so leaving them holds the
+			// member — and the tree it still has — reachable for the instance's whole life. A member
+			// _recordReplaceShadows kept for a later restore (its whole subtree) stays as it is, records included.
+			const keptShadows = new Set();
+			for (const ofList of mapValues(this.state.replaceShadows)) {
+				for (let ofIndex = 0, ofEntry = ofList; ofIndex < ofEntry.length; ofIndex++) {
+					const shadowChild = resolveWrapper(ofEntry[ofIndex].child);
+					if (shadowChild !== null) SetMethods.add(keptShadows, shadowChild);
+				}
+			}
 			for (let ofIndex = 0, ofList = existingChildKeys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				if (SetMethods.has(userAssignedKeys, key)) continue;
+				// Read the member by descriptor, never through it: an accessor member runs module code on a read.
+				const descriptor = Objects.getOwnPropertyDescriptor(existingWrapper, key);
+				const child = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 				delete existingWrapper[key];
+				const childWrapper = child === undefined ? null : resolveWrapper(child);
+				if (childWrapper !== null && !SetMethods.has(keptShadows, childWrapper)) releaseReplacedSubtree(child, keptShadows);
 			}
 			existingWrapper.___adoptImplChildren();
 
