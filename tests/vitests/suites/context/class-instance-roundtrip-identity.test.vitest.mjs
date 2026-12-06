@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T00:28:31-08:00 (1796545711)
+ *	@Last modified time: 2026-12-06T00:46:14-08:00 (1796546774)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,11 @@
  * caller and for the host alike. This suite pins the plain-JS answer in every configuration where plain JavaScript
  * gives back the same object, and pins the contrast: an instance the caller did NOT hand in still comes back wrapped,
  * its methods running as their creator, as the #328 suite pins for an async factory's instance.
+ *
+ * The failing-first coverage is the async runtime's. In the live runtime every case here already passed before the
+ * fix — a call's wrap branch is not reached, because a module call's instance comes back raw earlier and the waiting
+ * path reinstates a caller — so the live legs are covered as still passing, and the live-runtime change the fix makes
+ * is defensive (see the comment at `context-live`'s `#wrapClassInstanceResult`).
  */
 
 import { describe, it, expect, afterEach } from "vitest";

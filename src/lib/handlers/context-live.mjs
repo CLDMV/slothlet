@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T07:55:27-08:00 (1796226927)
+ *	@Last modified time: 2026-12-06T00:46:14-08:00 (1796546774)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3551,7 +3551,10 @@ export class LiveContextManager {
 		// What the caller handed the call and gets back is its value as it handed it (#1026): the caller already holds it,
 		// so handing back a second wrapper of it would break plain JavaScript's identity (#1121). Only a call made as the
 		// host reaches here (a module's call comes back raw above), and the host-held set is read from the call's
-		// arguments, once, on the path that would otherwise wrap.
+		// arguments, once, on the path that would otherwise wrap. Defensive: no live route is known to reach this branch
+		// for a call's return today — a module call comes back raw above, and the waiting path reinstates a caller — so no
+		// failing-first test pins it; the identity suite covers this branch as still passing, and it keeps the answer the
+		// async runtime gives (#1121) should the branch ever be reached.
 		const callers = held ?? callerHeldCode(args, null);
 		if (callers !== null) {
 			if (WeakSetMethods.has(callers, value)) return value;
