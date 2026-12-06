@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T15:27:17-08:00 (1796513237)
+ *	@Last modified time: 2026-12-05T20:19:46-08:00 (1796530786)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -157,6 +157,7 @@ import {
 	settledWith,
 	SetMethods,
 	setToArray,
+	setValues,
 	splitText,
 	StringMethods,
 	Symbol,
@@ -617,7 +618,7 @@ class Slothlet {
 	 * them instead of leaving them hanging past a teardown that will never finish them (#1132). Entries are taken off
 	 * as the wait they belong to settles, so a call that finished waiting holds nothing of the instance; a restart
 	 * keeps the ones still waiting, since the load each waits for carries to the new copy.
-	 * @type {Array<{promise: Promise<*>, reject: function(Error): void}>|null}
+	 * @type {Set<{promise: Promise<*>, reject: function(Error): void}>|null}
 	 */
 	#endedWaiters = null;
 
@@ -841,13 +842,12 @@ class Slothlet {
 			return () => {};
 		}
 		let waiters = this.#endedWaiters;
-		if (waiters === null) waiters = this.#endedWaiters = [];
-		listPush(waiters, waiter);
+		if (waiters === null) waiters = this.#endedWaiters = new Set();
+		SetMethods.add(waiters, waiter);
 		return () => {
 			const held = this.#endedWaiters;
 			if (held === null) return;
-			const at = ArrayMethods.indexOf(held, waiter);
-			if (at !== -1) listSplice(held, at, 1);
+			SetMethods.delete(held, waiter);
 		};
 	}
 
@@ -4815,8 +4815,9 @@ class Slothlet {
 			this.#endedWaiters = null;
 			if (waiters !== null) {
 				const ended = new SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] });
-				for (let waiterIndex = 0; waiterIndex < waiters.length; waiterIndex++) {
-					const waiter = waiters[waiterIndex];
+				// A snapshot of the set: a waiter's rejection can settle a chain whose own exit takes another
+				// registration off, and the shutdown judges the waits that were waiting when it began.
+				for (const waiter of setValues(waiters)) {
 					// The rejection is the framework's own: it is marked handled as it is made, so a caller that never
 					// took the promise reports no unhandled rejection, and one that does still sees it.
 					PromiseMethods.catch(waiter.promise, () => {});
