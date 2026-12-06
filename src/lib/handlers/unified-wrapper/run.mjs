@@ -4628,7 +4628,46 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// An array's view has an array for its target, so `Array.isArray` answers for it as for the array (#1112).
 		const arrayShell = typeof real !== "function" && Arrays.isArray(real);
 		const shell = runViewShell(typeof real === "function" ? FunctionMethods.bind(function () {}) : arrayShell ? [] : {}, real);
-		const closed = () => !Reflect.isExtensible(shell);
+		// Whether the reader closed the view (a `preventExtensions` through it): the members it read then are fixed on
+		// the shell, and the shell answers for it. A shell the value's own closing closed (see closeAsContent) is not:
+		// the view keeps reading the value as it is, and answers its closings as its shell's.
+		let shut = false;
+		const closed = () => shut;
+		// Whether the shell is being closed, so the reads the closing makes of the view do not close it again.
+		let closing = false;
+		/**
+		 * Fix the members the view answers now on the shell, and stop the shell taking new ones, so the shell answers
+		 * for the view: each member as the view reports it (reported configurable, so a fixed one is still reported as
+		 * the value holds it), with the value's prototype, as a reader's own closing of the view takes.
+		 * @returns {boolean} Whether the shell was closed.
+		 */
+		const closeShell = () => {
+			if (closing || !Reflect.isExtensible(shell)) return true;
+			closing = true;
+			try {
+				const keys = Reflect.ownKeys(view);
+				for (let index = 0; index < keys.length; index++) {
+					const described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
+					if (described) Reflect.defineProperty(shell, keys[index], { __proto__: null, ...described, configurable: true });
+				}
+				Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
+			} finally {
+				closing = false;
+			}
+			return Reflect.preventExtensions(shell);
+		};
+		/**
+		 * Close the shell when the value the view reads stands closed, so the view answers the value's extensibility: a
+		 * value a node holds that the instance closed before the run reads closed, as plain JS reads it (#974). The view
+		 * keeps reading the value, so what it answers of its members is read now, and every change it keeps is brought
+		 * onto the shell, so its answers stay in step (see `define` and the deletion). A value the framework's namespace
+		 * holds is left to its tree once the run has one, which answers as it holds it, so only a held value's shell is
+		 * closed for it.
+		 * @returns {void}
+		 */
+		const closeAsContent = () => {
+			if (detached && !closing && Reflect.isExtensible(shell) && !Reflect.isExtensible(content())) closeShell();
+		};
 		// A value a node holds is the instance's in the run's tree too: the view keeps reading it and keeping what the run changes.
 		const forked = () => !detached && run.forked && delegatedRunSink === null;
 		// What the view reads of the value: a value a node holds (a class's prototype) as of the run's start, when the
@@ -4738,48 +4777,65 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const define = (prop, descriptor) => {
 			const held = attributes(prop);
+			let made;
 			if (held === undefined) {
 				if (!Reflect.isExtensible(content())) return false;
 				const accessor = "get" in descriptor || "set" in descriptor;
-				const made = accessor
+				made = accessor
 					? { __proto__: null, get: descriptor.get, set: descriptor.set }
 					: { __proto__: null, value: descriptor.value, writable: descriptor.writable === true };
 				made.enumerable = descriptor.enumerable === true;
 				made.configurable = descriptor.configurable === true;
-				return keepChange(prop, { op: "define", descriptor: made });
-			}
-			const accessor = "get" in descriptor || "set" in descriptor;
-			const heldAccessor = !("value" in held);
-			if (!held.configurable) {
-				if (descriptor.configurable === true) return false;
-				if ("enumerable" in descriptor && descriptor.enumerable !== held.enumerable) return false;
-				if (accessor || heldAccessor) {
-					if (!accessor || !heldAccessor) return !accessor && !("value" in descriptor) && !("writable" in descriptor);
-					if (("get" in descriptor && descriptor.get !== held.get) || ("set" in descriptor && descriptor.set !== held.set)) return false;
-				} else if (!held.writable) {
-					if (descriptor.writable === true) return false;
-					if ("value" in descriptor && !Objects.is(descriptor.value, held.value)) return false;
+			} else {
+				const accessor = "get" in descriptor || "set" in descriptor;
+				const heldAccessor = !("value" in held);
+				if (!held.configurable) {
+					if (descriptor.configurable === true) return false;
+					if ("enumerable" in descriptor && descriptor.enumerable !== held.enumerable) return false;
+					if (accessor || heldAccessor) {
+						if (!accessor || !heldAccessor) return !accessor && !("value" in descriptor) && !("writable" in descriptor);
+						if (("get" in descriptor && descriptor.get !== held.get) || ("set" in descriptor && descriptor.set !== held.set)) return false;
+					} else if (!held.writable) {
+						if (descriptor.writable === true) return false;
+						if ("value" in descriptor && !Objects.is(descriptor.value, held.value)) return false;
+					}
 				}
+				if (accessor && !heldAccessor)
+					made = {
+						__proto__: null,
+						get: descriptor.get,
+						set: descriptor.set,
+						enumerable: held.enumerable,
+						configurable: held.configurable
+					};
+				else if (!accessor && heldAccessor && ("value" in descriptor || "writable" in descriptor))
+					made = {
+						__proto__: null,
+						value: descriptor.value,
+						writable: descriptor.writable === true,
+						enumerable: held.enumerable,
+						configurable: held.configurable
+					};
+				else made = { __proto__: null, ...held };
+				for (let index = 0; index < RUN_DESCRIPTOR_FIELDS.length; index++) {
+					const field = RUN_DESCRIPTOR_FIELDS[index];
+					if (field in descriptor) made[field] = descriptor[field];
+				}
+				if ("value" in made && !("value" in descriptor) && !heldAccessor && own(prop) === undefined)
+					made.value = handOutMember(prop, held.value);
 			}
-			let made;
-			if (accessor && !heldAccessor)
-				made = { __proto__: null, get: descriptor.get, set: descriptor.set, enumerable: held.enumerable, configurable: held.configurable };
-			else if (!accessor && heldAccessor && ("value" in descriptor || "writable" in descriptor))
-				made = {
-					__proto__: null,
-					value: descriptor.value,
-					writable: descriptor.writable === true,
-					enumerable: held.enumerable,
-					configurable: held.configurable
-				};
-			else made = { __proto__: null, ...held };
-			for (let index = 0; index < RUN_DESCRIPTOR_FIELDS.length; index++) {
-				const field = RUN_DESCRIPTOR_FIELDS[index];
-				if (field in descriptor) made[field] = descriptor[field];
-			}
-			if ("value" in made && !("value" in descriptor) && !heldAccessor && own(prop) === undefined)
-				made.value = handOutMember(prop, held.value);
-			return keepChange(prop, { op: "define", descriptor: made });
+			const kept = keepChange(prop, { op: "define", descriptor: made });
+			// A member defined non-configurable, one the shell already holds so, and every member of a shell the value's
+			// closing closed, are held by the shell as the run holds them: a Proxy may not answer a non-configurable
+			// member its target does not hold as such, nor list a member its closed target does not hold (#974).
+			if (
+				kept &&
+				(descriptor.configurable === false ||
+					!Reflect.isExtensible(shell) ||
+					Reflect.getOwnPropertyDescriptor(shell, prop)?.configurable === false)
+			)
+				Reflect.defineProperty(shell, prop, made);
+			return kept;
 		};
 
 		/**
@@ -4831,7 +4887,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 											: thisArg,
 									args
 								),
-							construct: (_t, args) => Reflect.construct(forked() ? current() : real, args)
+							// The view is the new target, as `new` makes it: the class reads its `prototype` through the view (the
+							// run's view of it, for a value a node holds), so the instance inherits through it and `instanceof`
+							// against the view holds, as it does against the class (#974).
+							construct: (_t, args, newTarget) => Reflect.construct(forked() ? current() : real, args, newTarget)
 						}
 					: {}),
 				get(_t, prop, receiver) {
@@ -4841,7 +4900,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				},
 				set(_t, prop, value, receiver) {
 					if (closed()) return Reflect.set(shell, prop, value);
-					if (forked()) return Reflect.set(current(), prop, value);
+					if (forked()) {
+						const made = Reflect.set(current(), prop, value);
+						// A member the shell holds fixed keeps its value in step with the tree's, so the view answers what
+						// the tree holds (#974).
+						if (made) {
+							const fixed = Reflect.getOwnPropertyDescriptor(shell, prop);
+							if (fixed !== undefined && !fixed.configurable && "value" in fixed && fixed.writable)
+								Reflect.defineProperty(shell, prop, { __proto__: null, ...fixed, value });
+						}
+						return made;
+					}
 					// What an object inheriting from the value assigns (an instance's own member): made on it, as on an ordinary object.
 					if (receiver !== view && detached) return inheritedSet(prop, value, receiver);
 					// An outer view of the namespace: the change is this view's, as the language sends it to the receiver.
@@ -4879,7 +4948,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				},
 				defineProperty(_t, prop, descriptor) {
 					if (closed()) return Reflect.defineProperty(shell, prop, descriptor);
-					if (forked()) return Reflect.defineProperty(current(), prop, descriptor);
+					if (forked()) {
+						const made = Reflect.defineProperty(current(), prop, descriptor);
+						// A member the tree holds non-configurably is held by the shell as it holds it, so the view may
+						// answer the definition (a Proxy may not answer a non-configurable member its target does not
+						// hold as such) (#974).
+						if (made && descriptor.configurable === false) {
+							const described = Reflect.getOwnPropertyDescriptor(current(), prop);
+							if (described !== undefined && !described.configurable)
+								Reflect.defineProperty(shell, prop, { __proto__: null, ...described });
+						}
+						return made;
+					}
 					guard(prop);
 					// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
 					const absorbed = absorbsFrameworkName(_t, prop, descriptor);
@@ -4888,12 +4968,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				},
 				deleteProperty(_t, prop) {
 					if (closed()) return Reflect.deleteProperty(shell, prop);
-					if (forked()) return Reflect.deleteProperty(current(), prop);
+					if (forked()) {
+						const deleted = Reflect.deleteProperty(current(), prop);
+						// A member the run holds non-configurably is not deleted, as on an ordinary object, whoever holds
+						// it now (#974).
+						if (deleted) {
+							const fixed = Reflect.getOwnPropertyDescriptor(shell, prop);
+							if (fixed !== undefined && !fixed.configurable) return false;
+						}
+						return deleted;
+					}
 					guard(prop);
 					const held = attributes(prop);
 					if (held === undefined) return true;
 					if (!held.configurable) return false;
-					return keepChange(prop, { op: "delete" });
+					const deleted = keepChange(prop, { op: "delete" });
+					// A member a shell the value's closing closed held is dropped from it, so the shell answers what the
+					// run holds (#974).
+					if (deleted && !Reflect.isExtensible(shell)) Reflect.deleteProperty(shell, prop);
+					return deleted;
 				},
 				has(_t, prop) {
 					if (closed()) return Reflect.has(shell, prop);
@@ -4910,6 +5003,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return prop in held;
 				},
 				ownKeys() {
+					closeAsContent();
 					if (closed()) return Reflect.ownKeys(shell);
 					if (forked()) return setToArray(setFrom(concatLists(Reflect.ownKeys(current()), Reflect.ownKeys(shell))));
 					const keys = setFrom(Reflect.ownKeys(content()));
@@ -4925,6 +5019,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return setToArray(keys);
 				},
 				getOwnPropertyDescriptor(_t, prop) {
+					closeAsContent();
 					if (closed()) return Reflect.getOwnPropertyDescriptor(shell, prop);
 					// An array shell's own `length` is fixed (non-configurable): it is reported so, with the length the view reads.
 					const shellLength = arrayShell && prop === "length";
@@ -4954,6 +5049,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return true;
 				},
 				isExtensible() {
+					closeAsContent();
 					return Reflect.isExtensible(shell);
 				},
 				// Closing the view fixes the members the run reads now on the view itself; the namespace stays as it is.
@@ -4961,16 +5057,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (closed()) return true;
 					guard(null);
 					if (forked()) Reflect.preventExtensions(current());
-					const keys = Reflect.ownKeys(view);
-					for (let index = 0; index < keys.length; index++) {
-						const described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
-						if (described) Reflect.defineProperty(shell, keys[index], { __proto__: null, ...described, configurable: true });
-					}
-					Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
-					return Reflect.preventExtensions(shell);
+					closeShell();
+					shut = true;
+					return true;
 				}
 			}),
-			() => (closed() ? undefined : forked() ? current() : real)
+			// A view whose shell stands closed answers a brand call itself, as its own record reads it (its kept changes
+			// included), however the closing came about.
+			() => (!Reflect.isExtensible(shell) ? undefined : forked() ? current() : real)
 		);
 		WeakMapMethods.set(RUN_VIEW_REALS, view, real);
 		// A value a node holds, written into the api, is stored as the value (see unwrapSelfView).
