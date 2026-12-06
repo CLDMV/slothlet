@@ -1,13 +1,13 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /api_tests/api_test_caller_supplied_round5/plug/probe.mjs
+ *	@Filename: api_tests/api_test_caller_supplied_round5/plug/probe.mjs
  *	@Date: 2026-10-18T00:00:00-07:00 (1792306800)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T00:00:00-07:00 (1792306800)
+ *	@Last modified time: 2026-11-28T20:00:34-08:00 (1795924834)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,6 +30,13 @@ import { self } from "@cldmv/slothlet/runtime";
 const captured = [];
 
 /**
+ * Answers still settling (a call to a node that is still loading), awaited before they are read.
+ * @type {Array<Promise<void>>}
+ * @private
+ */
+const pending = [];
+
+/**
  * Call the vault's secret and record the answer.
  * @returns {void}
  * @private
@@ -39,7 +46,7 @@ function capture() {
 	try {
 		const answer = self.vault.secret.secret();
 		// A call answered later (a node still loading) records its answer when it settles.
-		if (answer && typeof answer.then === "function") answer.then((value) => captured.push(value), refused);
+		if (answer && typeof answer.then === "function") pending.push(answer.then((value) => captured.push(value), refused));
 		else captured.push(answer);
 	} catch (error) {
 		refused(error);
@@ -47,13 +54,14 @@ function capture() {
 }
 
 /**
- * What the traps captured since the last read, cleared as it is read.
- * @returns {Array<string>} The answers.
+ * What the traps captured since the last read, once every answer still settling has settled, cleared as it is read.
+ * @returns {Promise<Array<string>>} The answers.
  * @public
  * @example
- * api.plug.probe.taken();
+ * await api.plug.probe.taken();
  */
-export function taken() {
+export async function taken() {
+	await Promise.all(pending.splice(0));
 	return captured.splice(0);
 }
 
