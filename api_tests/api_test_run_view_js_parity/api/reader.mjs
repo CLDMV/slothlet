@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T00:05:17-08:00 (1796544317)
+ *	@Last modified time: 2026-12-06T02:04:55-08:00 (1796551495)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -70,6 +70,27 @@ export function prototypeReads() {
 }
 
 /**
+ * What the run's views of the built-ins the `k` file's class's prototype holds answer, read after a closings read: the
+ * array's brand calls (`join`, `toString`) through its view, and the `Map`'s and `Date`'s members through theirs. The
+ * closings read (`Object.isFrozen`) is made first, as any read of the closings does, and wakes the array's view to the
+ * closings the value stands closed by; what that read itself answers is the view's own, and is not read here. A brand
+ * call that throws answers the error's constructor name and message, so a refused one is seen.
+ * @returns {object} The answers.
+ */
+export function brandReads() {
+	const list = self.k.K.prototype.list;
+	const map = self.k.K.prototype.map;
+	const date = self.k.K.prototype.date;
+	Object.isFrozen(list);
+	return {
+		join: attempt(() => Array.prototype.join.call(list, "-")),
+		toString: attempt(() => Object.prototype.toString.call(list)),
+		get: attempt(() => Map.prototype.get.call(map, "a")),
+		time: attempt(() => date.getTime())
+	};
+}
+
+/**
  * Define a non-configurable member on the run's view of the framework's namespace, the way `Object.defineProperty`
  * and `Reflect.defineProperty` make one, and read what each answered and what the members hold.
  * @param {string} tag - The members' name suffix, so each call defines its own.
@@ -118,5 +139,19 @@ export function defineOnKept(namespace, tag) {
 	return {
 		objectDefine,
 		reflectDefine: attempt(() => Reflect.defineProperty(namespace, "w" + tag, { value: 2, configurable: false }))
+	};
+}
+
+/**
+ * Delete the non-configurable member {@link defineOnKept} made, through the kept view, and read what the member holds
+ * after: a member the run holds non-configurably is not deleted, and keeps what it held.
+ * @param {object} namespace - The kept view.
+ * @param {string} tag - The members' name suffix.
+ * @returns {object} The answers.
+ */
+export function deleteOnKept(namespace, tag) {
+	return {
+		deleted: attempt(() => Reflect.deleteProperty(namespace, "z" + tag)),
+		read: attempt(() => namespace["z" + tag])
 	};
 }

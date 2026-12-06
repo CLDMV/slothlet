@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T00:05:17-08:00 (1796544317)
+ *	@Last modified time: 2026-12-06T02:04:56-08:00 (1796551496)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -122,6 +122,31 @@ describe.each(CONFIGS)("a run's views answer as plain JS does ($mode, $runtime)"
 		expect(await inOwnTree(api, () => api.reader.prototypeReads())).toEqual(expected);
 	});
 
+	it("the views of built-ins the instance closed answer their brand calls as the plain values do", async () => {
+		const api = await load();
+		// The instance closes what its class's prototype holds, as the host closes it, before the run.
+		Object.freeze(api.k.K.prototype.list);
+		Object.freeze(api.k.K.prototype.map);
+		Object.freeze(api.k.K.prototype.date);
+		// The closings read first, as any `Object.isFrozen` read does, then the brand calls answer as on the plain
+		// values: a closing of the value behind the view is no closing of the view itself.
+		const expected = {
+			join: "1-2-3",
+			toString: "[object Array]",
+			get: 1,
+			time: 1764931200000
+		};
+		const plain = { list: Object.freeze([1, 2, 3]), map: Object.freeze(new Map([["a", 1]])), date: Object.freeze(new Date(1764931200000)) };
+		expect({
+			join: Array.prototype.join.call(plain.list, "-"),
+			toString: Object.prototype.toString.call(plain.list),
+			get: Map.prototype.get.call(plain.map, "a"),
+			time: plain.date.getTime()
+		}).toEqual(expected);
+		expect(await api.slothlet.context.run({}, () => api.reader.brandReads())).toEqual(expected);
+		expect(await inOwnTree(api, () => api.reader.brandReads())).toEqual(expected);
+	});
+
 	it("a non-configurable member defined on the view of the namespace is made, and the definition answered", async () => {
 		const api = await load();
 		const expected = { objectDefine: { returnedSelf: true, read: 1 }, reflectDefine: true };
@@ -146,5 +171,11 @@ describe.each(CONFIGS)("a run's views answer as plain JS does ($mode, $runtime)"
 		});
 		const expected = { objectDefine: { returnedSelf: true, read: 1 }, reflectDefine: true };
 		expect(await api.slothlet.context.run({}, () => api.reader.defineOnKept(kept, "C"))).toEqual(expected);
+		// A member the run holds non-configurably is not deleted, and keeps what it held, as on an ordinary object.
+		const plain = {};
+		Object.defineProperty(plain, "zC", { value: 1, configurable: false });
+		expect(Reflect.deleteProperty(plain, "zC")).toBe(false);
+		expect(plain.zC).toBe(1);
+		expect(await api.slothlet.context.run({}, () => api.reader.deleteOnKept(kept, "C"))).toEqual({ deleted: false, read: 1 });
 	});
 });

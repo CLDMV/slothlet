@@ -4638,7 +4638,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		/**
 		 * Fix the members the view answers now on the shell, and stop the shell taking new ones, so the shell answers
 		 * for the view: each member as the view reports it (reported configurable, so a fixed one is still reported as
-		 * the value holds it), with the value's prototype, as a reader's own closing of the view takes.
+		 * the value holds it), with the value's prototype, as a reader's own closing of the view takes. An array shell
+		 * keeps `length` as its own fixed member, and takes the length and the attributes the view answers it by, so
+		 * what the view reports for it is one its own may hold (a Proxy may not report a non-configurable, non-writable
+		 * member its target holds writable).
 		 * @returns {boolean} Whether the shell was closed.
 		 */
 		const closeShell = () => {
@@ -4647,6 +4650,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			try {
 				const keys = Reflect.ownKeys(view);
 				for (let index = 0; index < keys.length; index++) {
+					if (arrayShell && keys[index] === "length") {
+						const held = attributes("length");
+						if (held !== undefined && "value" in held)
+							Reflect.defineProperty(shell, "length", {
+								__proto__: null,
+								value: held.value,
+								writable: held.writable === true,
+								enumerable: false,
+								configurable: false
+							});
+						continue;
+					}
 					const described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
 					if (described) Reflect.defineProperty(shell, keys[index], { __proto__: null, ...described, configurable: true });
 				}
@@ -4969,14 +4984,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				deleteProperty(_t, prop) {
 					if (closed()) return Reflect.deleteProperty(shell, prop);
 					if (forked()) {
-						const deleted = Reflect.deleteProperty(current(), prop);
 						// A member the run holds non-configurably is not deleted, as on an ordinary object, whoever holds
-						// it now (#974).
-						if (deleted) {
-							const fixed = Reflect.getOwnPropertyDescriptor(shell, prop);
-							if (fixed !== undefined && !fixed.configurable) return false;
-						}
-						return deleted;
+						// it now: refused before the tree is asked, which keeps what it holds (#974).
+						const fixed = Reflect.getOwnPropertyDescriptor(shell, prop);
+						if (fixed !== undefined && !fixed.configurable) return false;
+						return Reflect.deleteProperty(current(), prop);
 					}
 					guard(prop);
 					const held = attributes(prop);
@@ -5062,9 +5074,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return true;
 				}
 			}),
-			// A view whose shell stands closed answers a brand call itself, as its own record reads it (its kept changes
-			// included), however the closing came about.
-			() => (!Reflect.isExtensible(shell) ? undefined : forked() ? current() : real)
+			// A view the reader closed answers a brand call itself, as its own record reads it (its kept changes included):
+			// a closing the value stands closed by is no closing of the view, which answers through what it reads.
+			() => (closed() ? undefined : forked() ? current() : real)
 		);
 		WeakMapMethods.set(RUN_VIEW_REALS, view, real);
 		// A value a node holds, written into the api, is stored as the value (see unwrapSelfView).
