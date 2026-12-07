@@ -20,6 +20,7 @@
  * shared file cannot be told (#512).
  * @module api_test_live_unattributed_registration.mod.activate
  */
+import { self } from "@cldmv/slothlet/runtime";
 import { afterGate, attributedRegistrations } from "../../lib/mod/resume.mjs";
 
 /**
@@ -28,8 +29,11 @@ import { afterGate, attributedRegistrations } from "../../lib/mod/resume.mjs";
  * @param {Promise<void>} [gate] - Gate to wait on before acting (`sibling`).
  * @returns {Promise<*>} The scenario's result.
  */
-export function activate(scenario, gate) {
+export function activate(scenario, gate, handler) {
 	if (scenario === "sibling") return afterGate(gate);
 	if (scenario === "control") return attributedRegistrations();
+	// Register one hook on the module's own leaf, while attributed — the registration the
+	// module-registered-hook repro drives.
+	if (scenario === "registerHook") return self.slothlet.hook.on("mod.leaf.ping:before", handler);
 	return "unknown-scenario";
 }
