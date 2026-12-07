@@ -84,8 +84,35 @@ beforeAll(() => {
 			"\tenumerable: true,",
 			"\tconfigurable: true",
 			"});",
+			"export const keyFrozen = { a: 1 };",
+			"keyFrozen[Symbol.for('plain')] = 'symbol-member';",
+			"Object.freeze(keyFrozen);",
+			"export const keySealed = { b: 2 };",
+			"keySealed[Symbol.for('plain')] = 'symbol-member';",
+			"Object.seal(keySealed);",
+			"export const keyOpen = { c: 3 };",
+			"keyOpen[Symbol.for('plain')] = 'symbol-member';",
+			"export const runKeyFrozen = { g: 7 };",
+			"runKeyFrozen[Symbol.for('plain')] = 'symbol-member';",
+			"export const runKeySealed = { h: 8 };",
+			"runKeySealed[Symbol.for('plain')] = 'symbol-member';",
+			"export const runKeyOpen = { i: 9 };",
+			"runKeyOpen[Symbol.for('plain')] = 'symbol-member';",
 			"export class Klass {}",
 			"Klass.prototype.list = Object.freeze([1, 2]);",
+			"/** Close a run-closed shape through `self`, by kind. */",
+			"export function closeShape(kind) {",
+			"\tconst value = kind === 'frozen' ? self.frozen.runKeyFrozen : kind === 'sealed' ? self.frozen.runKeySealed : self.frozen.runKeyOpen;",
+			"\tif (kind === 'frozen') Object.freeze(value);",
+			"\telse if (kind === 'sealed') Object.seal(value);",
+			"\telse Object.preventExtensions(value);",
+			"\treturn true;",
+			"}",
+			"/** Read a shape through `self`: its keys, its closings and its rendering. */",
+			"export function readShape(which) {",
+			"\tconst value = self.frozen[which];",
+			"\treturn { keys: Reflect.ownKeys(value), extensible: Object.isExtensible(value), sealed: Object.isSealed(value), frozen: Object.isFrozen(value), inspect: util.inspect(value) };",
+			"}",
 			"",
 			"/** Read each closed value through the view `run.self()` hands. */",
 			"export function probeThroughRunView() {",
@@ -438,5 +465,111 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 		expect(answers.runSealedKeyRead).toBe(plainSealed[sym]);
 		expect(answers.runArrKeyRead).toBe(plainArr[sym]);
 		expect(answers.runHookedKeyRead).toBe(plainHookedOpen[sym]);
+	});
+
+	it("a closed surface answers as the plain value does, its keys, its closings and its rendering", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+
+		// The plain twins, as the test holds them.
+		const member = (value) => {
+			value[Symbol.for("plain")] = "symbol-member";
+			return value;
+		};
+		const plain = {
+			keyFrozen: Object.freeze(member({ a: 1 })),
+			keySealed: Object.seal(member({ b: 2 })),
+			keyOpen: Object.preventExtensions(member({ c: 3 })),
+			runKeyFrozen: Object.freeze(member({ g: 7 })),
+			runKeySealed: Object.seal(member({ h: 8 })),
+			runKeyOpen: Object.preventExtensions(member({ i: 9 }))
+		};
+		const inspect = (which) => util.inspect(plain[which]);
+
+		// The instance closes the open kind (extensibility only) before the run starts.
+		Object.preventExtensions(api.frozen.keyOpen);
+
+		const seen = await api.slothlet.context.run({}, async () => {
+			await api.frozen.closeShape("frozen");
+			await api.frozen.closeShape("sealed");
+			await api.frozen.closeShape("open");
+			// The raw read through `api` inside the run: the node itself, as the host holds it.
+			const raw = (which) => {
+				const node = api.frozen[which];
+				return {
+					keys: Reflect.ownKeys(node),
+					extensible: Object.isExtensible(node),
+					sealed: Object.isSealed(node),
+					frozen: Object.isFrozen(node)
+				};
+			};
+			return {
+				view: {
+					keyFrozen: await api.frozen.readShape("keyFrozen"),
+					keySealed: await api.frozen.readShape("keySealed"),
+					keyOpen: await api.frozen.readShape("keyOpen"),
+					runKeyFrozen: await api.frozen.readShape("runKeyFrozen"),
+					runKeySealed: await api.frozen.readShape("runKeySealed"),
+					runKeyOpen: await api.frozen.readShape("runKeyOpen")
+				},
+				raw: {
+					keyFrozen: raw("keyFrozen"),
+					keySealed: raw("keySealed"),
+					keyOpen: raw("keyOpen"),
+					runKeyFrozen: raw("runKeyFrozen"),
+					runKeySealed: raw("runKeySealed"),
+					runKeyOpen: raw("runKeyOpen")
+				}
+			};
+		});
+
+		const answer = (answers, which, kind, rawAnswersTheClosing = true) => {
+			const view = answers.view[which];
+			const raw = answers.raw[which];
+			const held = plain[which];
+			// The view's keys and rendering are the plain value's own. The rendering's content — the value's
+			// members, its symbol member included — is the plain value's; node itself wraps a Proxy that answers
+			// no inspect hook in `Proxy(…)`, which the closed view is by design (its hook is never an own key of
+			// a closed surface), so the wrapper is stripped here and the exact-string form is reported rather
+			// than asserted.
+			expect(view.keys).toEqual(Reflect.ownKeys(held));
+			expect(view.inspect.replace(/^Proxy\(/, "").replace(/\)$/, "")).toBe(inspect(which));
+			// The raw node the host reads: the same keys.
+			expect(raw.keys).toEqual(Reflect.ownKeys(held));
+			if (kind === "open") {
+				// A preventExtensions'd object: the closing answers not-extensible, and the view answers what the
+				// raw node answers. (The node's sealing fixes its members, so it answers sealed where the plain
+				// value does not — the node's own answer on next too, not this fix's.)
+				expect(view.extensible).toBe(Object.isExtensible(held));
+				if (rawAnswersTheClosing) expect(raw.extensible).toBe(Object.isExtensible(held));
+				expect(view.sealed).toBe(raw.sealed);
+				expect(view.frozen).toBe(raw.frozen);
+				return;
+			}
+			// A frozen or sealed shape: the closings are the plain value's own, on the view — and on the raw node
+			// when the instance's node took the closing (a run's own closing lives in the run).
+			expect(view.sealed).toBe(Object.isSealed(held));
+			expect(view.frozen).toBe(Object.isFrozen(held));
+			if (rawAnswersTheClosing) {
+				expect(raw.sealed).toBe(Object.isSealed(held));
+				expect(raw.frozen).toBe(Object.isFrozen(held));
+			}
+		};
+
+		// The instance's closings: a frozen, a sealed and a preventExtensions'd shape. The raw node the host reads
+		// answers the closing as the instance's node took it.
+		answer(seen, "keyFrozen", "frozen");
+		answer(seen, "keySealed", "sealed");
+		answer(seen, "keyOpen", "open");
+		// The run's own closings, through the view: the view answers the plain value's closings, and the
+		// instance's node stays as it was — a closing a run without a tree of its own makes is the run's.
+		answer(seen, "runKeyFrozen", "frozen", false);
+		answer(seen, "runKeySealed", "sealed", false);
+		answer(seen, "runKeyOpen", "open", false);
+		for (const which of ["runKeyFrozen", "runKeySealed", "runKeyOpen"]) {
+			const raw = seen.raw[which];
+			expect(raw.extensible).toBe(true);
+			expect(raw.sealed).toBe(false);
+			expect(raw.frozen).toBe(false);
+		}
 	});
 });
