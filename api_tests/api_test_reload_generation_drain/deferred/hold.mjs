@@ -14,7 +14,8 @@
  */
 
 /**
- * @fileoverview A module whose top level starts a promise chain nothing awaits, held until its closer runs (#1041).
+ * @fileoverview A module whose top level starts a promise chain nothing awaits, whose reaction starts a timer: the
+ * generation holds until the promise settles and the timer it started is cleared (#1041).
  */
 
 /**
@@ -24,22 +25,41 @@
 let release = null;
 
 /**
- * The promise the top level made, with a reaction of its own: nothing awaits it, so only the runtime's own counting
- * holds the generation while it pends.
+ * The timer the promise's reaction starts, ended by the closer {@link stop} answers.
+ * @type {NodeJS.Timeout|null}
+ */
+let handle = null;
+
+/**
+ * The promise the top level made, with a reaction of its own that starts a timer: nothing awaits either, so only the
+ * runtime's own counting holds the generation while they pend.
  * @type {Promise<void>}
  */
 const pending = new Promise((resolve) => (release = resolve));
-pending.then(() => {});
+pending.then(() => {
+	handle = setInterval(() => {}, 5);
+});
 
 /**
  * The closer of the promise this file's top level made: calling it settles the promise, its reaction runs, and the
- * generation drains once nothing else of it holds on. Taken before the reload, it is this generation's closer; a
- * reloaded build answers with its own. The closer is a plain function of this file's own, so nothing of the runtime's
- * internals crosses the api as a value.
+ * timer it starts takes the holding over. Taken before the reload, it is this generation's closer; a reloaded build
+ * answers with its own. The closer is a plain function of this file's own, so nothing of the runtime's internals
+ * crosses the api as a value.
  * @returns {Function} The closer.
  * @example
  * own()(); // the promise settles
  */
 export function own() {
 	return () => release();
+}
+
+/**
+ * The closer of the timer the promise's reaction starts: calling it ends the reaction's holder, and the generation
+ * drains once nothing else of it holds on. Taken before the reload, it is this generation's closer.
+ * @returns {Function} The closer.
+ * @example
+ * stop()(); // the reaction's timer is cleared
+ */
+export function stop() {
+	return () => clearInterval(handle);
 }
