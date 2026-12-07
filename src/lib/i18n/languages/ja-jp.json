@@ -88,6 +88,8 @@
 		"HINT_MODULE_INTERNAL_NOT_IMPORTABLE": "他のモジュールには self を通じてアクセスし、内部ファイルはホストのコードだけで使用してください。",
 		"MODULE_LEAF_IMPORT_REFUSED": "'{importer}' が slothlet の API ツリーのリーフファイル '{file}' をインポートしています。モジュールのコードがインポートできるのは lib ファイルだけで、slothlet が API ツリーに組み込むファイルは決してインポートできません。",
 		"HINT_MODULE_LEAF_IMPORT_REFUSED": "そのファイルの関数には、slothlet が組み込む API パスで self を通じてアクセスするか、共有コードを API ツリーの外の lib フォルダーに移してください。",
+		"MODULE_INSTANCE_IMPORT_REFUSED": "'{importer}' が別の slothlet インスタンスを指定する URL で '{file}' をインポートしています。ファイルがインポートできるのは自身のインスタンスのファイルだけです。",
+		"HINT_MODULE_INSTANCE_IMPORT_REFUSED": "インスタンスを指定しない URL（相対パスなど）でファイルをインポートしてください。slothlet はそれをインポート元ファイル自身のインスタンスのコピーとして読み込みます。",
 		"CONTEXT_ALREADY_EXISTS": "インスタンス '{instance}' のコンテキストは既に存在します。2回初期化することはできません。",
 		"HINT_CONTEXT_ALREADY_EXISTS": "このコンテキストは既に存在します。同じインスタンスを2回初期化しようとしていないか確認してください。",
 		"CONTEXT_NOT_FOUND": "インスタンス '{instance}' のコンテキストが見つかりません。インスタンスが終了した可能性があります。利用可能なインスタンス: {instances}",

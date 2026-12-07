@@ -88,6 +88,8 @@
 		"HINT_MODULE_INTERNAL_NOT_IMPORTABLE": "请通过 self 访问其他模块，并将内部文件仅留给宿主代码使用。",
 		"MODULE_LEAF_IMPORT_REFUSED": "'{importer}' 导入了 '{file}'，它是 slothlet API 树的叶文件。模块代码只能导入 lib 文件，绝不能导入 slothlet 组合进 API 树的文件。",
 		"HINT_MODULE_LEAF_IMPORT_REFUSED": "请通过 self 在 slothlet 组合该文件的 API 路径上访问其函数，或将共享代码移到 API 树之外的 lib 文件夹。",
+		"MODULE_INSTANCE_IMPORT_REFUSED": "'{importer}' 通过指定另一个 slothlet 实例的 URL 导入了 '{file}'。文件只能导入其自身实例的文件。",
+		"HINT_MODULE_INSTANCE_IMPORT_REFUSED": "请通过不指定实例的 URL（例如相对路径）导入该文件：slothlet 会将其作为导入文件自身实例的副本加载。",
 		"CONTEXT_ALREADY_EXISTS": "实例 '{instance}' 的上下文已存在。不能初始化两次。",
 		"HINT_CONTEXT_ALREADY_EXISTS": "此上下文已存在。请检查是否尝试初始化同一实例两次。",
 		"CONTEXT_NOT_FOUND": "未找到实例 '{instance}' 的上下文。实例可能已关闭。可用实例：{instances}",

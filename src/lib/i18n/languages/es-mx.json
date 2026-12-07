@@ -88,6 +88,8 @@
 		"HINT_MODULE_INTERNAL_NOT_IMPORTABLE": "Acceda a otros módulos a través de self y deje los archivos propios de slothlet para el código del host.",
 		"MODULE_LEAF_IMPORT_REFUSED": "'{importer}' importa '{file}', un archivo hoja de un árbol de API de slothlet. El código de un módulo solo puede importar archivos lib, nunca un archivo que slothlet compone en un árbol de API.",
 		"HINT_MODULE_LEAF_IMPORT_REFUSED": "Acceda a las funciones de ese archivo a través de self, en la ruta de API en la que slothlet lo compone, o mueva el código compartido a una carpeta lib fuera del árbol de API.",
+		"MODULE_INSTANCE_IMPORT_REFUSED": "'{importer}' importa '{file}' mediante una URL que nombra otra instancia de slothlet. Un archivo solo importa los archivos de su propia instancia.",
+		"HINT_MODULE_INSTANCE_IMPORT_REFUSED": "Importe el archivo mediante una URL que no nombre ninguna instancia (una ruta relativa, por ejemplo): slothlet lo carga como la copia de la propia instancia del archivo que importa.",
 		"CONTEXT_ALREADY_EXISTS": "El contexto para la instancia '{instance}' ya existe. No se puede inicializar dos veces.",
 		"HINT_CONTEXT_ALREADY_EXISTS": "Este contexto ya existe. Compruebe si está intentando inicializar la misma instancia dos veces.",
 		"CONTEXT_NOT_FOUND": "Contexto no encontrado para la instancia '{instance}'. Es posible que la instancia se haya cerrado. Instancias disponibles: {instances}",

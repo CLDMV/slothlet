@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:46-08:00 (1795869046)
+ *	@Last modified time: 2026-12-07T05:02:59-08:00 (1796648579)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,6 +86,7 @@ const {
 	requireInInstance,
 	setImportRefusal,
 	setLeafImportRefusal,
+	setInstanceImportRefusal,
 	noteLeafFiles,
 	noteModuleFile,
 	noteModuleRoot,
@@ -480,6 +481,8 @@ function ensureInstanceImportHooks() {
 	setImportRefusal(({ specifier, file, allowed }) => new SlothletError("MODULE_INTERNAL_NOT_IMPORTABLE", { specifier, file, allowed }));
 	// Module code's import of a leaf file of an api tree is refused with slothlet's own error.
 	setLeafImportRefusal(({ importer, file }) => new SlothletError("MODULE_LEAF_IMPORT_REFUSED", { importer, file }));
+	// A file's import by a URL naming another instance than its own is refused with slothlet's own error.
+	setInstanceImportRefusal(({ importer, file }) => new SlothletError("MODULE_INSTANCE_IMPORT_REFUSED", { importer, file }));
 	instanceImportHooksInstalled = installInstanceImportHooks(createRequire(import.meta.url)("node:module"));
 }
 

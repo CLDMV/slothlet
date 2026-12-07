@@ -88,6 +88,8 @@
 		"HINT_MODULE_INTERNAL_NOT_IMPORTABLE": "Reach other modules through self, and keep slothlet's own files to the host's code.",
 		"MODULE_LEAF_IMPORT_REFUSED": "'{importer}' imports '{file}', a leaf file of a slothlet api tree. Module code may import lib files only, never a file slothlet composes into an api tree.",
 		"HINT_MODULE_LEAF_IMPORT_REFUSED": "Reach that file's functions through self, at the api path slothlet composes it to, or move the shared code to a lib folder outside the api tree.",
+		"MODULE_INSTANCE_IMPORT_REFUSED": "'{importer}' imports '{file}' by a URL that names another slothlet instance. A file imports only its own instance's files.",
+		"HINT_MODULE_INSTANCE_IMPORT_REFUSED": "Import the file by a URL that names no instance (a relative path, say): slothlet loads it as the importing file's own instance's copy.",
 		"CONTEXT_ALREADY_EXISTS": "Context for instance '{instance}' already exists. Cannot initialize twice.",
 		"HINT_CONTEXT_ALREADY_EXISTS": "This context already exists. Check if you're trying to initialize the same instance twice.",
 		"CONTEXT_NOT_FOUND": "Context not found for instance '{instance}'. Instance may have been shut down. Available instances: {instances}",
