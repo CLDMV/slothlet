@@ -26,9 +26,11 @@
  * reads — `isFrozen`, `isSealed`, the descriptors — agree on both sides of the view. Eager and
  * lazy, async and live.
  *
- * Fixture (written at run time): one module holding a frozen object, a sealed object, and a frozen
- * array on a class's prototype — the shape the issue names — plus a probe leaf reading each through
- * the run's view and a second one reading each through `self` inside a run.
+ * Fixture (written at run time): one module holding a frozen object, a sealed object, a frozen
+ * array on a class's prototype, and an open object — the shape the issue names — plus probe leaves
+ * reading each through the run's view and through `self` inside a run, writing through the view
+ * (held to what the value's closing refuses), answering a value the host closes after the run
+ * started, and reading the frozen value after the run closes its view.
  *
  * @module tests/vitests/suites/context/run-view-frozen
  */
@@ -54,6 +56,7 @@ beforeAll(() => {
 			"",
 			"export const frozen = Object.freeze({ a: 1 });",
 			"export const sealed = Object.seal({ b: 2 });",
+			"export const open = { c: 3 };",
 			"export class Klass {}",
 			"Klass.prototype.list = Object.freeze([1, 2]);",
 			"",
@@ -77,6 +80,49 @@ beforeAll(() => {
 			"\t\tsealed: Object.isSealed(self.frozen.sealed),",
 			"\t\tarr: Object.isFrozen(self.frozen.Klass.prototype.list)",
 			"\t}));",
+			"}",
+			"",
+			"/** Write through the run's view: a frozen member, a sealed member, an add and a delete. */",
+			"export function probeWritesThroughView() {",
+			"\treturn self.slothlet.context.run.self({}, (view) => {",
+			"\t\tconst answers = { frozenWrite: 'taken', frozenReadBack: null, sealedWrite: 'taken', sealedReadBack: null, sealedAdd: 'taken', frozenDelete: 'taken', frozenStill: null, sealedStill: null };",
+			"\t\ttry { view.frozen.frozen.a = 9; } catch (error) { answers.frozenWrite = error.constructor.name; }",
+			"\t\tanswers.frozenReadBack = view.frozen.frozen.a;",
+			"\t\ttry { view.frozen.sealed.b = 5; } catch (error) { answers.sealedWrite = error.constructor.name; }",
+			"\t\tanswers.sealedReadBack = view.frozen.sealed.b;",
+			"\t\ttry { view.frozen.sealed.c = 3; } catch (error) { answers.sealedAdd = error.constructor.name; }",
+			"\t\ttry { delete view.frozen.frozen.a; } catch (error) { answers.frozenDelete = error.constructor.name; }",
+			"\t\tanswers.frozenStill = Object.isFrozen(view.frozen.frozen);",
+			"\t\tanswers.sealedStill = Object.isSealed(view.frozen.sealed);",
+			"\t\treturn answers;",
+			"\t});",
+			"}",
+			"",
+			"/** Await a gate inside a run, then answer what the run's view holds and takes of the open value. */",
+			"export function probeWhileHostCloses(gate) {",
+			"\treturn self.slothlet.context.run.self({}, async (view) => {",
+			"\t\tawait gate;",
+			"\t\tlet write = 'taken';",
+			"\t\ttry { view.frozen.open.c = 7; } catch (error) { write = error.constructor.name; }",
+			"\t\treturn {",
+			"\t\t\tsealed: Object.isSealed(view.frozen.open),",
+			"\t\t\textensible: Object.isExtensible(view.frozen.open),",
+			"\t\t\twrite,",
+			"\t\t\treadBack: view.frozen.open.c",
+			"\t\t};",
+			"\t});",
+			"}",
+			"",
+			"/** Close the view of the frozen value in the run, then answer how a read of it answers. */",
+			"export function probeRunCloseThenRead() {",
+			"\treturn self.slothlet.context.run.self({}, (view) => {",
+			"\t\tObject.preventExtensions(view.frozen.frozen);",
+			"\t\treturn {",
+			"\t\t\tfrozen: Object.isFrozen(view.frozen.frozen),",
+			"\t\t\textensible: Object.isExtensible(view.frozen.frozen),",
+			"\t\t\treadBack: view.frozen.frozen.a",
+			"\t\t};",
+			"\t});",
 			"}",
 			""
 		].join("\n")
@@ -137,5 +183,59 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 		});
 		expect(throughSelf.sealed).toBe(true);
 		expect(throughSelf.arr).toBe(true);
+	});
+
+	it("holds a write through the view to what the value's closing refuses", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+
+		const writes = await api.frozen.probeWritesThroughView();
+		// A frozen member refuses the write, keeps its value, and the view keeps answering it closed.
+		expect(writes.frozenWrite).toBe("TypeError");
+		expect(writes.frozenReadBack).toBe(1);
+		expect(writes.frozenStill).toBe(true);
+		// A writable member of a sealed value takes the write and reads it back through the view; an add and a
+		// deletion are refused, as on the sealed value itself.
+		expect(writes.sealedWrite).toBe("taken");
+		expect(writes.sealedReadBack).toBe(5);
+		expect(writes.sealedAdd).toBe("TypeError");
+		expect(writes.frozenDelete).toBe("TypeError");
+		expect(writes.sealedStill).toBe(true);
+		// The instance's values keep their own: what the run wrote stayed in the run.
+		expect(api.frozen.frozen.a).toBe(1);
+		expect(api.frozen.sealed.b).toBe(2);
+	});
+
+	it("reads a value the host closes after the run started as it stood then, open and writable in the run", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+
+		// The run starts, the host freezes the value while it is open, and the run answers it as it stood then.
+		let release;
+		const gate = new Promise((resolve) => {
+			release = resolve;
+		});
+		const pending = api.frozen.probeWhileHostCloses(gate);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		Object.freeze(api.frozen.open);
+		release();
+
+		const answers = await pending;
+		expect(answers.sealed).toBe(false);
+		expect(answers.extensible).toBe(true);
+		// A write through the view is taken, as it was while the value stood open, and stays in the run.
+		expect(answers.write).toBe("taken");
+		expect(answers.readBack).toBe(7);
+		expect(api.frozen.open.c).toBe(3);
+	});
+
+	it("answers the value's closing through a view the run closed too", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+
+		const answers = await api.frozen.probeRunCloseThenRead();
+		// The run's own closing of the view does not open the value's closing: the view answers frozen, and the
+		// value it reads through is unchanged.
+		expect(answers.frozen).toBe(true);
+		expect(answers.extensible).toBe(false);
+		expect(answers.readBack).toBe(1);
+		expect(Object.isFrozen(api.frozen.frozen)).toBe(true);
 	});
 });
