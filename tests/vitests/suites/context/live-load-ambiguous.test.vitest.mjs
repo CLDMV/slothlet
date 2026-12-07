@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T21:22:36-08:00 (1796620956)
+ *		@Last modified time: 2026-12-06T22:08:22-08:00 (1796623702)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -80,74 +80,118 @@ function at(value, keys) {
 	return one;
 }
 
-describe.each([{ runtime: "async" }, { runtime: "live" }])(
-	"a helper's top-level listener with two loads pending > $runtime",
-	({ runtime }) => {
-		let api;
+describe.each([
+	{ runtime: "async", mode: "eager" },
+	{ runtime: "async", mode: "lazy" },
+	{ runtime: "live", mode: "eager" },
+	{ runtime: "live", mode: "lazy" }
+])("a helper's top-level listener with two loads pending > $runtime > $mode", ({ runtime, mode }) => {
+	let api;
 
-		afterEach(async () => {
-			await api?.shutdown();
-			api = null;
+	afterEach(async () => {
+		await api?.shutdown();
+		api = null;
+	});
+
+	// The listener's identity is the load that evaluated the helper (a's import reaches it first): it runs with
+	// that load's module as its caller, never as whoever emits. The helper's code is still held to every api file
+	// importing it (docs/PERMISSIONS.md, "A helper file's code"), so the read is allowed only where both a's and
+	// b's rules allow it — an intersection, which only narrows.
+	const rules = (allowB) => [
+		{ caller: "a", target: "probe.**", effect: "allow" },
+		...(allowB ? [{ caller: "b", target: "probe.**", effect: "allow" }] : []),
+		{ caller: "**", target: "probe.**", effect: "deny" }
+	];
+
+	it("a read both importers allow runs, as the evaluating load's module", async () => {
+		api = await slothlet({
+			base: DIR,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: rules(true) }
 		});
+		// a's load starts first, b's right after, and both finish: no MODULE_IMPORT_FAILED from the registration.
+		const pings = [api.a.ping(), api.b.ping()];
+		expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
+		await api.a.fire();
+		expect(await api.a.lastRead()).toBe(SECRET);
+	});
 
-		// The listener's identity is the load that evaluated the helper (a's import reaches it first): it runs with
-		// that load's module as its caller, never as whoever emits. The helper's code is still held to every api file
-		// importing it (docs/PERMISSIONS.md, "A helper file's code"), so the read is allowed only where both a's and
-		// b's rules allow it — an intersection, which only narrows.
-		const rules = (allowB) => [
-			{ caller: "a", target: "probe.**", effect: "allow" },
-			...(allowB ? [{ caller: "b", target: "probe.**", effect: "allow" }] : []),
-			{ caller: "**", target: "probe.**", effect: "deny" }
-		];
-
-		it("a read both importers allow runs, as the evaluating load's module", async () => {
-			api = await slothlet({
-				base: DIR,
-				mode: "lazy",
-				runtime,
-				silent: true,
-				permissions: { mode: "on", policy: "allow", rules: rules(true) }
-			});
-			// a's load starts first, b's right after, and both finish: no MODULE_IMPORT_FAILED from the registration.
-			const pings = [api.a.ping(), api.b.ping()];
-			expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
-			await api.a.fire();
-			expect(await api.a.lastRead()).toBe(SECRET);
+	it("a read only a allows runs when a leaf's code fired the bus, the helper's code running as that leaf", async () => {
+		api = await slothlet({
+			base: DIR,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: rules(false) }
 		});
+		const pings = [api.a.ping(), api.b.ping()];
+		expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
+		await api.a.fire();
+		// a.fire's frame is below the listener: the helper's code runs as that leaf ("A helper file's code",
+		// called by a leaf's code), held to a alone — the caller is a's module, never whoever emitted.
+		expect(await api.a.lastRead()).toBe(SECRET);
+	});
 
-		it("a read only a allows runs when a leaf's code fired the bus, the helper's code running as that leaf", async () => {
-			api = await slothlet({
-				base: DIR,
-				mode: "lazy",
-				runtime,
-				silent: true,
-				permissions: { mode: "on", policy: "allow", rules: rules(false) }
-			});
-			const pings = [api.a.ping(), api.b.ping()];
-			expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
-			await api.a.fire();
-			// a.fire's frame is below the listener: the helper's code runs as that leaf ("A helper file's code",
-			// called by a leaf's code), held to a alone — the caller is a's module, never whoever emitted.
-			expect(await api.a.lastRead()).toBe(SECRET);
-		});
+	// The further-out callers are named by their leaves (b's leaf called a's), so these rules name the module
+	// and everything under it, as a rule set covering a module's files does.
+	const rulesLeaf = (allowB) => [
+		{ caller: "a", target: "probe.**", effect: "allow" },
+		{ caller: "a.**", target: "probe.**", effect: "allow" },
+		...(allowB
+			? [
+					{ caller: "b", target: "probe.**", effect: "allow" },
+					{ caller: "b.**", target: "probe.**", effect: "allow" }
+				]
+			: []),
+		{ caller: "**", target: "probe.**", effect: "deny" }
+	];
 
-		it("a read only a allows is refused when the host emits, the helper held to every importer", async () => {
-			api = await slothlet({
-				base: DIR,
-				mode: "lazy",
-				runtime,
-				silent: true,
-				permissions: { mode: "on", policy: "allow", rules: rules(false) }
-			});
-			const pings = [api.a.ping(), api.b.ping()];
-			expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
-			// The host emits on the helper's bus: no leaf's code is below the listener, so nothing says which
-			// importing api file handed it out — the every-importer hold refuses the read, b not allowed.
-			api.a.bus.emit("tick");
-			expect(await api.a.lastRead()).toMatch(/^refused:PERMISSION_DENIED:/);
+	it("a leaf of b calling a leaf of a, which fires the bus, holds the listener to b as well", async () => {
+		api = await slothlet({
+			base: DIR,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: rulesLeaf(false) }
 		});
-	}
-);
+		const pings = [api.a.ping(), api.b.ping()];
+		expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
+		// b's code is further out on the stack: it called a's leaf, which fired the bus. The listener's read
+		// runs as a's module and is held to b as well, and b is not allowed it.
+		expect(await api.b.fireThroughA()).toMatch(/^refused:PERMISSION_DENIED:/);
+	});
+
+	it("a leaf of b calling a leaf of a, which fires the bus, reads where both allow", async () => {
+		api = await slothlet({
+			base: DIR,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: rulesLeaf(true) }
+		});
+		const pings = [api.a.ping(), api.b.ping()];
+		expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
+		expect(await api.b.fireThroughA()).toBe(SECRET);
+	});
+
+	it("a read only a allows is refused when the host emits, the helper held to every importer", async () => {
+		api = await slothlet({
+			base: DIR,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: rules(false) }
+		});
+		const pings = [api.a.ping(), api.b.ping()];
+		expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
+		// The host emits on the helper's bus: no leaf's code is below the listener, so nothing says which
+		// importing api file handed it out — the every-importer hold refuses the read, b not allowed.
+		api.a.bus.emit("tick");
+		expect(await api.a.lastRead()).toMatch(/^refused:PERMISSION_DENIED:/);
+	});
+});
 
 // Lazy must equal eager once a node is loaded (#1182): an eager tree indexes every node it builds at its file the
 // moment it is built, a lazy tree builds its nodes before their file's value and indexes them when the file is

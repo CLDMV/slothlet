@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *		@Last modified time: 2026-12-06T21:56:11-08:00 (1796622971)
+ *				@Last modified time: 2026-12-06T22:16:38-08:00 (1796624198)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2994,18 +2994,19 @@ function runtime_topLevelRunning(record) {
 				// The helper's code was called by this file's: it runs for it only when the file imports the helper.
 				if (helper && !runtime_importsHelper(helper, leaves)) return UNACCOUNTED_SUPPLIER;
 				// The helper's code the access runs in was called by a leaf's code — its frame is below, "A helper
-				// file's code" — and runs as that leaf's module, as the async runtime's store reads it (#1175): the
-				// other files importing the helper did not hand it out, and nothing on this stack says they did.
+				// file's code" — and runs as that leaf's module, as the async runtime's store reads it (#1175). That sets
+				// who the code runs AS; the callers further out still apply, as for any other call.
+				let leafCalled = null;
 				if (helper !== null && record?.loading) {
 					const leafModule = runtime_fileModuleOf(leaves);
-					if (leafModule.length === 1) return { wrapper: leafModule[0], ceiling: record.ceiling ?? null };
+					if (leafModule.length === 1) leafCalled = leafModule[0];
 				}
 				const definers = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, index));
 				// Every leaf whose code is further out on the stack is a caller too: the code ran through them. So is every
 				// module importing a helper whose own flow the code runs in.
 				const callers = filterList(
 					concatLists(runtime_outerCallers(frames, index, slothlet, true), runtime_outerHelperModules(frames, index, slothlet)),
-					(caller) => caller !== module && caller !== definers[0]
+					(caller) => caller !== module && caller !== definers[0] && caller !== leafCalled
 				);
 				if (definers.length === 1 && definers[0] === module && !callers.length) return null;
 				// Another api file's own top-level code, placed on no leaf of its file: the file's module alone (#762). A file
@@ -3031,7 +3032,7 @@ function runtime_topLevelRunning(record) {
 					return runner === null || runner === module;
 				})();
 				return {
-					wrapper: definers[0],
+					wrapper: leafCalled ?? definers[0],
 					ceiling: Reflect.apply(
 						combineCeilings,
 						undefined,
