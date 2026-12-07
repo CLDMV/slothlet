@@ -14,28 +14,31 @@
  */
 
 /**
- * @fileoverview A reload releases what it replaces (#1041). The instance is reloaded 150 times in a child process
- * (`--expose-gc`, the dev condition), the heap sampled with a forced collection every 10 reloads, and the slope over
- * the second half of the samples must stay flat. A reload that keeps the wrappers it replaced grows by their whole
- * tree every reload: the retainer paths are a replaced wrapper's module-object records (keyed by objects Node's ESM
- * loader keeps for the process), the per-instance leaf-function map, and the module-object records of children an
- * adoption displaces — together they held every generation's tree for the instance's whole life.
+ * @fileoverview A reload releases what it replaces (#1041). The check that decides is the liveness one: in a child
+ * process (`--expose-gc`, the dev condition) a fresh instance is reloaded 40 times in each of the four configs
+ * (eager/lazy × module/full), the moment each reload is done the walk takes every wrapper the round's tree holds as
+ * a WeakRef of its raw node, and after a forced collection no wrapper a round before the last held may still be
+ * alive unless the last round's tree holds it too (a reload that keeps a wrapper by reusing it still answers
+ * through it). A reload that keeps what it replaces keeps the wrappers of every round before the last — on the base
+ * branch 2–14 of them per round are still alive here (measured: 2/round eager and 3/round lazy on a module reload,
+ * 14/round eager and 4/round lazy on a full reload), and the retainer paths are a replaced wrapper's module-object
+ * records (keyed by objects Node's ESM loader keeps for the process), the per-instance leaf-function map, and the
+ * module-object records of children an adoption displaces — together they held every generation's tree for the
+ * instance's whole life.
  *
- * The tolerance. Node's own share, measured first: re-importing the leaf files per reload costs Node-side records the
- * process keeps (docs/LIFECYCLE.md:266 documents the ~0.8 MB per instance; per reload it is the re-imported module
- * records). On Node 26.14, `--expose-gc`, heap snapshots taken 100 reloads apart on this very fixture (eager, module
- * reload): per reload, 4 × SourceTextModule (59.4 KB self size), 4 × ModuleWrap (50.0 KB native + 34.4 KB object),
- * 4 × ModuleJob (46.9 KB), 4 × the code object with host-defined options (34.4 KB) and 4 × PrototypeInfo (31.3 KB) —
- * together ≈ 2.6 KB/reload.
+ * The slope runs as a second, looser check on the same fixture: the instance is reloaded 150 times, the heap
+ * sampled with a forced collection every 10 reloads, and the least-squares slope over the second half of the
+ * samples must stay under a ceiling set well above what the fixed branch measures — sampling noise around a forced
+ * collection moves the slope by more than a small leak does, so the ceiling is not where the check bites. Measured
+ * on this fixture after the fix (Node 26.14): ≈ 48–58 KB/reload (module reload), ≈ 60–70 KB/reload (full reload);
+ * on the base branch ≈ 82 KB/reload (eager, module reload) and ≈ 190–226 KB/reload (the rest).
  *
- * The tolerance does not sit at that number alone, because a reload costs more than Node's records even when it
- * releases everything it replaces: the per-reload re-import tail (the load records and stores that ride on the
- * module records Node keeps, and the per-reload instance scope) measured ≈ 48–70 KB/reload on the base branch of this
- * same fixture, in every mode and reload kind, before and after the fix — it is not part of what this issue describes,
- * and it is identical with the leak subtracted. The tolerance therefore sits between the two: above the worst slope
- * the fix leaves (≈ 70 KB/reload, eager, full reload), below the smallest slope the leak produces on the base branch
- * (≈ 82 KB/reload, eager, module reload; the full-reload and lazy numbers are 190–226 KB/reload). A leak of the size
- * #1041 describes fails every case; the fixed branch passes with margin in all of them.
+ * Node's own share, measured first: re-importing the leaf files per reload costs Node-side records the process
+ * keeps (docs/LIFECYCLE.md:266 documents the ~0.8 MB per instance; per reload it is the re-imported module
+ * records). On Node 26.14, `--expose-gc`, heap snapshots taken 100 reloads apart on this very fixture (eager,
+ * module reload): per reload, 4 × SourceTextModule (59.4 KB self size), 4 × ModuleWrap (50.0 KB native + 34.4 KB
+ * object), 4 × ModuleJob (46.9 KB), 4 × the code object with host-defined options (34.4 KB) and 4 × PrototypeInfo
+ * (31.3 KB) — together ≈ 2.6 KB/reload.
  * @module tests/vitests/suites/lifecycle/reload-releases-replaced-tree
  */
 
@@ -48,8 +51,9 @@ import slothlet from "@cldmv/slothlet";
 const PROBE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_reload_release/reload-slope.mjs");
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_reload_release/proxy-data");
 
-// Above the worst slope the fix leaves (~70 KB/reload), below the smallest leak the base branch shows (~82 KB/reload).
-const TOLERANCE_KB = 75;
+// A quarter again the worst slope the fixed branch measures (~70 KB/reload, eager, full reload). The liveness
+// check above is the assertion that decides; this only catches a leak the liveness pass somehow missed.
+const SLOPE_CEILING_KB = 100;
 
 // The key-trap counts a reload runs on plain next (measured there, on the reload without the release walk): a
 // module reload re-indexes the module's own object and runs the counted Proxy's ownKeys twice more and its
@@ -64,7 +68,7 @@ describe("a reload releases what it replaced", () => {
 	for (const mode of ["eager", "lazy"]) {
 		for (const kind of ["module", "full"]) {
 			it(`${mode}, ${kind} reload`, () => {
-				const run = spawnSync(process.execPath, ["--expose-gc", "--conditions=slothlet-dev", PROBE, mode, kind, "150"], {
+				const run = spawnSync(process.execPath, ["--expose-gc", "--conditions=slothlet-dev", PROBE, mode, kind, "150", "40"], {
 					encoding: "utf8",
 					timeout: 120_000
 				});
@@ -73,9 +77,13 @@ describe("a reload releases what it replaced", () => {
 				expect(result.mode).toBe(mode);
 				expect(result.kind).toBe(kind);
 				expect(
+					result.aliveOld,
+					`wrappers from rounds before ${result.livenessRounds} still alive after the reloads (the last round's tree holds none of them): ${JSON.stringify(result.survivors)}`
+				).toBe(0);
+				expect(
 					result.slopeKB,
 					`heap slope ${result.slopeKB} KB/reload over the second half (samples ${JSON.stringify(result.samples)})`
-				).toBeLessThanOrEqual(TOLERANCE_KB);
+				).toBeLessThanOrEqual(SLOPE_CEILING_KB);
 			}, 150_000);
 		}
 	}
