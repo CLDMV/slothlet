@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T18:05:38-08:00 (1796609138)
+ *		@Last modified time: 2026-12-06T19:24:25-08:00 (1796613865)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,15 +18,16 @@
  * instance are pending at once, runs as the module whose load evaluated the helper (#1175).
  *
  * @description
- * Fixture `api_test_live_load_ambiguous`: `api/a.mjs` imports the helper `lib/h.mjs` (and only `a.mjs` does, so the
- * load that evaluates it is a's own); `api/b.mjs` is a second lazy file whose load is started alongside a's, so two
- * loads of the instance are pending while the helper's top level registers. The helper awaits before it registers, so
- * the second load is under way when it does. What the helper's top level makes while it loads is pinned to the load
- * that evaluated it (docs/CONTEXT-PROPAGATION.md, "Timers and queues a file starts while it loads"), so the listener
- * runs as `a`'s module on both runtimes: reading `probe.get()` is allowed to `a` and denied to everyone else, and the
- * listener reads it when the host fires the helper's bus. On next before the fix the live runtime could not tell
- * which pending load owned the registration and the load failed with MODULE_IMPORT_FAILED, and the async runtime
- * resolved the listener's caller at emit time, refusing the read.
+ * Fixture `api_test_live_load_ambiguous`: the helper `lib/shared.mjs` is shared — `api/a.mjs` and `api/b.mjs` both
+ * import it — and a's load starts first, so a's import reaches the helper first and the helper's single evaluation
+ * runs in a's load. The helper awaits before it registers, so b's load, started right after a's, is pending when it
+ * does: two loads of the instance are pending while the helper's top level registers. What the helper's top level
+ * makes while it loads is pinned to the load that evaluated it (docs/CONTEXT-PROPAGATION.md, "Timers and queues a
+ * file starts while it loads") — the first import that reached it, which the import graph records as its first
+ * importer — so the listener runs as `a`'s module on both runtimes: reading `probe.get()` is allowed to `a` and
+ * denied to everyone else, and the listener reads it when the host fires the helper's bus. On next before the fix
+ * the live runtime could not tell which pending load owned the registration and the load failed, and the async
+ * runtime resolved the listener's caller at emit time, refusing the read.
  *
  * The same fixture also drives the same-file-loaded-twice shape: a lazy instance whose run mounts a tree of its own,
  * and the host cold-writes to a lazy node nothing has loaded inside that run. The write loads the node through the
@@ -104,9 +105,11 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 					]
 				}
 			});
-			// Both loads start together and both finish: no MODULE_IMPORT_FAILED from the registration.
-			expect(await Promise.all([api.a.ping(), api.b.ping()])).toEqual(["pong", "pong"]);
-			// The listener the helper registered at its top level runs when the bus is fired, as a's module.
+			// a's load starts first, b's right after, and both finish: no MODULE_IMPORT_FAILED from the registration.
+			const pings = [api.a.ping(), api.b.ping()];
+			expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
+			// The listener the helper registered at its top level runs when the bus is fired, as a's module: a's import
+			// reached the helper first, so a's load is the one that evaluated it.
 			await api.a.fire();
 			expect(await api.a.lastRead()).toBe(SECRET);
 		});

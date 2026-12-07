@@ -7,13 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T17:25:45-08:00 (1796606745)
+ *		@Last modified time: 2026-12-06T19:24:25-08:00 (1796613865)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
-import * as helper from "../lib/h.mjs";
+import * as helper from "../lib/shared.mjs";
 
 export const ping = () => "pong";
 export const fire = () => helper.fire();
