@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T06:36:11-08:00 (1796567771)
+ *	@Last modified time: 2026-12-06T18:05:38-08:00 (1796609138)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,14 @@
  * which pending load owned the registration and the load failed with MODULE_IMPORT_FAILED, and the async runtime
  * resolved the listener's caller at emit time, refusing the read.
  *
+ * The same fixture also drives the same-file-loaded-twice shape: a lazy instance whose run mounts a tree of its own,
+ * and the host cold-writes to a lazy node nothing has loaded inside that run. The write loads the node through the
+ * run's tree and the instance's own at once, so two loads of the one file are pending while the node's file
+ * (`cfg.mjs`, which imports the helper `lib/h2.mjs`, and only it does) evaluates and the helper's top level
+ * registers. There the assertions stay owner-free: both pending loads are of the one file, so the registering code's
+ * module is the file's own whoever the walk answers — what matters is that the load finishes (no MODULE_IMPORT_FAILED),
+ * both files' leaves are callable, and the listener's read is attributed, never lost.
+ *
  * @module tests/vitests/suites/context/live-load-ambiguous
  */
 import { describe, it, expect, afterEach } from "vitest";
@@ -41,9 +49,35 @@ const EXTRA = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../
 // The double-load shape: a lazy instance whose run mounts a tree of its own, and the host cold-writes to a lazy
 // node nothing has loaded inside that run. The write loads the node through the run's tree and the instance's own
 // at once, so two loads of the one file are pending while the node's file (cfg.mjs, which imports the helper)
-// evaluates and the helper's top level registers. The node's plain-JS twin for the expected answers.
-const COLD_WRITES = { setMember: ["self.cfg.n = 2", "self.cfg.n"], setNested: ["self.cfg.nested.a = 2", "self.cfg.nested.a"] };
-const COLD_TWIN = { cfg: { n: 2, nested: { a: 2 } } };
+// evaluates and the helper's top level registers.
+const COLD_WRITES = {
+	setMember: ["self.cfg.cfg.n = 2", ["n"]],
+	setNested: ["self.cfg.cfg.nested.a = 2", ["nested", "a"]]
+};
+// The plain-JS twin of the file's own values after the write: the expected answers.
+const COLD_TWIN = { n: 2, nested: { a: 2 } };
+
+/**
+ * Run `src` as the host's code with `api` in scope.
+ * @param {object} api - The api.
+ * @param {string} src - The expression.
+ * @returns {*} Its value.
+ */
+function asHost(api, src) {
+	return new Function("self", `return (${src});`)(api);
+}
+
+/**
+ * Read a member path off an object.
+ * @param {object} value - The object.
+ * @param {string[]} keys - The path.
+ * @returns {*} What it holds there.
+ */
+function at(value, keys) {
+	let one = value;
+	for (const key of keys) one = one[key];
+	return one;
+}
 
 describe.each([{ runtime: "async" }, { runtime: "live" }])(
 	"a helper's top-level listener with two loads pending > $runtime",
@@ -90,25 +124,40 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 		});
 
 		it.each(Object.entries(COLD_WRITES))(
-			"$name loads the file and its helper, and both files' leaves are callable",
-			async ([, [write, read]]) => {
-				api = await slothlet({ base: DIR, mode: "lazy", runtime, silent: true });
+			"%s loads the file and its helper, and both files' leaves are callable",
+			async (name, [write, keys]) => {
+				api = await slothlet({
+					base: DIR,
+					mode: "lazy",
+					runtime,
+					silent: true,
+					permissions: {
+						mode: "on",
+						policy: "allow",
+						rules: [
+							{ caller: "cfg", target: "probe.**", effect: "allow" },
+							{ caller: "**", target: "probe.**", effect: "deny" }
+						]
+					}
+				});
 				// The write inside the run starts the node's load through the run's tree and the instance's own
 				// at once, and the node's file imports the helper, whose top level registers while both loads
-				// are pending.
+				// are pending. The read goes through the file's own leaf, as the original suite reads through
+				// its writer's: a sync read of a node still loading answers with its loading stand-in.
 				const seen = await api.slothlet.context.run({}, async () => {
 					await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
-					new Function("self", `return (${write});`)(api);
-					return new Function("self", `return (${read});`)(api);
+					asHost(api, write);
+					return at(await api.cfg.raw(), keys);
 				});
 				// The plain-JS answer: the write reaches the instance.
-				expect(seen).toEqual(new Function("self", `return (${read});`)(COLD_TWIN));
+				expect(seen).toEqual(at(COLD_TWIN, keys));
 				// Both files' leaves callable after the run: the load finished, nothing was refused as lost.
 				expect(await api.a.ping()).toBe("pong");
 				expect(await api.b.ping()).toBe("pong");
-				// The listener the helper registered at its top level runs when the bus is fired.
-				await api.a.fire();
-				expect(await api.a.lastRead()).not.toBe(undefined);
+				// The listener the helper registered at its top level runs when the bus is fired, and its read
+				// is attributed to a module — the file's own, or one refused — never lost: the load did not fail.
+				await api.cfg.fire();
+				expect(await api.cfg.lastRead()).not.toBe(undefined);
 			}
 		);
 	}
