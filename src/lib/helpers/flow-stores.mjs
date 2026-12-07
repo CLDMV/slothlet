@@ -415,7 +415,10 @@ export function holdRunWork(record) {
 	if (record === null || record === undefined || record.torn || noRunWork) return false;
 	if (record.done) {
 		record.done = false;
-		openRun(record);
+		// A load's generation record (#1041) is no run: no run's copy, no run watcher waiting on it. It counts its
+		// work by the same lifetime a run's record lives by, but it never counts as a live run — a load whose code
+		// holds work (a poller, a timer) would otherwise keep the process's run count raised for its whole life.
+		if (record.generation !== true) openRun(record);
 	}
 	record.work++;
 	return true;
@@ -468,7 +471,9 @@ export function endRun(record) {
 	if (record.done) return;
 	record.done = true;
 	record.work = 0;
-	if (--liveRuns === 0) runsStopped();
+	// A load's generation record (#1041) was never counted as a live run (see holdRunWork): it does not count down
+	// here either, or the process's run count would fall below where it started.
+	if (record.generation !== true && --liveRuns === 0) runsStopped();
 	const owner = record.owner;
 	if (owner !== null && typeof owner[RUN_DONE] === "function" && record.generation !== true) owner[RUN_DONE](record);
 	if (owner !== null && record.generation === true && typeof owner[GENERATION_DONE] === "function") owner[GENERATION_DONE](record);

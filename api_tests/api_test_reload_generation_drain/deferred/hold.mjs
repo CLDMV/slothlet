@@ -33,7 +33,10 @@ let handle = null;
 
 /**
  * The promise the top level made, with a reaction of its own that starts a timer: nothing awaits either, so only the
- * runtime's own counting holds the generation while they pend.
+ * runtime's own counting holds the generation while they pend. Each timer the reaction starts is unref'd: what holds
+ * the generation is the runtime's own counting, which the reload waits on either way — the process itself must stay
+ * free to exit once its caller's work is done, or the structure inspection of this fixture would hang on the
+ * re-arming chain.
  * @type {Promise<void>}
  */
 const pending = new Promise((resolve) => (release = resolve));
@@ -41,7 +44,9 @@ pending.then(() => {
 	handle = setInterval(() => {
 		clearInterval(handle);
 		handle = setInterval(() => {}, 5);
+		handle.unref();
 	}, 5);
+	handle.unref();
 });
 
 /**

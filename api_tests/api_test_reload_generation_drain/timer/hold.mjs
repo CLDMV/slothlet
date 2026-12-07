@@ -18,10 +18,13 @@
  */
 
 /**
- * The timer the top level started, ended by the closer {@link own} answers.
+ * The timer the top level started, ended by the closer {@link own} answers. Unref'd: what holds the generation is
+ * the runtime's own counting of the timer, which the reload waits on either way — the process itself must stay
+ * free to exit once its caller's work is done, or the structure inspection of this fixture would hang on it.
  * @type {NodeJS.Timeout}
  */
 const handle = setInterval(() => {}, 5);
+handle.unref();
 
 /**
  * The closer of the timer this file's top level started: calling it ends the generation's own holder, and the
