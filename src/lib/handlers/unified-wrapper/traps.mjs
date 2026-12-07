@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T08:00:45-08:00 (1796572845)
+ *	@Last modified time: 2026-12-07T03:44:13-08:00 (1796643853)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1276,7 +1276,7 @@ function definedValueNode(wrapper, target, prop, descriptor) {
 }
 
 /**
- * Give an object node the integrity of the object it was built from (#667): a node of an object its module froze,
+ * Give an object, function or class node the integrity of the value it was built from (#667): a node of a value its module froze,
  * sealed or closed to new members when it loaded is frozen, sealed or closed the same way, as the framework's write, so
  * `Object.isFrozen` answers as on the object and a write the object refuses is refused through the node. The node is
  * built from a copy of the object (see copyForComposition), which is open, so the integrity is read off the object
@@ -1293,7 +1293,13 @@ function adoptObjectIntegrity(wrapper) {
 	const internal = wrapper.____slothletInternal;
 	if (!hasOwn(internal, "sourceValue")) return;
 	const source = internal.sourceValue;
-	if (source === null || typeof source !== "object" || Arrays.isArray(source) || util.types.isProxy(source)) return;
+	if (
+		source === null ||
+		(typeof source !== "object" && typeof source !== "function") ||
+		Arrays.isArray(source) ||
+		util.types.isProxy(source)
+	)
+		return;
 	if (Reflect.isExtensible(source)) return;
 	if (internal.mode === "lazy" && !internal.state.materialized) return;
 	const { proxy } = internal;
