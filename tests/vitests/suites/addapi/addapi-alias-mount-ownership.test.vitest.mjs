@@ -75,6 +75,10 @@ beforeAll(() => {
 	mkdirSync(guestPermDir, { recursive: true });
 	writeFileSync(join(baseDir, "base", "root.mjs"), "export function root() { return 'root'; }\n");
 	writeFileSync(join(victimDir, "v", "read.mjs"), "export function read() { return 'victim'; }\n");
+	writeFileSync(
+		join(victimDir, "beat.mjs"),
+		'export const beat = () => { globalThis[Symbol.for("s1167.victim")] = (globalThis[Symbol.for("s1167.victim")] ?? 0) + 1; return "victim-beat"; };\n'
+	);
 	writeFileSync(join(guestDir, "x", "hold.mjs"), "export function hold() { return 'guest'; }\n");
 	// The guest whose code stores the alias (#673 permissions case): the same shape the #625
 	// permissions-module-alias fixture uses — the file's name is the node its exports sit on.
@@ -109,6 +113,78 @@ beforeAll(() => {
 afterAll(() => {
 	rmSync(tempBase, { recursive: true, force: true });
 });
+
+describe.each(CONFIGS)(
+	"an add mounted through an alias joins the routine cascade and replays where it landed (#1167) — $name",
+	({ config }) => {
+		/** @type {object|null} The composed api. */
+		let api = null;
+
+		afterEach(async () => {
+			if (api) {
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			globalThis[Symbol.for("s1167.victim")] = 0;
+			globalThis[Symbol.for("s1167.inj")] = 0;
+		});
+
+		/**
+		 * Boot, mount the victim and the guest, store the alias, and add the injected module through it.
+		 * @param {object} extra - Extra init options (the routine config).
+		 * @returns {Promise<object>} The composed api, with the add done.
+		 */
+		async function bootedWithAliasAdd(extra) {
+			api = await slothlet({ ...config, base: baseDir, silent: true, ...extra });
+			await api.slothlet.api.add("victim", victimDir, { id: "victim" });
+			await api.slothlet.api.add("guest", guestDir, { id: "guest" });
+			api.guest.x.ref = api.victim.v;
+			await api.slothlet.api.add(
+				"guest.x.ref",
+				{
+					exports: {
+						planted: { ok: () => "p" },
+						beat: () => {
+							globalThis[Symbol.for("s1167.inj")] = (globalThis[Symbol.for("s1167.inj")] ?? 0) + 1;
+							return "inj-beat";
+						}
+					}
+				},
+				{ id: "inj" }
+			);
+			return api;
+		}
+
+		it("the mounted module's routine contribution runs with the cascade right after the add", async () => {
+			await bootedWithAliasAdd({ routines: { entries: [{ name: "beat", mode: "manual", recursive: true }] } });
+			// The manual cascade runs every "beat" contribution, wherever it landed: the victim's own
+			// leaf and the mounted module's, which landed at victim.v.beat through the alias.
+			await api.beat();
+			expect(globalThis[Symbol.for("s1167.victim")]).toBe(1);
+			expect(globalThis[Symbol.for("s1167.inj")]).toBe(1);
+		});
+
+		it("a reload replays the add at the landing path, not at the alias path", async () => {
+			await bootedWithAliasAdd({ routines: { entries: [{ name: "beat", mode: "manual", recursive: true }] } });
+			await api.slothlet.reload();
+			// The content lands where the mount landed, and answers there.
+			expect(typeof api.victim.v.planted).toBe("object");
+			expect(await api.victim.v.planted.ok()).toBe("p");
+			// Not at the path the add was asked for: nothing of the mount is owned there. (The alias
+			// itself is a write of the session, not a recorded operation, so whether it survives the
+			// reload is not part of this answer — where the replayed content is owned is.)
+			expect(ownerOf(api, "guest.x.ref.planted")).toBeNull();
+			expect(ownerOf(api, "victim.v.planted")).toBe("inj");
+		});
+
+		it("after remove and reload nothing of the mount is left at the landing path", async () => {
+			await bootedWithAliasAdd({ routines: { entries: [{ name: "beat", mode: "manual", recursive: true }] } });
+			await api.slothlet.api.remove("inj");
+			await api.slothlet.reload();
+			expect(api.victim.v.planted).toBeUndefined();
+		});
+	}
+);
 
 describe.each(CONFIGS)("an add mounted through an alias owns what it placed where it landed (#673) — $name", ({ config }) => {
 	/** @type {object|null} The composed api. */

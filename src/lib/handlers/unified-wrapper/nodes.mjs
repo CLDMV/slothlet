@@ -263,6 +263,28 @@ function metadataNodeOf(value) {
 }
 
 /**
+ * The api path the node a stand-in stands for really sits at: the wrapper it was read from and the
+ * chain read below it — `victim.v` for a stand-in a module kept of `api.victim.v` before its folder
+ * loaded. Null when `value` is not a stand-in (a real node resolves through its own wrapper).
+ * @param {*} value - What a member holds: a stand-in, a node, or anything else.
+ * @returns {string|null} The real api path, or null.
+ * @private
+ *
+ * @example
+ * standInApiPath(api.guest.x.ref); // "victim.v" while victim.v's folder is still unloaded
+ */
+function standInApiPath(value) {
+	if (!value || (typeof value !== "object" && typeof value !== "function")) return null;
+	const wrapper = resolveWrapper(value);
+	if (wrapper === null) return null;
+	const chain = WeakMapMethods.get(WAITING_CHAINS, value) ?? WeakMapMethods.get(WAITING_CHAINS, reportedNode(value));
+	if (!chain || chain.length === 0) return null;
+	const base = wrapper.____slothletInternal.apiPath;
+	const tail = ArrayMethods.join(mapList(chain, String), ".");
+	return base ? `${base}.${tail}` : tail;
+}
+
+/**
  * The api path of the node a view of `self` stands over: the node's own, or for a stand-in kept from before its folder
  * loaded, its node's path and the chain read off it.
  * @param {object} child - The view's child: a node or a stand-in.
@@ -1500,6 +1522,7 @@ export function NodesLayer(Base) {
 				Base.define("nodes", {
 					valueOfFor,
 					viewAccessor,
+					standInApiPath,
 					NODE_TARGETS,
 					sameLookup,
 					metadataNodeOf,
