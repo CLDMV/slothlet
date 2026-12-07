@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T21:20:53-08:00 (1796620853)
+ *		@Last modified time: 2026-12-06T21:56:11-08:00 (1796622971)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4694,10 +4694,11 @@ function loadOnStack(loads) {
 		}
 		if (StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated) return null;
-		// Code inside a call's function — a resumed call after an `await` included — is not the file's top level
-		// evaluating as part of a pending load (#1175): the load walk answers for the file's own top-level code alone,
-		// and a call's code is the call's, for the existing call identity to decide, as it is on next.
-		if (frame.enclosingLine && frame.enclosingColumn && runtime_frameIsAsyncFile(frame, frame.path)) return null;
+		// Code inside a call's function — a resumed call after an `await` included, a promise continuation
+		// scheduled while the file loaded — is not the file's top level evaluating as part of a pending load
+		// (#1175): the load walk answers for the file's own top-level code alone, and a job's code is the job's,
+		// for the existing call identity to decide, as it is on next.
+		if (frame.async || (frame.enclosingLine && frame.enclosingColumn && runtime_frameIsAsyncFile(frame, frame.path))) return null;
 		const tag = runtime_frameInstanceTag(frame.line);
 		const mount = runtime_frameModuleTag(frame.line);
 		const sameInstance = [];
