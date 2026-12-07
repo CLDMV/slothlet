@@ -660,6 +660,19 @@ export class HookManager extends ComponentBase {
 		// Per-flow identity: this owner decides what the hook may do, so reading the live runtime's
 		// shared field could pin a concurrently-suspended module as the owner instead.
 		const ownerIdentity = this.slothlet.contextManager?.getCallerIdentity?.();
+		// An identity the live runtime cannot attribute is no one's, and not the host either: a hook
+		// whose registering code cannot be told apart is refused, the way a call from that code is
+		// (see resolveEnforcedCaller's unresolved verdict). The state can occur when a registration
+		// runs with an identity the runtime cannot attribute — two api paths of one module suspended
+		// while the code registering runs in a file they both import (#512), code no suspended call
+		// accounts for with no node a module kept to answer for it (#661), or code of a module still
+		// being built — and is guarded
+		// so it fails closed rather than recording the hook as the host's; it is not reproducible in
+		// the suite (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
+		/* v8 ignore next 3 */
+		if (this.slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && ownerIdentity?.unresolved) {
+			throw new this.slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(`${pattern}:${type}`) });
+		}
 		const ownerWrapper = ownerIdentity?.currentWrapper ?? null;
 		const replayIdentity = options[REPLAY_IDENTITY] ?? null;
 		const ownerPath = replayIdentity ? replayIdentity.ownerPath : (ownerWrapper?.____slothletInternal?.apiPath ?? null);
@@ -914,6 +927,18 @@ export class HookManager extends ComponentBase {
 		const slothlet = this.slothlet;
 		// Per-flow identity: the pin must name *this* module, not whichever entered last.
 		const capturedIdentity = slothlet.contextManager?.getCallerIdentity?.();
+		// Defense in depth with the registration guard above (#633): a handler pinned for an identity
+		// the live runtime cannot attribute would run as no one's, and the unpinned fall-through below
+		// would leave it with whatever ambient standing it fires in. The state can occur when a
+		// registration runs with an identity the runtime cannot attribute — two api paths of one module
+		// suspended while the code registering runs in a file they both import (#512), code no suspended
+		// call accounts for with no node a module kept to answer for it (#661), or code of a module
+		// still being built — and is guarded so it fails closed rather than pinning to nothing; it is
+		// not reproducible in the suite (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
+		/* v8 ignore next 3 */
+		if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && capturedIdentity?.unresolved) {
+			throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.hook.on") });
+		}
 		const capturedWrapper = capturedIdentity?.currentWrapper ?? null;
 		// Registered outside a module — no caller identity to capture.
 		if (!capturedWrapper) return handler;

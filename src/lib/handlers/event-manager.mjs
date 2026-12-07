@@ -292,6 +292,18 @@ export class EventManager extends ComponentBase {
 		// instance id reports no caller (host) for a foreign flow while still capturing the real module
 		// for this instance's own — the same instance-scoping the read-gate (#290) already uses.
 		const ownerIdentity = this.slothlet.contextManager?.getCallerIdentity?.(this.instanceID);
+		// An identity the live runtime cannot attribute is no one's, and not the host either: a
+		// subscription whose subscriber cannot be told apart is refused rather than delivered as the
+		// host's (see resolveEnforcedCaller's unresolved verdict). The state can occur when a
+		// registration runs with an identity the runtime cannot attribute — two api paths of one module
+		// suspended while the code registering runs in a file they both import (#512), code no suspended
+		// call accounts for with no node a module kept to answer for it (#661), or code of a module
+		// still being built — and is guarded so it fails closed rather than recording the subscription
+		// as the host's; it is not reproducible in the suite (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
+		/* v8 ignore next 3 */
+		if (this.slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && ownerIdentity?.unresolved) {
+			throw new this.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(event) });
+		}
 		const ownerWrapper = ownerIdentity?.currentWrapper ?? null;
 		// A subscription made by code supplied to another call delivers under that call as its ceiling (#597).
 		const ownerCeiling = ownerWrapper ? (ownerIdentity.ceiling ?? null) : null;
@@ -602,7 +614,20 @@ export class EventManager extends ComponentBase {
 		// A strategy module code installs (a host grant lets it, or the permission system is off) runs as that module,
 		// whoever emits (#625): its own writes are held to the module, as its listeners' are. Once the module is gone it
 		// does nothing, and delivery is immediate again.
-		const installer = this.slothlet.contextManager?.getCallerIdentity?.(this.instanceID)?.currentWrapper ?? null;
+		const installerIdentity = this.slothlet.contextManager?.getCallerIdentity?.(this.instanceID);
+		// An identity the live runtime cannot attribute is no one's, and not the host either: a
+		// strategy installed by code that cannot be told apart is refused rather than installed as the
+		// host's (see resolveEnforcedCaller's unresolved verdict). The state can occur when a
+		// registration runs with an identity the runtime cannot attribute — two api paths of one module
+		// suspended while the code registering runs in a file they both import (#512), code no suspended
+		// call accounts for with no node a module kept to answer for it (#661), or code of a module
+		// still being built — and is guarded so it fails closed rather than installing the strategy
+		// with no owner; it is not reproducible in the suite (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
+		/* v8 ignore next 3 */
+		if (this.slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && installerIdentity?.unresolved) {
+			throw new this.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.event.strategy") });
+		}
+		const installer = installerIdentity?.currentWrapper ?? null;
 		if (fn === null || installer === null) {
 			this.#strategy = fn;
 			this.#strategyOwner = null;
