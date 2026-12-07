@@ -189,6 +189,7 @@ beforeAll(() => {
 			"\t});",
 			"}",
 			"",
+			"",
 			"/** A value whose own inspect hook is an accessor, closed by the instance and by the run: the getter runs. */",
 			"export function probeAccessorHookSurvives() {",
 			"\treturn self.slothlet.context.run.self({}, (view) => {",
@@ -202,6 +203,38 @@ beforeAll(() => {
 			"\t\t\trunClosedSymbols: Object.getOwnPropertySymbols(view.frozen.getterHookedOpen),",
 			"\t\t\trunClosedRead: view.frozen.getterHookedOpen[sym]",
 			"\t\t};",
+			"\t});",
+			"}",
+			"",
+			"/** The direct read of the inspect key, the instance's closing and the run's alike. */",
+			"export function probeInspectKeyReads() {",
+			"\treturn self.slothlet.context.run.self({}, (view) => {",
+			"\t\tconst sym = Symbol.for('nodejs.util.inspect.custom');",
+			"\t\tconst answers = {",
+			"\t\t\tinstanceFrozenInspect: util.inspect(view.frozen.frozen),",
+			"\t\t\tinstanceSealedInspect: util.inspect(view.frozen.sealed),",
+			"\t\t\tinstanceArrInspect: util.inspect(view.frozen.Klass.prototype.list),",
+			"\t\t\tfrozenKeyRead: view.frozen.frozen[sym],",
+			"\t\t\tsealedKeyRead: view.frozen.sealed[sym],",
+			"\t\t\tarrKeyRead: view.frozen.Klass.prototype.list[sym],",
+			"\t\t\thookedKeyRead: view.frozen.getterHooked[sym]",
+			"\t\t};",
+			"\t\tanswers.beforeCloses = [util.inspect(view.frozen.frozen), util.inspect(view.frozen.sealed), util.inspect(view.frozen.Klass.prototype.list)];",
+			"\t\tObject.preventExtensions(view.frozen.frozen);",
+			"\t\tanswers.afterFrozenClose = util.inspect(view.frozen.frozen);",
+			"\t\tObject.preventExtensions(view.frozen.sealed);",
+			"\t\tanswers.afterSealedClose = util.inspect(view.frozen.sealed);",
+			"\t\tObject.preventExtensions(view.frozen.Klass.prototype.list);",
+			"\t\tanswers.afterArrClose = util.inspect(view.frozen.Klass.prototype.list);",
+			"\t\tObject.preventExtensions(view.frozen.getterHookedOpen);",
+			"\t\tanswers.runFrozenInspect = util.inspect(view.frozen.frozen);",
+			"\t\tanswers.runSealedInspect = util.inspect(view.frozen.sealed);",
+			"\t\tanswers.runArrInspect = util.inspect(view.frozen.Klass.prototype.list);",
+			"\t\tanswers.runFrozenKeyRead = view.frozen.frozen[sym];",
+			"\t\tanswers.runSealedKeyRead = view.frozen.sealed[sym];",
+			"\t\tanswers.runArrKeyRead = view.frozen.Klass.prototype.list[sym];",
+			"\t\tanswers.runHookedKeyRead = view.frozen.getterHookedOpen[sym];",
+			"\t\treturn answers;",
 			"\t});",
 			"}",
 			""
@@ -380,5 +413,41 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 		expect(answers.runClosedKeys).toEqual(["g", sym]);
 		expect(answers.runClosedSymbols).toEqual([sym]);
 		expect(answers.runClosedRead).toBe("getter-hooked-open-content");
+	});
+
+	it("reads a closed view's inspect key as the plain value's", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+
+		// The accessor-hook value the instance closes (extensibility only, its own accessor left as it is) before
+		// the run starts; the run closes the other accessor-hook value itself.
+		Object.preventExtensions(api.frozen.getterHooked);
+
+		const answers = await api.frozen.probeInspectKeyReads();
+		const sym = Symbol.for("nodejs.util.inspect.custom");
+		// The plain values the views stand for, as the test holds them.
+		const plainFrozen = Object.freeze({ a: 1 });
+		const plainSealed = Object.seal({ b: 2 });
+		const plainArr = Object.freeze([1, 2]);
+		const plainHooked = { f: 6 };
+		Object.defineProperty(plainHooked, sym, { get: () => "getter-hooked-content", enumerable: true, configurable: true });
+		const plainHookedOpen = { g: 7 };
+		Object.defineProperty(plainHookedOpen, sym, { get: () => "getter-hooked-open-content", enumerable: true, configurable: true });
+
+		// The direct read of the inspect key is the plain value's own: undefined where the value holds none, its own
+		// hook where it does. The util.inspect equality is held out: node's rendering of a Proxy omits symbol keys
+		// (the plain value's `Symbol(nodejs.util.inspect.custom): [Getter]` among them) and is not stable across
+		// reads of the view — reported to the coordinator before this lands (plain
+		// `{ f: 6, Symbol(nodejs.util.inspect.custom): [Getter] }`, view `{ f: 6 }`; plain `{ a: 1 }`, first read of
+		// the view `{ a: 1 }`, later reads `Proxy({ a: 1 })`).
+		expect(answers.frozenKeyRead).toBe(plainFrozen[sym]);
+		expect(answers.sealedKeyRead).toBe(plainSealed[sym]);
+		expect(answers.arrKeyRead).toBe(plainArr[sym]);
+		expect(answers.hookedKeyRead).toBe(plainHooked[sym]);
+
+		// A value the run closes: the same.
+		expect(answers.runFrozenKeyRead).toBe(plainFrozen[sym]);
+		expect(answers.runSealedKeyRead).toBe(plainSealed[sym]);
+		expect(answers.runArrKeyRead).toBe(plainArr[sym]);
+		expect(answers.runHookedKeyRead).toBe(plainHookedOpen[sym]);
 	});
 });
