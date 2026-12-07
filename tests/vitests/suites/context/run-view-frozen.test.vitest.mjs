@@ -53,6 +53,7 @@ beforeAll(() => {
 		path.join(BASE, "frozen.mjs"),
 		[
 			"import { self } from '@cldmv/slothlet/runtime';",
+			"import util from 'node:util';",
 			"",
 			"export const frozen = Object.freeze({ a: 1 });",
 			"export const sealed = Object.seal({ b: 2 });",
@@ -122,6 +123,27 @@ beforeAll(() => {
 			"\t\t\textensible: Object.isExtensible(view.frozen.frozen),",
 			"\t\t\treadBack: view.frozen.frozen.a",
 			"\t\t};",
+			"\t});",
+			"}",
+			"",
+			"/** The keys and the inspect read of each value through the run's view. */",
+			"export function probeKeysAndInspect() {",
+			"\treturn self.slothlet.context.run.self({}, (view) => ({",
+			"\t\tfrozenKeys: Reflect.ownKeys(view.frozen.frozen),",
+			"\t\tfrozenSymbols: Object.getOwnPropertySymbols(view.frozen.frozen),",
+			"\t\tfrozenInspect: util.inspect(view.frozen.frozen),",
+			"\t\tsealedKeys: Reflect.ownKeys(view.frozen.sealed),",
+			"\t\tsealedInspect: util.inspect(view.frozen.sealed),",
+			"\t\tarrKeys: Reflect.ownKeys(view.frozen.Klass.prototype.list),",
+			"\t\tarrInspect: util.inspect(view.frozen.Klass.prototype.list)",
+			"\t}));",
+			"}",
+			"",
+			"/** The keys and the inspect read after the run closes the view of the frozen value. */",
+			"export function probeKeysAndInspectAfterRunClose() {",
+			"\treturn self.slothlet.context.run.self({}, (view) => {",
+			"\t\tObject.preventExtensions(view.frozen.frozen);",
+			"\t\treturn { frozenKeys: Reflect.ownKeys(view.frozen.frozen), frozenInspect: util.inspect(view.frozen.frozen) };",
 			"\t});",
 			"}",
 			""
@@ -237,5 +259,27 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 		expect(answers.extensible).toBe(false);
 		expect(answers.readBack).toBe(1);
 		expect(Object.isFrozen(api.frozen.frozen)).toBe(true);
+	});
+
+	it("lists the value's own keys as the plain value does, and inspect still shows the content", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+
+		const throughView = await api.frozen.probeKeysAndInspect();
+		// The keys a closed view reports are the plain value's own, with nothing of the framework's riding on them —
+		// the plain node a reader holds outside a run carries the framework's inspect hook, and the view answers as
+		// the plain value does. The inspect read still shows the content.
+		expect(throughView.frozenKeys).toEqual(Reflect.ownKeys(Object.freeze({ a: 1 })));
+		expect(throughView.frozenSymbols).toEqual([]);
+		expect(throughView.frozenInspect).toContain("a: 1");
+		expect(throughView.sealedKeys).toEqual(Reflect.ownKeys(Object.seal({ b: 2 })));
+		expect(throughView.sealedInspect).toContain("b: 2");
+		expect(throughView.arrKeys).toEqual(Reflect.ownKeys(Object.freeze([1, 2])));
+		expect(throughView.arrInspect).toContain("1, 2");
+
+		const afterRunClose = await api.frozen.probeKeysAndInspectAfterRunClose();
+		// The same after the run closes the view itself: the keys are the value's own, and the inspect read shows
+		// the content.
+		expect(afterRunClose.frozenKeys).toEqual(Reflect.ownKeys(Object.freeze({ a: 1 })));
+		expect(afterRunClose.frozenInspect).toContain("a: 1");
 	});
 });
