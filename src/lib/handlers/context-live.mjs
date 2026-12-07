@@ -300,15 +300,6 @@ function promiseFlowStamp() {
 		}
 
 		/**
-		 * Reduce a settled promise's record to the flow it was made in. A promise's record is read by the job that
-		 * settles it alone (see `before`): the job runs before the promise settles, so once it has, nothing reads the
-		 * starter or the store the record carried any more — they only hold their objects back, and a promise the engine
-		 * keeps for the life of the process (the one a module was loaded with, in Node's load cache) would hold them for
-		 * just as long. The flow id stays: it is all a later job of the promise could have used.
-		 * @param {object} target - The promise the engine settled, as an object carrying the field or not.
-		 * @returns {void}
-		 */
-		/**
 		 * A settled promise's record, reduced the way a settle reduces it — except that a promise counted toward a load's
 		 * generation keeps that generation: its reactions still start work of it, and the job that runs one reads it
 		 * from here (see `before`) once the store and starter the record carried are gone (#1041). Everything else the
@@ -316,9 +307,10 @@ function promiseFlowStamp() {
 		 *
 		 * Defensive depth: on the engines observed, every reaction job runs on a promise the init hook stamped at
 		 * registration — the `then`-derived promise, the implicit promise of an `await` — so no job ever reads the
-		 * reduced record of a settled parent, and the special branch does not fire. It is kept for an engine or a job
-		 * path that resumes a reaction from the settled promise itself, where the generation would otherwise be lost
-		 * and the work the reaction starts would count toward nothing.
+		 * reduced record of a settled parent. The generation-keeping branch fires on every counted promise's settle,
+		 * and nothing reads its effect: it is kept for an engine or a job path that resumes a reaction from the settled
+		 * promise itself, where the generation would otherwise be lost and the work the reaction starts would count
+		 * toward nothing.
 		 * @param {object} target - The promise the engine settled, as an object carrying the field or not.
 		 * @returns {void}
 		 */
