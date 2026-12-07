@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T19:15:52-08:00 (1796267752)
+ *	@Last modified time: 2026-12-06T04:50:10-08:00 (1796561410)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -78,6 +78,21 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/traps")
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-wrapper/traps");
+
+/**
+ * Read-level permission gating for a resolved member value (default-on; opt out via
+ * permissions.gating.read: false). Hoisted to module scope so a member read does not
+ * create a closure per read — with keepNames, every named closure created per call
+ * also costs a `__name` wrap (#752). The per-read state is passed as arguments instead
+ * of closed over: the same values the per-read closure captured.
+ * @param {object} wrapper - The node the read went through.
+ * @param {string|symbol} prop - The member read.
+ * @param {unknown} resolvedValue - The value the read resolved to, before gating.
+ * @param {unknown} kept - The captured access a keeping node handed this read (#661), or null.
+ * @param {object|null} access - This read's own access record, or null.
+ * @returns {void}
+ */
+const enforceReadGate = (wrapper, prop, resolvedValue, kept, access) => enforceRead(wrapper, prop, resolvedValue, undefined, kept, access);
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -1613,9 +1628,8 @@ export function TrapsLayer(Base) {
 					// A member of built-in data or an error the node holds is a read of that value at the node's path.
 					gateDataNodeMember(wrapper, prop, kept, access);
 					// Read-level permission gating (default-on; opt out via permissions.gating.read: false).
-					// Delegates to the module-level enforceReadGate — shared with the
-					// waiting-proxy resolver so lazy reads are gated identically.
-					const enforceReadGate = (resolvedValue) => enforceRead(wrapper, prop, resolvedValue, undefined, kept, access);
+					// Delegates to the module-level enforceReadGate, with this read's state passed as
+					// arguments — no closure is created per read (#752).
 
 					// CRITICAL: For non-configurable properties on target, must return actual value
 					// This satisfies proxy invariants when target has non-configurable own props.
@@ -1735,7 +1749,7 @@ export function TrapsLayer(Base) {
 								// they run with this node as `this` and read and write through its traps.
 								const intrinsics = layerUnderlying(arrImpl);
 								const arrValue = Reflect.get(intrinsics, prop, intrinsics);
-								enforceReadGate(arrValue);
+								enforceReadGate(wrapper, prop, arrValue, kept, access);
 								return arrValue;
 							}
 							// A member's child wrapper, kept on the wrapper, is a cache of `arrImpl[prop]` (#602):
@@ -1800,7 +1814,7 @@ export function TrapsLayer(Base) {
 								// One the impl inherits (a prototype's data `then`) is read off the impl, as native.
 								const inherited = findThen(thenImpl);
 								if (inherited && !isAwaitableThen(inherited)) {
-									enforceReadGate(inherited.value);
+									enforceReadGate(wrapper, prop, inherited.value, kept, access);
 									return inherited.value;
 								}
 							}
@@ -2157,7 +2171,7 @@ export function TrapsLayer(Base) {
 						// A node holding a primitive, or a file's null or undefined (#792), answers the value itself.
 						if (_cachedWrapper && _cachedWrapper.___holdsValue()) {
 							const cachedValue = _cachedWrapper.___heldValue();
-							enforceReadGate(cachedValue);
+							enforceReadGate(wrapper, prop, cachedValue, kept, access);
 							return cachedValue;
 						}
 						// If cached is a wrapper (proxy) in lazy mode that needs materialization, trigger it
@@ -2175,7 +2189,7 @@ export function TrapsLayer(Base) {
 						}
 						// For objects and functions, return the proxy as-is.
 						// A raw cached built-in (Buffer/Map/Date/…) is gated; child wrappers are not.
-						enforceReadGate(cached);
+						enforceReadGate(wrapper, prop, cached, kept, access);
 						return cached;
 					}
 
@@ -2251,7 +2265,7 @@ export function TrapsLayer(Base) {
 									PromiseMethods.catch(cachedWrapper.___materialize(), () => {});
 								}
 							}
-							enforceReadGate(cached);
+							enforceReadGate(wrapper, prop, cached, kept, access);
 							return cached;
 						}
 					}
@@ -2348,7 +2362,7 @@ export function TrapsLayer(Base) {
 
 					// Read-level permission gating: enforce before any terminal value is
 					// returned below. No-op for child namespace/callable wrappers.
-					enforceReadGate(value);
+					enforceReadGate(wrapper, prop, value, kept, access);
 
 					// Return primitives directly without wrapping
 					// Primitives: string, number, boolean, bigint, symbol, null
@@ -2754,20 +2768,21 @@ export function TrapsLayer(Base) {
 					let syncThrew = false;
 					// Before and after hooks report their own failures before rethrowing them. A thrown primitive cannot carry
 					// the processed mark (see isHookProcessed), so whether a hook stage threw is tracked here as well.
+					// The per-stage reporting is an inline try/catch around each stage call, not a closure a call creates
+					// (with keepNames, every named closure created per call also costs a `__name` wrap, #752); the flag stays
+					// a per-invocation local, so overlapping calls still cannot name each other's errors.
 					let hookReported = false;
-					const reportedByHooks = (stage) => {
-						try {
-							return stage();
-						} catch (error) {
-							hookReported = true;
-							throw error;
-						}
-					};
 
 					try {
 						// Execute before hooks synchronously
 						if (hasHooks) {
-							const beforeResult = reportedByHooks(() => hookManager.executeBeforeHooks(wrapperInternal.apiPath, args, api, ctx));
+							let beforeResult;
+							try {
+								beforeResult = hookManager.executeBeforeHooks(wrapperInternal.apiPath, args, api, ctx);
+							} catch (error) {
+								hookReported = true;
+								throw error;
+							}
 							args = beforeResult.args;
 
 							// Check for short-circuit
@@ -2961,9 +2976,13 @@ export function TrapsLayer(Base) {
 										if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 										// Execute after hooks synchronously with resolved value
 										if (hasHooks) {
-											const afterResult = reportedByHooks(() =>
-												hookManager.executeAfterHooks(wrapperInternal.apiPath, resolvedResult, args, api, ctx)
-											);
+											let afterResult;
+											try {
+												afterResult = hookManager.executeAfterHooks(wrapperInternal.apiPath, resolvedResult, args, api, ctx);
+											} catch (error) {
+												hookReported = true;
+												throw error;
+											}
 											const finalResult = afterResult.modified ? afterResult.result : resolvedResult;
 											hookManager.executeAlwaysHooks(wrapperInternal.apiPath, args, finalResult, false, [], api, ctx);
 											return finalResult;
@@ -3021,7 +3040,13 @@ export function TrapsLayer(Base) {
 						// Sync result - execute after hooks (can modify result)
 						finalResult = result;
 						if (hasHooks) {
-							const afterResult = reportedByHooks(() => hookManager.executeAfterHooks(wrapperInternal.apiPath, result, args, api, ctx));
+							let afterResult;
+							try {
+								afterResult = hookManager.executeAfterHooks(wrapperInternal.apiPath, result, args, api, ctx);
+							} catch (error) {
+								hookReported = true;
+								throw error;
+							}
 							if (afterResult.modified) {
 								finalResult = afterResult.result;
 							}
