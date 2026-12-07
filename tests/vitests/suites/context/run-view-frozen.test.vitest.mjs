@@ -100,6 +100,17 @@ beforeAll(() => {
 			"runKeyOpen[Symbol.for('plain')] = 'symbol-member';",
 			"export class Klass {}",
 			"Klass.prototype.list = Object.freeze([1, 2]);",
+			"export const topSealed = { t: 10 };",
+			"topSealed[Symbol.for('plain')] = 'symbol-member';",
+			"/** The module's own closing, made through `self` at the top level, outside every run. */",
+			"export function sealTopShape() {",
+			"\tObject.seal(self.frozen.topSealed);",
+			"\treturn true;",
+			"}",
+			"/** The top-sealed shape's rendering, read through `self` inside a run. */",
+			"export function readTopShape() {",
+			"\treturn util.inspect(self.frozen.topSealed);",
+			"}",
 			"/** Close a run-closed shape through `self`, by kind. */",
 			"export function closeShape(kind) {",
 			"\tconst value = kind === 'frozen' ? self.frozen.runKeyFrozen : kind === 'sealed' ? self.frozen.runKeySealed : self.frozen.runKeyOpen;",
@@ -571,5 +582,22 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 			expect(raw.sealed).toBe(false);
 			expect(raw.frozen).toBe(false);
 		}
+	});
+
+	it("a run's view of a value the module closed outside the run renders the value's symbol members", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+
+		// The module's own closing, made through `self` at the top level, outside every run; the run then reads
+		// the value through its view.
+		await api.frozen.sealTopShape();
+
+		const rendering = await api.frozen.readTopShape();
+		const member = (value) => {
+			value[Symbol.for("plain")] = "symbol-member";
+			return value;
+		};
+		const plain = Object.seal(member({ t: 10 }));
+		// The rendering is the plain value's own — its symbol member included, as the shell mirrors it.
+		expect(rendering).toBe(util.inspect(plain));
 	});
 });

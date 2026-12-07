@@ -3158,9 +3158,10 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		}
 		for (let k = 0, childKeys = asKept(() => Reflect.ownKeys(child)); k < childKeys.length; k++) {
 			const key = childKeys[k];
-			// Symbol members are left out, as the node's own inspect leaves them, and so are a function's own
+			// A symbol member of the value's own is shown, as `util.inspect` shows one (#1166); any other symbol —
+			// the view's own inspect hook among them — is no member and stays out, and so do a function's own
 			// `name`, `length` and `prototype`, which the stand-in has of its own.
-			if (typeof key === "symbol") continue;
+			if (typeof key === "symbol" && (key === util.inspect.custom || !inner.___hasOwnSymbolMember(key))) continue;
 			if (typeof child === "function" && SetMethods.has(FUNCTION_OWN_KEYS, key)) continue;
 			if (key === util.inspect.custom || (Arrays.isArray(child) && key === "length")) continue;
 			try {
