@@ -197,6 +197,36 @@ function releaseImplWrappers(slothlet) {
 }
 
 /**
+ * Let go of the records a released wrapper holds under one function key (#1041): the key is a function Node's ESM
+ * loader keeps for as long as the process runs, so an entry left under it — and the WeakRef it holds — stays for the
+ * instance's whole life. The entry goes when it is the released wrapper's own, or when its reference is dead; an
+ * entry another live wrapper still answers keeps.
+ * @param {object} slothlet - The instance the released wrapper belongs to.
+ * @param {Function} fn - The function key.
+ * @param {object} wrapper - The released wrapper (the raw node, as `resolveWrapper` hands it).
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * releaseImplRecords(slothlet, impl, releasedWrapper);
+ */
+function releaseImplRecords(slothlet, fn, wrapper) {
+	const keys = WeakMapMethods.get(implKeysOf, slothlet);
+	if (keys !== undefined) {
+		const held = MapMethods.get(keys, fn);
+		if (held !== undefined) {
+			const target = WeakRefMethods.deref(held);
+			if (target === undefined || target === wrapper) MapMethods.delete(keys, fn);
+		}
+	}
+	const held = WeakMapMethods.get(implWrappers, fn);
+	if (held !== undefined) {
+		const target = WeakRefMethods.deref(held);
+		if (target === undefined || target === wrapper) WeakMapMethods.delete(implWrappers, fn);
+	}
+}
+
+/**
  * Every ceiling chain {@link combineCeilings} built: a frozen list of the calls code supplied to another call
  * runs under (#597), told apart from a single call's wrapper by membership here.
  * @type {WeakSet<ReadonlyArray<object>>}
@@ -689,6 +719,7 @@ export function internals(consumer) {
 		hasImplWrapper,
 		recordImplWrapper,
 		releaseImplWrappers,
+		releaseImplRecords,
 		readProtectedContextValue,
 		writersOf
 	};

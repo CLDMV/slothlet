@@ -82,6 +82,7 @@ const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	releaseReplacedImplRecords,
 	handedLeafFunctions,
 	frameDefiner,
 	runtime_codeWritersOnStack,
@@ -1819,6 +1820,15 @@ const PRINCIPAL_GRACE = Objects.freeze({ principalGrace: true });
  */
 
 /**
+ * The impl each wrapper last registered its leaf-function records under (#1041), so the records under the impl it
+ * replaces go as it registers under another. Held weakly by the wrapper; the impl is a function Node's loader keeps,
+ * so the entry dies with the wrapper.
+ * @type {WeakMap<object, object|Function>}
+ * @private
+ */
+const LAST_REGISTERED_IMPL = new WeakMap();
+
+/**
  * Record a wrapper's function as its leaf function (#597; see {@link implWrappers}): the function itself (and the
  * module's function under it when it is a composition layer), or the
  * `default` export of a namespace, read from its descriptor so no getter runs.
@@ -1828,6 +1838,14 @@ const PRINCIPAL_GRACE = Objects.freeze({ principalGrace: true });
  * @private
  */
 function registerLeafFunction(wrapper, impl) {
+	// The records the wrapper holds under the impl it registered before go as it registers under another (#1041):
+	// the impl it replaced is a function Node's ESM loader keeps for as long as the process runs, so an entry left
+	// under it — the WeakRef and the table slot it takes — would stay for the instance's whole life. The wrapper
+	// still answers: under the impl it takes now, which registers just below; entries another live node answers are
+	// kept (see dropFunctionRecords, which this goes through).
+	const previous = WeakMapMethods.get(LAST_REGISTERED_IMPL, wrapper);
+	if (previous !== undefined && previous !== impl) releaseReplacedImplRecords(wrapper, previous);
+	WeakMapMethods.set(LAST_REGISTERED_IMPL, wrapper, impl);
 	if (typeof impl === "function") {
 		trustedRootOwn.recordImplWrapper(impl, wrapper);
 		// A composition layer stands over the module's own function, which is what the module's code holds and hands out.
@@ -2420,6 +2438,7 @@ export function RulesLayer(Base) {
 					runtime_codeWritersOnStack = methods.uw.runtime_codeWritersOnStack;
 					SlothletTypeError = methods.uw.SlothletTypeError;
 					trustedRootOwn = methods.uw.trustedRootOwn;
+					releaseReplacedImplRecords = methods.module.releaseReplacedImplRecords;
 					registeredWrapper = methods.values.registeredWrapper;
 					isWrapper = methods.brand.isWrapper;
 				});

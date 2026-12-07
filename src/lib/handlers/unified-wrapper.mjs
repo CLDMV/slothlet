@@ -705,6 +705,8 @@ let isPrototypeHandle,
 	moduleObjectFor,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
+	releaseFunctionRecords,
+	pruneDeadFunctionNodes,
 	MAKERS,
 	STAND_IN_RECORDS,
 	INBOUND_VIEWS,
@@ -1197,6 +1199,8 @@ class UnifiedWrapper extends TrapsLayer(
 			moduleObjectFor = methods.module.objectFor;
 			releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
 			releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
+			releaseFunctionRecords = methods.module.releaseFunctionRecords;
+			pruneDeadFunctionNodes = methods.module.pruneDeadFunctionNodes;
 			nodeAtPath = methods.node.atPath;
 			nodeHarborsCode = methods.node.harborsCode;
 			viewedNodeWrapper = methods.nodes.viewedNodeWrapper;
@@ -2000,6 +2004,28 @@ function releaseReplacedSubtreeRecords(root, kept = null) {
 }
 
 /**
+ * Let go of the function-keyed records a released wrapper filled (see the node layer's `releaseFunctionRecords`);
+ * taken from the method table at call time (#1041).
+ * @param {object} wrapper - The wrapper the reload released.
+ * @returns {void}
+ * @internal
+ */
+function releaseFunctionRecordsOf(wrapper) {
+	return releaseFunctionRecords(wrapper);
+}
+
+/**
+ * Drop every dead entry the instance's function-keyed node tables hold (see the node layer's
+ * `pruneDeadFunctionNodes`); taken from the method table at call time (#1041).
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function pruneDeadFunctionNodesOf(slothlet) {
+	return pruneDeadFunctionNodes(slothlet);
+}
+
+/**
  * Drop every dead reference the instance's file index holds (see the frame-placement layer's `pruneDeadLeafRefs`);
  * taken from the method table at call time (#1041).
  * @param {object} slothlet - The instance.
@@ -2088,6 +2114,7 @@ export function internals(consumer) {
 				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,
 				releaseReplacedSubtree: releaseReplacedSubtreeRecords,
 				pruneDeadLeafRefs: pruneDeadLeafReferences,
+				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf,
 				dataReadOptions,
 				frameworkWrite,
 				nodeBehind,
@@ -2171,7 +2198,9 @@ export function internals(consumer) {
 				takeHandedBuiltins,
 				refreshFrontStood,
 				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,
-				pruneDeadLeafRefs: pruneDeadLeafReferences
+				releaseFunctionRecords: releaseFunctionRecordsOf,
+				pruneDeadLeafRefs: pruneDeadLeafReferences,
+				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf
 			};
 	}
 }

@@ -112,6 +112,7 @@ const {
 	releaseModuleMakers,
 	releaseReplacedSubtree,
 	pruneDeadLeafRefs,
+	pruneDeadFunctionNodes,
 	nodeVersion,
 	sameSnapshotMember,
 	builtinBehind
@@ -2194,6 +2195,7 @@ export class ApiManager extends ComponentBase {
 			// The file index's dead references go with them (#1041): a module reload that never swept them grew the
 			// index by the nodes it replaced, the way a full reload would have before its own sweep.
 			pruneDeadLeafRefs(existingWrapper.____slothlet);
+			pruneDeadFunctionNodes(existingWrapper.____slothlet);
 			existingWrapper.___adoptImplChildren();
 
 			// Also copy any child wrappers that nextWrapper already has
@@ -2202,6 +2204,12 @@ export class ApiManager extends ComponentBase {
 				const key = ofList[ofIndex];
 				// A user-assigned override at this key wins over the reloaded module's version (#329).
 				if (SetMethods.has(userAssignedKeys, key)) continue;
+				// What the copy displaces at this key goes with it (#1041): the child it replaces is off the node from
+				// here on, and the records it filled — keyed by objects and functions Node's loader keeps for as long as
+				// the process runs — would hold it, and what it still holds, for the instance's whole life. A member
+				// _recordReplaceShadows kept for a later restore stays as it is, records included.
+				const displacedDescriptor = Objects.getOwnPropertyDescriptor(existingWrapper, key);
+				const displaced = displacedDescriptor !== undefined && "value" in displacedDescriptor ? displacedDescriptor.value : undefined;
 				const childValue = nextWrapper[key];
 				Objects.defineProperty(existingWrapper, key, {
 					__proto__: null,
@@ -2210,6 +2218,8 @@ export class ApiManager extends ComponentBase {
 					enumerable: true,
 					configurable: true
 				});
+				const displacedWrapper = displaced === undefined ? null : resolveWrapper(displaced);
+				if (displacedWrapper !== null && !SetMethods.has(keptShadows, displacedWrapper)) releaseReplacedSubtree(displaced, keptShadows);
 			}
 		} else if (collisionMode === "merge") {
 			// A plain namespace takes the function the incoming module supplies (#533); one that already

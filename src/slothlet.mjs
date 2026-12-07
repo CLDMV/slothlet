@@ -180,7 +180,9 @@ const {
 	takeHandedBuiltins,
 	refreshFrontStood,
 	releaseModuleObjectNodes,
-	pruneDeadLeafRefs
+	releaseFunctionRecords,
+	pruneDeadLeafRefs,
+	pruneDeadFunctionNodes
 } = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
@@ -4293,8 +4295,13 @@ class Slothlet {
 		};
 		for (let ofIndex = 0, ofList = membersOf(this.api); ofIndex < ofList.length; ofIndex++) collect(ofList[ofIndex]);
 		for (let ofIndex = 0, ofList = membersOf(replacedApi); ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
-		for (const raw of setValues(replaced)) if (!SetMethods.has(kept, raw)) releaseModuleObjectNodes(raw);
+		for (const raw of setValues(replaced)) {
+			if (SetMethods.has(kept, raw)) continue;
+			releaseModuleObjectNodes(raw);
+			releaseFunctionRecords(raw);
+		}
 		pruneDeadLeafRefs(this);
+		pruneDeadFunctionNodes(this);
 	}
 
 	/**
