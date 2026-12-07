@@ -4721,9 +4721,9 @@ export class ApiBuilder extends ComponentBase {
 			// is still no host, and is pinned to that module (#597).
 			const running = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 			// An identity the live runtime cannot attribute is no one's, and not the host either: a
-			// callback pinned on it would run as the host forever (the null-caller arm of the locked
-			// closure below). It is refused, the way a call from that code is (see resolveEnforcedCaller's
-			// unresolved verdict). The state can occur when a registration runs with an identity the
+			// callback pinned on it would run with whatever standing the store still names — as the host
+			// when nothing does — never as the module the code belongs to. It is refused, the way a call
+			// from that code is (see resolveEnforcedCaller's unresolved verdict). The state can occur when a registration runs with an identity the
 			// runtime cannot attribute — two api paths of one module suspended while the code registering
 			// runs in a file they both import (#512), code no suspended call accounts for with no node a
 			// module kept to answer for it (#661), or code of a module still being built — and is guarded

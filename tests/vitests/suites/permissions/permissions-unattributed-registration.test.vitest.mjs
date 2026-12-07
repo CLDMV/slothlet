@@ -172,7 +172,9 @@ describe.each(PLATFORMS)(
 			const result = await unattributedResume();
 			expect(await api.mod.leaf.ping()).toBe("pong");
 			// The handler reaches a leaf no rule lets the module read, and records what the access
-			// returned. It must never answer with what only the host may read.
+			// returned. It must never answer with what only the host may read. (A positive record — the
+			// handler having fired held to the module — is not asserted: the hook this test's resume
+			// registers does not fire on the host's later call, see the module-registered-hook issue.)
 			expect(hookOutcomes).not.toContain("host-data");
 			if (config.mode === "lazy") {
 				// The hook is on record — accepted and attributed — so what holds the handler to the
