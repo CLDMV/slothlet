@@ -67,6 +67,22 @@ beforeAll(() => {
 			"hookedOpen[Symbol.for('nodejs.util.inspect.custom')] = function inspectHookedOpen() {",
 			"\treturn 'hooked-open-content';",
 			"};",
+			"export const getterHooked = { f: 6 };",
+			"Object.defineProperty(getterHooked, Symbol.for('nodejs.util.inspect.custom'), {",
+			"\tget() {",
+			"\t\treturn 'getter-hooked-content';",
+			"\t},",
+			"\tenumerable: true,",
+			"\tconfigurable: true",
+			"});",
+			"export const getterHookedOpen = { g: 7 };",
+			"Object.defineProperty(getterHookedOpen, Symbol.for('nodejs.util.inspect.custom'), {",
+			"\tget() {",
+			"\t\treturn 'getter-hooked-open-content';",
+			"\t},",
+			"\tenumerable: true,",
+			"\tconfigurable: true",
+			"});",
 			"export class Klass {}",
 			"Klass.prototype.list = Object.freeze([1, 2]);",
 			"",
@@ -169,6 +185,22 @@ beforeAll(() => {
 			"\t\t\trunClosedKeys: Reflect.ownKeys(view.frozen.hookedOpen),",
 			"\t\t\trunClosedSymbols: Object.getOwnPropertySymbols(view.frozen.hookedOpen),",
 			"\t\t\trunClosedRead: view.frozen.hookedOpen[sym]()",
+			"\t\t};",
+			"\t});",
+			"}",
+			"",
+			"/** A value whose own inspect hook is an accessor, closed by the instance and by the run: the getter runs. */",
+			"export function probeAccessorHookSurvives() {",
+			"\treturn self.slothlet.context.run.self({}, (view) => {",
+			"\t\tObject.preventExtensions(view.frozen.getterHookedOpen);",
+			"\t\tconst sym = Symbol.for('nodejs.util.inspect.custom');",
+			"\t\treturn {",
+			"\t\t\tclosedKeys: Reflect.ownKeys(view.frozen.getterHooked),",
+			"\t\t\tclosedSymbols: Object.getOwnPropertySymbols(view.frozen.getterHooked),",
+			"\t\t\tclosedRead: view.frozen.getterHooked[sym],",
+			"\t\t\trunClosedKeys: Reflect.ownKeys(view.frozen.getterHookedOpen),",
+			"\t\t\trunClosedSymbols: Object.getOwnPropertySymbols(view.frozen.getterHookedOpen),",
+			"\t\t\trunClosedRead: view.frozen.getterHookedOpen[sym]",
 			"\t\t};",
 			"\t});",
 			"}",
@@ -330,5 +362,23 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 		expect(answers.runClosedKeys).toEqual(["e", sym]);
 		expect(answers.runClosedSymbols).toEqual([sym]);
 		expect(answers.runClosedRead).toBe("hooked-open-content");
+	});
+
+	it("runs a value's own inspect-hook getter when the view closes", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+
+		// The instance closes the value (extensibility only, its own accessor left as it is) before the run starts.
+		Object.preventExtensions(api.frozen.getterHooked);
+
+		const answers = await api.frozen.probeAccessorHookSurvives();
+		const sym = Symbol.for("nodejs.util.inspect.custom");
+		// A value the instance closed: the direct read of the member runs the value's getter, as on the plain value.
+		expect(answers.closedKeys).toEqual(["f", sym]);
+		expect(answers.closedSymbols).toEqual([sym]);
+		expect(answers.closedRead).toBe("getter-hooked-content");
+		// A value the run closes: the same.
+		expect(answers.runClosedKeys).toEqual(["g", sym]);
+		expect(answers.runClosedSymbols).toEqual([sym]);
+		expect(answers.runClosedRead).toBe("getter-hooked-open-content");
 	});
 });
