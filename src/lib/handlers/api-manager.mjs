@@ -1679,7 +1679,11 @@ export class ApiManager extends ComponentBase {
 			if (dispatch) next = nodeBehind(unwrapSelfView(dispatch.resolve())) ?? next;
 			const child = resolveWrapper(next);
 			if (child) {
-				const real = String(child.____slothletInternal.apiPath ?? "");
+				// A stand-in read off an unmaterialized parent resolves to the parent wrapper, whose path
+				// is one short of what it stands for — the alias member then walks one short and the
+				// mount's landing, ownership, routine captures and history all land a segment high
+				// (#1167). The stand-in's own path names where a write through it lands.
+				const real = unifiedWrapperOwn.standInApiPath(next) ?? String(child.____slothletInternal.apiPath ?? "");
 				if (real !== ArrayMethods.join(copyList(parts, 0, index + 1), "."))
 					listPush(paths, concatLists(filterList(splitText(real, "."), Boolean), copyList(parts, index + 1)));
 			}
@@ -4626,6 +4630,10 @@ export class ApiManager extends ComponentBase {
 			this.slothlet.handlers.metadata.setModuleManifest(moduleID, restOptions[MODULE_MANIFEST]);
 		}
 
+		// Where the mount landed, when it landed through an alias — computed in the ownership block
+		// below and read by the history recording further down, so it is hoisted here: an add that
+		// did not reach the ownership block records at the path it was asked at (#1167).
+		let landingPath = effectivePath;
 		// Register ownership for added API
 		// For versioned adds effectivePath is the actual mount point (e.g. "v1.auth"); for non-versioned
 		// effectivePath === normalizedPath, so this is always correct for both cases.
@@ -4646,7 +4654,7 @@ export class ApiManager extends ComponentBase {
 			// stored Proxy) is not walked — what it answers is not known without running it — and registers
 			// at the path as asked, as before.
 			const landed = this.#walkReach(effectiveParts);
-			const landingPath =
+			landingPath =
 				landed.opaque || landed.paths.length === 0 ? effectivePath : ArrayMethods.join(landed.paths[landed.paths.length - 1], ".");
 			if (landingPath !== effectivePath) {
 				// Nothing of this add is live at the path it was asked for: the registrations the build's
@@ -4659,6 +4667,11 @@ export class ApiManager extends ComponentBase {
 				// asked at: a revert here tears down the wrappers it captured, and they are the content
 				// now live where the mount landed.
 				this.slothlet.handlers.ownership.revertSpeculativeState(moduleID, priorEntriesForModule);
+				// The routine captures the build recorded keep the path they were asked at, while
+				// ownership is recorded where the content landed — a contribution still keyed at the
+				// asked-for path fails the current-owner check and never joins the cascade (#1167).
+				// They follow the landing path.
+				this.slothlet.handlers.routineManager?.rekeyModulePath(moduleID, effectivePath, landingPath);
 			}
 			if (parts.length === 0) {
 				// Root-level add: register ownership per succeeded key only. Walking the whole
@@ -4732,11 +4745,18 @@ export class ApiManager extends ComponentBase {
 				// so replay and restore re-run the identical synthetic add. `resolvedFolderPath` is only the
 				// `synthetic:<path>` sentinel, which replay would wrongly treat as a filesystem path (#117).
 				const historyFolderPath = isSynthetic ? folderPath : resolvedFolderPath;
+				// The path the history records the add at: the path it was asked at, except when the
+				// mount landed through an alias — a reload replays the add where the content is, or the
+				// replayed mount would land at the alias path instead of the landing path (#1167). A
+				// versioned add keeps the path it was asked at (its landing path carries the version tag,
+				// which replay must not bake in), and an unversioned add's landing path is the asked-for
+				// one, so only the alias case changes.
+				const historyPath = landingPath !== effectivePath ? landingPath : normalizedPath;
 				// The history of the api manager the instance has now, which is not this one when a full reload swapped
 				// in its new copy while this add loaded: recorded here, the add would be lost at the next reload.
 				const history = this._historyState();
 				recordedAdd = {
-					apiPath: normalizedPath,
+					apiPath: historyPath,
 					folderPath: historyFolderPath,
 					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
 					moduleID,
@@ -4745,10 +4765,11 @@ export class ApiManager extends ComponentBase {
 				listPush(history.addHistory, recordedAdd);
 
 				// Track in operation history for reload replay
-				// Use normalizedPath (not effectivePath) so replay can re-apply versionConfig correctly
+				// Use normalizedPath (not effectivePath) so replay can re-apply versionConfig correctly;
+				// the alias case records the landing path (#1167).
 				recordedOperation = {
 					type: "add",
-					apiPath: normalizedPath,
+					apiPath: historyPath,
 					folderPath: historyFolderPath,
 					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
 					moduleID,

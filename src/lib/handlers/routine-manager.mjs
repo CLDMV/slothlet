@@ -695,6 +695,41 @@ export class RoutineManager extends ComponentBase {
 	}
 
 	/**
+	 * Re-key one module's captured contributions from the path its mount was asked at to the path it
+	 * landed at — a mount that ran through an alias (#1167). The captures are keyed by the api path
+	 * the build gave the wrappers (the asked-for path), while ownership is recorded where the content
+	 * landed (#673); a contribution still keyed at the asked-for path then fails the current-owner
+	 * check and never joins the cascade. The api paths are rewritten in place, preserving order, and
+	 * the wrapper map's keys follow.
+	 * @param {string} moduleID - The mounted module's id.
+	 * @param {string} fromPath - The path the mount was asked at.
+	 * @param {string} toPath - The path the mount landed at.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * routineManager.rekeyModulePath(moduleID, "guest.x.ref", "victim.v");
+	 */
+	rekeyModulePath(moduleID, fromPath, toPath) {
+		const prefix = `${fromPath}.`;
+		const moduleWrappers = MapMethods.get(this.rawWrappers, moduleID);
+		for (let ofIndex = 0, ofList = this.raw; ofIndex < ofList.length; ofIndex++) {
+			const entry = ofList[ofIndex];
+			if (entry.moduleID !== moduleID) continue;
+			if (entry.apiPath !== fromPath && !StringMethods.startsWith(entry.apiPath, prefix)) continue;
+			const next = entry.apiPath === fromPath ? toPath : `${toPath}.${StringMethods.slice(entry.apiPath, prefix.length)}`;
+			if (moduleWrappers) {
+				const wrapper = MapMethods.get(moduleWrappers, entry.apiPath);
+				if (wrapper !== undefined) {
+					MapMethods.delete(moduleWrappers, entry.apiPath);
+					MapMethods.set(moduleWrappers, next, wrapper);
+				}
+			}
+			ofList[ofIndex] = { ...entry, apiPath: next };
+		}
+	}
+
+	/**
 	 * Prune every raw-captured contribution at or below a given api path for one moduleID — the
 	 * scoped-removal analog of {@link RoutineManager#pruneModule}, for when a whole SUBTREE (not
 	 * just its own top-level property) is deleted from the live tree.

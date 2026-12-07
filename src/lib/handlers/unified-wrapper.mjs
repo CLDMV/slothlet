@@ -796,6 +796,16 @@ function nodeBehind(value) {
 }
 
 /**
+ * Forwards to the Nodes layer's `standInApiPath`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @param {*} value - What a member holds.
+ * @returns {string|null} The stand-in's real api path, or null.
+ * @internal
+ */
+function standInApiPath(value) {
+	return M.nodes.standInApiPath(value);
+}
+
+/**
  * Forwards to the Rules layer's `registerFrameworkMember`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2033,6 +2043,7 @@ export function internals(consumer) {
 					return UnifiedWrapper;
 				},
 				resolveWrapper,
+				standInApiPath,
 				releaseModuleMakers,
 				dataReadOptions,
 				frameworkWrite,
