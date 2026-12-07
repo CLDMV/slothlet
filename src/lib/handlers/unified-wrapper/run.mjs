@@ -309,7 +309,13 @@ function captureNode(wrapper) {
 			MapMethods.set(members, key, {
 				__proto__: null,
 				live: true,
-				accessor: { __proto__: null, get: original.get, set: original.set, enumerable: described.enumerable === true }
+				accessor: {
+					__proto__: null,
+					get: original.get,
+					set: original.set,
+					enumerable: described.enumerable === true,
+					configurable: described.configurable !== false
+				}
 			});
 			return;
 		}
@@ -321,7 +327,8 @@ function captureNode(wrapper) {
 			__proto__: null,
 			value,
 			enumerable: described.enumerable === true,
-			writable: described.writable !== false
+			writable: described.writable !== false,
+			configurable: described.configurable !== false
 		});
 	};
 	// A node fronting a module's own object holds what that object holds (the node follows it on its next read): the
@@ -3444,9 +3451,131 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 		};
 		/**
+		 * The descriptor a member of the content takes on the shell its closing closes (#1166): the attributes the content
+		 * holds it with as of the run's start — its saved version's, when the instance changed the node since, else the
+		 * node's own, which a node closed over its content holds as the content does (see `___followModuleIntegrity` in
+		 * nodes) — with the value as the view hands it out, and an accessor's halves as the content holds them. Undefined
+		 * when the view does not answer the member from the content.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {object|undefined} The descriptor.
+		 */
+		const contentDescriptorOf = (prop) => {
+			const handed = (described) => {
+				if (described === undefined) return undefined;
+				if (!("value" in described)) return { __proto__: null, ...described };
+				return { __proto__: null, ...described, value: readMember(prop, view) };
+			};
+			const version = snapshotOf();
+			if (version !== null) {
+				const held = MapMethods.get(version.members, prop);
+				if (held === undefined) return undefined;
+				if (held.accessor !== undefined)
+					return {
+						__proto__: null,
+						get: held.accessor.get,
+						set: held.accessor.set,
+						enumerable: held.accessor.enumerable,
+						configurable: held.accessor.configurable !== false
+					};
+				if (held.live) return handed(Reflect.getOwnPropertyDescriptor(real, prop));
+				return {
+					__proto__: null,
+					value: readMember(prop, view),
+					writable: held.writable,
+					enumerable: held.enumerable,
+					configurable: held.configurable !== false
+				};
+			}
+			return handed(Reflect.getOwnPropertyDescriptor(real, prop));
+		};
+		/**
+		 * The descriptor a member takes on the shell a closing fixes it on (#1166): a member the content holds with the
+		 * attributes the content gives it (see {@link contentDescriptorOf}), one the run holds — one it wrote, a namespace
+		 * below it, its copy of an array's — as the view reports it, changeable as the run holds it. Undefined when the
+		 * view's own answer is the one to take.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {object|undefined} The descriptor, or undefined for the view's answer.
+		 */
+		const memberForShell = (prop) =>
+			own(prop) !== undefined || below(prop) || (arrayView && copyAnswers(arrayCopy(), prop)) ? undefined : contentDescriptorOf(prop);
+		/**
+		 * The shell's own inspect member takes a closing too, so the view answers closed as a read of the value does
+		 * (#1166): a closed view of a frozen value answers frozen with it held as the rest of its members are.
+		 * @returns {void}
+		 */
+		const takeInspectClosing = () => {
+			const inspect = Reflect.getOwnPropertyDescriptor(shell, INSPECT_KEY);
+			if (inspect !== undefined && inspect.configurable)
+				Reflect.defineProperty(shell, INSPECT_KEY, { __proto__: null, ...inspect, configurable: false });
+		};
+		/**
+		 * Close the view the way the content it reads stands (#1166): the members the view answers are fixed on the shell
+		 * (see {@link memberForShell}), with the content's prototype, and the shell takes the closing. A view of a value
+		 * the instance closed before the run then answers closed, as a read of the value outside the run does, and a
+		 * change the run makes through it is held to the rules the content's closing stands for (see `change`). The node
+		 * stays as it is: the closing is the content's, not one the run made, and nothing is kept for the tree the run may
+		 * get later.
+		 * @returns {void}
+		 */
+		const closeContent = () => {
+			syncing = true;
+			try {
+				if (arrayView) shell.length = Reflect.get(view, "length");
+				const keys = Reflect.ownKeys(view);
+				for (let index = 0; index < keys.length; index++) {
+					const held = memberForShell(keys[index]);
+					if (held !== undefined) {
+						Reflect.defineProperty(shell, keys[index], held);
+						continue;
+					}
+					const described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
+					if (described !== undefined) Reflect.defineProperty(shell, keys[index], described);
+				}
+				Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
+			} finally {
+				syncing = false;
+			}
+			takeInspectClosing();
+			Reflect.preventExtensions(shell);
+		};
+		/**
+		 * Whether the content the view reads stood closed as of the run's start (#1166): a node of the instance's whose
+		 * saved version holds it closed, or one the instance has not changed since, which stands closed now as it did then
+		 * — a node the instance closed after the run started does not close it, for the run reads it as it was then. A node
+		 * the run wrote, the root, an outer run's view and a stand-in for a node not loaded yet answer open. Asked once:
+		 * the answer at a run's start does not change (a closing cannot be taken back, and a version the instance saves
+		 * later holds the state the live read saw).
+		 * @returns {boolean} True when the content stood closed.
+		 */
+		const contentClosed = () => {
+			if (contentShut !== null) return contentShut;
+			if (
+				local ||
+				real === undefined ||
+				real === null ||
+				atInstanceRoot ||
+				run.forked ||
+				WeakMapMethods.has(RUN_OF_VIEW, real) ||
+				isLazyStandIn(unwrapSelfView(real))
+			)
+				return false;
+			const version = snapshotOf();
+			if (version !== null) return (contentShut = version.extensible === false);
+			// Unchanged since the run started: the content now is what it held then. A node of the instance's takes the
+			// closing its content stands in (a node closed over a frozen, sealed or non-extensible object), and one fronting
+			// a module's own object follows the object's.
+			const wrapper = nodeWrapperOf(real);
+			if (wrapper === null) return false;
+			const object = moduleObjectOf(wrapper);
+			return (contentShut = !(nodeOpen(wrapper) && (object === null || Reflect.isExtensible(object))));
+		};
+		/** Whether the content the view reads stood closed, asked once (see {@link contentClosed}). @type {boolean|null} */
+		let contentShut = null;
+		/**
 		 * Whether the view is closed: closed itself, or another view of the node closed it in the run (a view read before
 		 * that, by whoever read it), which this one then answers as; once the run has a tree of its own, whether that
-		 * tree's node is closed, which the view then answers as (#1133).
+		 * tree's node is closed, which the view then answers as (#1133); or the content it reads stood closed as of the
+		 * run's start, which the view answers as its own closing (#1166).
 		 * @returns {boolean} True when closed.
 		 */
 		const closed = () => {
@@ -3457,9 +3586,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			} else {
 				const other = closedAt(key, real);
 				if (other !== undefined && other !== view) syncShell(other);
+				if (Reflect.isExtensible(shell) && contentClosed()) closeContent();
 			}
 			return !Reflect.isExtensible(shell);
 		};
+		/**
+		 * Whether the run closed the view's node: this view's own closing, or another view's of the node, which this one
+		 * answers as (see closed). The content's closing is not the run's (#1166).
+		 * @returns {boolean} True when the run closed it.
+		 */
+		const shutByRun = () => closedAt(key, real) !== undefined;
 		// The run's own copy of the array, once the run changed it: every view of the node at this path reads it.
 		const arrayCopy = () => (arrayView ? outerHeld(MapMethods.get(run.arrays, key), true) : undefined);
 		// Whether the run's copy of the array answers for `prop`: its elements and `length`, and any member it holds.
@@ -3888,6 +4024,40 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return handOut(prop, value, local);
 		};
 		/**
+		 * Bring a change the run made through a view the content's closing closed onto the shell, whose members the view
+		 * answers (see `change`): the value a write or a definition left, a member a deletion removed. A member the content
+		 * holds fixed takes the value the change left, its attributes staying the content's; one the run holds takes the
+		 * change as it was kept (#1166).
+		 * @param {"set"|"define"|"delete"} op - The change.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {void}
+		 */
+		const syncClosedChange = (op, prop) => {
+			if (op === "delete") {
+				Reflect.deleteProperty(shell, prop);
+				return;
+			}
+			const fixed = Reflect.getOwnPropertyDescriptor(shell, prop);
+			if (fixed === undefined) return;
+			if (!fixed.configurable) {
+				// The content holds the member fixed: its value moves with the change, its attributes stay the content's.
+				if ("value" in fixed) Reflect.defineProperty(shell, prop, { __proto__: null, ...fixed, value: readMember(prop, view) });
+				return;
+			}
+			const entry = own(prop);
+			const described =
+				entry === undefined
+					? undefined
+					: entry.op === "define"
+						? { __proto__: null, ...entry.descriptor }
+						: entry.op === "set"
+							? { __proto__: null, value: entry.value, writable: true, enumerable: true, configurable: true }
+							: undefined;
+			if (described === undefined) return;
+			if ("value" in described) described.value = readMember(prop, view);
+			Reflect.defineProperty(shell, prop, described);
+		};
+		/**
 		 * Make a change through the view: on the node, checked by it and kept by the run.
 		 * @param {"set"|"define"|"delete"} op - The change.
 		 * @param {string|symbol} prop - The member.
@@ -3917,6 +4087,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					syncShell(other);
 					return done;
 				}
+				if (other !== view) {
+					// The content the view reads closed it (see closed): the change is made as it is while the view is open —
+					// decided by the node, kept by the run — and brought onto the shell, whose members the view answers now
+					// (#1166).
+					const made = makeChange(op, prop, payload);
+					if (made) syncClosedChange(op, prop);
+					return made;
+				}
 				const done = apply(shell);
 				// A change made to a node the run closed before it has a tree of its own is kept for that tree, in the order made.
 				if (done && other === view && !run.forked && delegatedRunSink === null && parts.length !== 0) {
@@ -3931,6 +4109,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				return done;
 			}
+			return makeChange(op, prop, payload);
+		};
+		/**
+		 * Make a change through a view that answers open, or one the content's closing closed (see `change`): on the node,
+		 * checked by it and kept by the run.
+		 * @param {"set"|"define"|"delete"} op - The change.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} payload - The value or descriptor.
+		 * @returns {boolean} Whether it was made.
+		 */
+		const makeChange = (op, prop, payload) => {
+			const apply = (target) =>
+				op === "set"
+					? Reflect.set(target, prop, payload)
+					: op === "define"
+						? Reflect.defineProperty(target, prop, payload)
+						: Reflect.deleteProperty(target, prop);
 			if (forked()) return apply(current());
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) return apply(real);
@@ -4254,7 +4449,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// A brand call on the view is the node's, made as the view's own reads are: through the run's view of it (or the
 		// run's own tree once it has one), so the node's record gates it and saves the node first for the run.
 		const runRoute = () => {
-			const to = () => (closed() ? undefined : forked() ? current() : real);
+			// A view the run closed (its own closing, or another view's of the node) answers a brand call itself; the
+			// content's closing is no closing of the view, which answers through what it reads as before (#1166).
+			const to = () => (shutByRun() ? undefined : forked() ? current() : real);
 			const through = (call) => (WeakMapMethods.has(RUN_OF_VIEW, real) ? readThroughOuter(call) : throughRunView(call));
 			return {
 				kind: () => recordOf(to())?.kind(),
@@ -4531,8 +4728,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					},
 					// Closing the view fixes the members the run reads now on the view itself, as closing an object fixes
 					// what it holds, so the view then answers as a closed object does, and so does every other view of the
-					// node in the run (see closedAt). The node stays as it is. Once the run has a tree of its own, the closing
-					// is made on that tree's node, the run's own, which every view of it then answers as (#1133).
+					// node in the run (see closedAt). A member the content holds takes the attributes the content gives it
+					// (#1166), one the run holds stays as the view reports it. The node stays as it is. Once the run has a
+					// tree of its own, the closing is made on that tree's node, the run's own, which every view of it then
+					// answers as (#1133).
 					preventExtensions() {
 						if (closed()) return true;
 						if (forked()) {
@@ -4553,9 +4752,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							} catch {
 								continue;
 							}
-							if (described) Reflect.defineProperty(shell, keys[index], { __proto__: null, ...described, configurable: true });
+							const held = memberForShell(keys[index]);
+							if (described) Reflect.defineProperty(shell, keys[index], held ?? { __proto__: null, ...described, configurable: true });
 						}
 						Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
+						takeInspectClosing();
 						const done = Reflect.preventExtensions(shell);
 						if (!forked()) {
 							// A run opened in this one reads the nodes this one closed as they were when it opened.
@@ -4638,10 +4839,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		/**
 		 * Fix the members the view answers now on the shell, and stop the shell taking new ones, so the shell answers
 		 * for the view: each member as the view reports it (reported configurable, so a fixed one is still reported as
-		 * the value holds it), with the value's prototype, as a reader's own closing of the view takes. An array shell
-		 * keeps `length` as its own fixed member, and takes the length and the attributes the view answers it by, so
-		 * what the view reports for it is one its own may hold (a Proxy may not report a non-configurable, non-writable
-		 * member its target holds writable).
+		 * the value holds it), with the value's prototype, as a reader's own closing of the view takes. A member the
+		 * value holds fixed takes the attributes the value gives it, so the view answers the value's closing as its own
+		 * (#1166); one the run holds, or one the value holds configurable, stays as the view reports it, changeable as
+		 * it was. An array shell keeps `length` as its own fixed member, and takes the length and the attributes the
+		 * view answers it by, so what the view reports for it is one its own may hold (a Proxy may not report a
+		 * non-configurable, non-writable member its target holds writable).
 		 * @returns {boolean} Whether the shell was closed.
 		 */
 		const closeShell = () => {
@@ -4663,12 +4866,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						continue;
 					}
 					const described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
-					if (described) Reflect.defineProperty(shell, keys[index], { __proto__: null, ...described, configurable: true });
+					if (!described) continue;
+					const entry = own(keys[index]);
+					const held = entry === undefined ? Reflect.getOwnPropertyDescriptor(content(), keys[index]) : undefined;
+					Reflect.defineProperty(
+						shell,
+						keys[index],
+						held !== undefined && held.configurable === false ? { __proto__: null, ...described, configurable: false } : described
+					);
 				}
 				Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
 			} finally {
 				closing = false;
 			}
+			// The shell's own inspect member takes the closing too, so the view answers closed as a read of the value does.
+			const inspect = Reflect.getOwnPropertyDescriptor(shell, INSPECT_KEY);
+			if (inspect !== undefined && inspect.configurable)
+				Reflect.defineProperty(shell, INSPECT_KEY, { __proto__: null, ...inspect, configurable: false });
 			return Reflect.preventExtensions(shell);
 		};
 		/**
