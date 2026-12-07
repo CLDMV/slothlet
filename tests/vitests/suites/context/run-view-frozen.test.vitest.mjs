@@ -30,7 +30,8 @@
  * array on a class's prototype, and an open object — the shape the issue names — plus probe leaves
  * reading each through the run's view and through `self` inside a run, writing through the view
  * (held to what the value's closing refuses), answering a value the host closes after the run
- * started, and reading the frozen value after the run closes its view.
+ * started, reading the frozen value after the run closes its view, and a value with its own
+ * inspect hook keeping it through a closing.
  *
  * @module tests/vitests/suites/context/run-view-frozen
  */
@@ -58,6 +59,14 @@ beforeAll(() => {
 			"export const frozen = Object.freeze({ a: 1 });",
 			"export const sealed = Object.seal({ b: 2 });",
 			"export const open = { c: 3 };",
+			"export const hooked = { d: 4 };",
+			"hooked[Symbol.for('nodejs.util.inspect.custom')] = function inspectHooked() {",
+			"\treturn 'hooked-content';",
+			"};",
+			"export const hookedOpen = { e: 5 };",
+			"hookedOpen[Symbol.for('nodejs.util.inspect.custom')] = function inspectHookedOpen() {",
+			"\treturn 'hooked-open-content';",
+			"};",
 			"export class Klass {}",
 			"Klass.prototype.list = Object.freeze([1, 2]);",
 			"",
@@ -144,6 +153,23 @@ beforeAll(() => {
 			"\treturn self.slothlet.context.run.self({}, (view) => {",
 			"\t\tObject.preventExtensions(view.frozen.frozen);",
 			"\t\treturn { frozenKeys: Reflect.ownKeys(view.frozen.frozen), frozenInspect: util.inspect(view.frozen.frozen) };",
+			"\t});",
+			"}",
+			"",
+			"/** A value with its own inspect hook, closed by the instance, and one the run closes: the hook survives both. */",
+			"export function probeHookSurvives() {",
+			"\treturn self.slothlet.context.run.self({}, (view) => {",
+			"\t\tObject.preventExtensions(view.frozen.hookedOpen);",
+			"\t\tconst sym = Symbol.for('nodejs.util.inspect.custom');",
+			"\t\treturn {",
+			"\t\t\tclosedKeys: Reflect.ownKeys(view.frozen.hooked),",
+			"\t\t\tclosedSymbols: Object.getOwnPropertySymbols(view.frozen.hooked),",
+			"\t\t\tclosedDescriptor: JSON.stringify(Object.getOwnPropertyDescriptor(view.frozen.hooked, sym)),",
+			"\t\t\tclosedRead: view.frozen.hooked[sym](),",
+			"\t\t\trunClosedKeys: Reflect.ownKeys(view.frozen.hookedOpen),",
+			"\t\t\trunClosedSymbols: Object.getOwnPropertySymbols(view.frozen.hookedOpen),",
+			"\t\t\trunClosedRead: view.frozen.hookedOpen[sym]()",
+			"\t\t};",
 			"\t});",
 			"}",
 			""
@@ -281,5 +307,28 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 		// the content.
 		expect(afterRunClose.frozenKeys).toEqual(Reflect.ownKeys(Object.freeze({ a: 1 })));
 		expect(afterRunClose.frozenInspect).toContain("a: 1");
+	});
+
+	it("keeps a value's own inspect hook when the view closes", async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+
+		// The instance closes the value (extensibility only, so its own members stay as they are, the hook among
+		// them) before the run starts.
+		Object.preventExtensions(api.frozen.hooked);
+
+		const answers = await api.frozen.probeHookSurvives();
+		const sym = Symbol.for("nodejs.util.inspect.custom");
+		// A value the instance closed: the hook is its own member, so the closed view reports it among its keys and
+		// answers it as the value's own (the framework's hook would answer what the view reads through, not the
+		// value's).
+		expect(answers.closedKeys).toEqual(["d", sym]);
+		expect(answers.closedSymbols).toEqual([sym]);
+		// The hook is a function, which JSON.stringify drops: the descriptor's attributes are what the value holds.
+		expect(JSON.parse(answers.closedDescriptor)).toEqual({ writable: true, enumerable: true, configurable: true });
+		expect(answers.closedRead).toBe("hooked-content");
+		// A value the run closes: the same.
+		expect(answers.runClosedKeys).toEqual(["e", sym]);
+		expect(answers.runClosedSymbols).toEqual([sym]);
+		expect(answers.runClosedRead).toBe("hooked-open-content");
 	});
 });
