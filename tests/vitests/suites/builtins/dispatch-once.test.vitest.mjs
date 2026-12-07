@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:58:29-08:00 (1796119109)
+ *	@Last modified time: 2026-12-07T04:26:10-08:00 (1796646370)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,7 +79,7 @@ const ROW_NAMES = ["exec", "toJSON", "slice", "replaceThrows", "symbolReplace"];
  */
 const OWN_MEMBER = new Set(["replaceThrows"]);
 /** The row that writes `lastIndex` with the native `Symbol.replace` run on the node itself. */
-const WRITES_LAST_INDEX = new Set(["symbolReplace"]);
+const WRITES_LAST_INDEX = new Set(["symbolReplace", "exec"]);
 
 const MODES = ["eager", "lazy"];
 const RUNTIMES = ["async", "live"];
