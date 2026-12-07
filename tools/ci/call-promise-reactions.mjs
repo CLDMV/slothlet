@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T04:43:42-08:00 (1796474622)
+ *	@Last modified time: 2026-12-06T08:00:45-08:00 (1796572845)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -67,6 +67,14 @@ const THENABLE = "a hand-written thenable, reacted to as await would";
 export const ALLOWED = {
 	"handlers/unified-wrapper/traps.mjs": [
 		{ line: /PromiseMethods\.catch\((wrapper|cachedWrapper)\.___materialize\(\), \(\) => \{\}\)/, why: LOAD },
+		{
+			line: /if \(___waitingPromise !== null\) PromiseMethods\.catch\(___waitingPromise, \(\) => \{\}\);$/,
+			why: "marking the wait an ended instance took as handled, the framework's own rejection (#1132, #1160)"
+		},
+		{
+			line: /if \(___taken\) PromiseMethods\.catch\(___waiting, \(\) => \{\}\);$/,
+			why: "marking the wait an ended instance took as handled, once the promise exists (#1132, #1160)"
+		},
 		{ line: /PromiseMethods\.catch\($/, why: "a lazy node's own load, chained below" },
 		{ line: /PromiseMethods\.then\(wrapper\.___materialize\(\), \(\) => \{/, why: LOAD },
 		{ line: /PromiseMethods\.then\(Promises\.resolve\(wrapper\.____slothletInternal\.materializationPromise\)/, why: LOAD },

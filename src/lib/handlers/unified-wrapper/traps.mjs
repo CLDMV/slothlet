@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T04:50:10-08:00 (1796561410)
+ *	@Last modified time: 2026-12-06T08:00:45-08:00 (1796572845)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2805,9 +2805,37 @@ export function TrapsLayer(Base) {
 							// The call's result is handed on into the promise already returned by one of slothlet's own reactions,
 							// never by `resolve(result)`, whose job the engine runs would read as the caller handling it (#745).
 							const ___waitingCell = { outer: undefined };
+							let ___waitingReject = null;
+							// The promise the wait settles with, held for the taking of the wait (see ___takeEnded). It is
+							// unset only while the call is being made: a takeEnded reached then comes from a call on an
+							// instance that ended after the reference was taken, which the suite does not drive, and the
+							// wait then settles unmarked, since there is no promise to mark yet.
+							let ___waitingPromise = null;
+							// Whether the wait was taken while it was being made: the check runs as the promise is
+							// constructed, so a take that reached it then is marked once the promise exists.
+							let ___taken = false;
+							const ___takeEnded = () => {
+								___taken = true;
+								// The framework's own rejection, marked handled as it is made, as the shutdown marks the
+								// waits it takes (#1132): a caller that never took the promise reports nothing, and one
+								// that does still sees it.
+								if (___waitingPromise !== null) PromiseMethods.catch(___waitingPromise, () => {});
+								___waitingReject(new wrapper.____slothlet.SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] }));
+							};
 							const ___waiting = new Promise((resolve, reject) => {
+								___waitingReject = reject;
 								const settle = (value) => handOn(value, () => ___waitingCell.outer, resolve, reject);
 								const checkMaterialized = () => {
+									const ___slothlet = wrapper.____slothlet;
+									// The instance is gone for good (#1160): the teardown took the context the call would run
+									// in, so the check runs nothing, settles the wait with the framework's rejection, and
+									// stops rescheduling. Nothing is reported after the shutdown has resolved, and a caller
+									// still awaiting sees the rejection instead of hanging on a teardown that will never
+									// finish the load (#1132).
+									if (___slothlet.____ended && ___slothlet._restarting !== true) {
+										___takeEnded();
+										return;
+									}
 									if (wrapperInternal.state.materialized) {
 										const impl = wrapperInternal.impl;
 										try {
@@ -2887,6 +2915,8 @@ export function TrapsLayer(Base) {
 								};
 								checkMaterialized();
 							});
+							___waitingPromise = ___waiting;
+							if (___taken) PromiseMethods.catch(___waiting, () => {});
 							___waitingCell.outer = ___waiting;
 							return ___waiting;
 						}
