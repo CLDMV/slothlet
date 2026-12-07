@@ -82,6 +82,8 @@
 		"HINT_MODULE_ID_IN_USE": "请选择未被使用的模块 ID，或调用模块自身的 ID。",
 		"MODULE_IMPORT_FAILED": "导入模块 '{file}' 失败：{error}。请检查文件是否存在且语法正确。",
 		"HINT_MODULE_IMPORT_FAILED": "请确保模块文件存在且可导入。检查语法错误或缺失的依赖项。",
+		"REGISTRATION_OWNER_UNRESOLVED": "实例加载期间无法注册回调:实例有多个加载正在进行,且无法确定其中哪个是这次注册的归属。",
+		"HINT_REGISTRATION_OWNER_UNRESOLVED": "请先单独加载其辅助文件会注册回调的那个文件,或只让一个文件导入该辅助文件,以确定对它求值的加载。",
 		"INSTANCE_ID_IN_USE": "实例 ID '{instance}' 已在此进程中使用。其文件不能以相同的 ID 加载两次。",
 		"HINT_INSTANCE_ID_IN_USE": "每个实例都需要自己的 ID。请先关闭另一个实例，或让系统自动生成 ID。",
 		"MODULE_INTERNAL_NOT_IMPORTABLE": "'{specifier}' ({file}) 属于 slothlet 自身的文件，只有 slothlet 自身的文件和宿主可以导入或使用。模块的文件可以导入 {allowed}。",

@@ -4787,12 +4787,16 @@ const HOOKS = Objects.freeze({
 		const url = resolved?.url;
 		// An instance file's relative import of a helper file of its own, outside the base: an edge of the instance's
 		// import graph, so the load evaluating the helper can be told when its top level registers something (a timer,
-		// a listener) while several loads of the instance are pending (#1175). The graph otherwise records only
-		// marker-bearing specifiers and package imports, and a helper's edge is what the walk needs.
+		// a listener) while several loads of the instance are pending (#1175). Only relative specifiers are recorded —
+		// a file of the instance's own, reached by its own path; the graph otherwise records only marker-bearing
+		// specifiers and package imports, and a helper's edge is what the walk needs. A bare specifier (a package
+		// under node_modules) resolves to a file: URL all the same, and is the package importer's concern (#597), not
+		// the instance graph's.
 		const parentURL = context?.parentURL;
 		if (
 			typeof parentURL === "string" &&
 			StringMethods.includes(parentURL, MARKER) &&
+			(StringMethods.startsWith(specifier, "./") || StringMethods.startsWith(specifier, "../")) &&
 			typeof url === "string" &&
 			StringMethods.startsWith(url, "file:") &&
 			url !== parentURL

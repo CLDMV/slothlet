@@ -393,6 +393,8 @@ const IMPORT_GRAPHS = new WeakMap();
  * @private
  */
 const EMPTY_GRAPH = { edges: 0, graph: new Map(), files: new Set() };
+// The empty importer set, for a file the graph has no entry for (nothing imports it).
+const EMPTY_IMPORTERS = new Set();
 
 /**
  * Each api cache's module roots, with the cache version they were built at.
@@ -4582,9 +4584,11 @@ function releaseModuleLoads(slothlet) {
  * The load a stack's innermost code belongs to, among files being loaded (#726): the code registering something
  * while its file loads, for a runtime with no async store to carry the load (the live runtime). The innermost frame
  * that is neither slothlet's nor Node's decides: a frame in a loading file is that load's; a frame of another file of
- * a loading instance (a helper the file imports, evaluated as part of the load) is the load's when one load of that
- * instance is pending, and otherwise the first pending load whose file imports it. `false` when the code is a loading
- * instance's and no pending load imports its file; null when it is not a loading file's code.
+ * a loading instance (a helper the file imports, evaluated as part of the load) is pinned by a ladder (#1175) —
+ * every pending candidate a load of the one file (the same module either way) is that file's load; else the load
+ * whose file's import reached the helper first, the first importer the graph recorded, is the load that evaluated it;
+ * else one pending load alone reaches it through other files, and is it. `false` when nothing could be told — the
+ * registration is refused, never guessed (#1175); null when it is not a loading file's code.
  * @param {Iterable<{slothlet: object, filePath: string, moduleID: string|null}>} loads - The loads pending.
  * @returns {object|false|null} The load, false, or null.
  * @internal
@@ -4625,8 +4629,37 @@ function loadOnStack(loads) {
 			if (own.length) return own[0];
 		}
 		if (sameInstance.length === 1) return sameInstance[0];
-		// A helper several loads may be evaluating: the load whose file imports it, when one alone does.
+		// Every pending candidate is a load of the one file, for the same mount: the same module either way, so the
+		// file's load stands for the registration, whichever of them the engine is running (#1175).
+		const first = sameInstance[0];
+		let sameFile = true;
+		for (let ofIndex = 0, ofList = sameInstance; ofIndex < ofList.length; ofIndex++) {
+			const loading = ofList[ofIndex];
+			if (
+				toComparablePath(loading.filePath) === toComparablePath(first.filePath) &&
+				(loading.moduleID ?? null) === (first.moduleID ?? null)
+			)
+				continue;
+			sameFile = false;
+			break;
+		}
+		if (sameFile) return first;
+		// Several distinct files' loads are pending with the helper's. The load whose file's import reached the helper
+		// first is the load that evaluated it — the helper's top level ran in that import's evaluation, and the graph
+		// records an importer when its import resolves, so the first importer in the graph is that load, not a guess
+		// among the pending ones (#1175).
 		const graph = runtime_importGraph(tag);
+		const importing = [];
+		for (const importer of setValues(MapMethods.get(graph, frame.path) ?? EMPTY_IMPORTERS)) {
+			const own = ArrayMethods.find(
+				sameInstance,
+				(loading) => toComparablePath(loading.filePath) === importer || runtime_realComparablePath(loading.filePath) === importer
+			);
+			if (own && !ArrayMethods.includes(importing, own)) listPush(importing, own);
+		}
+		if (importing.length) return importing[0];
+		// No pending load's file imports the helper directly: it is reached, if at all, through other files. One pending
+		// load alone reaches it, and is it; more than one, or none, cannot be told apart, and is refused (#1175).
 		const seen = setFrom([frame.path]);
 		const queue = [frame.path];
 		while (queue.length && SetMethods.size(seen) <= PACKAGE_WALK) {
@@ -4636,10 +4669,8 @@ function loadOnStack(loads) {
 				listPush(queue, importer);
 			}
 		}
-		const importing = filterList(sameInstance, (loading) => SetMethods.has(seen, toComparablePath(loading.filePath)));
-		// Several pending loads import it: the first stands for the flow, and every module importing the helper is held
-		// to when the flow's code makes an access (see runtime_topLevelRunning).
-		return importing.length ? importing[0] : false;
+		const reached = filterList(sameInstance, (loading) => SetMethods.has(seen, toComparablePath(loading.filePath)));
+		return reached.length === 1 ? reached[0] : false;
 	}
 	return null;
 }
