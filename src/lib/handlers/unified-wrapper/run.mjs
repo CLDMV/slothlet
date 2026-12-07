@@ -3531,17 +3531,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			Reflect.deleteProperty(shell, INSPECT_KEY);
 		};
 		/**
-		 * What a direct read of the view's inspect member answers (`view[Symbol.for("nodejs.util.inspect.custom")]`):
-		 * the shell's own inspect member, or — once a closing dropped the framework's (see runViewShell) — the same
-		 * answer made here: what the view reads through. util.inspect itself consults the proxy target and does not
-		 * reach this, so on a closed view it renders the closed shell, which holds what the view answers.
-		 * @returns {Function} The inspect hook.
-		 */
-		const inspectHook = () => {
-			const held = Reflect.getOwnPropertyDescriptor(shell, INSPECT_KEY);
-			return held !== undefined ? held.value : () => real ?? {};
-		};
-		/**
 		 * Close the view the way the content it reads stands (#1166): the members the view answers are fixed on the shell
 		 * (see {@link memberForShell}), with the content's prototype, and the shell takes the closing. A view of a value
 		 * the instance closed before the run then answers closed, as a read of the value outside the run does, and a
@@ -4514,14 +4503,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					...callTraps,
 					get(_t, prop, receiver) {
 						if (closed()) {
-							// The closing dropped the framework's own inspect member (see dropInspectKey), so a direct module
-							// read of it through the closed view answers what the view reads through; util.inspect consults
-							// the proxy target and does not reach this. One the value holds itself answers as its own: as
-							// data, the hook; as an accessor, the getter runs, as on the plain value (#1166).
-							if (prop === INSPECT_KEY) {
-								const held = Reflect.getOwnPropertyDescriptor(shell, prop);
-								if (held === undefined || "value" in held) return inspectHook();
-							}
+							// The closing dropped the framework's own inspect member (see dropInspectKey), so a direct read of
+							// the key answers as the plain value does: undefined when the value holds none, its own hook when
+							// it holds one — as data, the hook; as an accessor, the getter runs (#1166).
 							return Reflect.get(shell, prop, receiver);
 						}
 						if (forked()) {
@@ -4897,17 +4881,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// Whether the shell is being closed, so the reads the closing makes of the view do not close it again.
 		let closing = false;
 		/**
-		 * What a direct read of the view's inspect member answers (`view[Symbol.for("nodejs.util.inspect.custom")]`):
-		 * the shell's own inspect member, or — once a closing dropped the framework's (see runViewShell) — the same
-		 * answer made here: what the view reads through. util.inspect itself consults the proxy target and does not
-		 * reach this, so on a closed view it renders the closed shell, which holds what the view answers.
-		 * @returns {Function} The inspect hook.
-		 */
-		const inspectHook = () => {
-			const held = Reflect.getOwnPropertyDescriptor(shell, INSPECT_KEY);
-			return held !== undefined ? held.value : () => real;
-		};
-		/**
 		 * Fix the members the view answers now on the shell, and stop the shell taking new ones, so the shell answers
 		 * for the view: each member as the view reports it (reported configurable, so a fixed one is still reported as
 		 * the value holds it), with the value's prototype, as a reader's own closing of the view takes. A member the
@@ -5196,14 +5169,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: {}),
 				get(_t, prop, receiver) {
 					if (closed()) {
-						// The closing dropped the framework's own inspect member (see closeShell), so a direct module read of
-						// it through the closed view answers what the view reads through; util.inspect consults the proxy
-						// target and does not reach this. One the value holds itself answers as its own: as data, the hook;
-						// as an accessor, the getter runs, as on the plain value (#1166).
-						if (prop === INSPECT_KEY) {
-							const held = Reflect.getOwnPropertyDescriptor(shell, prop);
-							if (held === undefined || "value" in held) return inspectHook();
-						}
+						// The closing dropped the framework's own inspect member (see closeShell), so a direct read of the
+						// key answers as the plain value does: undefined when the value holds none, its own hook when it
+						// holds one — as data, the hook; as an accessor, the getter runs (#1166).
 						return Reflect.get(shell, prop, receiver);
 					}
 					if (forked()) return Reflect.get(current(), prop);
