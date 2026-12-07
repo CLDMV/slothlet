@@ -1904,11 +1904,20 @@ export class AsyncContextManager {
 			capture() {
 				if (manager.store === null) return undefined;
 				const store = manager.store.getStore();
-				if (store === undefined || (store[FLOW_OF] === undefined && !isFlow(store))) return undefined;
+				if (store === undefined) return undefined;
+				// A load's own store, while its file loads (#1175): what the file's top level registers is the load's,
+				// the load that is evaluating the file, whoever else's load is pending with it. isFlow answers false
+				// here (the file's node does not exist yet), and the registration is the load's all the same.
+				if (store.moduleLoad) return manager.activeStore();
+				if (store[FLOW_OF] === undefined && !isFlow(store)) return undefined;
 				return manager.activeStore();
 			},
-			// Entered by slothlet, the listener and what it calls are the flow's code (see activeStore).
+			// Entered by slothlet, the listener and what it calls are the flow's code (see activeStore). A load's
+			// store enters through the load's record, so the listener runs as the file's module the load evaluated
+			// it for (#1175), never as whoever emits.
 			run(store, fn, thisArg, args) {
+				if (store.moduleLoad)
+					return manager.runInContext(store.instanceID, fn, thisArg, args, store.currentWrapper, false, false, null, null, false, false);
 				return manager.store.run(store, Reflect.apply, fn, thisArg, args);
 			}
 		});

@@ -1,0 +1,115 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/context/live-load-ambiguous.test.vitest.mjs
+ *	@Date: 2026-12-06T00:00:00-08:00 (1796544000)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-06T06:36:11-08:00 (1796567771)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A listener a shared helper registers at its own top level, while the loads of two api files of the
+ * instance are pending at once, runs as the module whose load evaluated the helper (#1175).
+ *
+ * @description
+ * Fixture `api_test_live_load_ambiguous`: `api/a.mjs` imports the helper `lib/h.mjs` (and only `a.mjs` does, so the
+ * load that evaluates it is a's own); `api/b.mjs` is a second lazy file whose load is started alongside a's, so two
+ * loads of the instance are pending while the helper's top level registers. The helper awaits before it registers, so
+ * the second load is under way when it does. What the helper's top level makes while it loads is pinned to the load
+ * that evaluated it (docs/CONTEXT-PROPAGATION.md, "Timers and queues a file starts while it loads"), so the listener
+ * runs as `a`'s module on both runtimes: reading `probe.get()` is allowed to `a` and denied to everyone else, and the
+ * listener reads it when the host fires the helper's bus. On next before the fix the live runtime could not tell
+ * which pending load owned the registration and the load failed with MODULE_IMPORT_FAILED, and the async runtime
+ * resolved the listener's caller at emit time, refusing the read.
+ *
+ * @module tests/vitests/suites/context/live-load-ambiguous
+ */
+import { describe, it, expect, afterEach } from "vitest";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import slothlet from "@cldmv/slothlet";
+
+const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_live_load_ambiguous/api");
+const SECRET = "SECRET";
+const EXTRA = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_live_load_ambiguous/extra");
+// The double-load shape: a lazy instance whose run mounts a tree of its own, and the host cold-writes to a lazy
+// node nothing has loaded inside that run. The write loads the node through the run's tree and the instance's own
+// at once, so two loads of the one file are pending while the node's file (cfg.mjs, which imports the helper)
+// evaluates and the helper's top level registers. The node's plain-JS twin for the expected answers.
+const COLD_WRITES = { setMember: ["self.cfg.n = 2", "self.cfg.n"], setNested: ["self.cfg.nested.a = 2", "self.cfg.nested.a"] };
+const COLD_TWIN = { cfg: { n: 2, nested: { a: 2 } } };
+
+describe.each([{ runtime: "async" }, { runtime: "live" }])(
+	"a helper's top-level listener with two loads pending > $runtime",
+	({ runtime }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.shutdown();
+			api = null;
+		});
+
+		it("both loads finish, and the listener runs as the module whose load evaluated the helper", async () => {
+			api = await slothlet({
+				base: DIR,
+				mode: "lazy",
+				runtime,
+				silent: true,
+				permissions: {
+					mode: "on",
+					policy: "allow",
+					rules: [
+						{ caller: "a", target: "probe.**", effect: "allow" },
+						{ caller: "**", target: "probe.**", effect: "deny" }
+					]
+				}
+			});
+			// Both loads start together and both finish: no MODULE_IMPORT_FAILED from the registration.
+			expect(await Promise.all([api.a.ping(), api.b.ping()])).toEqual(["pong", "pong"]);
+			// The listener the helper registered at its top level runs when the bus is fired, as a's module.
+			await api.a.fire();
+			expect(await api.a.lastRead()).toBe(SECRET);
+		});
+	}
+);
+
+describe.each([{ runtime: "async" }, { runtime: "live" }])(
+	"a cold write while two loads of one file are pending > $runtime",
+	({ runtime }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.shutdown();
+			api = null;
+		});
+
+		it.each(Object.entries(COLD_WRITES))(
+			"$name loads the file and its helper, and both files' leaves are callable",
+			async ([, [write, read]]) => {
+				api = await slothlet({ base: DIR, mode: "lazy", runtime, silent: true });
+				// The write inside the run starts the node's load through the run's tree and the instance's own
+				// at once, and the node's file imports the helper, whose top level registers while both loads
+				// are pending.
+				const seen = await api.slothlet.context.run({}, async () => {
+					await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
+					new Function("self", `return (${write});`)(api);
+					return new Function("self", `return (${read});`)(api);
+				});
+				// The plain-JS answer: the write reaches the instance.
+				expect(seen).toEqual(new Function("self", `return (${read});`)(COLD_TWIN));
+				// Both files' leaves callable after the run: the load finished, nothing was refused as lost.
+				expect(await api.a.ping()).toBe("pong");
+				expect(await api.b.ping()).toBe("pong");
+				// The listener the helper registered at its top level runs when the bus is fired.
+				await api.a.fire();
+				expect(await api.a.lastRead()).not.toBe(undefined);
+			}
+		);
+	}
+);

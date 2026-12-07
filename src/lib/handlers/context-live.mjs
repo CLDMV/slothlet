@@ -2128,7 +2128,10 @@ export class LiveContextManager {
 			// starts runs as the file's module, as the async runtime's store for the load has it.
 			if (!registration?.wrapper && SetMethods.size(this.#loads)) {
 				const loading = loadOnStack(this.#loads);
-				if (loading !== null)
+				// False when more than one load of the instance is pending and none of them could be told to own the
+				// file's code: no single load stands for the registration, so the callbacks keep the flow they were
+				// registered in and are pinned to no load, as the async runtime leaves an ambiguous registration.
+				if (loading)
 					return mapList(listeners, (listener) => {
 						if (typeof listener !== "function") return listener;
 						recordRegisteredOwner(listener, loading.record()?.wrapper ?? null);

@@ -4785,6 +4785,21 @@ const HOOKS = Objects.freeze({
 		// One of slothlet's runtime entry files, which this copy evaluated through another loader: the importer is given
 		// that module, unless it belongs to a second copy of slothlet Node loaded itself (#760).
 		const url = resolved?.url;
+		// An instance file's relative import of a helper file of its own, outside the base: an edge of the instance's
+		// import graph, so the load evaluating the helper can be told when its top level registers something (a timer,
+		// a listener) while several loads of the instance are pending (#1175). The graph otherwise records only
+		// marker-bearing specifiers and package imports, and a helper's edge is what the walk needs.
+		const parentURL = context?.parentURL;
+		if (
+			typeof parentURL === "string" &&
+			StringMethods.includes(parentURL, MARKER) &&
+			typeof url === "string" &&
+			StringMethods.startsWith(url, "file:") &&
+			url !== parentURL
+		) {
+			const instanceID = selfInstanceOf(parentURL);
+			if (instanceID !== null) recordImport(instanceID, parentURL, url);
+		}
 		// An instance's file asking for a runtime entry file: the module that gives it the instance's own `self` (#803).
 		if (ArrayMethods.includes(SINGLE_COPY_FILES, url) && MapMethods.has(SELF_FORMS, url) && !isOtherCopysFile(context?.parentURL)) {
 			const instanceID = selfInstanceOf(context?.parentURL);
