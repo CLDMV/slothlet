@@ -102,6 +102,7 @@ const {
 	instanceCopyCount,
 	instanceCopyExports,
 	instanceImporters,
+	instanceLadderImporters,
 	loadedScriptLookup,
 	loadedScriptText,
 	packageImporters,
@@ -378,6 +379,71 @@ function runtime_importGraphEntry(family) {
 	const entry = { edges, graph, files };
 	WeakMapMethods.set(IMPORT_GRAPHS, source, entry);
 	return entry;
+}
+
+/**
+ * An instance's comparable import graph with the ladder edges merged in (see {@link instanceLadderImporters}): the
+ * graph the load walk reads, whose helper edges the load walk needs and nothing else does (#1175). Rebuilt only when
+ * either graph has grown since it was last read.
+ * @param {string} family - The instance ID.
+ * @returns {{edges: number, graph: Map<string, Set<string>>, files: Set<string>}} The graph and its files.
+ * @private
+ */
+function runtime_ladderGraphEntry(family) {
+	const source = instanceImporters(family);
+	const ladder = instanceLadderImporters(family);
+	if (!ladder) return runtime_importGraphEntry(family);
+	if (!source) return runtime_importGraphEntryFrom(ladder);
+	const edges = (source.edges ?? 0) + (ladder.edges ?? 0);
+	const cached = WeakMapMethods.get(LADDER_GRAPHS, ladder);
+	if (cached && cached.edges === edges) return cached;
+	const merged = runtime_importGraphEntryFrom(source, runtime_importGraphEntryFrom(ladder));
+	const entry = { edges, graph: merged.graph, files: merged.files };
+	WeakMapMethods.set(LADDER_GRAPHS, ladder, entry);
+	return entry;
+}
+
+/**
+ * A comparable graph from a source view, optionally grown by another's edges.
+ * @param {object} source - The view to read.
+ * @param {{graph: Map<string, Set<string>>, files: Set<string>}|null} [grown=null] - The graph to grow, or null to
+ *   start a fresh one.
+ * @returns {{edges: number, graph: Map<string, Set<string>>, files: Set<string>}} The graph and its files.
+ * @private
+ */
+function runtime_importGraphEntryFrom(source, grown = null) {
+	const graph = grown ? grown.graph : new Map();
+	const files = grown ? grown.files : new Set();
+	let edges = grown ? 0 : 0;
+	for (const entry of generatorSteps(source[Symbol.iterator]())) {
+		const location = toComparablePath(entry[0]);
+		const importers = entry[1];
+		if (!MapMethods.has(graph, location)) MapMethods.set(graph, location, new Set());
+		SetMethods.add(files, location);
+		for (let i = 0; i < importers.length; i++) {
+			const from = toComparablePath(importers[i]);
+			SetMethods.add(MapMethods.get(graph, location), from);
+			SetMethods.add(files, from);
+		}
+	}
+	return { edges, graph, files };
+}
+
+/**
+ * Comparable ladder graphs by the ladder graph they were built from.
+ * @type {WeakMap<object, {edges: number, graph: Map<string, Set<string>>, files: Set<string>}>}
+ * @private
+ */
+const LADDER_GRAPHS = new WeakMap();
+
+/**
+ * The ladder edges of an instance's import graph, merged with the graph itself, as the load walk reads them (#1175).
+ * @param {string} family - The instance ID.
+ * @returns {Map<string, Set<string>>} Importers by imported file.
+ * @private
+ */
+function runtime_ladderGraph(family) {
+	return runtime_ladderGraphEntry(family).graph;
 }
 
 /**
@@ -4676,7 +4742,7 @@ function loadOnStack(loads) {
 		// first is the load that evaluated it — the helper's top level ran in that import's evaluation, and the graph
 		// records an importer when its import resolves, so the first importer in the graph is that load, not a guess
 		// among the pending ones (#1175).
-		const graph = runtime_importGraph(tag);
+		const graph = runtime_ladderGraph(tag);
 		const importing = [];
 		for (const importer of setValues(MapMethods.get(graph, frame.path) ?? EMPTY_IMPORTERS)) {
 			const own = ArrayMethods.find(
@@ -5264,7 +5330,7 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
  * @private
  */
 function runtime_loadingHelper(slothlet, helperPath) {
-	const graph = runtime_importGraph(slothlet.instanceID);
+	const graph = runtime_ladderGraph(slothlet.instanceID);
 	const loader = slothlet.processors.loader;
 	const paths = new Set();
 	const seen = setFrom([helperPath]);

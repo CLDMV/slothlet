@@ -773,6 +773,68 @@ const IMPORT_GRAPHS = new Map();
 const GRAPH_VIEWS = new Map();
 
 /**
+ * The edges the load walk needs and nothing else reads (#1175): an api file's relative import of a helper file of its
+ * own, outside the base. They are kept beside the import graph, never in it, so the helper's code is not held to the
+ * files importing it for having an edge the load walk reads.
+ * @type {Map<string, Map<string, Set<string>>>}
+ * @private
+ */
+const LADDER_GRAPHS = new Map();
+
+/**
+ * The read-only view of each instance's ladder edges (see {@link graphView}).
+ * @type {Map<string, object>}
+ * @private
+ */
+const LADDER_VIEWS = new Map();
+
+/**
+ * Record, in this copy's ladder edges, that one file of an instance imports others. The `recordLadderImports` of the
+ * shared object: the resolve hook records the helper edges the load walk needs here, beside the import graph, so the
+ * helper's importers stay what the graph alone says (#1175).
+ * @param {string} instanceID - The instance.
+ * @param {string} parent - The importing file's URL or path.
+ * @param {string[]} children - The imported files' URLs or paths.
+ * @returns {void}
+ * @private
+ */
+function recordLadderEdgesHere(instanceID, parent, children) {
+	if (typeof instanceID !== "string" || typeof parent !== "string" || !Arrays.isArray(children)) return;
+	let graph = MapMethods.get(LADDER_GRAPHS, instanceID);
+	if (!graph) {
+		graph = new Map();
+		MapMethods.set(LADDER_GRAPHS, instanceID, graph);
+	}
+	const parentPath = toSlashPath(parent);
+	for (let ofIndex = 0, ofList = children; ofIndex < ofList.length; ofIndex++) {
+		const child = ofList[ofIndex];
+		if (typeof child !== "string") continue;
+		const childPath = toSlashPath(child);
+		let parents = MapMethods.get(graph, childPath);
+		if (!parents) {
+			parents = new Set();
+			MapMethods.set(graph, childPath, parents);
+		}
+		SetMethods.add(parents, parentPath);
+	}
+}
+
+/**
+ * The reader of {@link LADDER_GRAPHS} on the shared object: the read-only view of an instance's ladder edges.
+ * @type {{of: function(string): (object|null)}}
+ * @private
+ */
+const LADDER_READER = Objects.freeze({
+	of: (instanceID) => {
+		const graph = MapMethods.get(LADDER_GRAPHS, instanceID);
+		if (!graph) return null;
+		let view = MapMethods.get(LADDER_VIEWS, instanceID);
+		if (!view) MapMethods.set(LADDER_VIEWS, instanceID, (view = graphView(graph)));
+		return view;
+	}
+});
+
+/**
  * Record, in this copy's graphs, that one file of an instance imports others. The `recordImports` of the shared
  * object: the registration the vite plugin appends to each instance module calls it, as does every slothlet copy's
  * resolve hook. It only ever adds an importer.
@@ -924,6 +986,8 @@ function sharedState() {
 	}
 	OWN_STATE = Objects.freeze({
 		recordImports: recordImportsHere,
+		recordLadderImports: recordLadderEdgesHere,
+		ladderImports: LADDER_READER,
 		noteSelfImporter: noteSelfImporterForCopy,
 		selfImporterUrls: selfImporterUrlsForCopy,
 		forgetSelfImporters: forgetSelfImportersForCopy,
@@ -3613,6 +3677,20 @@ function recordImport(instanceID, parent, child) {
 }
 
 /**
+ * Record that one file of an instance imports another, as an edge of its ladder graph: an edge the load walk reads
+ * and nothing else does (see {@link recordLadderEdgesHere}).
+ * @param {string} instanceID - The instance.
+ * @param {string} parent - The importing file's URL or path.
+ * @param {string} child - The imported file's URL or path.
+ * @returns {void}
+ * @private
+ */
+function recordLadderImport(instanceID, parent, child) {
+	// Through the shared object, so every copy's edges land in the one record its readers read.
+	sharedState().recordLadderImports(instanceID, parent, [child]);
+}
+
+/**
  * The import graph of an instance's own code: for each file a leaf of the instance reached through an
  * import or require that carries the instance (#601 review), the files that import it. The live runtime
  * walks it upwards to tell which leaves a stack frame's code belongs to.
@@ -3626,6 +3704,17 @@ function recordImport(instanceID, parent, child) {
  */
 function instanceImporters(instanceID) {
 	return sharedState().imports.of(instanceID);
+}
+
+/**
+ * The ladder edges of an instance's import graph (see {@link recordLadderEdgesHere}): the helper edges the load walk
+ * reads, kept beside the graph, read the same way {@link instanceImporters} reads it.
+ * @param {string} instanceID - The instance ID.
+ * @returns {object|null} Importers by imported file (forward-slash paths), or null.
+ * @internal
+ */
+function instanceLadderImporters(instanceID) {
+	return sharedState().ladderImports.of(instanceID);
 }
 
 /**
@@ -4802,7 +4891,9 @@ const HOOKS = Objects.freeze({
 			url !== parentURL
 		) {
 			const instanceID = selfInstanceOf(parentURL);
-			if (instanceID !== null) recordImport(instanceID, parentURL, url);
+			// The ladder edge, kept beside the graph (#1175): the load walk reads it to tell which load evaluated
+			// the helper, and the helper's code is not held to the file importing it for having it.
+			if (instanceID !== null) recordLadderImport(instanceID, parentURL, url);
 		}
 		// An instance's file asking for a runtime entry file: the module that gives it the instance's own `self` (#803).
 		if (ArrayMethods.includes(SINGLE_COPY_FILES, url) && MapMethods.has(SELF_FORMS, url) && !isOtherCopysFile(context?.parentURL)) {
@@ -5490,6 +5581,7 @@ export function internals(consumer) {
 		instanceCopyCount,
 		instanceCopyExports,
 		instanceImporters,
+		instanceLadderImporters,
 		loadedScriptLookup,
 		loadedScriptText,
 		noteLeafFiles,
