@@ -647,8 +647,17 @@ function dropFunctionRecords(slothlet, keys, proxy, wrapper) {
 					const target = WeakRefMethods.deref(ref);
 					return target !== undefined && target !== proxy;
 				});
-				if (live.length === 0) MapMethods.delete(everyFunction, fn);
-				else MapMethods.set(everyFunction, fn, live);
+				if (live.length === 0) {
+					MapMethods.delete(everyFunction, fn);
+					// The class-instance record goes with the last node that fronted the function: its key is a function
+					// Node's loader keeps, and its value is a reference of the live instance, so no collection would
+					// take it (#1041).
+					const instanceRef = WeakMapMethods.get(CLASS_INSTANCES, fn);
+					if (instanceRef !== undefined && WeakRefMethods.deref(instanceRef) === slothlet) {
+						WeakMapMethods.delete(CLASS_INSTANCES, fn);
+						(globalThis.__s1041ci ??= { writes: 0, deletes: 0 }).deletes++;
+					}
+				} else MapMethods.set(everyFunction, fn, live);
 			}
 		}
 		trustedRootOwn.releaseImplRecords(slothlet, fn, wrapper);
@@ -723,8 +732,17 @@ function pruneDeadFunctionNodes(slothlet) {
 	if (everyFunction === undefined) return;
 	for (const ofEntry of mapEntries(everyFunction)) {
 		const live = filterList(ofEntry[1], (ref) => WeakRefMethods.deref(ref) !== undefined);
-		if (live.length === 0) MapMethods.delete(everyFunction, ofEntry[0]);
-		else if (live.length !== ofEntry[1].length) MapMethods.set(everyFunction, ofEntry[0], live);
+		if (live.length === 0) {
+			MapMethods.delete(everyFunction, ofEntry[0]);
+			// The class-instance record of a function no live node fronts goes with the entry: its key is a function
+			// Node's loader keeps, and its value is a reference of the live instance, so no collection would take it
+			// (#1041).
+			const instanceRef = WeakMapMethods.get(CLASS_INSTANCES, ofEntry[0]);
+			if (instanceRef !== undefined && WeakRefMethods.deref(instanceRef) === slothlet) {
+				WeakMapMethods.delete(CLASS_INSTANCES, ofEntry[0]);
+				(globalThis.__s1041ci ??= { writes: 0, deletes: 0 }).deletes++;
+			}
+		} else if (live.length !== ofEntry[1].length) MapMethods.set(everyFunction, ofEntry[0], live);
 	}
 }
 

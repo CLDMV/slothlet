@@ -1162,6 +1162,7 @@ function recordFunctionNode(wrapper) {
 	if ((MapMethods.get(byFunction, impl) == null ? undefined : WeakRefMethods.deref(MapMethods.get(byFunction, impl))) === undefined)
 		MapMethods.set(byFunction, impl, new WeakRef(proxy));
 	WeakMapMethods.set(CLASS_INSTANCES, impl, new WeakRef(wrapper.____slothlet));
+	(globalThis.__s1041ci ??= { writes: 0, deletes: 0 }).writes++;
 	// Every node fronting it, for a class exported under more than one name (#667).
 	let everyFunction = WeakMapMethods.get(FUNCTION_NODE_SETS, wrapper.____slothlet);
 	if (!everyFunction) WeakMapMethods.set(FUNCTION_NODE_SETS, wrapper.____slothlet, (everyFunction = new Map()));

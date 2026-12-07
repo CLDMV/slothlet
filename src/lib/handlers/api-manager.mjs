@@ -7847,5 +7847,14 @@ export class ApiManager extends ComponentBase {
 				});
 			}
 		}
+
+		// The tree the reload replaced is off the node from here on: the file index's dead references and the
+		// function-keyed tables' dead entries go now (#1041). A reload that applies its impls in place never
+		// reaches the merge path's own sweep, so this is where a module reload sweeps — once, after the whole
+		// tree is done.
+		if (this.slothlet) {
+			pruneDeadLeafRefs(this.slothlet);
+			pruneDeadFunctionNodes(this.slothlet);
+		}
 	}
 }
