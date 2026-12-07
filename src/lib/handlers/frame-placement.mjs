@@ -4614,7 +4614,6 @@ function createModuleLoad(slothlet, filePath, moduleID) {
 		replaced: false,
 		epoch: typeof slothlet?.[GENERATION_EPOCH] === "number" ? slothlet[GENERATION_EPOCH] : 0,
 		moduleID: moduleID ?? null,
-		store: null,
 		owner: {
 			__proto__: null,
 			[GENERATION_DONE](generation) {

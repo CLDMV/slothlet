@@ -2375,7 +2375,6 @@ export class AsyncContextManager {
 			const generation = loading[GENERATION_RECORD];
 			let bucket = MapMethods.get(releases, generation);
 			if (bucket === undefined) MapMethods.set(releases, generation, (bucket = new Set()));
-			generation.store = store;
 			SetMethods.add(bucket, () => {
 				held = null;
 				// What the store copied from the instance's own goes too: it is read by no code of the instance any more.
@@ -2521,8 +2520,8 @@ export class AsyncContextManager {
 			MapMethods.set(parkedStores, store, parked);
 		}
 		// The instance object, its wrappers and the API references on the store, and the run record (which holds the
-		// instance): all of it leads back to the instance. The context values, the config, the owners and own keys, the
-		// timestamps and the ID stay.
+		// instance): all of it leads back to the instance. The context values, the owners and own keys, the timestamps
+		// and the ID stay; the config goes with the dropped fields (see RELEASE_DROPS).
 		delete store.slothlet;
 		delete store.self;
 		delete store.currentWrapper;

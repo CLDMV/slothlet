@@ -2674,8 +2674,8 @@ class Slothlet {
 	 */
 	[GENERATION_REPLACED](moduleID) {
 		const epoch = this[GENERATION_EPOCH];
-		// A base reload names the api root, whose loads carry no mount.
-		const wanted = moduleID === "." ? null : moduleID;
+		// A module reload names the mount whose records it replaced; null (a full reload) marks every record.
+		const wanted = moduleID;
 		const records = generationRecords(this);
 		for (let ofIndex = 0, ofList = records; ofIndex < ofList.length; ofIndex++) {
 			const record = ofList[ofIndex];

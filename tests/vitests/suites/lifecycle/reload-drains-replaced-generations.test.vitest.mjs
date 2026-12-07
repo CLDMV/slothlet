@@ -22,8 +22,8 @@
  * reload's end; retention over many reloads with nothing held stays flat; and a reload that fails replaces nothing, so
  * it drains nothing.
  *
- * Fixture: `api_tests/api_test_reload_generation_drain` — `base` is quiet, `timer` and `listener` each start one
- * holder at their top level and answer the thing that ends it (`own()`), and `breaks` throws on its second
+ * Fixture: `api_tests/api_test_reload_generation_drain` — `base` is quiet, `timer`, `listener` and `deferred` each
+ * start one holder at their top level and answer the thing that ends it (`own()`), and `breaks` throws on its second
  * evaluation, so a reload of it fails while its first load passed.
  * @module tests/vitests/suites/lifecycle/reload-drains-replaced-generations
  */
@@ -107,6 +107,45 @@ describe.each(configs)("a reload drains the generation it replaced > $mode / $ru
 		await settle();
 		const left = generationRecords(api).filter((record) => record.moduleID === "listener");
 		expect(left.length).toBe(1);
+	}, 20000);
+
+	it("a promise the top level made, nothing awaiting, holds its generation until it settles", async () => {
+		await load();
+		await api.slothlet.api.add("deferred", path.join(FIXTURE, "deferred"), { id: "deferred" });
+		typeof api.deferred.hold.own;
+		const settleOwn = api.deferred.hold.own();
+		await reload("deferred");
+		await settle();
+		// The reload replaced the load: its record holds the promise the old top level made, still pending, with the
+		// reaction it carries.
+		const holding = generationRecords(api).filter((record) => record.moduleID === "deferred");
+		expect(holding.length).toBe(2);
+		const old = holding.filter((record) => record.replaced === true);
+		expect(old.length).toBe(1);
+		expect(old[0].work >= 1 && old[0].torn === false).toBe(true);
+		// The old generation's own closer settles the promise: the reaction runs, the count reaches zero, the
+		// generation drains.
+		settleOwn();
+		await settle();
+		const left = generationRecords(api).filter((record) => record.moduleID === "deferred");
+		expect(left.length).toBe(1);
+	}, 20000);
+
+	it("the current generation's own holder ending does not drain it", async () => {
+		await load();
+		await reload("timer");
+		await settle();
+		// The current generation's own closer, taken after the reload: its holder ending must not drain it — only a
+		// replaced generation drains (see [GENERATION_DONE]).
+		const clearCurrent = api.timer.hold.own();
+		clearCurrent();
+		await settle();
+		const records = generationRecords(api).filter((record) => record.moduleID === "timer");
+		// The replaced generation still holds its own timer; the current one is done but kept.
+		expect(records.length).toBe(2);
+		const current = records.filter((record) => record.replaced !== true);
+		expect(current.length).toBe(1);
+		expect(current[0].torn).toBe(false);
 	}, 20000);
 
 	it("a generation with nothing held drains at the reload's end", async () => {

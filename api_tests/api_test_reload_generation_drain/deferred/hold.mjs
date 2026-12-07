@@ -1,0 +1,45 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_reload_generation_drain/deferred/hold.mjs
+ *	@Date: 2026-12-06T23:59:01-08:00 (1796630341)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-07T00:18:45-08:00 (1796631525)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A module whose top level starts a promise chain nothing awaits, held until its closer runs (#1041).
+ */
+
+/**
+ * What settles the promise the top level made, held by the closer {@link own} answers.
+ * @type {Function|null}
+ */
+let release = null;
+
+/**
+ * The promise the top level made, with a reaction of its own: nothing awaits it, so only the runtime's own counting
+ * holds the generation while it pends.
+ * @type {Promise<void>}
+ */
+const pending = new Promise((resolve) => (release = resolve));
+pending.then(() => {});
+
+/**
+ * The closer of the promise this file's top level made: calling it settles the promise, its reaction runs, and the
+ * generation drains once nothing else of it holds on. Taken before the reload, it is this generation's closer; a
+ * reloaded build answers with its own. The closer is a plain function of this file's own, so nothing of the runtime's
+ * internals crosses the api as a value.
+ * @returns {Function} The closer.
+ * @example
+ * own()(); // the promise settles
+ */
+export function own() {
+	return () => release();
+}
