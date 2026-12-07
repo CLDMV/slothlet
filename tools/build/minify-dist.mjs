@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:18-08:00 (1795869198)
+ *	@Last modified time: 2026-12-06T17:18:47-08:00 (1796606327)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,6 +41,7 @@
  *
  * @example
  * node tools/build/minify-dist.mjs
+ * node tools/build/minify-dist.mjs --out=tmp/i18n-pack-build/dist
  */
 
 import { readFile, writeFile } from "node:fs/promises";
@@ -51,6 +52,19 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "../..");
 const distDir = path.join(projectRoot, "dist");
+
+/**
+ * The directory to minify: the repo's own `dist/` unless `--out=<dir>` says otherwise — the scratch
+ * build the i18n pack staging makes when the repo has no dist is minified where it stands, never in
+ * the repo's `dist/` (#1174).
+ * @returns {string} Absolute path of the directory to minify in place.
+ */
+function targetDir() {
+	for (const arg of process.argv.slice(2)) {
+		if (arg.startsWith("--out=")) return path.resolve(arg.slice(6));
+	}
+	return distDir;
+}
 
 /**
  * Recursively collect all `.mjs` file paths under a directory.
@@ -87,9 +101,10 @@ async function collectMjs(dir) {
  * node tools/build/minify-dist.mjs
  */
 async function minifyDist() {
-	// Guard: dist/ must exist (build:dist runs before this step).
-	if (!existsSync(distDir)) {
-		console.error("❌  dist/ not found — run build:dist first.");
+	const target = targetDir();
+	// Guard: the target must exist (build:dist runs before this step).
+	if (!existsSync(target)) {
+		console.error(`❌  ${target} not found — run build:dist first.`);
 		process.exit(1);
 	}
 
@@ -104,14 +119,14 @@ async function minifyDist() {
 		process.exit(0);
 	}
 
-	const files = await collectMjs(distDir);
+	const files = await collectMjs(target);
 
 	if (files.length === 0) {
 		console.warn("⚠️  No .mjs files found in dist/ — nothing to minify.");
 		process.exit(0);
 	}
 
-	console.log(`🗜️  Stripping comments and whitespace from ${files.length} files in dist/…`);
+	console.log(`🗜️  Stripping comments and whitespace from ${files.length} files…`);
 
 	let minified = 0;
 	let failed = 0;
