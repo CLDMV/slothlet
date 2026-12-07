@@ -1985,6 +1985,10 @@ export class ApiManager extends ComponentBase {
 		// A node reached again through a member that refers back to it, or to a node above it, is being merged already:
 		// the member closes the cycle, as it does in plain JS, and has nothing more to merge.
 		const syncing = resolveWrapper(existingProxy);
+		// A node merged into itself has nothing to take from itself: the merge would clear its members first and find
+		// none left to copy back. A version dispatcher mounted over a node writes the same member twice, once on each
+		// of the api's two views, and the second write reaches the node the first one put there (#1188).
+		if (syncing !== null && syncing === resolveWrapper(nextProxy)) return false;
 		if (syncing === null) return this.#syncWrapperOnce(existingProxy, nextProxy, config, collisionMode, moduleID, emitCollisions);
 		if (WeakSetMethods.has(this.#syncing, syncing)) return false;
 		WeakSetMethods.add(this.#syncing, syncing);
