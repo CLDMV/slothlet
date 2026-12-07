@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:52:12-08:00 (1796118732)
+ *	@Last modified time: 2026-12-06T07:18:39-08:00 (1796570319)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2704,6 +2704,132 @@ function runtime_outerCallers(frames, index, slothlet = null, throughOwnEntry = 
 }
 
 /**
+ * Whether a frame runs in an async function, told from the file's source: the function the frame runs in starts where
+ * the frame's enclosing position names, and an `async` function's source begins with the keyword there. V8 marks no
+ * frame of a resumed async function async, and a continuation past an `await` runs with none of Node's below it on the
+ * stack, so the source is what says the frame is one (#762). A frame with no enclosing position is file-level code,
+ * which is no async function's. One whose file is none of its leaves', or whose enclosing position reads no source —
+ * the file is none the frame's, or the position is past its end — cannot be told, and is held to the load's module
+ * beside its own rather than dropped from it: the access keeps what it was held to before (#762). The check can only
+ * over-refuse: a method literally named `async` matches at its own `async() {` start, and a file whose source begins
+ * with `async` and a separator matches its file-level frames there, so such code keeps the load's module beside its
+ * own — never less. A decorator before the keyword would be read past, and the check would miss the async function (a
+ * decorator token does not parse on stock Node today; whoever lands decorators then: the position may name the
+ * decorator, and the text at it begins with `@`).
+ * @param {object} frame - The frame.
+ * @param {Array<object>} leaves - The leaves built from the frame's file.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function runtime_frameIsAsync(frame, leaves) {
+	// No enclosing position: file-level code, which is never the continuation an async function resumed.
+	if (!frame.enclosingLine || !frame.enclosingColumn) return false;
+	const filePath = ArrayMethods.find(
+		leaves,
+		(leaf) => leaf.____slothletInternal.filePath && toComparablePath(leaf.____slothletInternal.filePath) === frame.path
+	)?.____slothletInternal.filePath;
+	// The file the frame runs in is none of its leaves': no source can be read for it, and what ran is held to the
+	// load's module beside its own, as the walk held it before (#762).
+	if (filePath === undefined) return true;
+	const source = runtime_sourceOf(filePath, frame);
+	if (!source) return true;
+	const start = source.starts[frame.enclosingLine - 1];
+	// The position is past the source's last line: nothing can be read there, and the frame is held.
+	if (start === undefined) return true;
+	const offset = start + frame.enclosingColumn - 1;
+	// The position is past the source's end: held, as above.
+	if (offset < 0 || offset >= source.text.length) return true;
+	return RegExpMethods.exec(/^async[\s(*]/, StringMethods.slice(source.text, offset, offset + 15)) !== null;
+}
+
+/**
+ * The frames of a capture further out than one that are code of the instance's api files, innermost first, each with
+ * its position and the leaves built from its file: the job's chain, as the callers' walk reads it. Node's own frames, a
+ * package's and the host's act for whoever called them, as inside a call; the walk ends where the synchronous stack
+ * does, at a call slothlet entered, or at an awaiting flow.
+ * @param {Iterable<object>} frames - The capture, innermost first.
+ * @param {number} index - The index of the frame the walk starts after.
+ * @param {object} slothlet - Read only this instance's leaves.
+ * @returns {Array<{frame: object, position: number, leaves: Array<object>}>} The frames.
+ * @private
+ */
+function runtime_topLevelChain(frames, index, slothlet) {
+	const chain = [];
+	let position = index;
+	// Whether anything but slothlet's own frames has been passed since the frame the walk started after.
+	let passedCode = false;
+	// The entry slothlet made for the running flow itself is passed over once, as the callers' walk does.
+	let throughOwnEntry = true;
+	for (const frame of framesOf(runtime_framesAfter(frames, index))) {
+		position++;
+		if (isFrameworkPath(frame.path)) {
+			if (frame.enter) {
+				if (!throughOwnEntry || passedCode) break;
+				throughOwnEntry = false;
+			}
+			continue;
+		}
+		passedCode = true;
+		if (frame.async || isRunnerFrame(frame)) break;
+		if (frame.evaluated || StringMethods.startsWith(frame.path, "node:") || isForeignScript(frame)) continue;
+		const leaves = runtime_leavesAt(slothlet, frame);
+		if (!leaves.length) continue;
+		listPush(chain, { frame, position, leaves });
+	}
+	return chain;
+}
+
+/**
+ * Whether the job a load flow is asked about runs in an async function: the access's own frame when one is given, and
+ * every api file's frame further out. A timer's callback can be an async function, and what it runs past its first
+ * `await` is the continuation the engine began, with nothing on the stack to say so (see
+ * {@link runtime_frameIsAsync}), so the functions themselves are told from their source (#762).
+ * @param {Iterable<object>} frames - The capture, innermost first.
+ * @param {number} index - The index of the frame the walk starts after.
+ * @param {object} slothlet - Read only this instance's leaves.
+ * @param {object|null} [own=null] - The frame the access runs in, when its own function counts too.
+ * @param {Array<object>|null} [ownLeaves=null] - The leaves built from that frame's file, when they were read already.
+ * @returns {boolean} True when one does.
+ * @private
+ */
+function runtime_topLevelAsync(frames, index, slothlet, own = null, ownLeaves = null) {
+	const links = runtime_topLevelChain(frames, index, slothlet);
+	if (own !== null) listSplice(links, 0, 0, { frame: own, position: index, leaves: ownLeaves ?? runtime_leavesAt(slothlet, own) });
+	for (let ofIndex = 0, ofList = links; ofIndex < ofList.length; ofIndex++)
+		if (runtime_frameIsAsync(ofList[ofIndex].frame, ofList[ofIndex].leaves)) return true;
+	return false;
+}
+
+/**
+ * The api file whose own job ran the code a load flow is asked about, from the frames: the nearest frame further out
+ * than the access that is file-level code of an api file of the instance — the timer, queue or continuation that file's
+ * own top level started (#762). A leaf's frame is code that called the access, not the job's, so the walk reads past
+ * it; Node's own frames, a package's and the host's act for whoever called them, as inside a call. The walk ends where
+ * the synchronous stack does, at a call slothlet entered, at an awaiting flow, or at a frame that runs in an async
+ * function, which is a continuation the engine began past an `await`, not the job's own beginning. Null when the frames
+ * name none: the job is the flow's own, or nothing of anyone's on the stack says whose it is.
+ * @param {Iterable<object>} frames - The capture, innermost first.
+ * @param {number} index - The index of the frame the walk starts after.
+ * @param {object} slothlet - Read only this instance's leaves.
+ * @returns {object|null} The module, or null.
+ * @private
+ */
+function runtime_topLevelRunner(frames, index, slothlet) {
+	const links = runtime_topLevelChain(frames, index, slothlet);
+	for (let ofIndex = 0, ofList = links; ofIndex < ofList.length; ofIndex++) {
+		const { frame, position, leaves } = ofList[ofIndex];
+		// A frame that runs in an async function is a continuation the engine began past an `await` (#762): the job it
+		// runs is not the code further out's own, and the walk stops there, as it does at a marked async frame.
+		if (runtime_frameIsAsync(frame, leaves)) return null;
+		const definer = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, position));
+		// A file-level frame narrows to its file's module: the job's. A leaf's frame narrows to the leaf that called.
+		const fileModule = runtime_fileModuleOf(leaves);
+		if (definer.length === 1 && fileModule.length === 1 && definer[0] === fileModule[0]) return definer[0];
+	}
+	return null;
+}
+
+/**
  * Who is doing an access made from something a file started while it loaded (a timer, a listener, a queue): the file's
  * module is the caller, and the code nearest the access that is not slothlet's, Node's, a package's or the host's own
  * decides whose code it is: a package's code and the host's act for the code that called them, as inside a call, and
@@ -2711,7 +2837,10 @@ function runtime_outerCallers(frames, index, slothlet = null, throughOwnEntry = 
  * helper file it imports run as the module, and so do a package's and the host's when nothing else called them. Code
  * written inside an export (of this file or another module's) runs as that leaf, its definer, under the
  * module: both have to be allowed, so a closure another module made, or one of the file's own leaves, gains nothing
- * from being run by the module's timer, and lends the module nothing. Code that cannot be placed is refused.
+ * from being run by the module's timer, and lends the module nothing. The own top-level code of another api file of
+ * the instance runs as that file's module alone: the file waited on a module with a top-level `await` this load
+ * started, and was evaluated in this flow when the module was ready, but its code is its own (#762). Code that cannot
+ * be placed is refused.
  * @param {{wrapper: object, ceiling?: object|null, file?: string, moduleID?: string|null}} record - The load's record.
  * @returns {{wrapper: object, ceiling: object|ReadonlyArray<object>}|{unaccounted: true}|null} The definer and its
  *   ceiling, unaccounted code, or null when the module's own code is running.
@@ -2787,9 +2916,35 @@ function runtime_topLevelRunning(record) {
 					(caller) => caller !== module && caller !== definers[0]
 				);
 				if (definers.length === 1 && definers[0] === module && !callers.length) return null;
+				// Another api file's own top-level code, placed on no leaf of its file: the file's module alone (#762). A file
+				// that waits on a module with a top-level `await` is evaluated when the module is ready, in the flow of the
+				// file that started loading it, so its top level can run in this flow with this module's store under it; the
+				// code is still its own, and runs as its module as it does in its own load. The live runtime pins what such a
+				// file starts to its own load, so holding this module too would refuse more than the live runtime does.
+				if (definers.length === 1 && definers[0] !== module) {
+					const fileModule = runtime_fileModuleOf(leaves);
+					if (fileModule.length === 1 && definers[0] === fileModule[0] && !runtime_topLevelAsync(frames, index, slothlet, frame, leaves))
+						return {
+							wrapper: definers[0],
+							ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null], callers))
+						};
+				}
+				// The flow's module is the code's runner only when the frames name no other api file's top level as the job's:
+				// a timer another api file started while it waited on a top-level-await module this load began runs what the
+				// file put on it as that file's, and a file-level frame of its own on the stack says so (#762). A snapshot or
+				// an async resource the flow's own load made carries the flow's store past leaf frames with none of the
+				// flow's own on the stack, and there the flow's module is the runner, as the store says.
+				const held = (() => {
+					const runner = runtime_topLevelRunner(frames, index, slothlet);
+					return runner === null || runner === module;
+				})();
 				return {
 					wrapper: definers[0],
-					ceiling: Reflect.apply(combineCeilings, undefined, concatLists([module, record.ceiling ?? null], copyList(definers, 1), callers))
+					ceiling: Reflect.apply(
+						combineCeilings,
+						undefined,
+						concatLists([held ? module : null, record.ceiling ?? null], copyList(definers, 1), callers)
+					)
 				};
 			}
 			if (helper) {
