@@ -111,6 +111,7 @@ const {
 	dataReadOptions,
 	releaseModuleMakers,
 	releaseReplacedSubtree,
+	pruneDeadLeafRefs,
 	nodeVersion,
 	sameSnapshotMember,
 	builtinBehind
@@ -2190,6 +2191,9 @@ export class ApiManager extends ComponentBase {
 				const childWrapper = child === undefined ? null : resolveWrapper(child);
 				if (childWrapper !== null && !SetMethods.has(keptShadows, childWrapper)) releaseReplacedSubtree(child, keptShadows);
 			}
+			// The file index's dead references go with them (#1041): a module reload that never swept them grew the
+			// index by the nodes it replaced, the way a full reload would have before its own sweep.
+			pruneDeadLeafRefs(existingWrapper.____slothlet);
 			existingWrapper.___adoptImplChildren();
 
 			// Also copy any child wrappers that nextWrapper already has
