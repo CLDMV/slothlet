@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *		@Last modified time: 2026-12-06T19:24:25-08:00 (1796613865)
+ *	@Last modified time: 2026-12-06T21:18:02-08:00 (1796620682)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,7 +20,7 @@ const last = { value: undefined };
 // Registered at the file's own top level, after an `await` opens the evaluation: both api files that import this
 // helper start their loads together, so more than one load of the instance is pending when the listener registers
 // and the live runtime's load walk has to tell which one evaluated the helper.
-const bus = new EventEmitter();
+export const bus = new EventEmitter();
 // The await keeps this file's evaluation open while the other api files' loads get under way, so more than one
 // load of the instance is pending when the listener registers.
 await new Promise((resolve) => setTimeout(resolve, 20));

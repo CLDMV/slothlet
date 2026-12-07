@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *				@Last modified time: 2026-12-06T20:36:15-08:00 (1796618175)
+ *	@Last modified time: 2026-12-06T21:22:36-08:00 (1796620956)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -115,7 +115,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			expect(await api.a.lastRead()).toBe(SECRET);
 		});
 
-		it("a read only a allows is refused, the helper held to b as well, and the caller it reports is a's module", async () => {
+		it("a read only a allows runs when a leaf's code fired the bus, the helper's code running as that leaf", async () => {
 			api = await slothlet({
 				base: DIR,
 				mode: "lazy",
@@ -126,8 +126,25 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			const pings = [api.a.ping(), api.b.ping()];
 			expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
 			await api.a.fire();
-			// The caller the refusal names is a's module — the load that evaluated the helper — not whoever emitted.
-			expect(await api.a.lastRead()).toBe("refused:PERMISSION_DENIED:a");
+			// a.fire's frame is below the listener: the helper's code runs as that leaf ("A helper file's code",
+			// called by a leaf's code), held to a alone — the caller is a's module, never whoever emitted.
+			expect(await api.a.lastRead()).toBe(SECRET);
+		});
+
+		it("a read only a allows is refused when the host emits, the helper held to every importer", async () => {
+			api = await slothlet({
+				base: DIR,
+				mode: "lazy",
+				runtime,
+				silent: true,
+				permissions: { mode: "on", policy: "allow", rules: rules(false) }
+			});
+			const pings = [api.a.ping(), api.b.ping()];
+			expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
+			// The host emits on the helper's bus: no leaf's code is below the listener, so nothing says which
+			// importing api file handed it out — the every-importer hold refuses the read, b not allowed.
+			api.a.bus.emit("tick");
+			expect(await api.a.lastRead()).toMatch(/^refused:PERMISSION_DENIED:/);
 		});
 	}
 );

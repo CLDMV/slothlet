@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *			@Last modified time: 2026-12-06T20:36:15-08:00 (1796618175)
+ *	@Last modified time: 2026-12-06T21:20:53-08:00 (1796620853)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2733,6 +2733,19 @@ function runtime_frameIsAsync(frame, leaves) {
 	// The file the frame runs in is none of its leaves': no source can be read for it, and what ran is held to the
 	// load's module beside its own, as the walk held it before (#762).
 	if (filePath === undefined) return true;
+	return runtime_frameIsAsyncFile(frame, filePath);
+}
+
+/**
+ * Whether a frame runs in an async function of the file named, told from that file's source (#1175): the load walk
+ * asks it of a helper file's frame, which no leaf's file stands for, and of a loading api file's, whose leaves do
+ * not exist yet. The same source rule {@link runtime_frameIsAsync} reads at the leaves' file, read at the file given.
+ * @param {object} frame - The frame.
+ * @param {string} filePath - The file the frame runs in.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function runtime_frameIsAsyncFile(frame, filePath) {
 	const source = runtime_sourceOf(filePath, frame);
 	if (!source) return true;
 	const start = source.starts[frame.enclosingLine - 1];
@@ -2892,7 +2905,11 @@ function runtime_topLevelRunning(record) {
 			index++;
 			if (isFrameworkPath(frame.path)) {
 				if (frame.enter) {
-					if (passedOwnEntry || passedCode) return helper ? helperFlow(helper) : null;
+					// The load-pinned job's own flow entry (#1175): a listener a load's helper registered runs in the
+					// flow the pin made, so the first entry outward of its code is that flow's own, passed over once
+					// even with the job's code below it — its caller is whoever fired it, read further out, as the
+					// async runtime's store reads it.
+					if (passedOwnEntry || (passedCode && !record?.loading)) return helper ? helperFlow(helper) : null;
 					passedOwnEntry = true;
 				}
 				continue;
@@ -2910,6 +2927,13 @@ function runtime_topLevelRunning(record) {
 				if (!runtime_runsFileSource(frame) && !runtime_runsRunnerTransform(frame)) return UNACCOUNTED_SUPPLIER;
 				// The helper's code was called by this file's: it runs for it only when the file imports the helper.
 				if (helper && !runtime_importsHelper(helper, leaves)) return UNACCOUNTED_SUPPLIER;
+				// The helper's code the access runs in was called by a leaf's code — its frame is below, "A helper
+				// file's code" — and runs as that leaf's module, as the async runtime's store reads it (#1175): the
+				// other files importing the helper did not hand it out, and nothing on this stack says they did.
+				if (helper !== null && record?.loading) {
+					const leafModule = runtime_fileModuleOf(leaves);
+					if (leafModule.length === 1) return { wrapper: leafModule[0], ceiling: record.ceiling ?? null };
+				}
 				const definers = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, index));
 				// Every leaf whose code is further out on the stack is a caller too: the code ran through them. So is every
 				// module importing a helper whose own flow the code runs in.
@@ -4604,6 +4628,10 @@ function loadOnStack(loads) {
 		}
 		if (StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated) return null;
+		// Code inside a call's function — a resumed call after an `await` included — is not the file's top level
+		// evaluating as part of a pending load (#1175): the load walk answers for the file's own top-level code alone,
+		// and a call's code is the call's, for the existing call identity to decide, as it is on next.
+		if (frame.enclosingLine && frame.enclosingColumn && runtime_frameIsAsyncFile(frame, frame.path)) return null;
 		const tag = runtime_frameInstanceTag(frame.line);
 		const mount = runtime_frameModuleTag(frame.line);
 		const sameInstance = [];
