@@ -308,17 +308,17 @@ function promiseFlowStamp() {
 		 * @param {object} target - The promise the engine settled, as an object carrying the field or not.
 		 * @returns {void}
 		 */
-		static drop(target) {
-			if (!(#record in target)) return;
-			const record = target.#record;
-			if (record !== null && typeof record === "object") target.#record = record.flow;
-		}
-
 		/**
-		 * A settled promise's record, reduced the way `drop` reduces it — except that a promise counted toward a load's
+		 * A settled promise's record, reduced the way a settle reduces it — except that a promise counted toward a load's
 		 * generation keeps that generation: its reactions still start work of it, and the job that runs one reads it
 		 * from here (see `before`) once the store and starter the record carried are gone (#1041). Everything else the
-		 * record carried goes, as `drop` let it go.
+		 * record carried goes, as any settle lets go.
+		 *
+		 * Defensive depth: on the engines observed, every reaction job runs on a promise the init hook stamped at
+		 * registration — the `then`-derived promise, the implicit promise of an `await` — so no job ever reads the
+		 * reduced record of a settled parent, and the special branch does not fire. It is kept for an engine or a job
+		 * path that resumes a reaction from the settled promise itself, where the generation would otherwise be lost
+		 * and the work the reaction starts would count toward nothing.
 		 * @param {object} target - The promise the engine settled, as an object carrying the field or not.
 		 * @returns {void}
 		 */
@@ -336,7 +336,6 @@ function promiseFlowStamp() {
 			new PromiseFlow(promise, record);
 		},
 		of: (promise) => PromiseFlow.of(promise),
-		drop: (promise) => PromiseFlow.drop(promise),
 		settle: (promise) => PromiseFlow.settle(promise)
 	});
 }
@@ -1205,7 +1204,8 @@ export class LiveContextManager {
 				settled(promise) {
 					// A promise counted toward a load's generation keeps that generation past the settle: its reactions still
 					// start work of it — a timer, a listener, a promise chain — and `before` reads it from the record once the
-					// store and starter are gone (#1041). Everything else the record carried goes, as any settle lets go.
+					// store and starter are gone (#1041). Defensive depth: the engines observed resume every reaction from a
+					// promise stamped at registration, so no job reads the reduced record — kept for one that does.
 					promiseFlow.settle(promise);
 				}
 			}
@@ -2401,6 +2401,19 @@ export class LiveContextManager {
 			if (store) {
 				if (store[RUN_COPY] !== undefined) return holdRunWorkOnce(store[RUN_COPY]);
 				if (store[GENERATION_RECORD] !== undefined) return holdRunWorkOnce(store[GENERATION_RECORD]);
+				// A callback the load pinned (see pinLoad) runs as its file's module: the work it starts is the load's
+				// generation's, told from the entered call that runs it (#1041). An entry that names a module of its own
+				// without a load answers for no generation here, as without the fallback.
+				const entered = this.#enteredFor(store);
+				for (let index = entered.length - 1; index >= 0; index--) {
+					const entry = entered[index];
+					if (entry === null || entry === undefined) continue;
+					if (entry.loading !== undefined && entry.loading !== null) {
+						const loadingGeneration = entry.loading[GENERATION_RECORD];
+						if (loadingGeneration !== undefined && loadingGeneration !== null) return holdRunWorkOnce(loadingGeneration);
+					}
+					break;
+				}
 			}
 			const loading = SetMethods.size(this.#loads) === 0 ? null : loadOnStack(this.#loads);
 			const generation = loading === null ? null : loading[GENERATION_RECORD];
@@ -2419,6 +2432,18 @@ export class LiveContextManager {
 			if (store) {
 				if (store[RUN_COPY] !== undefined) return store[RUN_COPY];
 				if (store[GENERATION_RECORD] !== undefined) return store[GENERATION_RECORD];
+				// A callback the load pinned (see pinLoad) runs as its file's module: the work it starts later is the
+				// load's generation's, told from the entered call that runs it (#1041).
+				const entered = this.#enteredFor(store);
+				for (let index = entered.length - 1; index >= 0; index--) {
+					const entry = entered[index];
+					if (entry === null || entry === undefined) continue;
+					if (entry.loading !== undefined && entry.loading !== null) {
+						const loadingGeneration = entry.loading[GENERATION_RECORD];
+						if (loadingGeneration !== undefined && loadingGeneration !== null) return loadingGeneration;
+					}
+					break;
+				}
 			}
 			const loading = SetMethods.size(this.#loads) === 0 ? null : loadOnStack(this.#loads);
 			if (loading !== null && loading[GENERATION_RECORD] !== undefined) return loading[GENERATION_RECORD];

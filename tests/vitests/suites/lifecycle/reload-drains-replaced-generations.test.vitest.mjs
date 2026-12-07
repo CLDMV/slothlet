@@ -124,14 +124,15 @@ describe.each(configs)("a reload drains the generation it replaced > $mode / $ru
 		const old = holding.filter((record) => record.replaced === true);
 		expect(old.length).toBe(1);
 		expect(old[0].work >= 1 && old[0].torn === false).toBe(true);
-		// The old generation's own closer settles the promise: the reaction runs and starts a timer of its own, and
-		// that timer holds the generation — the drain waits for it, as the async runtime's store does.
+		// The old generation's own closer settles the promise: the reaction runs and starts a timer of its own, whose
+		// own callback ends it and starts the next — the holder chain a counted holder keeps alive while it runs. The
+		// generation holds through all of it, as the async runtime's store does.
 		settleOwn();
 		await settle();
 		const held = generationRecords(api).filter((record) => record.moduleID === "deferred" && record.replaced === true);
 		expect(held.length).toBe(1);
 		expect(held[0].work >= 1 && held[0].torn === false).toBe(true);
-		// The reaction's own closer ends the timer it started: the count reaches zero and the generation drains.
+		// The reaction's own closer ends the timer the chain is on: the count reaches zero and the generation drains.
 		stopTimer();
 		await settle();
 		const left = generationRecords(api).filter((record) => record.moduleID === "deferred" && record.replaced === true);

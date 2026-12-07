@@ -25,7 +25,8 @@
 let release = null;
 
 /**
- * The timer the promise's reaction starts, ended by the closer {@link stop} answers.
+ * The timer the promise's reaction starts, ended by the closer {@link stop} answers. The timer's own callback ends it
+ * and starts the next one: the holder chain a counted holder keeps alive while it runs (#1041).
  * @type {NodeJS.Timeout|null}
  */
 let handle = null;
@@ -37,7 +38,10 @@ let handle = null;
  */
 const pending = new Promise((resolve) => (release = resolve));
 pending.then(() => {
-	handle = setInterval(() => {}, 5);
+	handle = setInterval(() => {
+		clearInterval(handle);
+		handle = setInterval(() => {}, 5);
+	}, 5);
 });
 
 /**
