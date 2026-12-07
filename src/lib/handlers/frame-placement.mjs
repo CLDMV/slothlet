@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T07:18:39-08:00 (1796570319)
+ *				@Last modified time: 2026-12-06T22:16:38-08:00 (1796624198)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -102,6 +102,7 @@ const {
 	instanceCopyCount,
 	instanceCopyExports,
 	instanceImporters,
+	instanceLadderImporters,
 	loadedScriptLookup,
 	loadedScriptText,
 	packageImporters,
@@ -381,6 +382,71 @@ function runtime_importGraphEntry(family) {
 }
 
 /**
+ * An instance's comparable import graph with the ladder edges merged in (see {@link instanceLadderImporters}): the
+ * graph the load walk reads, whose helper edges the load walk needs and nothing else does (#1175). Rebuilt only when
+ * either graph has grown since it was last read.
+ * @param {string} family - The instance ID.
+ * @returns {{edges: number, graph: Map<string, Set<string>>, files: Set<string>}} The graph and its files.
+ * @private
+ */
+function runtime_ladderGraphEntry(family) {
+	const source = instanceImporters(family);
+	const ladder = instanceLadderImporters(family);
+	if (!ladder) return runtime_importGraphEntry(family);
+	if (!source) return runtime_importGraphEntryFrom(ladder);
+	const edges = (source.edges ?? 0) + (ladder.edges ?? 0);
+	const cached = WeakMapMethods.get(LADDER_GRAPHS, ladder);
+	if (cached && cached.edges === edges) return cached;
+	const merged = runtime_importGraphEntryFrom(source, runtime_importGraphEntryFrom(ladder));
+	const entry = { edges, graph: merged.graph, files: merged.files };
+	WeakMapMethods.set(LADDER_GRAPHS, ladder, entry);
+	return entry;
+}
+
+/**
+ * A comparable graph from a source view, optionally grown by another's edges.
+ * @param {object} source - The view to read.
+ * @param {{graph: Map<string, Set<string>>, files: Set<string>}|null} [grown=null] - The graph to grow, or null to
+ *   start a fresh one.
+ * @returns {{edges: number, graph: Map<string, Set<string>>, files: Set<string>}} The graph and its files.
+ * @private
+ */
+function runtime_importGraphEntryFrom(source, grown = null) {
+	const graph = grown ? grown.graph : new Map();
+	const files = grown ? grown.files : new Set();
+	let edges = grown ? 0 : 0;
+	for (const entry of generatorSteps(source[Symbol.iterator]())) {
+		const location = toComparablePath(entry[0]);
+		const importers = entry[1];
+		if (!MapMethods.has(graph, location)) MapMethods.set(graph, location, new Set());
+		SetMethods.add(files, location);
+		for (let i = 0; i < importers.length; i++) {
+			const from = toComparablePath(importers[i]);
+			SetMethods.add(MapMethods.get(graph, location), from);
+			SetMethods.add(files, from);
+		}
+	}
+	return { edges, graph, files };
+}
+
+/**
+ * Comparable ladder graphs by the ladder graph they were built from.
+ * @type {WeakMap<object, {edges: number, graph: Map<string, Set<string>>, files: Set<string>}>}
+ * @private
+ */
+const LADDER_GRAPHS = new WeakMap();
+
+/**
+ * The ladder edges of an instance's import graph, merged with the graph itself, as the load walk reads them (#1175).
+ * @param {string} family - The instance ID.
+ * @returns {Map<string, Set<string>>} Importers by imported file.
+ * @private
+ */
+function runtime_ladderGraph(family) {
+	return runtime_ladderGraphEntry(family).graph;
+}
+
+/**
  * Comparable import graphs by the instance graph they were built from.
  * @type {WeakMap<Map<string, Set<string>>, {edges: number, graph: Map<string, Set<string>>, files: Set<string>}>}
  * @private
@@ -393,6 +459,8 @@ const IMPORT_GRAPHS = new WeakMap();
  * @private
  */
 const EMPTY_GRAPH = { edges: 0, graph: new Map(), files: new Set() };
+// The empty importer set, for a file the graph has no entry for (nothing imports it).
+const EMPTY_IMPORTERS = new Set();
 
 /**
  * Each api cache's module roots, with the cache version they were built at.
@@ -2731,6 +2799,19 @@ function runtime_frameIsAsync(frame, leaves) {
 	// The file the frame runs in is none of its leaves': no source can be read for it, and what ran is held to the
 	// load's module beside its own, as the walk held it before (#762).
 	if (filePath === undefined) return true;
+	return runtime_frameIsAsyncFile(frame, filePath);
+}
+
+/**
+ * Whether a frame runs in an async function of the file named, told from that file's source (#1175): the load walk
+ * asks it of a helper file's frame, which no leaf's file stands for, and of a loading api file's, whose leaves do
+ * not exist yet. The same source rule {@link runtime_frameIsAsync} reads at the leaves' file, read at the file given.
+ * @param {object} frame - The frame.
+ * @param {string} filePath - The file the frame runs in.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function runtime_frameIsAsyncFile(frame, filePath) {
 	const source = runtime_sourceOf(filePath, frame);
 	if (!source) return true;
 	const start = source.starts[frame.enclosingLine - 1];
@@ -2890,7 +2971,11 @@ function runtime_topLevelRunning(record) {
 			index++;
 			if (isFrameworkPath(frame.path)) {
 				if (frame.enter) {
-					if (passedOwnEntry || passedCode) return helper ? helperFlow(helper) : null;
+					// The load-pinned job's own flow entry (#1175): a listener a load's helper registered runs in the
+					// flow the pin made, so the first entry outward of its code is that flow's own, passed over once
+					// even with the job's code below it — its caller is whoever fired it, read further out, as the
+					// async runtime's store reads it.
+					if (passedOwnEntry || (passedCode && !record?.loading)) return helper ? helperFlow(helper) : null;
 					passedOwnEntry = true;
 				}
 				continue;
@@ -2908,12 +2993,20 @@ function runtime_topLevelRunning(record) {
 				if (!runtime_runsFileSource(frame) && !runtime_runsRunnerTransform(frame)) return UNACCOUNTED_SUPPLIER;
 				// The helper's code was called by this file's: it runs for it only when the file imports the helper.
 				if (helper && !runtime_importsHelper(helper, leaves)) return UNACCOUNTED_SUPPLIER;
+				// The helper's code the access runs in was called by a leaf's code — its frame is below, "A helper
+				// file's code" — and runs as that leaf's module, as the async runtime's store reads it (#1175). That sets
+				// who the code runs AS; the callers further out still apply, as for any other call.
+				let leafCalled = null;
+				if (helper !== null && record?.loading) {
+					const leafModule = runtime_fileModuleOf(leaves);
+					if (leafModule.length === 1) leafCalled = leafModule[0];
+				}
 				const definers = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, index));
 				// Every leaf whose code is further out on the stack is a caller too: the code ran through them. So is every
 				// module importing a helper whose own flow the code runs in.
 				const callers = filterList(
 					concatLists(runtime_outerCallers(frames, index, slothlet, true), runtime_outerHelperModules(frames, index, slothlet)),
-					(caller) => caller !== module && caller !== definers[0]
+					(caller) => caller !== module && caller !== definers[0] && caller !== leafCalled
 				);
 				if (definers.length === 1 && definers[0] === module && !callers.length) return null;
 				// Another api file's own top-level code, placed on no leaf of its file: the file's module alone (#762). A file
@@ -2939,7 +3032,7 @@ function runtime_topLevelRunning(record) {
 					return runner === null || runner === module;
 				})();
 				return {
-					wrapper: definers[0],
+					wrapper: leafCalled ?? definers[0],
 					ceiling: Reflect.apply(
 						combineCeilings,
 						undefined,
@@ -4582,9 +4675,11 @@ function releaseModuleLoads(slothlet) {
  * The load a stack's innermost code belongs to, among files being loaded (#726): the code registering something
  * while its file loads, for a runtime with no async store to carry the load (the live runtime). The innermost frame
  * that is neither slothlet's nor Node's decides: a frame in a loading file is that load's; a frame of another file of
- * a loading instance (a helper the file imports, evaluated as part of the load) is the load's when one load of that
- * instance is pending, and otherwise the first pending load whose file imports it. `false` when the code is a loading
- * instance's and no pending load imports its file; null when it is not a loading file's code.
+ * a loading instance (a helper the file imports, evaluated as part of the load) is pinned by a ladder (#1175) —
+ * every pending candidate a load of the one file (the same module either way) is that file's load; else the load
+ * whose file's import reached the helper first, the first importer the graph recorded, is the load that evaluated it;
+ * else one pending load alone reaches it through other files, and is it. `false` when nothing could be told — the
+ * registration is refused, never guessed (#1175); null when it is not a loading file's code.
  * @param {Iterable<{slothlet: object, filePath: string, moduleID: string|null}>} loads - The loads pending.
  * @returns {object|false|null} The load, false, or null.
  * @internal
@@ -4600,6 +4695,11 @@ function loadOnStack(loads) {
 		}
 		if (StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated) return null;
+		// Code inside a call's function — a resumed call after an `await` included, a promise continuation
+		// scheduled while the file loaded — is not the file's top level evaluating as part of a pending load
+		// (#1175): the load walk answers for the file's own top-level code alone, and a job's code is the job's,
+		// for the existing call identity to decide, as it is on next.
+		if (frame.async || (frame.enclosingLine && frame.enclosingColumn && runtime_frameIsAsyncFile(frame, frame.path))) return null;
 		const tag = runtime_frameInstanceTag(frame.line);
 		const mount = runtime_frameModuleTag(frame.line);
 		const sameInstance = [];
@@ -4625,8 +4725,37 @@ function loadOnStack(loads) {
 			if (own.length) return own[0];
 		}
 		if (sameInstance.length === 1) return sameInstance[0];
-		// A helper several loads may be evaluating: the load whose file imports it, when one alone does.
-		const graph = runtime_importGraph(tag);
+		// Every pending candidate is a load of the one file, for the same mount: the same module either way, so the
+		// file's load stands for the registration, whichever of them the engine is running (#1175).
+		const first = sameInstance[0];
+		let sameFile = true;
+		for (let ofIndex = 0, ofList = sameInstance; ofIndex < ofList.length; ofIndex++) {
+			const loading = ofList[ofIndex];
+			if (
+				toComparablePath(loading.filePath) === toComparablePath(first.filePath) &&
+				(loading.moduleID ?? null) === (first.moduleID ?? null)
+			)
+				continue;
+			sameFile = false;
+			break;
+		}
+		if (sameFile) return first;
+		// Several distinct files' loads are pending with the helper's. The load whose file's import reached the helper
+		// first is the load that evaluated it — the helper's top level ran in that import's evaluation, and the graph
+		// records an importer when its import resolves, so the first importer in the graph is that load, not a guess
+		// among the pending ones (#1175).
+		const graph = runtime_ladderGraph(tag);
+		const importing = [];
+		for (const importer of setValues(MapMethods.get(graph, frame.path) ?? EMPTY_IMPORTERS)) {
+			const own = ArrayMethods.find(
+				sameInstance,
+				(loading) => toComparablePath(loading.filePath) === importer || runtime_realComparablePath(loading.filePath) === importer
+			);
+			if (own && !ArrayMethods.includes(importing, own)) listPush(importing, own);
+		}
+		if (importing.length) return importing[0];
+		// No pending load's file imports the helper directly: it is reached, if at all, through other files. One pending
+		// load alone reaches it, and is it; more than one, or none, cannot be told apart, and is refused (#1175).
 		const seen = setFrom([frame.path]);
 		const queue = [frame.path];
 		while (queue.length && SetMethods.size(seen) <= PACKAGE_WALK) {
@@ -4636,10 +4765,8 @@ function loadOnStack(loads) {
 				listPush(queue, importer);
 			}
 		}
-		const importing = filterList(sameInstance, (loading) => SetMethods.has(seen, toComparablePath(loading.filePath)));
-		// Several pending loads import it: the first stands for the flow, and every module importing the helper is held
-		// to when the flow's code makes an access (see runtime_topLevelRunning).
-		return importing.length ? importing[0] : false;
+		const reached = filterList(sameInstance, (loading) => SetMethods.has(seen, toComparablePath(loading.filePath)));
+		return reached.length === 1 ? reached[0] : false;
 	}
 	return null;
 }
@@ -5205,7 +5332,7 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
  * @private
  */
 function runtime_loadingHelper(slothlet, helperPath) {
-	const graph = runtime_importGraph(slothlet.instanceID);
+	const graph = runtime_ladderGraph(slothlet.instanceID);
 	const loader = slothlet.processors.loader;
 	const paths = new Set();
 	const seen = setFrom([helperPath]);
@@ -5713,6 +5840,17 @@ function registerLeafFile(wrapper, at = undefined) {
 		if (!location) continue;
 		let held = MapMethods.get(files, location);
 		if (!held) MapMethods.set(files, location, (held = new Set()));
+		// A node indexed at its file already is not indexed twice (#1182): a lazy node registers when it materializes
+		// at its file, after its construction built it file-less, and a second reference would hand the same leaf to
+		// the file's readers twice.
+		let indexed = false;
+		for (const existing of setValues(held)) {
+			if (WeakRefMethods.deref(existing) === wrapper) {
+				indexed = true;
+				break;
+			}
+		}
+		if (indexed) continue;
 		SetMethods.add(held, reference);
 		let known = MapMethods.get(paths, location);
 		if (!known) MapMethods.set(paths, location, (known = new Map()));

@@ -82,6 +82,8 @@
 		"HINT_MODULE_ID_IN_USE": "Choisissez un ID de module inutilisé, ou celui du module appelant.",
 		"MODULE_IMPORT_FAILED": "Échec de l'importation du module '{file}' : {error}. Vérifiez que le fichier existe et possède une syntaxe valide.",
 		"HINT_MODULE_IMPORT_FAILED": "Assurez-vous que le fichier du module existe et peut être importé. Vérifiez les erreurs de syntaxe ou les dépendances manquantes.",
+		"REGISTRATION_OWNER_UNRESOLVED": "Impossible d'enregistrer un rappel pendant le chargement de l'instance : plusieurs chargements de l'instance sont en attente et aucun n'a pu être désigné propriétaire de l'enregistrement.",
+		"HINT_REGISTRATION_OWNER_UNRESOLVED": "Chargez d'abord seul le fichier dont l'assistant enregistre le rappel, ou faites importer l'assistant par un seul fichier, afin que le chargement qui l'évalue soit connu.",
 		"INSTANCE_ID_IN_USE": "L'ID d'instance '{instance}' est déjà utilisé dans ce processus. Ses fichiers ne peuvent pas être chargés deux fois sous le même ID.",
 		"HINT_INSTANCE_ID_IN_USE": "Chaque instance a besoin de son propre ID. Arrêtez d'abord l'autre instance, ou laissez slothlet générer l'ID.",
 		"MODULE_INTERNAL_NOT_IMPORTABLE": "'{specifier}' ({file}) fait partie des fichiers propres de slothlet, que seuls les fichiers de slothlet et l'hôte peuvent importer ou utiliser. Les fichiers d'un module peuvent importer {allowed}.",
