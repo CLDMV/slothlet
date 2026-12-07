@@ -177,6 +177,24 @@ describe.each(CONFIGS)(
 			expect(ownerOf(api, "victim.v.planted")).toBe("inj");
 		});
 
+		it("a versioned add through an alias replays at the tag-prefixed path with no baked tag", async () => {
+			api = await slothlet({ ...config, base: baseDir, silent: true });
+			await api.slothlet.api.add("victim", victimDir, { id: "victim" });
+			await api.slothlet.api.add("guest", guestDir, { id: "guest" });
+			api.guest.x.ref = api.victim.v;
+			await api.slothlet.api.add("guest.x.ref", { exports: { planted: { ok: () => "p" } } }, { id: "inj", version: { tag: "v1" } });
+
+			// The versioned subtree mounts at the tag-prefixed path — exactly one tag.
+			expect(Object.keys(api.v1.guest.x.ref)).toEqual(["planted"]);
+			expect(api.slothlet.node(api.v1.guest.x.ref).path).toEqual(["v1", "guest", "x", "ref"]);
+
+			await api.slothlet.reload();
+			// The replay applies the tag once, from versionConfig — the recorded path keeps none of its
+			// own, so the mount comes back at the same tag-prefixed path, not a doubly-tagged one.
+			expect(Object.keys(api.v1.guest.x.ref)).toEqual(["planted"]);
+			expect(api.slothlet.node(api.v1.guest.x.ref).path).toEqual(["v1", "guest", "x", "ref"]);
+		});
+
 		it("after remove and reload nothing of the mount is left at the landing path", async () => {
 			await bootedWithAliasAdd({ routines: { entries: [{ name: "beat", mode: "manual", recursive: true }] } });
 			await api.slothlet.api.remove("inj");

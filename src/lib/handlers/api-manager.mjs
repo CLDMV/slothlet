@@ -4671,7 +4671,7 @@ export class ApiManager extends ComponentBase {
 				// ownership is recorded where the content landed — a contribution still keyed at the
 				// asked-for path fails the current-owner check and never joins the cascade (#1167).
 				// They follow the landing path.
-				this.slothlet.handlers.routineManager?.rekeyModulePath?.(moduleID, effectivePath, landingPath);
+				this.slothlet.handlers.routineManager?.rekeyModulePath(moduleID, effectivePath, landingPath);
 			}
 			if (parts.length === 0) {
 				// Root-level add: register ownership per succeeded key only. Walking the whole

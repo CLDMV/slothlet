@@ -279,9 +279,7 @@ function standInApiPath(value) {
 	if (wrapper === null) return null;
 	const chain = WeakMapMethods.get(WAITING_CHAINS, value) ?? WeakMapMethods.get(WAITING_CHAINS, reportedNode(value));
 	if (!chain || chain.length === 0) return null;
-	const base = wrapper.____slothletInternal.apiPath;
-	const tail = ArrayMethods.join(mapList(chain, String), ".");
-	return base ? `${base}.${tail}` : tail;
+	return viewNodePath(value, wrapper);
 }
 
 /**

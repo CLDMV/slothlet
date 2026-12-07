@@ -695,26 +695,6 @@ export class RoutineManager extends ComponentBase {
 	}
 
 	/**
-	 * Prune every raw-captured contribution at or below a given api path for one moduleID — the
-	 * scoped-removal analog of {@link RoutineManager#pruneModule}, for when a whole SUBTREE (not
-	 * just its own top-level property) is deleted from the live tree.
-	 * @param {string} apiPath - The removed subtree's own root path.
-	 * @param {string} moduleID - Module identifier whose descendant contributions to prune.
-	 * @returns {void}
-	 * @public
-	 *
-	 * @description
-	 * The scoped two-argument `api.remove(apiPath, id)` deletes the ENTIRE live subtree
-	 * rooted at `apiPath` (`ApiManager#deletePath`), but `impl:removed` only ever fires for the
-	 * exact property that was deleted — never for descendants that were simply carried away with
-	 * it. A nested routine capture like `auth.initialize` therefore survived indefinitely in `raw`
-	 * after removing `auth`, still invoked by `routines.stack: true`'s cascades even though its
-	 * whole subtree is gone (#372/#373 review, suppressed finding).
-	 *
-	 * @example
-	 * routineManager.pruneSubtree("auth", moduleID);
-	 */
-	/**
 	 * Re-key one module's captured contributions from the path its mount was asked at to the path it
 	 * landed at — a mount that ran through an alias (#1167). The captures are keyed by the api path
 	 * the build gave the wrappers (the asked-for path), while ownership is recorded where the content
@@ -749,6 +729,26 @@ export class RoutineManager extends ComponentBase {
 		}
 	}
 
+	/**
+	 * Prune every raw-captured contribution at or below a given api path for one moduleID — the
+	 * scoped-removal analog of {@link RoutineManager#pruneModule}, for when a whole SUBTREE (not
+	 * just its own top-level property) is deleted from the live tree.
+	 * @param {string} apiPath - The removed subtree's own root path.
+	 * @param {string} moduleID - Module identifier whose descendant contributions to prune.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @description
+	 * The scoped two-argument `api.remove(apiPath, id)` deletes the ENTIRE live subtree
+	 * rooted at `apiPath` (`ApiManager#deletePath`), but `impl:removed` only ever fires for the
+	 * exact property that was deleted — never for descendants that were simply carried away with
+	 * it. A nested routine capture like `auth.initialize` therefore survived indefinitely in `raw`
+	 * after removing `auth`, still invoked by `routines.stack: true`'s cascades even though its
+	 * whole subtree is gone (#372/#373 review, suppressed finding).
+	 *
+	 * @example
+	 * routineManager.pruneSubtree("auth", moduleID);
+	 */
 	pruneSubtree(apiPath, moduleID) {
 		const prefix = `${apiPath}.`;
 		const matching = filterList(
