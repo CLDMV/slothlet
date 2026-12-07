@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T03:06:57-08:00 (1796555217)
+ *	@Last modified time: 2026-12-06T18:31:45-08:00 (1796610705)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,11 +43,22 @@ import { describe, it, expect } from "vitest";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import slothlet from "@cldmv/slothlet";
 
 const PROBE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_reload_release/reload-slope.mjs");
+const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_reload_release/proxy-data");
 
 // Above the worst slope the fix leaves (~70 KB/reload), below the smallest leak the base branch shows (~82 KB/reload).
 const TOLERANCE_KB = 75;
+
+// The key-trap counts a reload runs on plain next (measured there, on the reload without the release walk): a
+// module reload re-indexes the module's own object and runs the counted Proxy's ownKeys twice more and its
+// getOwnPropertyDescriptor ten more; a full reload does the same for the rebuilt tree plus the replayed write —
+// three more key reads, sixteen more descriptor reads.
+const MODULE_RELOAD_OWN_KEYS = 2;
+const MODULE_RELOAD_DESCRIPTORS = 10;
+const FULL_RELOAD_OWN_KEYS = 3;
+const FULL_RELOAD_DESCRIPTORS = 16;
 
 describe("a reload releases what it replaced", () => {
 	for (const mode of ["eager", "lazy"]) {
@@ -68,4 +79,30 @@ describe("a reload releases what it replaced", () => {
 			}, 150_000);
 		}
 	}
+});
+
+describe("a reload does not step through the data a wrapper holds", () => {
+	it("a user Proxy's key traps see no more of a module reload and a full reload than the reload itself runs", async () => {
+		const counts = (globalThis.__s1041ProxyTraps = { ownKeys: 0, descriptor: 0 });
+		const api = await slothlet({ base: path.join(FIXTURE, "base"), runtime: "async", silent: true });
+		try {
+			await api.slothlet.api.add("holder", path.join(FIXTURE, "holder"), { id: "holder" });
+			await api.holder.deep.proxy.hold();
+			typeof api.holder.deep.proxy.data;
+			const afterLoad = { ...counts };
+			await api.slothlet.api.reload("holder");
+			typeof api.holder.deep.proxy.data;
+			const afterModule = { ...counts };
+			await api.slothlet.reload();
+			typeof api.holder.deep.proxy.data;
+			// The release walk adds nothing to what the reload itself runs: it steps through wrappers, and the data a
+			// wrapper holds — here the Proxy a runtime write left raw on the node — is not its business.
+			expect(counts.ownKeys - afterLoad.ownKeys).toBeLessThanOrEqual(MODULE_RELOAD_OWN_KEYS + FULL_RELOAD_OWN_KEYS);
+			expect(counts.descriptor - afterLoad.descriptor).toBeLessThanOrEqual(MODULE_RELOAD_DESCRIPTORS + FULL_RELOAD_DESCRIPTORS);
+			expect(afterModule.ownKeys - afterLoad.ownKeys).toBeLessThanOrEqual(MODULE_RELOAD_OWN_KEYS);
+			expect(afterModule.descriptor - afterLoad.descriptor).toBeLessThanOrEqual(MODULE_RELOAD_DESCRIPTORS);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	});
 });

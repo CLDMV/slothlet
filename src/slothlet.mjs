@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T20:19:46-08:00 (1796530786)
+ *	@Last modified time: 2026-12-06T18:29:51-08:00 (1796610591)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4246,8 +4246,12 @@ class Slothlet {
 	 */
 	#releaseReplacedTree(replacedApi) {
 		if (replacedApi === null || replacedApi === undefined) return;
-		// The api root is not itself a node, so a tree walk steps through it by descriptor (which runs no accessor)
-		// and through every node below by its own raw members, which are the nodes and plain values it holds.
+		// Only the api root is stepped through by descriptor (which runs no accessor): it is not itself a node, and
+		// its members are the top-level wrappers the tree holds. Below it the walk descends only into members
+		// resolveWrapper() turns into wrappers, as materialize's collect and releaseReplacedSubtree do — a wrapper's
+		// remaining members are the data it holds, and stepping through those would run a user Proxy's ownKeys and
+		// getOwnPropertyDescriptor traps during the reload and cost a pass over every container in the api, twice
+		// (new tree + old tree), for records only wrappers can hold.
 		const membersOf = (node) => {
 			const members = [];
 			let keys;
@@ -4269,46 +4273,26 @@ class Slothlet {
 			}
 			return members;
 		};
-		// A raw wrapper's members are read off the wrapper itself; the api root is not a wrapper, so its own members
-		// are read through it (by descriptor, which runs no accessor).
 		const kept = new Set();
-		const seenContainers = new Set();
 		const collect = (node) => {
 			const raw = resolveWrapper(node);
-			if (raw !== null && raw !== undefined) {
-				if (!SetMethods.has(kept, raw)) {
-					SetMethods.add(kept, raw);
-					const members = membersOf(raw);
-					for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) collect(ofList[ofIndex]);
-				}
-				return;
-			}
-			if (node === null || node === undefined || (typeof node !== "object" && typeof node !== "function")) return;
-			if (SetMethods.has(seenContainers, node)) return;
-			SetMethods.add(seenContainers, node);
-			const members = membersOf(node);
+			if (raw === null || raw === undefined) return;
+			if (SetMethods.has(kept, raw)) return;
+			SetMethods.add(kept, raw);
+			const members = membersOf(raw);
 			for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) collect(ofList[ofIndex]);
 		};
 		const replaced = new Set();
 		const walk = (node) => {
 			const raw = resolveWrapper(node);
-			if (raw !== null && raw !== undefined) {
-				if (!SetMethods.has(replaced, raw)) {
-					SetMethods.add(replaced, raw);
-					const members = membersOf(raw);
-					for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
-				}
-				return;
-			}
-			if (node === null || node === undefined || (typeof node !== "object" && typeof node !== "function")) return;
-			if (SetMethods.has(seenContainers, node)) return;
-			SetMethods.add(seenContainers, node);
-			const members = membersOf(node);
+			if (raw === null || raw === undefined) return;
+			if (SetMethods.has(replaced, raw)) return;
+			SetMethods.add(replaced, raw);
+			const members = membersOf(raw);
 			for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
 		};
-		collect(this.api);
-		SetMethods.clear(seenContainers);
-		walk(replacedApi);
+		for (let ofIndex = 0, ofList = membersOf(this.api); ofIndex < ofList.length; ofIndex++) collect(ofList[ofIndex]);
+		for (let ofIndex = 0, ofList = membersOf(replacedApi); ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
 		for (const raw of setValues(replaced)) if (!SetMethods.has(kept, raw)) releaseModuleObjectNodes(raw);
 		pruneDeadLeafRefs(this);
 	}
