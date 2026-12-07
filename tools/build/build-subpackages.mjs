@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:18-08:00 (1795869198)
+ *	@Last modified time: 2026-12-06T17:18:47-08:00 (1796606327)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,6 +44,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.dirname(path.dirname(__dirname));
 const packagingDir = path.join(projectRoot, "packaging");
 const outRoot = process.env.SUBPACKAGES_OUT || path.join(projectRoot, "dist-packages");
+// The dist the carve reads — the repo's own build output by default. A scratch build elsewhere (the
+// i18n pack staging builds one when the repo has no dist, #1174) points this at itself, so staging
+// never has to build into the repo's dist/.
+const distRoot = process.env.SUBPACKAGES_DIST || path.join(projectRoot, "dist");
 
 /**
  * Locales that ship inside @cldmv/slothlet itself (en-us is also statically imported there).
@@ -262,9 +266,9 @@ function writeTypesRootIndex(outDir) {
 const RULES = {
 	"slothlet-i18n": {
 		stage(_core, { outDir }) {
-			const srcDir = path.join(projectRoot, "dist", "lib", "i18n", "languages");
+			const srcDir = path.join(distRoot, "lib", "i18n", "languages");
 			if (!fs.existsSync(srcDir)) {
-				throw new Error(`missing ${rel(srcDir)} — run "npm run build:dist" first`);
+				throw new Error(`missing ${rel(srcDir)} — build the dist the carve reads first (the repo's dist/, or the one SUBPACKAGES_DIST names)`);
 			}
 			const langOut = path.join(outDir, "languages");
 			ensureDir(langOut);
