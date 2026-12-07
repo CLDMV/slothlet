@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *		@Last modified time: 2026-12-06T19:24:25-08:00 (1796613865)
+ *				@Last modified time: 2026-12-06T20:36:15-08:00 (1796618175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -90,31 +90,98 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			api = null;
 		});
 
-		it("both loads finish, and the listener runs as the module whose load evaluated the helper", async () => {
+		// The listener's identity is the load that evaluated the helper (a's import reaches it first): it runs with
+		// that load's module as its caller, never as whoever emits. The helper's code is still held to every api file
+		// importing it (docs/PERMISSIONS.md, "A helper file's code"), so the read is allowed only where both a's and
+		// b's rules allow it — an intersection, which only narrows.
+		const rules = (allowB) => [
+			{ caller: "a", target: "probe.**", effect: "allow" },
+			...(allowB ? [{ caller: "b", target: "probe.**", effect: "allow" }] : []),
+			{ caller: "**", target: "probe.**", effect: "deny" }
+		];
+
+		it("a read both importers allow runs, as the evaluating load's module", async () => {
 			api = await slothlet({
 				base: DIR,
 				mode: "lazy",
 				runtime,
 				silent: true,
-				permissions: {
-					mode: "on",
-					policy: "allow",
-					rules: [
-						{ caller: "a", target: "probe.**", effect: "allow" },
-						{ caller: "**", target: "probe.**", effect: "deny" }
-					]
-				}
+				permissions: { mode: "on", policy: "allow", rules: rules(true) }
 			});
 			// a's load starts first, b's right after, and both finish: no MODULE_IMPORT_FAILED from the registration.
 			const pings = [api.a.ping(), api.b.ping()];
 			expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
-			// The listener the helper registered at its top level runs when the bus is fired, as a's module: a's import
-			// reached the helper first, so a's load is the one that evaluated it.
 			await api.a.fire();
 			expect(await api.a.lastRead()).toBe(SECRET);
 		});
+
+		it("a read only a allows is refused, the helper held to b as well, and the caller it reports is a's module", async () => {
+			api = await slothlet({
+				base: DIR,
+				mode: "lazy",
+				runtime,
+				silent: true,
+				permissions: { mode: "on", policy: "allow", rules: rules(false) }
+			});
+			const pings = [api.a.ping(), api.b.ping()];
+			expect(await Promise.all(pings)).toEqual(["pong", "pong"]);
+			await api.a.fire();
+			// The caller the refusal names is a's module — the load that evaluated the helper — not whoever emitted.
+			expect(await api.a.lastRead()).toBe("refused:PERMISSION_DENIED:a");
+		});
 	}
 );
+
+// Lazy must equal eager once a node is loaded (#1182): an eager tree indexes every node it builds at its file the
+// moment it is built, a lazy tree builds its nodes before their file's value and indexes them when the file is
+// known. Once the lazy tree has loaded, every node's index record — the file it is indexed at and the module that
+// built it — reads exactly what the eager tree's does.
+describe("a lazy tree's index equals an eager tree's > live", () => {
+	const PATHS = [
+		"a",
+		"a.ping",
+		"a.fire",
+		"a.lastRead",
+		"b",
+		"b.ping",
+		"probe",
+		"probe.get",
+		"cfg",
+		"cfg.cfg",
+		"cfg.cfg.n",
+		"cfg.cfg.nested",
+		"cfg.cfg.nested.a",
+		"cfg.raw",
+		"cfg.fire",
+		"cfg.lastRead"
+	];
+
+	/**
+	 * What the instance's index reports for every node of the fixture.
+	 * @param {object} api - The api.
+	 * @returns {object} One `{ file, module, path, type }` per api path.
+	 */
+	function indexOf(api) {
+		return Object.fromEntries(
+			PATHS.map((one) => {
+				const report = api.slothlet.node(one);
+				return [one, report ? { file: report.file, module: report.module, path: report.path, type: report.type } : null];
+			})
+		);
+	}
+
+	it("every node's file and module read the same once the lazy tree has loaded", async () => {
+		const eagerApi = await slothlet({ base: DIR, mode: "eager", runtime: "live", silent: true });
+		const lazyApi = await slothlet({ base: DIR, mode: "lazy", runtime: "live", silent: true });
+		// Fully materialize the lazy tree: every leaf called, every value read.
+		await Promise.all([lazyApi.a.ping(), lazyApi.b.ping(), lazyApi.probe.get(), lazyApi.cfg.raw(), lazyApi.a.fire(), lazyApi.cfg.fire()]);
+		await lazyApi.a.lastRead();
+		await lazyApi.cfg.lastRead();
+		expect(indexOf(lazyApi)).toEqual(indexOf(eagerApi));
+		await eagerApi.shutdown();
+		await lazyApi.shutdown();
+	});
+});
 
 describe.each([{ runtime: "async" }, { runtime: "live" }])(
 	"a cold write while two loads of one file are pending > $runtime",

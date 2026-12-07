@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T07:18:39-08:00 (1796570319)
+ *			@Last modified time: 2026-12-06T20:36:15-08:00 (1796618175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5744,6 +5744,17 @@ function registerLeafFile(wrapper, at = undefined) {
 		if (!location) continue;
 		let held = MapMethods.get(files, location);
 		if (!held) MapMethods.set(files, location, (held = new Set()));
+		// A node indexed at its file already is not indexed twice (#1182): a lazy node registers when it materializes
+		// at its file, after its construction built it file-less, and a second reference would hand the same leaf to
+		// the file's readers twice.
+		let indexed = false;
+		for (const existing of setValues(held)) {
+			if (WeakRefMethods.deref(existing) === wrapper) {
+				indexed = true;
+				break;
+			}
+		}
+		if (indexed) continue;
 		SetMethods.add(held, reference);
 		let known = MapMethods.get(paths, location);
 		if (!known) MapMethods.set(paths, location, (known = new Map()));
