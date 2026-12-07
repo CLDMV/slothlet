@@ -4516,8 +4516,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						if (closed()) {
 							// The closing dropped the framework's own inspect member (see dropInspectKey), so a direct module
 							// read of it through the closed view answers what the view reads through; util.inspect consults
-							// the proxy target and does not reach this (#1166).
-							if (prop === INSPECT_KEY) return inspectHook();
+							// the proxy target and does not reach this. One the value holds itself answers as its own: as
+							// data, the hook; as an accessor, the getter runs, as on the plain value (#1166).
+							if (prop === INSPECT_KEY) {
+								const held = Reflect.getOwnPropertyDescriptor(shell, prop);
+								if (held === undefined || "value" in held) return inspectHook();
+							}
 							return Reflect.get(shell, prop, receiver);
 						}
 						if (forked()) {
@@ -5194,8 +5198,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (closed()) {
 						// The closing dropped the framework's own inspect member (see closeShell), so a direct module read of
 						// it through the closed view answers what the view reads through; util.inspect consults the proxy
-						// target and does not reach this (#1166).
-						if (prop === INSPECT_KEY) return inspectHook();
+						// target and does not reach this. One the value holds itself answers as its own: as data, the hook;
+						// as an accessor, the getter runs, as on the plain value (#1166).
+						if (prop === INSPECT_KEY) {
+							const held = Reflect.getOwnPropertyDescriptor(shell, prop);
+							if (held === undefined || "value" in held) return inspectHook();
+						}
 						return Reflect.get(shell, prop, receiver);
 					}
 					if (forked()) return Reflect.get(current(), prop);
