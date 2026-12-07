@@ -175,6 +175,43 @@ export const HELPERS_MOUNT_PARAM = "slothlet_mount";
 const MARKER = "slothlet_instance=";
 
 /**
+ * The resolve context for the delegation to the next hook, with the instance query taken off the referrer's URL
+ * (#1041): a reloaded file's own URL carries the query, and Node's ESM resolve cache keys a resolution on the
+ * referrer's URL, so every generation would leave a referrer entry — and the bare specifiers it resolved — behind
+ * for the process's life. The query names no resolution context the file's own URL does not (the directory is the
+ * same, and the child's own query is propagated below from the caller's context), so the delegation answers under
+ * the file's stable URL. The caller's context as it was is what every check of this hook reads.
+ * @param {object|undefined} context - The resolve context as the caller passed it.
+ * @returns {object|undefined} The context for the delegation.
+ * @private
+ *
+ * @example
+ * nextResolve(specifier, stripResolveParent(context));
+ */
+function stripResolveParent(specifier, context) {
+	// Only a bare specifier is delegated under the referrer's own, query-free URL: a relative one is resolved
+	// against the referrer as it was, because the copy the loader makes of a helper names the module the helper
+	// is loaded for through the referrer's query, and that attribution is not the resolution's to rewrite
+	// (#1041: the growth the strip removes was bare specifiers — the built-ins and slothlet's own entries a
+	// reloaded file imports — measured at one entry per reloaded file per generation).
+	const parentURL = context?.parentURL;
+	if (
+		typeof parentURL !== "string" ||
+		!StringMethods.includes(parentURL, MARKER) ||
+		StringMethods.startsWith(specifier, ".") ||
+		StringMethods.startsWith(specifier, "/") ||
+		StringMethods.startsWith(specifier, "file:")
+	)
+		return context;
+	const cut = StringMethods.indexOf(parentURL, "?");
+	// Unreachable: a URL carrying the marker carries it as a query, so the cut always finds one. Kept so a
+	// referrer that reaches here without a query is delegated to as it was.
+	/* v8 ignore if */
+	if (cut === -1) return context;
+	return { ...context, parentURL: StringMethods.slice(parentURL, 0, cut) };
+}
+
+/**
  * Flag marking the hooks as registered on a registry a caller passed to {@link installInstanceImportHooks}.
  * @type {symbol}
  * @private
@@ -4860,7 +4897,7 @@ const HOOKS = Objects.freeze({
 			return { url: specifier, format: "module", shortCircuit: true };
 		}
 		refuseCodeImport(specifier, context?.parentURL ?? null, context?.conditions);
-		const next = nextResolve(specifier, context);
+		const next = nextResolve(specifier, stripResolveParent(specifier, context));
 		refuseInternalImport(specifier, context, next);
 		refuseLeafImport(context, next);
 		const resolved = applyToResult(specifier, context, next);
