@@ -416,7 +416,9 @@ function runtimeValueType(value, apiPath, context, ancestors) {
  * @private
  */
 function isPlainObject(value) {
-	if (typeof value !== "object" || value === null) return false;
+	// A value that passes the object check here is always truthy, so `!value` covers `undefined` and
+	// `null` together with the non-objects.
+	if (!value || typeof value !== "object") return false;
 	const prototype = Objects.getPrototypeOf(value);
 	return prototype === Objects.prototype || prototype === null;
 }
