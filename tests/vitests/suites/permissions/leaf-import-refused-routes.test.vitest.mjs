@@ -232,14 +232,23 @@ describe.each(CONFIGS)("Permissions > a leaf file stays refused by every route >
 	it("refuses a static import with a query string again after api.slothlet.reload()", async () => {
 		const built = await outcome(() => slothlet(options(config, path.join(CASES, "query-static"))));
 		if (config.mode === "eager") {
-			expect(built.refused).toBeTruthy();
+			expect(built.refused, "the eager build fails with the refusal as a cause").toBeTruthy();
+			expect(built.top).toBe("MODULE_IMPORT_FAILED");
+			expectNames(built.refused, "query-static/importer/run.mjs", "query-static/target/t.mjs");
 			return;
 		}
 		api = built.value;
 		expect((await outcome(() => api.importer.run())).refused).toBeTruthy();
 		const reloaded = await outcome(() => api.slothlet.reload());
-		if (reloaded.refused) return;
-		expect((await outcome(() => api.importer.run())).refused).toBeTruthy();
+		if (reloaded.refused) {
+			expect(["MODULE_IMPORT_FAILED", REFUSED], "the reload fails with the refusal as a cause").toContain(reloaded.top);
+			expectNames(reloaded.refused, "query-static/importer/run.mjs", "query-static/target/t.mjs");
+		} else {
+			expect(reloaded.code, "the reload throws nothing but the refusal").toBeUndefined();
+		}
+		const called = await outcome(() => api.importer.run());
+		expect(called.refused, "the import is refused after the reload").toBeTruthy();
+		expectNames(called.refused, "query-static/importer/run.mjs", "query-static/target/t.mjs");
 	});
 
 	it("lets a leaf import a lib file after a reload", async () => {
