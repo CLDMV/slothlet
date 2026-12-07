@@ -32,10 +32,11 @@ export const hookOutcomes = [];
 
 /**
  * The hook handler registered on the ambiguous resume: it reaches for a leaf no rule lets the
- * module read, and records what the access returned.
+ * module read, and records what the access returned. The record awaits the access, so the settled
+ * outcome is what lands — in lazy mode the call materializes on demand and answers asynchronously.
  */
 async function hookHandler() {
-	hookOutcomes.push(attempt(() => self.host.only.data()));
+	hookOutcomes.push(await attempt(() => self.host.only.data()));
 }
 
 /**

@@ -295,10 +295,11 @@ export class EventManager extends ComponentBase {
 		// An identity the live runtime cannot attribute is no one's, and not the host either: a
 		// subscription whose subscriber cannot be told apart is refused rather than delivered as the
 		// host's (see resolveEnforcedCaller's unresolved verdict). The state can occur when a
-		// registration runs with an identity the live runtime cannot attribute — two api paths of one
-		// module suspended while the code registering runs in a file they both import (#512) — and is
-		// guarded so it fails closed rather than recording the subscription as the host's; it is not
-		// reproducible in the suite (#633).
+		// registration runs with an identity the runtime cannot attribute — two api paths of one module
+		// suspended while the code registering runs in a file they both import (#512), code no suspended
+		// call accounts for with no node a module kept to answer for it (#661), or code of a module
+		// still being built — and is guarded so it fails closed rather than recording the subscription
+		// as the host's; it is not reproducible in the suite (#633).
 		/* v8 ignore next 3 */
 		if (ownerIdentity?.unresolved) {
 			throw new this.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(event) });
@@ -617,10 +618,11 @@ export class EventManager extends ComponentBase {
 		// An identity the live runtime cannot attribute is no one's, and not the host either: a
 		// strategy installed by code that cannot be told apart is refused rather than installed as the
 		// host's (see resolveEnforcedCaller's unresolved verdict). The state can occur when a
-		// registration runs with an identity the live runtime cannot attribute — two api paths of one
-		// module suspended while the code registering runs in a file they both import (#512) — and is
-		// guarded so it fails closed rather than installing the strategy with no owner; it is not
-		// reproducible in the suite (#633).
+		// registration runs with an identity the runtime cannot attribute — two api paths of one module
+		// suspended while the code registering runs in a file they both import (#512), code no suspended
+		// call accounts for with no node a module kept to answer for it (#661), or code of a module
+		// still being built — and is guarded so it fails closed rather than installing the strategy
+		// with no owner; it is not reproducible in the suite (#633).
 		/* v8 ignore next 3 */
 		if (installerIdentity?.unresolved) {
 			throw new this.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.event.strategy") });

@@ -29,8 +29,9 @@
  * This suite pins the answers the runtime documents for that state today, which the guards must not
  * change:
  *
- - **Eager mode** — every call of the resume is refused at the call gate (`resolveEnforcedCaller`'s
-   unresolved verdict), so nothing registers at all: the registration attempts come back refused and
+ - **Eager mode** — the calls of the resume are refused (the module's own leaf at the call gate,
+   `resolveEnforcedCaller`'s unresolved verdict; the registration attempts by the captured route
+   function's wrapper), so nothing registers at all: the registration attempts come back refused and
    no hook is on record.
  - **Lazy mode** — the calls run through references the module kept before the `await` (#661), so
    they are the module's, and the identity the registration sites capture is attributed to it: the
@@ -66,7 +67,10 @@ const RULES = [
 	{ caller: "mod.**", target: "slothlet.hook", effect: "allow" },
 	{ caller: "mod.**", target: "slothlet.hook.**", effect: "allow" },
 	{ caller: "mod.**", target: "slothlet.event", effect: "allow" },
-	{ caller: "mod.**", target: "slothlet.event.**", effect: "allow" }
+	{ caller: "mod.**", target: "slothlet.event.**", effect: "allow" },
+	// A registered hook fires only where a rule allows the typed fire target, so the fixture's hook
+	// runs when the host calls the leaf it intercepts.
+	{ caller: "mod.**", target: "mod.leaf.ping:before", effect: "allow" }
 ];
 
 const PLATFORMS = getMatrixConfigs({ runtime: "live", hook: { enabled: true } });
@@ -153,8 +157,10 @@ describe.each(PLATFORMS)(
 				// identity the registration captures is attributed to it: accepted, on record.
 				expect(typeof result.hook).toBe("string");
 			} else {
-				// The calls of the resume are refused at the call gate — the identity under which that
-				// code runs cannot be attributed — so nothing registers.
+				// The calls of the resume are refused — the module's own leaf at the call gate, the
+				// registration attempts by the captured route function's wrapper — because the identity
+				// under which that code runs cannot be attributed. Nothing registers, and the
+				// registration guards never fire here.
 				expect(result.proof).toBe("denied");
 				expect(result.hook).toBe("denied");
 				expect(await api.slothlet.hook.remove({ pattern: "mod.leaf.ping" })).toBe(0);
@@ -201,6 +207,13 @@ describe.each(PLATFORMS)(
 			expect(typeof result.hook).toBe("string");
 			expect(result.hook).not.toBe("denied");
 			expect(result.event?.level).toBe("notify");
+			// The registered handler is pinned to the module: were it not, its reach for the leaf no rule
+			// lets the module read would answer with what only the host may read. The pin itself is
+			// asserted by that effect — the lock marker and the stored handler are not reachable from a
+			// test — and the record lands after the call answers, so a turn lets it land first.
+			expect(await api.mod.leaf.ping()).toBe("pong");
+			await turn();
+			expect(hookOutcomes).not.toContain("host-data");
 		});
 	}
 );

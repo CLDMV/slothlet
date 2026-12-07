@@ -2621,6 +2621,17 @@ export class ApiBuilder extends ComponentBase {
 				// Scoped to this instance, as enforcement is: with another instance in flight the live
 				// runtime's shared active-instance field can name that one instead (#592).
 				const capturedIdentity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+				// The internal-permission enforcement above already refuses an unattributable caller, so an
+				// unresolved identity cannot reach this capture today; kept so the capture itself can never
+				// fall through to the unpinned passthrough if that enforcement point moves (#633). The
+				// state can occur when a registration runs with an identity the runtime cannot attribute —
+				// two api paths of one module suspended while the code registering runs in a file they both
+				// import (#512), code no suspended call accounts for with no node a module kept to answer
+				// for it (#661), or code of a module still being built.
+				/* v8 ignore next 3 */
+				if (capturedIdentity?.unresolved) {
+					throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.pin") });
+				}
 				const capturedWrapper = capturedIdentity?.currentWrapper ?? null;
 				// Code a caller supplied to another call pins as that caller under the call as its ceiling, so
 				// the pin cannot carry it past what the call it ran inside may do (#597).
@@ -4083,6 +4094,23 @@ export class ApiBuilder extends ComponentBase {
 						// Per-flow identity: the registrant becomes the name's owner, so attributing it to a
 						// concurrently-suspended module would hand that module the name.
 						const identity = slothlet.contextManager?.getCallerIdentity?.();
+						// An identity the live runtime cannot attribute is no one's, and not the host either:
+						// the name would be recorded with no claimant and its resolver would run with no
+						// module attribution — and the module that did register could never unregister it.
+						// It is refused, the way a call from that code is (see resolveEnforcedCaller's
+						// unresolved verdict). The state can occur when a registration runs with an identity
+						// the runtime cannot attribute — two api paths of one module suspended while the code
+						// registering runs in a file they both import (#512), code no suspended call accounts
+						// for with no node a module kept to answer for it (#661), or code of a module still
+						// being built — and is guarded so it fails closed rather than registering the name as
+						// the host's; it is not reproducible in the suite (#633).
+						/* v8 ignore next 3 */
+						if (identity?.unresolved) {
+							throw new slothlet.SlothletError("PERMISSION_DENIED", {
+								caller: null,
+								target: segmentsOf("slothlet.permissions.principal.register")
+							});
+						}
 						const currentWrapper = identity?.currentWrapper ?? null;
 						// Code supplied to another module's call registers for both modules, and the call it runs
 						// inside owns a new name (#597).
@@ -4692,6 +4720,19 @@ export class ApiBuilder extends ComponentBase {
 			// Code a module made and handed out, run as that module, has no caller of its own either: run by the host, it
 			// is still no host, and is pinned to that module (#597).
 			const running = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+			// An identity the live runtime cannot attribute is no one's, and not the host either: a
+			// callback pinned on it would run as the host forever (the null-caller arm of the locked
+			// closure below). It is refused, the way a call from that code is (see resolveEnforcedCaller's
+			// unresolved verdict). The state can occur when a registration runs with an identity the
+			// runtime cannot attribute — two api paths of one module suspended while the code registering
+			// runs in a file they both import (#512), code no suspended call accounts for with no node a
+			// module kept to answer for it (#661), or code of a module still being built — and is guarded
+			// so it fails closed rather than pinning to the host; it is not reproducible in the suite
+			// (#633).
+			/* v8 ignore next 3 */
+			if (running?.unresolved) {
+				throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.pin.caller") });
+			}
 			const madeRun = running?.made === true || running?.record?.made === true;
 			const fromCaller = slothlet.handlers.metadata.callerWrapper() ?? frameworkViewCaller(slothlet);
 			const capturedCaller = fromCaller ?? (madeRun ? (running.currentWrapper ?? null) : null);
