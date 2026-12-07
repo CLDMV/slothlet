@@ -2627,9 +2627,9 @@ export class ApiBuilder extends ComponentBase {
 				// state can occur when a registration runs with an identity the runtime cannot attribute —
 				// two api paths of one module suspended while the code registering runs in a file they both
 				// import (#512), code no suspended call accounts for with no node a module kept to answer
-				// for it (#661), or code of a module still being built.
+				// for it (#661), or code of a module still being built. Under permissions mode "disabled" it steps aside: nothing is checked there.
 				/* v8 ignore next 3 */
-				if (capturedIdentity?.unresolved) {
+				if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && capturedIdentity?.unresolved) {
 					throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.pin") });
 				}
 				const capturedWrapper = capturedIdentity?.currentWrapper ?? null;
@@ -3784,8 +3784,23 @@ export class ApiBuilder extends ComponentBase {
 							if (!permissionManager?.removeEventRule) {
 								throw new slothlet.SlothletError("PERMISSION_MANAGER_NOT_AVAILABLE", {});
 							}
+							const removalIdentity = slothlet.contextManager?.getCallerIdentity?.();
+							// An identity the live runtime cannot attribute is no one's, and not the host
+							// either: the removal would be decided with no claimant, which removes for the
+							// host — more privileged than any registration. It is refused, the way a call
+							// from that code is (see resolveEnforcedCaller's unresolved verdict). The state
+							// can occur when the removal runs with an identity the runtime cannot attribute
+							// — two api paths of one module suspended while the code removing runs in a file
+							// they both import (#512), code no suspended call accounts for with no node a
+							// module kept to answer for it (#661), or code of a module still being built —
+							// and is guarded so it fails closed rather than removing as the host; it is not
+							// reproducible in the suite (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
+							/* v8 ignore next 3 */
+							if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && removalIdentity?.unresolved) {
+								throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.event.rules.remove") });
+							}
 							// Code supplied to another module's call removes for both modules (#597).
-							const callerModuleID = runtime_ownerModuleIDs(slothlet.contextManager?.getCallerIdentity?.());
+							const callerModuleID = runtime_ownerModuleIDs(removalIdentity);
 							permissionManager.assertModuleEventRuleRemoval(ruleId);
 							const result = slothlet.handlers.permissionManager.removeEventRule(ruleId, callerModuleID);
 							if (result)
@@ -4034,8 +4049,26 @@ export class ApiBuilder extends ComponentBase {
 						// Per-flow identity: this moduleID decides whether the caller owns the rule it is
 						// removing, so attributing it to a concurrently-suspended module would let one
 						// module drop another's rule.
+						const removalIdentity = slothlet.contextManager?.getCallerIdentity?.();
+						// An identity the live runtime cannot attribute is no one's, and not the host either:
+						// the removal would be decided with no claimant, which removes for the host — more
+						// privileged than any registration. It is refused, the way a call from that code is
+						// (see resolveEnforcedCaller's unresolved verdict). The state can occur when the
+						// removal runs with an identity the runtime cannot attribute — two api paths of one
+						// module suspended while the code removing runs in a file they both import (#512),
+						// code no suspended call accounts for with no node a module kept to answer for it
+						// (#661), or code of a module still being built — and is guarded so it fails closed
+						// rather than removing as the host; it is not reproducible in the suite
+						// (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
+						/* v8 ignore next 3 */
+						if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && removalIdentity?.unresolved) {
+							throw new slothlet.SlothletError("PERMISSION_DENIED", {
+								caller: null,
+								target: segmentsOf("slothlet.permissions.rules.remove")
+							});
+						}
 						// Code supplied to another module's call removes for both modules (#597).
-						const callerModuleID = runtime_ownerModuleIDs(slothlet.contextManager?.getCallerIdentity?.());
+						const callerModuleID = runtime_ownerModuleIDs(removalIdentity);
 						// Module code removes only the rules it could add (#625).
 						permissionManager.assertModuleRuleRemoval(ruleId);
 						const result = slothlet.handlers.permissionManager.removeRule(ruleId, callerModuleID);
@@ -4102,10 +4135,11 @@ export class ApiBuilder extends ComponentBase {
 						// the runtime cannot attribute — two api paths of one module suspended while the code
 						// registering runs in a file they both import (#512), code no suspended call accounts
 						// for with no node a module kept to answer for it (#661), or code of a module still
-						// being built — and is guarded so it fails closed rather than registering the name as
-						// the host's; it is not reproducible in the suite (#633).
+						// being built — and is guarded so it fails closed rather than registering the name
+						// as the host's; it is not reproducible in the suite (#633). Under permissions mode
+						// "disabled" it steps aside: nothing is checked there.
 						/* v8 ignore next 3 */
-						if (identity?.unresolved) {
+						if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && identity?.unresolved) {
 							throw new slothlet.SlothletError("PERMISSION_DENIED", {
 								caller: null,
 								target: segmentsOf("slothlet.permissions.principal.register")
@@ -4728,9 +4762,9 @@ export class ApiBuilder extends ComponentBase {
 			// runs in a file they both import (#512), code no suspended call accounts for with no node a
 			// module kept to answer for it (#661), or code of a module still being built — and is guarded
 			// so it fails closed rather than pinning to the host; it is not reproducible in the suite
-			// (#633).
+			// (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
 			/* v8 ignore next 3 */
-			if (running?.unresolved) {
+			if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && running?.unresolved) {
 				throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.pin.caller") });
 			}
 			const madeRun = running?.made === true || running?.record?.made === true;

@@ -299,9 +299,9 @@ export class EventManager extends ComponentBase {
 		// suspended while the code registering runs in a file they both import (#512), code no suspended
 		// call accounts for with no node a module kept to answer for it (#661), or code of a module
 		// still being built — and is guarded so it fails closed rather than recording the subscription
-		// as the host's; it is not reproducible in the suite (#633).
+		// as the host's; it is not reproducible in the suite (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
 		/* v8 ignore next 3 */
-		if (ownerIdentity?.unresolved) {
+		if (this.slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && ownerIdentity?.unresolved) {
 			throw new this.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(event) });
 		}
 		const ownerWrapper = ownerIdentity?.currentWrapper ?? null;
@@ -622,9 +622,9 @@ export class EventManager extends ComponentBase {
 		// suspended while the code registering runs in a file they both import (#512), code no suspended
 		// call accounts for with no node a module kept to answer for it (#661), or code of a module
 		// still being built — and is guarded so it fails closed rather than installing the strategy
-		// with no owner; it is not reproducible in the suite (#633).
+		// with no owner; it is not reproducible in the suite (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
 		/* v8 ignore next 3 */
-		if (installerIdentity?.unresolved) {
+		if (this.slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && installerIdentity?.unresolved) {
 			throw new this.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.event.strategy") });
 		}
 		const installer = installerIdentity?.currentWrapper ?? null;

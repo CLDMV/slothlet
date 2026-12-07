@@ -668,9 +668,9 @@ export class HookManager extends ComponentBase {
 		// accounts for with no node a module kept to answer for it (#661), or code of a module still
 		// being built — and is guarded
 		// so it fails closed rather than recording the hook as the host's; it is not reproducible in
-		// the suite (#633).
+		// the suite (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
 		/* v8 ignore next 3 */
-		if (ownerIdentity?.unresolved) {
+		if (this.slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && ownerIdentity?.unresolved) {
 			throw new this.slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(`${pattern}:${type}`) });
 		}
 		const ownerWrapper = ownerIdentity?.currentWrapper ?? null;
@@ -934,9 +934,9 @@ export class HookManager extends ComponentBase {
 		// suspended while the code registering runs in a file they both import (#512), code no suspended
 		// call accounts for with no node a module kept to answer for it (#661), or code of a module
 		// still being built — and is guarded so it fails closed rather than pinning to nothing; it is
-		// not reproducible in the suite (#633).
+		// not reproducible in the suite (#633). Under permissions mode "disabled" it steps aside: nothing is checked there.
 		/* v8 ignore next 3 */
-		if (capturedIdentity?.unresolved) {
+		if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && capturedIdentity?.unresolved) {
 			throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf("slothlet.hook.on") });
 		}
 		const capturedWrapper = capturedIdentity?.currentWrapper ?? null;

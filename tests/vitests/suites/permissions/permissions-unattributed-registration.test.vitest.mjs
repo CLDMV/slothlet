@@ -217,5 +217,20 @@ describe.each(PLATFORMS)(
 			await turn();
 			expect(hookOutcomes).not.toContain("host-data");
 		});
+
+		it('answers registrations unchanged under permissions mode "disabled"', async () => {
+			// Nothing is checked under the mode (PERMISSIONS.md), so the guards step aside: the host's
+			// registration and the module's attributed registration behave exactly as they do with the
+			// system on.
+			api = await slothlet({ ...config, base: BASE, silent: true, permissions: { mode: "disabled" } });
+			const hostHook = await api.slothlet.hook.on("mod.leaf.ping:before", () => {});
+			expect(typeof hostHook).toBe("string");
+			const result = await api.mod.activate("control");
+			expect(typeof result.hook).toBe("string");
+			expect(result.hook).not.toBe("denied");
+			// Nothing checks under the mode, so the subscription is answered "allow" — the mode's own
+			// documented level, not the rules' "notify".
+			expect(result.event?.level).toBe("allow");
+		});
 	}
 );
