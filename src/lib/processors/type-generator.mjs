@@ -248,8 +248,17 @@ function describeMembers(value, apiPath, context, ancestors, runtime = false) {
 	if (!value || (typeof value !== "object" && typeof value !== "function")) {
 		return [];
 	}
-	if (SetMethods.has(ancestors, value)) return [];
-	SetMethods.add(ancestors, value);
+	// A node is guarded by what it is AND by the value a wrapper fronts for it. A cycle can reach the
+	// walk again through a fresh wrapper at every level (an array holding itself: each level's read of
+	// the element builds a new wrapper, so the wrapper identity never repeats and only the fronted value
+	// does — #1169), so the guard keys on both.
+	const guarded = cycleGuardKeys(value);
+	for (let ofIndex = 0; ofIndex < guarded.length; ofIndex++) {
+		if (SetMethods.has(ancestors, guarded[ofIndex])) return [];
+	}
+	for (let ofIndex = 0; ofIndex < guarded.length; ofIndex++) {
+		SetMethods.add(ancestors, guarded[ofIndex]);
+	}
 	try {
 		const members = [];
 		for (let ofIndex = 0, ofList = Objects.keys(value); ofIndex < ofList.length; ofIndex++) {
@@ -264,8 +273,25 @@ function describeMembers(value, apiPath, context, ancestors, runtime = false) {
 		}
 		return members;
 	} finally {
-		SetMethods.delete(ancestors, value);
+		for (let ofIndex = 0; ofIndex < guarded.length; ofIndex++) {
+			SetMethods.delete(ancestors, guarded[ofIndex]);
+		}
 	}
+}
+
+/**
+ * The values a cycle guard keys a node on: the node itself, plus the value a wrapper fronts for it when
+ * that is a different object.
+ * @param {*} value - The node (the api root, a member read through the api, or a plain value).
+ * @returns {Array<*>} The guard keys (one or two).
+ * @private
+ *
+ * @example
+ * cycleGuardKeys(api.loop.items); // [itemsWrapperProxy, theExportedArray]
+ */
+function cycleGuardKeys(value) {
+	const fronted = resolveWrapper(value)?.____slothletInternal?.impl;
+	return fronted != null && fronted !== value ? [value, fronted] : [value];
 }
 
 /**
@@ -376,13 +402,15 @@ function runtimeValueType(value, apiPath, context, ancestors) {
 			return "symbol";
 	}
 	if (Arrays.isArray(value)) {
-		// An array holding itself: reading its element through the live api overflows in the wrapper's
-		// apiPath chain before the walk reaches here (a pre-existing wrapper recursion, on the unmodified
-		// branch too), so no composed api reaches this guard today. It is defensive for a tree composed by
-		// another road.
-		/* v8 ignore next */
-		if (SetMethods.has(ancestors, value)) return "unknown";
-		SetMethods.add(ancestors, value);
+		// An array holding itself: the walk reaches it again through a fresh element wrapper at every
+		// level, so the guard keys on the array the wrapper fronts as well as on the wrapper (#1169).
+		const guarded = cycleGuardKeys(value);
+		for (let ofIndex = 0; ofIndex < guarded.length; ofIndex++) {
+			if (SetMethods.has(ancestors, guarded[ofIndex])) return "unknown";
+		}
+		for (let ofIndex = 0; ofIndex < guarded.length; ofIndex++) {
+			SetMethods.add(ancestors, guarded[ofIndex]);
+		}
 		try {
 			// An element the declaration can name with a single-line type is kept (a primitive, an array of
 			// primitives); a plain object renders across lines, which a union cannot carry, so it is
@@ -400,7 +428,9 @@ function runtimeValueType(value, apiPath, context, ancestors) {
 			const union = ArrayMethods.join(setToArray(kinds), " | ");
 			return kinds.size === 1 ? `${union}[]` : `(${union})[]`;
 		} finally {
-			SetMethods.delete(ancestors, value);
+			for (let ofIndex = 0; ofIndex < guarded.length; ofIndex++) {
+				SetMethods.delete(ancestors, guarded[ofIndex]);
+			}
 		}
 	}
 	if (isPlainObject(value)) {
