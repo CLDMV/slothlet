@@ -26,6 +26,7 @@ import { internals as schedulerContextInternals } from "#helpers/scheduler-conte
 import { combineCeilings, internals as trustedRootInternals } from "#handlers/trusted-root";
 import {
 	forgetInstanceWeakly,
+	GENERATION_RECORD,
 	holdInstanceWeakly,
 	holdRunWorkOnce,
 	releaseWhenCollected,
@@ -1067,7 +1068,7 @@ export class LiveContextManager {
 					// instance's shutdown to release (see releaseModuleLoadStores).
 					if (held !== undefined) trackStampedStore(held);
 					// Until it settles, the promise is work of the run it was made in (see holdRunWork).
-					if (held !== undefined && manager.#countingWork) countPromise(promise, held[RUN_COPY]);
+					if (held !== undefined && manager.#countingWork) countPromise(promise, held[RUN_COPY] ?? held[GENERATION_RECORD]);
 					if (manager.#flowStarterInstances === 0) {
 						// One record per store, shared by its promises: it never changes.
 						promiseFlow.stamp(promise, held === undefined ? flow : (held.__promiseRecord ??= { flow, starter: null, store: held }));
@@ -2313,7 +2314,16 @@ export class LiveContextManager {
 			if (this.#nothingToPin()) return null;
 			const active = this.tryGetContext();
 			const store = active ? this.#flowStoreOf(active) : active;
-			return store ? holdRunWorkOnce(store[RUN_COPY]) : null;
+			// Work in a run's store is the run's (see RUN_COPY); a file's top level registers with no store of its own
+			// while its load runs, and its work is that load's generation's (see GENERATION_RECORD) — a reload that
+			// replaces the load drains it once nothing of its generation holds on (#1041).
+			if (store) {
+				if (store[RUN_COPY] !== undefined) return holdRunWorkOnce(store[RUN_COPY]);
+				if (store[GENERATION_RECORD] !== undefined) return holdRunWorkOnce(store[GENERATION_RECORD]);
+			}
+			const loading = SetMethods.size(this.#loads) === 0 ? null : loadOnStack(this.#loads);
+			const generation = loading === null ? null : loading[GENERATION_RECORD];
+			return generation === null || generation === undefined ? null : holdRunWorkOnce(generation);
 		};
 		// The run record of the run() / scope() running now, for work that starts later than it is registered (an
 		// observer counts from its first observe(), see holdForCurrentFlow in helpers/caller-pinning).
@@ -2321,7 +2331,12 @@ export class LiveContextManager {
 			if (this.#nothingToPin()) return null;
 			const active = this.tryGetContext();
 			const store = active ? this.#flowStoreOf(active) : active;
-			return store ? (store[RUN_COPY] ?? null) : null;
+			if (store) {
+				if (store[RUN_COPY] !== undefined) return store[RUN_COPY];
+				if (store[GENERATION_RECORD] !== undefined) return store[GENERATION_RECORD];
+			}
+			const loading = SetMethods.size(this.#loads) === 0 ? null : loadOnStack(this.#loads);
+			return loading === null ? null : (loading[GENERATION_RECORD] ?? null);
 		};
 		pinOne.many = pinMany;
 		pinOne.forResult = forResult;
@@ -2685,6 +2700,10 @@ export class LiveContextManager {
 	 */
 	runModuleLoad(loading, fn) {
 		SetMethods.add(this.#loads, loading);
+		// The load's evaluation and everything its code starts is the load generation's work: the promise hooks run from
+		// here, so the first promise of it is counted (the run-watcher keeps them on while the record holds work, and
+		// the record's own end stops them again) (#1041).
+		this.#countRunWork(true);
 		let result;
 		try {
 			result = fn();

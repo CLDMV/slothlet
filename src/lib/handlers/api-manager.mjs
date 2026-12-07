@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T23:28:58-08:00 (1796542138)
+ *	@Last modified time: 2026-12-06T22:21:08-08:00 (1796624468)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -99,6 +99,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
+import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
 const {
 	resolveWrapper,
@@ -6267,6 +6268,9 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	async _reloadByModuleID(moduleID, { forceReplace = true, reloadGroup = null } = {}) {
+		// The reload starts a new generation for this module's loads: they are told apart from the loads this build
+		// makes, by the count this bump starts (#1041).
+		this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
 		if (!cacheManager) {
 			throw new this.SlothletError("CACHE_MANAGER_NOT_AVAILABLE", {
@@ -7855,6 +7859,9 @@ export class ApiManager extends ComponentBase {
 		if (this.slothlet) {
 			pruneDeadLeafRefs(this.slothlet);
 			pruneDeadFunctionNodes(this.slothlet);
+			// The loads the module reload replaced are a generation of their own now: the ones nothing holds on drain
+			// at once, the rest when their own work ends (#1041).
+			this.slothlet[GENERATION_REPLACED](moduleID);
 		}
 	}
 }
