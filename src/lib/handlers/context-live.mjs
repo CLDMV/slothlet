@@ -2033,6 +2033,12 @@ export class LiveContextManager {
 		// frames than that between an access and the code that started it. The stack is read further out, and when
 		// that still reaches the end of nothing the access is refused.
 		if (answer === CUT_OFF) answer = walk(capture(FAR_FRAMES), true);
+		// A text stack an engine cuts short of the budget it was given does not report itself as cut: Firefox stops
+		// its own capture a few frames before the budget on a stack that resumes across `await`s, so fewer frames
+		// arrive than were asked for and `truncated` reads false. Such a trace places nothing not because the host
+		// is running but because the module's frame was never read; the capture that placed the call is the stack at
+		// this same point, so it is read to its end before the host is concluded (#690).
+		if (answer === null) answer = walk(capture(FAR_FRAMES), true);
 		return answer === CUT_OFF ? AMBIGUOUS : answer;
 	}
 
