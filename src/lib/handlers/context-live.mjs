@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T03:23:41-08:00 (1796729021)
+ *	@Last modified time: 2026-12-08T03:48:20-08:00 (1796730500)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2004,8 +2004,11 @@ export class LiveContextManager {
 			// The chain a load apart started on outlives the frame that started it: the load was triggered inside a call
 			// that has since returned (a read it made that waits for the load), and a text stack keeps that frame on the
 			// resumed job's chain without marking it, so it places as running code. While a load apart is in flight, a
-			// placed frame that names a waiting call is that chain's, not a runner's: the baseline answers (#776).
-			if (this.#apartLoads > 0 && syncEnded && running.length) {
+			// placed frame that names a waiting call is that chain's, not a runner's: the baseline answers. A call that
+			// really resumed places its own frames too (it is in flight, waiting or running), and those are awaiting
+			// placements — with none, nothing on the stack is a resumed call's, so the placement can only be the
+			// chain's (#776).
+			if (this.#apartLoads > 0 && syncEnded && running.length && !awaiting.length) {
 				let chain = true;
 				for (let ofIndex = 0, ofList = running; ofIndex < ofList.length; ofIndex++)
 					if (!ofList[ofIndex].matches.length) {
