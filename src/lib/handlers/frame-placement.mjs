@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T09:44:23+00:00 (1796723063)
+ *	@Last modified time: 2026-12-08T11:27:30+00:00 (1796729250)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -716,7 +716,15 @@ export function textFrames(text, limit) {
 		if (StringMethods.endsWith(trimmed, "@[native code]")) continue;
 		// JavaScriptCore's compiled code: a frame with no location.
 		const unlocated = !StringMethods.startsWith(trimmed, "at ") && StringMethods.endsWith(trimmed, "@");
-		const frame = unlocated ? { head: StringMethods.slice(trimmed, 0, -1), path: "" } : parseStackFrame(line);
+		// A bare `@` with neither name nor location is a native frame the engine shows for construction work of
+		// its own (WebKit writes the construction of a derived `Function` subclass so, #690): it runs on behalf of
+		// the frame further out, like any built-in, and carries nothing a definer can be told from.
+		const frame =
+			unlocated && StringMethods.trim(StringMethods.slice(trimmed, 0, -1)) === ""
+				? null
+				: unlocated
+					? { head: StringMethods.slice(trimmed, 0, -1), path: "" }
+					: parseStackFrame(line);
 		if (frame) {
 			// SpiderMonkey marks an async frame with an `Async*` prefix (a call resumed after an await) or an
 			// `async*` one (an async function's own frame) where V8 writes `at async`. The marker is taken off
