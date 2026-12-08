@@ -3182,8 +3182,13 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	};
 	Reflect.defineProperty(shadow, util.inspect.custom, {
 		__proto__: null,
-		// Called by hand, with none of inspect's arguments, it shows the node as `util.inspect` would.
-		value: (depth, options, inspect = util.inspect) => inspect(shown(), depth === undefined ? { ...options } : { ...options, depth }),
+		// Called by hand, with none of inspect's arguments, it shows the node as `util.inspect` would. A node
+		// the closing closed prints wrapped, as Node shows a hook-less proxy's target (#1192) — over what the
+		// reader may read of it, member by member, as before; the child's own shell is not this reader's.
+		value: (depth, options, inspect = util.inspect) =>
+			Reflect.isExtensible(child)
+				? inspect(shown(), depth === undefined ? { ...options } : { ...options, depth })
+				: inspect(new NativeProxy(shown(), {}), depth === undefined ? { ...options } : { ...options, depth }),
 		configurable: true
 	});
 	// What the view hands out for a member it read: terminal data read-gated against the reader, a child node as its
