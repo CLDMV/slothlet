@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T07:31:00-08:00 (1796743860)
+ *	@Last modified time: 2026-12-08T10:35:53-08:00 (1796754953)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -871,6 +871,17 @@ export class LiveContextManager {
 	 * @type {Map<string, Set<object>>}
 	 */
 	#loadApartsByFamily = new Map();
+
+	/**
+	 * The flow stores of the loads apart (see {@link LiveContextManager#runLoadApart}) running now, each with the module
+	 * whose files its load is loading. Membership is the mark itself: a store in here is a load apart's flow, and its
+	 * code reads as its `definer` under no caller (see {@link LiveContextManager#loadApartEntry}). The manager's own
+	 * state, not a field on the store — a store is the framework's record of a flow, and no framework name belongs on
+	 * the surface a consumer can reach. A load that settles takes its store out (see {@link LiveContextManager#runLoadApart});
+	 * one that never settles is collected with its store.
+	 * @type {WeakMap<object, {definer: object|null}>}
+	 */
+	#loadAparts = new WeakMap();
 
 	/**
 	 * Counts every change to any store's suspended calls, so the candidates read from a set of them are made again only
@@ -3046,7 +3057,7 @@ export class LiveContextManager {
 		const flow = this.#activeID;
 		if (flow === null) return null;
 		const store = MapMethods.get(this.instances, flow);
-		return store !== undefined && store.__loadApartFlow === true ? store : null;
+		return store !== undefined && WeakMapMethods.has(this.#loadAparts, store) ? store : null;
 	}
 
 	/**
@@ -3069,7 +3080,7 @@ export class LiveContextManager {
 		if (active === undefined) return null;
 		const family = active.parentInstanceID ?? active.instanceID;
 		const loads = MapMethods.get(this.#loadApartsByFamily, family);
-		if (loads === undefined || loads.size !== 1) return null;
+		if (loads === undefined || SetMethods.size(loads) !== 1) return null;
 		const store = setToArray(loads)[0];
 		return MapMethods.get(this.instances, store.instanceID) === store ? store : null;
 	}
@@ -3136,7 +3147,8 @@ export class LiveContextManager {
 	 * @private
 	 */
 	#loadApartEntry(flowStore) {
-		const definer = flowStore.__loadApartDefiner ?? null;
+		const apart = WeakMapMethods.get(this.#loadAparts, flowStore);
+		const definer = apart === undefined ? null : (apart.definer ?? null);
 		if (definer === null) return null;
 		return {
 			...NO_CALL,
@@ -3200,11 +3212,11 @@ export class LiveContextManager {
 		for (let ofIndex = 0, ofList = IDENTITY_FIELDS; ofIndex < ofList.length; ofIndex++) delete store[ofList[ofIndex]];
 		// The load's own flow, by which the walk knows its code (see #loadApartFlow). It goes with the store: the store
 		// is taken out of the instances once the load settles, and a reload moves it to the new id with the flow's mark
-		// still on it. The module whose files the load is loading rides with it (see #loadApartEntry), and the family's
-		// record of the loads apart running carries the store while the load runs, for the walks the field cannot name
-		// it on (see #loadApartFlowOfFamily).
-		store.__loadApartFlow = true;
-		if (definer !== undefined && definer !== null) store.__loadApartDefiner = definer;
+		// still on it. The mark is the manager's own WeakMap (see #loadAparts) — no framework field on the store itself.
+		// The module whose files the load is loading rides with it (see #loadApartEntry), and the family's record of the
+		// loads apart running carries the store while the load runs, for the walks the field cannot name it on (see
+		// #loadApartFlowOfFamily).
+		WeakMapMethods.set(this.#loadAparts, store, { definer: definer === undefined ? null : definer });
 		this.#recordLoadApart(store, true);
 		return this.#runInMarkStore(store, fn, true);
 	}
@@ -3256,7 +3268,10 @@ export class LiveContextManager {
 			if (MapMethods.get(this.instances, id) === store) {
 				MapMethods.delete(this.instances, id);
 				// A load apart's flow leaves its family's record with it (see #loadApartFlowOfFamily).
-				if (store.__loadApartFlow === true) this.#recordLoadApart(store, false);
+				if (WeakMapMethods.has(this.#loadAparts, store)) {
+					this.#recordLoadApart(store, false);
+					WeakMapMethods.delete(this.#loadAparts, store);
+				}
 			}
 		};
 		// What the flow schedules is carried only through the patched schedulers (see runInContext).
