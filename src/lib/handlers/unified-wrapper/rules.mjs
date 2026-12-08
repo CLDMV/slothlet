@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T05:30:26-08:00 (1796477426)
+ *	@Last modified time: 2026-12-06T23:41:18-08:00 (1796629278)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -184,7 +184,7 @@ const ROOT_PROXIES = new WeakSet();
  * @internal
  *
  * @example
- * frameworkWrite(parent, () => { parent[key] = value; });
+ * frameworkWrite(parent, => { parent[key] = value; });
  */
 function frameworkWrite(node, write) {
 	// The api root has no wrapper: its proxy stands for itself (see assertRootChange).
@@ -2278,7 +2278,7 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
  * @private
  *
  * @example
- * forwardHandlerTo(internal.proxyTraps, () => internal.proxy);
+ * forwardHandlerTo(internal.proxyTraps, => internal.proxy);
  */
 function forwardHandlerTo(trapHandler, resolveLive) {
 	for (let ofIndex = 0, ofList = Objects.entries(RESTART_FORWARD_TRAPS); ofIndex < ofList.length; ofIndex++) {
@@ -2462,7 +2462,7 @@ export function RulesLayer(Base) {
 			 * @private
 			 *
 			 * @example
-			 * accessAsKept(inner, capturedCaller, () => Reflect.get(child, "n"));
+			 * accessAsKept(inner, capturedCaller, => Reflect.get(child, "n"));
 			 */
 			___accessAsKept(reader, access) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
@@ -2616,7 +2616,9 @@ export function RulesLayer(Base) {
 				if (accessor?.proxy) return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
-						? wrapper.___runAccessor(accessor.descriptor.get, accessor.receiver, [])
+						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
+							// read hands one out, never attributed to the node as a call's result is.
+							wrapper.___runAccessor(accessor.descriptor.get, accessor.receiver, [], false)
 						: undefined;
 				return impl[prop];
 			}

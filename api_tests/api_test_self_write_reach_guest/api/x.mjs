@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:29:47-08:00 (1795868987)
+ *	@Last modified time: 2026-12-07T04:24:21-08:00 (1796646261)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,21 @@ function attempt(change) {
 	try {
 		change();
 		return "done";
+	} catch (error) {
+		return error?.code ?? error?.name ?? String(error);
+	}
+}
+
+/**
+ * Run a read and report what it gave, or the error code it was refused with.
+ * @param {function(): *} read - The read.
+ * @returns {*} What the read gave, or the error code.
+ * @example
+ * readOutcome(() => 1); // 1
+ */
+function readOutcome(read) {
+	try {
+		return read();
 	} catch (error) {
 		return error?.code ?? error?.name ?? String(error);
 	}
@@ -1341,7 +1356,7 @@ export function readVictimData() {
 		bytes: [...d.bytes].join(","),
 		bytesSlice: [...d.bytes.slice(1)].join(","),
 		bytesIndex: d.bytes[2],
-		patternTest: d.pattern.test("x"),
+		patternTest: readOutcome(() => d.pattern.test("x")),
 		patternSource: d.pattern.source
 	};
 }
