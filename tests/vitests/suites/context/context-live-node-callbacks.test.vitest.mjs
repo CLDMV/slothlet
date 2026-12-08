@@ -90,7 +90,8 @@ const CASES = [
 	"\tlutimes: (env, done) => fs.lutimes(made(env), 1, 1, done),",
 	"\tmkdir: (env, done) => fs.mkdir(fresh(env), done),",
 	'\tmkdtemp: (env, done) => fs.mkdtemp(path.join(env.dir, "d-"), done),',
-	'\tmkstemp: (env, done) => fs.mkstemp(path.join(env.dir, "t-"), done),',
+	// fs.mkstemp is new in Node 26.14; below it the case is left out, as the crypto ones are.
+	'\t...(fs.mkstemp ? { mkstemp: (env, done) => fs.mkstemp(path.join(env.dir, "t-"), done) } : {}),',
 	"\topen: (env, done) => fs.open(env.file, (error, handle) => fs.closeSync(handle) ?? done()),",
 	"\topendir: (env, done) => fs.opendir(env.dir, (error, dir) => dir.closeSync() ?? done()),",
 	"\tread: (env, done) => onFd(env, (handle, next) => fs.read(handle, Buffer.alloc(1), 0, 1, 0, next), done),",
