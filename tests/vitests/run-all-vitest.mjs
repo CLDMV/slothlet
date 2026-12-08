@@ -188,7 +188,9 @@ const SOLO_RUN_PATTERNS = [
 	"tests/vitests/suites/metadata/system-metadata.test.vitest.mjs",
 	"tests/vitests/suites/metadata/user-metadata.test.vitest.mjs",
 	"tests/vitests/suites/metadata/metadata-reload.test.vitest.mjs",
-	"tests/vitests/suites/metadata/metadata-external-api.test.vitest.mjs"
+	"tests/vitests/suites/metadata/metadata-external-api.test.vitest.mjs",
+	// browser-events drives a browser build per test and times out only when the full run starves it.
+	"tests/vitests/suites/browser/browser-events.test.vitest.mjs"
 ];
 const PER_FILE_HEAP_OVERRIDES = [
 	{ pattern: "listener-cleanup/", heapMb: 6144 },
