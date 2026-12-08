@@ -215,47 +215,50 @@ Inside a `run()` or `scope()`, a `Map`, `Set`, `Date`, typed array and the like 
 
 ## Cost
 
-While an instance is up, every call of a wrapped member pays one table lookup, on every object in the process, api value or not. Measured per call through a shared loop (median of four runs), before the first instance → while one is up:
+While an instance is up, every call of a wrapped member pays one table lookup, on every object in the process, api value or not. Measured per call in ns through a shared loop (median of four runs, each a fresh process), before the first instance → while one is up:
 
-| Operation                | Node 26        | Node 24        |
-| ------------------------ | -------------- | -------------- |
-| `map.get(k)`             | 4.1 → 6.1 ns   | 4.5 → 6.9 ns   |
-| `set.has(v)`             | 3.8 → 6.2 ns   | 3.7 → 6.2 ns   |
-| `dataView.getUint8(0)`   | 2.6 → 14.2 ns  | 2.6 → 11.7 ns  |
-| `date.getTime()`         | 2.8 → 13.2 ns  | 2.8 → 11.4 ns  |
-| `new Uint8Array(buffer)` | 11.0 → 25.5 ns | 10.6 → 20.5 ns |
+| Operation                | Node 26    | Node 24    |
+| ------------------------ | ---------- | ---------- |
+| `map.get(k)`             | 2.2 → 4.1  | 3.9 → 6.8  |
+| `set.has(v)`             | 1.6 → 4.2  | 1.8 → 4.7  |
+| `dataView.getUint8(0)`   | 0.2 → 11.3 | 0.2 → 9.8  |
+| `date.getTime()`         | 0.2 → 10.5 | 0.2 → 9.8  |
+| `new Uint8Array(buffer)` | 8.7 → 20.1 | 7.4 → 18.1 |
 
-Some operations stay slower for the life of the process once any instance has been up, even after every instance has shut down, because V8 does not take back the fast paths it gives up when a built-in is replaced:
+Some operations stay slower for the life of the process once any instance has been up, even after every instance has shut down, because V8 does not take back the fast paths it gives up when a built-in is replaced. Importing slothlet without starting an instance changes none of them. Same loop in ns per call, before the first instance → after the last shutdown (the factor is the median of the four per-run ratios):
 
-| Operation (Node 26)           | After the first instance                            |
-| ----------------------------- | --------------------------------------------------- |
-| `str.replace(regexp, …)`      | about 11× (`str.replace(/-/g, "+")` 130 → 1,484 ns) |
-| `str.replaceAll(regexp, …)`   | about 14×                                           |
-| `str.split(regexp)`           | about 10×                                           |
-| `str.match(regexp)`           | about 5×                                            |
-| `[...str.matchAll(regexp)]`   | about 2×                                            |
-| `regexp.flags`                | about 16×                                           |
-| `[...set]`, `Array.from(set)` | about 10×                                           |
-| `new Set(set)`                | about 5×                                            |
-| `new Set(array)`              | 1.8–3.3×                                            |
-| `set.union(other)`            | about 1.6×                                          |
-| `typedArray.subarray()`       | about 2.6×                                          |
-| `typedArray.slice()`          | about 2×                                            |
-| `new Map(entries)`            | about 1.9× (+63 ns)                                 |
+| Operation                   | Node 26                 | Node 24                 |
+| --------------------------- | ----------------------- | ----------------------- |
+| `str.replace(/-/g, "+")`    | 116 → 1,421 (about 12×) | 129 → 1,455 (about 11×) |
+| `str.replaceAll(/-/g, "+")` | 133 → 1,535 (about 12×) | 141 → 1,591 (about 11×) |
+| `str.split(/-/)`            | 142 → 1,401 (about 10×) | 162 → 1,485 (about 9×)  |
+| `str.match(regexp)`         | 24 → 114 (about 4.7×)   | 26 → 119 (about 4.7×)   |
+| `[...str.matchAll(regexp)]` | 345 → 585 (about 1.7×)  | 344 → 598 (about 1.7×)  |
+| `regexp.flags`              | 5.4 → 71 (about 13×)    | 5.5 → 73 (about 13×)    |
+| `[...set]`                  | 9.6 → 77 (about 8×)     | 8.9 → 80 (about 9×)     |
+| `Array.from(set)`           | 10.6 → 101 (about 10×)  | 9.9 → 106 (about 11×)   |
+| `new Set(set)`              | 23 → 96 (about 4×)      | 21 → 108 (about 5×)     |
+| `new Set(array)` of 5       | 36 → 103 (about 2.9×)   | 34 → 113 (about 3.3×)   |
+| `new Set(array)` of 32      | 281 → 463 (about 1.7×)  | 298 → 508 (about 1.7×)  |
+| `set.union(other)`          | 42 → 60 (about 1.4×)    | 40 → 62 (about 1.5×)    |
+| `typedArray.subarray()`     | 15 → 29 (about 2×)      | 14 → 28 (about 2×)      |
+| `typedArray.slice()`        | 23 → 33 (about 1.4×)    | 20 → 33 (about 1.6×)    |
+| `new Map(entries)` of 5     | 75 → 112 (about 1.5×)   | 90 → 134 (about 1.5×)   |
 
-A string pattern (`str.replace("-", "+")`) is unaffected.
+A string pattern (`str.replace("-", "+")`, about 17 ns) is unaffected.
 
-Every other operation is back at its speed after the last instance shuts down at a call site that first runs after that. A call site that was hot while an instance was up stays slower for the life of the process, because V8 keeps the feedback it gathered there (the wrapper as well as the language's member) and no longer inlines the member. Same loop, timed before the first instance and after the last shutdown, in ms per 3 million calls (median of four runs):
+Every other operation is back at its speed after the last instance shuts down at a call site that first runs after that. A call site that was hot while an instance was up stays slower for the life of the process, because V8 keeps the feedback it gathered there (the wrapper as well as the language's member) and no longer inlines the member. Same loop, timed before the first instance and after the last shutdown, in ns per call:
 
-| Operation (call site hot while up) | Node 26     | Node 24     | A new call site after the shutdown |
-| ---------------------------------- | ----------- | ----------- | ---------------------------------- |
-| `map.get(k)`                       | 8.3 → 15.6  | 8.2 → 17.4  | 8.2 (both)                         |
-| `set.has(v)`                       | 7.5 → 13.9  | 7.1 → 15.1  | 7.3 (both)                         |
-| `map.set(k, v)`                    | 10.0 → 12.7 | 10.5 → 15.1 | not measured                       |
-| `number.toFixed(1)` (per 300,000)  | 9.8 → 10.7  | 9.0 → 10.7  | not measured                       |
-| `date.getTime()`                   | 0.7 → 7.6   | 0.7 → 8.8   | 0.7 (both)                         |
+| Operation (call site hot while up) | Node 26    | Node 24    | A new call site after the shutdown |
+| ---------------------------------- | ---------- | ---------- | ---------------------------------- |
+| `map.get(k)`                       | 2.2 → 4.0  | 3.9 → 6.0  | 2.2 (26), 3.9 (24)                 |
+| `set.has(v)`                       | 1.6 → 4.0  | 1.8 → 3.9  | 1.6 (both)                         |
+| `date.getTime()`                   | 0.2 → 3.2  | 0.2 → 3.6  | 0.2 (both)                         |
+| `new Uint8Array(buffer)`           | 8.7 → 10.1 | 7.4 → 10.1 | 6.9 (26), 6.6 (24)                 |
 
-`map.size` and `new Uint8Array(8)` recover at the same call site. The `date.getTime()` baseline on Node 26 is the speed with no slothlet loaded; a process that has only imported slothlet runs it at about 18 ms until the first instance comes up (the import leaves `Date.prototype` in V8's slow property mode, and the first install puts it back).
+`dataView.getUint8(0)` recovers at the same call site (0.2 ns before and after).
+
+Measured on origin/next at `4caa67bb3`, which keeps the String, Number, Boolean and Date prototypes in V8's fast property mode while an instance is up and after it shuts down. Node v26.14.0 and v24.23.0, AMD Ryzen Threadripper 9970X 32-Core (the host reports 64 threads, the pod was limited to 4 CPUs and 8 GiB), 251 GiB host RAM, linux x64. Each operation ran in its own compiled loop, warmed up, with the iteration count grown until one timed pass took at least 8 ms, then nine timed passes taken per state with the median kept. Four fresh processes per Node version, one after the other in one pod, reporting the median of the four.
 
 Calls through the api pay a little too, measured with `npm run test:performance` against the 4.0 line before the wrappers were added:
 
