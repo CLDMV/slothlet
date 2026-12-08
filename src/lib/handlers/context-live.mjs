@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T21:20:53-08:00 (1796620853)
+ *	@Last modified time: 2026-12-08T03:23:41-08:00 (1796729021)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -856,6 +856,14 @@ export class LiveContextManager {
 	 * @type {Set<object>}
 	 */
 	#busyStores = new Set();
+
+	/**
+	 * The loads apart (see {@link LiveContextManager#runLoadApart}) now running, across every instance. A browser
+	 * reinstates nothing for the load's own `await`s, so the active field stops naming the load's flow across them;
+	 * this counter is what tells a read made by the load from one made by a call waiting for it (#776).
+	 * @type {number}
+	 */
+	#apartLoads = 0;
 
 	/**
 	 * Counts every change to any store's suspended calls, so the candidates read from a set of them are made again only
@@ -1988,6 +1996,25 @@ export class LiveContextManager {
 				return frames.truncated && !syncEnded ? CUT_OFF : null;
 			}
 
+			// A load apart is running (see {@link LiveContextManager#runLoadApart}): its own `await`s reinstate nothing,
+			// so no frame of its own is placed, and every placed frame is one of the awaiting chains of the calls that
+			// asked for the load — waiting for it, not running it. The load is no call's, so none of them accounts for
+			// the code running: the baseline answers, as it does where the stack names no candidate at all (#776).
+			if (!running.length && this.#apartLoads > 0) return null;
+			// The chain a load apart started on outlives the frame that started it: the load was triggered inside a call
+			// that has since returned (a read it made that waits for the load), and a text stack keeps that frame on the
+			// resumed job's chain without marking it, so it places as running code. While a load apart is in flight, a
+			// placed frame that names a waiting call is that chain's, not a runner's: the baseline answers (#776).
+			if (this.#apartLoads > 0 && syncEnded && running.length) {
+				let chain = true;
+				for (let ofIndex = 0, ofList = running; ofIndex < ofList.length; ofIndex++)
+					if (!ofList[ofIndex].matches.length) {
+						chain = false;
+						break;
+					}
+				if (chain) return null;
+			}
+
 			// With no placed frame of its own, the job is placed by the innermost flow awaiting it.
 			if (!running.length) {
 				if (!awaiting[0].matches.length) return AMBIGUOUS;
@@ -2960,10 +2987,13 @@ export class LiveContextManager {
 	}
 
 	/**
-	 * Run a lazy node's load apart from every flow (see `runtime_loadApart` in unified-wrapper), as
-	 * {@link LiveContextManager#runDetached} runs code, keeping the marks the flow asking for it carries (see
-	 * {@link LiveContextManager#runMarked}): a load into a run's tree runs as that tree's build, with no caller, in a flow
-	 * over the instance's own store, as an eager tree's build does. With no mark to keep, it runs detached.
+	 * Run a lazy node's load apart from every flow (see `runtime_loadApart` in unified-wrapper), keeping the marks the
+	 * flow asking for it carries (see {@link LiveContextManager#runMarked}): a load into a run's tree runs as that
+	 * tree's build, with no caller, in a flow of its own over the instance's own store, as an eager tree's build does.
+	 * With no mark to keep, the flow is still the load's own, for the same reason: a load that ran bare would leave its
+	 * continuations on the asking call's store — the browser leaves the active field naming the flow until its promise
+	 * settles (see {@link LiveContextManager#runInMarkStore}) — where a call suspended on that store, the read that asked
+	 * for the load, is then read off the stack as the one running the load (#776).
 	 * @param {function(): *} fn - The load.
 	 * @returns {*} What it returned.
 	 * @internal
@@ -2971,14 +3001,28 @@ export class LiveContextManager {
 	runLoadApart(fn) {
 		const id = this.#activeID;
 		const from = id === null ? undefined : MapMethods.get(this.instances, id);
-		let marked = false;
-		if (from !== undefined) for (const key of setValues(this.#markKeys)) if (Objects.hasOwn(from, key)) marked = true;
-		const base = marked ? MapMethods.get(this.instances, from.parentInstanceID ?? from.instanceID) : undefined;
+		const base = from === undefined ? undefined : MapMethods.get(this.instances, from.parentInstanceID ?? from.instanceID);
 		if (base === undefined) return this.runDetached(fn, undefined, []);
 		const store = this.#markStoreOver(base, from);
 		// No call's identity: the load is no call's.
 		for (let ofIndex = 0, ofList = IDENTITY_FIELDS; ofIndex < ofList.length; ofIndex++) delete store[ofList[ofIndex]];
-		return this.#runInMarkStore(store, fn, true);
+		// The field names the load's flow only while the load's synchronous part runs: its own `await`s reinstate
+		// nothing (a browser has no promise hooks), and a continuation of theirs finds the field naming the asking
+		// call's store again. The counter below is what holds the load apart for them (see the walk in
+		// {@link LiveContextManager#resolveSuspendedFromStack}).
+		this.#apartLoads++;
+		const settle = () => {
+			this.#apartLoads--;
+		};
+		try {
+			const result = this.#runInMarkStore(store, fn, true);
+			if (util.types.isPromise(result)) nativeThen(result, settle, settle);
+			else this.#apartLoads--;
+			return result;
+		} catch (error) {
+			this.#apartLoads--;
+			throw error;
+		}
 	}
 
 	/**
