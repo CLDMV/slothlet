@@ -82,6 +82,8 @@
 		"HINT_MODULE_ID_IN_USE": "Wählen Sie eine unbenutzte Modul-ID oder die des aufrufenden Moduls.",
 		"MODULE_IMPORT_FAILED": "Fehler beim Importieren des Moduls '{file}': {error}. Überprüfen Sie, ob die Datei existiert und eine gültige Syntax hat.",
 		"HINT_MODULE_IMPORT_FAILED": "Stellen Sie sicher, dass die Moduldatei existiert und importiert werden kann. Prüfen Sie auf Syntaxfehler oder fehlende Abhängigkeiten.",
+		"REGISTRATION_OWNER_UNRESOLVED": "Während die Instanz geladen wird, kann kein Rückruf registriert werden: Es sind mehrere Ladungen der Instanz ausstehend und keiner konnte die Registrierung zugeordnet werden.",
+		"HINT_REGISTRATION_OWNER_UNRESOLVED": "Laden Sie die Datei, deren Helfer den Rückruf registriert, zuerst allein, oder lassen Sie nur eine einzige Datei den Helfer importieren, damit bekannt ist, welche Ladung ihn auswertet.",
 		"INSTANCE_ID_IN_USE": "Die Instanz-ID '{instance}' wird in diesem Prozess bereits verwendet. Ihre Dateien können nicht zweimal unter derselben ID geladen werden.",
 		"HINT_INSTANCE_ID_IN_USE": "Jede Instanz benötigt eine eigene ID. Fahren Sie zuerst die andere Instanz herunter oder lassen Sie slothlet die ID erzeugen.",
 		"MODULE_INTERNAL_NOT_IMPORTABLE": "'{specifier}' ({file}) gehört zu slothlets eigenen Dateien, die nur slothlets eigene Dateien und der Host importieren oder verwenden dürfen. Die Dateien eines Moduls dürfen {allowed} importieren.",

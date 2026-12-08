@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T15:50:38-08:00 (1796255438)
+ *	@Last modified time: 2026-12-06T21:20:53-08:00 (1796620853)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1904,11 +1904,35 @@ export class AsyncContextManager {
 			capture() {
 				if (manager.store === null) return undefined;
 				const store = manager.store.getStore();
-				if (store === undefined || (store[FLOW_OF] === undefined && !isFlow(store))) return undefined;
+				if (store === undefined) return undefined;
+				// A load's own store, while its file loads (#1175): what the file's top level registers is the load's,
+				// the load that is evaluating the file, whoever else's load is pending with it. isFlow answers false
+				// here (the file's node does not exist yet), and the registration is the load's all the same.
+				if (store.moduleLoad) return manager.activeStore();
+				if (store[FLOW_OF] === undefined && !isFlow(store)) return undefined;
 				return manager.activeStore();
 			},
-			// Entered by slothlet, the listener and what it calls are the flow's code (see activeStore).
+			// Entered by slothlet, the listener and what it calls are the flow's code (see activeStore). A load's
+			// store enters through the load's record, so the listener runs as the file's module the load evaluated
+			// it for (#1175), never as whoever emits.
 			run(store, fn, thisArg, args) {
+				if (store.moduleLoad)
+					return manager.runInContext(
+						store.instanceID,
+						fn,
+						thisArg,
+						args,
+						store.currentWrapper,
+						false,
+						false,
+						null,
+						null,
+						false,
+						false,
+						true,
+						store.moduleLoad.record(),
+						store.moduleLoad
+					);
 				return manager.store.run(store, Reflect.apply, fn, thisArg, args);
 			}
 		});
@@ -1986,7 +2010,11 @@ export class AsyncContextManager {
 		ceiling = null,
 		resolved = null,
 		attribute = false,
-		madeCode = false
+		madeCode = false,
+		// The live runtime's follow flag, taken for signature parity; the async run always carries the flow.
+		___follow = true,
+		load = null,
+		loading = null
 	) {
 		// Check if we're already in an active ALS context
 		const activeStore = this.activeStore();
@@ -2057,6 +2085,15 @@ export class AsyncContextManager {
 			};
 			if (executionStore.record.flagged && executionStore.callerWrapper && attribute && attributesResults(currentWrapper))
 				held = callerHeldCode(args, currentWrapper.____slothlet);
+		}
+		// A callback a file registered while it loaded (#726): the load's own record, so its code is read as the
+		// file's module with the code doing the access told by its frames — as the live runtime's pin enters it (#1175).
+		if (load?.topLevel && load.wrapper === currentWrapper) {
+			executionStore.record.topLevel = true;
+			executionStore.record.file = load.file;
+			executionStore.record.moduleID = load.moduleID;
+			executionStore.record.parent = null;
+			executionStore.record.loading = loading;
 		}
 
 		// A leaf's own call hands back what its module made as that module's (#597), to a caller known to be the host

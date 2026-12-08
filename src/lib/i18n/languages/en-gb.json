@@ -82,6 +82,8 @@
 		"HINT_MODULE_ID_IN_USE": "Choose a moduleID that is not in use, or the calling module's own.",
 		"MODULE_IMPORT_FAILED": "Failed to import module '{file}': {error}. Check that the file exists and has valid syntax.",
 		"HINT_MODULE_IMPORT_FAILED": "Ensure the module file exists and can be imported. Check for syntax errors or missing dependencies.",
+		"REGISTRATION_OWNER_UNRESOLVED": "Cannot register a callback whilst the instance is loading: several loads of the instance are pending and none of them could be told to own the registration.",
+		"HINT_REGISTRATION_OWNER_UNRESOLVED": "Load the file whose helper registers the callback on its own first, or have one file alone import the helper, so the load that evaluates it is known.",
 		"INSTANCE_ID_IN_USE": "Instance ID '{instance}' is already in use in this process. Its files cannot be loaded under the same ID twice.",
 		"HINT_INSTANCE_ID_IN_USE": "Each instance needs an ID of its own. Shut the other instance down first, or let slothlet generate the ID.",
 		"MODULE_INTERNAL_NOT_IMPORTABLE": "'{specifier}' ({file}) is part of slothlet's own files, which only slothlet's own files and the host may import or use. A module's files may import {allowed}.",

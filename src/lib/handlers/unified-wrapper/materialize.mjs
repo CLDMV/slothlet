@@ -988,6 +988,9 @@ export function MaterializeLayer(Base) {
 				internal.proxy = newProxy;
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
 				registerProxy(newProxy, wrapper);
+				// Indexed at its file once the file is known (#1182), as at the materialization above: a node settled here
+				// may have loaded through a path that reported no contribution.
+				if (typeof internal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, wrapper)) registerLeafFile(wrapper);
 				// Like a non-callable proxy ___createProxy() builds, an object-shell node can still become callable.
 				if (!Arrays.isArray(target)) {
 					internal.proxyHandler = handler;
@@ -1169,6 +1172,11 @@ export function MaterializeLayer(Base) {
 
 				this.____slothletInternal.state.materialized = true;
 				this.____slothletInternal.state.inFlight = false;
+				// Indexed at its file once the file is known, as an eager node is at its construction (#1182): a lazy
+				// node is built before its file's value, so its construction built the proxy on the lazy handler,
+				// which indexes nothing, and the load that made it could not be told what its code runs as.
+				if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
+					registerLeafFile(this);
 
 				// Settle this wrapper's materialization count. Only a wrapper still counted as unloaded is
 				// uncounted, so setting the impl of an eager-mode child or an already-loaded wrapper no longer
@@ -1359,6 +1367,11 @@ export function MaterializeLayer(Base) {
 								// built with is (#754): a callable folder's own function joins the routines that name it. Eager reports
 								// it through the construction's impl:created; a lazy construction had no value yet.
 								this.___reportLoadedContribution();
+								// Indexed at its file once the file is known, as an eager node is at its construction (#1182): a lazy
+								// node is built before its file's value, so its construction built the proxy on the lazy handler,
+								// which indexes nothing, and the load that made it could not be told what its code runs as.
+								if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
+									registerLeafFile(this);
 								// A module whose value is null loads as null; ___applyNewImpl() leaves null alone because a node
 								// being cleared passes through it too.
 								// So does one whose value is undefined, and its read answers that null or undefined, as the plain
