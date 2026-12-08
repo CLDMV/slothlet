@@ -154,6 +154,9 @@ export const TEST_DIRS = {
 	API_TEST_LAZY_UNLOADED_WRITE: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_lazy_unloaded_write`),
 	// A module file compiling code under its own name as vitest's module runner compiles it.
 	API_TEST_VITEST_RUNNER_COMPILE: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_vitest_runner_compile`),
+	// #631 — code compiled under a file name that is not on disk in a module's folder, run while a call of that module
+	// is suspended, is placed on no call.
+	API_TEST_SUSPENDED_WALK_PLANTED: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_suspended_walk_planted`),
 	// #1121 — a maker module round-tripping a class instance through the class's own file.
 	API_TEST_1121: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_1121`)
 };
