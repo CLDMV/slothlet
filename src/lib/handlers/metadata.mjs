@@ -1158,7 +1158,9 @@ export class Metadata extends ComponentBase {
 	caller() {
 		const identity = this.slothlet.contextManager?.getCallerIdentity?.(this.slothlet.instanceID);
 		if (!identity?.currentWrapper && !identity?.record) {
-			const callerWrapper = this.callerWrapper();
+			// The same resolution `callerWrapper()` does, from the identity already in hand — one
+			// identity read per `caller()`, not two.
+			const callerWrapper = identity?.callerWrapper ?? null;
 			if (!callerWrapper) return null;
 			return this.#identity(callerWrapper);
 		}
