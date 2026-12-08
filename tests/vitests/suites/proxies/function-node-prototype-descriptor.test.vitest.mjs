@@ -7,21 +7,24 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T02:59:53-08:00 (1796727593)
+ *	@Last modified time: 2026-12-08T03:19:21-08:00 (1796728761)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview A function node describes its `prototype` as the function itself reports it (#657).
+ * @fileoverview A function node describes its `prototype` as the function does, and a class node as the
+ * class-prototype rules record.
  *
  * @description
  * `Object.getOwnPropertyDescriptor` of a function node's `prototype` is what the wrapped function's own is: absent
- * for an arrow and a bound function, read-only for a class, writable for a plain function, and the same for a node
- * sealed or frozen as for the function. Each check runs once on the fixture's module imported as plain JavaScript
- * and once on its api node, and the two answers must be equal, in eager and lazy mode, the async and live runtime,
- * with hooks on and off.
+ * for an arrow and a bound function, writable for a plain function, and the same for a node sealed or frozen as for
+ * the function. A class node reports the shape the class-prototype rules in docs/PERMISSIONS.md record —
+ * `configurable: true` where the class itself reports `false`, and `writable: true` after `Object.seal` — because
+ * the language's proxy invariant holds a non-configurable, non-writable report to one value for every reader, and
+ * the node hands each reader its own prototype. Each check runs once on the fixture's module imported as plain
+ * JavaScript and once on its api node, in eager and lazy mode, the async and live runtime, with hooks on and off.
  * @module tests/vitests/suites/proxies/function-node-prototype-descriptor
  */
 
@@ -32,6 +35,19 @@ import slothlet from "@cldmv/slothlet";
 
 const FIXTURE = resolve("api_tests/api_test_node_prototype_kinds");
 const KINDS = ["arrow", "klass", "plain", "bound"];
+
+/**
+ * What a class node's `prototype` descriptor reports where plain JavaScript's differs. The shape is forced by the
+ * proxy invariant: reporting a property non-configurable and non-writable pins what every reader gets to one value,
+ * and the node hands each reader its own prototype — the prototype itself or its handle — so the report may not
+ * narrow the writability while the function's `prototype` is still writable. Recorded in docs/PERMISSIONS.md, in
+ * the class-prototype rules: "The descriptor a class's `prototype` reports through the api differs from plain
+ * JavaScript's in one place."
+ */
+const CLASS_NODE_DOCUMENTED = {
+	open: { type: "object", writable: false, enumerable: false, configurable: true, same: true },
+	sealed: { type: "object", writable: true, enumerable: false, configurable: false, same: true }
+};
 
 const matrix = ["eager", "lazy"].flatMap((mode) =>
 	["async", "live"].flatMap((runtime) => [true, false].map((hook) => ({ mode, runtime, hook })))
@@ -106,7 +122,7 @@ async function closedKinds(options, close) {
 	};
 }
 
-describe("a function node describes its prototype as the function does (#657)", () => {
+describe("a function node describes its prototype as the function does, a class node as the class-prototype rules record", () => {
 	let api;
 	afterEach(async () => {
 		await api?.shutdown();
@@ -115,15 +131,27 @@ describe("a function node describes its prototype as the function does (#657)", 
 
 	for (const options of matrix) {
 		const label = `${options.mode}, ${options.runtime}, hooks ${options.hook ? "on" : "off"}`;
-		it(`every kind's own prototype is described as the function reports it (${label})`, async () => {
+		it(`every kind but the class describes its prototype as the function does (${label})`, async () => {
 			const [, plain] = await Promise.all([build(options).then((built) => (api = built)), twin()]);
-			expect(describedKinds(api.kinds)).toEqual(describedKinds(plain.kinds));
+			const theirs = describedKinds(plain.kinds);
+			// A class node reports the documented shape (docs/PERMISSIONS.md, class-prototype rules); the proxy
+			// invariant forces it, so it is not the class's own answer. Everything else is the function's own.
+			expect(describedKinds(api.kinds)).toEqual({ ...theirs, klass: CLASS_NODE_DOCUMENTED.open });
 		});
 		for (const close of ["seal", "freeze"]) {
 			it(`a class's and a plain function's prototype is described as theirs after ${close} (${label})`, async () => {
 				const answers = await closedKinds(options, close);
 				api = answers.api;
-				expect(answers.node).toEqual(answers.plain);
+				if (close === "seal") {
+					// Sealed, the node reports the documented shape again (writable: true where the sealed class
+					// itself reports false): the underlying `prototype` is still writable. The plain function's
+					// node matches plain JavaScript, as before the close.
+					expect(answers.node).toEqual({ klass: CLASS_NODE_DOCUMENTED.sealed, plain: answers.plain.plain });
+				} else {
+					// Frozen, the underlying `prototype` is non-writable too, and the node reports the frozen
+					// shape the class itself does — plain JavaScript's answer on both sides.
+					expect(answers.node).toEqual(answers.plain);
+				}
 			});
 		}
 	}
