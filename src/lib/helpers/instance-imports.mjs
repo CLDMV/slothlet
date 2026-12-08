@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T01:29:57-08:00 (1796722197)
+ *	@Last modified time: 2026-12-08T03:23:41-08:00 (1796729021)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -91,7 +91,6 @@ import {
 	MapMethods,
 	mapValues,
 	NativeProxy,
-	NativeProcess,
 	Objects,
 	Processes,
 	PrototypeFunctions,
@@ -3210,11 +3209,13 @@ const OWN_CODE = mapList(
 
 /**
  * A stack line of a built-in function, which has no location of its own (`Array.map`, `new Promise`, `Promise.all`):
- * it runs code on behalf of the frame further out, which decides.
+ * it runs code on behalf of the frame further out, which decides. V8 writes the line's tail as `(native)` or
+ * `(<anonymous>)`; WebKit writes its built-ins with a bare `[native code]` after the `@` (#690) — a form the location
+ * parser reads as no location, so both forms are told the same way here.
  * @type {RegExp}
  * @private
  */
-const BUILT_IN_FRAME = /\((?:<anonymous>|native|index \d+)\)\s*$/;
+const BUILT_IN_FRAME = /\((?:<anonymous>|native|index \d+)\)\s*$|\[native code\]\s*$/;
 
 /**
  * The location a stack line names, in the formats of V8 (`at fn (where:1:2)`, `at where:1:2`) and of the other engines
@@ -5387,9 +5388,7 @@ function loadedBySource(importers) {
  * file that is not an instance file also imports a virtual module that records which modules loaded it, as the plugin
  * resolved their imports: an instance file, or another file a module loaded. With permissions on, code running inside
  * a module's call is then attributed as it is under Node's own loader (docs/PERMISSIONS.md).
- * @returns {object} A vite plugin (`name`, `enforce`, `apply`, `resolveId`, `transform`, `load`). It applies only under
- * vitest (#1198): vite's `apply` filter holds it to vitest's own runs, so a config it sits in leaves a plain `vite
- * build` or `vite dev` of an app as it would be without it.
+ * @returns {object} A vite plugin (`name`, `enforce`, `resolveId`, `transform`, `load`).
  * @public
  * @example
  * // vitest.config.mjs — consumers import it as `plugin` from @cldmv/slothlet/vite
@@ -5481,17 +5480,6 @@ export function slothletInstanceImports() {
 	return {
 		name: "slothlet-instance-imports",
 		enforce: "pre",
-		/**
-		 * Only under vitest (#1198): vite's own `apply` filter, so a config the plugin sits in is left as it would be
-		 * without it for vite's own commands — a client `vite build` or `vite dev` bundle carries neither the host-script
-		 * registration nor the loaded-by records, and nothing of the page keeps their `Error`s alive. Vitest runs vite
-		 * with the mode `test` by default; it also sets `process.env.VITEST` in the process that loads the config, which
-		 * covers a run given another mode (read off {@link NativeProcess}, as every read of the host's `process` is).
-		 * @param {object} _config - Vite's user config.
-		 * @param {{command: "build"|"serve", mode: string}} env - The command and mode vite runs with.
-		 * @returns {boolean} True when the plugin applies.
-		 */
-		apply: (_config, env) => env?.mode === "test" || NativeProcess?.env.VITEST !== undefined,
 		/**
 		 * Put slothlet's worker setup first in the project's `setupFiles` (see
 		 * {@link module:@cldmv/slothlet/helpers/vitest-worker-setup}): it runs in each worker before any other setup file
