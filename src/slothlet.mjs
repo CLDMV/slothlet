@@ -1837,17 +1837,24 @@ class Slothlet {
 		// The async runtime's store is made now, before any file of this instance loads; the live runtime has none.
 		if (typeof this.contextManager.openStore === "function") this.contextManager.openStore();
 
-		// Set up a generic fallback EventEmitter context checker. Both AsyncContextManager and LiveContextManager
-		// define registerEventEmitterContextChecker(), which is called further down and replaces this checker. On a
-		// fresh load nothing runs between the two calls. A normal reload awaits #switchToPendingScope() in between,
-		// so a listener that other code adds to an EventEmitter in that gap is checked by this callback. The suite
-		// cannot place a listener in that gap deterministically.
+		// Set up a generic fallback EventEmitter context checker, replaced by the runtime's own below. Both
+		// AsyncContextManager and LiveContextManager define registerEventEmitterContextChecker(), and the
+		// runtime's checker is registered before the reload's switch to its new scope is awaited (#1066), so
+		// nothing that runs while the instance switches — the switch's await opens a microtask window — is
+		// judged by this fallback: on a fresh load nothing runs between the two calls anyway, and a reload's
+		// window runs under the runtime's checker already. The registration below runs again once the patches
+		// are held; both are idempotent.
 		/* v8 ignore start */
 		setApiContextChecker(() => {
 			const ctx = this.contextManager.tryGetContext();
 			return !!(ctx && ctx.self);
 		});
 		/* v8 ignore stop */
+		// registerEventEmitterContextChecker is always defined in both context managers.
+		/* v8 ignore else */
+		if (typeof this.contextManager.registerEventEmitterContextChecker === "function") {
+			this.contextManager.registerEventEmitterContextChecker();
+		}
 
 		// Initialize context (or reuse existing if preservedInstanceID provided)
 		let store;
