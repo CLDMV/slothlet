@@ -461,6 +461,7 @@ export const TIER2_KEYS = (() => {
 		"lutimes",
 		"mkdir",
 		"mkdtemp",
+		"mkstemp",
 		"open",
 		"opendir",
 		"read",
