@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *				@Last modified time: 2026-12-06T22:16:38-08:00 (1796624198)
+ *	@Last modified time: 2026-12-08T05:08:22-08:00 (1796735302)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -716,16 +716,31 @@ export function textFrames(text, limit) {
 		if (StringMethods.endsWith(trimmed, "@[native code]")) continue;
 		// JavaScriptCore's compiled code: a frame with no location.
 		const unlocated = !StringMethods.startsWith(trimmed, "at ") && StringMethods.endsWith(trimmed, "@");
-		const frame = unlocated ? { head: StringMethods.slice(trimmed, 0, -1), path: "" } : parseStackFrame(line);
+		// A bare `@` with neither name nor location is a native frame the engine shows for construction work of
+		// its own (WebKit writes the construction of a derived `Function` subclass so, #690): it runs on behalf of
+		// the frame further out, like any built-in, and carries nothing a definer can be told from.
+		const frame =
+			unlocated && StringMethods.trim(StringMethods.slice(trimmed, 0, -1)) === ""
+				? null
+				: unlocated
+					? { head: StringMethods.slice(trimmed, 0, -1), path: "" }
+					: parseStackFrame(line);
 		if (frame) {
+			// SpiderMonkey marks an async frame with an `Async*` prefix (a call resumed after an await) or an
+			// `async*` one (an async function's own frame) where V8 writes `at async`. The marker is taken off
+			// the head, so the entry-name match reads the name alone: V8's head keeps `at async `, which its
+			// match tolerates, and a head of `Async*name` would not match the name it carries.
+			const marked = RegExpMethods.exec(/^(?:at async |Async\*|async\*)/, trimmed) !== null;
+			const head = marked ? regExpReplace(/^(?:at async |Async\*|async\*)/, frame.head, "") : frame.head;
 			listPush(frames, {
 				...frame,
+				head,
 				line,
-				async: RegExpMethods.exec(/^at async /, trimmed) !== null,
+				async: marked,
 				evaluated: unlocated || RegExpMethods.exec(/\beval at\b/, line) !== null || RegExpMethods.exec(/ line \d+ > /, line) !== null,
 				hash: null,
 				key: null,
-				enter: runtime_entryKind(frame.head),
+				enter: runtime_entryKind(head),
 				gap: false
 			});
 		}
@@ -6944,6 +6959,7 @@ export function internals(consumer) {
 		scopeEnteredByCode,
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,
+		runtime_frameInstanceTag,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
 		setApiValueCheck,

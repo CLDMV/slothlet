@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T01:29:57-08:00 (1796722197)
+ *	@Last modified time: 2026-12-08T10:35:53-08:00 (1796754953)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3210,11 +3210,13 @@ const OWN_CODE = mapList(
 
 /**
  * A stack line of a built-in function, which has no location of its own (`Array.map`, `new Promise`, `Promise.all`):
- * it runs code on behalf of the frame further out, which decides.
+ * it runs code on behalf of the frame further out, which decides. V8 writes the line's tail as `(native)` or
+ * `(<anonymous>)`; WebKit writes its built-ins with a bare `[native code]` after the `@` (#690) — a form the location
+ * parser reads as no location, so both forms are told the same way here.
  * @type {RegExp}
  * @private
  */
-const BUILT_IN_FRAME = /\((?:<anonymous>|native|index \d+)\)\s*$/;
+const BUILT_IN_FRAME = /\((?:<anonymous>|native|index \d+)\)\s*$|\[native code\]\s*$/;
 
 /**
  * The location a stack line names, in the formats of V8 (`at fn (where:1:2)`, `at where:1:2`) and of the other engines

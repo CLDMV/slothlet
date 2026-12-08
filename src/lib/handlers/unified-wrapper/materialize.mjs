@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:41:18-08:00 (1796629278)
+ *	@Last modified time: 2026-12-08T05:03:45-08:00 (1796735025)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -355,7 +355,7 @@ function loadApart(slothlet, load, wrapper) {
 	// tree's build): it carries them with its flows, which a detached load would leave.
 	const apart = () =>
 		typeof contextManager?.runLoadApart === "function"
-			? contextManager.runLoadApart(load)
+			? contextManager.runLoadApart(load, slothlet?.instanceID, wrapper)
 			: typeof contextManager?.runDetached === "function"
 				? contextManager.runDetached(load, undefined, [])
 				: load();
