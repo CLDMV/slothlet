@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T10:35:53-08:00 (1796754953)
+ *	@Last modified time: 2026-12-08T12:14:34-08:00 (1796760874)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,7 @@
  */
 import { SlothletError } from "#errors";
 import { DEFAULT_CLOCK } from "#helpers/clock";
+import { hasFormatterHook } from "#helpers/stack-read";
 import { internals as eventemitterContextInternals } from "#helpers/eventemitter-context";
 import { pinToCurrentCaller, internals as callerPinningInternals } from "#helpers/caller-pinning";
 import { internals as schedulerContextInternals } from "#helpers/scheduler-context";
@@ -115,6 +116,7 @@ const {
 	runningOutsideFlow,
 	runtime_captureFrames,
 	runtime_frameInstanceTag,
+	runtime_captureBudget,
 	stackHoldsInstanceCode,
 	supplierChainCeiling
 } = framePlacementInternals("lib/handlers/context-live");
@@ -145,6 +147,22 @@ const CUT_OFF = Symbol("slothlet.callerIdentity.cutOff");
  * @private
  */
 const FAR_FRAMES = 1024;
+
+/**
+ * The frame budget the walk's first stage reads at (see {@link LiveContextManager#resolveSuspendedFromStack}'s
+ * `capture`).
+ * @type {number}
+ * @private
+ */
+const STAGE_FRAMES = 25;
+
+/**
+ * The frame budget the walk's own capture is taken at: the deeper of the two budgets its stages read at,
+ * so one capture serves both (see {@link LiveContextManager#resolveSuspendedFromStack}'s `capture`).
+ * @type {number}
+ * @private
+ */
+const WALK_FRAMES = 50;
 
 /**
  * Stack resolution found the running code placed in an instance's files while no suspended call accounts for any
@@ -2099,15 +2117,36 @@ export class LiveContextManager {
 		};
 
 		// The capture is paid on every identity read while a call is suspended, so it starts small: the frames
-		// that decide sit near the top of the stack. Only a trace the budget cut short that settled nothing is
-		// read again, deeper. The capture is kept out of a leaf's reach; see runtime_captureFrames.
+		// that decide sit near the top of the stack. On the structured path (V8's call-site hook) one capture
+		// serves both stages of the walk: the capture is taken at the deeper of the two budgets, and the first
+		// stage reads it at the smaller one — a trace cut off at 25 sites is exactly the trace a fresh capture
+		// at 25 holds, so the first stage decides on the same frames as before, and the second reads the same
+		// sites rather than capturing them once more. On the text path (an engine without the hook) the frames
+		// are parsed from text that drops a builtin's and an unparseable line, and such an engine may ignore
+		// the stack limit outright, so a view of a deeper capture is not what a fresh capture at the smaller
+		// budget holds: every budget there captures its own. Only a trace cut off at that budget that settled
+		// nothing is read again, further out, from a capture of its own: a far capture decides whether the walk
+		// was cut off, and a capture taken at another read's depth reports that a frame or two differently, so
+		// it stays its own. The capture is kept out of a leaf's reach; see runtime_captureFrames.
 		const capture = (limit) => {
-			const frames = runtime_captureFrames(limit);
+			// The walk's two stage budgets read the one capture, at their own budgets, when the engine hands
+			// structured call sites: the deeper capture is taken once, up front, and the first stage reads it
+			// at the smaller budget. On the text path each stage captures its own — a capture at another
+			// read's depth reports a frame or two differently — so the first stage reads one capture of its
+			// own budget, as before. Any other read — the far one — captures its own, as the comment above
+			// has it.
+			let frames;
+			if (limit === STAGE_FRAMES || limit === WALK_FRAMES) {
+				if (base === null) base = hasFormatterHook() ? runtime_captureFrames(WALK_FRAMES) : false;
+				if (base) frames = limit === WALK_FRAMES ? base : runtime_captureBudget(base, limit);
+				else frames = runtime_captureFrames(limit);
+			} else frames = runtime_captureFrames(limit);
 			if (read) read.capture = frames;
 			return frames;
 		};
 		let far = false;
-		let answer = walk(capture(25), false);
+		let base = null;
+		let answer = walk(capture(STAGE_FRAMES), false);
 		if (answer === undefined) answer = walk(capture(50), true);
 		// Code recursing — Node's own (`util.inspect` deep in a value, say), a package's or the host's — can put more
 		// frames than that between an access and the code that started it. The stack is read further out, and when

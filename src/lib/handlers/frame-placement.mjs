@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T05:08:22-08:00 (1796735302)
+ *	@Last modified time: 2026-12-08T10:42:31-08:00 (1796755351)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -760,19 +760,59 @@ export function textFrames(text, limit) {
  */
 function runtime_structuredFrames(_error, callSites) {
 	// Converted as the resolver walks them, innermost first: it usually stops within the first few.
+	return runtime_structuredCapture(callSites, stackBudget());
+}
+
+/**
+ * The call sites as a capture read to a budget: the frames, iterable innermost first, with the truncated
+ * flag and the trailing gap the capture carries at that budget. The full capture reads to the budget it
+ * was taken with; {@link runtime_captureBudget} reads the same sites again at a smaller one.
+ * @param {Array<object>} callSites - V8 call sites, innermost first, as the engine captured them.
+ * @param {number} budget - The frame budget the capture was taken with.
+ * @returns {{structured: true, truncated: boolean, trailingGap: boolean, callSites: Array<object>, seen: number}} The frames, iterable innermost first.
+ * @private
+ */
+function runtime_structuredCapture(callSites, budget) {
 	return {
 		// Each walk steps its generator with the functions taken at load (see helpers/intrinsics `generatorSteps`).
-		[Symbol.iterator]: () => generatorSteps(runtime_siteFrames(callSites, false)),
+		[Symbol.iterator]: () => generatorSteps(runtime_siteFrames(callSites, false, 0, budget)),
 		// The same frames, in the same order, with slothlet's own described only by where they are and what they enter:
 		// for a reader that passes over slothlet's own frames by those two alone.
-		lean: () => generatorSteps(runtime_siteFrames(callSites, true)),
+		lean: () => generatorSteps(runtime_siteFrames(callSites, true, 0, budget)),
 		// The same frames after the one at an index, converted only from there (see runtime_framesAfter).
-		after: (index) => generatorSteps(runtime_siteFrames(callSites, false, index + 1)),
+		after: (index) => generatorSteps(runtime_siteFrames(callSites, false, index + 1, budget)),
 		structured: true,
-		truncated: callSites.length >= stackBudget(),
-		// Whether the outermost frame is a builtin's, which has no location: what began the job is the engine's own.
-		trailingGap: callSites.length > 0 && runtime_isBuiltinSite(callSites[callSites.length - 1])
+		// The sites the capture holds, for a reader that reads them again at a smaller budget, and how many
+		// there are (the engine stopped at the budget or at the stack's end, whichever came first; a capture
+		// read again at a smaller budget holds the smaller count).
+		callSites,
+		seen: Math.min(callSites.length, budget),
+		truncated: callSites.length >= budget,
+		// Whether the outermost frame read is a builtin's, which has no location: what began the job is the
+		// engine's own.
+		trailingGap: callSites.length > 0 && runtime_isBuiltinSite(callSites[Math.min(callSites.length, budget) - 1])
 	};
+}
+
+/**
+ * A capture read again at a smaller frame budget: the same sites, stopped at the budget, with the
+ * truncated flag and the trailing gap a capture taken at that budget would carry. The budget counts
+ * every site the engine walked, as a capture's own does, so a trace cut off at the smaller budget is
+ * exactly the trace a fresh capture at it would hold. Structured captures only: the text path's frames
+ * are parsed from text that drops a builtin's and an unparseable line (and an engine without the
+ * call-site hook may ignore the stack limit), so a view of its deeper capture is not the capture a
+ * fresh one at the smaller budget holds — its reads capture their own at each budget.
+ * @param {{structured: true, callSites: Array<object>, seen: number}} capture - The capture, as
+ *   {@link runtime_captureFrames} returned it on the structured path.
+ * @param {number} budget - The frame budget to read to.
+ * @returns {Iterable<{head: string, path: string, line: string, async: boolean, evaluated: boolean, hash: string|null, key: string|null, enter: "leaf"|"call"|null, gap: boolean}> & {structured: true, truncated: boolean, trailingGap: boolean, callSites: Array<object>, seen: number}} The frames, iterable innermost first, at the budget.
+ * @internal
+ * @example
+ * const full = runtime_captureFrames(50);
+ * runtime_captureBudget(full, 25); // the first 25 sites, truncated when the stack went past 25
+ */
+function runtime_captureBudget(capture, budget) {
+	return runtime_structuredCapture(capture.callSites, budget);
 }
 
 /**
@@ -781,13 +821,15 @@ function runtime_structuredFrames(_error, callSites) {
  * @param {boolean} lean - Describe a frame located in slothlet's own folder by its `path` and `enter` alone.
  * @param {number} [skip=0] - How many of the first frames to pass over unconverted: the frames from there are the same
  *   frames, with the same `gap`, as a walk from the start yields at those places.
+ * @param {number} [stop=Infinity] - The site to stop at: sites from there on are not read, so the walk holds the
+ *   sites a capture taken at that budget would (see {@link runtime_captureBudget}).
  * @returns {Generator<object>} The frames.
  * @private
  */
-function* runtime_siteFrames(callSites, lean, skip = 0) {
+function* runtime_siteFrames(callSites, lean, skip = 0, stop = Infinity) {
 	// Whether a frame with no location (a builtin's) was passed over since the last one yielded.
 	let gap = false;
-	for (let ofIndex = 0, ofList = callSites; ofIndex < ofList.length; ofIndex++) {
+	for (let ofIndex = 0, ofList = callSites; ofIndex < ofList.length && ofIndex < stop; ofIndex++) {
 		const site = ofList[ofIndex];
 		// An eval'd frame names the file it was evaluated from in its origin, as the formatted text does.
 		const sourceURL = site.getScriptNameOrSourceURL?.() ?? null;
@@ -6998,6 +7040,7 @@ export function internals(consumer) {
 		resolveSupplier,
 		runningOutsideFlow,
 		runtime_captureFrames,
+		runtime_captureBudget,
 		scopeEnteredByCode,
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,
@@ -7053,6 +7096,8 @@ const guarded_runtime_realComparablePath = guardInternal(runtime_realComparableP
 const guarded_runtime_entryNames = guardInternal(runtime_entryNames, "runtime_entryNames", import.meta.url);
 /** @type {typeof runtime_captureFrames} */
 const guarded_runtime_captureFrames = guardInternal(runtime_captureFrames, "runtime_captureFrames", import.meta.url);
+/** @type {typeof runtime_captureBudget} */
+const guarded_runtime_captureBudget = guardInternal(runtime_captureBudget, "runtime_captureBudget", import.meta.url);
 /** @type {typeof forgetInstanceScripts} */
 const guarded_forgetInstanceScripts = guardInternal(forgetInstanceScripts, "forgetInstanceScripts", import.meta.url);
 /** @type {typeof enterCall} */
@@ -7116,6 +7161,7 @@ export {
 	guarded_runtime_realComparablePath as runtime_realComparablePath,
 	guarded_runtime_entryNames as runtime_entryNames,
 	guarded_runtime_captureFrames as runtime_captureFrames,
+	guarded_runtime_captureBudget as runtime_captureBudget,
 	guarded_forgetInstanceScripts as forgetInstanceScripts,
 	guarded_enterCall as enterCall,
 	guarded_describeCall as describeCall,
