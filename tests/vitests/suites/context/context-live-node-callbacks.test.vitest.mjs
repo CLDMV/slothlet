@@ -90,6 +90,7 @@ const CASES = [
 	"\tlutimes: (env, done) => fs.lutimes(made(env), 1, 1, done),",
 	"\tmkdir: (env, done) => fs.mkdir(fresh(env), done),",
 	'\tmkdtemp: (env, done) => fs.mkdtemp(path.join(env.dir, "d-"), done),',
+	'\tmkstemp: (env, done) => fs.mkstemp(path.join(env.dir, "t-"), done),',
 	"\topen: (env, done) => fs.open(env.file, (error, handle) => fs.closeSync(handle) ?? done()),",
 	"\topendir: (env, done) => fs.opendir(env.dir, (error, dir) => dir.closeSync() ?? done()),",
 	"\tread: (env, done) => onFd(env, (handle, next) => fs.read(handle, Buffer.alloc(1), 0, 1, 0, next), done),",
@@ -326,6 +327,17 @@ describe.each(MATRIX)("Node callback APIs keep the run > $runtime / $name", ({ r
 		hold.resolve();
 		await open;
 		expect(seen).toBe("base");
+	});
+
+	// fs.mkstemp is new in Node 26.14; below that the patch has nothing to wrap and the gate skips.
+	it.skipIf(typeof fs.mkstemp !== "function")("a run's fs.mkstemp callback keeps the run", async () => {
+		const read = () => api.slothlet.context.get().tag;
+		const seen = await Promise.all(
+			["one", "two"].map((tag) =>
+				run(tag, () => new Promise((resolve) => fs.mkstemp(path.join(ROOT, "scratch", "t-"), () => resolve(read()))))
+			)
+		);
+		expect(seen).toEqual(["one", "two"]);
 	});
 
 	it("util.promisify of a patched function keeps the run", async () => {
