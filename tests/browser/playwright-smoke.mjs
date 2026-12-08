@@ -18,11 +18,15 @@
  *
  * @description
  * Loads `@cldmv/slothlet` as raw ES modules (importmap, NO bundler) in a headless
- * Chromium — the faithful Electron-renderer / `<script type=module>` scenario #123
+ * browser — the faithful Electron-renderer / `<script type=module>` scenario #123
  * is about — and verifies the two things that matter:
  *   1. It LOADS: the module graph parses & evaluates with no console/page errors.
  *   2. The BASICS work: a browser-mode (manifest-based) compose returns a live api,
  *      and `api.math.add(2,3) === 5`.
+ *
+ * The same page and checks run in every engine the suite runs (#690): Chromium (V8, structured
+ * call sites), Firefox (SpiderMonkey) and WebKit (JavaScriptCore) — the last two read stacks as
+ * text, so their frames take slothlet's text stack-trace path end to end here.
  *
  * This is intentionally a thin smoke test (not the full node matrix). It serves
  * `src/` directly via a generated importmap (mirroring the `slothlet-dev` → src
@@ -35,7 +39,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname, join, extname } from "node:path";
-import { chromium } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 import { generateBrowserAssets, generateManifest } from "#helpers/generate-manifest";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -166,6 +170,37 @@ window.__SMOKE__ = out;
 </script>`;
 }
 
+/**
+ * The smoke checks one engine's run is held to. Every engine must pass every check: the browser
+ * contract is one contract, and the text stack-trace engines (Firefox, WebKit) run the same
+ * permission, attribution and internal-refusal behaviour as Chromium (#690).
+ * @param {object|null} smoke - The page's `__SMOKE__` result.
+ * @param {string[]} errors - The engine run's console/page errors.
+ * @returns {{checks: Record<string, boolean>, pass: boolean}} The checks and whether all passed.
+ */
+function smokeChecks(smoke, errors) {
+	const checks = {
+		loaded: smoke?.loaded === true,
+		composed: smoke?.composed === true,
+		"add=5": smoke?.value === 5,
+		"self=5": smoke?.self === 5,
+		"hook=7": smoke?.hook === 7,
+		"metadata(typeof)": smoke?.metadataType === "object" || smoke?.metadataType === "function",
+		"metadata.get": smoke?.metadataGetFor === "ok",
+		"i18n=es-mx": smoke?.i18n === "es-mx",
+		events: String(smoke?.events).startsWith("fired"),
+		"api.add": smoke?.added === "mounted",
+		"perm=denied": smoke?.perm === "denied",
+		"internal=refused": smoke?.internal === "refused,refused,refused",
+		"runtime=loaded": smoke?.runtime === "function" || smoke?.runtime === "object",
+		"exports=refused": smoke?.exports === Array(8).fill("MODULE_INTERNAL_NOT_IMPORTABLE").join(","),
+		"helper exports=refused in the module's folder": smoke?.helperExports === "MODULE_INTERNAL_NOT_IMPORTABLE,used",
+		"host exports=answered": smoke?.hostExports === "true,true",
+		"0 errors": errors.length === 0
+	};
+	return { checks, pass: Object.values(checks).every(Boolean) };
+}
+
 async function main() {
 	// One call yields both halves of the browser setup: the API manifest and slothlet's own
 	// importmap. Here slothlet IS the workspace served at "/", so we override the default
@@ -200,62 +235,61 @@ async function main() {
 	});
 	await new Promise((r) => server.listen(PORT, r));
 
-	const browser = await chromium.launch({ headless: true });
-	const page = await browser.newPage();
-	const errors = [];
-	page.on("console", (m) => {
-		if (m.type() === "error") errors.push(m.text());
-	});
-	page.on("pageerror", (e) => errors.push("pageerror: " + (e.stack || e.message)));
-	page.on("requestfailed", (r) => errors.push(`requestfailed: ${r.url()} ${r.failure()?.errorText ?? ""}`));
+	// Every engine the suite runs: Chromium (V8) reads stacks through structured call sites; Firefox
+	// (SpiderMonkey) and WebKit (JavaScriptCore) have no formatter hook, so slothlet reads their stacks
+	// as text (#690). The same page and the same checks run in each.
+	const engines = [
+		["chromium", chromium],
+		["firefox", firefox],
+		["webkit", webkit]
+	];
+	const runs = [];
+	for (const [name, launcher] of engines) {
+		const browser = await launcher.launch({ headless: true });
+		const page = await browser.newPage();
+		const errors = [];
+		page.on("console", (m) => {
+			if (m.type() === "error") errors.push(m.text());
+		});
+		page.on("pageerror", (e) => errors.push("pageerror: " + (e.stack || e.message)));
+		page.on("requestfailed", (r) => errors.push(`requestfailed: ${r.url()} ${r.failure()?.errorText ?? ""}`));
 
-	let smoke = null;
-	try {
-		await page.goto(`http://localhost:${PORT}/smoke.html`, { waitUntil: "load", timeout: 20000 });
-		await page.waitForFunction(() => window.__SMOKE__ !== undefined, null, { timeout: 20000 });
-		smoke = await page.evaluate(() => window.__SMOKE__);
-	} catch (e) {
-		errors.push("harness: " + (e.message || String(e)));
-	} finally {
-		await browser.close();
-		server.close();
+		let smoke = null;
+		try {
+			await page.goto(`http://localhost:${PORT}/smoke.html`, { waitUntil: "load", timeout: 20000 });
+			await page.waitForFunction(() => window.__SMOKE__ !== undefined, null, { timeout: 20000 });
+			smoke = await page.evaluate(() => window.__SMOKE__);
+		} catch (e) {
+			errors.push("harness: " + (e.message || String(e)));
+		} finally {
+			await browser.close();
+			runs.push({ name, smoke, errors });
+		}
 	}
+	server.close();
 
 	const importmapCount = Object.keys(importmap.imports).length;
 	console.log(`\n=== slothlet browser smoke (#123) ===`);
 	console.log(`importmap entries: ${importmapCount}`);
-	console.log(`smoke result:`, JSON.stringify(smoke, null, 2));
-	if (errors.length) {
-		console.log(`\n--- ${errors.length} browser console/page error(s) ---`);
-		for (const e of errors.slice(0, 25)) console.log("  • " + e.split("\n")[0]);
+	for (const run of runs) {
+		console.log(`\n--- ${run.name} ---`);
+		console.log(`smoke result:`, JSON.stringify(run.smoke, null, 2));
+		if (run.errors.length) {
+			console.log(`\n--- ${run.errors.length} ${run.name} console/page error(s) ---`);
+			for (const e of run.errors.slice(0, 25)) console.log("  • " + e.split("\n")[0]);
+		}
 	}
 
-	const checks = {
-		loaded: smoke?.loaded === true,
-		composed: smoke?.composed === true,
-		"add=5": smoke?.value === 5,
-		"self=5": smoke?.self === 5,
-		"hook=7": smoke?.hook === 7,
-		"metadata(typeof)": smoke?.metadataType === "object" || smoke?.metadataType === "function",
-		"metadata.get": smoke?.metadataGetFor === "ok",
-		"i18n=es-mx": smoke?.i18n === "es-mx",
-		events: String(smoke?.events).startsWith("fired"),
-		"api.add": smoke?.added === "mounted",
-		"perm=denied": smoke?.perm === "denied",
-		"internal=refused": smoke?.internal === "refused,refused,refused",
-		"runtime=loaded": smoke?.runtime === "function" || smoke?.runtime === "object",
-		"exports=refused": smoke?.exports === Array(8).fill("MODULE_INTERNAL_NOT_IMPORTABLE").join(","),
-		"helper exports=refused in the module's folder": smoke?.helperExports === "MODULE_INTERNAL_NOT_IMPORTABLE,used",
-		"host exports=answered": smoke?.hostExports === "true,true",
-		"0 errors": errors.length === 0
-	};
-	const pass = Object.values(checks).every(Boolean);
-	console.log(
-		`\n${pass ? "✅ PASS" : "❌ FAIL"} — ` +
-			Object.entries(checks)
-				.map(([k, v]) => `${v ? "✓" : "✗"}${k}`)
-				.join("  ")
-	);
+	const pass = runs.every((run) => smokeChecks(run.smoke, run.errors).pass);
+	for (const run of runs) {
+		const { checks } = smokeChecks(run.smoke, run.errors);
+		console.log(
+			`\n${run.name}: ${Object.values(checks).every(Boolean) ? "✅ PASS" : "❌ FAIL"} — ` +
+				Object.entries(checks)
+					.map(([k, v]) => `${v ? "✓" : "✗"}${k}`)
+					.join("  ")
+		);
+	}
 	process.exit(pass ? 0 : 1);
 }
 

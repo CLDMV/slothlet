@@ -14,9 +14,11 @@
  */
 
 /**
- * @fileoverview Vitest **browser-mode** project: runs slothlet's browser-only code paths in a real
- * headless Chromium (Playwright provider) so the `!isNode` arms are genuinely exercised rather than
- * v8-ignored. Coverage is collected via the same v8 provider as the node suite, so the two
+ * @fileoverview Vitest **browser-mode** project: runs slothlet's browser-only code paths in real
+ * headless browsers (Playwright provider) — Chromium (V8, structured call sites) plus the two engines
+ * without V8's formatter hook that read stacks as text (#690): Firefox (SpiderMonkey) and WebKit
+ * (JavaScriptCore) — so the `!isNode` arms and the text stack-trace path are genuinely exercised
+ * rather than v8-ignored. Coverage is collected via the same v8 provider as the node suite, so the two
  * coverage-final.json reports share identical maps and merge cleanly (see tools/coverage/merge-browser-coverage.mjs).
  *
  * The config (node side) pre-generates the browser fixture manifest and exposes it to browser tests
@@ -134,7 +136,7 @@ export default defineConfig(async () => {
 				enabled: true,
 				provider: playwright(),
 				headless: true,
-				instances: [{ browser: "chromium" }]
+				instances: [{ browser: "chromium" }, { browser: "firefox" }, { browser: "webkit" }]
 			},
 			coverage: {
 				provider: "v8",
