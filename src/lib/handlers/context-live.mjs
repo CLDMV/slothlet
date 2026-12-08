@@ -2160,8 +2160,11 @@ export class LiveContextManager {
 		// arrive than were asked for and `truncated` reads false. Such a trace places nothing not because the host
 		// is running but because the module's frame was never read; the capture that placed the call is the stack at
 		// this same point, so it is read to its end before the host is concluded (#690). A trace that filled the
-		// budget it was given, or one already read to its end, has said all the stack says: the host answers.
-		if (answer === null && read !== null && !far && !read.capture.truncated) answer = walk(capture(FAR_FRAMES), true);
+		// budget it was given, or one already read to its end, has said all the stack says: the host answers. The
+		// re-read is a text-path concern — a structured capture that is not truncated was read to the stack's end,
+		// so reading further out there would see the same sites.
+		if (answer === null && read !== null && !far && !hasFormatterHook() && !read.capture.truncated)
+			answer = walk(capture(FAR_FRAMES), true);
 		return answer === CUT_OFF ? AMBIGUOUS : answer;
 	}
 

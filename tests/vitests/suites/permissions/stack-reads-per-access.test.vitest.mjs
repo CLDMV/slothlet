@@ -134,10 +134,14 @@ describe.each(PLATFORMS)("Stack reads per access (#768, #1017) > $name", ({ conf
 				expect(readsPerCall(api, 60)).toBe(resting[2]);
 			} else {
 				expect(resting).toEqual([1, 1, 1]);
-				// The reads one access makes, at host pad depths 0/30/60. The walk's answer that names no caller is
-				// re-read to the stack's end before the host is concluded (#690): on the eager live runtime that
-				// re-read runs where the far read is not already taken, two reads more at depths 0 and 30.
-				expect([0, 30, 60].map((depth) => readsPerCall(api, depth))).toEqual([5, 5, 5]);
+				// The reads one access makes, at host pad depths 0/30/60. The walk reads its one capture at both of
+				// its budgets; a structured trace it read to its end that settles nothing has said all the stack
+				// says, so it is not read again — the walk's re-read to the stack's end (#690) is a text-path
+				// concern, where an engine may stop its own capture short of the budget without reporting it. What
+				// is left moves with where the budget lines fall on the absolute stack: the runner's own frames sit
+				// above the pad, so where the counts step up differs from a bare script's (3/3/5 at the same pads
+				// there).
+				expect([0, 30, 60].map((depth) => readsPerCall(api, depth))).toEqual([3, 4, 5]);
 			}
 			api.waiter.release();
 			await pending;
