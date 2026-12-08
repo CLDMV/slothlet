@@ -4413,13 +4413,13 @@ export function TrapsLayer(Base) {
 						const frontsModuleObject = !Arrays.isArray(target) && moduleObjectOf(wrapper) !== null;
 						for (const key of setValues(keys)) {
 							if (isFixedOnTarget(target, key)) continue;
-							// The shell's inspect hook stays the shell's own (see defineProxyInspect): the node holds no member
-							// there to fix in its place, so an object node frozen with it read the hook as `undefined` (#667).
-							if (
-								key === util.inspect.custom &&
-								(Arrays.isArray(target) || WeakSetMethods.has(INSPECT_HOOKS, Reflect.getOwnPropertyDescriptor(target, key)?.value))
-							)
+							// The framework's own inspect hook is no member of the value's, and it is never an own key of a
+							// closed surface: a closed node lists, describes and renders exactly what the value does (#1166).
+							// A hook the module defined itself is the value's own, and stays, fixed as a member is.
+							if (key === util.inspect.custom && WeakSetMethods.has(INSPECT_HOOKS, Reflect.getOwnPropertyDescriptor(target, key)?.value)) {
+								Reflect.deleteProperty(target, key);
 								continue;
+							}
 							const descriptor = getOwnPropertyDescriptorTrap(target, key, false) ?? Reflect.getOwnPropertyDescriptor(target, key);
 							if (!descriptor) continue;
 							// A data member is held as data, so the sealed node reports and freezes as an object of its own would;

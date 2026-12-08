@@ -99,20 +99,55 @@ async function build({ mode, runtime, permissions }) {
 }
 
 /**
+ * The members the shape's node defines non-configurably: the defineProperty invariant fixes them on the shell
+ * where they were defined, so a closed node prints them ahead of the members the value created earlier (#1192).
+ * @type {string[]}
+ */
+const PINNED_KEYS = ["second", "fixed"];
+
+/**
+ * The members of a closed node's rendering in the order it prints them: the plain value's, with the members
+ * the node defined non-configurably moved up to follow the integer keys (#1192).
+ * @param {string} inspect - The plain value's `util.inspect` text.
+ * @returns {string} The text with the pinned members moved after the integer keys.
+ */
+function sealedInspect(inspect) {
+	const start = inspect.indexOf("{");
+	const tag = inspect.slice(0, start);
+	const members = inspect
+		.slice(start + 2, -2)
+		.split(",\n")
+		.map((line) => line.trimStart());
+	const position = (line) => Number(line.slice(1, line.indexOf("'", 1)));
+	const isPosition = (line) => /^'(?:0|[1-9]\d*)':/.test(line);
+	const pinned = (line) => PINNED_KEYS.some((key) => line.startsWith(`${key}:`));
+	const ordered = [
+		...members.filter((line) => isPosition(line)).sort((a, b) => position(a) - position(b)),
+		...members.filter((line) => !isPosition(line) && pinned(line)),
+		...members.filter((line) => !isPosition(line) && !pinned(line))
+	];
+	return `${tag}{\n  ${ordered.join(",\n  ")}\n}`;
+}
+
+/**
  * Give a value members of every kind, one fixed before the value is closed, close it, and read its shape.
  * @param {object|Function} value - The value.
  * @param {Function} close - How it is closed.
+ * @param {{pinned?: boolean}} [options] - `pinned: false` leaves the non-configurable members out, for the
+ *   cases the engine keeps the plain value's order in.
  * @returns {object} What it answered.
  */
-function closedShape(value, close) {
+function closedShape(value, close, { pinned = true } = {}) {
 	value.first = 1;
 	value[2] = "two";
 	value.second = 2;
 	value[SYMBOL] = "sym";
 	value[0] = "zero";
 	// Fixed before the value is closed, made after `first`: plain JavaScript keeps it in the order it was made.
-	Object.defineProperty(value, "second", { configurable: false });
-	Object.defineProperty(value, "fixed", { value: 7, writable: true, enumerable: true, configurable: false });
+	if (pinned) {
+		Object.defineProperty(value, "second", { configurable: false });
+		Object.defineProperty(value, "fixed", { value: 7, writable: true, enumerable: true, configurable: false });
+	}
 	value.last = 3;
 	close(value);
 	return {
@@ -137,7 +172,38 @@ describe("a closed node lists, serializes and inspects as plain JavaScript (#971
 				api = await build(options);
 				for (const [name, { node, plain }] of Object.entries(NODES)) {
 					const expected = closedShape(await plain(), close);
-					expect({ name, how, ...closedShape(node(api), close) }).toEqual({ name, how, ...expected });
+					const { inspect: wantPlain, ...want } = expected;
+					const { inspect, ...shape } = closedShape(node(api), close);
+					// A closed node prints as Node shows a hook-less proxy: the shell, wrapped. Inside the prefix, the
+					// members are the plain value's with the node-defined non-configurable ones where the invariant
+					// fixes them; `own`, `keys` and `json` go through the traps and answer the plain value's (#1192).
+					const inside = inspect.startsWith("Proxy(") && inspect.endsWith(")") ? inspect.slice("Proxy(".length, -1) : inspect;
+					expect({ name, how, ...shape, inside }).toEqual({
+						name,
+						how,
+						...want,
+						inside: how === "open" ? wantPlain : sealedInspect(wantPlain)
+					});
+				}
+			});
+		}
+	}
+
+	for (const options of matrix) {
+		const label = `${options.mode}, ${options.runtime}, ${options.name}`;
+		for (const [how, close] of Object.entries(CLOSES)) {
+			it(`${how}: the content a closed node prints keeps the plain value's order (${label})`, async () => {
+				api = await build(options);
+				for (const [name, { node, plain }] of Object.entries(NODES)) {
+					// The one case the engine pins out of the plain value's order is a member the node defined
+					// non-configurably: the defineProperty invariant fixes it on the shell where it was defined
+					// (#1192). Every other case keeps the plain value's order — checked without the pinned members.
+					const got = closedShape(node(api), close, { pinned: false }).inspect;
+					const want = closedShape(await plain(), close, { pinned: false }).inspect;
+					// The rendering carries the hook-less prefix Node prints for a proxy; the content inside it is
+					// what the shell holds, which the closing fixed — it must be the plain value's, order included.
+					const inside = got.startsWith("Proxy(") && got.endsWith(")") ? got.slice("Proxy(".length, -1) : got;
+					expect({ name, how, inside }).toEqual({ name, how, inside: want });
 				}
 			});
 		}
