@@ -597,7 +597,8 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 			return value;
 		};
 		const plain = Object.seal(member({ t: 10 }));
-		// The rendering is the plain value's own — its symbol member included, as the shell mirrors it.
-		expect(rendering).toBe(util.inspect(plain));
+		// The rendering is the node's, wrapped as Node shows a hook-less proxy's target — the plain value's own
+		// with its symbol member included (#1192).
+		expect(rendering).toBe(`Proxy(${util.inspect(plain)})`);
 	});
 });

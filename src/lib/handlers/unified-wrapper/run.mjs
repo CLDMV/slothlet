@@ -4588,14 +4588,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// value itself, or the run's own copy of it) changes nothing: the member stays as it is, and the view
 						// reports it as its reads hand it out, so the definition goes through as one. The node
 						// decides any other definition, as a write at its path.
-						if (
-							!closed() &&
-							!forked() &&
-							real !== undefined &&
-							descriptor !== null &&
-							typeof descriptor === "object" &&
-							"value" in descriptor
-						) {
+						if (!forked() && real !== undefined && descriptor !== null && typeof descriptor === "object" && "value" in descriptor) {
 							const fixed = Reflect.getOwnPropertyDescriptor(real, prop);
 							if (
 								fixed &&
@@ -4606,6 +4599,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							) {
 								const shown = Reflect.getOwnPropertyDescriptor(view, prop);
 								if (shown !== undefined && "value" in shown) {
+									// A closed view's shell already holds the member as its reads hand it out, and the
+									// definition's value stands for it: nothing the view answers changes, and the member
+									// stays as it is (#1192). An open one fixes it on the shell, as the define leaves it.
+									if (closed()) return true;
 									Reflect.defineProperty(shell, prop, { __proto__: null, ...shown, configurable: false });
 									return true;
 								}
