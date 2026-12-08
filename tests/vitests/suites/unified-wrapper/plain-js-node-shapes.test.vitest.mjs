@@ -176,9 +176,11 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => PERMISSIONS.
 			const plain = await plainOwner();
 			freezeLater(plain);
 			await api.owner.freezeOwn();
-			expect(util.inspect(api.owner.later)).toBe(util.inspect(plain.later));
-			expect(util.inspect(api.owner.frozenBox)).toBe(util.inspect(plain.frozenBox));
-			expect(util.inspect(api.owner.frozenList)).toBe(util.inspect(plain.frozenList));
+			// A closed node prints as Node shows a hook-less proxy: the target, wrapped (#1192). The array's
+			// frozen element is a closed node of its own, and prints wrapped the same way.
+			expect(util.inspect(api.owner.later)).toBe(`Proxy(${util.inspect(plain.later)})`);
+			expect(util.inspect(api.owner.frozenBox)).toBe(`Proxy(${util.inspect(plain.frozenBox)})`);
+			expect(util.inspect(api.owner.frozenList)).toBe(`Proxy([ Proxy(${util.inspect(plain.frozenList[0])}) ])`);
 		});
 
 		it("answers an object export frozen when it loaded as frozen, as the plain module does", async () => {
