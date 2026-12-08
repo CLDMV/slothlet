@@ -190,7 +190,12 @@ const SOLO_RUN_PATTERNS = [
 	"tests/vitests/suites/metadata/metadata-reload.test.vitest.mjs",
 	"tests/vitests/suites/metadata/metadata-external-api.test.vitest.mjs",
 	// browser-events drives a browser build per test and times out only when the full run starves it.
-	"tests/vitests/suites/browser/browser-events.test.vitest.mjs"
+	"tests/vitests/suites/browser/browser-events.test.vitest.mjs",
+	// The eager/async reload-keeps-later-changes files loop 20 reloads with another run open, CPU-bound: ~90s
+	// alone on 4 CPUs, past the 300s test timeout under the full run (the combined file before the split hit
+	// the same in 16e97ee16). They run solo like the files above.
+	"tests/vitests/suites/lifecycle/reload-keeps-later-changes-eager-async-full.test.vitest.mjs",
+	"tests/vitests/suites/lifecycle/reload-keeps-later-changes-eager-async-partial.test.vitest.mjs"
 ];
 const PER_FILE_HEAP_OVERRIDES = [
 	{ pattern: "listener-cleanup/", heapMb: 6144 },
