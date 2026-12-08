@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:36-08:00 (1795869096)
+ *	@Last modified time: 2026-12-07T04:59:53-08:00 (1796648393)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -93,6 +93,8 @@ beforeAll(async () => {
 			`const REPO = ${JSON.stringify(REPO_ROOT + path.sep)};`,
 			'const escaped = REPO.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&");',
 			"export default defineConfig({",
+			'\tresolve: { conditions: ["slothlet-dev"] },',
+			'\tssr: { resolve: { conditions: ["slothlet-dev"] } },',
 			"\ttest: {",
 			'\t\tinclude: ["test/**/*.test.mjs"],',
 			'\t\texecArgv: ["--conditions=slothlet-dev"],',

@@ -82,6 +82,8 @@
 		"HINT_MODULE_ID_IN_USE": "Escolha um ID de módulo que não esteja em uso, ou o do módulo que chama.",
 		"MODULE_IMPORT_FAILED": "Falha ao importar o módulo '{file}': {error}. Verifique se o arquivo existe e possui sintaxe válida.",
 		"HINT_MODULE_IMPORT_FAILED": "Certifique-se de que o arquivo do módulo existe e pode ser importado. Verifique se há erros de sintaxe ou dependências ausentes.",
+		"REGISTRATION_OWNER_UNRESOLVED": "Não é possível registrar um callback enquanto a instância está carregando: há vários carregamentos da instância pendentes e nenhum deles pôde ser apontado como dono do registro.",
+		"HINT_REGISTRATION_OWNER_UNRESOLVED": "Carregue primeiro, sozinho, o arquivo cujo helper registra o callback, ou faça apenas um arquivo importar o helper, para que se saiba qual carregamento o avalia.",
 		"INSTANCE_ID_IN_USE": "O ID de instância '{instance}' já está em uso neste processo. Seus arquivos não podem ser carregados duas vezes com o mesmo ID.",
 		"HINT_INSTANCE_ID_IN_USE": "Cada instância precisa de um ID próprio. Encerre primeiro a outra instância ou deixe o slothlet gerar o ID.",
 		"MODULE_INTERNAL_NOT_IMPORTABLE": "'{specifier}' ({file}) faz parte dos arquivos próprios do slothlet, que só os arquivos do próprio slothlet e o host podem importar ou usar. Os arquivos de um módulo podem importar {allowed}.",
