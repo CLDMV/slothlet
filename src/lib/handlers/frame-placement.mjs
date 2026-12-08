@@ -5587,7 +5587,7 @@ function runtime_instanceLeaves(slothlet) {
 	const leaves = new Set();
 	for (let ofIndex = 0, ofList = mapValues(WeakMapMethods.get(LEAF_FILES, slothlet)); ofIndex < ofList.length; ofIndex++) {
 		const held = ofList[ofIndex];
-		for (const reference of setValues(held)) {
+		for (const reference of mapKeys(held.all)) {
 			const wrapper = WeakRefMethods.deref(reference);
 			if (wrapper && !runtime_isGone(wrapper)) SetMethods.add(leaves, wrapper);
 		}
@@ -5891,8 +5891,12 @@ function runtime_guardsForeignCode(record) {
 
 /**
  * Each instance's leaves by the file they were built from, in comparable form (and real path, when a symlink makes
- * it differ), held weakly: who wrote code running from a file, found from a frame (#597).
- * @type {WeakMap<object, Map<string, Set<WeakRef<object>>>>}
+ * it differ), held weakly: who wrote code running from a file, found from a frame (#597). A file's entry is
+ * `{all, byModule}`: `all` holds every wrapper in registration order, each reference keyed by the moduleID its
+ * wrapper was built under, and `byModule` holds the same references by that moduleID, so a query naming a mount
+ * reads its module's set alone instead of scanning the file's every wrapper, and a dead reference dropped from
+ * `all` reads its module from `all` itself instead of sweeping the buckets (#936).
+ * @type {WeakMap<object, Map<string, {all: Map<WeakRef<object>, string|null>, byModule: Map<string|null, Set<WeakRef<object>>>}>>}
  * @private
  */
 const LEAF_FILES = new WeakMap();
@@ -5939,19 +5943,27 @@ function registerLeafFile(wrapper, at = undefined) {
 	for (const location of setValues(locations)) {
 		if (!location) continue;
 		let held = MapMethods.get(files, location);
-		if (!held) MapMethods.set(files, location, (held = new Set()));
+		if (!held) MapMethods.set(files, location, (held = { all: new Map(), byModule: new Map() }));
 		// A node indexed at its file already is not indexed twice (#1182): a lazy node registers when it materializes
 		// at its file, after its construction built it file-less, and a second reference would hand the same leaf to
 		// the file's readers twice.
 		let indexed = false;
-		for (const existing of setValues(held)) {
+		for (const existing of mapKeys(held.all)) {
 			if (WeakRefMethods.deref(existing) === wrapper) {
 				indexed = true;
 				break;
 			}
 		}
 		if (indexed) continue;
-		SetMethods.add(held, reference);
+		const moduleID = internal.moduleID ?? null;
+		MapMethods.set(held.all, reference, moduleID);
+		// The module's own set: a query naming the mount reads it instead of scanning the file's every wrapper
+		// (#936). The moduleID is fixed at the wrapper's build (see unified-wrapper's internal state), so the set
+		// never goes stale, and the order within it is the file-wide set's order for that module. `all` keys each
+		// reference by the same moduleID, so a dead reference dropped from `all` finds its bucket without a sweep.
+		let bucket = MapMethods.get(held.byModule, moduleID);
+		if (!bucket) MapMethods.set(held.byModule, moduleID, (bucket = new Set()));
+		SetMethods.add(bucket, reference);
 		let known = MapMethods.get(paths, location);
 		if (!known) MapMethods.set(paths, location, (known = new Map()));
 		MapMethods.set(known, record.apiPath + "\0" + (record.moduleID ?? ""), record);
@@ -6211,18 +6223,26 @@ function runtime_taggedLeavesAtFile(slothlet, path, tag, mount, location, runs, 
  * @private
  */
 function runtime_leavesAtFile(slothlet, path, instance, mount, restartReplaced = false) {
-	const held =
-		WeakMapMethods.get(LEAF_FILES, slothlet) == null ? undefined : MapMethods.get(WeakMapMethods.get(LEAF_FILES, slothlet), path);
+	const files = WeakMapMethods.get(LEAF_FILES, slothlet);
+	const held = files == null ? undefined : MapMethods.get(files, path);
 	if (!held) return [];
+	// A mount names one module, and every wrapper is indexed by the moduleID it was built under (see registerLeafFile):
+	// a lookup for a mount reads only that module's set instead of every wrapper ever registered at the file — a file
+	// of a tree built by many modules otherwise pays a scan over all of them per query (#936). The set keeps the
+	// registration order, so the leaves come out in the order the file-wide scan would give them.
+	const heldSet = mount ? MapMethods.get(held.byModule, mount) : held.all;
+	if (!heldSet) return [];
 	const leaves = [];
 	// A removed node keeps its place while the permission system is off: nothing is checked, and what it made runs as plain
 	// JavaScript, `self` included (#726). The nodes a restart replaced are given only when asked for (see
 	// runtime_taggedLeavesAtFile), and then alone: the code they stand for is refused through them.
 	const keepGone = restartReplaced || !runtime_checksPermissions(slothlet);
-	for (const reference of setValues(held)) {
+	const references = heldSet === held.all ? mapKeysToArray(held.all) : setToArray(heldSet);
+	for (let ofIndex = 0; ofIndex < references.length; ofIndex++) {
+		const reference = references[ofIndex];
 		const wrapper = WeakRefMethods.deref(reference);
 		if (!wrapper) {
-			SetMethods.delete(held, reference);
+			dropDeadLeafRef(held, reference);
 			continue;
 		}
 		if (runtime_isGone(wrapper) && !keepGone) continue;
@@ -6253,9 +6273,9 @@ function fileNodes(slothlet, filePath) {
 	const held = files === undefined || !filePath ? undefined : MapMethods.get(files, toComparablePath(filePath));
 	const nodes = [];
 	if (held === undefined) return nodes;
-	for (const reference of setValues(held)) {
+	for (const reference of mapKeys(held.all)) {
 		const wrapper = WeakRefMethods.deref(reference);
-		if (wrapper === undefined) SetMethods.delete(held, reference);
+		if (wrapper === undefined) dropDeadLeafRef(held, reference);
 		else listPush(nodes, wrapper);
 	}
 	return nodes;
@@ -6279,9 +6299,31 @@ function pruneDeadLeafRefs(slothlet) {
 	if (files === undefined) return;
 	for (const ofEntry of mapEntries(files)) {
 		const held = ofEntry[1];
-		for (const reference of setValues(held)) if (WeakRefMethods.deref(reference) === undefined) SetMethods.delete(held, reference);
-		if (held.size === 0) MapMethods.delete(files, ofEntry[0]);
+		for (const reference of mapKeys(held.all)) if (WeakRefMethods.deref(reference) === undefined) dropDeadLeafRef(held, reference);
+		if (held.all.size === 0) MapMethods.delete(files, ofEntry[0]);
 	}
+}
+
+/**
+ * Drop a dead reference from a file's entry (see {@link LEAF_FILES}): `all` keys each reference by the moduleID its
+ * wrapper was built under (see {@link registerLeafFile}), so the module's bucket holding it is found without a sweep
+ * over the buckets, and a bucket left empty is removed with it (#936).
+ * @param {{all: Map<WeakRef<object>, string|null>, byModule: Map<string|null, Set<WeakRef<object>>>}} held - The file's entry.
+ * @param {WeakRef<object>} reference - The dead reference.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * dropDeadLeafRef(held, reference);
+ */
+function dropDeadLeafRef(held, reference) {
+	const moduleID = MapMethods.get(held.all, reference);
+	MapMethods.delete(held.all, reference);
+	if (moduleID === undefined) return;
+	const bucket = MapMethods.get(held.byModule, moduleID);
+	if (!bucket) return;
+	SetMethods.delete(bucket, reference);
+	if (bucket.size === 0) MapMethods.delete(held.byModule, moduleID);
 }
 
 /**
