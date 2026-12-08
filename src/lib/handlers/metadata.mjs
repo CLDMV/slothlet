@@ -1141,9 +1141,13 @@ export class Metadata extends ComponentBase {
 	/**
 	 * The API function that called the current function, as a caller object ({ path, module, metadata, version }).
 	 *
-	 * Reads `callerWrapper` from the active context-manager store.
-	 * Returns `null` when there is no caller in context (e.g. the function
-	 * was invoked directly from outside the API).
+	 * For the running leaf's own code this is the leaf's caller, read from the active context-manager store. For code
+	 * another module defined running inside a leaf's call — a closure the leaf keeps or was handed — the function that
+	 * called the current function is the leaf running it, the same caller the access checks enforce; the identity
+	 * already tells the two apart the way `self()` reports the executing code, and no read beyond its own is taken.
+	 * Code run by the host with no leaf running keeps the answer plain host code gets: no caller.
+	 *
+	 * Returns `null` when there is no caller in context (e.g. the function was invoked directly from outside the API).
 	 *
 	 * Called by the `api.slothlet.metadata.caller()` closure injected in
 	 * `slothlet.injectRuntimeMetadataFunctions()`.
@@ -1152,7 +1156,32 @@ export class Metadata extends ComponentBase {
 	 * @public
 	 */
 	caller() {
-		const callerWrapper = this.callerWrapper();
+		const identity = this.slothlet.contextManager?.getCallerIdentity?.(this.slothlet.instanceID);
+		if (!identity?.currentWrapper && !identity?.record) {
+			// The same resolution `callerWrapper()` does, from the identity already in hand — one
+			// identity read per `caller()`, not two.
+			const callerWrapper = identity?.callerWrapper ?? null;
+			if (!callerWrapper) return null;
+			return this.#identity(callerWrapper);
+		}
+		// The code reading this is the running leaf's own when the identity's attribution names the running call or a
+		// call of its chain — the calls whose flow carries it. Code another module defined, kept or handed from outside
+		// that chain and run inside the leaf's call, names its definer instead, and the function that called it is the
+		// leaf running it — the call whose record the identity carries, the same caller the access checks enforce
+		// (#1157). An attribution naming a call of the chain stays as it is: a leaf sharing its file with a call above
+		// it reads as that call, and its caller is unchanged.
+		const running = identity.record?.wrapper;
+		let callerWrapper = identity.callerWrapper;
+		if (running && identity.currentWrapper && identity.currentWrapper !== running) {
+			let inChain = false;
+			for (let current = identity.record, depth = 0; current && depth < 64; current = current.parent, depth++) {
+				if (current.wrapper === identity.currentWrapper) {
+					inChain = true;
+					break;
+				}
+			}
+			if (!inChain) callerWrapper = running;
+		}
 		if (!callerWrapper) return null;
 		return this.#identity(callerWrapper);
 	}
