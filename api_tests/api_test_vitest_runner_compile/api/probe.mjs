@@ -87,7 +87,7 @@ function copyNode() {
 	const modules = globalThis.__vitest_mocker__?.moduleRunner?.evaluatedModules?.idToModuleMap;
 	if (!modules) return null;
 	for (const node of modules.values()) {
-		if (node?.file === COPY_PATH && String(node.id).includes("slothlet_instance=")) return node;
+		if (node?.file === COPY_PATH && String(node.id).includes(`slothlet_instance=${ownInstance}`)) return node;
 	}
 	return null;
 }

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:43:24-08:00 (1796118204)
+ *	@Last modified time: 2026-12-07T05:02:48-08:00 (1796648568)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2443,6 +2443,133 @@ function checkLeafImports(importer, targets) {
 }
 
 /**
+ * The refusal {@link instanceRefusal} builds, as slothlet registers it once loaded (see {@link setInstanceImportRefusal}).
+ * @type {?function(object): Error}
+ * @private
+ */
+let INSTANCE_REFUSAL = null;
+
+/**
+ * Register how a refused import of another instance's file is reported: a function given `{ importer, file }` that
+ * returns the error to throw. Taken once, by the copy that keeps the shared object.
+ * @param {function(object): Error} make - Builds the error.
+ * @returns {void}
+ * @internal
+ */
+function setInstanceImportRefusal(make) {
+	if (isKeeper() && INSTANCE_REFUSAL === null && typeof make === "function") INSTANCE_REFUSAL = make;
+}
+
+/**
+ * The error for an instance file's import of a URL that names another instance.
+ * @param {?string} importer - The importing file, when known.
+ * @param {string} file - The file the URL names, as resolved.
+ * @returns {Error} The error.
+ * @private
+ */
+function instanceRefusal(importer, file) {
+	const details = { importer: typeof importer === "string" && importer !== "" ? toSlashPath(importer) : "?", file: toSlashPath(file) };
+	if (INSTANCE_REFUSAL !== null) return INSTANCE_REFUSAL(details);
+	// Slothlet registers its error before any module loads; a host using the hooks on their own gets the bare code.
+	const error = new PristineError(`MODULE_INSTANCE_IMPORT_REFUSED: ${details.importer} -> ${details.file}`);
+	error.code = "MODULE_INSTANCE_IMPORT_REFUSED";
+	return error;
+}
+
+/**
+ * The instance a URL or vite id names in its query, or null when it names none.
+ * @param {*} ref - The URL or id.
+ * @returns {?string} The instance ID.
+ * @private
+ */
+function namedInstance(ref) {
+	if (typeof ref !== "string" || !StringMethods.includes(ref, MARKER)) return null;
+	return URLSearchParamsMethods.get(new URLSearchParams(splitQuery(ref)[1] ?? ""), "slothlet_instance") || null;
+}
+
+/**
+ * The URLs other than files (`data:` modules) that an instance's file imported, with the instances of the files that
+ * imported each, so a URL such a module names is held to its importer's instance (see {@link importerInstances}).
+ * @type {Map<string, Set<string>>}
+ * @private
+ */
+const MODULE_URL_INSTANCES = new Map();
+
+/**
+ * Record the instances of the file that imported a module by a URL that is no file's (see {@link MODULE_URL_INSTANCES}).
+ * @param {string} url - The module's URL.
+ * @param {*} importer - The importing file.
+ * @returns {void}
+ * @private
+ */
+function noteModuleURLInstances(url, importer) {
+	const owners = importerInstances(importer);
+	if (owners === null) return;
+	let held = MapMethods.get(MODULE_URL_INSTANCES, url);
+	if (held === undefined) {
+		held = new Set();
+		MapMethods.set(MODULE_URL_INSTANCES, url, held);
+	}
+	for (const instanceID of setValues(owners)) SetMethods.add(held, instanceID);
+}
+
+/**
+ * The instances a file of module code belongs to: the one its URL names; for a file no instance tags (a CommonJS file
+ * of an instance, a file of a module's package an instance's file loaded), those that hold it; for a module an
+ * instance's file imported by a URL that is no file's, the importing files' instances. Null for code of no instance:
+ * the host's files, slothlet's own and the module-system bridges slothlet serves.
+ * @param {*} importer - The importing file's URL, path or vite id.
+ * @returns {?Set<string>} The instance IDs, or null.
+ * @private
+ */
+function importerInstances(importer) {
+	if (typeof importer !== "string") return null;
+	if (
+		StringMethods.startsWith(importer, ESM_PREFIX) ||
+		StringMethods.startsWith(importer, FACADE_PREFIX) ||
+		StringMethods.startsWith(importer, OWN_MODULE_PREFIX) ||
+		StringMethods.startsWith(importer, SELF_PREFIX)
+	)
+		return null;
+	const tagged = namedInstance(importer);
+	if (tagged !== null) return setFrom([tagged]);
+	const held = MapMethods.get(MODULE_URL_INSTANCES, importer);
+	if (held !== undefined) return held;
+	if (slothletCodePath(importer) !== null || !isUntaggedModuleFile(importer)) return null;
+	const found = instancesOfFile(importer);
+	if (ACTIVE !== null) SetMethods.add(found, ACTIVE.instanceID);
+	return SetMethods.size(found) === 0 ? null : found;
+}
+
+/**
+ * Keep each instance's files to that instance: an import a file of an instance makes, by a URL that names another
+ * instance (`?slothlet_instance=…` written out), is refused, under Node's loader and under vite's module runner alike,
+ * so the file never reaches another instance's copy. A file imports only its own instance's files: by a URL naming no
+ * instance, which slothlet gives the importing file's instance, or naming the importing file's own. Code of no instance
+ * (the host's files, slothlet's own) imports as before.
+ * @param {*} importer - The importing file's URL, path or vite id.
+ * @param {*} child - The resolved URL or id.
+ * @returns {void}
+ * @throws {Error} MODULE_INSTANCE_IMPORT_REFUSED when the URL names another instance than the importing file's.
+ * @private
+ */
+function refuseOtherInstanceImport(importer, child) {
+	const named = namedInstance(child);
+	if (named === null) return;
+	// Code compiled from a string names an importer that says nothing about who runs it (see compiledCodeImporter): it is
+	// placed by the code itself, and code no frame places is no instance's own.
+	const compiled = compiledCodeImporter();
+	if (compiled !== undefined) {
+		if (compiled.host) return;
+		const owners = compiled.location === null ? null : importerInstances(compiled.location);
+		if (owners === null || !SetMethods.has(owners, named)) throw instanceRefusal(compiled.location, child);
+		return;
+	}
+	const owners = importerInstances(importer);
+	if (owners !== null && !SetMethods.has(owners, named)) throw instanceRefusal(importer, child);
+}
+
+/**
  * The folders a browser loaded api files from (see {@link noteModuleRoot}), each as a URL path ending in `/`.
  * @type {Set<string>}
  * @private
@@ -2659,8 +2786,10 @@ function checkModuleImport(specifier, importer, resolved) {
 		RegExpMethods.exec(/^[a-z][a-z0-9+.-]+:/i, text) !== null &&
 		!StringMethods.startsWith(text, "file:") &&
 		!StringMethods.startsWith(text, "node:")
-	)
+	) {
 		SetMethods.add(MODULE_URLS, text);
+		noteModuleURLInstances(text, checkImporter(importer));
+	}
 	if (isFileSpecifier(text) || RegExpMethods.exec(/^[A-Za-z]:[\\/]/, text) !== null) {
 		let file = text;
 		if (
@@ -2670,19 +2799,45 @@ function checkModuleImport(specifier, importer, resolved) {
 			file = URLMethods.href(new URL(text, importer));
 		if (isSlothletInternal(file)) throw importRefusal(text, file);
 		if (isLeafFile(file)) throw leafRefusal(importer, file);
-		// A URL the module wrote out naming an instance, under vite, which does not name the module importing by it: it
-		// loses the tags only slothlet gives and is an edge of that instance's import graph from this module, as Node's
-		// resolve hook has it (#691).
-		const instanceID = StringMethods.includes(text, MARKER)
-			? URLSearchParamsMethods.get(new URLSearchParams(splitQuery(text)[1] ?? ""), "slothlet_instance")
-			: null;
+		// A URL the module wrote out naming an instance, under vite: one naming another instance than the module's own is
+		// refused, as Node's resolve hook refuses it. One naming the module's own instance loses the tags only slothlet
+		// gives and is an edge of that instance's import graph from this module, as Node's resolve hook has it (#691).
+		const instanceID = namedInstance(text);
 		if (instanceID) {
+			refuseOtherInstanceImport(checkImporter(importer), text);
 			const untagged = withoutWrittenTags(text);
 			if (typeof importer === "string") recordImport(instanceID, importer, withoutWrittenTags(file));
 			return untagged;
 		}
 	}
 	return specifier;
+}
+
+/**
+ * The instance file making an import {@link checkModuleImport} holds. Vite's module runner gives a module an
+ * `import.meta.url` without its query, so the file is told by the frame calling the check, which names its instance.
+ * @param {string} importer - The module's `import.meta.url`.
+ * @returns {string} The importing file's URL or location, with its instance when one tags it.
+ * @private
+ */
+function checkImporter(importer) {
+	return namedInstance(importer) === null ? (checkCallerLocation() ?? importer) : importer;
+}
+
+/**
+ * The location of the frame that called {@link checkModuleImport}: past slothlet's own frames and Node's, the first
+ * frame of the code making the import, or null when the stack names none.
+ * @returns {?string} The frame's location.
+ * @private
+ */
+function checkCallerLocation() {
+	const lines = copyList(splitText(ownStackText(USE_FRAME_LIMIT), "\n"), 1);
+	for (let i = 0; i < lines.length; i++) {
+		const location = frameLocation(lines[i]);
+		if (location === null || StringMethods.startsWith(location, "node:") || slothletCodePath(location) !== null) continue;
+		return location;
+	}
+	return null;
 }
 
 /**
@@ -2704,6 +2859,27 @@ async function viteImportRefusal(specifier, file) {
 		}
 	}
 	return importRefusal(specifier, file);
+}
+
+/**
+ * The error the vite plugin throws for an instance file's import by a URL that names another instance: slothlet's own
+ * error, loaded where the plugin runs (vite's server, which need not have loaded slothlet).
+ * @param {string} importer - The importing file.
+ * @param {string} file - The URL it imports by.
+ * @returns {Promise<Error>} The error.
+ * @private
+ */
+async function viteInstanceRefusal(importer, file) {
+	if (INSTANCE_REFUSAL === null) {
+		try {
+			const { SlothletError } = await import("#errors");
+			INSTANCE_REFUSAL = ({ importer: by, file: target }) =>
+				new SlothletError("MODULE_INSTANCE_IMPORT_REFUSED", { importer: by, file: target });
+		} catch {
+			// Without slothlet's errors loadable here the refusal carries its code alone (see instanceRefusal).
+		}
+	}
+	return instanceRefusal(importer, file);
 }
 
 /**
@@ -2757,6 +2933,7 @@ function refuseInternalImport(specifier, context, result) {
 	) {
 		// A module an instance's file imports by a URL that is no file's: what it imports is held as the file's imports are.
 		SetMethods.add(MODULE_URLS, url);
+		noteModuleURLInstances(url, context?.parentURL);
 		return;
 	}
 	if (!isSlothletInternal(url)) return;
@@ -3433,8 +3610,9 @@ export function propagateInstanceQuery(specifier, parent, child) {
 		parentBase = unpacked2[0],
 		parentQuery = unpacked2[1] === undefined ? "" : unpacked2[1];
 	const parentParams = new URLSearchParams(parentQuery);
-	// A child that names its instance itself (a URL the importer wrote out) keeps the instance it names. Which api file
-	// a helper copy is loaded for is never the importer's to write: those tags are dropped and given as below.
+	// A child that names its instance itself (a URL the importer wrote out) keeps the instance it names: the importer's
+	// own, since the resolve hook refuses one naming another instance (see refuseOtherInstanceImport). Which api file a
+	// helper copy is loaded for is never the importer's to write: those tags are dropped and given as below.
 	const written = URLSearchParamsMethods.has(childParams, "slothlet_instance");
 	if (written) {
 		// The module-system bridges slothlet serves (require of an ES module) import the URL slothlet built.
@@ -4916,6 +5094,7 @@ const HOOKS = Objects.freeze({
 		const next = nextResolve(specifier, stripResolveParent(specifier, context));
 		refuseInternalImport(specifier, context, next);
 		refuseLeafImport(context, next);
+		refuseOtherInstanceImport(context?.parentURL, next?.url);
 		const resolved = applyToResult(specifier, context, next);
 		// Who imports a package's file, so its code can be told whose it is (#597); an instance's require() of it is
 		// answered so that every later one is recorded too.
@@ -5340,6 +5519,11 @@ export function slothletInstanceImports() {
 				const target = await this.resolve(source, importer, { ...options, skipSelf: true });
 				if (target && !target.external && isSlothletInternal(target.id)) throw await viteImportRefusal(source, target.id);
 			}
+			// An instance file importing by a URL that names another instance: refused, as Node's resolve hook refuses it.
+			if (tagged && isFileSpecifier(source)) {
+				const named = namedInstance(source);
+				if (named !== null && named !== namedInstance(importer)) throw await viteInstanceRefusal(importer, source);
+			}
 			// An instance file importing a runtime entry file: the module that gives it the instance's own `self` (#803).
 			if (tagged && StringMethods.startsWith(source, "@cldmv/slothlet/runtime")) {
 				const target = await this.resolve(source, importer, { ...options, skipSelf: true });
@@ -5658,6 +5842,7 @@ export function internals(consumer) {
 		moduleCodeName,
 		setImportRefusal,
 		setLeafImportRefusal,
+		setInstanceImportRefusal,
 		setScriptKey
 	};
 }

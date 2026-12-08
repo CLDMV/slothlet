@@ -179,6 +179,7 @@
 		],
 		"manifest_and_browser_keys": ["manifest", "exports", "files", "directories", "reference", "options", "package", "module", "rule"],
 		"js_primitives_and_globals": [
+			"URL",
 			"undefined",
 			"null",
 			"true",
@@ -565,6 +566,7 @@
 		"resolve",
 		"dispatcher",
 		"AsyncContextFrame",
-		"AsyncLocalStorage"
+		"AsyncLocalStorage",
+		"URL"
 	]
 }

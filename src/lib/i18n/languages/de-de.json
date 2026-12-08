@@ -90,6 +90,8 @@
 		"HINT_MODULE_INTERNAL_NOT_IMPORTABLE": "Greifen Sie über self auf andere Module zu und überlassen Sie slothlets eigene Dateien dem Code des Hosts.",
 		"MODULE_LEAF_IMPORT_REFUSED": "'{importer}' importiert '{file}', eine Blattdatei eines slothlet-API-Baums. Modulcode darf nur lib-Dateien importieren, niemals eine Datei, die slothlet in einen API-Baum einfügt.",
 		"HINT_MODULE_LEAF_IMPORT_REFUSED": "Greifen Sie über self unter dem API-Pfad, zu dem slothlet die Datei zusammensetzt, auf ihre Funktionen zu, oder verschieben Sie den gemeinsamen Code in einen lib-Ordner außerhalb des API-Baums.",
+		"MODULE_INSTANCE_IMPORT_REFUSED": "'{importer}' importiert '{file}' über eine URL, die eine andere slothlet-Instanz nennt. Eine Datei importiert nur die Dateien ihrer eigenen Instanz.",
+		"HINT_MODULE_INSTANCE_IMPORT_REFUSED": "Importieren Sie die Datei über eine URL, die keine Instanz nennt (etwa einen relativen Pfad): slothlet lädt sie als Kopie der eigenen Instanz der importierenden Datei.",
 		"CONTEXT_ALREADY_EXISTS": "Kontext für Instanz '{instance}' existiert bereits. Initialisierung kann nicht zweimal erfolgen.",
 		"HINT_CONTEXT_ALREADY_EXISTS": "Dieser Kontext existiert bereits. Prüfen Sie, ob Sie versuchen, dieselbe Instanz zweimal zu initialisieren.",
 		"CONTEXT_NOT_FOUND": "Kontext für Instanz '{instance}' nicht gefunden. Instanz wurde möglicherweise heruntergefahren. Verfügbare Instanzen: {instances}",
