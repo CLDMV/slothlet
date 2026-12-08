@@ -87,15 +87,8 @@ describe("browser crossing guard", () => {
 							};
 							port1.postMessage({ theirs: data.list });
 						});
-						// A view is a Proxy, which has no Map's internal data: the engine's own `size` getter refuses it and
-						// answers for the Map itself.
-						let viewed = false;
-						try {
-							Reflect.getOwnPropertyDescriptor(Map.prototype, "size").get.call(data.map);
-						} catch {
-							viewed = true;
-						}
-						return JSON.stringify([viewed, copy.a, copy.list, [...copy.map], copy !== data, posted]);
+						const size = Reflect.getOwnPropertyDescriptor(Map.prototype, "size").get.call(data.map);
+						return JSON.stringify([size, copy.a, copy.list, [...copy.map], copy !== data, posted]);
 					},
 					plant: (route, key) => {
 						const value = routes[route]();
@@ -146,12 +139,12 @@ describe("browser crossing guard", () => {
 	});
 
 	it("lets the platform's cloning functions copy another module's data, as plain JavaScript does", async () => {
-		const expected = (viewed) => JSON.stringify([viewed, { b: 1 }, [1, 2, 3], [["k", { z: 1 }]], true, { theirs: [1, 2, 3] }]);
+		const expected = () => JSON.stringify([1, { b: 1 }, [1, 2, 3], [["k", { z: 1 }]], true, { theirs: [1, 2, 3] }]);
 		const on = await boot({ policy: "allow" });
-		expect(await on.reader.copies()).toBe(expected(true));
+		expect(await on.reader.copies()).toBe(expected());
 		await on.shutdown();
 		const off = await boot();
-		expect(await off.reader.copies()).toBe(expected(false));
+		expect(await off.reader.copies()).toBe(expected());
 		await off.shutdown();
 		// With the last instance gone the platform's own function is back.
 		expect(globalThis.structuredClone[Symbol.for("slothlet.clone.original")]).toBeUndefined();
