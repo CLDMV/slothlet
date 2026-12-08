@@ -54,6 +54,7 @@ async function setupFixtures() {
 	await fs.mkdir(path.join(baseDir, "conv"), { recursive: true });
 	await fs.mkdir(path.join(baseDir, "reg"), { recursive: true });
 	await fs.mkdir(path.join(baseDir, "other"), { recursive: true });
+	await fs.mkdir(path.join(baseDir, "runner"), { recursive: true });
 	await fs.writeFile(
 		path.join(baseDir, "conv", "conv.mjs"),
 		[
@@ -62,6 +63,12 @@ async function setupFixtures() {
 			"export async function store() {",
 			'\tconst fn = () => self.slothlet.metadata.caller()?.path.join(".");',
 			"\tawait self.reg.register(fn);",
+			"\treturn fn;",
+			"}",
+			"",
+			"// A leaf that returns a closure, for the returned-closure shape.",
+			"export function returned() {",
+			'\treturn () => self.slothlet.metadata.caller()?.path.join(".");',
 			"}",
 			""
 		].join("\n")
@@ -88,6 +95,23 @@ async function setupFixtures() {
 			"",
 			"export async function runRegistry() {",
 			"\treturn await self.reg.runAll();",
+			"}",
+			"",
+			"// Runs a closure this leaf was handed by its own caller.",
+			"export async function callReturned(fn) {",
+			"\treturn await fn();",
+			"}",
+			""
+		].join("\n")
+	);
+	await fs.writeFile(
+		path.join(baseDir, "runner", "runner.mjs"),
+		[
+			'import { self } from "@cldmv/slothlet/runtime";',
+			"",
+			"export async function go() {",
+			"\tconst fn = await self.conv.returned();",
+			"\treturn await self.other.callReturned(fn);",
 			"}",
 			""
 		].join("\n")
@@ -130,6 +154,34 @@ for (const { config, name } of getMatrixConfigs()) {
 			// The closure is called by reg.runAll — the leaf whose code runs it, the same caller
 			// access checks resolve from the stack.
 			expect(result).toEqual(["reg.runAll"]);
+		});
+
+		it("a returned closure run by another module's leaf names that leaf", async () => {
+			api = await createInstance();
+
+			const result = await api.runner.go();
+
+			// The closure is called by other.callReturned, whatever module called that leaf.
+			expect(result).toBe("other.callReturned");
+		});
+
+		it("a returned closure run by a leaf the host called names that leaf", async () => {
+			api = await createInstance();
+			const fn = await api.conv.returned();
+
+			const result = await api.other.callReturned(fn);
+
+			expect(result).toBe("other.callReturned");
+		});
+
+		it("a closure the host runs with no leaf running keeps the answer plain host code gets", async () => {
+			api = await createInstance();
+			const fn = await api.conv.store();
+
+			// No leaf is running: there is no module caller in context, as METADATA.md has it.
+			const result = await fn();
+
+			expect(result).toBeUndefined();
 		});
 	});
 }
