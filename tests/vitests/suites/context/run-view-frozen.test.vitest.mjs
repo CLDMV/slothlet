@@ -597,8 +597,10 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 			return value;
 		};
 		const plain = Object.seal(member({ t: 10 }));
-		// The rendering is the node's, wrapped as Node shows a hook-less proxy's target — the plain value's own
-		// with its symbol member included (#1192).
-		expect(rendering).toBe(`Proxy(${util.inspect(plain)})`);
+		// The rendering is the node's — what the running Node shows for a hook-less proxy: Node 26+ the target,
+		// wrapped; Node 24 the node's own hook, unwrapped — the plain value's own with its symbol member
+		// included (#1192).
+		const showsTarget = Number(process.versions.node.split(".")[0]) >= 25;
+		expect(rendering).toBe(showsTarget ? `Proxy(${util.inspect(plain)})` : util.inspect(plain));
 	});
 });
