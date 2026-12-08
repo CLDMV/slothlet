@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T23:01:04-08:00 (1796022064)
+ *	@Last modified time: 2026-12-08T13:18:05-08:00 (1796764685)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -528,6 +528,18 @@ let reads = 0;
  */
 export function stackReadCount() {
 	return reads;
+}
+
+/**
+ * Whether the engine hands a formatter set as `Error.prepareStackTrace` its call sites (V8), so a stack
+ * read is structured rather than text — the choice {@link runtime_captureFrames} makes per capture,
+ * settled once, when slothlet loads. A reader that stages its captures reads it up front, so it takes
+ * one capture on the structured path and the stages' own captures on the text path.
+ * @returns {boolean} Whether the stacks are structured.
+ * @internal
+ */
+export function hasFormatterHook() {
+	return HAS_FORMATTER_HOOK;
 }
 
 /**

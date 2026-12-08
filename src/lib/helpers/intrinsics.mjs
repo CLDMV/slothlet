@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T21:11:58-08:00 (1796533918)
+ *	@Last modified time: 2026-12-08T10:42:38-08:00 (1796755358)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1497,9 +1497,9 @@ export const NativeArray = capturedValue(globalThis, "Array");
 /**
  * An iterator over one the language made, stepping it with the `next` taken at load. Its prototype is frozen and has
  * no prototype of its own, so `for…of` over it reads `Symbol.iterator`, `next` and `return` off this class only.
- * @private
+ * Exported so the declaration emit of a module whose exported capture reads its frames through it can name it.
  */
-class SafeIterator {
+export class SafeIterator {
 	/** @type {object} */
 	#iterator;
 	/** @type {Function} */

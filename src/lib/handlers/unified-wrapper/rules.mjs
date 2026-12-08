@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:41:18-08:00 (1796629278)
+ *	@Last modified time: 2026-12-08T05:55:49-08:00 (1796738149)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -974,7 +974,10 @@ function resolveEnforcedCaller(wrapper, ctxOverride, kept = null, preResolved = 
 		wrapper.____slothlet.contextManager?.carriesFlowCaller === false
 	) {
 		const held = {};
-		const definer = hostRunDefiner(wrapper.____slothlet, false, null, held);
+		// The identity this gate just resolved is the one the definer read needs: nothing runs between the two
+		// points (the checks above are straight-line reads of the identity's fields), so the definer read takes
+		// it instead of resolving who is calling once more.
+		const definer = hostRunDefiner(wrapper.____slothlet, false, null, held, identity);
 		if (definer) identity = { ...identity, currentWrapper: definer, ceiling: held.ceiling ?? undefined };
 	}
 	const callerWrapper = identity?.currentWrapper;
@@ -1332,14 +1335,19 @@ function definesOnInstance(wrapper) {
  *   takes it instead of reading it again.
  * @param {{ceiling?: object|ReadonlyArray<object>|null}|null} [held=resolved] - Receives, as `ceiling`, who else the
  *   code is held to.
+ * @param {object|undefined|null} [identityRead=null] - The caller identity a read moments before resolved, in the same
+ *   synchronous flow (see resolveEnforcedCaller); taken instead of resolving who is calling again.
  * @returns {object|null} The definer's wrapper.
  * @private
  */
-function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved) {
+function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null) {
 	const contextManager = slothlet?.contextManager;
 	if (!contextManager?.runInContext || !slothlet.handlers?.permissionManager?.isEnabled?.()) return null;
 	if (slothlet.config?.permissions?.caller?.provenance === false) return null;
-	const identity = contextManager.getCallerIdentity?.(slothlet.instanceID);
+	// An identity read moments before, in the same synchronous flow, is taken as it was resolved: resolving
+	// who is calling once more reads the stack again, and the answer is the same one (see
+	// resolveEnforcedCaller, the only caller that hands one in).
+	const identity = identityRead ?? contextManager.getCallerIdentity?.(slothlet.instanceID);
 	if (resolved && identity) {
 		resolved.store = contextManager.tryGetContext?.(slothlet.instanceID) ?? null;
 		resolved.identity = identity;
