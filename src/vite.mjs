@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:47-08:00 (1795869047)
+ *	@Last modified time: 2026-12-08T01:30:06-08:00 (1796722206)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,7 +20,9 @@
  * @description
  * Under vitest (or vite's module runner) slothlet's api files are loaded by vite rather than by Node's own loader. The
  * plugin gives each instance its own copy of every api file, refuses a module's import of slothlet's own files, and
- * records which module loaded which file, so `self`, `context` and permissions work as they do under Node.
+ * records which module loaded which file, so `self`, `context` and permissions work as they do under Node. Its `apply`
+ * filter holds it to vitest's own runs, so a config it sits in leaves a plain `vite build` or `vite dev` of an app as
+ * it would be without it (#1198).
  *
  * @example
  * // vitest.config.mjs
