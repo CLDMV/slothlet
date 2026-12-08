@@ -893,6 +893,10 @@ export function MaterializeLayer(Base) {
 				// module reverts to it.
 				this.____slothlet.handlers.ownership.pinLiveEntries(internal.apiPath, this, internal.impl, resolveWrapper);
 				internal.impl = implToAdopt(this, impl);
+				// The raw impl the namespace took, before any wrapping: a merge run over the same node a second
+				// time (the boundApi mirror re-runs every merge, #1159) recognizes the function it already
+				// adopted and must not treat the node as an untouched namespace the incoming slot replaces.
+				internal.adoptedCallableFrom = impl;
 				fillPrototype(this);
 				registerLeafFunction(this, internal.impl);
 				internal.isCallable = true;
