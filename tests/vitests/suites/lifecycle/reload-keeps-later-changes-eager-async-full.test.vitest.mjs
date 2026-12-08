@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T01:54:03-08:00 (1796464443)
+ *	@Last modified time: 2026-12-08T14:32:27-08:00 (1796769147)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -72,10 +72,15 @@ describe.each(configs.filter(({ mode, runtime, isolation }) => mode === "eager" 
 			await api.data.ready();
 		}
 
-		it("a module's own write in a run is kept by the run's reload with another run open, over and over", { timeout: 300_000 }, async () => {
-			await load();
+		/**
+		 * Run a range of rounds of the race: a run's own write kept by its reload while another run is open.
+		 * @param {number} from - First round (inclusive); it also names the module ids, so ranges must not overlap per instance.
+		 * @param {number} to - Last round (exclusive).
+		 * @returns {Promise<number>} How many rounds lost the run's own write.
+		 */
+		async function runRounds(from, to) {
 			let lost = 0;
-			for (let round = 0; round < 20; round++) {
+			for (let round = from; round < to; round++) {
 				const [own, quiet] = await Promise.all([
 					api.slothlet.context.run({}, async () => {
 						await api.slothlet.api.add(`extra${round}`, EXTRA, { id: `extra${round}` });
@@ -94,7 +99,25 @@ describe.each(configs.filter(({ mode, runtime, isolation }) => mode === "eager" 
 				if (own[0] !== 2 || own[1] !== 2) lost++;
 				expect(quiet).toBe(1);
 			}
-			expect(lost).toBe(0);
-		});
+			return lost;
+		}
+
+		it(
+			"a module's own write in a run is kept by the run's reload with another run open, over and over (rounds 1-10)",
+			{ timeout: 300_000 },
+			async () => {
+				await load();
+				expect(await runRounds(0, 10)).toBe(0);
+			}
+		);
+
+		it(
+			"a module's own write in a run is kept by the run's reload with another run open, over and over (rounds 11-20)",
+			{ timeout: 300_000 },
+			async () => {
+				await load();
+				expect(await runRounds(10, 20)).toBe(0);
+			}
+		);
 	}
 );

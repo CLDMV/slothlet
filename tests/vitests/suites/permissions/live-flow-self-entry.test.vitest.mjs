@@ -32,7 +32,10 @@
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+
+// Each block boots a child process in its beforeAll; under full-suite load that can pass the 10 s default.
+vi.setConfig({ hookTimeout: 60000 });
 
 const ROOT = path.join(process.cwd(), "tmp", "live-flow-self-entry");
 const PROBE = path.join(ROOT, "probe.mjs");
