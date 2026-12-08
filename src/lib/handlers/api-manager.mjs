@@ -2152,6 +2152,8 @@ export class ApiManager extends ComponentBase {
 				// For lazy mode or unmaterialized wrappers, clear the existing impl
 				// so that materialization will load the correct module
 				existingWrapper.____slothletInternal.impl = null;
+				// What the node held is dropped: an adopted function's provenance goes with it (#1159).
+				existingWrapper.____slothletInternal.adoptedCallableFrom = null;
 				existingImplExplicitlyCleared = true;
 			} else {
 				// Unreachable in practice: requires existingWrapper to have no ___setImpl method,
@@ -2160,6 +2162,8 @@ export class ApiManager extends ComponentBase {
 				// Fallback for non-unified wrappers
 				if (nextWrapper.____slothletInternal.impl !== undefined) {
 					existingWrapper.____slothletInternal.impl = nextWrapper.____slothletInternal.impl;
+					// What the node held is dropped: an adopted function's provenance goes with it (#1159).
+					existingWrapper.____slothletInternal.adoptedCallableFrom = null;
 					// Update callable status
 					if (
 						typeof nextWrapper.____slothletInternal.impl === "function" ||
@@ -2298,6 +2302,19 @@ export class ApiManager extends ComponentBase {
 							// before comparing their keys. (The same wrapper on both sides — the boundApi pass over a
 							// child the api pass already copied across — has nothing to merge and stays lazy.)
 							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions);
+						} else if (
+							existingChild !== nextChild &&
+							unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(syncWrapper_nextChildWrapper.____slothletInternal.impl) &&
+							!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(syncWrapper_existingChildWrapper.____slothletInternal.impl)
+						) {
+							// A plain namespace both modules reach, the incoming side's node a callable: the callable
+							// takes the slot whatever the add order (O09), as the api-assignment path already does for
+							// a collision at the slot itself. The namespace keeps its own wrapper — so every child it
+							// holds stays — and takes the function as its impl, which the recursion's own merge does
+							// once both sides are materialized (a lazy namespace must load first: an impl adopted
+							// before its materialization makes the loader discard the folder's content, #1159). The
+							// recursion then adds the incoming node's own members on top, as for any merged namespace.
+							await this.syncWrapper(existingChild, nextChild, config, collisionMode, moduleID, emitCollisions);
 						} else if (emitCollisions) {
 							// A terminal leaf both modules define — under `merge` the FIRST writer wins, so the
 							// incoming leaf is silently dropped. impl:created fired only for the winner, so
@@ -2344,6 +2361,21 @@ export class ApiManager extends ComponentBase {
 							!!nextChildWrapper.____slothletInternal.materializeFunc &&
 							!nextChildWrapper.____slothletInternal.state?.materialized;
 						if (hasGrandChildren || nextIsDeferredNamespace) {
+							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
+						} else if (
+							existingChild !== childValue &&
+							unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(nextChildWrapper.____slothletInternal.impl) &&
+							(!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(resolveWrapper(existingChild)?.____slothletInternal.impl) ||
+								resolveWrapper(existingChild)?.____slothletInternal.adoptedCallableFrom === nextChildWrapper.____slothletInternal.impl)
+						) {
+							// A plain namespace holds the slot, the incoming side's node a callable: the callable
+							// takes the slot under merge-replace as well (O09), and the namespace's children merge
+							// on — the incoming module's member winning a conflict (O02). Swapping the incoming
+							// wrapper in outright would drop the namespace's children instead. The recursion's own
+							// merge does the adoption once both sides are materialized (#1159). A node this merge
+							// already gave the function (the boundApi mirror re-runs it, and the adoption is
+							// recognizable by the raw impl it took) merges again as a no-op rather than being
+							// swapped out, which would drop the children it kept.
 							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
 						} else {
 							delete existingWrapper[key];
@@ -3087,6 +3119,8 @@ export class ApiManager extends ComponentBase {
 				// Set impl to null to prevent stale access
 				if (wrapper.____slothletInternal.impl !== undefined) {
 					wrapper.____slothletInternal.impl = null;
+					// What the node held is dropped: an adopted function's provenance goes with it (#1159).
+					wrapper.____slothletInternal.adoptedCallableFrom = null;
 				}
 				// Clear children from wrapper to release references
 				const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
@@ -7121,11 +7155,17 @@ export class ApiManager extends ComponentBase {
 		const previousImpl = wrapper.____slothletInternal.impl;
 		const keepForeignCallable =
 			typeof previousImpl === "function" && typeof implForReload !== "function" && typeof previousApi !== "function";
+		// An adoption the marker records stands for the impl being put back below, so it is captured before the
+		// reload's set drops it and restored with the impl (the set's own clear drops what the node held, #1159).
+		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
 		wrapper.___setImpl(implForReload, moduleID, false, true);
 
 		if (split) this._reattachSetAsideChildren(wrapper, split);
-		if (keepForeignCallable) wrapper.____slothletInternal.impl = previousImpl;
+		if (keepForeignCallable) {
+			wrapper.____slothletInternal.impl = previousImpl;
+			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
+		}
 
 		// Rebuild each subfolder both sides contribute to, one level down.
 		for (const ofEntry of mapEntries(split?.shared)) {
