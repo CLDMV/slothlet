@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T08:00:45-08:00 (1796572845)
+ *	@Last modified time: 2026-12-07T03:44:13-08:00 (1796643853)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -61,7 +61,6 @@ import {
 	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods,
-	WeakMap,
 	WeakRefMethods,
 	WeakRef,
 	Map
@@ -1137,9 +1136,9 @@ function sealedShellPrototype(wrapper, prototype) {
 function recordLayerFront(slothlet, fn, node) {
 	if (typeof fn !== "function") return;
 	let byFunction = WeakMapMethods.get(LAYER_FRONTS, slothlet);
-	if (!byFunction) WeakMapMethods.set(LAYER_FRONTS, slothlet, (byFunction = new WeakMap()));
-	if ((WeakMapMethods.get(byFunction, fn) == null ? undefined : WeakRefMethods.deref(WeakMapMethods.get(byFunction, fn))) === undefined)
-		WeakMapMethods.set(byFunction, fn, new WeakRef(node));
+	if (!byFunction) WeakMapMethods.set(LAYER_FRONTS, slothlet, (byFunction = new Map()));
+	if ((MapMethods.get(byFunction, fn) == null ? undefined : WeakRefMethods.deref(MapMethods.get(byFunction, fn))) === undefined)
+		MapMethods.set(byFunction, fn, new WeakRef(node));
 }
 
 /**
@@ -1159,16 +1158,17 @@ function recordFunctionNode(wrapper) {
 	// through an instance's members) is a member of that instance, not the class's own node.
 	if (!filePath || !wrapper.____slothlet.handlers?.ownership?.resolveExportPath?.(filePath, impl)) return;
 	let byFunction = WeakMapMethods.get(FUNCTION_NODES, wrapper.____slothlet);
-	if (!byFunction) WeakMapMethods.set(FUNCTION_NODES, wrapper.____slothlet, (byFunction = new WeakMap()));
-	if ((WeakMapMethods.get(byFunction, impl) == null ? undefined : WeakRefMethods.deref(WeakMapMethods.get(byFunction, impl))) === undefined)
-		WeakMapMethods.set(byFunction, impl, new WeakRef(proxy));
+	if (!byFunction) WeakMapMethods.set(FUNCTION_NODES, wrapper.____slothlet, (byFunction = new Map()));
+	if ((MapMethods.get(byFunction, impl) == null ? undefined : WeakRefMethods.deref(MapMethods.get(byFunction, impl))) === undefined)
+		MapMethods.set(byFunction, impl, new WeakRef(proxy));
 	WeakMapMethods.set(CLASS_INSTANCES, impl, new WeakRef(wrapper.____slothlet));
+	(globalThis.__s1041ci ??= { writes: 0, deletes: 0 }).writes++;
 	// Every node fronting it, for a class exported under more than one name (#667).
 	let everyFunction = WeakMapMethods.get(FUNCTION_NODE_SETS, wrapper.____slothlet);
-	if (!everyFunction) WeakMapMethods.set(FUNCTION_NODE_SETS, wrapper.____slothlet, (everyFunction = new WeakMap()));
-	const live = filterList(WeakMapMethods.get(everyFunction, impl) ?? [], (ref) => WeakRefMethods.deref(ref) !== undefined);
+	if (!everyFunction) WeakMapMethods.set(FUNCTION_NODE_SETS, wrapper.____slothlet, (everyFunction = new Map()));
+	const live = filterList(MapMethods.get(everyFunction, impl) ?? [], (ref) => WeakRefMethods.deref(ref) !== undefined);
 	if (!ArrayMethods.some(live, (ref) => WeakRefMethods.deref(ref) === proxy)) listPush(live, new WeakRef(proxy));
-	WeakMapMethods.set(everyFunction, impl, live);
+	MapMethods.set(everyFunction, impl, live);
 }
 
 /**
@@ -1276,7 +1276,7 @@ function definedValueNode(wrapper, target, prop, descriptor) {
 }
 
 /**
- * Give an object node the integrity of the object it was built from (#667): a node of an object its module froze,
+ * Give an object, function or class node the integrity of the value it was built from (#667): a node of a value its module froze,
  * sealed or closed to new members when it loaded is frozen, sealed or closed the same way, as the framework's write, so
  * `Object.isFrozen` answers as on the object and a write the object refuses is refused through the node. The node is
  * built from a copy of the object (see copyForComposition), which is open, so the integrity is read off the object
@@ -1293,7 +1293,13 @@ function adoptObjectIntegrity(wrapper) {
 	const internal = wrapper.____slothletInternal;
 	if (!hasOwn(internal, "sourceValue")) return;
 	const source = internal.sourceValue;
-	if (source === null || typeof source !== "object" || Arrays.isArray(source) || util.types.isProxy(source)) return;
+	if (
+		source === null ||
+		(typeof source !== "object" && typeof source !== "function") ||
+		Arrays.isArray(source) ||
+		util.types.isProxy(source)
+	)
+		return;
 	if (Reflect.isExtensible(source)) return;
 	if (internal.mode === "lazy" && !internal.state.materialized) return;
 	const { proxy } = internal;

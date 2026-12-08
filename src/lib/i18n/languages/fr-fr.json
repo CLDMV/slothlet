@@ -90,6 +90,8 @@
 		"HINT_MODULE_INTERNAL_NOT_IMPORTABLE": "Accédez aux autres modules par self et réservez les fichiers propres de slothlet au code de l'hôte.",
 		"MODULE_LEAF_IMPORT_REFUSED": "'{importer}' importe '{file}', un fichier feuille d'un arbre d'API slothlet. Le code d'un module ne peut importer que des fichiers lib, jamais un fichier que slothlet compose dans un arbre d'API.",
 		"HINT_MODULE_LEAF_IMPORT_REFUSED": "Accédez aux fonctions de ce fichier par self, au chemin d'API où slothlet le compose, ou déplacez le code partagé dans un dossier lib hors de l'arbre d'API.",
+		"MODULE_INSTANCE_IMPORT_REFUSED": "'{importer}' importe '{file}' par une URL qui nomme une autre instance slothlet. Un fichier n'importe que les fichiers de sa propre instance.",
+		"HINT_MODULE_INSTANCE_IMPORT_REFUSED": "Importez le fichier par une URL qui ne nomme aucune instance (un chemin relatif, par exemple) : slothlet le charge comme la copie de l'instance du fichier qui l'importe.",
 		"CONTEXT_ALREADY_EXISTS": "Le contexte pour l'instance '{instance}' existe déjà. Impossible d'initialiser deux fois.",
 		"HINT_CONTEXT_ALREADY_EXISTS": "Ce contexte existe déjà. Vérifiez si vous essayez d'initialiser la même instance deux fois.",
 		"CONTEXT_NOT_FOUND": "Contexte non trouvé pour l'instance '{instance}'. L'instance a peut-être été arrêtée. Instances disponibles : {instances}",

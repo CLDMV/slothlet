@@ -57,6 +57,7 @@ import {
 	Map,
 	mapEntries,
 	mapKeys,
+	mapKeysToArray,
 	mapList,
 	MapMethods,
 	matchAllOf,
@@ -90,6 +91,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
+import { GENERATION_DONE, GENERATION_EPOCH, GENERATION_RECORD } from "#helpers/flow-stores";
 import { SlothletError } from "#errors";
 import { hasEngineStack, readStack, stackBudget, unreadError } from "#helpers/stack-read";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
@@ -4599,6 +4601,28 @@ function createModuleLoad(slothlet, filePath, moduleID) {
 	// node it stands for, so the load keeps no node (and through it no instance) alive.
 	let recordRef = null;
 	let pins = new WeakMap();
+	// The load's own record (see GENERATION_RECORD): the work its generation's code makes counts toward it, and a
+	// reload that replaces the load drains it — its closures and its store — once nothing of its generation holds on
+	// (#1041). `done` starts true, so the first piece of work opens it and the last one ends it, the way a run's
+	// record does; the end tells the instance through GENERATION_DONE, which drains.
+	const record = {
+		__proto__: null,
+		generation: true,
+		work: 0,
+		done: true,
+		torn: false,
+		replaced: false,
+		epoch: typeof slothlet?.[GENERATION_EPOCH] === "number" ? slothlet[GENERATION_EPOCH] : 0,
+		moduleID: moduleID ?? null,
+		owner: {
+			__proto__: null,
+			[GENERATION_DONE](generation) {
+				const instance = ownerNow();
+				if (instance !== null && typeof instance[GENERATION_DONE] === "function")
+					Reflect.apply(instance[GENERATION_DONE], instance, [generation]);
+			}
+		}
+	};
 	const loading = {
 		get slothlet() {
 			return ownerNow();
@@ -4636,12 +4660,23 @@ function createModuleLoad(slothlet, filePath, moduleID) {
 			return record;
 		}
 	};
+	Objects.defineProperty(loading, GENERATION_RECORD, {
+		__proto__: null,
+		value: record,
+		enumerable: false,
+		writable: false,
+		configurable: false
+	});
+	// The load's release closures, by its record: a reload that replaces the load drains the record's bucket once
+	// nothing of its generation holds on, and the shutdown drains every bucket (#1041).
 	let loads = WeakMapMethods.get(MODULE_LOADS, slothlet);
 	if (loads === undefined) {
-		loads = new Set();
+		loads = new Map();
 		WeakMapMethods.set(MODULE_LOADS, slothlet, loads);
 	}
-	SetMethods.add(loads, () => {
+	let bucket = MapMethods.get(loads, record);
+	if (bucket === undefined) MapMethods.set(loads, record, (bucket = new Set()));
+	SetMethods.add(bucket, () => {
 		owner = null;
 		recordRef = null;
 		pins = new WeakMap();
@@ -4668,7 +4703,72 @@ function releaseModuleLoads(slothlet) {
 	const loads = WeakMapMethods.get(MODULE_LOADS, slothlet);
 	if (loads === undefined) return;
 	WeakMapMethods.delete(MODULE_LOADS, slothlet);
-	for (const release of setValues(loads)) release();
+	for (const bucket of mapValues(loads)) for (const release of setValues(bucket)) release();
+}
+
+/**
+ * Drain one load's generation (see {@link createModuleLoad}): its release closures go, so what the load kept of the
+ * instance goes with them. A reload that replaced the load drains it once its record's count reaches zero — at the
+ * reload's end, or through the record's own end when work was still running (#1041).
+ * @param {object} slothlet - The instance.
+ * @param {object} generation - The load's record.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * releaseModuleLoadsFor(slothlet, record);
+ */
+function releaseModuleLoadsFor(slothlet, generation) {
+	const loads = WeakMapMethods.get(MODULE_LOADS, slothlet);
+	if (loads === undefined) return;
+	const bucket = MapMethods.get(loads, generation);
+	if (bucket === undefined) return;
+	MapMethods.delete(loads, generation);
+	for (const release of setValues(bucket)) release();
+}
+
+/**
+ * The load records an instance holds (see {@link createModuleLoad}): one per file the instance's loads loaded, each
+ * carrying the mount it was loaded for, the work its generation still holds, and whether it was drained (#1041). The
+ * records themselves, so the drain decision and the tests read and act on the ones the counting holds. Given the api
+ * the instance returned (its `boundApi`), the instance it stands for answers instead: the proxy is what a host holds,
+ * and it is the same proxy across a reload and a restart.
+ * @param {object} slothlet - The instance, or the api the instance returned.
+ * @returns {Array<object>} The records.
+ * @internal
+ *
+ * @example
+ * generationRecords(slothlet);
+ */
+export function generationRecords(slothlet) {
+	const instance = WeakMapMethods.get(BOUND_API_INSTANCES, slothlet) ?? slothlet;
+	const loads = WeakMapMethods.get(MODULE_LOADS, instance);
+	if (loads === undefined) return [];
+	return mapKeysToArray(loads);
+}
+
+/**
+ * The api each instance returned, by the instance (see {@link generationRecords}): read the other way, from the api
+ * `slothlet()` handed out, so a holder of the api can ask for the instance's records. The instance is what the map is
+ * keyed by, and the api is the same proxy across a reload and a restart, so one registration lasts the api's life.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const BOUND_API_INSTANCES = new WeakMap();
+
+/**
+ * Record which instance an api the host holds stands for (see {@link BOUND_API_INSTANCES}): read once, when the api
+ * proxy is first made, which is the only time it is made for the instance (#1041).
+ * @param {object} boundApi - The api proxy the instance returned.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * recordInstanceBoundApi(this.boundApi, this);
+ */
+function recordInstanceBoundApi(boundApi, slothlet) {
+	WeakMapMethods.set(BOUND_API_INSTANCES, boundApi, slothlet);
 }
 
 /**
@@ -6162,6 +6262,29 @@ function fileNodes(slothlet, filePath) {
 }
 
 /**
+ * Drop every dead reference the {@link LEAF_FILES} index holds — the entries a reload or restart left behind for the
+ * nodes it replaced (#1041). The references are weak, so they keep nothing alive; the sets and the Maps holding them
+ * are not, and a reload that never sweeps them grows both by the nodes it replaces. The {@link LEAF_FILE_PATHS}
+ * records need no sweep: they are plain `{apiPath, root, moduleID}` values keyed by apiPath NUL moduleID, hold no
+ * wrapper, and a re-registration overwrites the key, so they do not grow by the nodes a reload replaces.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * pruneDeadLeafRefs(slothlet);
+ */
+function pruneDeadLeafRefs(slothlet) {
+	const files = WeakMapMethods.get(LEAF_FILES, slothlet);
+	if (files === undefined) return;
+	for (const ofEntry of mapEntries(files)) {
+		const held = ofEntry[1];
+		for (const reference of setValues(held)) if (WeakRefMethods.deref(reference) === undefined) SetMethods.delete(held, reference);
+		if (held.size === 0) MapMethods.delete(files, ofEntry[0]);
+	}
+}
+
+/**
  * The functions found in the copies of an instance's leaf files that a module's own import or require loaded (see
  * {@link leafOfCopy}), each with the file and the place in its exports it holds: a WeakRef of the instance, the file
  * (as {@link LEAF_FILES} keys it), and the export path joined by NUL.
@@ -6796,18 +6919,22 @@ export function internals(consumer) {
 		createFramePlacer,
 		createModuleLoad,
 		releaseModuleLoads,
+		releaseModuleLoadsFor,
 		describeCall,
 		enterCall,
 		fileNodes,
 		forgetInstanceScripts,
+		generationRecords,
 		frameDefiner,
 		handedCallArguments,
+		pruneDeadLeafRefs,
 		handedLeafFunctions,
 		isLeafFileFunction,
 		leafOfCopy,
 		loadOnStack,
 		outerCallerCeiling,
 		ownReceiver,
+		recordInstanceBoundApi,
 		recordInstanceOwner,
 		registerLeafFile,
 		runAsHostWork,

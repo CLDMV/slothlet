@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T15:27:04-08:00 (1796513224)
+ *	@Last modified time: 2026-12-06T03:04:58-08:00 (1796555098)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,6 +103,7 @@ const {
 	fileNodes,
 	handedLeafFunctions,
 	registerLeafFile,
+	pruneDeadLeafRefs,
 	setModuleNodeResolver,
 	setHostPrototypeCheck,
 	frameDefiner,
@@ -702,6 +703,10 @@ let isPrototypeHandle,
 	standInPath,
 	fillPrototype,
 	moduleObjectFor,
+	releaseModuleObjectNodes,
+	releaseReplacedSubtree,
+	releaseFunctionRecords,
+	pruneDeadFunctionNodes,
 	MAKERS,
 	STAND_IN_RECORDS,
 	INBOUND_VIEWS,
@@ -1192,6 +1197,10 @@ class UnifiedWrapper extends TrapsLayer(
 			isPrototypeHandle = methods.is.prototypeHandle;
 			MAKERS = methods.nodes.MAKERS;
 			moduleObjectFor = methods.module.objectFor;
+			releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
+			releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
+			releaseFunctionRecords = methods.module.releaseFunctionRecords;
+			pruneDeadFunctionNodes = methods.module.pruneDeadFunctionNodes;
 			nodeAtPath = methods.node.atPath;
 			nodeHarborsCode = methods.node.harborsCode;
 			viewedNodeWrapper = methods.nodes.viewedNodeWrapper;
@@ -1971,6 +1980,63 @@ function settleQueuedStandInCalls(slothlet) {
 }
 
 /**
+ * Release the module-object records a replaced wrapper filled (see the node layer's `releaseModuleObjectNodes`):
+ * taken from the method table at call time, so a consumer that takes this binding before the chain registers still
+ * calls the real one (#1041).
+ * @param {object} wrapper - The wrapper the reload replaced.
+ * @returns {void}
+ * @internal
+ */
+function releaseReplacedModuleObjectNodes(wrapper) {
+	return releaseModuleObjectNodes(wrapper);
+}
+
+/**
+ * Release the module-object records of every wrapper of a subtree a reload let go of (see the node layer's
+ * `releaseReplacedSubtree`), but the wrappers `kept` still holds; taken from the method table at call time (#1041).
+ * @param {object} root - The replaced subtree's top, raw wrapper or proxy.
+ * @param {Set<object>|null} [kept] - The wrappers the tree the reload built still holds, or null when none does.
+ * @returns {void}
+ * @internal
+ */
+function releaseReplacedSubtreeRecords(root, kept = null) {
+	return releaseReplacedSubtree(root, kept);
+}
+
+/**
+ * Let go of the function-keyed records a released wrapper filled (see the node layer's `releaseFunctionRecords`);
+ * taken from the method table at call time (#1041).
+ * @param {object} wrapper - The wrapper the reload released.
+ * @returns {void}
+ * @internal
+ */
+function releaseFunctionRecordsOf(wrapper) {
+	return releaseFunctionRecords(wrapper);
+}
+
+/**
+ * Drop every dead entry the instance's function-keyed node tables hold (see the node layer's
+ * `pruneDeadFunctionNodes`); taken from the method table at call time (#1041).
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function pruneDeadFunctionNodesOf(slothlet) {
+	return pruneDeadFunctionNodes(slothlet);
+}
+
+/**
+ * Drop every dead reference the instance's file index holds (see the frame-placement layer's `pruneDeadLeafRefs`);
+ * taken from the method table at call time (#1041).
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ */
+function pruneDeadLeafReferences(slothlet) {
+	return pruneDeadLeafRefs(slothlet);
+}
+
+/**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
  * it loads, and is given only the bindings it uses; anyone else is refused (see `ownBindingsRefusal` in
  * `helpers/instance-imports`).
@@ -2045,6 +2111,10 @@ export function internals(consumer) {
 				resolveWrapper,
 				standInApiPath,
 				releaseModuleMakers,
+				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,
+				releaseReplacedSubtree: releaseReplacedSubtreeRecords,
+				pruneDeadLeafRefs: pruneDeadLeafReferences,
+				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf,
 				dataReadOptions,
 				frameworkWrite,
 				nodeBehind,
@@ -2126,7 +2196,11 @@ export function internals(consumer) {
 				checkpointLoaded,
 				carryRunChanges,
 				takeHandedBuiltins,
-				refreshFrontStood
+				refreshFrontStood,
+				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,
+				releaseFunctionRecords: releaseFunctionRecordsOf,
+				pruneDeadLeafRefs: pruneDeadLeafReferences,
+				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf
 			};
 	}
 }

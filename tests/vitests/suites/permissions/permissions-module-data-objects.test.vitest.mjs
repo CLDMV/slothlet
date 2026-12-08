@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T06:21:30-08:00 (1796134890)
+ *	@Last modified time: 2026-12-07T04:27:38-08:00 (1796646458)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -189,9 +189,9 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 	});
 
 	it.each([
-		["on", { permissions: {} }],
-		["off", {}]
-	])("lets another module read and use them as plain JS does (permissions %s)", async (_label, options) => {
+		["on", { permissions: {} }, "LOOSE_SET_NOT_OWNED"],
+		["off", {}, true]
+	])("lets another module read and use them as plain JS does (permissions %s)", async (_label, options, patternTest) => {
 		await load(options);
 		expect(await api.guest.x.readVictimData()).toEqual({
 			mapGet: 1,
@@ -207,7 +207,8 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 			bytes: "1,2,3",
 			bytesSlice: "2,3",
 			bytesIndex: 3,
-			patternTest: true,
+			// The pattern is global, so `test` moves lastIndex: a write the reader has no rule for.
+			patternTest,
 			patternSource: "x"
 		});
 	});

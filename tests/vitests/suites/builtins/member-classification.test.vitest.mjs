@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:46:50-08:00 (1796114810)
+ *	@Last modified time: 2026-12-07T04:26:11-08:00 (1796646371)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -156,7 +156,26 @@ describe.each(HOSTS)("member classification > $label", (entry) => {
 		}
 	);
 
-	it.each(classes.filter((c) => c.cls === "generic").map((c) => [c.name, c]))(
+	/** RegExp members the data view classifies by whether they move `lastIndex`: wrapped though they read through the receiver. */
+	const REGEXP_ACCESS = {
+		test: "write",
+		"[Symbol.match]": "write",
+		"[Symbol.replace]": "write",
+		"[Symbol.split]": "read",
+		"[Symbol.search]": "read",
+		"[Symbol.matchAll]": "read"
+	};
+	const accessed = (c) => entry.label === "RegExp.prototype" && Object.hasOwn(REGEXP_ACCESS, c.name);
+
+	it.each(classes.filter((c) => c.cls === "generic" && accessed(c)).map((c) => [c.name, c]))(
+		"wraps %s with the access class of what it does to the receiver",
+		(_name, c) => {
+			const family = familyFile();
+			expect(wrappedAs(family, c), `${entry.label}.${c.name}`).toBe(REGEXP_ACCESS[c.name]);
+		}
+	);
+
+	it.each(classes.filter((c) => c.cls === "generic" && !accessed(c)).map((c) => [c.name, c]))(
 		"leaves %s unwrapped (reads through the receiver)",
 		(_name, c) => {
 			const family = familyFile();

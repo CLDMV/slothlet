@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T21:20:53-08:00 (1796620853)
+ *	@Last modified time: 2026-12-06T22:21:08-08:00 (1796624468)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,6 +43,7 @@ import {
 	holdInstanceWeakly,
 	holdRunWork,
 	releaseRunWork,
+	GENERATION_RECORD,
 	RUN_COPY,
 	runCopyCounts,
 	UNCOUNTED_RESOURCE,
@@ -66,6 +67,7 @@ import {
 	FinalizationRegistryMethods,
 	FunctionMethods,
 	Map,
+	mapEntries,
 	mapEntriesToArray,
 	mapKeysToArray,
 	MapMethods,
@@ -943,7 +945,7 @@ const HELD = Symbol("slothlet.heldStore");
  * @type {string[]}
  * @private
  */
-const RELEASE_DROPS = ["self", "currentWrapper", "callerWrapper", "currentCeiling", "callerCeiling", "record"];
+const RELEASE_DROPS = ["self", "currentWrapper", "callerWrapper", "currentCeiling", "callerCeiling", "record", "config"];
 
 /**
  * Whether a store's `slothlet` is an instance object (see {@link AsyncContextManager#runModuleLoad}).
@@ -1482,7 +1484,11 @@ export class AsyncContextManager {
 			!StringMethods.startsWith(type, "slothlet-")
 		)
 			return;
-		const record = this.store?.getStore()?.[RUN_COPY];
+		const store = this.store?.getStore();
+		// Work in a run's store is the run's (see RUN_COPY); work in a load's store, outside any run, is the load's
+		// generation's (see GENERATION_RECORD) — a reload that replaces the load drains it once nothing of its
+		// generation holds on (#1041). The host's own work (no store, or a store of neither) counts for neither.
+		const record = store?.[RUN_COPY] ?? store?.[GENERATION_RECORD];
 		if (record === undefined || !holdRunWork(record)) return;
 		const promise = type === "PROMISE";
 		MapMethods.set(this.#work, asyncId, promise ? record : { record });
@@ -2363,10 +2369,13 @@ export class AsyncContextManager {
 		if (owner !== null && typeof owner === "object") {
 			let releases = WeakMapMethods.get(MODULE_LOAD_STORES, owner);
 			if (releases === undefined) {
-				releases = new Set();
+				releases = new Map();
 				WeakMapMethods.set(MODULE_LOAD_STORES, owner, releases);
 			}
-			SetMethods.add(releases, () => {
+			const generation = loading[GENERATION_RECORD];
+			let bucket = MapMethods.get(releases, generation);
+			if (bucket === undefined) MapMethods.set(releases, generation, (bucket = new Set()));
+			SetMethods.add(bucket, () => {
 				held = null;
 				// What the store copied from the instance's own goes too: it is read by no code of the instance any more.
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(store); ofIndex < ofList.length; ofIndex++) {
@@ -2377,8 +2386,23 @@ export class AsyncContextManager {
 				}
 			});
 		}
+		// The load's own record, on the store its generation's code runs in: work made there counts toward it
+		// (see #countWork), and a reload that replaces the load drains it once nothing of its generation holds on
+		// (#1041). Enumerable, so the call stores made from it carry it; a run's store carries `RUN_COPY` beside
+		// it, which the count reads first — a run's work is the run's, never the load's.
+		Objects.defineProperty(store, GENERATION_RECORD, {
+			__proto__: null,
+			value: loading[GENERATION_RECORD],
+			enumerable: true,
+			writable: false,
+			configurable: true
+		});
 		// Not spread onto the stores of the calls made from it: only this store is the load's.
 		Objects.defineProperty(store, "moduleLoad", { __proto__: null, value: loading, enumerable: false });
+		// The load's evaluation and everything its code starts is the load generation's work: the count runs from here,
+		// so the first piece of it is counted (the run-watcher keeps it on while the record holds work, and the
+		// record's own end stops it again) (#1041).
+		this.#countRunWork(true);
 		const outside = this.als.getStore();
 		const result = this.als.run(store, fn);
 		// A lazy load runs detached, with no store ({@link runDetached}). Where `AsyncLocalStorage` rests on async hooks
@@ -2408,7 +2432,7 @@ export class AsyncContextManager {
 		const releases = WeakMapMethods.get(MODULE_LOAD_STORES, slothlet);
 		if (releases !== undefined) {
 			WeakMapMethods.delete(MODULE_LOAD_STORES, slothlet);
-			for (const release of setValues(releases)) release();
+			for (const ofEntry of mapEntries(releases)) for (const release of setValues(ofEntry[1])) release();
 		}
 		const stores = WeakMapMethods.get(STAMPED_STORES, slothlet);
 		if (stores === undefined) return;
@@ -2439,6 +2463,28 @@ export class AsyncContextManager {
 			}
 			this.#releaseStore(store);
 		}
+	}
+
+	/**
+	 * Drain one load's generation (see `GENERATION_RECORD` in `helpers/flow-stores`): its release closures go, and with
+	 * them the store's own fields, the way the shutdown releases a load store — what leads back to the instance goes,
+	 * and reads after answer the clear refusal (#1041). A reload that replaced the load drains it once its record's
+	 * count reaches zero — at the reload's end, or through the record's own end when work was still running.
+	 * @param {object} slothlet - The instance.
+	 * @param {object} generation - The load's record.
+	 * @returns {void}
+	 * @internal
+	 *
+	 * @example
+	 * releaseModuleLoadStoresFor(slothlet, record);
+	 */
+	releaseModuleLoadStoresFor(slothlet, generation) {
+		const releases = WeakMapMethods.get(MODULE_LOAD_STORES, slothlet);
+		if (releases === undefined) return;
+		const bucket = MapMethods.get(releases, generation);
+		if (bucket === undefined) return;
+		MapMethods.delete(releases, generation);
+		for (const release of setValues(bucket)) release();
 	}
 
 	/**
@@ -2474,8 +2520,8 @@ export class AsyncContextManager {
 			MapMethods.set(parkedStores, store, parked);
 		}
 		// The instance object, its wrappers and the API references on the store, and the run record (which holds the
-		// instance): all of it leads back to the instance. The context values, the config, the owners and own keys, the
-		// timestamps and the ID stay.
+		// instance): all of it leads back to the instance. The context values, the owners and own keys, the timestamps
+		// and the ID stay; the config goes with the dropped fields (see RELEASE_DROPS).
 		delete store.slothlet;
 		delete store.self;
 		delete store.currentWrapper;

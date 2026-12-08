@@ -26,6 +26,7 @@ import { internals as schedulerContextInternals } from "#helpers/scheduler-conte
 import { combineCeilings, internals as trustedRootInternals } from "#handlers/trusted-root";
 import {
 	forgetInstanceWeakly,
+	GENERATION_RECORD,
 	holdInstanceWeakly,
 	holdRunWorkOnce,
 	releaseWhenCollected,
@@ -254,7 +255,7 @@ class Adopt {
  * the call it was created in, while it ran synchronously or in a flow such a promise's reaction ran: the flow's starter.
  * A promise made in a `run()` / `scope()` flow also holds that flow's store, so its jobs run in the flow after the
  * `run()` has returned, for as long as the promise lives (see {@link LiveContextManager#reopenFlowStore}).
- * @typedef {string|null|{flow: string|null, starter: object|null, store?: object}} PromiseFlowRecord
+ * @typedef {string|null|{flow: string|null, starter: object|null, store?: object, generation?: object}} PromiseFlowRecord
  * @private
  */
 
@@ -299,18 +300,27 @@ function promiseFlowStamp() {
 		}
 
 		/**
-		 * Reduce a settled promise's record to the flow it was made in. A promise's record is read by the job that
-		 * settles it alone (see `before`): the job runs before the promise settles, so once it has, nothing reads the
-		 * starter or the store the record carried any more — they only hold their objects back, and a promise the engine
-		 * keeps for the life of the process (the one a module was loaded with, in Node's load cache) would hold them for
-		 * just as long. The flow id stays: it is all a later job of the promise could have used.
+		 * A settled promise's record, reduced the way a settle reduces it — except that a promise counted toward a load's
+		 * generation keeps that generation: its reactions still start work of it, and the job that runs one reads it
+		 * from here (see `before`) once the store and starter the record carried are gone (#1041). Everything else the
+		 * record carried goes, as any settle lets go.
+		 *
+		 * Defensive depth: on the engines observed, every reaction job runs on a promise the init hook stamped at
+		 * registration — the `then`-derived promise, the implicit promise of an `await` — so no job ever reads the
+		 * reduced record of a settled parent. The generation-keeping branch fires on every counted promise's settle,
+		 * and nothing reads its effect: it is kept for an engine or a job path that resumes a reaction from the settled
+		 * promise itself, where the generation would otherwise be lost and the work the reaction starts would count
+		 * toward nothing.
 		 * @param {object} target - The promise the engine settled, as an object carrying the field or not.
 		 * @returns {void}
 		 */
-		static drop(target) {
+		static settle(target) {
 			if (!(#record in target)) return;
 			const record = target.#record;
-			if (record !== null && typeof record === "object") target.#record = record.flow;
+			if (record === null || typeof record !== "object") return;
+			if (record.generation !== null && record.generation !== undefined)
+				target.#record = { flow: record.flow, starter: null, store: undefined, generation: record.generation };
+			else target.#record = record.flow;
 		}
 	}
 	return Objects.freeze({
@@ -318,7 +328,7 @@ function promiseFlowStamp() {
 			new PromiseFlow(promise, record);
 		},
 		of: (promise) => PromiseFlow.of(promise),
-		drop: (promise) => PromiseFlow.drop(promise)
+		settle: (promise) => PromiseFlow.settle(promise)
 	});
 }
 
@@ -931,6 +941,13 @@ export class LiveContextManager {
 	#runningStarter = null;
 
 	/**
+	 * The load's generation whose counted promise a reaction of it runs in, for the promises the reaction makes (see
+	 * `countPromise`): set from the stamp the reaction's promise carries, and put back when the job ends.
+	 * @type {object|null}
+	 */
+	#countingGeneration = null;
+
+	/**
 	 * The active-instance field as it was when each running promise job began, put back when the job ends.
 	 * @type {Array<string|null>}
 	 */
@@ -948,6 +965,13 @@ export class LiveContextManager {
 	 * @type {Array<object|null>}
 	 */
 	#jobReopened = [];
+
+	/**
+	 * For each running promise job, the counted generation its reaction inherited (see {@link #countingGeneration}),
+	 * put back when the job ends.
+	 * @type {Array<object|null>}
+	 */
+	#jobGeneration = [];
 
 	/**
 	 * Whether the promises a `run()` / `scope()` makes are counted as its work (see `watchRuns` in
@@ -1066,11 +1090,38 @@ export class LiveContextManager {
 					// cache keeps some of those promises for the life of the process, so the store is tracked for the
 					// instance's shutdown to release (see releaseModuleLoadStores).
 					if (held !== undefined) trackStampedStore(held);
-					// Until it settles, the promise is work of the run it was made in (see holdRunWork).
-					if (held !== undefined && manager.#countingWork) countPromise(promise, held[RUN_COPY]);
+					// Until it settles, the promise is work of the run it was made in (see holdRunWork). A promise the load's
+					// top level made, outside every run, is work of the load's generation until it settles, and so is one made
+					// in a reaction of such a promise (#1041): the async runtime counts both through the load's store, so live
+					// answers the same. The load's record is read from the stack while the load runs, and from the stamp a
+					// counted promise carries once it does not (a reaction that outlives its load, a top-level await).
+					let counted = null;
+					if (held !== undefined) {
+						if (manager.#countingWork) countPromise(promise, held[RUN_COPY] ?? held[GENERATION_RECORD]);
+					} else {
+						const inherited = manager.#countingGeneration;
+						const generation =
+							inherited !== null && inherited !== undefined
+								? inherited
+								: manager.#countingWork && SetMethods.size(manager.#loads) !== 0
+									? (loadOnStack(manager.#loads)?.[GENERATION_RECORD] ?? null)
+									: null;
+						if (generation !== null && manager.#countingWork) {
+							countPromise(promise, generation);
+							counted = generation;
+						}
+					}
 					if (manager.#flowStarterInstances === 0) {
-						// One record per store, shared by its promises: it never changes.
-						promiseFlow.stamp(promise, held === undefined ? flow : (held.__promiseRecord ??= { flow, starter: null, store: held }));
+						// One record per store, shared by its promises: it never changes. A promise counted toward a load's
+						// generation carries the record, so a reaction of it counts toward the same generation (see before).
+						promiseFlow.stamp(
+							promise,
+							held !== undefined
+								? (held.__promiseRecord ??= { flow, starter: null, store: held })
+								: counted !== null
+									? { flow, starter: null, store: undefined, generation: counted }
+									: flow
+						);
 						return;
 					}
 					let starter = manager.#runningStarter;
@@ -1081,21 +1132,32 @@ export class LiveContextManager {
 						else if (top?.wrapper) starter = top;
 					}
 					if (starter) {
-						const record = { flow, starter, store: held };
+						const record = { flow, starter, store: held, generation: counted };
 						promiseFlow.stamp(promise, record);
 						// The record's starter is the call's record, whose wrapper leads back to the instance. The promise's
 						// own settled hook reduces the record to the flow once the promise settles, so a promise the engine
 						// keeps after that — the one a module was loaded with, in Node's load cache — carries the flow only.
-					} else promiseFlow.stamp(promise, held === undefined ? flow : (held.__promiseRecord ??= { flow, starter: null, store: held }));
+					} else
+						promiseFlow.stamp(
+							promise,
+							held !== undefined
+								? (held.__promiseRecord ??= { flow, starter: null, store: held })
+								: counted !== null
+									? { flow, starter: null, store: undefined, generation: counted }
+									: flow
+						);
 				},
 				// Reactions run one at a time from the microtask queue, never inside one another.
 				before(promise) {
 					manager.#jobReopened[manager.#jobDepth] = null;
 					manager.#jobOuter[manager.#jobDepth++] = manager.#activeID;
+					// The generation the job's reaction inherited goes back when the job ends (see after).
+					manager.#jobGeneration[manager.#jobDepth - 1] = manager.#countingGeneration;
 					const record = promiseFlow.of(promise);
 					// A promise made before the hooks were installed carries no flow: the field is left as it is.
 					if (record === undefined) {
 						manager.#runningStarter = null;
+						manager.#countingGeneration = null;
 						return;
 					}
 					if (record !== null && typeof record === "object") {
@@ -1104,9 +1166,12 @@ export class LiveContextManager {
 							manager.#jobReopened[manager.#jobDepth - 1] = record.store;
 						manager.#activeID = manager.#flowIfOpen(record.flow);
 						manager.#runningStarter = record.starter;
+						// A reaction of a promise counted toward a load's generation counts toward the same generation (see init).
+						manager.#countingGeneration = record.generation ?? null;
 					} else {
 						manager.#activeID = manager.#flowIfOpen(record);
 						manager.#runningStarter = null;
+						manager.#countingGeneration = null;
 					}
 				},
 				after() {
@@ -1115,6 +1180,8 @@ export class LiveContextManager {
 						// The flow the job ran inside may have been an instance that shut down while the job ran: what the job
 						// returns to then has no store, as on the async runtime.
 						manager.#activeID = manager.#flowIfOpen(manager.#jobOuter[--manager.#jobDepth]);
+						// The generation the job's reaction inherited is back to what the job began with.
+						manager.#countingGeneration = manager.#jobGeneration[manager.#jobDepth];
 						const reopened = manager.#jobReopened[manager.#jobDepth];
 						if (reopened !== null && reopened !== undefined) {
 							manager.#jobReopened[manager.#jobDepth] = null;
@@ -1127,7 +1194,11 @@ export class LiveContextManager {
 				// lets go of them: a promise the engine keeps for the life of the process — the one a module was loaded
 				// with, in Node's load cache — would otherwise hold them, and with them the instance, for just as long.
 				settled(promise) {
-					promiseFlow.drop(promise);
+					// A promise counted toward a load's generation keeps that generation past the settle: its reactions still
+					// start work of it — a timer, a listener, a promise chain — and `before` reads it from the record once the
+					// store and starter are gone (#1041). Defensive depth: the engines observed resume every reaction from a
+					// promise stamped at registration, so no job reads the reduced record — kept for one that does.
+					promiseFlow.settle(promise);
 				}
 			}
 		]);
@@ -1145,9 +1216,12 @@ export class LiveContextManager {
 		this.#stopFlowHooks = null;
 		this.#countRunWork(false);
 		this.#runningStarter = null;
+		// The last job's `before` may have left a counted generation inherited: it is no one's once the hooks are gone.
+		this.#countingGeneration = null;
 		// Released from inside a promise job: that job's `after` no longer runs, so nothing is left counted for it.
 		this.#jobDepth = 0;
 		this.#jobOuter.length = 0;
+		this.#jobGeneration.length = 0;
 		this.#jobReopened.length = 0;
 		stop();
 	}
@@ -2313,7 +2387,33 @@ export class LiveContextManager {
 			if (this.#nothingToPin()) return null;
 			const active = this.tryGetContext();
 			const store = active ? this.#flowStoreOf(active) : active;
-			return store ? holdRunWorkOnce(store[RUN_COPY]) : null;
+			// Work in a run's store is the run's (see RUN_COPY); a file's top level registers with no store of its own
+			// while its load runs, and its work is that load's generation's (see GENERATION_RECORD) — a reload that
+			// replaces the load drains it once nothing of its generation holds on (#1041).
+			if (store) {
+				if (store[RUN_COPY] !== undefined) return holdRunWorkOnce(store[RUN_COPY]);
+				if (store[GENERATION_RECORD] !== undefined) return holdRunWorkOnce(store[GENERATION_RECORD]);
+				// A callback the load pinned (see pinLoad) runs as its file's module: the work it starts is the load's
+				// generation's, told from the entered call that runs it (#1041). An entry that names a module of its own
+				// without a load answers for no generation here, as without the fallback.
+				const entered = this.#enteredFor(store);
+				for (let index = entered.length - 1; index >= 0; index--) {
+					const entry = entered[index];
+					if (entry === null || entry === undefined) continue;
+					if (entry.loading !== undefined && entry.loading !== null) {
+						const loadingGeneration = entry.loading[GENERATION_RECORD];
+						if (loadingGeneration !== undefined && loadingGeneration !== null) return holdRunWorkOnce(loadingGeneration);
+					}
+					break;
+				}
+			}
+			const loading = SetMethods.size(this.#loads) === 0 ? null : loadOnStack(this.#loads);
+			const generation = loading === null ? null : loading[GENERATION_RECORD];
+			if (generation !== null && generation !== undefined) return holdRunWorkOnce(generation);
+			// A reaction of a counted promise that outlived its load and every store: the work it starts is its
+			// generation's, which the reaction's job carries (see before) (#1041).
+			const inherited = this.#countingGeneration;
+			return inherited === null || inherited === undefined ? null : holdRunWorkOnce(inherited);
 		};
 		// The run record of the run() / scope() running now, for work that starts later than it is registered (an
 		// observer counts from its first observe(), see holdForCurrentFlow in helpers/caller-pinning).
@@ -2321,7 +2421,28 @@ export class LiveContextManager {
 			if (this.#nothingToPin()) return null;
 			const active = this.tryGetContext();
 			const store = active ? this.#flowStoreOf(active) : active;
-			return store ? (store[RUN_COPY] ?? null) : null;
+			if (store) {
+				if (store[RUN_COPY] !== undefined) return store[RUN_COPY];
+				if (store[GENERATION_RECORD] !== undefined) return store[GENERATION_RECORD];
+				// A callback the load pinned (see pinLoad) runs as its file's module: the work it starts later is the
+				// load's generation's, told from the entered call that runs it (#1041).
+				const entered = this.#enteredFor(store);
+				for (let index = entered.length - 1; index >= 0; index--) {
+					const entry = entered[index];
+					if (entry === null || entry === undefined) continue;
+					if (entry.loading !== undefined && entry.loading !== null) {
+						const loadingGeneration = entry.loading[GENERATION_RECORD];
+						if (loadingGeneration !== undefined && loadingGeneration !== null) return loadingGeneration;
+					}
+					break;
+				}
+			}
+			const loading = SetMethods.size(this.#loads) === 0 ? null : loadOnStack(this.#loads);
+			if (loading !== null && loading[GENERATION_RECORD] !== undefined) return loading[GENERATION_RECORD];
+			// A reaction of a counted promise that outlived its load and every store counts its later work toward the
+			// generation its job carries (see before) (#1041).
+			const inherited = this.#countingGeneration;
+			return inherited === null || inherited === undefined ? null : inherited;
 		};
 		pinOne.many = pinMany;
 		pinOne.forResult = forResult;
@@ -2685,6 +2806,10 @@ export class LiveContextManager {
 	 */
 	runModuleLoad(loading, fn) {
 		SetMethods.add(this.#loads, loading);
+		// The load's evaluation and everything its code starts is the load generation's work: the promise hooks run from
+		// here, so the first promise of it is counted (the run-watcher keeps them on while the record holds work, and
+		// the record's own end stops them again) (#1041).
+		this.#countRunWork(true);
 		let result;
 		try {
 			result = fn();
