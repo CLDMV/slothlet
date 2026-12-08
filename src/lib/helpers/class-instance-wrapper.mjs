@@ -347,14 +347,17 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 				return true;
 			}
 
-			// Check method cache first to avoid unnecessary property access and function creation
-			if (MapMethods.has(methodCache, prop)) {
-				return MapMethods.get(methodCache, prop);
-			}
-
 			// Read on the instance itself: a getter over a private field or an internal slot works only on the object, and
 			// the Proxy stands for it.
 			const value = Reflect.get(target, prop, target);
+
+			// A cached wrapper is kept only while the member it wraps is the one the class has now: an assignment or a
+			// `defineProperty` on the prototype, or a shadowing own property, changes the member under a cache entry that
+			// never saw it, and plain JavaScript would run the new one (#1216). The entry carries the function it wraps so
+			// an unchanged member still returns the same wrapper (`a.v === a.v` holds), and a changed one is rebuilt.
+			const cached = MapMethods.get(methodCache, prop);
+			if (cached !== undefined && cached.fn === value) return cached.wrapper;
+			if (cached !== undefined) MapMethods.delete(methodCache, prop);
 
 			// If it's a method (function), wrap it to preserve context
 			// Exclude constructor, Object.prototype methods, and double-underscore methods
@@ -381,8 +384,8 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 					return result;
 				};
 
-				// Cache the wrapped method for future access - prevents recreation on subsequent calls
-				MapMethods.set(methodCache, prop, runtime_contextPreservingMethod);
+				// Cache the wrapped method with the member it wraps, so a later read can tell whether the class still has it
+				MapMethods.set(methodCache, prop, { fn: value, wrapper: runtime_contextPreservingMethod });
 				return runtime_contextPreservingMethod;
 			}
 
