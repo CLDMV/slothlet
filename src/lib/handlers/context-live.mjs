@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T00:46:14-08:00 (1796546774)
+ *	@Last modified time: 2026-12-06T21:20:53-08:00 (1796620853)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2128,7 +2128,11 @@ export class LiveContextManager {
 			// starts runs as the file's module, as the async runtime's store for the load has it.
 			if (!registration?.wrapper && SetMethods.size(this.#loads)) {
 				const loading = loadOnStack(this.#loads);
-				if (loading !== null)
+				// False: the registering code is a loading instance's, and no pending load could be told to own it —
+				// several loads of the instance are pending and the import graph cannot say which one evaluated the
+				// file. Refused, never guessed (#1175): an unattributable registration would run as whoever emits.
+				if (loading === false) throw new SlothletError("REGISTRATION_OWNER_UNRESOLVED", {});
+				if (loading)
 					return mapList(listeners, (listener) => {
 						if (typeof listener !== "function") return listener;
 						recordRegisteredOwner(listener, loading.record()?.wrapper ?? null);
@@ -2242,6 +2246,10 @@ export class LiveContextManager {
 				if (loading && (instanceID === null || !MapMethods.has(manager.instances, instanceID)))
 					return FunctionMethods.apply(listener, this, args);
 				const record = loading ? loading.record() : null;
+				// The load-pinned owner the registration recorded is the load's module, found when it can be (#1175):
+				// record() is null while the file loads, so the pin re-reads it whenever it runs and holds it once it
+				// resolves — what the emitter's listeners() hand back is then held to the module the load evaluated.
+				if (record) recordRegisteredOwner(listener, record.wrapper);
 				if (!record) return manager.#runAsNoOne(instanceID, listener, this, args);
 				return manager.runInContext(
 					instanceID,
