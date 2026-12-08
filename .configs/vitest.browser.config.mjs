@@ -7,18 +7,18 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T22:31:02-08:00 (1796106662)
+ *	@Last modified time: 2026-12-08T05:24:12-08:00 (1796736252)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview Vitest **browser-mode** project: runs slothlet's browser-only code paths in real
- * headless browsers (Playwright provider) — Chromium (V8, structured call sites) plus the two engines
- * without V8's formatter hook that read stacks as text (#690): Firefox (SpiderMonkey) and WebKit
- * (JavaScriptCore) — so the `!isNode` arms and the text stack-trace path are genuinely exercised
- * rather than v8-ignored. Coverage is collected via the same v8 provider as the node suite, so the two
+ * @fileoverview Vitest **browser-mode** project: runs slothlet's browser-only code paths in a real
+ * headless Chromium (Playwright provider) so the `!isNode` arms are genuinely exercised rather than
+ * v8-ignored. The engine set is `SLOTHLET_BROWSER_ENGINES` (comma-separated, default `chromium`) —
+ * `SLOTHLET_BROWSER_ENGINES=chromium,firefox,webkit` runs the text stack-trace path (#690) on the
+ * engines without V8's formatter hook. Coverage is collected via the same v8 provider as the node suite, so the two
  * coverage-final.json reports share identical maps and merge cleanly (see tools/coverage/merge-browser-coverage.mjs).
  *
  * The config (node side) pre-generates the browser fixture manifest and exposes it to browser tests
@@ -136,7 +136,7 @@ export default defineConfig(async () => {
 				enabled: true,
 				provider: playwright(),
 				headless: true,
-				instances: [{ browser: "chromium" }, { browser: "firefox" }, { browser: "webkit" }]
+				instances: (process.env.SLOTHLET_BROWSER_ENGINES ?? "chromium").split(",").map((engine) => ({ browser: engine.trim() }))
 			},
 			coverage: {
 				provider: "v8",

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T11:27:30+00:00 (1796729250)
+ *	@Last modified time: 2026-12-08T05:08:22-08:00 (1796735302)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6959,6 +6959,7 @@ export function internals(consumer) {
 		scopeEnteredByCode,
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,
+		runtime_frameInstanceTag,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
 		setApiValueCheck,

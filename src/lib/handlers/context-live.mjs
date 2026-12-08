@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T03:48:20-08:00 (1796730500)
+ *	@Last modified time: 2026-12-08T07:31:00-08:00 (1796743860)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -71,6 +71,7 @@ import {
 	listPush,
 	listSteps,
 	Map,
+	mapEntries,
 	mapKeysToArray,
 	mapList,
 	MapMethods,
@@ -113,6 +114,7 @@ const {
 	ownReceiver,
 	runningOutsideFlow,
 	runtime_captureFrames,
+	runtime_frameInstanceTag,
 	stackHoldsInstanceCode,
 	supplierChainCeiling
 } = framePlacementInternals("lib/handlers/context-live");
@@ -858,12 +860,17 @@ export class LiveContextManager {
 	#busyStores = new Set();
 
 	/**
-	 * The loads apart (see {@link LiveContextManager#runLoadApart}) now running, across every instance. A browser
-	 * reinstates nothing for the load's own `await`s, so the active field stops naming the load's flow across them;
-	 * this counter is what tells a read made by the load from one made by a call waiting for it (#776).
-	 * @type {number}
+	 * The flow stores of the loads apart (see {@link LiveContextManager#runLoadApart}) running now, by the family of the
+	 * instance they build into, each with the module whose files its load is loading. A load's own code runs in its flow,
+	 * but nothing carries the flow to its own `await`s where no promise hook reinstates the field (a browser), so the
+	 * field alone does not tell the load's code from the code of the calls waiting for it; the walk reads this record as
+	 * well (see {@link LiveContextManager#loadApartFlowOfFamily}). The record is the load's own and no wider than its
+	 * instance family: a store is here from the moment its load starts until the load settles or the instance is cleaned
+	 * up (see {@link LiveContextManager#cleanup}), and a load that never settles leaves its store registered only as
+	 * long as its instance lives — a load's store is taken out of the instances with its instance, as any flow's is.
+	 * @type {Map<string, Set<object>>}
 	 */
-	#apartLoads = 0;
+	#loadApartsByFamily = new Map();
 
 	/**
 	 * Counts every change to any store's suspended calls, so the candidates read from a set of them are made again only
@@ -1961,6 +1968,16 @@ export class LiveContextManager {
 			let byName = null;
 			// The synchronous frames below the outermost placed one: what started the job.
 			let below = [];
+			// The load apart (see {@link LiveContextManager#runLoadApart}) whose code is running, when one is. While it
+			// runs, its own `await`s reinstate nothing to place (a browser has no promise hooks), so the frames of the
+			// code running for it place on nothing — the load is identified by its flow: the flow the active field names,
+			// or, for the chain of the calls that asked for the load (see the guard below), the load its family's record
+			// says is running (see #loadApartFlowOfFamily, for the browser, where the field keeps naming the store it
+			// named before the load), and, where neither is trusted, by a frame in a file the load is loading, tagged
+			// with the load's instance, that placed on nothing.
+			const loadFlow = this.#loadApartFlow();
+			const loadFamily = loadFlow === null ? null : (loadFlow.parentInstanceID ?? loadFlow.instanceID);
+			let loadTagged = false;
 			// Slothlet's own frames are passed over by their path alone, so they are read no further than that.
 			for (const frame of framesOf(frames)) {
 				if (isFrameworkPath(frame.path)) continue;
@@ -1976,6 +1993,7 @@ export class LiveContextManager {
 						const named = runtime_namedAmong(candidates, frame.head);
 						if (named.length) byName = named;
 					}
+					if (loadFamily !== null && runtime_frameInstanceTag(frame.line) === loadFamily) loadTagged = true;
 					continue;
 				}
 				// A module's folder holding nothing suspended says nothing about which call is running.
@@ -1989,6 +2007,15 @@ export class LiveContextManager {
 			if (!syncEnded && truncated) return undefined;
 			if (!running.length && !awaiting.length) {
 				if (byName) return settle(byName);
+				// The load's own code: it reads as its definer under no caller, as an eager tree's build does (#776). The
+				// field names the load's flow only while the load's own code runs (each flow is carried across its promise
+				// jobs) — but a callback the host registered into that flow runs with the field naming it too, so the
+				// field alone is taken only where nothing reinstates it per job (a browser); a frame of the load's own
+				// files that placed on nothing says the load's code either way.
+				if (loadFlow !== null && (this.#carriesAwaits || loadTagged)) {
+					const apart = this.#loadApartEntry(loadFlow);
+					if (apart) return apart;
+				}
 				if (truncated) return undefined;
 				// Cut off with the stack going on and nothing placed — inside slothlet's and Node's own frames, or inside
 				// a package's or the host's own recursion: nothing read says whose code is running, so it is not taken to
@@ -1996,32 +2023,43 @@ export class LiveContextManager {
 				return frames.truncated && !syncEnded ? CUT_OFF : null;
 			}
 
-			// A load apart is running (see {@link LiveContextManager#runLoadApart}): its own `await`s reinstate nothing,
-			// so no frame of its own is placed, and every placed frame is one of the awaiting chains of the calls that
-			// asked for the load — waiting for it, not running it. The load is no call's, so none of them accounts for
-			// the code running: the baseline answers, as it does where the stack names no candidate at all (#776).
-			if (!running.length && this.#apartLoads > 0) return null;
+			// The load's own code running with the chains of the calls that asked for it beneath it: the load is no
+			// call's, so none of them accounts for the code running — it answers as its definer under no caller (#776).
+			if (!running.length) {
+				if (loadFlow !== null && (this.#carriesAwaits || loadTagged)) {
+					const apart = this.#loadApartEntry(loadFlow);
+					if (apart) return apart;
+				}
+				if (!awaiting[0].matches.length) return AMBIGUOUS;
+				return this.#narrow(awaiting, null, truncated);
+			}
 			// The chain a load apart started on outlives the frame that started it: the load was triggered inside a call
 			// that has since returned (a read it made that waits for the load), and a text stack keeps that frame on the
-			// resumed job's chain without marking it, so it places as running code. While a load apart is in flight, a
-			// placed frame that names a waiting call is that chain's, not a runner's: the baseline answers. A call that
-			// really resumed places its own frames too (it is in flight, waiting or running), and those are awaiting
-			// placements — with none, nothing on the stack is a resumed call's, so the placement can only be the
-			// chain's (#776).
-			if (this.#apartLoads > 0 && syncEnded && running.length && !awaiting.length) {
+			// resumed job's chain without marking it, so it places as running code — on SpiderMonkey nothing on that
+			// stack is marked, so no `async` frame says a resumed call is running either. While the load's own code runs
+			// — the field names its flow, or, where nothing reinstates the field per job (a browser), the family's record
+			// says the load is running (see #loadApartFlowOfFamily) — and no frame of the load's own files is on the
+			// stack, for the build's frames are slothlet's, a placed frame that names a waiting call is that chain's,
+			// not a runner's. A call that really resumed places its own marked frames as awaiting placements, and code
+			// the load called synchronously places its own running frame with the load's files' frames beneath it:
+			// neither is the chain's (#776). Nor is a call that is executing now: its frame names itself, and the entry
+			// it runs under is on its store's entered stack (see #namesExecutingCall) — the host calling in after its
+			// own await runs as the host resolves it, not as the load's (#1212).
+			const chainFlow = loadFlow ?? this.#loadApartFlowOfFamily();
+			// On Node a job's own frames say whether anything of it is still suspended (each resumed call's frame is
+			// marked); where no promise hook reinstates the field per job, nothing on the stack is marked, so the
+			// frames read can't say it and the branch is taken on its other guards alone.
+			if (chainFlow !== null && (this.#carriesAwaits ? syncEnded : true) && !awaiting.length && !loadTagged) {
 				let chain = true;
 				for (let ofIndex = 0, ofList = running; ofIndex < ofList.length; ofIndex++)
 					if (!ofList[ofIndex].matches.length) {
 						chain = false;
 						break;
 					}
-				if (chain) return null;
-			}
-
-			// With no placed frame of its own, the job is placed by the innermost flow awaiting it.
-			if (!running.length) {
-				if (!awaiting[0].matches.length) return AMBIGUOUS;
-				return this.#narrow(awaiting, null, truncated);
+				if (chain && !this.#namesExecutingCall(running)) {
+					const apart = this.#loadApartEntry(chainFlow);
+					if (apart) return apart;
+				}
 			}
 			// A suspended call that resumed runs its own function: the outermost frame is that function, in the call's
 			// own file. Whatever it calls — another module's handler or a function another call returned — runs as
@@ -2057,18 +2095,23 @@ export class LiveContextManager {
 			if (read) read.capture = frames;
 			return frames;
 		};
+		let far = false;
 		let answer = walk(capture(25), false);
 		if (answer === undefined) answer = walk(capture(50), true);
 		// Code recursing — Node's own (`util.inspect` deep in a value, say), a package's or the host's — can put more
 		// frames than that between an access and the code that started it. The stack is read further out, and when
 		// that still reaches the end of nothing the access is refused.
-		if (answer === CUT_OFF) answer = walk(capture(FAR_FRAMES), true);
+		if (answer === CUT_OFF) {
+			far = true;
+			answer = walk(capture(FAR_FRAMES), true);
+		}
 		// A text stack an engine cuts short of the budget it was given does not report itself as cut: Firefox stops
 		// its own capture a few frames before the budget on a stack that resumes across `await`s, so fewer frames
 		// arrive than were asked for and `truncated` reads false. Such a trace places nothing not because the host
 		// is running but because the module's frame was never read; the capture that placed the call is the stack at
-		// this same point, so it is read to its end before the host is concluded (#690).
-		if (answer === null) answer = walk(capture(FAR_FRAMES), true);
+		// this same point, so it is read to its end before the host is concluded (#690). A trace that filled the
+		// budget it was given, or one already read to its end, has said all the stack says: the host answers.
+		if (answer === null && read !== null && !far && !read.capture.truncated) answer = walk(capture(FAR_FRAMES), true);
 		return answer === CUT_OFF ? AMBIGUOUS : answer;
 	}
 
@@ -2990,42 +3033,180 @@ export class LiveContextManager {
 	}
 
 	/**
+	 * The flow store of the load apart (see {@link LiveContextManager#runLoadApart}) that the active field names, when
+	 * one does. The field names the load's flow for as long as the load's own code runs: Node's promise hooks reinstate
+	 * it for each of the load's own jobs, and a browser leaves it naming the flow until the load settles. A load that
+	 * never settles leaves the store registered — but no job of its runs again, so the field can only be left naming it
+	 * where nothing reinstates the field per job (a browser), where the stack is read as well (see
+	 * {@link LiveContextManager#resolveSuspendedFromStack}).
+	 * @returns {object|null} The load's flow store, or null when the field names no load apart's flow.
+	 * @private
+	 */
+	#loadApartFlow() {
+		const flow = this.#activeID;
+		if (flow === null) return null;
+		const store = MapMethods.get(this.instances, flow);
+		return store !== undefined && store.__loadApartFlow === true ? store : null;
+	}
+
+	/**
+	 * The load apart (see {@link LiveContextManager#runLoadApart}) running in the family the active field names, when
+	 * exactly one is and the field does not name its flow itself. Where no promise hook reinstates the field per job (a
+	 * browser), the load's own `await`s leave it naming the store it named before the load, so the load's own code is
+	 * read off this record instead — the load's flow record, not the field's (see
+	 * {@link LiveContextManager#runLoadApart}). Several loads of one family in flight at once cannot be told apart by
+	 * their chain, so none is named. A store no longer in the instances (its load settled, or its instance cleaned up)
+	 * is not named.
+	 * @returns {object|null} The load's flow store, or null.
+	 * @private
+	 */
+	#loadApartFlowOfFamily() {
+		// Where each flow is carried across its promise jobs the field names the code's own flow, and is taken as it is:
+		// the record is for where nothing reinstates the field per job (a browser), whose field keeps naming the load's
+		// flow across the load's own `await`s and, with it gone, the store it named before the load — there the field
+		// names no flow of its own, so the family's record says which load is running.
+		const active = this.#activeID === null ? undefined : MapMethods.get(this.instances, this.#activeID);
+		if (active === undefined) return null;
+		const family = active.parentInstanceID ?? active.instanceID;
+		const loads = MapMethods.get(this.#loadApartsByFamily, family);
+		if (loads === undefined || loads.size !== 1) return null;
+		const store = setToArray(loads)[0];
+		return MapMethods.get(this.instances, store.instanceID) === store ? store : null;
+	}
+
+	/**
+	 * Put a load apart's flow store in its family's record (see {@link LiveContextManager#loadApartFlowOfFamily}), or
+	 * take it out once its load has settled or its instance has been cleaned up.
+	 * @param {object} store - The load's flow store.
+	 * @param {boolean} inFlight - Whether the load is running (true) or is over (false).
+	 * @returns {void}
+	 * @private
+	 */
+	#recordLoadApart(store, inFlight) {
+		const family = store.parentInstanceID ?? store.instanceID;
+		let loads = MapMethods.get(this.#loadApartsByFamily, family);
+		if (inFlight) {
+			if (loads === undefined) {
+				loads = new Set();
+				MapMethods.set(this.#loadApartsByFamily, family, loads);
+			}
+			SetMethods.add(loads, store);
+			return;
+		}
+		if (loads === undefined) return;
+		SetMethods.delete(loads, store);
+		if (SetMethods.size(loads) === 0) MapMethods.delete(this.#loadApartsByFamily, family);
+	}
+
+	/**
+	 * Whether the call the outermost placed frame of the job's synchronous part names is executing now: the record it
+	 * runs under is on its store's entered stack (see #enteredFor). The outermost placed frame is the job's own — the
+	 * callback or resumed function the job started in — so it is what answers for the code running, and its record is
+	 * entered exactly when a call is executing now: the host calling in after its own `await`, a leaf the host called.
+	 * A frame further in names a helper the job called, whose own record says nothing about the job; and the chain a
+	 * load apart was triggered on places its frame beneath the load's work, where the frame names a call that only
+	 * waits, its record taken off the stack at its first `await` (#1212).
+	 * @param {Array<{frame: object, matches: Array<object>, byFile: boolean}>} running - Placed frames of the
+	 *   synchronous part, innermost first.
+	 * @returns {boolean} True when the outermost placement names a call executing now.
+	 * @private
+	 */
+	#namesExecutingCall(running) {
+		const outermost = running[running.length - 1];
+		if (outermost === undefined) return false;
+		const matches = outermost.matches;
+		if (!matches) return false;
+		for (let index = 0; index < matches.length; index++) {
+			const record = matches[index].record;
+			if (record === undefined || record === null) continue;
+			const entered = this.#enteredFor(matches[index].store);
+			for (let ofIndex = 0; ofIndex < entered.length; ofIndex++) if (entered[ofIndex] === record) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * The walk's answer for the load apart's own code: it runs as its definer under no caller, as an eager tree's build
+	 * does — the identity's reader is the module whose files the load is loading (see
+	 * {@link LiveContextManager#runLoadApart}), and no caller stands over it. Without that module (no definer was
+	 * carried for the load) the code is not positively the load's, and null is returned for the walk to answer as it
+	 * would without a load.
+	 * @param {object} flowStore - The load's flow store.
+	 * @returns {object|null} The entry over the load's flow store, or null.
+	 * @private
+	 */
+	#loadApartEntry(flowStore) {
+		const definer = flowStore.__loadApartDefiner ?? null;
+		if (definer === null) return null;
+		return {
+			...NO_CALL,
+			store: flowStore,
+			family: flowStore.parentInstanceID ?? flowStore.instanceID,
+			// The load's own code reads as the module whose files it is loading, under no caller — as an eager tree's
+			// build reads its own exports' getters and traps: the definer is the reader the checks hold the read to
+			// (docs/PERMISSIONS.md, "A lazy node's first load"). Not the unresolved identity (that refusal is for code
+			// whose definer the stack cannot tell), and never the host baseline.
+			currentWrapper: definer,
+			record: null,
+			callerWrapper: null,
+			callerCeiling: null,
+			unattributed: false,
+			slothlet: flowStore.slothlet ?? null,
+			roots: []
+		};
+	}
+
+	/**
 	 * Run a lazy node's load apart from every flow (see `runtime_loadApart` in unified-wrapper), keeping the marks the
 	 * flow asking for it carries (see {@link LiveContextManager#runMarked}): a load into a run's tree runs as that
 	 * tree's build, with no caller, in a flow of its own over the instance's own store, as an eager tree's build does.
-	 * With no mark to keep, the flow is still the load's own, for the same reason: a load that ran bare would leave its
+	 * The flow is the load's own whether the asking flow carries marks or not: a load that ran bare would leave its
 	 * continuations on the asking call's store — the browser leaves the active field naming the flow until its promise
-	 * settles (see {@link LiveContextManager#runInMarkStore}) — where a call suspended on that store, the read that asked
-	 * for the load, is then read off the stack as the one running the load (#776).
+	 * settles (see {@link LiveContextManager#runInMarkStore}) — where a call suspended on that store, the read that
+	 * asked for the load, is then read off the stack as the one running the load (#776). The flow is built over the
+	 * instance the loaded node belongs to (`instanceID`), not over the flow that asked: a node of another instance read
+	 * from inside this one's flow joins that node's own instance, and the marks the asking flow carries reach the load
+	 * only when that flow belongs to the same instance, since a flow of another instance is not the tree the load
+	 * builds into. The load's own code reads as the module whose files it is loading, under no caller (see
+	 * {@link LiveContextManager#loadApartEntry}): `definer` is that module, the node being materialized, carried on the
+	 * load's flow for the walk to answer with.
 	 * @param {function(): *} fn - The load.
+	 * @param {string} [instanceID] - The instance the loaded node belongs to.
+	 * @param {object} [definer] - The node being materialized, whose module the load's own code reads as.
 	 * @returns {*} What it returned.
 	 * @internal
 	 */
-	runLoadApart(fn) {
+	runLoadApart(fn, instanceID, definer) {
+		const node = instanceID === undefined ? undefined : MapMethods.get(this.instances, instanceID);
+		const nodeFamily = node === undefined ? undefined : (node.parentInstanceID ?? node.instanceID);
 		const id = this.#activeID;
 		const from = id === null ? undefined : MapMethods.get(this.instances, id);
-		const base = from === undefined ? undefined : MapMethods.get(this.instances, from.parentInstanceID ?? from.instanceID);
+		let base;
+		let marks;
+		if (nodeFamily !== undefined) {
+			base = MapMethods.get(this.instances, nodeFamily);
+			// The marks the asking flow carries reach the load only when the flow belongs to the node's instance.
+			if (base !== undefined && from !== undefined && (from.parentInstanceID ?? from.instanceID) === nodeFamily) marks = from;
+		} else {
+			// No loaded node's instance was given: the asking flow's own family, marks kept as they were.
+			let marked = false;
+			if (from !== undefined) for (const key of setValues(this.#markKeys)) if (Objects.hasOwn(from, key)) marked = true;
+			base = marked ? MapMethods.get(this.instances, from.parentInstanceID ?? from.instanceID) : undefined;
+			marks = from;
+		}
 		if (base === undefined) return this.runDetached(fn, undefined, []);
-		const store = this.#markStoreOver(base, from);
+		const store = this.#markStoreOver(base, marks === undefined ? base : marks);
 		// No call's identity: the load is no call's.
 		for (let ofIndex = 0, ofList = IDENTITY_FIELDS; ofIndex < ofList.length; ofIndex++) delete store[ofList[ofIndex]];
-		// The field names the load's flow only while the load's synchronous part runs: its own `await`s reinstate
-		// nothing (a browser has no promise hooks), and a continuation of theirs finds the field naming the asking
-		// call's store again. The counter below is what holds the load apart for them (see the walk in
-		// {@link LiveContextManager#resolveSuspendedFromStack}).
-		this.#apartLoads++;
-		const settle = () => {
-			this.#apartLoads--;
-		};
-		try {
-			const result = this.#runInMarkStore(store, fn, true);
-			if (util.types.isPromise(result)) nativeThen(result, settle, settle);
-			else this.#apartLoads--;
-			return result;
-		} catch (error) {
-			this.#apartLoads--;
-			throw error;
-		}
+		// The load's own flow, by which the walk knows its code (see #loadApartFlow). It goes with the store: the store
+		// is taken out of the instances once the load settles, and a reload moves it to the new id with the flow's mark
+		// still on it. The module whose files the load is loading rides with it (see #loadApartEntry), and the family's
+		// record of the loads apart running carries the store while the load runs, for the walks the field cannot name
+		// it on (see #loadApartFlowOfFamily).
+		store.__loadApartFlow = true;
+		if (definer !== undefined && definer !== null) store.__loadApartDefiner = definer;
+		this.#recordLoadApart(store, true);
+		return this.#runInMarkStore(store, fn, true);
 	}
 
 	/**
@@ -3072,7 +3253,11 @@ export class LiveContextManager {
 	#runInMarkStore(store, fn, held) {
 		const id = store.instanceID;
 		const leave = () => {
-			if (MapMethods.get(this.instances, id) === store) MapMethods.delete(this.instances, id);
+			if (MapMethods.get(this.instances, id) === store) {
+				MapMethods.delete(this.instances, id);
+				// A load apart's flow leaves its family's record with it (see #loadApartFlowOfFamily).
+				if (store.__loadApartFlow === true) this.#recordLoadApart(store, false);
+			}
 		};
 		// What the flow schedules is carried only through the patched schedulers (see runInContext).
 		reinstateSchedulerPatching();
@@ -4146,6 +4331,22 @@ export class LiveContextManager {
 		// stack read for it (#601 review). Its run()/scope() stores go with it.
 		for (const busy of setValues(this.#busyStores)) {
 			if (busy === store || busy.parentInstanceID === instanceID) SetMethods.delete(this.#busyStores, busy);
+		}
+
+		// The loads apart this instance had running leave its family's record with it (see #loadApartFlowOfFamily): a
+		// load that never settles must not outlive its instance in the record, and no instance's record may name
+		// another's stores. A record entry whose store is gone from the instances is dead either way.
+		for (const ofFamily of mapEntries(this.#loadApartsByFamily)) {
+			const family = ofFamily[0];
+			const loads = ofFamily[1];
+			for (const loadStore of setValues(loads))
+				if (
+					loadStore === store ||
+					loadStore.parentInstanceID === instanceID ||
+					MapMethods.get(this.instances, loadStore.instanceID) !== loadStore
+				)
+					SetMethods.delete(loads, loadStore);
+			if (SetMethods.size(loads) === 0) MapMethods.delete(this.#loadApartsByFamily, family);
 		}
 
 		// Clear current instance if it was this one or one of its run() / scope() stores
