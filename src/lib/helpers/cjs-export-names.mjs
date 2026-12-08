@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:41-08:00 (1795869041)
+ *	@Last modified time: 2026-12-07T04:55:35-08:00 (1796648135)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -123,6 +123,10 @@ function stripComments(src) {
 	// Brace depth of each open `${` in a template literal, innermost last.
 	const templates = [];
 	let depth = 0;
+	// For each open `(`: whether it follows `if`/`while`/`for`/`with`, after whose `)` a `/` starts a regular
+	// expression (a statement follows), not a division.
+	const parens = [];
+	let afterControlParen = false;
 	/**
 	 * Copy a template literal's text from `i` until its end or its next `${`.
 	 * @returns {void}
@@ -154,6 +158,9 @@ function stripComments(src) {
 	while (i < src.length) {
 		const ch = src[i];
 		const next = src[i + 1];
+		// Only the very next token after a control statement's `)` can start a statement's regular expression.
+		const wasAfterControlParen = afterControlParen;
+		if (ch === "'" || ch === '"' || ch === "`") afterControlParen = false;
 		if (ch === "/" && next === "/") {
 			while (i < src.length && src[i] !== "\n") {
 				out += " ";
@@ -175,8 +182,13 @@ function stripComments(src) {
 			templateText();
 		} else if (ch === "/") {
 			const word = RegExpMethods.exec(/([A-Za-z_$][\w$]*)\s*$/, out);
+			// `a++ / 2`: after a postfix increment or decrement the `/` divides.
+			const postfix = RegExpMethods.exec(/(?:\+\+|--)\s*$/, out) !== null;
+			afterControlParen = false;
 			const isRegex =
-				last === "" || StringMethods.includes(REGEX_PREFIX_CHARS, last) || (word !== null && SetMethods.has(REGEX_PREFIX_WORDS, word[1]));
+				wasAfterControlParen ||
+				(!postfix && (last === "" || StringMethods.includes(REGEX_PREFIX_CHARS, last))) ||
+				(word !== null && SetMethods.has(REGEX_PREFIX_WORDS, word[1]));
 			if (isRegex) {
 				let j = i + 1;
 				let inClass = false;
@@ -199,6 +211,9 @@ function stripComments(src) {
 				last = ch;
 			}
 		} else {
+			if (ch === "(") listPush(parens, RegExpMethods.exec(/(?:^|[^\w$.])(?:if|while|for|with)\s*$/, out) !== null);
+			if (ch === ")") afterControlParen = ArrayMethods.pop(parens) === true;
+			else if (RegExpMethods.exec(/\s/, ch) === null) afterControlParen = false;
 			if (ch === "{") depth++;
 			else if (ch === "}") {
 				depth--;
