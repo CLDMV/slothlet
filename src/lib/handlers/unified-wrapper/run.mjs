@@ -4538,6 +4538,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// The closing dropped the framework's own inspect member (see dropInspectKey), so a direct read of
 							// the key answers as the plain value does: undefined when the value holds none, its own hook when
 							// it holds one — as data, the hook; as an accessor, the getter runs (#1166).
+							const held = Reflect.getOwnPropertyDescriptor(shell, prop);
+							if (held !== undefined && !("value" in held) && typeof held.get === "function") {
+								// An accessor the closed shell holds runs gated, as an open view's does: the getter runs as
+								// the view's read of it, and what it answers is handed out as the reader's read of it is
+								// (#1192) — the shell's own accessor would run for whoever read it, ungated.
+								const gate = nodeWrapperOf(real);
+								if (gate) enforceRead(gate, prop, undefined);
+								return handOut(prop, getterCopy(prop, runViewAccessor({ wrapper: gate }, held.get, receiver, [])), local);
+							}
 							return Reflect.get(shell, prop, receiver);
 						}
 						if (forked()) {
