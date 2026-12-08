@@ -176,11 +176,16 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => PERMISSIONS.
 			const plain = await plainOwner();
 			freezeLater(plain);
 			await api.owner.freezeOwn();
-			// A closed node prints as Node shows a hook-less proxy: the target, wrapped (#1192). The array's
-			// frozen element is a closed node of its own, and prints wrapped the same way.
-			expect(util.inspect(api.owner.later)).toBe(`Proxy(${util.inspect(plain.later)})`);
-			expect(util.inspect(api.owner.frozenBox)).toBe(`Proxy(${util.inspect(plain.frozenBox)})`);
-			expect(util.inspect(api.owner.frozenList)).toBe(`Proxy([ Proxy(${util.inspect(plain.frozenList[0])}) ])`);
+			// A closed node prints as the running Node shows a hook-less proxy: Node 26+ shows the proxy's
+			// target, wrapped; Node 24 consults the node's own inspect hook and shows what it answers,
+			// unwrapped (#1192). The array's frozen element is a closed node of its own, and prints the same
+			// way one level down.
+			const showsTarget = Number(process.versions.node.split(".")[0]) >= 25;
+			const wrapped = (text) => (showsTarget ? `Proxy(${text})` : text);
+			const element = showsTarget ? `Proxy(${util.inspect(plain.frozenList[0])})` : util.inspect(plain.frozenList[0]);
+			expect(util.inspect(api.owner.later)).toBe(wrapped(util.inspect(plain.later)));
+			expect(util.inspect(api.owner.frozenBox)).toBe(wrapped(util.inspect(plain.frozenBox)));
+			expect(util.inspect(api.owner.frozenList)).toBe(wrapped(`[ ${element} ]`));
 		});
 
 		it("answers an object export frozen when it loaded as frozen, as the plain module does", async () => {
