@@ -2148,6 +2148,8 @@ export class ApiManager extends ComponentBase {
 				// For lazy mode or unmaterialized wrappers, clear the existing impl
 				// so that materialization will load the correct module
 				existingWrapper.____slothletInternal.impl = null;
+				// What the node held is dropped: an adopted function's provenance goes with it (#1159).
+				existingWrapper.____slothletInternal.adoptedCallableFrom = null;
 				existingImplExplicitlyCleared = true;
 			} else {
 				// Unreachable in practice: requires existingWrapper to have no ___setImpl method,
@@ -2156,6 +2158,8 @@ export class ApiManager extends ComponentBase {
 				// Fallback for non-unified wrappers
 				if (nextWrapper.____slothletInternal.impl !== undefined) {
 					existingWrapper.____slothletInternal.impl = nextWrapper.____slothletInternal.impl;
+					// What the node held is dropped: an adopted function's provenance goes with it (#1159).
+					existingWrapper.____slothletInternal.adoptedCallableFrom = null;
 					// Update callable status
 					if (
 						typeof nextWrapper.____slothletInternal.impl === "function" ||
@@ -3083,6 +3087,8 @@ export class ApiManager extends ComponentBase {
 				// Set impl to null to prevent stale access
 				if (wrapper.____slothletInternal.impl !== undefined) {
 					wrapper.____slothletInternal.impl = null;
+					// What the node held is dropped: an adopted function's provenance goes with it (#1159).
+					wrapper.____slothletInternal.adoptedCallableFrom = null;
 				}
 				// Clear children from wrapper to release references
 				const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
@@ -7114,11 +7120,17 @@ export class ApiManager extends ComponentBase {
 		const previousImpl = wrapper.____slothletInternal.impl;
 		const keepForeignCallable =
 			typeof previousImpl === "function" && typeof implForReload !== "function" && typeof previousApi !== "function";
+		// An adoption the marker records stands for the impl being put back below, so it is captured before the
+		// reload's set drops it and restored with the impl (the set's own clear drops what the node held, #1159).
+		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
 		wrapper.___setImpl(implForReload, moduleID, false, true);
 
 		if (split) this._reattachSetAsideChildren(wrapper, split);
-		if (keepForeignCallable) wrapper.____slothletInternal.impl = previousImpl;
+		if (keepForeignCallable) {
+			wrapper.____slothletInternal.impl = previousImpl;
+			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
+		}
 
 		// Rebuild each subfolder both sides contribute to, one level down.
 		for (const ofEntry of mapEntries(split?.shared)) {

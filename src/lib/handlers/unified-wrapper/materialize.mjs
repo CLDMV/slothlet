@@ -798,6 +798,10 @@ export function MaterializeLayer(Base) {
 				// Clone to protect API cache from ___adoptImplChildren's delete operations.
 				// See static _cloneImpl() for full rationale.
 				this.____slothletInternal.impl = UnifiedWrapper._cloneImpl(implToAdopt(this, newImpl));
+				// Any value applied here replaces what the node held, a namespace's adopted function included: the
+				// adoption's provenance goes with it, so a removed or reloaded module's function is not kept alive
+				// by the marker (#1159). An adoption made right after this records its own again.
+				this.____slothletInternal.adoptedCallableFrom = null;
 				// A value arriving replaces a file's null or undefined (#792); null itself also passes through here for a node
 				// being cleared, which keeps what it was built from.
 				if (newImpl !== null && newImpl !== undefined) this.____slothletInternal.nullish = null;
@@ -1240,6 +1244,7 @@ export function MaterializeLayer(Base) {
 
 				// Clear implementation and reset state
 				this.____slothletInternal.impl = null;
+				this.____slothletInternal.adoptedCallableFrom = null;
 				this.____slothletInternal.nullish = null;
 				this.____slothletInternal.invalid = false;
 				this.____slothletInternal.state.materialized = false;
@@ -1640,6 +1645,7 @@ export function MaterializeLayer(Base) {
 				dropRefusedChanges(this);
 				this.____slothletInternal.invalid = true;
 				this.____slothletInternal.impl = null;
+				this.____slothletInternal.adoptedCallableFrom = null;
 				this.____slothletInternal.nullish = null;
 				// Clear all child properties from wrapper (filter internals)
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {

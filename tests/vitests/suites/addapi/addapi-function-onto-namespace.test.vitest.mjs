@@ -34,6 +34,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
 
 // Instance creation plus two adds and a remove can exceed the default hook/test timeout on a loaded machine.
@@ -67,6 +68,16 @@ async function setupFixtures() {
 }
 
 beforeAll(setupFixtures);
+
+/**
+ * Run a call that may throw synchronously or reject, as a promise either way.
+ * @param {Function} fn - The call.
+ * @returns {Promise<unknown>} Its settled result.
+ */
+function settle(fn) {
+	return Promise.resolve().then(fn);
+}
+
 afterAll(async () => {
 	await fs.rm(testDir, { recursive: true, force: true });
 });
@@ -114,6 +125,24 @@ for (const { config, name } of getMatrixConfigs()) {
 			expect(typeof api.ns?.x).toBe("function");
 			expect(await api.ns.x()).toBe("A");
 			expect(api.ns?.x?.b).toBeUndefined();
+		});
+
+		it("a namespace that took a removed module's function no longer holds it", async () => {
+			api = await createInstance();
+			await api.slothlet.api.add([], path.join(testDir, FOLDER_CREATOR), { id: FOLDER_CREATOR });
+			await api.slothlet.api.add([], path.join(testDir, FN_CREATOR), { id: FN_CREATOR });
+			const wrapper = resolveWrapper(api.ns.x);
+			expect(typeof wrapper.____slothletInternal.adoptedCallableFrom).toBe("function");
+
+			await api.slothlet.api.remove(FN_CREATOR);
+
+			// The node is the plain namespace again, with its children, and no longer holds the function
+			// (O09: the callable proxy is kept one-way, so a call fails cleanly).
+			expect(typeof api.ns?.x).toBe("function");
+			await expect(settle(() => api.ns.x())).rejects.toThrow(/not a function/);
+			expect(await api.ns.x.b()).toBe("B");
+			expect(wrapper.____slothletInternal.adoptedCallableFrom).toBeNull();
+			expect(typeof wrapper.____slothletInternal.impl).toBe("object");
 		});
 	});
 }
