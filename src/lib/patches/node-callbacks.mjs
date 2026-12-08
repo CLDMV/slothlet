@@ -61,6 +61,7 @@ export default definePatch({
 		["node:fs", "lutimes"],
 		["node:fs", "mkdir"],
 		["node:fs", "mkdtemp"],
+		["node:fs", "mkstemp"],
 		["node:fs", "open"],
 		["node:fs", "opendir"],
 		["node:fs", "read"],

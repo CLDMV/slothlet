@@ -88,6 +88,7 @@ const COVERED = Objects.freeze([
 			"lutimes",
 			"mkdir",
 			"mkdtemp",
+			"mkstemp",
 			"open",
 			"opendir",
 			"read",
