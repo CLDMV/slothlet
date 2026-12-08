@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T01:20:40-08:00 (1796203240)
+ *	@Last modified time: 2026-12-08T04:43:57-08:00 (1796733837)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1749,11 +1749,32 @@ export function createBuiltinsRegistry(families, options) {
 	};
 
 	/**
-	 * Make V8 take a prototype whose members were redefined as a prototype again (the toFastProperties idiom).
-	 * @param {object} host - The prototype.
+	 * The hosts the toFastProperties construct takes from fast mode to dictionary mode: the primitive-wrapper
+	 * prototypes. On Node 24 and Node 26 (V8 13.6 and 14) any use of an already-fast `String.prototype`,
+	 * `Number.prototype` or `Boolean.prototype` as a new map's prototype — this construct, and an ordinary
+	 * `Object.create` or `setPrototypeOf` call alike — takes it to dictionary mode, and no plain-JS construct takes
+	 * one back out (only the natives-only `%ToFastProperties` does; a dictionary `Date.prototype` is the opposite
+	 * case: the construct is what takes it back out). The wrapper writes alone leave a fast prototype fast, so the
+	 * construct has nothing to do for these hosts and must not run on them. (Issue #1161.)
+	 * @type {object}
+	 * @private
+	 */
+	const CONSTRUCT_DICTIONARIES = objectFreeze({
+		__proto__: null,
+		"String.prototype": true,
+		"Number.prototype": true,
+		"Boolean.prototype": true
+	});
+
+	/**
+	 * Make V8 take a prototype whose members were redefined as a prototype again (the toFastProperties idiom), unless
+	 * it is a host the construct itself takes to dictionary mode ({@link CONSTRUCT_DICTIONARIES}).
+	 * @param {object} unit - The unit whose host is taken as a prototype again.
 	 * @returns {void}
 	 */
-	const reoptimize = (host) => {
+	const reoptimize = (unit) => {
+		if (CONSTRUCT_DICTIONARIES[unit.name]) return;
+		const host = unit.host;
 		try {
 			const Shape = function () {};
 			Shape.prototype = host;
@@ -1859,7 +1880,7 @@ export function createBuiltinsRegistry(families, options) {
 			}
 			append(journal, { host: step.host, key: step.key, label: step.label, slot: step.slot, previous, installed: step.wrapper });
 		}
-		if (unit.prototype && journal.length !== 0) reoptimize(unit.host);
+		if (unit.prototype && journal.length !== 0) reoptimize(unit);
 	};
 
 	/**
@@ -1935,7 +1956,7 @@ export function createBuiltinsRegistry(families, options) {
 		const { journal } = unit;
 		for (let index = journal.length - 1; index >= 0; index--) restore(journal[index]);
 		journal.length = 0;
-		if (unit.prototype) reoptimize(unit.host);
+		if (unit.prototype) reoptimize(unit);
 	};
 
 	// ---- count, tokens, state ---------------------------------------------------------------------------------
