@@ -42,13 +42,13 @@ const FILES = [
 	"reader/reader.mjs"
 ];
 
-/** The keys a function lists first, in its own order. */
+/** The keys every function has of its own. Engines list them in different orders, so rows compare them as a set. */
 const FUNCTION_KEYS = Reflect.ownKeys(function twin() {}).map(String);
 
 /**
- * The keys a function holding `node`'s members lists, in a function's order.
+ * The keys a function holding `node`'s members has.
  * @param {Function} node - The api node.
- * @returns {string[]} `length`, `name`, `prototype` (when it has one), then its other members.
+ * @returns {string[]} `length`, `name`, `prototype` (when it has one), then its other members. Compare as a set: the order of a function's own keys depends on the engine.
  */
 function functionOrder(node) {
 	const first = FUNCTION_KEYS.filter((key) => key !== "prototype" || Reflect.getOwnPropertyDescriptor(node, "prototype"));
@@ -157,12 +157,12 @@ export const rows = [
 					["klass", api.klass],
 					["own", api.own]
 				]) {
-					checks.push([label, Reflect.ownKeys(node).map(String), functionOrder(node)]);
+					checks.push([label, Reflect.ownKeys(node).map(String).sort(), functionOrder(node).sort()]);
 				}
 				// An async function has no prototype, as in plain JavaScript.
 				const af = async function af() {};
 				af.extra = 1;
-				checks.push(["later.af", Reflect.ownKeys(api.later.af).map(String), Reflect.ownKeys(af).map(String)]);
+				checks.push(["later.af", Reflect.ownKeys(api.later.af).map(String).sort(), Reflect.ownKeys(af).map(String).sort()]);
 				return checks;
 			} finally {
 				await api.shutdown();
