@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T03:44:13-08:00 (1796643853)
+ *	@Last modified time: 2026-12-08T14:01:29-08:00 (1796767289)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -133,6 +133,8 @@ let reservedKeysOwn,
 	withKeptAccessorRead,
 	isRestartStale,
 	takeAccess,
+	beginAccess,
+	endAccess,
 	enforceRead,
 	WRAPPER_ANSWERED_PROPS,
 	GET_TRAP_ALLOWED_INTERNALS,
@@ -1423,6 +1425,8 @@ export function TrapsLayer(Base) {
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					shellValue = methods.rules.shellValue;
 					takeAccess = methods.rules.takeAccess;
+					beginAccess = methods.rules.beginAccess;
+					endAccess = methods.rules.endAccess;
 					takeCapturedAccess = methods.rules.takeCapturedAccess;
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
 					isRestartStale = methods.is.restartStale;
@@ -3478,23 +3482,34 @@ export function TrapsLayer(Base) {
 						PromiseMethods.catch(wrapper.___materialize(), () => {});
 					}
 
-					// A sealed node holds its members on its shell (see preventExtensions), and a non-extensible target
-					// must be listed exactly (proxy invariant). The invariant asks for the shell's keys, not their order: they
-					// are listed as the node lists them open, which is the order they were made, as a closed object lists its
-					// own (#971). A key the shell fixed before the node was closed is no earlier for it, and one only the shell
-					// holds (its inspect hook) goes with the keys of its kind.
-					if (!Reflect.isExtensible(target)) {
-						const held = Reflect.ownKeys(target);
-						if (Arrays.isArray(wrapper.____slothletInternal.impl)) return held;
-						const heldKeys = setFrom(held);
-						const ordered = filterList(listMembers(target, false, kept), (key) => SetMethods.has(heldKeys, key));
-						const listed = setFrom(ordered);
-						for (let ofIndex = 0; ofIndex < held.length; ofIndex++) {
-							if (!SetMethods.has(listed, held[ofIndex])) listPush(ordered, held[ofIndex]);
+					// The listing is one access: who is making it is resolved by the first gate the listing makes, and
+					// every later one takes that answer instead of reading the stack again (#744). The access begins here,
+					// after the load's start above: what the load's synchronous start does is gated as the load, not as
+					// whoever happens to be listing (#1212). Nothing of the reader's runs between the listing's own checks
+					// — the trap is synchronous from gate to gate — so the answer is the one each gate's fresh resolution
+					// would give.
+					const access = beginAccess();
+					try {
+						// A sealed node holds its members on its shell (see preventExtensions), and a non-extensible target
+						// must be listed exactly (proxy invariant). The invariant asks for the shell's keys, not their order: they
+						// are listed as the node lists them open, which is the order they were made, as a closed object lists its
+						// own (#971). A key the shell fixed before the node was closed is no earlier for it, and one only the shell
+						// holds (its inspect hook) goes with the keys of its kind.
+						if (!Reflect.isExtensible(target)) {
+							const held = Reflect.ownKeys(target);
+							if (Arrays.isArray(wrapper.____slothletInternal.impl)) return held;
+							const heldKeys = setFrom(held);
+							const ordered = filterList(listMembers(target, false, kept, access), (key) => SetMethods.has(heldKeys, key));
+							const listed = setFrom(ordered);
+							for (let ofIndex = 0; ofIndex < held.length; ofIndex++) {
+								if (!SetMethods.has(listed, held[ofIndex])) listPush(ordered, held[ofIndex]);
+							}
+							return ordinaryKeyOrder(ordered);
 						}
-						return ordinaryKeyOrder(ordered);
+						return listMembers(target, redact, kept, access);
+					} finally {
+						endAccess(access);
 					}
-					return listMembers(target, redact, kept);
 				};
 
 				/**
@@ -3503,9 +3518,11 @@ export function TrapsLayer(Base) {
 				 * @param {Object} target - Proxy target.
 				 * @param {boolean} redact - Withhold the keys the calling module may not read.
 				 * @param {*} kept - The access a node a module kept is reading for (see takeCapturedAccess).
+				 * @param {object|null} [access=null] - The access the listing is part of (see beginAccess): its first
+				 *   gate resolves who is listing, and the rest take that answer.
 				 * @returns {Array<string|symbol>} Property keys.
 				 */
-				const listMembers = (target, redact, kept) => {
+				const listMembers = (target, redact, kept, access = null) => {
 					const keys = new Set();
 
 					// An array-backed wrapper lists its array as it is now, in the array's own order (#602): not
@@ -3529,7 +3546,7 @@ export function TrapsLayer(Base) {
 							if (!isArrayIndex(key) && Objects.getOwnPropertyDescriptor(wrapper, key)?.enumerable) SetMethods.add(keys, key);
 						}
 						for (const key of setValues(keys)) {
-							if (!isFixedOnTarget(target, key) && isReadRedacted(wrapper, key, kept)) SetMethods.delete(keys, key);
+							if (!isFixedOnTarget(target, key) && isReadRedacted(wrapper, key, kept, access)) SetMethods.delete(keys, key);
 						}
 						return setToArray(keys);
 					}
@@ -3602,7 +3619,7 @@ export function TrapsLayer(Base) {
 						for (const key of setValues(keys)) {
 							const targetDesc = Objects.getOwnPropertyDescriptor(target, key);
 							if (targetDesc && !targetDesc.configurable) continue;
-							if (isReadRedacted(wrapper, key, kept, null, true)) SetMethods.delete(keys, key);
+							if (isReadRedacted(wrapper, key, kept, access, true)) SetMethods.delete(keys, key);
 						}
 					}
 
