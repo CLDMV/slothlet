@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T20:19:46-08:00 (1796530786)
+ *	@Last modified time: 2026-12-06T22:21:29-08:00 (1796624489)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -106,6 +106,9 @@ import {
 	newRecord,
 	reparentFlowStores,
 	RUN_COPY,
+	GENERATION_DONE,
+	GENERATION_EPOCH,
+	GENERATION_REPLACED,
 	RUN_DONE,
 	RUN_OPENED,
 	COPY_SOURCE_URL,
@@ -178,7 +181,11 @@ const {
 	checkpointLoaded,
 	carryRunChanges,
 	takeHandedBuiltins,
-	refreshFrontStood
+	refreshFrontStood,
+	releaseModuleObjectNodes,
+	releaseFunctionRecords,
+	pruneDeadLeafRefs,
+	pruneDeadFunctionNodes
 } = unifiedWrapperInternals("slothlet");
 const { markSlothletProxy } = frameworkInternalsInternals("slothlet");
 const trustedRootOwn = trustedRootInternals("slothlet");
@@ -186,7 +193,15 @@ const { initI18n } = translationsInternals("slothlet");
 const { setApiContextChecker } = eventemitterContextInternals("slothlet");
 const { holdPatches, releasePatches, retainPatches } = patchSystemInternals("slothlet");
 const { claimInstanceScope, setInstanceSelfKind, closeInstanceSelf } = instanceImportsInternals("slothlet");
-const { forgetInstanceScripts, recordInstanceOwner, releaseModuleLoads, runAsHostWork } = framePlacementInternals("slothlet");
+const {
+	forgetInstanceScripts,
+	generationRecords,
+	recordInstanceBoundApi,
+	recordInstanceOwner,
+	releaseModuleLoads,
+	releaseModuleLoadsFor,
+	runAsHostWork
+} = framePlacementInternals("slothlet");
 const { getContextManager } = contextInternals("slothlet");
 
 /**
@@ -1985,6 +2000,8 @@ class Slothlet {
 					(target) => closeInstanceSelf(this.instanceID, target)
 				)
 			);
+			// The api the host holds stands for this instance, for the load records the drain reads (#1041).
+			recordInstanceBoundApi(this.boundApi, this);
 		}
 
 		// The instance's files get the form of `self` its api takes: a function for a function root (#803).
@@ -2624,6 +2641,51 @@ class Slothlet {
 	 */
 	[RUN_OPENED](record) {
 		SetMethods.add(this.#runs, record);
+	}
+
+	/**
+	 * [GENERATION_DONE] - A load's generation is quiet (see `GENERATION_DONE` in `helpers/flow-stores`): nothing of
+	 * it holds on any more, so what it kept of the instance goes — its load's closures, and the store the async
+	 * runtime built for it, released the way the shutdown releases a store (#1041). The drain runs on a later
+	 * macrotask, never in the middle of the work that finished the record; work that starts before then re-opens the
+	 * record, and the drain waits for the next end.
+	 * @param {object} record - The load's record.
+	 * @returns {void}
+	 * @internal
+	 */
+	[GENERATION_DONE](record) {
+		// Only a load a reload replaced drains: a current load's own work ending leaves it as it is (#1041).
+		if (record.replaced !== true || record.torn) return;
+		whenIdle(() => {
+			if (record.replaced !== true || record.torn || record.work !== 0) return;
+			record.torn = true;
+			releaseModuleLoadsFor(this, record);
+			this.contextManager?.releaseModuleLoadStoresFor?.(this, record);
+		});
+	}
+
+	/**
+	 * [GENERATION_REPLACED] - The loads a reload replaced, for the drain decision at the reload's end: the records of
+	 * the module a module reload re-imported, or every record for a full reload (#1041). Each record whose count is
+	 * zero drains at once; one still holding work drains through its own end (see {@link Slothlet[GENERATION_DONE]}).
+	 * @param {string|null} moduleID - The mount a module reload re-imported, or null for a full reload.
+	 * @returns {void}
+	 * @internal
+	 */
+	[GENERATION_REPLACED](moduleID) {
+		const epoch = this[GENERATION_EPOCH];
+		// A module reload names the mount whose records it replaced; null (a full reload) marks every record.
+		const wanted = moduleID;
+		const records = generationRecords(this);
+		for (let ofIndex = 0, ofList = records; ofIndex < ofList.length; ofIndex++) {
+			const record = ofList[ofIndex];
+			// A load created by this reload or later is current, never replaced; one from before it is what this
+			// reload replaced, whichever end its count reaches first (#1041).
+			if ((record.epoch ?? 0) >= epoch) continue;
+			if (wanted !== null && record.moduleID !== wanted) continue;
+			record.replaced = true;
+			if (record.work === 0) this[GENERATION_DONE](record);
+		}
 	}
 
 	/**
@@ -4052,6 +4114,9 @@ class Slothlet {
 	 */
 	async #reloadOnto(nextScope, oldInstanceID, window) {
 		const keepInstanceID = nextScope === null;
+		// The reload starts a new generation: every load the reload replaces is told apart from the loads this build
+		// makes, by the count this bump starts (#1041).
+		this[GENERATION_EPOCH] = (this[GENERATION_EPOCH] ?? 0) + 1;
 
 		// Changes queued through lazy stand-ins are made first, so the reload keeps them as it keeps any change made on a
 		// node, as in eager mode, where they were made already (#653, #707). What is left (a node that failed to load) and
@@ -4094,6 +4159,8 @@ class Slothlet {
 		this._unmaterializedLazyCount = 0;
 		this._materializationComplete = false;
 		this.#carriedContext = this.context;
+		// The tree this reload replaces, read before load() puts the new one in its place (#1041).
+		const replacedApi = this.api;
 		try {
 			await this.load(this.config, loadInstanceID);
 		} finally {
@@ -4223,7 +4290,82 @@ class Slothlet {
 			else this.contextManager.cleanup(oldInstanceID);
 		}
 
+		// 11. What the reload replaced goes here, once the new tree answers and nothing reads the old one but what was
+		//     handed out or kept for a later restore (#1041): a replaced wrapper's module-object records are keyed by the
+		//     module's own object, which the ESM loader keeps for as long as the process runs, so leaving them holds the
+		//     replaced tree — and every tree before it — reachable for the instance's whole life.
+		this.#releaseReplacedTree(replacedApi);
+		// The loads the full reload replaced are generations of their own now: the ones nothing holds on drain at once,
+		// the rest when their own work ends (#1041).
+		this[GENERATION_REPLACED](null);
+
 		return this.boundApi;
+	}
+
+	/**
+	 * Let go of the module-object records the wrappers of a replaced tree filled (see
+	 * `releaseModuleObjectNodes`): every wrapper the tree the reload built still holds keeps its records, so only what
+	 * the reload genuinely replaced loses them. The file index's dead references (see `pruneDeadLeafRefs`) go with them.
+	 * @param {object|null} replacedApi - The api tree the reload replaced, or null when there was none.
+	 * @returns {void}
+	 * @private
+	 */
+	#releaseReplacedTree(replacedApi) {
+		if (replacedApi === null || replacedApi === undefined) return;
+		// Only the api root is stepped through by descriptor (which runs no accessor): it is not itself a node, and
+		// its members are the top-level wrappers the tree holds. Below it the walk descends only into members
+		// resolveWrapper() turns into wrappers, as materialize's collect and releaseReplacedSubtree do — a wrapper's
+		// remaining members are the data it holds, and stepping through those would run a user Proxy's ownKeys and
+		// getOwnPropertyDescriptor traps during the reload and cost a pass over every container in the api, twice
+		// (new tree + old tree), for records only wrappers can hold.
+		const membersOf = (node) => {
+			const members = [];
+			let keys;
+			try {
+				keys = Reflect.ownKeys(node);
+			} catch {
+				return members;
+			}
+			for (let ofIndex = 0, ofList = keys; ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				if (isFrameworkReservedKey(key)) continue;
+				let descriptor;
+				try {
+					descriptor = Objects.getOwnPropertyDescriptor(node, key);
+				} catch {
+					continue;
+				}
+				if (descriptor !== undefined && "value" in descriptor) listPush(members, descriptor.value);
+			}
+			return members;
+		};
+		const kept = new Set();
+		const collect = (node) => {
+			const raw = resolveWrapper(node);
+			if (raw === null || raw === undefined) return;
+			if (SetMethods.has(kept, raw)) return;
+			SetMethods.add(kept, raw);
+			const members = membersOf(raw);
+			for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) collect(ofList[ofIndex]);
+		};
+		const replaced = new Set();
+		const walk = (node) => {
+			const raw = resolveWrapper(node);
+			if (raw === null || raw === undefined) return;
+			if (SetMethods.has(replaced, raw)) return;
+			SetMethods.add(replaced, raw);
+			const members = membersOf(raw);
+			for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
+		};
+		for (let ofIndex = 0, ofList = membersOf(this.api); ofIndex < ofList.length; ofIndex++) collect(ofList[ofIndex]);
+		for (let ofIndex = 0, ofList = membersOf(replacedApi); ofIndex < ofList.length; ofIndex++) walk(ofList[ofIndex]);
+		for (const raw of setValues(replaced)) {
+			if (SetMethods.has(kept, raw)) continue;
+			releaseModuleObjectNodes(raw);
+			releaseFunctionRecords(raw);
+		}
+		pruneDeadLeafRefs(this);
+		pruneDeadFunctionNodes(this);
 	}
 
 	/**

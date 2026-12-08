@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T23:28:58-08:00 (1796542138)
+ *	@Last modified time: 2026-12-06T22:21:08-08:00 (1796624468)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -99,6 +99,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
+import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
 const {
 	resolveWrapper,
@@ -110,6 +111,9 @@ const {
 	unwrapSelfView,
 	dataReadOptions,
 	releaseModuleMakers,
+	releaseReplacedSubtree,
+	pruneDeadLeafRefs,
+	pruneDeadFunctionNodes,
 	nodeVersion,
 	sameSnapshotMember,
 	builtinBehind
@@ -2168,11 +2172,31 @@ export class ApiManager extends ComponentBase {
 
 			// Clear existing children by deleting properties — but keep user-assigned overrides attached
 			// and pristine so a selective reload preserves them (#329).
+			// What a member the merge deletes held goes with it (#1041): its module-object records are keyed by the
+			// module's own object, which the ESM loader keeps for as long as the process runs, so leaving them holds the
+			// member — and the tree it still has — reachable for the instance's whole life. A member
+			// _recordReplaceShadows kept for a later restore (its whole subtree) stays as it is, records included.
+			const keptShadows = new Set();
+			for (const ofList of mapValues(this.state.replaceShadows)) {
+				for (let ofIndex = 0, ofEntry = ofList; ofIndex < ofEntry.length; ofIndex++) {
+					const shadowChild = resolveWrapper(ofEntry[ofIndex].child);
+					if (shadowChild !== null) SetMethods.add(keptShadows, shadowChild);
+				}
+			}
 			for (let ofIndex = 0, ofList = existingChildKeys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				if (SetMethods.has(userAssignedKeys, key)) continue;
+				// Read the member by descriptor, never through it: an accessor member runs module code on a read.
+				const descriptor = Objects.getOwnPropertyDescriptor(existingWrapper, key);
+				const child = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 				delete existingWrapper[key];
+				const childWrapper = child === undefined ? null : resolveWrapper(child);
+				if (childWrapper !== null && !SetMethods.has(keptShadows, childWrapper)) releaseReplacedSubtree(child, keptShadows);
 			}
+			// The file index's dead references go with them (#1041): a module reload that never swept them grew the
+			// index by the nodes it replaced, the way a full reload would have before its own sweep.
+			pruneDeadLeafRefs(existingWrapper.____slothlet);
+			pruneDeadFunctionNodes(existingWrapper.____slothlet);
 			existingWrapper.___adoptImplChildren();
 
 			// Also copy any child wrappers that nextWrapper already has
@@ -2181,6 +2205,12 @@ export class ApiManager extends ComponentBase {
 				const key = ofList[ofIndex];
 				// A user-assigned override at this key wins over the reloaded module's version (#329).
 				if (SetMethods.has(userAssignedKeys, key)) continue;
+				// What the copy displaces at this key goes with it (#1041): the child it replaces is off the node from
+				// here on, and the records it filled — keyed by objects and functions Node's loader keeps for as long as
+				// the process runs — would hold it, and what it still holds, for the instance's whole life. A member
+				// _recordReplaceShadows kept for a later restore stays as it is, records included.
+				const displacedDescriptor = Objects.getOwnPropertyDescriptor(existingWrapper, key);
+				const displaced = displacedDescriptor !== undefined && "value" in displacedDescriptor ? displacedDescriptor.value : undefined;
 				const childValue = nextWrapper[key];
 				Objects.defineProperty(existingWrapper, key, {
 					__proto__: null,
@@ -2189,6 +2219,8 @@ export class ApiManager extends ComponentBase {
 					enumerable: true,
 					configurable: true
 				});
+				const displacedWrapper = displaced === undefined ? null : resolveWrapper(displaced);
+				if (displacedWrapper !== null && !SetMethods.has(keptShadows, displacedWrapper)) releaseReplacedSubtree(displaced, keptShadows);
 			}
 		} else if (collisionMode === "merge") {
 			// A plain namespace takes the function the incoming module supplies (#533); one that already
@@ -6236,6 +6268,9 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	async _reloadByModuleID(moduleID, { forceReplace = true, reloadGroup = null } = {}) {
+		// The reload starts a new generation for this module's loads: they are told apart from the loads this build
+		// makes, by the count this bump starts (#1041).
+		this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
 		if (!cacheManager) {
 			throw new this.SlothletError("CACHE_MANAGER_NOT_AVAILABLE", {
@@ -7815,6 +7850,18 @@ export class ApiManager extends ComponentBase {
 					moduleID
 				});
 			}
+		}
+
+		// The tree the reload replaced is off the node from here on: the file index's dead references and the
+		// function-keyed tables' dead entries go now (#1041). A reload that applies its impls in place never
+		// reaches the merge path's own sweep, so this is where a module reload sweeps — once, after the whole
+		// tree is done.
+		if (this.slothlet) {
+			pruneDeadLeafRefs(this.slothlet);
+			pruneDeadFunctionNodes(this.slothlet);
+			// The loads the module reload replaced are a generation of their own now: the ones nothing holds on drain
+			// at once, the rest when their own work ends (#1041).
+			this.slothlet[GENERATION_REPLACED](moduleID);
 		}
 	}
 }

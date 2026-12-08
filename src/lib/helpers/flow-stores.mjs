@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T04:00:28-08:00 (1796126428)
+ *	@Last modified time: 2026-12-06T22:21:16-08:00 (1796624476)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -129,6 +129,43 @@ export const FORK = Symbol("slothlet.fork");
  * @internal
  */
 export const RUN_DONE = Symbol("slothlet.runDone");
+
+/**
+ * The key a module load's record is held under on the load's own objects: the loading object `createModuleLoad`
+ * makes and the store the async runtime builds for the load. Work made in the load's store counts toward it (see
+ * `holdRunWork`), and a reload that replaces the load drains it once nothing of its generation holds on (#1041).
+ * @type {symbol}
+ * @internal
+ */
+export const GENERATION_RECORD = Symbol("slothlet.generationRecord");
+
+/**
+ * The key of the instance's method that is told when a load's record is `done` (see {@link releaseRunWork}): the
+ * instance drains the load's closures and store — the generation the reload replaced — once nothing of it holds
+ * on (#1041). A load's record carries `generation`, and {@link endRun} tells this key for it, `RUN_DONE` for a
+ * run's.
+ * @type {symbol}
+ * @internal
+ */
+export const GENERATION_DONE = Symbol("slothlet.generationDone");
+
+/**
+ * The key of the instance's method that is told which loads a reload replaced, for the drain decision at the
+ * reload's end (see {@link GENERATION_DONE}): the records of the module a module reload re-imported, or every
+ * record for a full reload (#1041).
+ * @type {symbol}
+ * @internal
+ */
+export const GENERATION_REPLACED = Symbol("slothlet.generationReplaced");
+
+/**
+ * The key of the instance's field that counts its reloads: each reload bumps it, and a load's record carries the
+ * count the load was created under, so the reload that replaced the load is told from the loads that came after it
+ * (#1041).
+ * @type {symbol}
+ * @internal
+ */
+export const GENERATION_EPOCH = Symbol("slothlet.generationEpoch");
 
 /**
  * The key of the instance's method that is told of each new run record, so `shutdown()` can tear down the copies of
@@ -378,7 +415,10 @@ export function holdRunWork(record) {
 	if (record === null || record === undefined || record.torn || noRunWork) return false;
 	if (record.done) {
 		record.done = false;
-		openRun(record);
+		// A load's generation record (#1041) is no run: no run's copy, no run watcher waiting on it. It counts its
+		// work by the same lifetime a run's record lives by, but it never counts as a live run — a load whose code
+		// holds work (a poller, a timer) would otherwise keep the process's run count raised for its whole life.
+		if (record.generation !== true) openRun(record);
 	}
 	record.work++;
 	return true;
@@ -431,9 +471,12 @@ export function endRun(record) {
 	if (record.done) return;
 	record.done = true;
 	record.work = 0;
-	if (--liveRuns === 0) runsStopped();
+	// A load's generation record (#1041) was never counted as a live run (see holdRunWork): it does not count down
+	// here either, or the process's run count would fall below where it started.
+	if (record.generation !== true && --liveRuns === 0) runsStopped();
 	const owner = record.owner;
-	if (owner !== null && typeof owner[RUN_DONE] === "function") owner[RUN_DONE](record);
+	if (owner !== null && typeof owner[RUN_DONE] === "function" && record.generation !== true) owner[RUN_DONE](record);
+	if (owner !== null && record.generation === true && typeof owner[GENERATION_DONE] === "function") owner[GENERATION_DONE](record);
 }
 
 /**

@@ -61,7 +61,6 @@ import {
 	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods,
-	WeakMap,
 	WeakRefMethods,
 	WeakRef,
 	Map
@@ -1137,9 +1136,9 @@ function sealedShellPrototype(wrapper, prototype) {
 function recordLayerFront(slothlet, fn, node) {
 	if (typeof fn !== "function") return;
 	let byFunction = WeakMapMethods.get(LAYER_FRONTS, slothlet);
-	if (!byFunction) WeakMapMethods.set(LAYER_FRONTS, slothlet, (byFunction = new WeakMap()));
-	if ((WeakMapMethods.get(byFunction, fn) == null ? undefined : WeakRefMethods.deref(WeakMapMethods.get(byFunction, fn))) === undefined)
-		WeakMapMethods.set(byFunction, fn, new WeakRef(node));
+	if (!byFunction) WeakMapMethods.set(LAYER_FRONTS, slothlet, (byFunction = new Map()));
+	if ((MapMethods.get(byFunction, fn) == null ? undefined : WeakRefMethods.deref(MapMethods.get(byFunction, fn))) === undefined)
+		MapMethods.set(byFunction, fn, new WeakRef(node));
 }
 
 /**
@@ -1159,16 +1158,17 @@ function recordFunctionNode(wrapper) {
 	// through an instance's members) is a member of that instance, not the class's own node.
 	if (!filePath || !wrapper.____slothlet.handlers?.ownership?.resolveExportPath?.(filePath, impl)) return;
 	let byFunction = WeakMapMethods.get(FUNCTION_NODES, wrapper.____slothlet);
-	if (!byFunction) WeakMapMethods.set(FUNCTION_NODES, wrapper.____slothlet, (byFunction = new WeakMap()));
-	if ((WeakMapMethods.get(byFunction, impl) == null ? undefined : WeakRefMethods.deref(WeakMapMethods.get(byFunction, impl))) === undefined)
-		WeakMapMethods.set(byFunction, impl, new WeakRef(proxy));
+	if (!byFunction) WeakMapMethods.set(FUNCTION_NODES, wrapper.____slothlet, (byFunction = new Map()));
+	if ((MapMethods.get(byFunction, impl) == null ? undefined : WeakRefMethods.deref(MapMethods.get(byFunction, impl))) === undefined)
+		MapMethods.set(byFunction, impl, new WeakRef(proxy));
 	WeakMapMethods.set(CLASS_INSTANCES, impl, new WeakRef(wrapper.____slothlet));
+	(globalThis.__s1041ci ??= { writes: 0, deletes: 0 }).writes++;
 	// Every node fronting it, for a class exported under more than one name (#667).
 	let everyFunction = WeakMapMethods.get(FUNCTION_NODE_SETS, wrapper.____slothlet);
-	if (!everyFunction) WeakMapMethods.set(FUNCTION_NODE_SETS, wrapper.____slothlet, (everyFunction = new WeakMap()));
-	const live = filterList(WeakMapMethods.get(everyFunction, impl) ?? [], (ref) => WeakRefMethods.deref(ref) !== undefined);
+	if (!everyFunction) WeakMapMethods.set(FUNCTION_NODE_SETS, wrapper.____slothlet, (everyFunction = new Map()));
+	const live = filterList(MapMethods.get(everyFunction, impl) ?? [], (ref) => WeakRefMethods.deref(ref) !== undefined);
 	if (!ArrayMethods.some(live, (ref) => WeakRefMethods.deref(ref) === proxy)) listPush(live, new WeakRef(proxy));
-	WeakMapMethods.set(everyFunction, impl, live);
+	MapMethods.set(everyFunction, impl, live);
 }
 
 /**

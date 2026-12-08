@@ -175,6 +175,59 @@ export const HELPERS_MOUNT_PARAM = "slothlet_mount";
 const MARKER = "slothlet_instance=";
 
 /**
+ * The partial-reload stamp a leaf's URL carries (`&_reload=<timestamp>`, see `Loader`): the one query key that
+ * changes per generation, and so the one the resolve delegation's parent cut drops (#1041).
+ * @type {string}
+ * @private
+ */
+const RELOAD_PARAM = "_reload=";
+
+/**
+ * The resolve context for the delegation to the next hook, with the referrer's per-generation keys dropped (#1041): a
+ * reloaded file's own URL carries the query, and Node's ESM resolve cache keys a resolution on the referrer's URL, so
+ * every generation would leave a referrer entry — and the bare specifiers it resolved — behind for the process's
+ * life. The `_reload` stamp is what changes per generation, so it is what the cut drops; the `slothlet_instance` and
+ * `module` keys are kept, because the load phase reads them off the parent it is handed: `module` says which module's
+ * code the loaded file is, and a parent without it leaves the file unattributed — the code runs as whoever called it.
+ * Both are stable across the instance's reloads, so the cache entry stays; and `slothlet_instance` is what separates
+ * two instances, whose referrers differ by it — dropping it would key both instances' bare-specifier resolutions on
+ * the same referrer, and the second instance to resolve would be handed the first one's resolved URL, query and all.
+ * The caller's context as it was is what every check of this hook reads.
+ * @param {object|undefined} context - The resolve context as the caller passed it.
+ * @returns {object|undefined} The context for the delegation.
+ * @private
+ *
+ * @example
+ * nextResolve(specifier, stripResolveParent(specifier, context));
+ */
+function stripResolveParent(specifier, context) {
+	// Only a bare specifier is delegated under the referrer's cut-down URL: a relative one is resolved against the
+	// referrer as it was, because the copy the loader makes of a helper names the module the helper is loaded for
+	// through the referrer's query, and that attribution is not the resolution's to rewrite (#1041: the growth the
+	// cut removes was bare specifiers — the built-ins and slothlet's own entries a reloaded file imports —
+	// measured at one entry per reloaded file per generation).
+	const parentURL = context?.parentURL;
+	if (
+		typeof parentURL !== "string" ||
+		!StringMethods.includes(parentURL, MARKER) ||
+		!StringMethods.includes(parentURL, RELOAD_PARAM) ||
+		StringMethods.startsWith(specifier, ".") ||
+		StringMethods.startsWith(specifier, "/") ||
+		StringMethods.startsWith(specifier, "file:")
+	)
+		return context;
+	// Drop the `_reload` stamp alone: the referrer's own URL as Node registered it carries instance and module, and
+	// only the stamp changes per generation. Cut from the stamp to the end of the query — the loader appends the
+	// stamp last, so nothing but the stamp's own value sits behind it.
+	const cut = StringMethods.indexOf(parentURL, RELOAD_PARAM) - 1;
+	// Unreachable: a URL carrying the stamp carries it as a query param, so the cut always lands on its separator.
+	// Kept so a referrer that reaches here without one is delegated to as it was.
+	/* v8 ignore if */
+	if (cut < StringMethods.indexOf(parentURL, "?")) return context;
+	return { ...context, parentURL: StringMethods.slice(parentURL, 0, cut) };
+}
+
+/**
  * Flag marking the hooks as registered on a registry a caller passed to {@link installInstanceImportHooks}.
  * @type {symbol}
  * @private
@@ -4860,7 +4913,7 @@ const HOOKS = Objects.freeze({
 			return { url: specifier, format: "module", shortCircuit: true };
 		}
 		refuseCodeImport(specifier, context?.parentURL ?? null, context?.conditions);
-		const next = nextResolve(specifier, context);
+		const next = nextResolve(specifier, stripResolveParent(specifier, context));
 		refuseInternalImport(specifier, context, next);
 		refuseLeafImport(context, next);
 		const resolved = applyToResult(specifier, context, next);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T00:55:55-08:00 (1796201755)
+ *	@Last modified time: 2026-12-06T03:04:57-08:00 (1796555097)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@
 
 import { util, EventEmitter } from "#helpers/platform";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
-import { copySourceOf, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
+import { copySourceOf, isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
@@ -51,6 +51,7 @@ import {
 	Set,
 	setFrom,
 	SetMethods,
+	setValues,
 	setToArray,
 	splitText,
 	String,
@@ -492,6 +493,10 @@ function moduleObjectNodesOf(instance, create) {
  * @private
  */
 function moduleObjectFor(wrapper, value, asMember) {
+	// The node fronts one module object at a time: whatever it registered under before goes here, so a reload that
+	// gives the node a new value does not leave its record under the old module's object — which the ESM loader keeps
+	// for as long as the process runs — holding the node, and the tree it holds, reachable (#1041).
+	releaseModuleObjectNodes(wrapper);
 	let root = value;
 	for (let depth = 0; depth < 8; depth++) {
 		const source =
@@ -506,12 +511,239 @@ function moduleObjectFor(wrapper, value, asMember) {
 	const filePath = wrapper.____slothletInternal.filePath;
 	if (!ownership || !filePath) return null;
 	if (ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
-		moduleObjectKeys(root);
-		WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, { object: root, members: moduleObjectMembers(root) });
-		WeakMapMethods.set(moduleObjectNodesOf(wrapper.____slothlet, true), root, wrapper);
+		registerModuleObject(wrapper, root);
 		return root;
 	}
 	return null;
+}
+
+/**
+ * Record that `wrapper` fronts the module's own object `object` (#746): the members the object has held since
+ * slothlet first built a node from it (see {@link MODULE_OBJECT_KEYS} and {@link MODULE_OBJECT_SEEN}), and the node
+ * itself, found from the object (see {@link MODULE_OBJECT_NODES}).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {object} object - The module's object.
+ * @returns {void}
+ * @private
+ */
+function registerModuleObject(wrapper, object) {
+	moduleObjectKeys(object);
+	WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, { object, members: moduleObjectMembers(object) });
+	WeakMapMethods.set(moduleObjectNodesOf(wrapper.____slothlet, true), object, wrapper);
+}
+
+/**
+ * Let go of the module-object records a replaced wrapper filled (#1041): its node entry is keyed by the module's own
+ * object, which the ESM loader keeps for as long as the process runs, and its seen-members record is keyed by the
+ * wrapper itself, so a reload that leaves them keeps the replaced node — and the tree it still holds — reachable for
+ * the instance's whole life. The records are only ever read back through the wrapper that filled them or for a node
+ * still at its path (see {@link objectNodeInCycle}), so a wrapper the reload replaced loses nothing it still answers.
+ * @param {UnifiedWrapper} wrapper - The wrapper the reload replaced.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * releaseModuleObjectNodes(wrapper);
+ */
+function releaseModuleObjectNodes(wrapper) {
+	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
+	const moduleObject = wrapper.____slothletInternal?.moduleObject;
+	// Only the wrapper the object's entry still holds gives it up: a reuse or a re-registration may have given the
+	// object's slot to another node since, and that node's record is its own.
+	if (nodes !== undefined && moduleObject !== null && moduleObject !== undefined && WeakMapMethods.get(nodes, moduleObject) === wrapper) {
+		WeakMapMethods.delete(nodes, moduleObject);
+	}
+	// The seen-members record goes with it unconditionally. A member the module changes on its object between this
+	// release and the record's next read is then not followed as a change (the retained record would have compared it
+	// against what the node last saw): a node a reload replaced answers nothing of its own, and where the node keeps
+	// answering (a value change, which releases here and registers again just below) the record is rebuilt at once;
+	// {@link objectNodeInCycle} still finds the object itself through the node's own record and walks up.
+	WeakMapMethods.delete(MODULE_OBJECT_SEEN, wrapper);
+}
+
+/**
+ * Release the module-object records of every wrapper of a subtree a reload let go of, except the ones `kept` still
+ * holds (see {@link releaseModuleObjectNodes}): a record is keyed by the module's own object, which the ESM loader
+ * keeps for as long as the process runs, so a reload that leaves them keeps the replaced nodes — and every tree they
+ * still hold — reachable for the instance's whole life (#1041).
+ * @param {object} root - The replaced subtree's top, raw wrapper or proxy.
+ * @param {Set<object>|null} [kept] - The wrappers the tree the reload built still holds, or null when none does.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * releaseReplacedSubtree(oldChild, keptWrappers);
+ */
+function releaseReplacedSubtree(root, kept = null) {
+	const seen = new Set();
+	const walk = (node) => {
+		const wrapper = resolveWrapper(node);
+		if (wrapper === null || SetMethods.has(seen, wrapper)) return;
+		SetMethods.add(seen, wrapper);
+		if (kept !== null && SetMethods.has(kept, wrapper)) return;
+		releaseModuleObjectNodes(wrapper);
+		releaseFunctionRecords(wrapper);
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (isFrameworkReservedKey(key)) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+			if (descriptor !== undefined && "value" in descriptor) walk(descriptor.value);
+		}
+	};
+	walk(root);
+}
+
+/**
+ * The function keys one impl registers its records under (#1041): the impl itself when it is a function, with the
+ * layer's underlying function beside it for a composition layer, or an object impl's `default`.
+ * @param {*} impl - The impl.
+ * @returns {Set<Function>} The keys, possibly empty.
+ * @private
+ */
+function functionRecordKeys(impl) {
+	const keys = new Set();
+	if (typeof impl === "function") {
+		SetMethods.add(keys, impl);
+		if (isCompositionLayer(impl)) SetMethods.add(keys, layerUnderlying(impl));
+	} else {
+		const fallback = implDefault(impl);
+		if (typeof fallback === "function") SetMethods.add(keys, fallback);
+	}
+	return keys;
+}
+
+/**
+ * Let go of the function-keyed records one wrapper holds under a set of function keys (#1041): the keys are functions
+ * Node's ESM loader keeps for as long as the process runs, so a record left under them — the WeakRef and the table
+ * slot it takes — stays for the instance's whole life. The wrapper's own entries go, and dead entries under the same
+ * keys; an entry another live node still answers keeps.
+ * @param {object} slothlet - The instance the records belong to.
+ * @param {Set<Function>} keys - The function keys.
+ * @param {object|undefined} proxy - The wrapper's proxy, whose references in the node tables go.
+ * @param {object} wrapper - The wrapper, whose references in the impl records go.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * dropFunctionRecords(slothlet, keys, proxy, wrapper);
+ */
+function dropFunctionRecords(slothlet, keys, proxy, wrapper) {
+	for (const fn of setValues(keys)) {
+		// The node tables: the wrapper's own reference goes, and a dead one; a reference another live node answers stays.
+		const tables = [FUNCTION_NODES, LAYER_FRONTS];
+		for (let tableIndex = 0; tableIndex < tables.length; tableIndex++) {
+			const byFunction = WeakMapMethods.get(tables[tableIndex], slothlet);
+			if (byFunction === undefined) continue;
+			const held = MapMethods.get(byFunction, fn);
+			if (held === undefined) continue;
+			const target = WeakRefMethods.deref(held);
+			if (target === undefined || target === proxy) MapMethods.delete(byFunction, fn);
+		}
+		const everyFunction = WeakMapMethods.get(FUNCTION_NODE_SETS, slothlet);
+		if (everyFunction !== undefined) {
+			const held = MapMethods.get(everyFunction, fn);
+			if (held !== undefined) {
+				const live = filterList(held, (ref) => {
+					const target = WeakRefMethods.deref(ref);
+					return target !== undefined && target !== proxy;
+				});
+				if (live.length === 0) {
+					MapMethods.delete(everyFunction, fn);
+					// The class-instance record goes with the last node that fronted the function: its key is a function
+					// Node's loader keeps, and its value is a reference of the live instance, so no collection would
+					// take it (#1041).
+					const instanceRef = WeakMapMethods.get(CLASS_INSTANCES, fn);
+					if (instanceRef !== undefined && WeakRefMethods.deref(instanceRef) === slothlet) {
+						WeakMapMethods.delete(CLASS_INSTANCES, fn);
+						(globalThis.__s1041ci ??= { writes: 0, deletes: 0 }).deletes++;
+					}
+				} else MapMethods.set(everyFunction, fn, live);
+			}
+		}
+		trustedRootOwn.releaseImplRecords(slothlet, fn, wrapper);
+	}
+}
+
+/**
+ * Let go of the function-keyed records a released wrapper filled (#1041): its impl, the layer's underlying function
+ * and an object impl's `default` are keys Node's ESM loader keeps for as long as the process runs, so a record left
+ * under them — the WeakRef and the table slot it takes — stays for the instance's whole life. The wrapper's own
+ * entries go, and dead entries under the same keys; an entry another live node still answers keeps. Never run for a
+ * wrapper that still answers: a node taking a new value re-registers under the same keys, and its records are its
+ * own until the release walk lets go of it.
+ * @param {object} wrapper - The wrapper the reload released.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * releaseFunctionRecords(releasedWrapper);
+ */
+function releaseFunctionRecords(wrapper) {
+	const internal = wrapper?.____slothletInternal;
+	const slothlet = wrapper?.____slothlet;
+	if (internal === undefined || internal === null || !slothlet) return;
+	dropFunctionRecords(slothlet, functionRecordKeys(internal.impl), internal.proxy, wrapper);
+}
+
+/**
+ * Let go of the records a wrapper holds under the impl it registered before, as it registers under another (#1041):
+ * called from the registration funnel, where the impl it replaces is known. The old impl is a function Node's ESM
+ * loader keeps for as long as the process runs, so its entries — the WeakRef and the table slot — would stay for the
+ * instance's whole life. The wrapper still answers: under the impl it takes now, which registers just after; entries
+ * another live node answers are kept.
+ * @param {object} wrapper - The wrapper registering under a new impl.
+ * @param {*} replacedImpl - The impl the wrapper registered under before.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * releaseReplacedImplRecords(wrapper, previousImpl);
+ */
+function releaseReplacedImplRecords(wrapper, replacedImpl) {
+	const internal = wrapper?.____slothletInternal;
+	const slothlet = wrapper?.____slothlet;
+	if (internal === undefined || internal === null || !slothlet) return;
+	dropFunctionRecords(slothlet, functionRecordKeys(replacedImpl), internal.proxy, wrapper);
+}
+
+/**
+ * Drop every dead entry the instance's function-keyed node tables hold (see {@link FUNCTION_NODES},
+ * {@link LAYER_FRONTS} and {@link FUNCTION_NODE_SETS}): the keys are functions Node's ESM loader keeps for as long as
+ * the process runs, so an entry whose reference is dead — a node a reload replaced, whose release no walk saw — stays
+ * for the instance's whole life (#1041). The tables are Maps keyed by those functions, so the sweep walks them;
+ * entries another live node answers keep.
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * pruneDeadFunctionNodes(slothlet);
+ */
+function pruneDeadFunctionNodes(slothlet) {
+	const tables = [FUNCTION_NODES, LAYER_FRONTS];
+	for (let tableIndex = 0; tableIndex < tables.length; tableIndex++) {
+		const byFunction = WeakMapMethods.get(tables[tableIndex], slothlet);
+		if (byFunction === undefined) continue;
+		for (const ofEntry of mapEntries(byFunction)) {
+			if (WeakRefMethods.deref(ofEntry[1]) === undefined) MapMethods.delete(byFunction, ofEntry[0]);
+		}
+	}
+	const everyFunction = WeakMapMethods.get(FUNCTION_NODE_SETS, slothlet);
+	if (everyFunction === undefined) return;
+	for (const ofEntry of mapEntries(everyFunction)) {
+		const live = filterList(ofEntry[1], (ref) => WeakRefMethods.deref(ref) !== undefined);
+		if (live.length === 0) {
+			MapMethods.delete(everyFunction, ofEntry[0]);
+			// The class-instance record of a function no live node fronts goes with the entry: its key is a function
+			// Node's loader keeps, and its value is a reference of the live instance, so no collection would take it
+			// (#1041).
+			const instanceRef = WeakMapMethods.get(CLASS_INSTANCES, ofEntry[0]);
+			if (instanceRef !== undefined && WeakRefMethods.deref(instanceRef) === slothlet) {
+				WeakMapMethods.delete(CLASS_INSTANCES, ofEntry[0]);
+				(globalThis.__s1041ci ??= { writes: 0, deletes: 0 }).deletes++;
+			}
+		} else if (live.length !== ofEntry[1].length) MapMethods.set(everyFunction, ofEntry[0], live);
+	}
 }
 
 /**
@@ -789,7 +1021,7 @@ const FUNCTION_NODES = new WeakMap();
  */
 function nodeRefOf(table, slothlet, fn) {
 	const byFunction = WeakMapMethods.get(table, slothlet);
-	const reference = byFunction === undefined ? undefined : WeakMapMethods.get(byFunction, fn);
+	const reference = byFunction === undefined ? undefined : MapMethods.get(byFunction, fn);
 	return reference === undefined ? undefined : WeakRefMethods.deref(reference);
 }
 
@@ -827,7 +1059,7 @@ function classPrototypeSites(slothlet, prototype) {
 			ofList =
 				(WeakMapMethods.get(FUNCTION_NODE_SETS, slothlet) == null
 					? undefined
-					: WeakMapMethods.get(WeakMapMethods.get(FUNCTION_NODE_SETS, slothlet), owner)) ?? [];
+					: MapMethods.get(WeakMapMethods.get(FUNCTION_NODE_SETS, slothlet), owner)) ?? [];
 		ofIndex < ofList.length;
 		ofIndex++
 	) {
@@ -1562,7 +1794,18 @@ export function NodesLayer(Base) {
 					harborsCode: nodeHarborsCode,
 					behind: nodeBehind
 				});
-				Base.define("module", { objectOf: moduleObjectOf, objectFor: moduleObjectFor, objectKeys: moduleObjectKeys, key: moduleKey });
+				Base.define("module", {
+					objectOf: moduleObjectOf,
+					objectFor: moduleObjectFor,
+					objectKeys: moduleObjectKeys,
+					key: moduleKey,
+					releaseModuleObjectNodes,
+					releaseReplacedSubtree,
+					releaseFunctionRecords,
+					releaseReplacedImplRecords,
+					pruneDeadFunctionNodes,
+					registerModuleObject
+				});
 				Base.define("prototype", {
 					given: prototypeGiven,
 					classNode: prototypeClassNode,
@@ -1993,7 +2236,7 @@ export function NodesLayer(Base) {
 				const internal = wrapper.____slothletInternal;
 				const exported = wrapper.___exportedInstanceClass();
 				if (exported !== null)
-					return WeakRefMethods.deref(WeakMapMethods.get(WeakMapMethods.get(FUNCTION_NODES, wrapper.____slothlet), exported));
+					return WeakRefMethods.deref(MapMethods.get(WeakMapMethods.get(FUNCTION_NODES, wrapper.____slothlet), exported));
 				if (internal.deferChildAdopt || (EventEmitter && inherits(internal.impl, EventEmitter))) return null;
 				return instanceClassNode(wrapper);
 			}

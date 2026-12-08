@@ -40,6 +40,7 @@ import {
 	concatLists,
 	copyList,
 	filterList,
+	listPush,
 	Map,
 	MapMethods,
 	mapEntriesToArray,
@@ -84,6 +85,9 @@ let trustedRootOwn,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
+	releaseModuleObjectNodes,
+	releaseReplacedSubtree,
+	registerModuleObject,
 	originalAccessor,
 	isModuleProxy,
 	makerOf,
@@ -389,6 +393,9 @@ export function MaterializeLayer(Base) {
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
 					moduleObjectFor = methods.module.objectFor;
+					releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
+					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
+					registerModuleObject = methods.module.registerModuleObject;
 					originalAccessor = methods.nodes.originalAccessor;
 					forwardHandlerTo = methods.rules.forwardHandlerTo;
 					frameworkWrite = methods.framework.write;
@@ -1625,6 +1632,10 @@ export function MaterializeLayer(Base) {
 			 * wrapper.___invalidate();
 			 */
 			___invalidate() {
+				// The module-object records the wrapper filled go with it (#1041): they are keyed by the module's own
+				// object, which the ESM loader keeps for the process, and would hold the discarded node — and the tree
+				// it still holds — reachable for the instance's whole life.
+				releaseModuleObjectNodes(this);
 				// A discarded wrapper never loads, so it stops counting toward the materialization total (#588).
 				this.___trackLazyLoad("discard");
 				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653).
@@ -2025,6 +2036,9 @@ export function MaterializeLayer(Base) {
 				// CRITICAL: Save existing child wrapper references BEFORE deleting so they can be
 				// reused during adoption to preserve proxy identity (reference stability across reload).
 				const savedChildren = new Map();
+				// Children this adopt displaces with a fresh node (a frozen or lazy-replace child, #609/#707): the
+				// module-object records they filled go with them (#1041).
+				const displacedChildren = [];
 				if (storedCollisionMode === "replace" && existingKeys.length > 0) {
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_ADOPT_REPLACE_CLEARING",
@@ -2300,8 +2314,15 @@ export function MaterializeLayer(Base) {
 									true,
 									this.____slothletInternal.adoptOwner != null
 								);
-								// The reused node fronts the module's object the new node did (#746).
-								resolveWrapper(existingChild).____slothletInternal.moduleObject = newWrapper.____slothletInternal.moduleObject ?? null;
+								// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
+								// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
+								// need not be, and a record under an object the node does not front is one the node's later
+								// release cannot reach.
+								const reusedChild = resolveWrapper(existingChild);
+								releaseModuleObjectNodes(reusedChild);
+								reusedChild.____slothletInternal.moduleObject = newWrapper.____slothletInternal.moduleObject ?? null;
+								if (reusedChild.____slothletInternal.moduleObject !== null)
+									registerModuleObject(reusedChild, reusedChild.____slothletInternal.moduleObject);
 							} else if (newWrapper && newWrapper.____slothletInternal.materializeFunc) {
 								// Lazy wrapper not yet materialized - fully reset existing child to lazy
 								// state using ___resetLazy for proper cleanup (clears stale ____impl,
@@ -2356,7 +2377,10 @@ export function MaterializeLayer(Base) {
 						// would never fire (#340).
 						// A child wrapper this one replaces (a lazy reload builds fresh nodes) is another node from now on (#653).
 						const displaced = existingChild ? resolveWrapper(existingChild) : null;
-						if (displaced) displaced.___retireChanges();
+						if (displaced) {
+							displaced.___retireChanges();
+							listPush(displacedChildren, displaced);
+						}
 						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt);
 						// What was written onto the node it replaces at runtime goes onto it, as an eager reload keeps it (#707).
 						const replacing = wrapped && displaced && displaced.____slothlet === this.____slothlet ? resolveWrapper(wrapped) : null;
@@ -2491,6 +2515,42 @@ export function MaterializeLayer(Base) {
 						if (descriptor.configurable && !keepImplProperties && this.____slothletInternal.impl) {
 							delete this.____slothletInternal.impl[key];
 						}
+					}
+				}
+
+				// A child saved before the replace-mode clearing that the adopt did not put back (its key is gone, or a
+				// fresh node took its place), and one the per-key loop displaced with a fresh node, is off the node from
+				// here on (#1041): its module-object records — keyed by objects the ESM loader keeps for as long as the
+				// process runs — would hold it, and the tree it still holds, reachable for the instance's whole life.
+				// What the node still holds at a key is left as it is.
+				if (MapMethods.size(savedChildren) > 0 || displacedChildren.length > 0) {
+					const kept = new Set();
+					const collect = (node) => {
+						const raw = resolveWrapper(node);
+						if (raw === null || SetMethods.has(kept, raw)) return;
+						SetMethods.add(kept, raw);
+						for (let ofIndex = 0, ofList = Reflect.ownKeys(raw); ofIndex < ofList.length; ofIndex++) {
+							const key = ofList[ofIndex];
+							if (isFrameworkReservedKey(key)) continue;
+							const descriptor = Objects.getOwnPropertyDescriptor(raw, key);
+							if (descriptor !== undefined && "value" in descriptor) collect(descriptor.value);
+						}
+					};
+					collect(this);
+					for (let ofIndex = 0, ofList = mapEntriesToArray(savedChildren); ofIndex < ofList.length; ofIndex++) {
+						const saved = ofList[ofIndex][1];
+						const descriptor = Objects.getOwnPropertyDescriptor(this, ofList[ofIndex][0]);
+						if (descriptor !== undefined && resolveWrapper(descriptor.value) === resolveWrapper(saved)) continue;
+						releaseReplacedSubtree(saved, kept);
+					}
+					for (let ofIndex = 0, ofList = displacedChildren; ofIndex < ofList.length; ofIndex++) {
+						const displaced = ofList[ofIndex];
+						let stillHeld = false;
+						for (let ofEntry = 0, ofSaved = mapEntriesToArray(savedChildren); ofEntry < ofSaved.length; ofEntry++) {
+							if (ofSaved[ofEntry][1] === displaced || resolveWrapper(ofSaved[ofEntry][1]) === displaced) stillHeld = true;
+						}
+						if (stillHeld) continue;
+						releaseReplacedSubtree(displaced, kept);
 					}
 				}
 
