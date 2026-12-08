@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:41:19-08:00 (1796629279)
+ *	@Last modified time: 2026-12-08T02:35:29-08:00 (1796726129)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -856,8 +856,11 @@ function engineSubarray(array, args) {
 }
 
 /**
- * Whether `fn` is one of the engine's own functions: its source is not code, and it is no bound function, which
- * reports itself the same way.
+ * Whether `fn` is one of the engine's own functions: its source is not code and names the function, as a built-in's
+ * does (`function Map() { [native code] }`, `function get size() { [native code] }`). A Proxy over a function and a
+ * bound function report native code with no name, whatever `name` they answer, and are neither: a class whose
+ * `prototype.constructor` is a Proxy over it is the module's, read as plain JS reads it. The test is on the text, so it
+ * answers the same where a Proxy cannot be told apart by any other means (a browser).
  * @param {Function} fn - A function.
  * @returns {boolean} Whether it is native.
  * @private
@@ -866,7 +869,10 @@ function isNativeFunction(fn) {
 	fn = engineOf(fn);
 	try {
 		const source = functionSource(fn);
-		return RegExpMethods.exec(/\{\s*\[native code\]\s*\}$/, source) !== null && !StringMethods.startsWith(String(fn.name), "bound ");
+		return (
+			RegExpMethods.exec(/^function\s+(?:get\s+|set\s+)?[^\s(][^(]*\(\)\s*\{\s*\[native code\]\s*\}\s*$/, source) !== null &&
+			!StringMethods.startsWith(String(fn.name), "bound ")
+		);
 	} catch {
 		return false;
 	}
