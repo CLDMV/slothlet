@@ -947,6 +947,94 @@ describe.each(configs)(
 			}
 			expect(subListThrows).toBe(eagerSubListThrows);
 		});
+
+		it("a member a stand-in's reader wrote and defined fixed is described as the node will hold it", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			standIn.length = 6;
+			Reflect.defineProperty(standIn, "length", { configurable: false });
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.sub).materialized).toBe(false);
+			}
+			// The definition fixed the member: the description carries the member's own attributes with the
+			// fix, as the loaded folder's does, and the engine throws nothing describing it.
+			const descriptor = Object.getOwnPropertyDescriptor(standIn, "length");
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerDescriptor;
+			try {
+				eagerApi.ns.sub.length = 6;
+				Reflect.defineProperty(eagerApi.ns.sub, "length", { configurable: false });
+				eagerDescriptor = Object.getOwnPropertyDescriptor(eagerApi.ns.sub, "length");
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(descriptor).toEqual(eagerDescriptor);
+		});
+
+		it("a member a stand-in's reader defined fixed takes no write after it and reads as the defined one", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			Reflect.defineProperty(standIn, "name", { value: "x", configurable: false, writable: true });
+			let writeThrew = false;
+			try {
+				standIn.name = 8;
+			} catch {
+				writeThrew = true;
+			}
+			// The write is refused as the loaded folder's is, and the member reads as the defined one —
+			// described as the target holds it, which the proxy invariants require.
+			const descriptor = Object.getOwnPropertyDescriptor(standIn, "name");
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerWriteThrew = false;
+			let eagerDescriptor;
+			try {
+				Reflect.defineProperty(eagerApi.ns.sub, "name", { value: "x", configurable: false, writable: true });
+				try {
+					eagerApi.ns.sub.name = 8;
+				} catch {
+					eagerWriteThrew = true;
+				}
+				eagerDescriptor = Object.getOwnPropertyDescriptor(eagerApi.ns.sub, "name");
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(writeThrew).toBe(eagerWriteThrew);
+			expect(descriptor).toEqual(eagerDescriptor);
+		});
+
+		it("a member deleted whose name the wrapper answers for itself reads as the wrapper's own", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			delete api.ns.name;
+			delete api.ns.length;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			// The read answers the wrapper's own name and length, before the load as after it, as the
+			// loaded folder's does, and `in` answers as the gone member's.
+			let eagerName;
+			let eagerLength;
+			let eagerNameIn;
+			let eagerLengthIn;
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			try {
+				delete eagerApi.ns.name;
+				delete eagerApi.ns.length;
+				eagerName = eagerApi.ns.name;
+				eagerLength = eagerApi.ns.length;
+				eagerNameIn = "name" in eagerApi.ns;
+				eagerLengthIn = "length" in eagerApi.ns;
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(api.ns.name).toBe(eagerName);
+			expect(typeof api.ns.name).toBe(typeof eagerName);
+			expect(api.ns.length).toBe(eagerLength);
+			expect("name" in api.ns).toBe(eagerNameIn);
+			expect("length" in api.ns).toBe(eagerLengthIn);
+		});
 	}
 );
 
