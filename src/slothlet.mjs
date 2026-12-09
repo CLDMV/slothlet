@@ -96,6 +96,7 @@ import {
 	afterCurrentWork,
 	countHeldCopy,
 	countReadThrough,
+	countTreeCopy,
 	countRetiring,
 	CURRENT_COPY,
 	endRun,
@@ -3613,7 +3614,10 @@ class Slothlet {
 			for (let ofIndex = 0; ofIndex < history.length; ofIndex++) {
 				const operation = history[ofIndex];
 				// A copy's rules are in its permission manager's fork already; a reload registers them again.
-				if (kind === "reload" || operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
+				if (kind === "reload" || operation.type === "add" || operation.type === "remove") {
+					countTreeCopy(this, 1);
+					await this.#replayOperation(operation);
+				}
 			}
 			// _initializeComponents() above always registers apiManager, whose state always exists; the false arm is unreachable.
 			/* v8 ignore else */

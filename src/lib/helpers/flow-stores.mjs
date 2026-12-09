@@ -35,6 +35,8 @@ import {
 	FinalizationRegistry,
 	FinalizationRegistryMethods,
 	listPush,
+	Map,
+	MapMethods,
 	Objects,
 	queueMicrotask,
 	Reflect,
@@ -845,6 +847,50 @@ export function forgetFlowStores(slothlet) {
 	if (slothlet === null || typeof slothlet !== "object") return;
 	WeakMapMethods.delete(STORES, slothlet);
 	WeakMapMethods.delete(RUN_STORES, slothlet);
+	if (typeof slothlet.instanceID === "string") MapMethods.delete(TREE_COPY_COUNTS, slothlet.instanceID);
+}
+
+/**
+ * What each instance's tree copies have cost, by instance ID: how many recorded operations their builds replayed and
+ * how many keys of the copied tree they built one by one (#936). Kept for the suite; read through
+ * {@link treeCopyCounts}.
+ * @type {Map<string, {replayedOps: number, materializedKeys: number}>}
+ * @private
+ */
+const TREE_COPY_COUNTS = new Map();
+
+/**
+ * Count work a tree copy's build did for an instance (see {@link treeCopyCounts}).
+ * @param {object} slothlet - The instance object.
+ * @param {number} replayedOps - How many recorded operations the build replayed.
+ * @param {number} [materializedKeys=0] - How many keys of the copied tree it built one by one.
+ * @returns {void}
+ * @internal
+ */
+export function countTreeCopy(slothlet, replayedOps, materializedKeys = 0) {
+	const id = slothlet?.instanceID;
+	if (typeof id !== "string") return;
+	let counts = MapMethods.get(TREE_COPY_COUNTS, id);
+	if (counts === undefined) MapMethods.set(TREE_COPY_COUNTS, id, (counts = { replayedOps: 0, materializedKeys: 0 }));
+	counts.replayedOps += replayedOps;
+	counts.materializedKeys += materializedKeys;
+}
+
+/**
+ * How many operations the tree copies of an instance's runs have replayed and how many keys they have built one by one
+ * since the instance started, for the suite. The counts are the instance's, so a test reads one before and after the
+ * change it measures.
+ * @param {object|string} api - The instance's api (built with `diagnostics: true`), or its instance ID.
+ * @returns {{replayedOps: number, materializedKeys: number}} The counts.
+ * @internal
+ *
+ * @example
+ * const before = treeCopyCounts(api).replayedOps;
+ */
+export function treeCopyCounts(api) {
+	const id = typeof api === "string" ? api : api?.slothlet?.diag?.inspect?.()?.instance;
+	const counts = typeof id === "string" ? MapMethods.get(TREE_COPY_COUNTS, id) : undefined;
+	return { replayedOps: counts?.replayedOps ?? 0, materializedKeys: counts?.materializedKeys ?? 0 };
 }
 
 /**
