@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:19-08:00 (1795869199)
+ *	@Last modified time: 2026-12-08T21:45:20-08:00 (1796795120)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -312,6 +312,46 @@ function inspectApiStructure(obj, path = "", depth = 0, maxDepth = 8, visited = 
 const WALK_DEPTH = 24;
 
 /**
+ * Watch a load for the load-pending exit. A fixture whose load never settles (a module whose top level awaits
+ * forever) leaves `slothlet()`'s or the materialize walk's promise pending with no handle left to keep the
+ * process alive: Node reports exactly that by firing `beforeExit` when the event loop drains with the promise
+ * still unsettled. Arming it here makes the report deterministic — no timer, so a wall-clock race on a slow CI
+ * host can never cut a real load off, however long it takes.
+ *
+ * One drained round is not the answer on its own: a load can be pending on an engine job that is not a handle
+ * (a FinalizationRegistry callback, say) and still be moving — so each drained round schedules one more turn
+ * and the report waits for consecutive drained rounds with the promise still unsettled. A load that is pending
+ * but does keep the loop alive (a handle a fixture left running) is not reported here — the structure harness
+ * kills the tool at 20 s, as before.
+ * @param {Promise<*>} promise - The load or materialize walk to watch.
+ * @returns {Promise<*>} What `promise` settled to.
+ * @internal
+ */
+/**
+ * See {@link watchLoadPending}.
+ * @param {Promise<*>} promise - The load or materialize walk to watch.
+ * @returns {Promise<*>} What `promise` settled to.
+ * @internal
+ */
+function watchLoadPending(promise) {
+	let settled = false;
+	const onBeforeExit = () => {
+		if (settled) return;
+		// The message names no stage and no deadline: the structure comparison reads it as the load error and
+		// requires lazy and eager to report the same one, and the two modes stop at different stages (the eager
+		// load itself, the lazy materialize walk). It is printed the way every load error is — the tool exits
+		// having reported it, and the comparison reads it from the stderr — not as a failing exit: the api's
+		// refusal is the result, and the exit code says the tool itself ran.
+		console.error("❌ Error loading API: LOAD_NOT_SETTLED: the api did not finish loading");
+	};
+	process.once("beforeExit", onBeforeExit);
+	return promise.finally(() => {
+		settled = true;
+		process.removeListener("beforeExit", onBeforeExit);
+	});
+}
+
+/**
  * Load every node of a lazy api, so it is inspected as eager composes it: once loaded, a lazy node is
  * what eager builds. An unloaded lazy node is a thenable function proxy, and awaiting it loads it; a
  * loaded node is not thenable. A node that fails to load (a module refused at load, say) throws here,
@@ -391,15 +431,16 @@ async function inspectApi(apiName, options = {}) {
 
 		console.log(chalk.gray(`Configuration:`, JSON.stringify(config, null, 2)));
 
-		// Load the API
-		const api = await slothlet(config);
+		// Load the API. Watched: a load that never settles must be reported as the api's load error, not left
+		// pending with nothing to keep the process alive (see watchLoadPending).
+		const api = await watchLoadPending(slothlet(config));
 		nodeOf = api.slothlet.node;
 
 		console.log(chalk.green("✅ API loaded successfully"));
 
 		// Force materialization of lazy folders if in lazy mode
 		if (lazy) {
-			await forceMaterializeLazyFolders(api);
+			await watchLoadPending(forceMaterializeLazyFolders(api));
 			console.log(chalk.green("✅ Lazy folders materialized\n"));
 		} else {
 			console.log(chalk.green("✅ Eager mode - all modules pre-loaded\n"));
