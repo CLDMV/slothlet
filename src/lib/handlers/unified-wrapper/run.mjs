@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T11:19:11-08:00 (1796843951)
+ *	@Last modified time: 2026-12-09T13:21:15-08:00 (1796851275)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -625,7 +625,10 @@ function borrowAnswersAsItself(slothlet, wrapper, internal) {
 function borrowStart(slothlet, key, host = false) {
 	const borrowed = borrowedOf(slothlet);
 	if (borrowed === null || !MapMethods.has(borrowed, key)) return undefined;
-	const run = runningRecord(slothlet)[RUN_SELF];
+	let run = runningRecord(slothlet)[RUN_SELF];
+	// A run nested in the borrowing one inherits the keys it borrows and holds none itself: the host's read and write are the
+	// run's that owns the key (the nested run reads through it).
+	if (host) while (run !== undefined && run !== null && !SetMethods.has(run.borrowed, key)) run = run.parent;
 	return run === undefined || run === null ? undefined : host ? run.borrowHostView(key) : run.borrowView(key);
 }
 
@@ -3967,10 +3970,44 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		// Whether the host is the one reading `prop` through this view, and the view stands for a key the run borrows or
 		// reads a key of the root it borrows (#936).
+		// A member that is no node (a Proxy of a module's own) is the host's to change when the host is the reader of the node
+		// at the top of its path.
+		const hostWritesHere = () => {
+			if (real === undefined) return false;
+			if (nodeWrapperOf(real) !== null) return borrowHostWriter(real);
+			const top = nodeWrapperOf(Reflect.getOwnPropertyDescriptor(slothlet[INSTANCE_FIELD]("api"), parts[0])?.value);
+			return top !== null && borrowHostGate(slothlet, top);
+		};
 		const hostOfBorrowed = (prop) =>
 			atInstanceRoot
 				? SetMethods.has(run.borrowed, prop) && borrowHostGate(slothlet, rootGate(slothlet))
-				: !forked() && borrowedHere() && real !== undefined && borrowHostWriter(real);
+				: !forked() && borrowedHere() && hostWritesHere();
+		/**
+		 * What the host is handed for a module's own Proxy a borrowed key holds: the run's view of it, whose set, definition and
+		 * deletion are made on the instance's first, as the host's own change (running the module's trap once there), then on the
+		 * run's view, as the host's change reaches a tree the run owns.
+		 * @param {object} original - The Proxy the node holds.
+		 * @param {object} viewed - The run's view of it.
+		 * @returns {object} What the host is handed.
+		 */
+		const borrowedHostProxy = (original, viewed) => {
+			const onInstance = (change) => {
+				HOST_CHANGE_DEPTH++;
+				try {
+					return asInstance(slothlet, change);
+				} finally {
+					HOST_CHANGE_DEPTH--;
+				}
+			};
+			return new NativeProxy(viewed, {
+				set: (target, key, given, receiver) =>
+					onInstance(() => Reflect.set(original, key, given)) &&
+					Reflect.set(target, key, given, receiver === undefined ? target : receiver),
+				defineProperty: (target, key, descriptor) =>
+					onInstance(() => Reflect.defineProperty(original, key, descriptor)) && Reflect.defineProperty(target, key, descriptor),
+				deleteProperty: (target, key) => onInstance(() => Reflect.deleteProperty(original, key)) && Reflect.deleteProperty(target, key)
+			});
+		};
 		const handOut = (prop, value, childLocal) => {
 			const member = value !== null && (typeof value === "object" || typeof value === "function");
 			// The framework's own root members (the namespace, `shutdown`, `destroy`) are handed out as the run's views of
@@ -4016,6 +4053,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// what is written through it stays in the run (#1122).
 				if (typeof value === "object" && util.types.isProxy(value)) {
 					const viewed = runProxyView(snap, value);
+					// The host's change through a module's own Proxy of a key the run borrows (#936) reaches the instance's, as
+					// the host's change through api does, and is made on the run's as well.
+					if (host && typeof prop === "string" && !isApiNode(value) && !WeakMapMethods.has(RUN_OF_VIEW, value) && hostOfBorrowed(prop))
+						return borrowedHostProxy(value, viewed);
 					if (viewed !== value) return viewed;
 				}
 			}
@@ -4234,7 +4275,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const now = Reflect.getOwnPropertyDescriptor(slothlet.api, prop);
 					if (now === undefined || "value" in now || now.get !== held.get) {
 						enforceRead(rootGate(slothlet), prop, undefined);
-						return typeof held.get === "function" ? handOut(prop, Reflect.apply(held.get, receiver, []), local) : undefined;
+						if (typeof held.get !== "function") return undefined;
+						return handOut(
+							prop,
+							slothlet._borrowers !== 0 ? treeBorrow.outside(Reflect.apply, held.get, receiver, []) : Reflect.apply(held.get, receiver, []),
+							local
+						);
 					}
 				}
 			}
@@ -4391,7 +4437,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// through api does, and is kept by the run too, as hostChange mirrors it into a tree the run owns. A refusal by
 			// the instance is the run's too.
 			let instanceMade = false;
-			if (host && !forked() && borrowedHere() && real !== undefined && borrowHostWriter(real)) {
+			if (host && !forked() && borrowedHere() && hostWritesHere()) {
 				const raw = unwrapSelfView(real);
 				HOST_CHANGE_DEPTH++;
 				let done;
@@ -4462,7 +4508,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) return apply(real);
 			// A setter the module's object holds runs with the view as `this`, so what it writes stays in the run.
-			if (op === "set" && !atInstanceRoot && delegatedRunSink === null) {
+			if (op === "set" && !atInstanceRoot && delegatedRunSink === null && !instanceMade) {
 				const accessor = viewAccessor(real, prop);
 				if (accessor !== null) {
 					if (typeof accessor.set !== "function") return false;
@@ -4531,15 +4577,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A definition that fixes the member (`configurable: false`) is checked by the node as one that does not: the node
 			// hands the change to the run's record and makes none, and a proxy answering true for a fixed member it does not hold
 			// is refused by the engine. The record keeps the definition as it was given (#936).
-			// The host's change was just made on the instance (a fixed member is on the node by then), and the run keeps it as the
-			// host's: what its accessor runs there acts on the instance, as it did the first time.
+			// The host's change was just made on the instance (a fixed member is on the node by then, and an accessor or a trap
+			// of the module's ran there), and the run keeps it as the host's: recorded as made, running nothing again.
 			if (instanceMade) {
-				HOST_CHANGE_DEPTH++;
-				try {
-					return runWrite(node, prop, sink, () => apply(real));
-				} finally {
-					HOST_CHANGE_DEPTH--;
-				}
+				// A member the node holds as an accessor keeps nothing: the setter ran on the instance, and the run reads the
+				// accessor as it reads one on a tree it owns.
+				if (op === "set" && viewAccessor(real, prop) !== null) return true;
+				return sink(
+					op === "set"
+						? { op, value: node === null || typeof node.___wrapOnSet !== "function" ? payload : node.___wrapOnSet(prop, payload) }
+						: op === "define"
+							? { op, descriptor: { __proto__: null, ...payload } }
+							: { op }
+				);
 			}
 			if (op === "define" && !atInstanceRoot && payload !== null && typeof payload === "object" && payload.configurable === false) {
 				return runWrite(
@@ -4798,9 +4848,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						let instance = null;
 						const result = throughRunView(() => {
 							instance = privateCallReceiverOf(thisArg);
+							// With no run borrowing there is no pass to set.
+							if (slothlet._borrowers === 0) return Reflect.apply(real, instance ?? thisArg, args);
 							// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
 							const previousPass = VIEW_PASS;
-							VIEW_PASS = slothlet._borrowers !== 0 ? nodeWrapperOf(real) : null;
+							VIEW_PASS = nodeWrapperOf(real);
 							try {
 								return Reflect.apply(real, instance ?? thisArg, args);
 							} finally {

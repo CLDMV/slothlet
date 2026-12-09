@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T11:22:24-08:00 (1796844144)
+ *	@Last modified time: 2026-12-09T13:24:28-08:00 (1796851468)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -407,6 +407,120 @@ Object.assign(SCENARIOS, {
 				return typeof api.data;
 			}),
 		after: (api) => api.data.obj.x
+	}
+});
+
+// R46: the host's write through a borrowed key runs a module's setter, and a module Proxy's set and defineProperty traps, once.
+Object.assign(SCENARIOS, {
+	"R46 host setter runs once": {
+		inRun: async ({ api, ev }) => (
+			(api.data.acc2.put2 = 7),
+			[await ev("self.data.cfg.cnt"), await api.calls.getNoted(), api.data.cfg.cnt ?? null, await ev("cap.data.cfg.cnt")]
+		),
+		after: async (api) => [api.data.cfg.cnt ?? null, await api.calls.getNoted()]
+	},
+	"R46 self setter runs once": {
+		inRun: async ({ api, ev }) => (
+			await ev("(self.data.acc2.put2 = 7, 1)"),
+			[await ev("self.data.cfg.cnt"), await api.calls.getNoted(), api.data.cfg.cnt ?? null]
+		),
+		after: async (api) => [api.data.cfg.cnt ?? null, await api.calls.getNoted()]
+	},
+	"R46 host Proxy set": {
+		inRun: async ({ api, ev }) => (
+			(api.data.prox2.k = 3),
+			[api.data.prox2.k, await ev("self.data.prox2.k"), await ev("self.data.cfg.ps ?? null"), api.data.cfg.ps ?? null]
+		),
+		after: (api) => [api.data.cfg.ps ?? null, api.data.prox2.k ?? null]
+	},
+	"R46 host Proxy defineProperty": {
+		inRun: async ({ api, ev }) => (
+			Object.defineProperty(api.data.prox2, "d", { value: 3, configurable: true, enumerable: true, writable: true }),
+			[api.data.prox2.d, await ev("self.data.prox2.d"), await ev("self.data.cfg.pd ?? null"), api.data.cfg.pd ?? null]
+		),
+		after: (api) => [api.data.cfg.pd ?? null, api.data.prox2.d ?? null]
+	},
+	"R46 self Proxy set": {
+		inRun: async ({ api, ev }) => [
+			await ev("(self.data.prox2.k = 3, [self.data.prox2.k, self.data.cfg.ps ?? null])"),
+			api.data.cfg.ps ?? null
+		],
+		after: (api) => [api.data.cfg.ps ?? null, api.data.prox2.k ?? null]
+	}
+});
+
+// O4: a host read and a host write made inside a run nested in the one that borrows.
+Object.assign(SCENARIOS, {
+	"O4 nested write, host and view reads": {
+		inRun: ({ api, view }) =>
+			api.slothlet.context.run.self({}, async (inner) => {
+				inner.data.cfg.n = 8;
+				return [inner.data.cfg.n, api.data.cfg.n, view.data.cfg.n];
+			}),
+		after: (api) => api.data.cfg.n
+	},
+	"O4 nested host write": {
+		inRun: ({ api, view }) =>
+			api.slothlet.context.run.self({}, async (inner) => {
+				api.data.cfg.n = 4;
+				return [inner.data.cfg.n, api.data.cfg.n, view.data.cfg.n, await api.calls.getSelfN()];
+			}),
+		after: (api) => api.data.cfg.n
+	},
+	"O4 nested host write, then the nested run writes": {
+		inRun: ({ api, view }) =>
+			api.slothlet.context.run.self({}, async (inner) => {
+				api.data.cfg.n = 4;
+				inner.data.cfg.n = 8;
+				return [inner.data.cfg.n, api.data.cfg.n, view.data.cfg.n];
+			}),
+		after: (api) => api.data.cfg.n
+	},
+	"O4 nested host write on an object and a built-in": {
+		inRun: ({ api, view }) =>
+			api.slothlet.context.run.self({}, async (inner) => {
+				api.data.obj.x = 6;
+				api.data.map.set("n", 1);
+				return [inner.data.obj.x, api.data.obj.x, view.data.obj.x, api.data.map.get("n"), view.data.map.get("n")];
+			}),
+		after: (api) => [api.data.obj.x, api.data.map.get("n") ?? null]
+	},
+	"O4 nested host setter": {
+		inRun: ({ api, view }) =>
+			api.slothlet.context.run.self({}, async () => {
+				api.data.acc2.put2 = 1;
+				return [api.data.cfg.cnt ?? null, view.data.cfg.cnt ?? null, await api.calls.getNoted()];
+			}),
+		after: async (api) => [api.data.cfg.cnt ?? null, await api.calls.getNoted()]
+	}
+});
+
+// O5: a getter the host defined on the api root calls a module function that writes a captured node. It is defined in the run,
+// so it runs when the run reads it: the write stays in the run, for every reader.
+const ROOT_GETTER = (api) => Object.defineProperty(api, "rg", { get: () => api.calls.writeRoot(), configurable: true, enumerable: true });
+Object.assign(SCENARIOS, {
+	"O5 root getter through self": {
+		inRun: ({ api, ev }) => (ROOT_GETTER(api), ev("[self.rg, self.data.obj2.rg ?? null, cap.obj2.rg ?? null]")),
+		after: (api) => api.data.obj2.rg ?? null
+	},
+	"O5 root getter through the view": {
+		inRun: ({ api, view }) => (ROOT_GETTER(api), [view.rg, view.data.obj2.rg ?? null]),
+		after: (api) => api.data.obj2.rg ?? null
+	},
+	"O5 root getter through the host": {
+		inRun: async ({ api, ev }) => (ROOT_GETTER(api), [api.rg, await ev("self.data.obj2.rg ?? null"), api.data.obj2.rg ?? null]),
+		after: (api) => api.data.obj2.rg ?? null
+	},
+	"O5 root getter read by each reader": {
+		inRun: async ({ api, ev, view }) => (ROOT_GETTER(api), [view.rg, api.rg, await ev("self.rg"), await ev("self.data.obj2.rg ?? null")]),
+		after: (api) => api.data.obj2.rg ?? null
+	},
+	"O5 root getter deleted in the run": {
+		inRun: async ({ api, ev, view }) => (
+			ROOT_GETTER(api),
+			[view.rg, delete api.rg, view.rg ?? null, await ev("self.rg ?? null"), await ev("self.data.obj2.rg ?? null")]
+		),
+		after: (api) => [api.rg ?? null, api.data.obj2.rg ?? null]
 	}
 });
 
