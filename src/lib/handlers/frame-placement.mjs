@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T10:42:31-08:00 (1796755351)
+ *	@Last modified time: 2026-12-08T23:06:01-08:00 (1796799961)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -107,6 +107,7 @@ const {
 	instanceCopyExports,
 	instanceImporters,
 	instanceLadderImporters,
+	importersUnknownModules,
 	loadedScriptLookup,
 	loadedScriptText,
 	packageImporters,
@@ -1752,11 +1753,19 @@ function runtime_candidateIndex(candidates) {
 		const key = `${location}\u0000${frameInstance ?? ""}\u0000${frameModule ?? ""}`;
 		let found = MapMethods.get(inFile, key);
 		if (found) return found;
+		// A browser frame carries no instance or mount tag of its own: WebKit prints a stack location without
+		// its query (#1233), so the `?slothlet_instance=…` the import carried is gone before any tag is read.
+		// The location the frame names is then one the loader recorded for the import (#601) whose importers
+		// nothing names — the placement holds an untagged frame there to that before it is placed by its file
+		// (see place, #1233) — so the frame is the module's own and every call at that location is among its
+		// candidates. In Node an untagged frame at a module's file is another copy of it, a package's or the
+		// host's own import, and stays refused.
+		const untaggedBrowserFrame = !isNode && !frameInstance && !frameModule;
 		found = keepAll(
 			entriesAt(location),
 			(entry) =>
 				(!frameInstance || !frameFamilyOf(entry) || frameFamilyOf(entry) === frameInstance) &&
-				(frameModule ? entry.moduleID === frameModule : !frameInstance || !entry.moduleID)
+				(frameModule ? entry.moduleID === frameModule : !frameInstance || !entry.moduleID || untaggedBrowserFrame)
 		);
 		MapMethods.set(inFile, key, found);
 		return found;
@@ -1833,6 +1842,26 @@ function createFramePlacer(candidates) {
 		return seen;
 	};
 
+	// Whether a plain import of a file of the instance is known (#1233): the instance's import graph has an importer
+	// for it — a browser has no resolve hook, so the graph is fed the manifest scan's record of what each file imports
+	// (see the Loader) — or the module owning its leaves met an import nothing could resolve, or says nothing about
+	// what it imports. Either way a plain import of the file may exist: an engine that prints a stack location
+	// without its query (#1233) shows the leaf's own frame and a sibling's plain-import copy at the same place, so an
+	// untagged frame there is not placed on the module's own calls.
+	const plainImportKnown = (families, path) => {
+		for (const family of setValues(families)) {
+			if (importersOf(family, path).size > 1) return true;
+			const unknown = importersUnknownModules(family);
+			if (unknown) {
+				const entries = entriesAt(path);
+				for (let i = 0; i < entries.length; i++) {
+					if (SetMethods.has(unknown, entries[i].moduleID ?? "")) return true;
+				}
+			}
+		}
+		return false;
+	};
+
 	// The files the candidates' instances loaded under their tag: every leaf, and every file of their import
 	// graphs. The sets are cached across reads and rebuilt only when their instance loads more.
 	let tagged = null;
@@ -1858,7 +1887,15 @@ function createFramePlacer(candidates) {
 		// its own, which the call did not enter — so it is placed by who imports it, as any other file is.
 		const frameModule = runtime_frameModuleTag(frame.line);
 		// A leaf's file an api file imported itself is no leaf's: it is placed as a helper file of the module is.
-		const copy = runtime_leafFileCopyOf(frame) !== null;
+		// A browser engine that prints a stack location without its query (#1233) leaves an untagged frame at a
+		// location one of the waiting calls was imported from. The frame is placed by its file — the leaf's own
+		// frame and a sibling's plain-import copy of the file name the same location there, and the call waiting at
+		// that location is what the frame runs in — only while nothing plainly imports the file: a file the import
+		// graph has an importer for, or one of a module whose importers are unknown, keeps the copy concluded, and
+		// the refusal that follows it.
+		const untaggedAtRecordedLocation =
+			!isNode && !frameInstance && !frameModule && index.entriesAt(frame.path).length > 0 && !plainImportKnown(families, frame.path);
+		const copy = !untaggedAtRecordedLocation && runtime_leafFileCopyOf(frame) !== null;
 		const byFile = copy ? bareList() : index.fileMatches(frame.path, frameInstance, frameModule);
 		if (byFile.length) return { matches: byFile, byFile: true };
 		const commonJSFamilies = frameInstance ? null : commonJSFamiliesAt(frame.path);

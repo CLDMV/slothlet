@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:43-08:00 (1795869043)
+ *	@Last modified time: 2026-12-08T23:06:08-08:00 (1796799968)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -110,6 +110,7 @@ import {
 // on Node's module object later does not run here.
 const fs = Objects.freeze({ ...nodeFsPromises });
 const path = Objects.freeze({ ...nodePath });
+const posix = Objects.freeze({ ...nodePath.posix });
 const { fileURLToPath, pathToFileURL } = nodeUrl;
 
 /**
@@ -135,6 +136,12 @@ const OWN_IMPORT_SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*)["'](#[\w@./-]+)["']/g
  * @type {RegExp}
  */
 const IMPORT_SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
+// A dynamic `import(`, and one whose argument is a string literal (#1233): every dynamic import must be a literal, or
+// the module's importers are unknown.
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(/g;
+const LITERAL_DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["']/g;
+// The extensions and folder forms a specifier without an extension may resolve to, checked in order.
+const SPECIFIER_SUFFIXES = ["", ".mjs", ".js", ".cjs", "/index.mjs", "/index.js"];
 
 /**
  * Default browser-served base for the `@cldmv/slothlet` package: the conventional location when
@@ -320,7 +327,174 @@ async function generateManifest(dir) {
 		throw new SlothletError("FILES_NOT_A_FOLDER", { folder: absDir });
 	}
 
-	return scanDir(absDir, absDir);
+	const manifest = await scanDir(absDir, absDir);
+	await annotateManifestImports(absDir, manifest);
+	return manifest;
+}
+
+/**
+ * Read each api file of a manifest and record, on its entry, what it imports (#1233): each relative import whose
+ * specifier is a string literal and names a file of the tree, as that file's path, and — when the file carries a
+ * dynamic `import()` whose argument is not a string literal, or a relative specifier that names no file of the tree —
+ * that the module it belongs to has importers nothing can name. A browser has no resolve hook to record the imports
+ * itself, so the manifest tells the loader what to feed the instance's import graph with.
+ * @param {string} rootDir - Absolute path of the manifest root.
+ * @param {{files: Array, directories: Array}} manifest - The manifest, whose entries the scan fills.
+ * @returns {Promise<void>}
+ * @private
+ *
+ * @example
+ * await annotateManifestImports("/project/src/api", manifest);
+ * manifest.files[0].imports; // ["utils/format.mjs"]
+ */
+async function annotateManifestImports(rootDir, manifest) {
+	const files = new Set();
+	const entries = [];
+	const walk = (node) => {
+		for (let i = 0, filesList = node.files ?? []; i < filesList.length; i++) {
+			const file = filesList[i];
+			SetMethods.add(files, file.path);
+			listPush(entries, file);
+		}
+		for (let i = 0, dirs = node.directories ?? []; i < dirs.length; i++) walk(dirs[i].children ?? dirs[i]);
+	};
+	walk(manifest);
+	for (let i = 0; i < entries.length; i++) await recordFileImports(rootDir, entries[i], files);
+}
+
+/**
+ * Read one api file and record on its manifest entry what it imports (see {@link annotateManifestImports}).
+ * @param {string} rootDir - Absolute path of the manifest root.
+ * @param {{path: string}} entry - The file's manifest entry, whose `imports` the scan fills.
+ * @param {Set<string>} files - The paths of every file of the tree.
+ * @returns {Promise<void>}
+ * @private
+ */
+async function recordFileImports(rootDir, entry, files) {
+	let source;
+	try {
+		source = await fs.readFile(path.join(rootDir, entry.path), "utf8");
+	} catch {
+		// A file the scan cannot read says nothing about what it imports: its importers are unknown (#1233).
+		entry.unknownImports = true;
+		entry.imports = [];
+		return;
+	}
+	// The scan reads code, not prose: a comment that mentions an import (a doc's `import()` example) is none, and
+	// counting it would leave the module's importers unknown though its imports are all literal (#1233). Strings
+	// stay: a specifier lives in one, and an import-shaped piece of text inside one can only add an edge, never
+	// drop one.
+	source = stripComments(source);
+	const imports = setFrom([]);
+	IMPORT_SPEC_RE.lastIndex = 0;
+	for (let match = RegExpMethods.exec(IMPORT_SPEC_RE, source); match !== null; match = RegExpMethods.exec(IMPORT_SPEC_RE, source)) {
+		const resolved = resolveTreeSpecifier(entry.path, match[1], files);
+		if (resolved !== null) SetMethods.add(imports, resolved);
+		else if (isTreeSpecifier(match[1])) entry.unknownImports = true;
+	}
+	// A dynamic import whose argument is not a string literal names nothing a scan can resolve (#1233): every
+	// `import(` must be one a literal matched, or the module's importers are unknown.
+	const dynamicImports = countMatches(DYNAMIC_IMPORT_RE, source);
+	if (dynamicImports > countMatches(LITERAL_DYNAMIC_IMPORT_RE, source)) entry.unknownImports = true;
+	entry.imports = setToArray(imports);
+}
+
+/**
+ * A source with its comments blanked, its strings and template literals kept whole (see
+ * {@link recordFileImports}). A `//` or `/*` inside a string or a template is text, and an escaped quote inside a
+ * string closes nothing. Regex literals are read as code: one holding the two characters `//` or `/*` in a row is
+ * read as a comment's start — a file that carries one would have its importers unknown rather than an import
+ * missed, which is the safe side of the mistake.
+ * @param {string} source - The file's source.
+ * @returns {string} The source, its comments blanked.
+ * @private
+ */
+function stripComments(source) {
+	let out = "";
+	let i = 0;
+	while (i < source.length) {
+		const ch = source[i];
+		const next = source[i + 1];
+		if (ch === "/" && next === "/") {
+			while (i < source.length && source[i] !== "\n") i++;
+			continue;
+		}
+		if (ch === "/" && next === "*") {
+			i += 2;
+			while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i++;
+			i += 2;
+			out += " ";
+			continue;
+		}
+		if (ch === "'" || ch === '"' || ch === "`") {
+			const quote = ch;
+			out += ch;
+			i++;
+			while (i < source.length) {
+				if (source[i] === "\\") {
+					out += source[i] + (source[i + 1] ?? "");
+					i += 2;
+					continue;
+				}
+				out += source[i];
+				i++;
+				if (source[i - 1] === quote) break;
+			}
+			continue;
+		}
+		out += ch;
+		i++;
+	}
+	return out;
+}
+
+/**
+ * The specifiers a scan resolves against the tree: relative ones (`./x`, `../x`) and root-relative ones (`/x`). A
+ * package's or another bare specifier names no file of the tree and neither resolves nor makes the importers unknown.
+ * @param {string} specifier - The specifier as written.
+ * @returns {boolean} True when the specifier is one of the tree's.
+ * @private
+ */
+function isTreeSpecifier(specifier) {
+	return (
+		StringMethods.startsWith(specifier, "./") || StringMethods.startsWith(specifier, "../") || StringMethods.startsWith(specifier, "/")
+	);
+}
+
+/**
+ * Resolve one of the tree's specifiers to the file of the tree it names (see {@link isTreeSpecifier}). A relative
+ * path that escapes the tree (`../../x`) names no file the loader loads and neither resolves nor makes the importers
+ * unknown.
+ * @param {string} fromPath - The importing file's path, relative to the manifest root.
+ * @param {string} specifier - The specifier as written.
+ * @param {Set<string>} files - The paths of every file of the tree.
+ * @returns {string|null} The file's path relative to the manifest root, or null when it names none.
+ * @private
+ */
+function resolveTreeSpecifier(fromPath, specifier, files) {
+	if (!isTreeSpecifier(specifier)) return null;
+	const base = StringMethods.startsWith(specifier, "/") ? "" : posix.dirname(fromPath);
+	const joined = posix.normalize(posix.join(base, specifier));
+	if (StringMethods.startsWith(joined, "../")) return null;
+	for (let i = 0; i < SPECIFIER_SUFFIXES.length; i++) {
+		const candidate = `${joined}${SPECIFIER_SUFFIXES[i]}`;
+		if (SetMethods.has(files, candidate)) return candidate;
+	}
+	return null;
+}
+
+/**
+ * How many times a pattern's matches a text carries.
+ * @param {RegExp} pattern - The pattern, global.
+ * @param {string} text - The text.
+ * @returns {number} The match count.
+ * @private
+ */
+function countMatches(pattern, text) {
+	let count = 0;
+	pattern.lastIndex = 0;
+	for (let match = RegExpMethods.exec(pattern, text); match !== null; match = RegExpMethods.exec(pattern, text)) count++;
+	return count;
 }
 
 /**

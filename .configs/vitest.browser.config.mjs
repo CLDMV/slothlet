@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T10:35:52-08:00 (1796754952)
+ *	@Last modified time: 2026-12-08T23:01:07-08:00 (1796799667)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -52,6 +52,8 @@ const APART_REL = "api_tests/api_test_load_apart_browser/api";
 const CODE_STRINGS_REL = "api_tests/api_test_code_strings_browser/api";
 // Rejected promises a file hands back, handled or not (#745).
 const HANDLED_PROMISE_REL = "api_tests/api_test_handled_promise_browser/api";
+// A leaf's call waiting at a gate while a sibling's plain import of the leaf's file runs (#1233).
+const PLAIN_COPY_WAIT_REL = "api_tests/api_test_plain_copy_wait_browser";
 
 export default defineConfig(async () => {
 	// Loaded by Node itself, not bundled into the config: vite bundles this file without the
@@ -73,6 +75,7 @@ export default defineConfig(async () => {
 	const apartManifest = await generateManifest(resolve(REPO, APART_REL));
 	const codeStringsManifest = await generateManifest(resolve(REPO, CODE_STRINGS_REL));
 	const handledPromiseManifest = await generateManifest(resolve(REPO, HANDLED_PROMISE_REL));
+	const plainCopyWaitManifest = await generateManifest(resolve(REPO, PLAIN_COPY_WAIT_REL));
 
 	// slothlet resolves internal modules at runtime via `import(<computed bare specifier>)`, which vite
 	// can't statically rewrite — so the browser needs an importmap for them. Point it at the vite-served
@@ -87,6 +90,17 @@ export default defineConfig(async () => {
 	);
 
 	/** Expose the node-built fixture manifest + its served base path to browser tests. */
+	// Firefox captures async stack frames only for a debuggee — Playwright's automation makes every page one —
+	// while stock Firefox with devtools closed captures none. Turn the capture off, so the frames a stack shows
+	// are the ones a real user's Firefox shows (#1233). Per-instance launch options are not supported by
+	// @vitest/browser-playwright; the provider merges `firefoxUserPrefs` inside its Firefox branch, so the pref
+	// applies to its Firefox launches only.
+	const browserProvider = playwright({
+		launchOptions: {
+			firefoxUserPrefs: { "javascript.options.asyncstack": false }
+		}
+	});
+
 	const fixtureManifestPlugin = {
 		name: "slothlet-browser-fixture-manifest",
 		resolveId(id) {
@@ -104,7 +118,10 @@ export default defineConfig(async () => {
 					`export const leafCopyManifest = ${JSON.stringify(leafCopyManifest)};\nexport const leafCopyRel = ${JSON.stringify(LEAF_COPY_REL)};\n` +
 					`export const apartManifest = ${JSON.stringify(apartManifest)};\nexport const apartRel = ${JSON.stringify(APART_REL)};\n` +
 					`export const codeStringsManifest = ${JSON.stringify(codeStringsManifest)};\nexport const codeStringsRel = ${JSON.stringify(CODE_STRINGS_REL)};\n` +
-					`export const handledPromiseManifest = ${JSON.stringify(handledPromiseManifest)};\nexport const handledPromiseRel = ${JSON.stringify(HANDLED_PROMISE_REL)};\n`
+					`export const handledPromiseManifest = ${JSON.stringify(handledPromiseManifest)};\n` +
+					`export const handledPromiseRel = ${JSON.stringify(HANDLED_PROMISE_REL)};\n` +
+					`export const plainCopyWaitManifest = ${JSON.stringify(plainCopyWaitManifest)};\n` +
+					`export const plainCopyWaitRel = ${JSON.stringify(PLAIN_COPY_WAIT_REL)};\n`
 				);
 			}
 		},
@@ -138,7 +155,7 @@ export default defineConfig(async () => {
 			retry: 2,
 			browser: {
 				enabled: true,
-				provider: playwright(),
+				provider: browserProvider,
 				headless: true,
 				instances: (process.env.SLOTHLET_BROWSER_ENGINES ?? "chromium").split(",").map((engine) => ({ browser: engine.trim() }))
 			},
