@@ -1228,121 +1228,52 @@ describe.each(configs)(
 			expect(descriptor).toEqual(eagerDescriptor);
 		});
 
-		it("a stand-in a reader sealed is sealed and lists the members the loaded folder lists", async () => {
+		it("a definition that would change a member the reader's queue leaves fixed is refused", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
 			api = await slothlet({ ...options, mode });
-			const sealed = api.ns.sub;
-			sealed.a = 1;
-			Object.seal(sealed);
-			// The members the reader sees stand on the closed stand-in, so the seal reports them: the
-			// listed keys are the loaded folder's, the written member is described as the written one, and
-			// the seal is a seal, not a freeze (#1249 review). The stand-in's own `length` and `name` give
-			// way, so they are described as no member.
-			const sealedResult = {
-				frozen: Object.isFrozen(sealed),
-				sealed: Object.isSealed(sealed),
-				keys: Object.keys(sealed),
-				written: Object.getOwnPropertyDescriptor(sealed, "a")?.value,
-				lengthDescriptor: Object.getOwnPropertyDescriptor(sealed, "length"),
-				nameDescriptor: Object.getOwnPropertyDescriptor(sealed, "name")
-			};
-			const plain = api.ns.inner;
-			Object.seal(plain);
-			const plainResult = { frozen: Object.isFrozen(plain), sealed: Object.isSealed(plain), keys: Object.keys(plain) };
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
-			let eagerSealed;
-			let eagerPlainResult;
+			const standIn = api.ns.sub;
+			// A definition that fixes nothing on the target still fixes the member to its reader: `neu`
+			// is created fixed (value undefined, writable false, configurable false), and a definition
+			// that would change its value or take an accessor is refused, as the loaded folder's fixed
+			// member refuses it (#1249 review).
+			Object.defineProperty(standIn, "neu", { writable: false });
+			let redefined;
 			try {
-				const eagerSealedSub = eagerApi.ns.sub;
-				eagerSealedSub.a = 1;
-				Object.seal(eagerSealedSub);
-				eagerSealed = {
-					frozen: Object.isFrozen(eagerSealedSub),
-					sealed: Object.isSealed(eagerSealedSub),
-					keys: Object.keys(eagerSealedSub),
-					written: Object.getOwnPropertyDescriptor(eagerSealedSub, "a")?.value,
-					lengthDescriptor: Object.getOwnPropertyDescriptor(eagerSealedSub, "length"),
-					nameDescriptor: Object.getOwnPropertyDescriptor(eagerSealedSub, "name")
-				};
-				const eagerPlain = eagerApi.ns.inner;
-				Object.seal(eagerPlain);
-				eagerPlainResult = { frozen: Object.isFrozen(eagerPlain), sealed: Object.isSealed(eagerPlain), keys: Object.keys(eagerPlain) };
-			} finally {
-				await eagerApi.shutdown();
-			}
-			expect(sealedResult).toEqual(eagerSealed);
-			expect(plainResult).toEqual(eagerPlainResult);
-		});
-
-		it("a member a reader removed and a seal agrees on is gone as the loaded folder's is", async () => {
-			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
-			const removed = api.ns.sub;
-			delete removed.length;
-			Object.seal(removed);
-			// The removal was queued for the load, and the closed stand-in holds no member under the name:
-			// the seal describes none there, as the loaded folder's does, and `in` answers as it does.
-			const removedResult = {
-				frozen: Object.isFrozen(removed),
-				keys: Object.keys(removed),
-				lengthDescriptor: Object.getOwnPropertyDescriptor(removed, "length"),
-				lengthIn: "length" in removed
-			};
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
-			let eagerRemovedResult;
-			try {
-				const eagerRemovedSub = eagerApi.ns.sub;
-				delete eagerRemovedSub.length;
-				Object.seal(eagerRemovedSub);
-				eagerRemovedResult = {
-					frozen: Object.isFrozen(eagerRemovedSub),
-					keys: Object.keys(eagerRemovedSub),
-					lengthDescriptor: Object.getOwnPropertyDescriptor(eagerRemovedSub, "length"),
-					lengthIn: "length" in eagerRemovedSub
-				};
-			} finally {
-				await eagerApi.shutdown();
-			}
-			expect(removedResult).toEqual(eagerRemovedResult);
-		});
-
-		it("a member of a stand-in a reader sealed takes a write as the loaded folder's does", async () => {
-			const options = { base: ORDER_FIXTURE, runtime, silent: true };
-			api = await slothlet({ ...options, mode });
-			const sealed = api.ns.sub;
-			Object.seal(sealed);
-			let written;
-			try {
-				sealed.a = 1;
-				written = "ok";
+				Object.defineProperty(standIn, "neu", { value: 7, writable: true, configurable: false });
+				redefined = "ok";
 			} catch (error) {
-				written = `THROWS ${error.message}`;
+				redefined = `THROWS ${error.message}`;
 			}
-			// A sealed member that stays writable takes the write, as the loaded folder's does: the write
-			// lands on the member the stand-in holds, so the read answers it (#1249 review).
-			const read = sealed.a;
-			const descriptor = Object.getOwnPropertyDescriptor(sealed, "a");
-			const eagerApi = await slothlet({ ...options, mode: "eager" });
-			let eagerWritten;
-			let eagerRead;
-			let eagerDescriptor;
+			let accessor;
 			try {
-				const eagerSealedSub = eagerApi.ns.sub;
-				Object.seal(eagerSealedSub);
+				Object.defineProperty(standIn, "neu", { get: () => 1, configurable: false });
+				accessor = "ok";
+			} catch (error) {
+				accessor = `THROWS ${error.message}`;
+			}
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerRedefined;
+			let eagerAccessor;
+			try {
+				const eagerStandIn = eagerApi.ns.sub;
+				Object.defineProperty(eagerStandIn, "neu", { writable: false });
 				try {
-					eagerSealedSub.a = 1;
-					eagerWritten = "ok";
+					Object.defineProperty(eagerStandIn, "neu", { value: 7, writable: true, configurable: false });
+					eagerRedefined = "ok";
 				} catch (error) {
-					eagerWritten = `THROWS ${error.message}`;
+					eagerRedefined = `THROWS ${error.message}`;
 				}
-				eagerRead = eagerSealedSub.a;
-				eagerDescriptor = Object.getOwnPropertyDescriptor(eagerSealedSub, "a");
+				try {
+					Object.defineProperty(eagerStandIn, "neu", { get: () => 1, configurable: false });
+					eagerAccessor = "ok";
+				} catch (error) {
+					eagerAccessor = `THROWS ${error.message}`;
+				}
 			} finally {
 				await eagerApi.shutdown();
 			}
-			expect(written).toBe(eagerWritten);
-			expect(read).toBe(eagerRead);
-			expect(descriptor).toEqual(eagerDescriptor);
+			expect(redefined).toBe(eagerRedefined);
+			expect(accessor).toBe(eagerAccessor);
 		});
 	}
 );

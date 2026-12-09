@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:29:47-08:00 (1796815787)
+ *	@Last modified time: 2026-12-09T09:49:04-08:00 (1796838544)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1293,9 +1293,6 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.userAssignedKeys = null;
 				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
 				this.____slothletInternal.writtenAfterDelete = null;
-				// The members a stand-in's reader defined fixed go with the stand-in they were defined on: a
-				// reload hands the node a fresh stand-in (#1249 review).
-				this.____slothletInternal.defineFixedNames = null;
 				this.____slothletInternal.runtimeKeys = null;
 				this.____slothletInternal.runtimeBuilt = null;
 				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload
