@@ -5988,11 +5988,12 @@ function runtime_guardsForeignCode(record) {
 /**
  * Each instance's leaves by the file they were built from, in comparable form (and real path, when a symlink makes
  * it differ), held weakly: who wrote code running from a file, found from a frame (#597). A file's entry is
- * `{all, byModule}`: `all` holds every wrapper in registration order, each reference keyed by the moduleID its
+ * `{all, byModule, byWrapper}`: `all` holds every wrapper in registration order, each reference keyed by the moduleID its
  * wrapper was built under, and `byModule` holds the same references by that moduleID, so a query naming a mount
  * reads its module's set alone instead of scanning the file's every wrapper, and a dead reference dropped from
- * `all` reads its module from `all` itself instead of sweeping the buckets (#936).
- * @type {WeakMap<object, Map<string, {all: Map<WeakRef<object>, string|null>, byModule: Map<string|null, Set<WeakRef<object>>>}>>}
+ * `all` reads its module from `all` itself instead of sweeping the buckets (#936). `byWrapper` holds each wrapper's reference, so
+ * registering a wrapper the file already indexes is a lookup, not a scan.
+ * @type {WeakMap<object, Map<string, {all: Map<WeakRef<object>, string|null>, byModule: Map<string|null, Set<WeakRef<object>>>, byWrapper: WeakMap<object, WeakRef<object>>}>>}
  * @private
  */
 const LEAF_FILES = new WeakMap();
@@ -6111,24 +6112,22 @@ function registerLeafFile(wrapper, at = undefined) {
 	for (const location of setValues(locations)) {
 		if (!location) continue;
 		let held = MapMethods.get(files, location);
-		if (!held) MapMethods.set(files, location, (held = { all: new Map(), byModule: new Map() }));
+		if (!held) MapMethods.set(files, location, (held = { all: new Map(), byModule: new Map(), byWrapper: new WeakMap() }));
 		// A node indexed at its file already is not indexed twice (#1182): a lazy node registers when it materializes
 		// at its file, after its construction built it file-less, and a second reference would hand the same leaf to
 		// the file's readers twice.
-		let indexed = false;
-		for (const existing of mapKeys(held.all)) {
-			if (WeakRefMethods.deref(existing) === wrapper) {
-				indexed = true;
-				// The reference the wrapper already holds at this location is the one a later release takes out
-				// (see LEAF_FILE_REFERENCES): note it under this location, as a first registration here would.
-				let known = WeakMapMethods.get(LEAF_FILE_REFERENCES, wrapper);
-				if (!known) {
-					WeakMapMethods.set(LEAF_FILE_REFERENCES, wrapper, (known = new Map()));
-					registerLeafFileCollected(wrapper, slothlet, known);
-				}
-				MapMethods.set(known, location, existing);
-				break;
+		// The file entry's own wrapper-to-reference map answers it without a scan of every wrapper at the file (#936).
+		const existing = WeakMapMethods.get(held.byWrapper, wrapper);
+		const indexed = existing !== undefined;
+		if (indexed) {
+			// The reference the wrapper already holds at this location is the one a later release takes out
+			// (see LEAF_FILE_REFERENCES): note it under this location, as a first registration here would.
+			let known = WeakMapMethods.get(LEAF_FILE_REFERENCES, wrapper);
+			if (!known) {
+				WeakMapMethods.set(LEAF_FILE_REFERENCES, wrapper, (known = new Map()));
+				registerLeafFileCollected(wrapper, slothlet, known);
 			}
+			MapMethods.set(known, location, existing);
 		}
 		if (indexed) continue;
 		let recorded = WeakMapMethods.get(LEAF_FILE_REFERENCES, wrapper);
@@ -6139,6 +6138,7 @@ function registerLeafFile(wrapper, at = undefined) {
 		MapMethods.set(recorded, location, reference);
 		const moduleID = internal.moduleID ?? null;
 		MapMethods.set(held.all, reference, moduleID);
+		WeakMapMethods.set(held.byWrapper, wrapper, reference);
 		// The module's own set: a query naming the mount reads it instead of scanning the file's every wrapper
 		// (#936). The moduleID is fixed at the wrapper's build (see unified-wrapper's internal state), so the set
 		// never goes stale, and the order within it is the file-wide set's order for that module. `all` keys each
@@ -6567,6 +6567,9 @@ export function leafFileRegistryCount(slothlet, path) {
 function dropDeadLeafRef(held, reference) {
 	const moduleID = MapMethods.get(held.all, reference);
 	MapMethods.delete(held.all, reference);
+	// The wrapper's own entry goes with its reference (a dead reference has no wrapper left to key one).
+	const wrapper = WeakRefMethods.deref(reference);
+	if (wrapper !== undefined && WeakMapMethods.get(held.byWrapper, wrapper) === reference) WeakMapMethods.delete(held.byWrapper, wrapper);
 	if (moduleID === undefined) return;
 	const bucket = MapMethods.get(held.byModule, moduleID);
 	if (!bucket) return;
