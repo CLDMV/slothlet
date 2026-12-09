@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T04:05:24-08:00 (1796817924)
+ *	@Last modified time: 2026-12-09T06:23:07-08:00 (1796826187)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,5 +53,66 @@ describe.each(configs)("a member of a frozen api answers as in eager mode (#1251
 		expect(Object.isFrozen(api)).toBe(true);
 		expect(await api.vault.get()).toBe(expectedTop);
 		expect(await api.ns.inner.value).toBe(expectedNested);
+	});
+
+	it("the frozen member lists its keys and reads the same twice, as eager's does", async () => {
+		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
+		Object.freeze(eager);
+		const expectedKeys = Object.keys(eager.vault);
+		await eager.shutdown();
+
+		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
+		Object.freeze(api);
+		await api.vault.get();
+		expect(Object.keys(api.vault)).toEqual(expectedKeys);
+		// Two reads of the frozen member answer the same placeholder, as two reads of eager's member
+		// answer the same node.
+		const first = api.vault;
+		const second = api.vault;
+		expect(first).toBe(second);
+	});
+
+	it("a member of a sealed api settles and answers as eager's does", async () => {
+		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
+		Object.seal(eager);
+		await eager.vault.get();
+		const expectedType = typeof eager.vault;
+		await eager.shutdown();
+
+		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
+		Object.seal(api);
+		await api.vault.get();
+		expect(typeof api.vault).toBe(expectedType);
+	});
+
+	it("freezing after the member has loaded changes nothing", async () => {
+		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
+		await eager.vault.get();
+		const expected = await eager.vault.get();
+		await eager.shutdown();
+
+		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
+		await api.vault.get();
+		Object.freeze(api);
+		expect(Object.isFrozen(api)).toBe(true);
+		expect(await api.vault.get()).toBe(expected);
+	});
+
+	it("a member frozen before its load keeps its placeholder's `typeof` — the pinned gap", async () => {
+		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
+		Object.freeze(eager);
+		await eager.vault.get();
+		const eagerType = typeof eager.vault;
+		await eager.shutdown();
+
+		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
+		Object.freeze(api);
+		await api.vault.get();
+		// The frozen-shell pin (a design 58 item) keeps the placeholder the api was frozen with: reads,
+		// calls, keys and listings go to the settled node, and `typeof` stays the placeholder's, where
+		// eager's member answers as the node it is. Pinned here as the known gap, not fixed by this
+		// change.
+		expect(eagerType).toBe("object");
+		expect(typeof api.vault).toBe("function");
 	});
 });
