@@ -43,7 +43,7 @@ Every feature is covered by a comprehensive test suite: over **TODO(release): N 
 
 ## ✨ What's New
 
-### Latest: v4.0.0 (November 2026)
+### Latest: v4.0.0 (December 2026)
 
 - **One set of v4 names, checked strictly** — config keys, method options, `api.slothlet` methods, error codes and details, payloads, manifest fields (`slothlet.module.json` format 2) and package entry points move to their v4 names, and unknown config keys or method options throw instead of being ignored. The new `@cldmv/slothlet-migrate` tool rewrites what it can prove and its `audit` command lists every v3 name left; the [migration guide](https://github.com/CLDMV/slothlet/blob/master/docs/MIGRATION.md) covers the rest.
 - **New defaults and behaviours** — routines run and stack by default, `_` / `__` privacy follows the owning module, the init context is copied (`context.set` changes it), warnings are recorded per instance on `api.slothlet.warnings`, `api.remove(apiPath, id)` takes the path first, and `hidden` globs can re-include with `!`. Module code may no longer import a leaf file, in any permission mode: leaves reach each other through `self` and share code through lib files beside the api folder, while the host imports them as before. A full `reload()` keeps the writes the runtime made on the api tree, a shut-down instance is collected once nothing holds it, and everything queued for the unreleased 3.25.0 ships here too: `clock`, `helpers`, api nodes that behave like the module's own objects, and many permission, ownership and lazy-mode fixes.
