@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T03:04:57-08:00 (1796555097)
+ *	@Last modified time: 2026-12-08T19:49:13-08:00 (1796788153)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -74,6 +74,7 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/nodes")
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	dropLeafFileRefs,
 	hasOwn,
 	FRAMEWORK_WRITES,
 	frameworkWrite,
@@ -583,6 +584,38 @@ function releaseReplacedSubtree(root, kept = null) {
 		if (kept !== null && SetMethods.has(kept, wrapper)) return;
 		releaseModuleObjectNodes(wrapper);
 		releaseFunctionRecords(wrapper);
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (isFrameworkReservedKey(key)) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+			if (descriptor !== undefined && "value" in descriptor) walk(descriptor.value);
+		}
+	};
+	walk(root);
+}
+
+/**
+ * Take the file-index references of every wrapper of a subtree the reload built but did not place out of the index
+ * (see the frame-placement layer's `dropLeafFileReferences`, #1236): a rebuild's tree is indexed at its files as it
+ * materializes, and a reload that keeps the nodes it finds hands its rebuilt wrappers' places to them — the rebuilt
+ * wrappers' references are then duplicates of the live nodes' in every file entry they share, and left indexed they
+ * grow the pass a query at the file makes by the reload. The wrappers `kept` holds keep their references.
+ * @param {object} root - The discarded subtree's top, raw wrapper or proxy.
+ * @param {Set<object>|null} [kept] - The wrappers the tree the reload built still holds, or null when none does.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * dropLeafFileRefsSubtree(rebuiltWrapper, keptWrappers);
+ */
+function dropLeafFileRefsSubtree(root, kept = null) {
+	const seen = new Set();
+	const walk = (node) => {
+		const wrapper = resolveWrapper(node);
+		if (wrapper === null || SetMethods.has(seen, wrapper)) return;
+		SetMethods.add(seen, wrapper);
+		if (kept !== null && SetMethods.has(kept, wrapper)) return;
+		dropLeafFileRefs(wrapper);
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			if (isFrameworkReservedKey(key)) continue;
@@ -1802,6 +1835,7 @@ export function NodesLayer(Base) {
 					releaseModuleObjectNodes,
 					releaseReplacedSubtree,
 					releaseFunctionRecords,
+					dropLeafFileRefsSubtree,
 					releaseReplacedImplRecords,
 					pruneDeadFunctionNodes,
 					registerModuleObject
@@ -1860,6 +1894,7 @@ export function NodesLayer(Base) {
 					defineAdoptedAccessor = methods.materialize.defineAdoptedAccessor;
 					isClassInstance = methods.is.classInstance;
 					resolveWrapper = methods.uw.resolveWrapper;
+					dropLeafFileRefs = methods.uw.dropLeafFileReferences;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					registeredWrapper = methods.values.registeredWrapper;
 					isWrapper = methods.brand.isWrapper;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T03:04:58-08:00 (1796555098)
+ *	@Last modified time: 2026-12-08T19:49:14-08:00 (1796788154)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,6 +103,8 @@ const {
 	fileNodes,
 	handedLeafFunctions,
 	registerLeafFile,
+	releaseLeafFileRefs,
+	dropLeafFileReferences,
 	pruneDeadLeafRefs,
 	setModuleNodeResolver,
 	setHostPrototypeCheck,
@@ -706,6 +708,7 @@ let isPrototypeHandle,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
 	releaseFunctionRecords,
+	dropLeafFileRefsSubtree,
 	pruneDeadFunctionNodes,
 	MAKERS,
 	STAND_IN_RECORDS,
@@ -1157,6 +1160,8 @@ class UnifiedWrapper extends TrapsLayer(
 			fileNodes,
 			handedLeafFunctions,
 			registerLeafFile,
+			releaseLeafFileRefs,
+			dropLeafFileReferences,
 			frameDefiner,
 			runtime_codeWritersOnStack,
 			leafOfCopy,
@@ -1199,6 +1204,7 @@ class UnifiedWrapper extends TrapsLayer(
 			moduleObjectFor = methods.module.objectFor;
 			releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
 			releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
+			dropLeafFileRefsSubtree = methods.module.dropLeafFileRefsSubtree;
 			releaseFunctionRecords = methods.module.releaseFunctionRecords;
 			pruneDeadFunctionNodes = methods.module.pruneDeadFunctionNodes;
 			nodeAtPath = methods.node.atPath;
@@ -2004,6 +2010,18 @@ function releaseReplacedSubtreeRecords(root, kept = null) {
 }
 
 /**
+ * Take the file-index references of every wrapper of a subtree a reload built but did not place out of the index (see
+ * the node layer's `dropLeafFileRefsSubtree`, #1236); taken from the method table at call time.
+ * @param {object} root - The discarded subtree's top, raw wrapper or proxy.
+ * @param {Set<object>|null} [kept] - The wrappers the tree the reload built still holds, or null when none does.
+ * @returns {void}
+ * @internal
+ */
+function dropLeafFileRefsSubtreeOf(root, kept = null) {
+	return dropLeafFileRefsSubtree(root, kept);
+}
+
+/**
  * Let go of the function-keyed records a released wrapper filled (see the node layer's `releaseFunctionRecords`);
  * taken from the method table at call time (#1041).
  * @param {object} wrapper - The wrapper the reload released.
@@ -2113,6 +2131,7 @@ export function internals(consumer) {
 				releaseModuleMakers,
 				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,
 				releaseReplacedSubtree: releaseReplacedSubtreeRecords,
+				dropLeafFileRefsSubtree: dropLeafFileRefsSubtreeOf,
 				pruneDeadLeafRefs: pruneDeadLeafReferences,
 				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf,
 				dataReadOptions,

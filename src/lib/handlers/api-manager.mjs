@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T22:21:08-08:00 (1796624468)
+ *	@Last modified time: 2026-12-08T19:49:11-08:00 (1796788151)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,6 +112,7 @@ const {
 	dataReadOptions,
 	releaseModuleMakers,
 	releaseReplacedSubtree,
+	dropLeafFileRefsSubtree,
 	pruneDeadLeafRefs,
 	pruneDeadFunctionNodes,
 	nodeVersion,
@@ -7132,6 +7133,10 @@ export class ApiManager extends ComponentBase {
 					const childWrapper = resolveWrapper(val);
 					if (childWrapper.____slothletInternal.state.materialized) {
 						implForReload[key] = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(childWrapper);
+						// The rebuilt child's place is kept by the node already there; the rebuilt wrapper — and
+						// everything below it that the extraction took — is off the tree from here on, so its
+						// file-index references go now, before the adoption reads the extracted impl (#1236).
+						dropLeafFileRefsSubtree(childWrapper);
 						// The unwrapped impl no longer says which file it came from (a lazy build does not tag it), so
 						// the adopting wrapper would give the child its own folder; the child keeps its file here.
 						const childFile = childWrapper.____slothletInternal.filePath;
@@ -7314,6 +7319,8 @@ export class ApiManager extends ComponentBase {
 					const originalCollisionMode = child.____slothletInternal.state.collisionMode;
 					child.____slothletInternal.state.collisionMode = "replace";
 					child.___setImpl(freshWrapper ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper) : fresh, moduleID, false, true);
+					// The rebuilt wrapper the extraction took the impl from is off the tree from here on (#1236).
+					if (freshWrapper) dropLeafFileRefsSubtree(freshWrapper);
 					child.____slothletInternal.state.collisionMode = originalCollisionMode;
 				}
 				// Still hidden: the wrappers the refresh gave it count no more than the ones it replaced.
@@ -7669,6 +7676,8 @@ export class ApiManager extends ComponentBase {
 							// a defensive fallback that is never reached during reload.
 							implForReload = freshValue;
 						}
+						// The fresh wrapper the extraction took the impl from is off the tree from here on (#1236).
+						if (freshWrapper) dropLeafFileRefsSubtree(freshWrapper);
 
 						// Apply the reloaded impl in place. ___setImpl preserves the wrapper proxy
 						// reference and custom properties (vs setValueAtPath, which would replace the
@@ -7764,6 +7773,8 @@ export class ApiManager extends ComponentBase {
 				if (resolveWrapper(freshApi) !== null) {
 					const freshWrapper = resolveWrapper(freshApi);
 					implForReload = freshWrapper ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper) : /* v8 ignore next */ freshApi;
+					// The fresh wrapper the extraction took the impl from is off the tree from here on (#1236).
+					if (freshWrapper) dropLeafFileRefsSubtree(freshWrapper);
 				} else {
 					// freshApi is a plain object (named exports) or a function. A default-export leaf (a
 					// file's default, or a synthetic #117 function leaf) flattens to the build root, so
