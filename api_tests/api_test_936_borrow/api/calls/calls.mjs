@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:16:44-08:00 (1796851004)
+ *	@Last modified time: 2026-12-09T15:13:19-08:00 (1796857999)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -102,4 +102,89 @@ export function ping(v) {
 export function defineOn(target) {
 	Object.defineProperty(target, "x", { value: 58, configurable: false, writable: true, enumerable: true });
 	return target.x;
+}
+
+// ---- round 3 probes ----
+let bumps = 0;
+export function captureMore() {
+	const held = captured;
+	self.data.acc3 = {
+		set boom(value) {
+			held.data.cfg.b = (held.data.cfg.b ?? 0) + 1;
+			bumps++;
+			throw new Error("boom");
+		},
+		set viaSelf(value) {
+			self.data.cfg.s = value;
+			bumps++;
+		},
+		set other(value) {
+			held.store.set("o", value);
+			held.obj.x = value;
+			bumps++;
+		}
+	};
+	// a module Proxy with only a deleteProperty trap (default set honours the receiver)
+	self.data.prox3 = new Proxy(
+		{ k: 1 },
+		{
+			deleteProperty(target, key) {
+				held.data.cfg.pdel = (held.data.cfg.pdel ?? 0) + 1;
+				return Reflect.deleteProperty(target, key);
+			}
+		}
+	);
+	// a module Proxy whose traps refuse
+	self.data.prox4 = new Proxy(
+		{},
+		{
+			set() {
+				bumps++;
+				return false;
+			},
+			defineProperty() {
+				bumps++;
+				return false;
+			},
+			deleteProperty() {
+				bumps++;
+				return false;
+			}
+		}
+	);
+	// a module Proxy over a node itself
+	self.data.prox5 = new Proxy(held.obj2, {
+		set(target, key, value) {
+			bumps++;
+			return Reflect.set(target, key, value);
+		}
+	});
+	const rev = Proxy.revocable({ r: 1 }, {});
+	self.data.prox6 = rev.proxy;
+	captured.revoke = rev.revoke;
+	return true;
+}
+export function getBumps() {
+	return bumps;
+}
+export function revoke() {
+	captured.revoke();
+	return true;
+}
+export function sameAsSelf(p, key) {
+	return [p === self.data[key], p === captured.data[key]];
+}
+export function writeVia(p, key, value) {
+	p[key] = value;
+	return p[key];
+}
+export function rootSelf() {
+	return self.data.cfg.n;
+}
+export function throwing() {
+	throw new Error("rg-throw");
+}
+export async function asyncWrite() {
+	captured.obj2.ag = (captured.obj2.ag ?? 0) + 1;
+	return captured.obj2.ag;
 }

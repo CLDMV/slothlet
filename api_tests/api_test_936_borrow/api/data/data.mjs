@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T11:14:51-08:00 (1796843691)
+ *	@Last modified time: 2026-12-09T15:13:19-08:00 (1796857999)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -47,5 +47,18 @@ export const gen = {
 	*g() {
 		yield 1;
 		yield 2;
+	}
+};
+
+const hidden = { v: 0 };
+export const gen2 = {
+	*objs() {
+		yield hidden;
+	},
+	obj() {
+		return hidden;
+	},
+	peek() {
+		return hidden.v;
 	}
 };

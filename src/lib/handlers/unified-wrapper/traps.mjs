@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:35:31-08:00 (1796816131)
+ *	@Last modified time: 2026-12-09T15:17:58-08:00 (1796858278)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3993,13 +3993,20 @@ export function TrapsLayer(Base) {
 						// a version dispatcher's traps — mirrors ___adoptImplChildren's proxy skip).
 						const inBuild = wrapper.____slothlet.____buildDepth > 0;
 						const stored = inBuild ? value : wrapper.___wrapOnSet(prop, value);
-						Objects.defineProperty(wrapper, prop, {
-							__proto__: null,
-							value: stored,
-							writable: false,
-							enumerable: true,
-							configurable: true
-						});
+						// A member defined `configurable: false` keeps its attributes: a writable one takes the new value where it
+						// stands, a read-only one refuses the write, as on an object (#936).
+						const fixedHere = Objects.getOwnPropertyDescriptor(wrapper, prop);
+						if (fixedHere !== undefined && !fixedHere.configurable) {
+							if (!("value" in fixedHere) || !fixedHere.writable) return false;
+							if (!Reflect.defineProperty(wrapper, prop, { __proto__: null, value: stored })) return false;
+						} else
+							Objects.defineProperty(wrapper, prop, {
+								__proto__: null,
+								value: stored,
+								writable: false,
+								enumerable: true,
+								configurable: true
+							});
 						if (runTreeNode) markRunTreeHeld(wrapper, prop);
 						// Remember a genuine user assignment by key, so adopting a (re)materialized impl never mistakes
 						// it for a stale module child and clears it (#543). Build-time scaffolding is not recorded.

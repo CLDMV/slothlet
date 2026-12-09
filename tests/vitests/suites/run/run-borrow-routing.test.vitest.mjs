@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:24:28-08:00 (1796851468)
+ *	@Last modified time: 2026-12-09T15:21:00-08:00 (1796858460)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -81,6 +81,7 @@ async function scenario(cfg, variant, sc) {
 	const api = await slothlet({ base: BASE, mode: cfg.mode, runtime: cfg.runtime, silent: true });
 	try {
 		await api.calls.capture();
+		await api.calls.captureMore();
 		let started;
 		const startedP = new Promise((resolve) => (started = resolve));
 		let release;
@@ -94,7 +95,7 @@ async function scenario(cfg, variant, sc) {
 			await gate;
 			const ev = (src) => safe(() => api.calls.evalCold(src));
 			return safe(async () => {
-				const got = await sc.inRun({ api, view, ev });
+				const got = await sc.inRun({ api, view, ev, variant });
 				try {
 					return JSON.parse(JSON.stringify(got ?? null));
 				} catch (error) {
@@ -524,6 +525,179 @@ Object.assign(SCENARIOS, {
 	}
 });
 
+// R3: the review's third round (#936): what a run holds as its own, the host's Proxy, and nested runs. Each row also has the
+// answers the run reads and what the instance holds after the run compared with an owned run, in the four configurations.
+const nested = (api, fn) => api.slothlet.context.run.self({}, fn);
+Object.assign(SCENARIOS, {
+	// rows 1 and 1b: a getter the run holds (defined by the host, or by self) writes a node a module captured; it stays in the run
+	"R3-1 folder getter defined by the host": {
+		inRun: async ({ api, ev, view }) => (
+			Object.defineProperty(api.data, "fg", { get: () => api.calls.writeRoot(), configurable: true, enumerable: true }),
+			[
+				await view.data.fg,
+				await api.data.fg,
+				await ev("self.data.fg"),
+				await ev("self.data.obj2.rg ?? null"),
+				await ev("cap.obj2.rg ?? null"),
+				api.data.obj2.rg ?? null
+			]
+		),
+		after: (api) => [api.data.obj2.rg ?? null, "fg" in api.data]
+	},
+	"R3-1b folder getter defined by self, writes a captured node": {
+		inRun: async ({ api, ev }) => [
+			await ev(
+				"(Object.defineProperty(self.data, 'fg2', { get() { cap.obj2.f2 = (cap.obj2.f2 ?? 0) + 1; return cap.obj2.f2 }, configurable: true }), [self.data.fg2, cap.data.fg2, self.data.obj2.f2])"
+			),
+			api.data.fg2 ?? null,
+			api.data.obj2.f2 ?? null
+		],
+		after: (api) => [api.data.obj2.f2 ?? null, "fg2" in api.data]
+	},
+	// rows 2, 3, 5: the Proxy the host is handed for a module's own
+	"R3-2 the host's Proxy is one object": {
+		inRun: async ({ api }) => [
+			api.data.prox2 === api.data.prox2,
+			api.data.prox3 === api.data.prox3,
+			typeof api.data.prox2,
+			globalThis.__isProxy(api.data.prox2)
+		]
+	},
+	"R3-3 the host's Proxy handed to module code": {
+		inRun: async ({ api, ev }) => [
+			await api.calls.sameAsSelf(api.data.prox2, "prox2"),
+			await api.calls.writeVia(api.data.prox2, "k", 9),
+			api.data.prox2.k ?? null,
+			await ev("self.data.prox2.k ?? null"),
+			await ev("self.data.cfg.ps ?? null"),
+			api.data.cfg.ps ?? null
+		],
+		after: (api) => [api.data.cfg.ps ?? null, api.data.prox2.k ?? null]
+	},
+	"R3-5 Reflect.set with another receiver on a module Proxy": {
+		inRun: async ({ api, ev }) => {
+			const receiver = {};
+			return [
+				Reflect.set(api.data.prox3, "q", 4, receiver),
+				receiver.q ?? null,
+				api.data.prox3.q ?? null,
+				await ev("self.data.prox3.q ?? null")
+			];
+		},
+		after: (api) => api.data.prox3.q ?? null
+	},
+	// row 4: the trap runs once, and the run reads what it wrote through a node the module captured
+	"R3-4 host write through a module Proxy over a node": {
+		inRun: async ({ api, ev }) => (
+			(api.data.prox5.pz = 3),
+			[
+				api.data.prox5.pz ?? null,
+				await ev("self.data.obj2.pz ?? null"),
+				await ev("cap.obj2.pz ?? null"),
+				api.data.obj2.pz ?? null,
+				await api.calls.getBumps()
+			]
+		),
+		after: async (api) => [api.data.obj2.pz ?? null, await api.calls.getBumps()]
+	},
+	"R3-4b host write through a module Proxy that counts in a node": {
+		inRun: async ({ api, ev }) => {
+			api.data.prox2.k = 4;
+			return [api.data.prox2.k ?? null, api.data.cfg.ps ?? null, await ev("self.data.cfg.ps ?? null")];
+		},
+		after: (api) => [api.data.cfg.ps ?? null, api.data.prox2.k ?? null]
+	},
+	// row 6: a run opened in the borrowing one forks its own tree, and the host writes there or in a run opened under it
+	"R3-6 middle run forks its own tree": {
+		inRun: ({ api, view }) =>
+			nested(api, async (inner2) => {
+				await api.slothlet.api.add("extra2", EXTRA);
+				return nested(api, async (inner3) => {
+					api.data.cfg.n = 5;
+					inner3.data.obj.x = 6;
+					return [
+						api.data.cfg.n,
+						inner3.data.cfg.n,
+						inner2.data.cfg.n,
+						view.data.cfg.n,
+						inner3.data.obj.x,
+						inner2.data.obj.x,
+						view.data.obj.x,
+						await api.calls.getSelfN()
+					];
+				});
+			}),
+		after: (api) => [api.data.cfg.n, api.data.obj.x]
+	},
+	"R3-6b the host writes in the middle run that forked": {
+		inRun: ({ api, view }) =>
+			nested(api, async (inner2) => {
+				await api.slothlet.api.add("extra2", EXTRA);
+				api.data.cfg.n = 5;
+				api.data.acc2.put2 = 1;
+				return [
+					api.data.cfg.n,
+					inner2.data.cfg.n,
+					view.data.cfg.n,
+					await api.calls.getSelfN(),
+					api.data.cfg.cnt ?? null,
+					await api.calls.getNoted()
+				];
+			}),
+		after: async (api) => [api.data.cfg.n, api.data.cfg.cnt ?? null, await api.calls.getNoted()]
+	},
+	// row 7: a nested run borrows the key its parent borrows; the setter runs once and the parent sees the writes
+	"R3-7 nested run borrows the key the parent borrows": {
+		inRun: ({ api, view, variant }) =>
+			nested(api, async (inner) => {
+				await api.slothlet.api.add("extra2", EXTRA);
+				if (variant === "borrow") borrowKeys(inner, ["data"]);
+				inner.data.cfg.n = 5;
+				api.data.obj.x = 6;
+				api.data.acc2.put2 = 1;
+				return [
+					inner.data.cfg.n,
+					view.data.cfg.n,
+					api.data.cfg.n,
+					inner.data.obj.x,
+					view.data.obj.x,
+					api.data.obj.x,
+					await api.calls.getSelfN(),
+					api.data.cfg.cnt ?? null,
+					await api.calls.getNoted()
+				];
+			}),
+		after: async (api) => [api.data.cfg.n, api.data.obj.x, api.data.cfg.cnt ?? null, await api.calls.getNoted()]
+	},
+	// row 8: three runs deep, the host's setter and Proxy
+	"R3-8 three runs deep, the host's setter and Proxy": {
+		inRun: ({ api, view }) =>
+			nested(api, () =>
+				nested(api, async (inner3) => {
+					api.data.acc2.put2 = 1;
+					api.data.prox2.k = 4;
+					return [
+						inner3.data.cfg.cnt ?? null,
+						view.data.cfg.cnt ?? null,
+						await api.calls.getNoted(),
+						api.data.cfg.ps ?? null,
+						view.data.prox2.k ?? null
+					];
+				})
+			),
+		after: async (api) => [api.data.cfg.cnt ?? null, await api.calls.getNoted(), api.data.cfg.ps ?? null, api.data.prox2.k ?? null]
+	},
+	// row 9: a read-only member the run fixed answers a plain read, and refuses a write as an object does
+	"R3-9 fixed read-only member: write, then read": {
+		inRun: ({ ev }) =>
+			ev(
+				"(() => { 'use strict'; Object.defineProperty(self.data.obj2, 'nc', { value: 1, configurable: false, writable: false, enumerable: true }); let w; try { self.data.obj2.nc = 2; w = 'wrote' } catch (e) { w = e.name } return [self.data.obj2.nc, w, Object.getOwnPropertyDescriptor(self.data.obj2, 'nc').writable, cap.obj2.nc ?? null] })()"
+			),
+		after: (api) => api.data.obj2.nc ?? null,
+		expected: [1, "TypeError", false, 1]
+	}
+});
+
 const answers = new Map();
 const knownRows = new Set();
 async function expectedFor(cfg, name, sc) {
@@ -660,5 +834,148 @@ describe("the registry of borrowed keys (#936, stage 1a)", () => {
 				setTreeBorrow(before);
 			}
 		}, 60000);
+	}
+});
+
+/**
+ * The states a run's own answers are checked in: the switch off or on, the run with no tree of its own yet or with one, and
+ * with its keys borrowed.
+ * @type {Array<{label: string, on: boolean, tree: boolean, borrow: boolean}>}
+ */
+const STATES = [
+	{ label: "switch off, no tree yet", on: false, tree: false, borrow: false },
+	{ label: "switch off, own tree", on: false, tree: true, borrow: false },
+	{ label: "switch on, no tree yet", on: true, tree: false, borrow: false },
+	{ label: "switch on, keys borrowed", on: true, tree: true, borrow: true }
+];
+
+/**
+ * Run `body` in a run of a fresh instance, in one of the {@link STATES}, and read what the instance holds after.
+ * @param {{mode: string, runtime: string}} cfg - The configuration.
+ * @param {object} state - One of the states.
+ * @param {function(object): *} body - The run's code: `{ api, view, ev }`.
+ * @param {function(object): *} [after] - What to read of the instance after the run.
+ * @returns {Promise<{out: *, post: *}>} The answers.
+ */
+async function inState(cfg, state, body, after) {
+	const before = setTreeBorrow(state.on);
+	const api = await slothlet({ base: BASE, mode: cfg.mode, runtime: cfg.runtime, silent: true });
+	try {
+		await api.calls.capture();
+		const out = await api.slothlet.context.run.self({}, async (view) => {
+			if (state.tree) await api.slothlet.api.add("extra", EXTRA);
+			if (state.borrow) borrowKeys(view, BORROW);
+			const ev = (src) => safe(() => api.calls.evalCold(src));
+			return safe(async () => JSON.parse(JSON.stringify((await body({ api, view, ev })) ?? null)));
+		});
+		return { out, post: after ? await safe(() => after(api)) : null };
+	} finally {
+		await api.shutdown();
+		setTreeBorrow(before);
+	}
+}
+
+const FIXED_WRITABLE = "{ value: 57, configurable: false, writable: true, enumerable: true }";
+const FIXED_READ_ONLY = "{ value: 57, configurable: false, writable: false, enumerable: true }";
+
+describe("what a run's own definitions and generators answer as plain JS does, switch off and on (#936)", () => {
+	for (const cfg of CONFIGS) {
+		for (const state of STATES) {
+			const at = `${cfg.mode}/${cfg.runtime} (${state.label})`;
+			// A generator's value is handed to a run as a call's result is: a write to it stays in the run.
+			if (!state.tree) {
+				it(`${at}: an object a generator yields is the run's own, as one a call returns`, async () => {
+					const { out, post } = await inState(
+						cfg,
+						state,
+						({ ev }) =>
+							ev(
+								"(() => { let seen; for (const o of self.data.gen2.objs()) { o.v = 2; seen = o.v } return [seen, self.data.gen2.peek()] })()"
+							),
+						(api) => api.data.gen2.peek()
+					);
+					expect(post).toBe(0);
+					// A lazy node answers a generator method of an object it holds as no function before the run has a tree (existing).
+					if (cfg.mode === "eager") expect(out).toEqual([2, 0]);
+				}, 60000);
+				it(`${at}: an object a generator yields through the run's view stays in the run`, async () => {
+					const { out, post } = await inState(
+						cfg,
+						state,
+						({ view }) => {
+							let seen;
+							for (const o of view.data.gen2.objs()) {
+								o.v = 3;
+								seen = o.v;
+							}
+							return [seen, view.data.gen2.peek()];
+						},
+						(api) => api.data.gen2.peek()
+					);
+					expect(post).toBe(0);
+					if (cfg.mode === "eager") expect(out).toEqual([3, 0]);
+				}, 60000);
+			}
+			it(`${at}: a member fixed read-only refuses a write and a definition, and reads as defined`, async () => {
+				const { out, post } = await inState(
+					cfg,
+					state,
+					({ ev }) =>
+						ev(
+							`(() => { Object.defineProperty(self.data.obj, 'x', ${FIXED_READ_ONLY}); let r = Reflect.set(self.data.obj, 'x', 61); let d = Reflect.defineProperty(self.data.obj, 'x', { value: 62 }); return [r, d, self.data.obj.x, Object.getOwnPropertyDescriptor(self.data.obj, 'x').value, Object.isFrozen(self.data.obj)] })()`
+						),
+					(api) => api.data.obj.x
+				);
+				expect(out).toEqual([false, false, 57, 57, false]);
+				expect(post).toBe(0);
+			}, 60000);
+			it(`${at}: a member fixed read-only reads as defined through the run's view`, async () => {
+				const { out } = await inState(cfg, state, ({ view }) => {
+					Object.defineProperty(view.data.obj2, "nc", { value: 1, configurable: false, writable: false, enumerable: true });
+					return [view.data.obj2.nc, Reflect.set(view.data.obj2, "nc", 2), view.data.obj2.nc];
+				});
+				expect(out).toEqual([1, false, 1]);
+			}, 60000);
+			it(`${at}: a member fixed writable takes the write`, async () => {
+				const { out, post } = await inState(
+					cfg,
+					state,
+					({ ev }) =>
+						ev(
+							`(Object.defineProperty(self.data.obj, 'x', ${FIXED_WRITABLE}), self.data.obj.x = 60, [self.data.obj.x, Object.getOwnPropertyDescriptor(self.data.obj, 'x').value])`
+						),
+					(api) => api.data.obj.x
+				);
+				expect(out).toEqual([60, 60]);
+				expect(post).toBe(0);
+			}, 60000);
+			// A fixed accessor refuses another definition and keeps the getter it has (a run that owns its tree answers the
+			// definition of a fixed accessor with an error, as the instance's own nodes do).
+			if (!state.tree || state.borrow) {
+				it(`${at}: a refused redefinition of a fixed accessor leaves the getter as it was`, async () => {
+					const { out, post } = await inState(
+						cfg,
+						state,
+						({ view }) => {
+							const named = (fn) => {
+								try {
+									return fn();
+								} catch (error) {
+									return "THROW:" + error.name;
+								}
+							};
+							return [
+								named(() => (Object.defineProperty(view.data.obj, "ax", { get: () => 8, configurable: false }), view.data.obj.ax)),
+								named(() => (Object.defineProperty(view.data.obj, "ax", { get: () => 9 }), "redefined")),
+								named(() => view.data.obj.ax)
+							];
+						},
+						(api) => api.data.obj.ax ?? null
+					);
+					expect(out).toEqual([8, "THROW:TypeError", 8]);
+					expect(post ?? null).toBeNull();
+				}, 60000);
+			}
+		}
 	}
 });

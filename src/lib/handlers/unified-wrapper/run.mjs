@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:21:15-08:00 (1796851275)
+ *	@Last modified time: 2026-12-09T15:17:58-08:00 (1796858278)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -301,6 +301,9 @@ function takeRunWrite(node, prop) {
  * @internal
  */
 function runViewAccessor(accessor, half, receiver, args, attribute = true) {
+	// An accessor is code of its own, not the view reading through a node (#936).
+	if (accessor.wrapper.____slothlet._borrowers !== 0)
+		return treeBorrow.outside(() => accessor.wrapper.___runAccessor(half, receiver, args, attribute));
 	return accessor.wrapper.___runAccessor(half, receiver, args, attribute);
 }
 
@@ -568,6 +571,16 @@ let VIEW_TRAP_DEPTH = 0;
 let VIEW_PASS = null;
 
 /**
+ * The intrinsic prototypes holding a generator's and an async generator's `next`, `return` and `throw`.
+ * @type {{generator: object, asyncGenerator: object}}
+ * @private
+ */
+const GENERATOR_STEPS = {
+	generator: Objects.getPrototypeOf(function* () {}).prototype,
+	asyncGenerator: Objects.getPrototypeOf(async function* () {}).prototype
+};
+
+/**
  * The top-level key of an api path.
  * @param {unknown} apiPath - The path (a derived getter may give anything else).
  * @returns {string|null} The first segment, or null for the root or a non-path.
@@ -619,6 +632,8 @@ function borrowAnswersAsItself(slothlet, wrapper, internal) {
  * borrow the key.
  * @param {object} slothlet - The instance.
  * @param {string} key - The top-level key.
+ * @param {boolean} [host=false] - Whether the host reaches the key through `api`: the view is the one whose changes are the host's,
+ *   taken from the run that holds the key (see {@link holderOf}).
  * @returns {object|undefined} The view.
  * @private
  */
@@ -628,8 +643,48 @@ function borrowStart(slothlet, key, host = false) {
 	let run = runningRecord(slothlet)[RUN_SELF];
 	// A run nested in the borrowing one inherits the keys it borrows and holds none itself: the host's read and write are the
 	// run's that owns the key (the nested run reads through it).
-	if (host) while (run !== undefined && run !== null && !SetMethods.has(run.borrowed, key)) run = run.parent;
+	if (host) run = holderOf(run, key);
 	return run === undefined || run === null ? undefined : host ? run.borrowHostView(key) : run.borrowView(key);
+}
+
+/**
+ * The run that holds a top-level key for the code running in a run (#936): the run itself or the nearest of its parents that
+ * holds the key, whether it borrows it or owns it. A run that has no tree of its own holds nothing (it reads its parent's),
+ * a run with a tree of its own holds every key it does not borrow.
+ * @param {object|undefined|null} from - The run's state.
+ * @param {string} key - The top-level key.
+ * @returns {object|undefined} The run's state when it borrows the key, undefined when the nearest holder owns it.
+ * @private
+ */
+function holderOf(from, key) {
+	for (let run = from; run !== undefined && run !== null; run = run.parent) {
+		if (SetMethods.has(run.borrowed, key)) return run;
+		if (run.forked) return undefined;
+	}
+	return undefined;
+}
+
+/**
+ * Whether the key a view of `own` stands under is borrowed by whoever holds it for the code running now (see {@link holderOf}):
+ * a run opened under `own` that owns the key reads and changes its own copy, though `own` borrows it. Code running outside
+ * `own` and the runs under it reads as `own` does.
+ * @param {object} slothlet - The instance.
+ * @param {object} own - The run the view is of.
+ * @param {string} key - The top-level key.
+ * @returns {boolean} Whether it is borrowed.
+ * @private
+ */
+function keyBorrowed(slothlet, own, key) {
+	if (slothlet._borrowers === 0) return false;
+	const record = runningRecord(slothlet);
+	let underOwn = false;
+	for (let run = record === null ? undefined : record[RUN_SELF]; run !== undefined && run !== null; run = run.parent) {
+		if (run === own) {
+			underOwn = true;
+			break;
+		}
+	}
+	return underOwn ? holderOf(record[RUN_SELF], key) !== undefined : SetMethods.has(own.borrowed, key);
 }
 
 /**
@@ -645,6 +700,27 @@ function borrowedByReader(wrapper) {
 	const top = topKeyOfPath(internal.apiPath);
 	return top !== null && MapMethods.get(borrowed, top) === internal.epoch;
 }
+
+/**
+ * The instance's node behind what a view reads through: a run opened in the borrowing run reads through its parent's view,
+ * which reads through the node (#936).
+ * @param {*} real - What a view reads through.
+ * @returns {*} The node.
+ * @private
+ */
+function instanceNodeOf(real) {
+	let raw = unwrapSelfView(real);
+	while (raw !== null && typeof raw === "object" && WeakMapMethods.has(RUN_VIEW_REALS, raw))
+		raw = unwrapSelfView(WeakMapMethods.get(RUN_VIEW_REALS, raw));
+	return raw;
+}
+
+/**
+ * Each view of a borrowed node → what it does to keep a change another run made there, as made (see `recordUp`).
+ * @type {WeakMap<object, Function>}
+ * @private
+ */
+const VIEW_RECORDERS = new WeakMap();
 
 treeBorrow.borrow = (view, keys) => WeakMapMethods.get(RUN_OF_VIEW, view).borrow(keys);
 treeBorrow.answers = borrowAnswersAsItself;
@@ -685,6 +761,63 @@ treeBorrow.outside = outsideViewTrap;
 
 // The host's `api` root read of a key the run borrows is the run's view of it.
 treeBorrow.startHost = (slothlet, key) => (hostOnInstance(slothlet, rootGate(slothlet)) ? borrowStart(slothlet, key, true) : undefined);
+
+/**
+ * The run whose Proxy the host is changing through now (see {@link mirrorHostChange}), the instance's
+ * own context being no run's.
+ * @type {object|null}
+ * @private
+ */
+let HOST_RUN = null;
+
+/**
+ * Whether a change is being kept in a run from a change made on a node of the instance's (see {@link mirrorHostChange}).
+ * @type {boolean}
+ * @private
+ */
+let MIRRORING = false;
+
+/**
+ * Keep in a run the change a module's own Proxy made on a node the run borrows while the host wrote through it: the trap
+ * of the Proxy runs once on the instance, and writes a node the module captured. A run that owns its tree has the change
+ * mirrored into it as the host's change goes (see `hostChange`); a node the run borrows is the instance's own, so the run
+ * keeps the change in its own record, as a change the host's view makes there. Only the writes of the trap are kept: a
+ * setter the host reached on a node runs on the instance alone, as it does for a run that owns its tree.
+ * @param {object} wrapper - The node the change was made on.
+ * @param {string} trap - The trap: `set`, `defineProperty` or `deleteProperty`.
+ * @param {string|symbol} prop - The member.
+ * @param {*} given - The value or the descriptor.
+ * @returns {void}
+ * @internal
+ */
+function mirrorHostChange(wrapper, trap, prop, given) {
+	if (HOST_CHANGE_DEPTH === 0 || MIRRORING || VIEW_TRAP_DEPTH !== 0 || runShared.RUN_WRITE !== null) return;
+	if (trap !== "set" && trap !== "defineProperty" && trap !== "deleteProperty") return;
+	if (HOST_RUN === null) return;
+	const internal = wrapper.____slothletInternal;
+	const apiPath = internal.apiPath;
+	const top = topKeyOfPath(apiPath);
+	if (top === null || StringMethods.includes(apiPath, "Symbol(")) return;
+	// The run the host's change was made in, or the nearest of its parents that borrows the key, and the node it borrows there.
+	const run = holderOf(HOST_RUN, top);
+	if (run === undefined || MapMethods.get(run.epochs, top) !== internal.epoch) return;
+	let view = run.borrowHostView(top);
+	const rest = StringMethods.slice(apiPath, top.length + 1);
+	const segments = rest === "" ? [] : splitText(rest, ".");
+	MIRRORING = true;
+	try {
+		for (let index = 0; index < segments.length; index++) {
+			view = view[segments[index]];
+			if (view === null || (typeof view !== "object" && typeof view !== "function")) return;
+		}
+		if (trap === "set") Reflect.set(view, prop, given);
+		else if (trap === "defineProperty") Reflect.defineProperty(view, prop, given);
+		else Reflect.deleteProperty(view, prop);
+	} finally {
+		MIRRORING = false;
+	}
+}
+treeBorrow.mirror = mirrorHostChange;
 
 /**
  * A run view's proxy handler, each trap but a call counted in {@link VIEW_TRAP_DEPTH} while it runs: the view reads
@@ -3321,11 +3454,12 @@ function borrowHostWriter(real) {
  * {@link borrowHostWriter} for a gate given: a node's wrapper, or the root's gate for a read of the api root's own member.
  * @param {object} slothlet - The instance.
  * @param {object} wrapper - The gate.
+ * @param {number} [depth=1] - How deep in the view's traps the code is: 1 inside one, 0 for code a Proxy handed to the host runs.
  * @returns {boolean} Whether the host makes it.
  * @private
  */
-function borrowHostGate(slothlet, wrapper) {
-	if (VIEW_TRAP_DEPTH !== 1 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
+function borrowHostGate(slothlet, wrapper, depth = 1) {
+	if (VIEW_TRAP_DEPTH !== depth || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return false;
 	const record = runningRecord(slothlet);
 	if (record === null || record.frameworkOps > 0) return false;
@@ -3415,8 +3549,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// object `new` made through a view → the run's view of it (see constructedView)
 		instances: new WeakMap(),
 		forked: false,
+		// generator object a call returned → the generator the run steps (see generatorResult)
+		generators: new WeakMap(),
+		// module Proxy → what the host is handed for it (see borrowedHostProxy)
+		hostProxies: new WeakMap(),
 		// The top keys the run's tree borrows (#936); each answers as before the run had a tree of its own.
 		borrowed: new Set(),
+		// Each key it borrows with the epoch of the node the run's tree holds there.
+		epochs: new Map(),
 		parent: WeakMapMethods.get(RUN_OF_VIEW, parentSelf) ?? null
 	};
 	/**
@@ -3595,7 +3735,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	const makeView = (parts, real, local, host = false) => {
 		const key = keyOf(parts);
 		// A view under a key the run borrows (#936) reads as a view of a run with no tree of its own does.
-		const borrowedHere = () => parts.length !== 0 && SetMethods.has(run.borrowed, parts[0]);
+		const borrowedHere = () => parts.length !== 0 && keyBorrowed(slothlet, run, parts[0]);
 		const viewForked = () => run.forked && !borrowedHere();
 		const atRoot = parts.length === 0 && real === parentSelf;
 		const atInstanceRoot = atRoot && !WeakMapMethods.has(RUN_OF_VIEW, parentSelf);
@@ -3980,33 +4120,51 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		};
 		const hostOfBorrowed = (prop) =>
 			atInstanceRoot
-				? SetMethods.has(run.borrowed, prop) && borrowHostGate(slothlet, rootGate(slothlet))
+				? keyBorrowed(slothlet, run, prop) && borrowHostGate(slothlet, rootGate(slothlet))
 				: !forked() && borrowedHere() && hostWritesHere();
 		/**
-		 * What the host is handed for a module's own Proxy a borrowed key holds: the run's view of it, whose set, definition and
-		 * deletion are made on the instance's first, as the host's own change (running the module's trap once there), then on the
-		 * run's view, as the host's change reaches a tree the run owns.
+		 * What the host is handed for a module's own Proxy a borrowed key holds (one for the Proxy and the run): its run's view,
+		 * whose set, definition and deletion the host makes on the instance's Proxy once, running the module's trap there as the
+		 * host's own change. Reads, and every change module code makes through it, are the run's view's.
 		 * @param {object} original - The Proxy the node holds.
 		 * @param {object} viewed - The run's view of it.
+		 * @param {string} topKey - The top-level key of the node that holds it.
 		 * @returns {object} What the host is handed.
 		 */
-		const borrowedHostProxy = (original, viewed) => {
+		const borrowedHostProxy = (original, viewed, topKey) => {
+			const known = WeakMapMethods.get(run.hostProxies, original);
+			if (known !== undefined) return known;
 			const onInstance = (change) => {
 				HOST_CHANGE_DEPTH++;
+				const hostRun = HOST_RUN;
+				HOST_RUN = run;
 				try {
 					return asInstance(slothlet, change);
 				} finally {
+					HOST_RUN = hostRun;
 					HOST_CHANGE_DEPTH--;
 				}
 			};
-			return new NativeProxy(viewed, {
-				set: (target, key, given, receiver) =>
-					onInstance(() => Reflect.set(original, key, given)) &&
-					Reflect.set(target, key, given, receiver === undefined ? target : receiver),
+			// Whether the one changing through the Proxy is the host: it is handed to module code as well, which changes the run's
+			// view alone, as the same change through the run's own `self` does.
+			const hostNow = () => {
+				const top = nodeWrapperOf(Reflect.getOwnPropertyDescriptor(slothlet[INSTANCE_FIELD]("api"), topKey)?.value);
+				return top !== null && borrowHostGate(slothlet, top, 0);
+			};
+			const held = new NativeProxy(viewed, {
+				set: (target, key, given, receiver) => {
+					if (!hostNow()) return Reflect.set(target, key, given, receiver === undefined ? target : receiver);
+					// A receiver of another object takes the write as on any Proxy without a trap of its own: made once, with it.
+					if (receiver !== held && receiver !== undefined) return onInstance(() => Reflect.set(original, key, given, receiver));
+					return onInstance(() => Reflect.set(original, key, given));
+				},
 				defineProperty: (target, key, descriptor) =>
-					onInstance(() => Reflect.defineProperty(original, key, descriptor)) && Reflect.defineProperty(target, key, descriptor),
-				deleteProperty: (target, key) => onInstance(() => Reflect.deleteProperty(original, key)) && Reflect.deleteProperty(target, key)
+					hostNow() ? onInstance(() => Reflect.defineProperty(original, key, descriptor)) : Reflect.defineProperty(target, key, descriptor),
+				deleteProperty: (target, key) =>
+					hostNow() ? onInstance(() => Reflect.deleteProperty(original, key)) : Reflect.deleteProperty(target, key)
 			});
+			WeakMapMethods.set(run.hostProxies, original, held);
+			return held;
 		};
 		const handOut = (prop, value, childLocal) => {
 			const member = value !== null && (typeof value === "object" || typeof value === "function");
@@ -4051,12 +4209,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				// A stand-in, or a crossing view, of an ordinary object of a module's reads the object as the run does, and
 				// what is written through it stays in the run (#1122).
-				if (typeof value === "object" && util.types.isProxy(value)) {
+				if ((typeof value === "object" || (host && typeof value === "function")) && util.types.isProxy(value)) {
 					const viewed = runProxyView(snap, value);
 					// The host's change through a module's own Proxy of a key the run borrows (#936) reaches the instance's, as
 					// the host's change through api does, and is made on the run's as well.
 					if (host && typeof prop === "string" && !isApiNode(value) && !WeakMapMethods.has(RUN_OF_VIEW, value) && hostOfBorrowed(prop))
-						return borrowedHostProxy(value, viewed);
+						return borrowedHostProxy(value, viewed, parts.length === 0 ? prop : parts[0]);
 					if (viewed !== value) return viewed;
 				}
 			}
@@ -4114,6 +4272,39 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null ? ownCopy(snap, value) : value;
 		};
 		/**
+		 * A generator object a call returned, as the run is handed it (#936): a generator of the same kind and prototype whose
+		 * every step is the original's, each value it yields or returns handed to the run as a call's result is. The same one
+		 * for the same generator every time.
+		 * @param {object} original - The generator object.
+		 * @returns {object} The generator the run steps.
+		 */
+		const generatorResult = (original) => {
+			const existing = WeakMapMethods.get(run.generators, original);
+			if (existing !== undefined) return existing;
+			const isAsync = FunctionMethods.call(PrototypeFunctions.Object.isPrototypeOf, GENERATOR_STEPS.asyncGenerator, original);
+			const steps = isAsync ? GENERATOR_STEPS.asyncGenerator : GENERATOR_STEPS.generator;
+			const handed = (given) =>
+				given !== null && typeof given === "object" && Reflect.ownKeys(given).length === 2 && "done" in given && "value" in given
+					? { value: runResult(given.value), done: given.done }
+					: given;
+			const step = (name) => (value) => {
+				const result = Reflect.apply(steps[name], original, [value]);
+				return isAsync ? ownThen(result, handed) : handed(result);
+			};
+			const driver = { next: step("next"), return: step("return"), throw: step("throw") };
+			driver[isAsync ? Symbol.asyncIterator : Symbol.iterator] = () => driver;
+			const standIn = isAsync
+				? (async function* () {
+						return yield* driver;
+					})()
+				: (function* () {
+						return yield* driver;
+					})();
+			Reflect.setPrototypeOf(standIn, Reflect.getPrototypeOf(original));
+			WeakMapMethods.set(run.generators, original, standIn);
+			return standIn;
+		};
+		/**
 		 * What a call through the view hands back, as the run is handed it: an object the function returned as itself (one
 		 * its module keeps, say) is the run's view of it, read as of the run's start, and a built-in the run's own copy.
 		 * Nodes, views and shared live objects are handed back as they are.
@@ -4125,8 +4316,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// An outer run's view of an object it returned is read as this run reads that object.
 			if (isRawRunView(result)) return handOutRaw(snap, result);
 			if (isApiNode(result) || WeakMapMethods.has(RUN_OF_VIEW, result) || util.types.isProxy(result)) return result;
-			// A generator object works only on itself: a stand-in of it has no generator state to step (#936).
-			if (util.types.isGeneratorObject(result)) return result;
+			// A generator hands the run what it yields as a call hands it what it returns (#936).
+			if (util.types.isGeneratorObject(result)) return generatorResult(result);
 			// What an async call settles with is handed to the run as what it returns is.
 			if (util.types.isPromise(result)) return handOutSettled(snap, result, runResult);
 			return handOutRaw(snap, result);
@@ -4233,6 +4424,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (entry !== undefined) {
 				if (entry.op === "delete") return undefined;
 				if (entry.op === "define" && !("value" in entry.descriptor)) {
+					// While runs borrow nodes: the getter is the run's own, held to the member's path, and run as the node's module, as an
+					// accessor defined on a node is, outside the view's trap (#936). No node member is read: a getter the node holds
+					// at the same key would run as well.
+					if (slothlet._borrowers !== 0) {
+						const gate =
+							real === undefined || real === null || typeof prop !== "string"
+								? null
+								: atInstanceRoot
+									? rootGate(slothlet)
+									: nodeWrapperOf(real);
+						if (gate) enforceRead(gate, prop, undefined);
+						const getter = entry.descriptor.get;
+						if (typeof getter !== "function") return undefined;
+						return gate
+							? runViewAccessor({ wrapper: gate }, getter, receiver, [])
+							: treeBorrow.outside(Reflect.apply, getter, receiver, []);
+					}
 					gateShadow(prop, undefined);
 					return typeof entry.descriptor.get === "function" ? Reflect.apply(entry.descriptor.get, receiver, []) : undefined;
 				}
@@ -4317,7 +4525,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (typeof getter !== "function") return undefined;
 					return handOut(
 						prop,
-						getterCopy(prop, gate ? runViewAccessor({ wrapper: gate }, getter, receiver, []) : Reflect.apply(getter, receiver, [])),
+						getterCopy(
+							prop,
+							gate
+								? runViewAccessor({ wrapper: gate }, getter, receiver, [])
+								: slothlet._borrowers !== 0
+									? treeBorrow.outside(Reflect.apply, getter, receiver, [])
+									: Reflect.apply(getter, receiver, [])
+						),
 						local
 					);
 				} else if (!held.live) {
@@ -4420,6 +4635,30 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			});
 		};
 		/**
+		 * Whether a member the run fixed (see fixOnShell) takes a definition: the one an ordinary object holding it so takes.
+		 * Always true for a member the shell does not hold fixed.
+		 * @param {string|symbol} prop - The member.
+		 * @param {object} descriptor - The definition.
+		 * @returns {boolean} Whether it is taken.
+		 */
+		const fixedTakes = (prop, descriptor) => {
+			const held = Reflect.getOwnPropertyDescriptor(shell, prop);
+			if (held === undefined || held.configurable || descriptor === null || typeof descriptor !== "object") return true;
+			const probe = {};
+			Reflect.defineProperty(probe, prop, held);
+			return Reflect.defineProperty(probe, prop, descriptor);
+		};
+		/**
+		 * Whether a member the run fixed takes an assignment: not one fixed read-only, nor an accessor with no setter.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {boolean} Whether it does.
+		 */
+		const fixedTakesWrite = (prop) => {
+			const held = Reflect.getOwnPropertyDescriptor(shell, prop);
+			if (held === undefined || held.configurable) return true;
+			return "value" in held ? held.writable === true : typeof held.set === "function";
+		};
+		/**
 		 * Make a change through the view: on the node, checked by it and kept by the run.
 		 * @param {"set"|"define"|"delete"} op - The change.
 		 * @param {string|symbol} prop - The member.
@@ -4427,6 +4666,34 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const change = (op, prop, payload) => {
+			const done = changeHere(op, prop, payload);
+			// A run opened in a run that borrows the same node shares what it changes there: the parent keeps it too (#936).
+			if (done && run.parent !== null && slothlet._borrowers !== 0 && parts.length !== 0 && !forked() && borrowedHere())
+				recordUp(op, prop, payload);
+			return done;
+		};
+		/**
+		 * Keep a change made through this view in the runs it was opened under that borrow the same node: they read it as the run
+		 * does, as a nested run's change is read through its parent's tree when the run owns its tree. Nothing runs again: a setter
+		 * ran where the change was made.
+		 * @param {"set"|"define"|"delete"} op - The change.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} payload - The value or descriptor.
+		 * @returns {void}
+		 */
+		const recordUp = (op, prop, payload) => {
+			const top = parts[0];
+			const epoch = MapMethods.get(run.epochs, top);
+			for (let ancestor = run.parent; ancestor !== null && ancestor !== undefined; ancestor = ancestor.parent) {
+				if (!SetMethods.has(ancestor.borrowed, top) || MapMethods.get(ancestor.epochs, top) !== epoch) continue;
+				let at = ancestor.borrowHostView(top);
+				for (let index = 1; index < parts.length && at !== null && at !== undefined; index++) at = at[parts[index]];
+				const record =
+					at !== null && (typeof at === "object" || typeof at === "function") ? WeakMapMethods.get(VIEW_RECORDERS, at) : undefined;
+				if (record !== undefined) record(op, prop, payload);
+			}
+		};
+		const changeHere = (op, prop, payload) => {
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)
@@ -4438,13 +4705,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// the instance is the run's too.
 			let instanceMade = false;
 			if (host && !forked() && borrowedHere() && hostWritesHere()) {
-				const raw = unwrapSelfView(real);
+				const raw = instanceNodeOf(real);
+				// A node fronting a module's own Proxy: the Proxy's trap runs on the instance, and what it writes on the nodes it
+				// captured is kept by the run (see mirrorHostChange).
+				const holder = nodeWrapperOf(real);
+				const fronted = holder !== null && holder !== undefined && util.types.isProxy(holder.____slothletInternal.impl);
+				const hostRun = HOST_RUN;
+				if (fronted) HOST_RUN = run;
 				HOST_CHANGE_DEPTH++;
 				let done;
 				try {
 					done = asInstance(slothlet, () => apply(raw));
 				} finally {
 					HOST_CHANGE_DEPTH--;
+					HOST_RUN = hostRun;
 				}
 				if (!done) return false;
 				instanceMade = true;
@@ -4534,7 +4808,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return done;
 				};
 			}
-			// An outer run's view: the change goes through it, kept by this run.
+			// An outer run's view: the change goes through it, kept by this run. A change the host made on the instance already
+			// (#936) is only kept: the outer view would make it a second time, running a setter again.
+			if (instanceMade && WeakMapMethods.has(RUN_OF_VIEW, real)) {
+				const held = op === "set" ? Reflect.getOwnPropertyDescriptor(real, prop) : undefined;
+				if (held !== undefined && !("value" in held)) return true;
+				return sink(op === "set" ? { op, value: payload } : op === "define" ? { op, descriptor: { __proto__: null, ...payload } } : { op });
+			}
 			if (WeakMapMethods.has(RUN_OF_VIEW, real)) {
 				const previous = delegatedRunSink;
 				delegatedRunSink = sink;
@@ -4656,7 +4936,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// The host's prototype change or closing through a view of a key the run borrows (#936) reaches the instance's node,
 			// as the host's change through api does, and is kept by the run too (see change).
 			if (host && !forked() && borrowedHere() && borrowHostWriter(real)) {
-				const raw = unwrapSelfView(real);
+				const raw = instanceNodeOf(real);
 				HOST_CHANGE_DEPTH++;
 				let done;
 				try {
@@ -4925,7 +5205,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						}
 						// A key the run borrows (#936) is read at the root as before the run had a tree of its own: the run's own
 						// copy of a built-in, not a view of the node.
-						if (forked() && !(parts.length === 0 && typeof prop === "string" && SetMethods.has(run.borrowed, prop))) {
+						if (forked() && !(parts.length === 0 && typeof prop === "string" && keyBorrowed(slothlet, run, prop))) {
 							const node = current();
 							if (node === null || node === undefined) return undefined;
 							// A run opened in this one reads this run's root as of its start on it.
@@ -4966,6 +5246,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							Reflect.apply(ObjectProtoSetter, view, [value]);
 							return true;
 						}
+						// A member the run fixed read-only takes no assignment, as on an object: the write is refused, not made and
+						// then reported against the shell (#936).
+						if (!closed() && !fixedTakesWrite(prop)) return false;
 						return change("set", prop, value);
 					},
 					defineProperty(_t, prop, descriptor) {
@@ -4993,6 +5276,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								}
 							}
 						}
+						// A member the run fixed (`configurable: false`, held on the shell) takes only a definition an object would take
+						// there: a refused one changes nothing, so the view and what it reports stay as they were (#936).
+						if (!closed() && !fixedTakes(prop, descriptor)) return false;
 						// A value the run holds as its own (the run's copy of a built-in) is defined as it is: the definition
 						// is the run's own, and nothing of it reaches the instance — a member the node holds fixed with a
 						// value that stands for what it holds is answered by the first block above.
@@ -5267,6 +5553,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		WeakMapMethods.set(RUN_OF_VIEW, view, run);
 		WeakMapMethods.set(RUN_VIEW_NODE_CHANGES, view, (op, prototype, sink) => (forked() ? false : nodeChange(op, prototype, sink)));
 		registerRunView(view, real);
+		WeakMapMethods.set(VIEW_RECORDERS, view, (op, prop, payload) => makeChange(op, prop, payload, true));
 		return view;
 	};
 
@@ -5845,6 +6132,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (run.forked) {
 			// A tree built to replace the run's (a reload, a restart) owns every key: the run borrows none from now on (#936).
 			SetMethods.clear(run.borrowed);
+			MapMethods.clear(run.epochs);
 			return;
 		}
 		if (kind === "copy") {
@@ -5891,7 +6179,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			listPush(entries, { key: keys[index], descriptor: described, epoch: wrapper.____slothletInternal.epoch });
 		}
 		const borrowed = slothlet._treeBorrow(record, entries);
-		for (let index = 0; index < keys.length; index++) SetMethods.add(run.borrowed, keys[index]);
+		for (let index = 0; index < entries.length; index++) {
+			SetMethods.add(run.borrowed, entries[index].key);
+			MapMethods.set(run.epochs, entries[index].key, entries[index].epoch);
+		}
 		return { borrowed };
 	};
 	if (record !== null && record !== undefined) record[RUN_SELF] = run;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T11:19:11-08:00 (1796843951)
+ *	@Last modified time: 2026-12-09T15:17:58-08:00 (1796858278)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2275,7 +2275,12 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			const slothlet = wrapper.____slothlet;
 			if (slothlet._treeCopies === 0) return changed(a, b, c, d);
 			const kind = hostChangeNode(wrapper);
-			if (kind === 0) return changed(a, b, c, d);
+			if (kind === 0) {
+				const done = changed(a, b, c, d);
+				// Code the host's change ran (a trap of a module's Proxy) wrote a node a run borrows: the run keeps it (#936).
+				if (done !== false && slothlet._borrowers !== 0 && propChain.length === 0) treeBorrow.mirror(wrapper, trap, b, c);
+				return done;
+			}
 			const parts = concatLists(splitText(wrapper.____slothletInternal.apiPath, "."), propChain);
 			// The node of the run's tree the change is mirrored to, and the member as it holds it before either
 			// application — the first application reaches it through the value the two trees share — so the mirror is
