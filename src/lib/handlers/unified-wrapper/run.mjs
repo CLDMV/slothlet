@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:41:18-08:00 (1796629278)
+ *	@Last modified time: 2026-12-09T03:35:31-08:00 (1796816131)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,7 +24,7 @@
  */
 
 import { util } from "#helpers/platform";
-import { handOn, markPromiseView, ownReaction } from "#helpers/promise-context";
+import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
@@ -3710,7 +3710,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const standInThen = (onFulfilled, onRejected) => {
 			// Only the node loads here: the member is read once, through the run's views, below.
 			const loaded = loadStandIn(unwrapSelfView(real));
-			const read = PromiseMethods.then(loaded, () => {
+			// ownThen, not the patch: this reaction only walks the run's snapshot for the value — no user code, no
+			// self/context/caller read; the awaiting caller keeps its own pinned reactions on what this hands back.
+			const read = ownThen(loaded, () => {
 				let value = root;
 				for (let index = 0; index < parts.length && value !== null && value !== undefined; index++) value = value[parts[index]];
 				return value;
