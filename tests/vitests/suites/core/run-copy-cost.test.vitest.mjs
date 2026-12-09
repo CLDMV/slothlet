@@ -96,14 +96,14 @@ describe.each(["async", "live"])("add cost against what is mounted — %s", (run
 		}
 	});
 
-	it("the 50th add outside a run costs within 2x of the 1st", async () => {
+	it("the 50th add outside a run costs within 1.5x of the 1st", async () => {
 		// Warm up: the module's files are loaded once and the engine has seen the code paths.
 		const warm = await fresh(runtime);
 		await timedAdd(warm, "warm");
 		await warm.slothlet.shutdown();
 		let first = Infinity;
 		let fiftieth = Infinity;
-		for (let sample = 0; sample < 3; sample++) {
+		for (let sample = 0; sample < 5; sample++) {
 			const api = await fresh(runtime);
 			try {
 				first = Math.min(first, await timedAdd(api, "k0"));
@@ -113,6 +113,6 @@ describe.each(["async", "live"])("add cost against what is mounted — %s", (run
 				await api.slothlet.shutdown();
 			}
 		}
-		expect(fiftieth).toBeLessThan(first * 2);
+		expect(fiftieth).toBeLessThan(first * 1.5);
 	}, 120000);
 });

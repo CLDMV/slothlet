@@ -186,6 +186,7 @@ export class RoutineManager extends ComponentBase {
 	 * @type {Array<{apiPath: string, moduleID: string, fn: Function}>}
 	 */
 	get raw() {
+		// The index's self-check only catches outside changes that alter the list's identity or length; a same-length write or splice from outside would leave it stale (nothing in src does that).
 		return this.#raw;
 	}
 
