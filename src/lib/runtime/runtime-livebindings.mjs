@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:47-08:00 (1795869047)
+ *	@Last modified time: 2026-12-08T23:27:04-08:00 (1796801224)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -141,8 +141,11 @@ function runtime_resolveExecutingContext(resolved = null) {
  * Refuse a read of `self` whose caller the live runtime cannot determine (#726): calls are in flight and it cannot tell
  * which of them runs the code (two api paths of one module resuming in a file they share), or that it is none of them,
  * and the code's frames named no definer to read it as. That is module code no one can be named for, so the read is
- * `PERMISSION_DENIED`, as every other access under that caller is. Code no call accounts for is left to the caller of
- * this function, which reports no module running.
+ * `PERMISSION_DENIED`, as every other access under that caller is. The walk can conclude the resting flow while calls
+ * are in flight without the stack proving it: a resumed frame with no name and no place (an anonymous continuation,
+ * which the fileless code of a leaf the host added can be) is reported as the marked baseline, and the read is refused
+ * the same way rather than handed the host's exemption. Code no call accounts for is left to the caller of this
+ * function, which reports no module running.
  * @param {string|symbol} prop - The member read.
  * @returns {void}
  * @throws {SlothletError} `PERMISSION_DENIED` when the caller cannot be determined and permissions are on.
@@ -152,7 +155,7 @@ function runtime_refuseUnknownCaller(prop) {
 	const store = activeContext();
 	if (!store?.slothlet?.handlers?.permissionManager?.isEnabled?.()) return;
 	const identity = liveRuntime.getCallerIdentity?.();
-	if (!identity?.unresolved) return;
+	if (!identity?.unresolved && !identity?.callsInFlight) return;
 	// Code no call accounts for has no module running. Code no one is named for inside a call of a module that is gone
 	// (removed, or replaced by a restart) is that module's code, which has no standing: it is refused, as the async
 	// runtime refuses it.
