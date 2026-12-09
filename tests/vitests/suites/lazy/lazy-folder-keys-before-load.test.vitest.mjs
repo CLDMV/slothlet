@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:31:47-08:00 (1796815907)
+ *	@Last modified time: 2026-12-09T04:08:07-08:00 (1796818087)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,7 +54,7 @@ const RULE_SETS = {
 const NAMES = ["free", "vault", "prim", "deep", "nope"];
 
 /** The names each listing of the order fixture's `ns` asks `in` about. */
-const ORDER_NAMES = ["ad", "alpha", "length", "name", "zeta", "e", "sub", "nope"];
+const ORDER_NAMES = ["ad", "alpha", "length", "name", "zeta", "e", "sub", "inner", "nope"];
 
 /** The names a listing of the nested `deep` folder asks `in` about, and their pre-load answers. */
 const DEEP_NAMES = ["one", "nope"];
@@ -333,7 +333,7 @@ describe.each(configs)(
 			expect(ns.spreadKeys).toEqual(eager.spreadKeys);
 			expect(ns.forIn).toEqual(eager.forIn);
 			expect(ns.ownKeys).toEqual(eager.ownKeys);
-			expect(ns.has).toEqual([true, true, true, true, true, true, true, false]);
+			expect(ns.has).toEqual([true, true, true, true, true, true, true, true, false]);
 		});
 
 		it("a folder's single other file is not listed before the load", async () => {
@@ -397,6 +397,105 @@ describe.each(configs)(
 			expect(names).toEqual(eagerNames);
 			expect(Object.keys(Object.getOwnPropertyDescriptors(api.ns))).toEqual(eagerNames);
 			expect(Object.getOwnPropertySymbols(api.ns).map(String)).toEqual(eagerSymbols);
+		});
+
+		it("a stand-in lists the scan's names in the scan's order", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const inner = hostListing(api, "ns.inner", ["alpha", "name", "zeta"], false);
+			if (mode === "lazy") {
+				// The listing answered through the stand-in for the folder: right after it, nothing has loaded.
+				expect(api.slothlet.node(api.ns.inner).materialized).toBe(false);
+			}
+			const eager = await eagerListing(options, "ns.inner", ["alpha", "name", "zeta"], false);
+			// Unsorted: the scan's names come first, in the scan's order, and a member named `name` keeps
+			// that place instead of the function target's own.
+			expect(inner.keys).toEqual(eager.keys);
+			expect(inner.spreadKeys).toEqual(eager.spreadKeys);
+			expect(inner.forIn).toEqual(eager.forIn);
+			expect(inner.has).toEqual([true, true, true]);
+		});
+
+		it("a member deleted and written again before the load is there as eager leaves it", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			// Both changes queued through the stand-in before the folder loads: the last one made is the
+			// member's state, so the write's member is there, not the removal's absence.
+			const standIn = api.ns.sub;
+			delete standIn.b;
+			standIn.b = 2;
+			await api.ns;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.sub).materialized).toBe(false);
+			}
+			const sub = hostListing(api, "ns.sub", ["a", "b"], false);
+			expect(memberKeys(sub)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns.sub",
+						["a", "b"],
+						(eagerApi) => {
+							delete eagerApi.ns.sub.b;
+							eagerApi.ns.sub.b = 2;
+						},
+						false
+					)
+				)
+			);
+			expect(sub.has).toEqual([true, true]);
+		});
+
+		it("a member deleted and written again through a stand-in held from before the load is there as eager leaves it", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			await api.ns;
+			delete standIn.b;
+			standIn.b = 2;
+			const sub = hostListing(api, "ns.sub", ["a", "b"], false);
+			expect(memberKeys(sub)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns.sub",
+						["a", "b"],
+						(eagerApi) => {
+							delete eagerApi.ns.sub.b;
+							eagerApi.ns.sub.b = 2;
+						},
+						false
+					)
+				)
+			);
+			expect(sub.has).toEqual([true, true]);
+		});
+
+		it("a member written and deleted before the load is gone, scanned or not", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			api.ns.alpha = 5;
+			delete api.ns.alpha;
+			api.ns.extra = 5;
+			delete api.ns.extra;
+			const ns = hostListing(api, "ns", ORDER_NAMES, false);
+			const eager = await eagerAfter(
+				options,
+				"ns",
+				ORDER_NAMES,
+				(eagerApi) => {
+					eagerApi.ns.alpha = 5;
+					delete eagerApi.ns.alpha;
+					eagerApi.ns.extra = 5;
+					delete eagerApi.ns.extra;
+				},
+				false
+			);
+			expect(memberKeys(ns)).toEqual(memberKeys(eager));
+			expect(ns.has).toEqual(eager.has);
+			// The descriptor answers as the loaded folder's: gone for either name.
+			expect(Object.getOwnPropertyDescriptor(api.ns, "alpha")).toBeUndefined();
+			expect(Object.getOwnPropertyDescriptor(api.ns, "extra")).toBeUndefined();
 		});
 
 		it("a member removed through a stand-in is gone from its listing", async () => {

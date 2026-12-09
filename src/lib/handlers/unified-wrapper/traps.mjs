@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:29:48-08:00 (1796815788)
+ *	@Last modified time: 2026-12-09T04:06:11-08:00 (1796817971)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3178,28 +3178,42 @@ export function TrapsLayer(Base) {
 				};
 
 				/**
-				 * Whether a member of a folder that has not loaded yet has its removal queued for the load
-				 * (#653): a deletion through the node queues it, and a write or definition of the same member
-				 * made after it takes the queued one off the queue (`___dropQueuedChange`), so a queued
-				 * removal on the node is the member's last state. The scan still names the member, but it is
-				 * gone to every reader until the load replays the queue, as the loaded folder's listing is.
+				 * The last change queued for the load for one member of this node, at the node's own path
+				 * (`chain: []`): a deletion through the node queues one, a write or definition of the same
+				 * member made through the node takes the queued one off (`___dropQueuedChange`), and a
+				 * change pushed down from a stand-in for a member of this node arrives as one too. The
+				 * queue keeps the order the code made them in, so the last one is the member's state until
+				 * the load replays it (#1248 review). Null when none is queued.
 				 * @param {string|symbol} prop - The member.
-				 * @returns {boolean} True when a queued removal of the member is on the node's queue.
+				 * @returns {object|null} The last queued change at the node's own path, or null.
 				 * @private
 				 */
-				const queuedScanDelete = (prop) => {
+				const lastQueuedChange = (prop) => {
 					const pending = wrapper.____slothletInternal.pendingChanges;
-					if (!pending) return false;
+					if (!pending) return null;
+					let last = null;
 					for (let index = 0; index < pending.length; index++) {
 						const change = pending[index];
-						if (change.op === "deleteProperty" && change.prop === prop && change.chain.length === 0) return true;
+						if (change.prop === prop && change.chain.length === 0) last = change;
 					}
-					return false;
+					return last;
 				};
 
 				/**
+				 * Whether a member's last queued change removes it, so the folder does not report the member
+				 * before it loads (#1248): it is gone to every reader until the load replays the queue, as
+				 * the loaded folder's listing is. A name the wrapper holds (a member written before the
+				 * load) is hidden the same way when a removal was queued after the write, as on the loaded
+				 * folder.
+				 * @param {string|symbol} prop - The member.
+				 * @returns {boolean} True when the member's last queued change is its removal.
+				 * @private
+				 */
+				const unlistedByQueue = (prop) => lastQueuedChange(prop)?.op === "deleteProperty";
+
+				/**
 				 * Whether a name the folder's scan holds is one the folder does not report before it loads
-				 * (#1248): its removal is queued for the load (see `queuedScanDelete`), or it is the file the
+				 * (#1248): its last queued change removes it (see `unlistedByQueue`), or it is the file the
 				 * folder composes as its own module (Rule 8, F05) — its exports are the folder's members,
 				 * known only once it loads, so the file's own name answers nothing until then. It stays in
 				 * `memberNames`, which decides member reads, not listings (#571).
@@ -3207,7 +3221,7 @@ export function TrapsLayer(Base) {
 				 * @returns {boolean} True when the name is not listed before the load.
 				 * @private
 				 */
-				const scanNameUnlisted = (prop) => queuedScanDelete(prop) || wrapper.____slothletInternal.soleEntry === prop;
+				const scanNameUnlisted = (prop) => unlistedByQueue(prop) || wrapper.____slothletInternal.soleEntry === prop;
 
 				/**
 				 * @private
@@ -3247,10 +3261,12 @@ export function TrapsLayer(Base) {
 						return prop in arrayImpl || isFixedOnTarget(target, prop);
 					}
 
-					// Check wrapper properties (children), filter internals
+					// Check wrapper properties (children), filter internals. A member the wrapper holds (one
+					// written before the load) is there unless its last queued change removes it (#1248): a
+					// removal queued after the write takes it from the listing, as the loaded folder's is.
 					const isInternal = isFrameworkReservedKey(prop);
 					if (!isInternal && hasOwn(wrapper, prop)) {
-						return true;
+						return !unlistedByQueue(prop);
 					}
 
 					// A lazy folder that has not loaded yet holds its entries (#1248), which the build knows
@@ -3470,12 +3486,12 @@ export function TrapsLayer(Base) {
 					const virtualizeDescriptor = (desc) => (desc && !desc.configurable ? { __proto__: null, ...desc, configurable: true } : desc);
 
 					// A lazy folder that has not loaded yet describes its entries (#1248), which the build knows
-					// from the directory scan (`memberNames`) and `ownKeys` lists: describing one names no load
+					// from the directory scan (`memberNames`) and `ownKeys` lists: describing one loads no child
 					// and exposes no value beyond what reading the member hands out, the stand-in it reads as
 					// until the folder loads. A member the reader may not read was withheld above, as ownKeys
 					// withholds it, so the two stay in step (`Object.keys` and `Object.entries` agree), and a
-					// name the folder does not report yet (a queued removal, or the file it composes as its own
-					// module) describes as it will once the folder has.
+					// name the folder does not report yet (a removal queued last for it, or the file it composes
+					// as its own module) is described as it will be once the folder has.
 					if (
 						wrapper.____slothletInternal.mode === "lazy" &&
 						!wrapper.____slothletInternal.state.materialized &&
@@ -3487,8 +3503,11 @@ export function TrapsLayer(Base) {
 						return { __proto__: null, value: readNode(), writable: true, enumerable: true, configurable: true };
 					}
 
-					// Check wrapper properties (children), filter internals
+					// Check wrapper properties (children), filter internals. A member the wrapper holds (one
+					// written before the load) is described as gone when its last queued change removes it
+					// (#1248), as the loaded folder's descriptor is.
 					const isInternal = isFrameworkReservedKey(prop);
+					if (!isInternal && hasOwn(wrapper, prop) && unlistedByQueue(prop)) return undefined;
 					// A member written through a node holding a class instance is the instance's, which the node only reads through
 					// (see the set trap): it is described below as the instance holds it, a value as a value (#971).
 					const forwarded =
@@ -3684,8 +3703,12 @@ export function TrapsLayer(Base) {
 						for (const name of setValues(uw_memberNames)) {
 							// A name the wrapper already holds is listed from the wrapper, in the position the
 							// write gave it — a member deleted and written again before the load lands at the
-							// end, as it does on the loaded folder (#1248).
-							if (hasOwn(wrapper, name)) continue;
+							// end, as it does on the loaded folder (#1248) — unless its last queued change
+							// removes it, when it is gone from the listing the same way.
+							if (hasOwn(wrapper, name)) {
+								if (!unlistedByQueue(name)) SetMethods.add(keys, name);
+								continue;
+							}
 							if (!scanNameUnlisted(name)) SetMethods.add(keys, name);
 						}
 					}
@@ -3707,6 +3730,9 @@ export function TrapsLayer(Base) {
 					const addTargetKeys = () => {
 						for (let ofIndex = 0, ofList = Reflect.ownKeys(target); ofIndex < ofList.length; ofIndex++) {
 							const key = ofList[ofIndex];
+							// A member whose last queued change removes it is not listed, written on the wrapper
+							// before the load or not (#1248); the queue holds nothing once the folder has loaded.
+							if (unlistedByQueue(key)) continue;
 							const descriptor = Objects.getOwnPropertyDescriptor(target, key);
 							if (!descriptor.configurable || descriptor.enumerable) {
 								SetMethods.add(keys, key);
@@ -3722,6 +3748,9 @@ export function TrapsLayer(Base) {
 						if (target === wrapper) return;
 						for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 							const key = ofList[ofIndex];
+							// A member whose last queued change removes it is not listed (#1248); the queue holds
+							// nothing once the folder has loaded.
+							if (unlistedByQueue(key)) continue;
 							if (!isFrameworkReservedKey(key)) SetMethods.add(keys, key);
 						}
 					};

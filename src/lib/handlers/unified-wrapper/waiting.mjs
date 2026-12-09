@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:29:49-08:00 (1796815789)
+ *	@Last modified time: 2026-12-09T04:06:11-08:00 (1796817971)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,7 +54,6 @@ import {
 	setFrom,
 	SetMethods,
 	setToArray,
-	setValues,
 	splitText,
 	String,
 	StringMethods,
@@ -1042,16 +1041,18 @@ export function WaitingLayer(Base) {
 						// A closed stand-in lists exactly what its target holds (proxy invariant), as it did.
 						const entry = extensible ? standInEntry() : null;
 						if (entry === null || entry.names == null) return Reflect.ownKeys(target);
-						const keys = setFrom(Reflect.ownKeys(target));
-						for (const name of setValues(entry.names)) {
-							// A member the reader deleted through the stand-in is not listed (#1248): the removal is
-							// queued for the load, and the listing answers as the loaded folder's will. Nor is the
-							// file the stood-for folder composes as its own module (Rule 8, F05), whose exports are
-							// known only once it loads.
-							if (queuedMember(name)?.deleted) continue;
-							if (entry.sole === name) continue;
-							SetMethods.add(keys, name);
-						}
+						// The scan's names come first, in the scan's order, as the loaded folder lists them; the
+						// target's own keys — a function's `length` and `name`, and anything held on it — come
+						// after, in their place when the scan names them too (#1248). A member the reader deleted
+						// through the stand-in is not listed: the removal is queued for the load, and the listing
+						// answers as the loaded folder's will. Nor is the file the stood-for folder composes as
+						// its own module (Rule 8, F05), whose exports are known only once it loads.
+						const keys = setFrom(
+							concatLists(
+								filterList(setToArray(entry.names), (name) => !queuedMember(name)?.deleted && entry.sole !== name),
+								Reflect.ownKeys(target)
+							)
+						);
 						return setToArray(keys);
 					},
 					get(___target, prop) {
