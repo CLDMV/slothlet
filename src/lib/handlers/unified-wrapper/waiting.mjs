@@ -1060,6 +1060,22 @@ export function WaitingLayer(Base) {
 							assertChange(prop);
 							return false;
 						}
+						// A member the reader's queue leaves not writable takes no write, and a fixed accessor with
+						// no setter takes none, as the node's does (#1249 review): a definition queued for the
+						// member made it so, landed on the target or not, and a write would change what the queue
+						// answers. Nothing is queued, so the queue's member stays what the definition left.
+						const seen = memberAsSeen(prop);
+						if (seen !== undefined) {
+							if ("get" in seen || "set" in seen) {
+								if (!seen.set) {
+									assertChange(prop);
+									return false;
+								}
+							} else if (!seen.writable) {
+								assertChange(prop);
+								return false;
+							}
+						}
 						return changeThroughStandIn("set", prop, value);
 					},
 					defineProperty(target, prop, descriptor) {
@@ -1215,7 +1231,7 @@ export function WaitingLayer(Base) {
 						);
 						return setToArray(keys);
 					},
-					get(___target, prop) {
+					get(___target, prop, receiver) {
 						// A stand-in is no node of its own: a kept node's access offered to it is dropped, before any code its
 						// read runs (a getter of the node it stands for) could take it (#661). A kept node reading through it says
 						// who it reads for to the one check of running a getter of the node it stands for (see runAccessor).
@@ -1225,9 +1241,23 @@ export function WaitingLayer(Base) {
 						// A member defined fixed through the stand-in reads as defined (proxy invariant), as it does
 						// on the node — the definition landed on the stand-in's target, and the read answers it,
 						// writable or not (#1249 review): a write to a fixed member is refused, so the definition
-						// is the member's state, before the load as after it.
+						// is the member's state, before the load as after it. A fixed accessor answers through its
+						// getter with the read's receiver, or as undefined when it has none — the target holds the
+						// accessor, and the engine requires the read to answer through it. A member the reader's
+						// queue leaves not writable — or an accessor, with its getter or none — answers from the
+						// queue's member the same way (#1249 review): a definition queued for the member made it
+						// so, whether that definition landed on the target or not, and a write to it is refused,
+						// so the queue's member is the member's state to its reader, before the load as after it.
 						const fixed = Reflect.getOwnPropertyDescriptor(waitingTarget, prop);
-						if (fixed && !fixed.configurable && "value" in fixed) return fixed.value;
+						if (fixed && !fixed.configurable) {
+							if ("get" in fixed || "set" in fixed) return fixed.get ? FunctionMethods.call(fixed.get, receiver) : undefined;
+							if ("value" in fixed) return fixed.value;
+						}
+						const seen = memberAsSeen(prop);
+						if (seen !== undefined && (seen.configurable === false || !("value" in seen) || seen.writable === false)) {
+							if ("get" in seen || "set" in seen) return seen.get ? FunctionMethods.call(seen.get, receiver) : undefined;
+							return seen.value;
+						}
 						if (prop === "then") {
 							// Make waiting proxies thenable so `await lg[0]` resolves after materialization
 							// This enables seamless consumer access to custom proxy properties (e.g., array indices)

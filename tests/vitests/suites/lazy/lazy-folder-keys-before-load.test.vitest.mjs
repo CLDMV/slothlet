@@ -1275,6 +1275,146 @@ describe.each(configs)(
 			expect(redefined).toBe(eagerRedefined);
 			expect(accessor).toBe(eagerAccessor);
 		});
+
+		it("a definition whose value reads through the queue is judged against the queue's member", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			// The first definition creates the member (value 0, writable false, configurable false) in the
+			// reader's queue without landing it, so the second definition's value — read through the
+			// stand-in first — is 0, and SameValue holds: the definition is accepted, as eager's is
+			// (#1249 review).
+			Object.defineProperty(standIn, "neu2", { value: 0 });
+			const read = standIn.neu2;
+			let second;
+			try {
+				Object.defineProperty(standIn, "neu2", { value: standIn.neu2 });
+				second = "ok";
+			} catch (error) {
+				second = `THROWS ${error.message}`;
+			}
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerRead;
+			let eagerSecond;
+			try {
+				const eagerStandIn = eagerApi.ns.sub;
+				Object.defineProperty(eagerStandIn, "neu2", { value: 0 });
+				eagerRead = eagerStandIn.neu2;
+				try {
+					Object.defineProperty(eagerStandIn, "neu2", { value: eagerStandIn.neu2 });
+					eagerSecond = "ok";
+				} catch (error) {
+					eagerSecond = `THROWS ${error.message}`;
+				}
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(read).toBe(eagerRead);
+			expect(second).toBe(eagerSecond);
+		});
+
+		it("a write to a member the reader's queue leaves not writable is refused", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			// The definition queues the member fixed (value 0, writable false) without landing it, so the
+			// write is refused and nothing is queued — and the member the queue leaves takes no definition
+			// that would make it configurable again, as eager's fixed member refuses both (#1249 review).
+			Object.defineProperty(standIn, "neu", { value: 0 });
+			let write;
+			try {
+				standIn.neu = 1;
+				write = "ok";
+			} catch (error) {
+				write = `THROWS ${error.message}`;
+			}
+			let redefined;
+			try {
+				Object.defineProperty(standIn, "neu", { value: 7, configurable: true });
+				redefined = "ok";
+			} catch (error) {
+				redefined = `THROWS ${error.message}`;
+			}
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerWrite;
+			let eagerRedefined;
+			try {
+				const eagerStandIn = eagerApi.ns.sub;
+				Object.defineProperty(eagerStandIn, "neu", { value: 0 });
+				try {
+					eagerStandIn.neu = 1;
+					eagerWrite = "ok";
+				} catch (error) {
+					eagerWrite = `THROWS ${error.message}`;
+				}
+				try {
+					Object.defineProperty(eagerStandIn, "neu", { value: 7, configurable: true });
+					eagerRedefined = "ok";
+				} catch (error) {
+					eagerRedefined = `THROWS ${error.message}`;
+				}
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(write).toBe(eagerWrite);
+			expect(redefined).toBe(eagerRedefined);
+		});
+
+		it("a fixed accessor answers through its getter, or as undefined with none", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			const getter = () => "got";
+			// A member the queue leaves a fixed accessor reads through its getter with the read's
+			// receiver, and one with no getter reads as undefined — the target holds the accessor where
+			// the definition landed, and the read answers through it (#1249 review). A spread reads the
+			// same way and does not throw. The definition itself is not asserted: eager's node refuses it
+			// where the stand-in takes it, and the reads are what the review pins.
+			try {
+				Object.defineProperty(standIn, "a", { get: getter, configurable: false });
+			} catch {
+				// Eager's node may refuse the definition; the read below is what the review pins.
+			}
+			const got = standIn.a;
+			try {
+				Object.defineProperty(standIn, "b", { set: getter, configurable: false });
+			} catch {
+				// Same: the definition is not the row's assertion, the read is.
+			}
+			const none = standIn.b;
+			let spreadKeys;
+			try {
+				spreadKeys = Object.keys({ ...standIn }).length >= 0;
+			} catch {
+				spreadKeys = "THROWS";
+			}
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerGot;
+			let eagerNone;
+			try {
+				const eagerStandIn = eagerApi.ns.sub;
+				try {
+					Object.defineProperty(eagerStandIn, "a", { get: getter, configurable: false });
+				} catch {
+					// Eager's node may refuse the definition; its read is still what the row compares to.
+				}
+				eagerGot = eagerStandIn.a;
+				try {
+					Object.defineProperty(eagerStandIn, "b", { set: getter, configurable: false });
+				} catch {
+					// Same: the read after it is the row's assertion.
+				}
+				eagerNone = eagerStandIn.b;
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(got).toBe(eagerGot);
+			// A getter-less accessor reads as undefined — the plain object's answer, and eager's where its
+			// own definition lands.
+			expect(none).toBe(eagerNone);
+			expect(none).toBe(undefined);
+			expect(spreadKeys).toBe(true);
+		});
 	}
 );
 
