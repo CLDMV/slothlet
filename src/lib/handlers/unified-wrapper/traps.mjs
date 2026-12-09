@@ -1779,8 +1779,10 @@ export function TrapsLayer(Base) {
 					// replayed the queue (#1248): no value of it is handed out and no stand-in for it either,
 					// as the loaded folder's read answers undefined once the removal has been made (#1249 review).
 					// A `then` is answered below either way: an unmaterialized node stays awaitable, and a member
-					// by that name a removal is queued for reads as the loaded folder's does — as nothing.
-					if (prop !== "then" && unlistedByQueue(prop)) return undefined;
+					// by that name a removal is queued for reads as the loaded folder's does — as nothing. So are
+					// the names the wrapper answers for itself (`name`, `length`, …): a read of one answers the
+					// wrapper's own, before the load as after, as the loaded folder's does (#1249 review).
+					if (prop !== "then" && !SetMethods.has(WRAPPER_ANSWERED_PROPS, prop) && unlistedByQueue(prop)) return undefined;
 					// A loaded node holding a primitive (kept from before its folder loaded as one) answers as the value: its
 					// members are the value's, run on the value, and it serializes as the value (#797). Gated above.
 					const heldPrimitive = nodePrimitive(wrapper);
@@ -1843,7 +1845,7 @@ export function TrapsLayer(Base) {
 					// so any other read skips the lookup.
 					const memberShadowsWrapperProp =
 						(prop === "then" || SetMethods.has(WRAPPER_ANSWERED_PROPS, prop)) &&
-						(hasOwnMember(wrapper, prop) || valueHoldsName(wrapper, prop));
+						((hasOwnMember(wrapper, prop) && !unlistedByQueue(prop)) || valueHoldsName(wrapper, prop));
 					if (prop === "then") {
 						// An unmaterialized lazy wrapper is thenable the same way its waiting proxies are: `await`
 						// means "load now". Resolving with the proxy itself keeps the awaited value identical to
@@ -3338,6 +3340,11 @@ export function TrapsLayer(Base) {
 					) {
 						return true;
 					}
+
+					// A name the wrapper answers for itself (`name`, `length`, …) a removal is queued for answers
+					// as it will once the folder has loaded: as nothing — the member is gone, and the wrapper's
+					// own answer is the loaded folder's (#1249 review).
+					if (SetMethods.has(WRAPPER_ANSWERED_PROPS, prop) && unlistedByQueue(prop)) return false;
 
 					return Objects.hasOwn(target, prop);
 				};

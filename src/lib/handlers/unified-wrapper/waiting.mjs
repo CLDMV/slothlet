@@ -965,6 +965,12 @@ export function WaitingLayer(Base) {
 							assertChange(prop);
 							return false;
 						}
+						// A member the stand-in holds non-configurably — one a definition fixed on it — takes no
+						// write, as the node's does (#1249 review): the definition fixed it.
+						if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) {
+							assertChange(prop);
+							return false;
+						}
 						return changeThroughStandIn("set", prop, value);
 					},
 					defineProperty(target, prop, descriptor) {
@@ -983,10 +989,16 @@ export function WaitingLayer(Base) {
 							return false;
 						}
 						// A member defined fixed is fixed on the stand-in too, which may not report one its target does not hold; one
-						// already fixed there refuses a definition it cannot take, before anything is queued.
+						// already fixed there refuses a definition it cannot take, before anything is queued. A definition that fixes
+						// the member takes the rest of its descriptor from the member as it is — the reader's own queued one, or the
+						// target's — so the stand-in holds and reports what the node will hold, and the proxy invariants agree with
+						// it (#1249 review): a partial definition changes nothing else, as on the loaded folder.
 						if (descriptor.configurable === false || Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) {
 							assertChange(prop);
-							if (!Reflect.defineProperty(target, prop, descriptor)) return false;
+							const queued = queuedMember(prop);
+							const base = queued !== null && queued.member !== null ? queued.member : Reflect.getOwnPropertyDescriptor(target, prop);
+							const landed = base !== undefined && base !== null ? { __proto__: null, ...base, ...descriptor } : descriptor;
+							if (!Reflect.defineProperty(target, prop, landed)) return false;
 						}
 						return changeThroughStandIn("defineProperty", prop, { ...descriptor });
 					},
@@ -1055,10 +1067,13 @@ export function WaitingLayer(Base) {
 							if (queued.deleted) return hasOwn(target, prop) ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
 							if (!hasOwn(target, prop)) return queued.member;
 							// A member the reader wrote or defined stands over the stand-in's own (`length`, `name`):
-							// what they wrote is described, as the loaded folder's member is (#1249 review) — reported
-							// non-configurable when the target holds the name so, as the proxy invariants require.
+							// what they wrote is described, as the loaded folder's member is (#1249 review). A member
+							// the stand-in holds non-configurably — one a definition fixed on it — is answered as the
+							// target holds it: the definition landed there with the member's own attributes, so that
+							// descriptor is what the node will hold, and the proxy invariants require the report to
+							// match it.
 							const held = Reflect.getOwnPropertyDescriptor(target, prop);
-							if (held !== undefined && !held.configurable) return { __proto__: null, ...queued.member, configurable: false };
+							if (held !== undefined && !held.configurable) return held;
 							return queued.member;
 						}
 						// A member the stood-for folder's scan names is described (#1248), holding what reading it
