@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T02:15:26-08:00 (1796811326)
+ *	@Last modified time: 2026-12-09T03:29:45-08:00 (1796815785)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -632,14 +632,38 @@ export class ModesProcessor extends ComponentBase {
 	}
 
 	/**
+	 * The name of the file a folder composes as its own module (Rule 8, F05): its only file, with no
+	 * subfolder beside it, when the file is neither named after the folder nor generically named — the
+	 * same shape the materialization's single-file branch takes as the folder's self file. The file's
+	 * exports are then the folder's members, known only once it loads, so the file's own name is not
+	 * one the folder lists before the load (#1248). It stays in `memberNames` (#571), which decides
+	 * member reads, not listings, so this is what the listing and `in` skip.
+	 * @param {{name: string, children: {files: Array<{name: string}>, directories: Array<{name: string}>}}} directory -
+	 *   The folder's scan node.
+	 * @returns {string|null} The sole file's sanitized name, or null when the folder does not compose
+	 *   one this way.
+	 * @private
+	 */
+	#folderSoleEntry(directory) {
+		const sanitize = this.slothlet.helpers.sanitize;
+		const ownName = sanitize.sanitizePropertyName(directory.name);
+		const { files, directories } = directory.children;
+		if (files.length !== 1 || directories.length !== 0) return null;
+		const name = sanitize.sanitizePropertyName(files[0].name);
+		if (name === ownName || name === "addapi") return null;
+		if (SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(name))) return null;
+		return name;
+	}
+
+	/**
 	 * The folder entries a folder's scan gives it, for listing a member of a folder that has not loaded
 	 * yet (#1248): each subdirectory's member names, and its own subdirectory entries the same way, so a
 	 * member of a folder nothing has loaded lists what eager lists of it. A file's exports are its
 	 * module's, known only once the module loads, so files record nothing.
 	 * @param {{children: {files: Array<{name: string}>, directories: Array<{name: string, children: object}>}}} directory -
 	 *   The folder's scan node.
-	 * @returns {Map<string, {names: Set<string>, folders: Map<string, object>}>} Each subdirectory's
-	 *   entry record, by its sanitized name.
+	 * @returns {Map<string, {names: Set<string>, sole: string|null, folders: Map<string, object>}>} Each
+	 *   subdirectory's entry record, by its sanitized name.
 	 * @private
 	 */
 	#folderEntryScan(directory) {
@@ -650,6 +674,7 @@ export class ModesProcessor extends ComponentBase {
 			const sub = subdirectories[index];
 			MapMethods.set(folders, sanitize.sanitizePropertyName(sub.name), {
 				names: setFrom(this.#folderMemberNames(sub)),
+				sole: this.#folderSoleEntry(sub),
 				folders: this.#folderEntryScan(sub)
 			});
 		}
@@ -3375,7 +3400,8 @@ export class ModesProcessor extends ComponentBase {
 			moduleID: moduleID, // Use parent moduleID
 			sourceFolder,
 			memberNames: this.#folderMemberNames(dir),
-			entryFolders: this.#folderEntryScan(dir)
+			entryFolders: this.#folderEntryScan(dir),
+			soleEntry: this.#folderSoleEntry(dir)
 		});
 
 		// Set collision mode from parent (api.add config or parent wrapper's collision mode)

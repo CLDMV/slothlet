@@ -7,23 +7,29 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T02:17:26-08:00 (1796811446)
+ *	@Last modified time: 2026-12-09T03:31:47-08:00 (1796815907)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview A lazy folder that has not loaded yet lists its members as eager does: its files and
- * subfolders, which the directory scan already knows, are listed, described and answered by `in`
- * before the folder loads, and listing one loads nothing and exposes no value (#1248).
+ * @fileoverview A lazy folder that has not loaded yet lists the members the scan knows: its files and
+ * subfolders are listed, described and answered by `in` before the folder loads, and producing the
+ * listing starts no child's load and hands out no value (#1248). What a member exports is known only
+ * once it loads, so a folder that composes one file as itself — a self-named or `addapi` file, or
+ * its single other file — lists nothing of that file before the load.
  *
  * @description
- * The host and a module leaf (through `self`) list `ns` and its nested `deep` folder before either
- * has loaded, with `Object.keys`, a spread, `for…in`, `Reflect.ownKeys` and `in`, under no rules,
- * under denies, and with permissions off; every listing is the eager listing, where everything is
- * loaded from the start. `Reflect.ownKeys` of an unloaded folder answers the function form it stands
- * in as until it loads (its `length` and `name`, documented in LIFECYCLE.md) beside the members.
+ * The host and a module leaf (through `self`) list `ns` and its nested folders before either has
+ * loaded, with `Object.keys`, a spread, `for…in`, `Reflect.ownKeys`, `Object.entries`,
+ * `Object.getOwnPropertyDescriptors`, symbols and `in`, under no rules, under denies, and with
+ * permissions off; every listing is the eager listing, where everything is loaded from the start,
+ * compared unsorted where the order is the point. A member removed or written before the load is
+ * hidden or sorted as it is on the loaded folder, through the node or through a stand-in for one of
+ * its members, and a reload keeps the listing on the nodes it resets. `Reflect.ownKeys` of an
+ * unloaded folder answers the function form it stands in as until it loads (LIFECYCLE.md, "Module
+ * Type Inspection"): the function's own `length` and `name` beside the members.
  * @module tests/vitests/suites/lazy/lazy-folder-keys-before-load
  */
 
@@ -32,6 +38,7 @@ import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 
 const FIXTURE = resolve("api_tests/api_test_lazy_folder_keys");
+const ORDER_FIXTURE = resolve("api_tests/api_test_lazy_folder_order");
 
 const configs = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 
@@ -43,12 +50,19 @@ const RULE_SETS = {
 	"a deny on a member that loads as a plain value": [{ caller: "reader.**", target: "ns.prim", effect: "deny" }]
 };
 
-/** The names each listing asks `in` about. */
+/** The names each listing of the first fixture's `ns` asks `in` about. */
 const NAMES = ["free", "vault", "prim", "deep", "nope"];
 
-/** The names a listing of the nested `deep` folder asks `in` about, and their answers. */
+/** The names each listing of the order fixture's `ns` asks `in` about. */
+const ORDER_NAMES = ["ad", "alpha", "length", "name", "zeta", "e", "sub", "nope"];
+
+/** The names a listing of the nested `deep` folder asks `in` about, and their pre-load answers. */
 const DEEP_NAMES = ["one", "nope"];
-const DEEP_HAS = [true, false];
+// `deep` composes its single file as itself (Rule 8, F05): the file's exports are the folder's
+// members, known only once it loads, so the file's own name answers nothing before the load. Eager,
+// where the folder has loaded, answers true for the export it holds.
+const DEEP_HAS = [false, false];
+const DEEP_HAS_LOADED = [true, false];
 
 /** The members a listing of `ns` must name. */
 const NS_MEMBERS = ["deep", "free", "prim", "vault"];
@@ -57,19 +71,22 @@ const NS_MEMBERS = ["deep", "free", "prim", "vault"];
  * The host's listing of a node, through every operation the issue names.
  * @param {object} api - The api.
  * @param {string} path - The node's dotted path, read off `api`.
+ * @param {string[]} [names] - The names `in` asks about.
+ * @param {boolean} [sort=true] - Whether the key lists are sorted; the order rows compare unsorted.
  * @returns {{keys: string[], spreadKeys: string[], forIn: string[], ownKeys: string[], has: boolean[]}} The listing.
  */
-function hostListing(api, path, names = NAMES) {
+function hostListing(api, path, names = NAMES, sort = true) {
 	let node = api;
 	for (const key of path ? path.split(".") : []) node = node[key];
 	const spread = { ...node };
 	const forIn = [];
 	for (const key in node) forIn.push(key);
+	const sorted = (list) => (sort ? [...list].sort() : list);
 	return {
-		keys: Object.keys(node).sort(),
-		spreadKeys: Object.keys(spread).sort(),
-		forIn: forIn.sort(),
-		ownKeys: Reflect.ownKeys(node).map(String).sort(),
+		keys: sorted(Object.keys(node)),
+		spreadKeys: sorted(Object.keys(spread)),
+		forIn: sorted(forIn),
+		ownKeys: sorted(Reflect.ownKeys(node).map(String)),
 		has: names.map((name) => name in node)
 	};
 }
@@ -83,12 +100,33 @@ function memberKeys(listing) {
  * The eager listing of a path, where every folder has loaded from the start.
  * @param {object} options - Instance options.
  * @param {string} path - The node's dotted path.
+ * @param {string[]} [names] - The names `in` asks about.
+ * @param {boolean} [sort=true] - Whether the key lists are sorted.
  * @returns {Promise<object>} The listing.
  */
-async function eagerListing(options, path, names) {
+async function eagerListing(options, path, names, sort = true) {
 	const api = await slothlet({ ...options, mode: "eager" });
 	try {
-		return hostListing(api, path, names);
+		return hostListing(api, path, names, sort);
+	} finally {
+		await api.shutdown();
+	}
+}
+
+/**
+ * The eager listing of a path after `act` has run on the eager instance.
+ * @param {object} options - Instance options.
+ * @param {string} path - The node's dotted path.
+ * @param {string[]} names - The names `in` asks about.
+ * @param {(eagerApi: object) => void|Promise<void>} act - What to do before listing.
+ * @param {boolean} [sort=true] - Whether the key lists are sorted.
+ * @returns {Promise<object>} The listing.
+ */
+async function eagerAfter(options, path, names, act, sort = true) {
+	const api = await slothlet({ ...options, mode: "eager" });
+	try {
+		await act(api);
+		return hostListing(api, path, names, sort);
 	} finally {
 		await api.shutdown();
 	}
@@ -129,13 +167,18 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 		expect(memberKeys(ns)).toEqual(memberKeys(await eagerListing(options, "ns")));
 		expect(ns.ownKeys).toEqual(expect.arrayContaining(NS_MEMBERS));
 		expect(ns.has).toEqual([true, true, true, true, false]);
-		// The nested folder, its parent not loaded either.
+		// The nested folder, its parent not loaded either. It composes its single file as itself
+		// (Rule 8, F05), so a lazy listing under-reports: the file's exports are the folder's
+		// members, and they are known only once it loads.
 		const deep = hostListing(api, "ns.deep", DEEP_NAMES);
 		if (mode === "lazy") {
 			expect(api.slothlet.node(api.ns.deep).materialized).toBe(false);
+			expect(memberKeys(deep)).toEqual({ keys: [], spreadKeys: [], forIn: [] });
+			expect(deep.has).toEqual(DEEP_HAS);
+		} else {
+			expect(memberKeys(deep)).toEqual(memberKeys(await eagerListing(options, "ns.deep", DEEP_NAMES)));
+			expect(deep.has).toEqual(DEEP_HAS_LOADED);
 		}
-		expect(memberKeys(deep)).toEqual(memberKeys(await eagerListing(options, "ns.deep", DEEP_NAMES)));
-		expect(deep.has).toEqual(DEEP_HAS);
 	});
 
 	it("the host lists the nested folder once its parent has loaded, and a listed member reads as usual", async () => {
@@ -145,9 +188,12 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 		const deep = hostListing(api, "ns.deep", DEEP_NAMES);
 		if (mode === "lazy") {
 			expect(api.slothlet.node(api.ns.deep).materialized).toBe(false);
+			expect(memberKeys(deep)).toEqual({ keys: [], spreadKeys: [], forIn: [] });
+			expect(deep.has).toEqual(DEEP_HAS);
+		} else {
+			expect(memberKeys(deep)).toEqual(memberKeys(await eagerListing(options, "ns.deep", DEEP_NAMES)));
+			expect(deep.has).toEqual(DEEP_HAS_LOADED);
 		}
-		expect(memberKeys(deep)).toEqual(memberKeys(await eagerListing(options, "ns.deep", DEEP_NAMES)));
-		expect(deep.has).toEqual(DEEP_HAS);
 		// A member the listing named reads as usual once it is asked for.
 		expect(await api.ns.vault.get()).toBe("vault-value");
 	});
@@ -163,12 +209,23 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 			forIn: NS_MEMBERS,
 			has: [true, true, true, true, false]
 		});
-		expect({ keys: deep.keys, spreadKeys: deep.spreadKeys, forIn: deep.forIn, has: deep.has }).toEqual({
-			keys: ["one"],
-			spreadKeys: ["one"],
-			forIn: ["one"],
-			has: DEEP_HAS
-		});
+		if (mode === "lazy") {
+			// `deep` composes its single file as itself (Rule 8, F05): nothing of the file is known
+			// before it loads, so the leaf's listing of it is empty and `in` answers false.
+			expect({ keys: deep.keys, spreadKeys: deep.spreadKeys, forIn: deep.forIn, has: deep.has }).toEqual({
+				keys: [],
+				spreadKeys: [],
+				forIn: [],
+				has: DEEP_HAS
+			});
+		} else {
+			expect({ keys: deep.keys, spreadKeys: deep.spreadKeys, forIn: deep.forIn, has: deep.has }).toEqual({
+				keys: ["one"],
+				spreadKeys: ["one"],
+				forIn: ["one"],
+				has: DEEP_HAS_LOADED
+			});
+		}
 	});
 
 	it("Reflect.ownKeys answers the members, and for a folder not loaded yet the function form it stands in as", async () => {
@@ -178,14 +235,196 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 		for (const key of "ns".split(".")) node = node[key];
 		const ownKeys = Reflect.ownKeys(node).map(String);
 		if (mode === "lazy") {
-			// A folder that has not loaded yet stands in as a function (LIFECYCLE.md): its own
-			// `length` and `name` are listed beside the members, which are all there.
+			// A folder that has not loaded yet stands in as a function (LIFECYCLE.md, "Module Type
+			// Inspection": a node that has not loaded yet is always a function): its own `length` and
+			// `name` are listed beside the members, which are all there.
 			expect(ownKeys.sort()).toEqual([...NS_MEMBERS, "length", "name"].sort());
 		} else {
 			expect(ownKeys.sort()).toEqual(NS_MEMBERS);
 		}
 	});
+
+	it("a member removed before the load is gone from the listing, and one written again sorts as eager writes it", async () => {
+		const options = { base: FIXTURE, runtime, silent: true };
+		api = await slothlet({ ...options, mode });
+		delete api.ns.free;
+		let ns = hostListing(api, "ns", NAMES, false);
+		if (mode === "lazy") {
+			// The removal is queued for the load; the listing right after it has not loaded.
+			expect(api.slothlet.node(api.ns).materialized).toBe(false);
+		}
+		expect(memberKeys(ns)).toEqual(
+			memberKeys(
+				await eagerAfter(
+					options,
+					"ns",
+					NAMES,
+					(eagerApi) => {
+						delete eagerApi.ns.free;
+					},
+					false
+				)
+			)
+		);
+		expect(ns.has).toEqual([false, true, true, true, false]);
+		// Written again, the member sorts where the write put it, as on the loaded folder.
+		api.ns.free = 5;
+		ns = hostListing(api, "ns", NAMES, false);
+		expect(memberKeys(ns)).toEqual(
+			memberKeys(
+				await eagerAfter(
+					options,
+					"ns",
+					NAMES,
+					(eagerApi) => {
+						delete eagerApi.ns.free;
+						eagerApi.ns.free = 5;
+					},
+					false
+				)
+			)
+		);
+	});
+
+	it("a reload keeps the scan's listing on the nodes it resets", async () => {
+		const options = { base: FIXTURE, runtime, silent: true };
+		api = await slothlet({ ...options, mode });
+		await api.ns;
+		await api.slothlet.reload();
+		const ns = hostListing(api, "ns", NAMES, false);
+		expect(memberKeys(ns)).toEqual(memberKeys(await eagerAfter(options, "ns", NAMES, (eagerApi) => eagerApi.slothlet.reload(), false)));
+		expect(ns.has).toEqual([true, true, true, true, false]);
+	});
+
+	it("a scoped reload resets the folder with the scan's listing", async () => {
+		const options = { base: FIXTURE, runtime, silent: true };
+		api = await slothlet({ ...options, mode });
+		await api.ns;
+		await api.slothlet.api.reload("ns");
+		const ns = hostListing(api, "ns", NAMES, false);
+		expect(memberKeys(ns)).toEqual(
+			memberKeys(await eagerAfter(options, "ns", NAMES, (eagerApi) => eagerApi.slothlet.api.reload("ns"), false))
+		);
+		expect(ns.has).toEqual([true, true, true, true, false]);
+	});
 });
+
+describe.each(configs)(
+	"a lazy folder not loaded yet is listed as eager lists it > the scan's order > $mode / $runtime",
+	({ mode, runtime }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.shutdown?.();
+			api = null;
+		});
+
+		it("the listing keeps the scan's order for the members and the folder's own function names", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const ns = hostListing(api, "ns", ORDER_NAMES, false);
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			const eager = await eagerListing(options, "ns", ORDER_NAMES, false);
+			// Unsorted: the members come in the scan's order, and a member named `length` or `name` stays
+			// where the scan put it instead of taking a function's own place.
+			expect(ns.keys).toEqual(eager.keys);
+			expect(ns.spreadKeys).toEqual(eager.spreadKeys);
+			expect(ns.forIn).toEqual(eager.forIn);
+			expect(ns.ownKeys).toEqual(eager.ownKeys);
+			expect(ns.has).toEqual([true, true, true, true, true, true, true, false]);
+		});
+
+		it("a folder's single other file is not listed before the load", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const e = hostListing(api, "ns.e", ["x", "helper"], false);
+			if (mode === "lazy") {
+				// `e` composes its single file as itself (Rule 8, F05): the file's exports are the folder's
+				// members, known only once it loads, so the file's own name is not listed and the listing
+				// under-reports — eager lists the file's `helper` export, which the scan cannot know.
+				expect(api.slothlet.node(api.ns.e).materialized).toBe(false);
+				expect(memberKeys(e)).toEqual({ keys: [], spreadKeys: [], forIn: [] });
+			} else {
+				expect(memberKeys(e)).toEqual({ keys: ["helper"], spreadKeys: ["helper"], forIn: ["helper"] });
+			}
+			// The file's name answers nothing in either mode; the export's name does once it has loaded.
+			expect(e.has[0]).toBe(false);
+			expect(Object.getOwnPropertyDescriptor(api.ns.e, "x")).toBeUndefined();
+			expect(e.has[1]).toBe(mode === "lazy" ? false : true);
+		});
+
+		it("a member written before the load sorts after the scan's members", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			api.ns.added = 1;
+			const ns = hostListing(api, "ns", ORDER_NAMES, false);
+			expect(memberKeys(ns)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns",
+						ORDER_NAMES,
+						(eagerApi) => {
+							eagerApi.ns.added = 1;
+						},
+						false
+					)
+				)
+			);
+		});
+
+		it("Object.entries, the descriptors and the symbols answer as eager does", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			let eagerNames;
+			let eagerSymbols;
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			try {
+				eagerNames = Object.entries(eagerApi.ns).map(([key]) => key);
+				eagerSymbols = Object.getOwnPropertySymbols(eagerApi.ns).map(String);
+			} finally {
+				await eagerApi.shutdown();
+			}
+			const names = Object.entries(api.ns).map(([key]) => key);
+			if (mode === "lazy") {
+				// The listing answered from the scan alone: right after it, nothing has loaded.
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			// Only the names are asserted: what a member holds is the stand-in it reads as until the
+			// folder loads (#1248), and eager's values are the loaded modules'.
+			expect(names).toEqual(eagerNames);
+			expect(Object.keys(Object.getOwnPropertyDescriptors(api.ns))).toEqual(eagerNames);
+			expect(Object.getOwnPropertySymbols(api.ns).map(String)).toEqual(eagerSymbols);
+		});
+
+		it("a member removed through a stand-in is gone from its listing", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const beta = api.ns.sub;
+			delete beta.b;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.sub).materialized).toBe(false);
+			}
+			const sub = hostListing(api, "ns.sub", ["a", "b"], false);
+			expect(memberKeys(sub)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns.sub",
+						["a", "b"],
+						(eagerApi) => {
+							delete eagerApi.ns.sub.b;
+						},
+						false
+					)
+				)
+			);
+			expect(sub.has).toEqual([true, false]);
+		});
+	}
+);
 
 describe.each(["off", "disabled"])("a lazy folder not loaded yet is listed as eager lists it > permissions %s", (permissionsMode) => {
 	let api;

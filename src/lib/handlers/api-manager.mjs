@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T02:15:27-08:00 (1796811327)
+ *	@Last modified time: 2026-12-09T03:29:45-08:00 (1796815785)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7313,7 +7313,8 @@ export class ApiManager extends ComponentBase {
 					child.___resetLazy(
 						freshWrapper.____slothletInternal.materializeFunc,
 						freshWrapper.____slothletInternal.memberNames,
-						freshWrapper.____slothletInternal.entryFolders
+						freshWrapper.____slothletInternal.entryFolders,
+						freshWrapper.____slothletInternal.soleEntry
 					);
 					// The shadowed member now loads through the rebuilt folder's loader, so the rebuilt folder is
 					// dropped. Invalidate it, as the root reload path does: it stops counting toward the
@@ -7643,7 +7644,8 @@ export class ApiManager extends ComponentBase {
 						resolveWrapper(existingAtKey).___resetLazy(
 							freshWrapper.____slothletInternal.materializeFunc,
 							freshWrapper.____slothletInternal.memberNames,
-							freshWrapper.____slothletInternal.entryFolders
+							freshWrapper.____slothletInternal.entryFolders,
+							freshWrapper.____slothletInternal.soleEntry
 						);
 						// The existing wrapper now loads through the fresh shell's loader, so the fresh shell is
 						// dropped. Invalidate it: a load it already started then never applies, and its result's

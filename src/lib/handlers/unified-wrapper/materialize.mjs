@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T02:15:29-08:00 (1796811329)
+ *	@Last modified time: 2026-12-09T03:29:47-08:00 (1796815787)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1213,13 +1213,16 @@ export function MaterializeLayer(Base) {
 			 * @param {Iterable<string>|null} [memberNames=null] - The rebuilt folder's entry names, replacing the
 			 *   ones this wrapper was built with (#571): until the next load they decide which names are members,
 			 *   and what the folder lists before it loads (#1248).
-			 * @param {Map<string, {names: Set<string>, folders: Map<string, object>}>|null} [entryFolders=null] -
+			 * @param {Map<string, {names: Set<string>, sole: string|null, folders: Map<string, object>}>|null} [entryFolders=null] -
 			 *   The rebuilt folder's scanned folder entries, replacing the ones this wrapper was built with
 			 *   (#1248): what a stand-in for a member of this folder lists while it has not loaded.
+			 * @param {string|null} [soleEntry=null] - The file the rebuilt folder composes as its own module
+			 *   (Rule 8, F05), replacing the one this wrapper was built with (#1248): the name the folder
+			 *   does not list before it loads.
 			 * @returns {void}
 			 * @private
 			 */
-			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null) {
+			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null) {
 				// The node is about to be another; the refusals of changes made on the old one are not its own (#653).
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);
@@ -1278,6 +1281,7 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.materializeFunc = newMaterializeFunc;
 				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
 				this.____slothletInternal.entryFolders = entryFolders ?? null;
+				this.____slothletInternal.soleEntry = soleEntry ?? null;
 				this.____slothletInternal.userAssignedKeys = null;
 				this.____slothletInternal.runtimeKeys = null;
 				this.____slothletInternal.runtimeBuilt = null;
@@ -2359,7 +2363,9 @@ export function MaterializeLayer(Base) {
 								if (existingChildWrapper) {
 									existingChildWrapper.___resetLazy(
 										newWrapper.____slothletInternal.materializeFunc,
-										newWrapper.____slothletInternal.memberNames
+										newWrapper.____slothletInternal.memberNames,
+										newWrapper.____slothletInternal.entryFolders,
+										newWrapper.____slothletInternal.soleEntry
 									);
 								}
 							}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T02:15:30-08:00 (1796811330)
+ *	@Last modified time: 2026-12-09T03:29:48-08:00 (1796815788)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3178,6 +3178,38 @@ export function TrapsLayer(Base) {
 				};
 
 				/**
+				 * Whether a member of a folder that has not loaded yet has its removal queued for the load
+				 * (#653): a deletion through the node queues it, and a write or definition of the same member
+				 * made after it takes the queued one off the queue (`___dropQueuedChange`), so a queued
+				 * removal on the node is the member's last state. The scan still names the member, but it is
+				 * gone to every reader until the load replays the queue, as the loaded folder's listing is.
+				 * @param {string|symbol} prop - The member.
+				 * @returns {boolean} True when a queued removal of the member is on the node's queue.
+				 * @private
+				 */
+				const queuedScanDelete = (prop) => {
+					const pending = wrapper.____slothletInternal.pendingChanges;
+					if (!pending) return false;
+					for (let index = 0; index < pending.length; index++) {
+						const change = pending[index];
+						if (change.op === "deleteProperty" && change.prop === prop && change.chain.length === 0) return true;
+					}
+					return false;
+				};
+
+				/**
+				 * Whether a name the folder's scan holds is one the folder does not report before it loads
+				 * (#1248): its removal is queued for the load (see `queuedScanDelete`), or it is the file the
+				 * folder composes as its own module (Rule 8, F05) — its exports are the folder's members,
+				 * known only once it loads, so the file's own name answers nothing until then. It stays in
+				 * `memberNames`, which decides member reads, not listings (#571).
+				 * @param {string|symbol} prop - The member.
+				 * @returns {boolean} True when the name is not listed before the load.
+				 * @private
+				 */
+				const scanNameUnlisted = (prop) => queuedScanDelete(prop) || wrapper.____slothletInternal.soleEntry === prop;
+
+				/**
 				 * @private
 				 * @param {Object} target - Proxy target (wrapper)
 				 * @param {string|symbol} prop - Property name
@@ -3223,14 +3255,17 @@ export function TrapsLayer(Base) {
 
 					// A lazy folder that has not loaded yet holds its entries (#1248), which the build knows
 					// from the directory scan and `ownKeys` lists: `in` answers as it does once the folder has
-					// loaded, without loading anything.
+					// loaded. No child is loaded and no value is handed out to produce the answer, and a name
+					// the folder does not report yet (a queued removal, or the file it composes as its own
+					// module) answers as it will once the folder has.
 					if (
 						!isInternal &&
 						wrapper.____slothletInternal.mode === "lazy" &&
 						!wrapper.____slothletInternal.state.materialized &&
 						wrapper.____slothletInternal.impl == null &&
 						wrapper.____slothletInternal.memberNames &&
-						SetMethods.has(wrapper.____slothletInternal.memberNames, prop)
+						SetMethods.has(wrapper.____slothletInternal.memberNames, prop) &&
+						!scanNameUnlisted(prop)
 					) {
 						return true;
 					}
@@ -3438,13 +3473,16 @@ export function TrapsLayer(Base) {
 					// from the directory scan (`memberNames`) and `ownKeys` lists: describing one names no load
 					// and exposes no value beyond what reading the member hands out, the stand-in it reads as
 					// until the folder loads. A member the reader may not read was withheld above, as ownKeys
-					// withholds it, so the two stay in step (`Object.keys` and `Object.entries` agree).
+					// withholds it, so the two stay in step (`Object.keys` and `Object.entries` agree), and a
+					// name the folder does not report yet (a queued removal, or the file it composes as its own
+					// module) describes as it will once the folder has.
 					if (
 						wrapper.____slothletInternal.mode === "lazy" &&
 						!wrapper.____slothletInternal.state.materialized &&
 						wrapper.____slothletInternal.impl == null &&
 						wrapper.____slothletInternal.memberNames &&
-						SetMethods.has(wrapper.____slothletInternal.memberNames, prop)
+						SetMethods.has(wrapper.____slothletInternal.memberNames, prop) &&
+						!scanNameUnlisted(prop)
 					) {
 						return { __proto__: null, value: readNode(), writable: true, enumerable: true, configurable: true };
 					}
@@ -3627,8 +3665,35 @@ export function TrapsLayer(Base) {
 						return setToArray(keys);
 					}
 
-					// A function target's own `length` / `name` come first, as on any function. A lazy folder that loaded as a
-					// namespace lists none, as the eager node does: its function target only stood in while it loaded.
+					// A lazy folder that has not loaded yet lists its entries (#1248), before anything else: the
+					// build knows them from the directory scan and handed them to the wrapper (`memberNames`), so
+					// the listing names no child and hands out no value, and the members keep the scan's order —
+					// a member written before the load lands on the wrapper and sorts after them. A module's own
+					// exports are not listed here — they are known only once the folder loads, when its impl lists
+					// them below — and an entry the scan already flattened into the folder is not in the names the
+					// build handed over (a self-named or `addapi` file, a generic-named sole file, or the folder's
+					// single other file), nor is one whose removal is queued for the load.
+					const uw_memberNames =
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						wrapper.____slothletInternal.impl == null &&
+						wrapper.____slothletInternal.memberNames
+							? wrapper.____slothletInternal.memberNames
+							: null;
+					if (uw_memberNames !== null) {
+						for (const name of setValues(uw_memberNames)) {
+							// A name the wrapper already holds is listed from the wrapper, in the position the
+							// write gave it — a member deleted and written again before the load lands at the
+							// end, as it does on the loaded folder (#1248).
+							if (hasOwn(wrapper, name)) continue;
+							if (!scanNameUnlisted(name)) SetMethods.add(keys, name);
+						}
+					}
+
+					// A function target's own `length` / `name` come first, as on any function — after the entries
+					// above, so a scanned member by either name keeps the scan's order (#1248). A lazy folder that
+					// loaded as a namespace lists none, as the eager node does: its function target only stood in
+					// while it loaded.
 					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace();
 					if (uw_listsAsFunction) {
 						SetMethods.add(keys, "length");
@@ -3687,21 +3752,6 @@ export function TrapsLayer(Base) {
 					if (instanceFirst) addWrapperKeys();
 					if (target !== wrapper) addTargetKeys();
 
-					// A lazy folder that has not loaded yet lists its entries (#1248): the build knows them
-					// from the directory scan and handed them to the wrapper (`memberNames`), so listing
-					// names no load and exposes no value. A module's own exports are not listed here — they
-					// are known only once the folder loads, when its impl lists them above — and an entry the
-					// scan already flattened into the folder (a self-named or addapi file, a generic-named
-					// sole file) is not in the names the build handed over.
-					if (
-						wrapper.____slothletInternal.mode === "lazy" &&
-						!wrapper.____slothletInternal.state.materialized &&
-						wrapper.____slothletInternal.impl == null &&
-						wrapper.____slothletInternal.memberNames
-					) {
-						for (const name of setValues(wrapper.____slothletInternal.memberNames)) SetMethods.add(keys, name);
-					}
-
 					// Withhold keys whose terminal value this caller may not read, so enumeration cannot
 					// disclose the shape of a namespace the caller has no access to. Non-configurable own
 					// keys of the target must still be reported (proxy invariant), so they are never
@@ -3719,7 +3769,9 @@ export function TrapsLayer(Base) {
 					// target, the wrapper and the impl, so they are put after those keys once every key is known. The kind
 					// is the impl's, where the impl is a plain function of its own; a node whose value the kind cannot be
 					// read off (an in-memory module object, a not-yet-loaded leaf) lists as a plain function. A node
-					// lacking one of the keys (an async function's `prototype`, an arrow's) lists the ones it has.
+					// lacking one of the keys (an async function's `prototype`, an arrow's) lists the ones it has. A
+					// member of a folder that has not loaded yet keeps the scan's order instead (#1248): the kind's order
+					// is the loaded node's, and the members are the scan's until the folder loads.
 					if (uw_listsAsFunction && (SetMethods.has(keys, "length") || SetMethods.has(keys, "name") || SetMethods.has(keys, "prototype"))) {
 						const uw_impl = wrapper.____slothletInternal.impl;
 						const uw_kind = typeof uw_impl === "function" && !isModuleProxy(uw_impl) ? functionKind(uw_impl) : "plain";
@@ -3727,10 +3779,13 @@ export function TrapsLayer(Base) {
 						const uw_ordered = [];
 						for (let ofIndex = 0; ofIndex < uw_kindOrder.length; ofIndex++) {
 							const key = uw_kindOrder[ofIndex];
-							if (SetMethods.has(keys, key)) listPush(uw_ordered, key);
+							if (SetMethods.has(keys, key) && !(uw_memberNames !== null && SetMethods.has(uw_memberNames, key))) listPush(uw_ordered, key);
 						}
 						for (const key of setValues(keys)) {
-							if (!SetMethods.has(uw_known, key)) listPush(uw_ordered, key);
+							// A member of a folder that has not loaded yet is listed even when the kind knows its
+							// name: the kind's order skipped it above, and the scan's order is where it goes.
+							if (!SetMethods.has(uw_known, key) || (uw_memberNames !== null && SetMethods.has(uw_memberNames, key)))
+								listPush(uw_ordered, key);
 						}
 						return ordinaryKeyOrder(uw_ordered);
 					}

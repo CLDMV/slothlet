@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T02:15:30-08:00 (1796811330)
+ *	@Last modified time: 2026-12-09T03:29:49-08:00 (1796815789)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1302,11 +1302,17 @@ class UnifiedWrapper extends TrapsLayer(
 	 *   anything the wrapper or its proxy target would answer for it (`session/name/` →
 	 *   `api.session.name`, `session/prototype/` → `api.session.prototype`), including before an
 	 *   unloaded lazy wrapper has loaded (#571), and is what the folder lists before it loads (#1248).
-	 * @param {Map<string, {names: Set<string>, folders: Map<string, object>}>|null} [options.entryFolders=null] -
+	 * @param {Map<string, {names: Set<string>, sole: string|null, folders: Map<string, object>}>|null} [options.entryFolders=null] -
 	 *   The folder entries of this wrapper's folder, when the build already scanned them (#1248): each
-	 *   subdirectory's member names and its own folder entries the same way. What a stand-in for a
-	 *   member of this folder lists while it has not loaded, since the stood-for wrapper does not exist
-	 *   yet; a file's exports are known only once its module loads, so files record nothing.
+	 *   subdirectory's member names, the file a subfolder composes as its own module (Rule 8, F05), and
+	 *   its own folder entries the same way. What a stand-in for a member of this folder lists while it
+	 *   has not loaded, since the stood-for wrapper does not exist yet; a file's exports are known only
+	 *   once its module loads, so files record nothing.
+	 * @param {string|null} [options.soleEntry=null] - The file this wrapper's folder composes as its own
+	 *   module (Rule 8, F05): its only file, with no subfolder beside it, neither named after the folder
+	 *   nor generically named. Its exports are the folder's members, known only once it loads, so its
+	 *   name is not one the folder lists before the load (#1248) — though it stays in `memberNames`,
+	 *   which decides member reads, not listings (#571).
 	 * @param {WeakSet<object>|null} [options.__adoptVisited=null] - Internal: one-shot cycle-guard set
 	 *   threaded through the eager child-adoption recursion so a self-referential value cannot recurse
 	 *   forever (#330). Set only on nested wrappers built during a single adopt traversal; null for a
@@ -1346,6 +1352,7 @@ class UnifiedWrapper extends TrapsLayer(
 			sourceFolder = null,
 			memberNames = null,
 			entryFolders = null,
+			soleEntry = null,
 			// One-shot cycle-guard set threaded through the eager child-adoption recursion so a
 			// self-referential value cannot recurse forever (#330). Set only on nested wrappers
 			// built during a single adopt traversal; null for a normal (root / reload) construction.
@@ -1422,6 +1429,9 @@ class UnifiedWrapper extends TrapsLayer(
 		// The folder's scanned folder entries (#1248), so a member of this folder lists what eager lists
 		// while the folder has not loaded; null when unknown.
 		internal.entryFolders = entryFolders ?? null;
+		// The file the folder composes as its own module (Rule 8, F05), whose name the folder does not
+		// list before it loads (#1248); null when it composes none this way.
+		internal.soleEntry = soleEntry ?? null;
 		// Cycle-guard set for this adopt traversal (see the constructor's __adoptVisited note, #330).
 		internal.adoptVisited = __adoptVisited;
 		// Propagated to getTrap-created descendants so a whole wrap-on-set subtree adopts lazily (#329).

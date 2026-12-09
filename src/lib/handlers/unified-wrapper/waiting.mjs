@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T02:15:30-08:00 (1796811330)
+ *	@Last modified time: 2026-12-09T03:29:49-08:00 (1796815789)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -853,18 +853,23 @@ export function WaitingLayer(Base) {
 					assertOwnedWriteAt(wrapper, parts);
 				};
 				// What the code reading now (its module, or the host) last did to `prop` through a stand-in for this node while it
-				// has not loaded: the member it assigned or defined, as a descriptor, or null when it deleted it or did neither. Only
-				// its own changes: another module's queued value is that module's, read through the node's gates once it loads.
+				// has not loaded: the member it assigned or defined, as a descriptor, or that it deleted — the last change it made
+				// wins, so a removal after a write leaves the member gone to this reader. Only its own changes: another module's
+				// queued value is that module's, read through the node's gates once it loads. Null when it made none.
 				const queuedMember = (prop) => {
 					const pending = wrapper.____slothletInternal.pendingChanges;
 					if (!pending) return null;
 					const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
 					let member = null;
+					let deleted = false;
+					let found = false;
 					for (let i = 0; i < pending.length; i++) {
 						const change = pending[i];
 						if (change.prop !== prop || change.by !== reader) continue;
 						if (change.chain.length !== propChain.length || ArrayMethods.some(change.chain, (key, index) => key !== propChain[index]))
 							continue;
+						found = true;
+						deleted = false;
 						if (change.op === "set")
 							member = { __proto__: null, value: change.payload, writable: true, enumerable: true, configurable: true };
 						else if (change.op === "defineProperty") {
@@ -873,9 +878,12 @@ export function WaitingLayer(Base) {
 								"get" in change.payload || "set" in change.payload
 									? { __proto__: null, get, set, enumerable: enumerable === true, configurable: true }
 									: { __proto__: null, value, writable: writable === true, enumerable: enumerable === true, configurable: true };
-						} else if (change.op === "deleteProperty") member = null;
+						} else if (change.op === "deleteProperty") {
+							member = null;
+							deleted = true;
+						}
 					}
-					return member;
+					return found ? { __proto__: null, member, deleted } : null;
 				};
 				const changeThroughStandIn = (op, prop, payload) => {
 					assertChange(prop);
@@ -912,7 +920,7 @@ export function WaitingLayer(Base) {
 						if (!entry) return null;
 						folders = entry.folders;
 					}
-					if (propChain.length === 0) return { names: internal.memberNames, folders };
+					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, folders };
 					return MapMethods.get(folders, propChain[propChain.length - 1]) ?? null;
 				};
 				const waitingHandler = {
@@ -992,9 +1000,14 @@ export function WaitingLayer(Base) {
 						const node = extensible ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
 						if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) return RESTART_FORWARD_TRAPS.has(node, target, prop);
 						const entry = extensible ? standInEntry() : null;
-						return queuedMember(prop)
-							? true
-							: (entry !== null && entry.names != null && SetMethods.has(entry.names, prop)) || Reflect.has(target, prop);
+						// A member the reader deleted through the stand-in is gone to them, scanned name or not (#1248):
+						// the removal is queued for the load, and `in` answers as the loaded folder's will.
+						const queued = queuedMember(prop);
+						if (queued !== null) return !queued.deleted;
+						return (
+							(entry !== null && entry.names != null && entry.sole !== prop && SetMethods.has(entry.names, prop)) ||
+							Reflect.has(target, prop)
+						);
 					},
 					getOwnPropertyDescriptor(target, prop) {
 						const extensible = Reflect.isExtensible(target);
@@ -1003,12 +1016,15 @@ export function WaitingLayer(Base) {
 							return RESTART_FORWARD_TRAPS.getOwnPropertyDescriptor(node, target, prop);
 						}
 						const queued = extensible && !hasOwn(target, prop) ? queuedMember(prop) : null;
-						if (queued) return queued;
+						// A member the reader deleted through the stand-in is described as gone, scanned name or
+						// not (#1248): the removal is queued for the load, and the descriptor answers as the
+						// loaded folder's will.
+						if (queued !== null) return queued.deleted ? undefined : queued.member;
 						// A member the stood-for folder's scan names is described (#1248), holding what reading it
 						// hands out — the stand-in one level down the chain reads as. The stand-in is closed only
 						// what its target holds, so this answers for an open stand-in alone.
 						const entry = extensible ? standInEntry() : null;
-						if (entry !== null && entry.names != null && SetMethods.has(entry.names, prop)) {
+						if (entry !== null && entry.names != null && entry.sole !== prop && SetMethods.has(entry.names, prop)) {
 							return {
 								__proto__: null,
 								value: wrapper.___createWaitingProxy(concatLists(propChain, [prop])),
@@ -1027,7 +1043,15 @@ export function WaitingLayer(Base) {
 						const entry = extensible ? standInEntry() : null;
 						if (entry === null || entry.names == null) return Reflect.ownKeys(target);
 						const keys = setFrom(Reflect.ownKeys(target));
-						for (const name of setValues(entry.names)) SetMethods.add(keys, name);
+						for (const name of setValues(entry.names)) {
+							// A member the reader deleted through the stand-in is not listed (#1248): the removal is
+							// queued for the load, and the listing answers as the loaded folder's will. Nor is the
+							// file the stood-for folder composes as its own module (Rule 8, F05), whose exports are
+							// known only once it loads.
+							if (queuedMember(name)?.deleted) continue;
+							if (entry.sole === name) continue;
+							SetMethods.add(keys, name);
+						}
 						return setToArray(keys);
 					},
 					get(___target, prop) {
