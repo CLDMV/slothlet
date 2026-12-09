@@ -279,7 +279,10 @@ jobs:
             default_branch: ${{ github.event.inputs.default_branch || 'master' }} # Badge only pushed when a push lands on this branch
             # ci:coverage now also runs the real-browser (vitest browser-mode, chromium) coverage and
             # merges it into coverage/ so the !isNode arms are counted — install the browser first.
-            coverage_command: ${{ github.event.inputs.coverage_command || 'npx playwright install --with-deps chromium && npm run ci:coverage' }}
+            # Coverage itself stays Chromium-only: the v8 provider collects nowhere else. Pushes to
+            # next and the release PR (pull_request with base master) additionally run the full
+            # browser suite on Firefox and WebKit with no coverage, after installing both.
+            coverage_command: "${{ github.event.inputs.coverage_command || ((github.event_name == 'push' && github.ref == 'refs/heads/next') || (github.event_name == 'pull_request' && github.base_ref == 'master')) && 'npx playwright install --with-deps chromium firefox webkit && npm run ci:coverage && SLOTHLET_BROWSER_ENGINES=firefox,webkit npm run test:browser:engines' || 'npx playwright install --with-deps chromium && npm run ci:coverage' }}"
             coverage_summary_path: ${{ github.event.inputs.coverage_summary_path || 'coverage/coverage-summary.json' }}
             badges_branch: ${{ github.event.inputs.badges_branch || 'badges' }}
             badge_filename: ${{ github.event.inputs.badge_filename || 'coverage.json' }}
