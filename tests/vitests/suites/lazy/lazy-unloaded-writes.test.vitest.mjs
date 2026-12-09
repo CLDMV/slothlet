@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:01-08:00 (1795869121)
+ *	@Last modified time: 2026-12-09T15:34:17-08:00 (1796859257)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,7 +39,13 @@
  * change on a loaded node is, and made on the node when it loads, as the module that made it. One the loaded node
  * refuses fails the next await or call through that node with `LAZY_WRITE_REFUSED`, and is named in a
  * `WARNING_LAZY_WRITE_REFUSED` warning when it is refused. Freezing, sealing, or closing the stand-in to extension
- * closes it at once and closes the node the same way when it loads, after the changes made before.
+ * closes it at once and closes the node the same way when it loads, after the changes made before. A definition of a
+ * name the node's own load provides replaces the member with the flags it was made with, and one that leaves fields
+ * out is completed at the load from the member the load provides, as each is on a loaded node (#1256); nothing is
+ * made for it where it was made, so what the load carries leaves behind what a define on the loaded node leaves, a
+ * reload keeps or drops it as it keeps or drops one of those, one made while the node's load is already running is
+ * recorded all the same — the read that reached it asked for the load — and one that fixes the member against change
+ * (`configurable: false`) is left as it was.
  *
  * @module tests/vitests/suites/lazy/lazy-unloaded-writes
  */
@@ -941,6 +947,464 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 			}
 			expect(reports.lazy).toBe(reports.eager);
 			expect(reports.lazy).not.toBe("done");
+		});
+
+		it("reads a definition made with its flags over a member the node's own load provides, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					// `inner` is the name the node's own load provides; a definition of it, made while the node has
+					// not loaded, replaces the member with the flags it was made with — the exact descriptor the
+					// same definition leaves on a loaded node, as in plain JavaScript (#1256).
+					const made = outcome(() =>
+						Object.defineProperty(api.holder.deep, "inner", { value: 5, writable: false, enumerable: true, configurable: true })
+					);
+					const deep = await api.holder.deep;
+					const descriptor = Object.getOwnPropertyDescriptor(deep, "inner");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = {
+						made,
+						writable: descriptor?.writable,
+						enumerable: descriptor?.enumerable,
+						configurable: descriptor?.configurable,
+						inner: deep.inner
+					};
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({ made: "done", writable: false, enumerable: true, configurable: true, inner: 5 });
+			expect(reports.eager.on).toMatchObject({ made: "done", writable: false, enumerable: true, configurable: true, inner: 5 });
+		});
+
+		it("reads a definition made with its enumerability over a member the node's own load provides, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					const made = outcome(() =>
+						Object.defineProperty(api.holder.deep, "inner", { value: 5, writable: true, enumerable: false, configurable: true })
+					);
+					const deep = await api.holder.deep;
+					const descriptor = Object.getOwnPropertyDescriptor(deep, "inner");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = {
+						made,
+						writable: descriptor?.writable,
+						enumerable: descriptor?.enumerable,
+						configurable: descriptor?.configurable,
+						inner: deep.inner
+					};
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({ made: "done", writable: true, enumerable: false, configurable: true, inner: 5 });
+			expect(reports.eager.on).toMatchObject({ made: "done", writable: true, enumerable: false, configurable: true, inner: 5 });
+		});
+
+		it("keeps an accessor defined while the node was unloaded only until the instance reloads, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					const made = outcome(() =>
+						Object.defineProperty(api.holder.deep, "inner", { get: () => 7, enumerable: true, configurable: true })
+					);
+					const deep = await api.holder.deep;
+					const before = { made, inner: deep.inner, accessor: typeof Object.getOwnPropertyDescriptor(deep, "inner")?.get };
+					await api.slothlet.reload();
+					// A definition on the loaded node is the runtime change #1132 records: an accessor is dropped
+					// by a reload, and the member the module provides takes its place back.
+					const reloaded = await api.holder.deep;
+					await reloaded.inner;
+					const descriptor = Object.getOwnPropertyDescriptor(reloaded, "inner");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = {
+						before,
+						after: { accessor: typeof descriptor?.get, member: typeof descriptor?.value }
+					};
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({
+				before: { made: "done", inner: 7, accessor: "function" },
+				after: { accessor: "undefined", member: "object" }
+			});
+		});
+
+		it("keeps an accessor defined while the node was unloaded only until the node's module reloads, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					const made = outcome(() =>
+						Object.defineProperty(api.holder.deep, "inner", { get: () => 7, enumerable: true, configurable: true })
+					);
+					const deep = await api.holder.deep;
+					const before = { made, inner: deep.inner, accessor: typeof Object.getOwnPropertyDescriptor(deep, "inner")?.get };
+					await api.slothlet.api.reload("holder");
+					const reloaded = await api.holder.deep;
+					await reloaded.inner;
+					const descriptor = Object.getOwnPropertyDescriptor(reloaded, "inner");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = {
+						before,
+						after: { accessor: typeof descriptor?.get, member: typeof descriptor?.value }
+					};
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({
+				before: { made: "done", inner: 7, accessor: "function" },
+				after: { accessor: "undefined", member: "object" }
+			});
+		});
+
+		it("drops an accessor defined while the node was unloaded when the module reloads first, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					const made = outcome(() =>
+						Object.defineProperty(api.holder.deep, "inner", { get: () => 7, enumerable: true, configurable: true })
+					);
+					// The node has not loaded; the module reload takes the record with it, as a definition on the
+					// loaded node is dropped by the same reload.
+					await api.slothlet.api.reload("holder");
+					const reloaded = await api.holder.deep;
+					await reloaded.inner;
+					const descriptor = Object.getOwnPropertyDescriptor(reloaded, "inner");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = {
+						before: { made },
+						after: { accessor: typeof descriptor?.get, member: typeof descriptor?.value }
+					};
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({ before: { made: "done" }, after: { accessor: "undefined", member: "object" } });
+		});
+
+		it("keeps a definition made with its flags across a whole-instance reload, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					const made = outcome(() =>
+						Object.defineProperty(api.holder.deep, "inner", { value: 5, writable: false, enumerable: true, configurable: true })
+					);
+					const deep = await api.holder.deep;
+					const before = { made, inner: deep.inner, writable: Object.getOwnPropertyDescriptor(deep, "inner")?.writable };
+					await api.slothlet.reload();
+					const reloaded = await api.holder.deep;
+					const descriptor = Object.getOwnPropertyDescriptor(reloaded, "inner");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = { before, after: { inner: reloaded.inner, writable: descriptor?.writable } };
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({
+				before: { made: "done", inner: 5, writable: false },
+				after: { inner: 5, writable: true }
+			});
+		});
+
+		it("keeps a definition made with its flags across the node's module reloading, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					const made = outcome(() =>
+						Object.defineProperty(api.holder.deep, "inner", { value: 5, writable: false, enumerable: true, configurable: true })
+					);
+					const deep = await api.holder.deep;
+					const before = { made, inner: deep.inner, writable: Object.getOwnPropertyDescriptor(deep, "inner")?.writable };
+					await api.slothlet.api.reload("holder");
+					const reloaded = await api.holder.deep;
+					const descriptor = Object.getOwnPropertyDescriptor(reloaded, "inner");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = { before, after: { inner: reloaded.inner, writable: descriptor?.writable } };
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({
+				before: { made: "done", inner: 5, writable: false },
+				after: { inner: 5, writable: true }
+			});
+		});
+
+		it("keeps a definition made with its flags when another module is added afterwards, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					const made = outcome(() =>
+						Object.defineProperty(api.holder.deep, "inner", { value: 5, writable: false, enumerable: true, configurable: true })
+					);
+					const deep = await api.holder.deep;
+					const before = { made, inner: deep.inner, writable: Object.getOwnPropertyDescriptor(deep, "inner")?.writable };
+					await api.slothlet.api.add("extra", path.join(FIXTURE, "base"), { id: "extra" });
+					const after = await api.holder.deep;
+					const descriptor = Object.getOwnPropertyDescriptor(after, "inner");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = { before, after: { inner: after.inner, writable: descriptor?.writable } };
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({
+				before: { made: "done", inner: 5, writable: false },
+				after: { inner: 5, writable: false }
+			});
+		});
+
+		it("completes a partial definition over a member the node's own load provides, as eager mode does", async () => {
+			const reports = {};
+			const shapes = [
+				["enumerable", { enumerable: false }],
+				["writable", { writable: false }],
+				["bare", {}]
+			];
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true])
+					for (const [shape, descriptor] of shapes) {
+						await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+						// A partial definition names flags alone: it completes from the member the load provides,
+						// the member keeps its place with the flags it is given, as defineProperty completes from
+						// an existing member (#1256).
+						const made = outcome(() => Object.defineProperty(api.holder.deep, "inner", { __proto__: null, ...descriptor }));
+						const deep = await api.holder.deep;
+						await deep.inner;
+						const member = Object.getOwnPropertyDescriptor(deep, "inner");
+						reports[mode] ??= {};
+						reports[mode][permitted ? "on" : "off"] ??= {};
+						reports[mode][permitted ? "on" : "off"][shape] = {
+							made,
+							node: typeof member?.value === "object" && member.value !== null,
+							writable: member?.writable,
+							enumerable: member?.enumerable,
+							configurable: member?.configurable
+						};
+						await api.slothlet.shutdown();
+						api = null;
+					}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({
+				enumerable: { made: "done", node: true, writable: true, enumerable: false, configurable: true },
+				writable: { made: "done", node: true, writable: false, enumerable: true, configurable: true },
+				bare: { made: "done", node: true, writable: true, enumerable: true, configurable: true }
+			});
+		});
+
+		it("completes a definition that leaves its flags out from the member the load provides, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					// A definition that names no flags is completed at the load from the member the load provides,
+					// never from what the define made on the unloaded node: a member made over a missing one holds
+					// a missing member's defaults, which would keep the module's own enumerability from the member
+					// (#1256 review).
+					const made = outcome(() => Object.defineProperty(api.holder.deep, "cfg", { value: 5 }));
+					const deep = await api.holder.deep;
+					const member = Object.getOwnPropertyDescriptor(deep, "cfg");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = {
+						made,
+						value: member?.value,
+						writable: member?.writable,
+						enumerable: member?.enumerable,
+						configurable: member?.configurable
+					};
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({ made: "done", value: 5, writable: true, enumerable: true, configurable: true });
+		});
+
+		it("completes an accessor that leaves its flags out from the member the load provides, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					const made = outcome(() => Object.defineProperty(api.holder.deep, "cfg", { get: () => 7 }));
+					const deep = await api.holder.deep;
+					const member = Object.getOwnPropertyDescriptor(deep, "cfg");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = {
+						made,
+						getter: typeof member?.get,
+						setter: typeof member?.set,
+						enumerable: member?.enumerable,
+						configurable: member?.configurable
+					};
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({
+				made: "done",
+				getter: "function",
+				setter: "undefined",
+				enumerable: true,
+				configurable: true
+			});
+		});
+
+		it("keeps a provided member's enumerability when an accessor definition leaves it out, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"])
+				for (const permitted of [false, true]) {
+					await load(mode, permitted ? { permissions: { rules: [{ caller: "**", target: "**:write", effect: "allow" }] } } : {});
+					const made = outcome(() => Object.defineProperty(api.holder.deep, "cfg", { get: () => 7, set() {}, configurable: true }));
+					const deep = await api.holder.deep;
+					const member = Object.getOwnPropertyDescriptor(deep, "cfg");
+					reports[mode] ??= {};
+					reports[mode][permitted ? "on" : "off"] = {
+						made,
+						getter: typeof member?.get,
+						setter: typeof member?.set,
+						enumerable: member?.enumerable,
+						configurable: member?.configurable
+					};
+					await api.slothlet.shutdown();
+					api = null;
+				}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.off).toMatchObject({
+				made: "done",
+				getter: "function",
+				setter: "function",
+				enumerable: true,
+				configurable: true
+			});
+		});
+
+		it("applies a definition across a restart nothing awaits, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const made = outcome(() => Object.defineProperty(api.holder.deep, "cfg", { value: 5 }));
+				// Nothing awaits the restart: its load applies what was recorded on its own, and a load that
+				// could not would reject with nothing holding it (#1256 review).
+				void api.slothlet.restart();
+				await api.holder.deep;
+				const member = Object.getOwnPropertyDescriptor(api.holder.deep, "cfg");
+				reports[mode] = {
+					made,
+					node: typeof member?.value === "object" && member.value !== null,
+					writable: member?.writable,
+					enumerable: member?.enumerable,
+					configurable: member?.configurable
+				};
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager).toMatchObject({ made: "done", node: false, writable: true, enumerable: true, configurable: true });
+		});
+
+		it("leaves a definition made while the node's load is in flight to the node, as base does", async () => {
+			const gate = Symbol.for("slothlet.test.i653.gate");
+			let open;
+			globalThis[gate] = new Promise((resolve) => {
+				open = resolve;
+			});
+			try {
+				await load("lazy");
+				await api.slothlet.api.add("slow", path.join(FIXTURE, "slow"), { id: "slow" });
+				// The node's load is in flight when the definition is made: the node takes it as it took defines
+				// before anything was recorded for it — the member a define over a missing one makes, reported as
+				// the node holds it (#1256 review).
+				const loading = api.slow.hold.wait;
+				const made = outcome(() => Object.defineProperty(api.slow.hold, "waited", { enumerable: false }));
+				open();
+				await loading;
+				const member = Object.getOwnPropertyDescriptor(api.slow.hold, "waited");
+				expect(made).toBe("done");
+				expect(member).toMatchObject({ value: undefined, writable: false, enumerable: false, configurable: false });
+			} finally {
+				open();
+				delete globalThis[gate];
+			}
+			await api.slothlet.shutdown();
+			api = null;
+		});
+
+		it("completes a partial definition over a name the load does not provide, as base does", async () => {
+			const shapes = [
+				["penum", { enumerable: false }, undefined],
+				["pwrit", { writable: false }, undefined],
+				["bare", {}, undefined],
+				["valOnly", { value: 5 }, 5]
+			];
+			await load("lazy");
+			for (const [key, descriptor, value] of shapes) {
+				const made = outcome(() => Object.defineProperty(api.holder.deep, key, { __proto__: null, ...descriptor }));
+				const deep = await api.holder.deep;
+				const member = Object.getOwnPropertyDescriptor(deep, key);
+				// A name the load provides none of takes what a define over a missing member creates (#1256 review).
+				expect(made).toBe("done");
+				expect(member).toMatchObject({ value, writable: false, enumerable: false, configurable: false });
+				await api.slothlet.shutdown();
+				api = null;
+				await load("lazy");
+			}
+		});
+
+		it("applies a partial definition made before a failed load when the node loads, as eager mode does", async () => {
+			const reports = {};
+			let lazyFailed;
+			for (const mode of ["eager", "lazy"]) {
+				api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, silent: true });
+				await api.slothlet.api.add("broken", path.join(FIXTURE, "broken"), { id: "broken" });
+				globalThis[BREAK] = mode === "lazy";
+				// The definition starts the node's load, which fails; the record waits for the next one, and a
+				// reload that builds the node afresh takes it along, as the same definition on the loaded node is
+				// kept by the reload.
+				const made = outcome(() => Object.defineProperty(api.broken.deep, "bad", { enumerable: false }));
+				if (mode === "lazy") lazyFailed = await withSuppressedSlothletErrorOutput(() => settled(api.broken.deep));
+				delete globalThis[BREAK];
+				await api.slothlet.api.reload("broken");
+				const loaded = await api.broken.deep;
+				const member = Object.getOwnPropertyDescriptor(loaded, "bad");
+				reports[mode] = {
+					made,
+					writable: member?.writable,
+					enumerable: member?.enumerable,
+					configurable: member?.configurable
+				};
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.lazy.made).toBe("done");
+			expect(lazyFailed).not.toBe("ok");
+		});
+
+		it("reads a queued definition of a member the node's own load provides, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const inner = api.holder.deep.inner;
+				const made = outcome(() =>
+					Object.defineProperty(inner, "leaf", { value: 5, enumerable: true, configurable: true, writable: true })
+				);
+				const loaded = await inner;
+				reports[mode] = { made, leaf: loaded.leaf };
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.lazy).toMatchObject({ made: "done", leaf: 5 });
 		});
 	});
 });

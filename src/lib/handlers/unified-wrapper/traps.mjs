@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:35:31-08:00 (1796816131)
+ *	@Last modified time: 2026-12-09T15:34:17-08:00 (1796859257)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4732,6 +4732,33 @@ export function TrapsLayer(Base) {
 							// An array member defines on its current array (#602), unless the position lies past a read-only length.
 							if (Arrays.isArray(target)) return isPastFixedLength(target, prop) ? false : definePropertyTrap(target, prop, descriptor);
 							const internal = wrapper.____slothletInternal;
+							// A definition made while a lazy node is still unloaded — one that does not fix the member
+							// against change, and that is no one's but the reader's — is recorded for the node's own
+							// load (#1256). Nothing is made for it now: the member a definition over a missing one
+							// creates is not the member the load provides, and it holds the fields the definition left
+							// out with a missing member's defaults, which the load's completion would then keep (a
+							// member the load provides comes out non-enumerable that eager leaves enumerable). At the
+							// load the definition is made over the member the load provides, completed the way
+							// defineProperty completes from an existing member, or over a new member when the load
+							// provides none, with the bookkeeping a define on a loaded node does. The read that reached
+							// here may itself have asked for the load, so a definition the load already runs is recorded
+							// all the same: it completes from the member the load provides, or takes what a define over
+							// a missing one creates when it provides none, which is what the node held before (#1256
+							// review). A definition whose value is held as a node of its own is the user's write at the
+							// key (#543): it lands as one, below. A definition the framework's own build or write makes
+							// is that machinery's content, which the adoption keeps as it keeps any member.
+							if (
+								heldNode === null &&
+								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+								wrapper.____slothlet.____buildDepth === 0 &&
+								internal.mode === "lazy" &&
+								!internal.state.materialized &&
+								descriptor.configurable !== false
+							) {
+								MapMethods.set((internal.userDefinitions ??= new Map()), prop, { __proto__: null, ...descriptor });
+								if (!internal.state.inFlight) wrapper.___materialize();
+								return true;
+							}
 							// As the set trap does: a lazy node loads first, so loading does not overwrite the definition.
 							if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
 							const bindsTarget = definitionBindsTarget(target, wrapper, prop, descriptor);
@@ -4784,6 +4811,11 @@ export function TrapsLayer(Base) {
 							if (isAccessor || staysWritable) {
 								if (internal.readOnlyKeys) SetMethods.delete(internal.readOnlyKeys, prop);
 							} else SetMethods.add((internal.readOnlyKeys ??= new Set()), prop);
+							// A definition whose value is held as a node of its own is the user's write at the key, as an
+							// assignment is (#543): the load's adoption would otherwise take the member's place back, and
+							// a definition replaces the member, as it does on a loaded node and in plain JavaScript. The
+							// definitions the node records for its load are recorded before anything is made for them
+							// (see the record above), so none lands here to record.
 							if (heldNode !== null) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
 							return true;
 						},
