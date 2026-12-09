@@ -1293,6 +1293,9 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.userAssignedKeys = null;
 				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
 				this.____slothletInternal.writtenAfterDelete = null;
+				// The members a stand-in's reader defined fixed go with the stand-in they were defined on: a
+				// reload hands the node a fresh stand-in (#1249 review).
+				this.____slothletInternal.defineFixedNames = null;
 				this.____slothletInternal.runtimeKeys = null;
 				this.____slothletInternal.runtimeBuilt = null;
 				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload

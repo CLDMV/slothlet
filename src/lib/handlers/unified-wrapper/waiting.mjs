@@ -843,6 +843,9 @@ export function WaitingLayer(Base) {
 				// Its `name` is writable, as a bound function's `length` and `name` are not, so that only a freeze makes the target
 				// read as frozen: a seal or a preventExtensions leaves it as it was (#653, see lockAsStandIn).
 				Reflect.defineProperty(waitingTarget, "name", { __proto__: null, writable: true });
+				// The name the stand-in answers its own read with, taken once: a closed stand-in's target no
+				// longer holds it (see preventExtensions), and the read still answers the name it was given.
+				const waitingProxyName = waitingTarget.name;
 				// Note: wrapper lookup is via the proxy registry (registerProxy below) - do NOT attach ____slothletInternal
 				// as an own property on waitingTarget; that was the attack vector we closed in step 2.
 
@@ -956,6 +959,73 @@ export function WaitingLayer(Base) {
 					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, folders };
 					return MapMethods.get(folders, propChain[propChain.length - 1]) ?? null;
 				};
+				// A definition completed the way defineProperty completes one (#1249 review): the fields it
+				// names stand, the rest come from the member as it is, and a member that was not there is
+				// completed anew — value undefined, writable false, enumerable false, configurable false. The
+				// definition's kind decides: accessor fields and data fields are never mixed.
+				const completeDescriptor = (base, descriptor) => {
+					const given = (field) => field in descriptor;
+					const takesAccessor = given("get") || given("set");
+					const takesData = given("value") || given("writable");
+					const baseAccessor = base !== undefined && base !== null && ("get" in base || "set" in base);
+					const fromBase = (field, fallback) =>
+						given(field) ? descriptor[field] : base !== undefined && base !== null && field in base ? base[field] : fallback;
+					if (takesAccessor || (!takesData && baseAccessor)) {
+						return {
+							__proto__: null,
+							get: fromBase("get", undefined),
+							set: fromBase("set", undefined),
+							enumerable: fromBase("enumerable", false) === true,
+							configurable: fromBase("configurable", false) === true
+						};
+					}
+					return {
+						__proto__: null,
+						value: fromBase("value", undefined),
+						writable: fromBase("writable", false) === true,
+						enumerable: fromBase("enumerable", false) === true,
+						configurable: fromBase("configurable", false) === true
+					};
+				};
+				// The member as the reader sees it through the stand-in (#1249 review): the one the scan holds,
+				// with the changes the reader queued for it folded in the way defineProperty folds them — a
+				// write replaces it, a definition changes the fields it names, a removal takes it away.
+				// Undefined when the member is not there: not scanned, and nothing queued but a removal. The
+				// stand-in's own `length`, `name` and `prototype` are never the member.
+				const memberAsSeen = (prop) => {
+					const entry = standInEntry();
+					let seen =
+						entry !== null && entry.names != null && entry.sole !== prop && SetMethods.has(entry.names, prop)
+							? {
+									__proto__: null,
+									value: wrapper.___createWaitingProxy(concatLists(propChain, [prop])),
+									writable: true,
+									enumerable: true,
+									configurable: true
+								}
+							: undefined;
+					const pending = wrapper.____slothletInternal.pendingChanges;
+					if (pending) {
+						const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
+						for (let i = 0; i < pending.length; i++) {
+							const change = pending[i];
+							if (change.prop !== prop || change.by !== reader) continue;
+							if (change.chain.length !== propChain.length || ArrayMethods.some(change.chain, (key, index) => key !== propChain[index]))
+								continue;
+							if (change.op === "set")
+								seen = { __proto__: null, value: change.payload, writable: true, enumerable: true, configurable: true };
+							else if (change.op === "defineProperty") seen = completeDescriptor(seen, change.payload);
+							else if (change.op === "deleteProperty") seen = undefined;
+						}
+					}
+					return seen;
+				};
+				// The members the stand-in's reader defined fixed (#1249 review): a definition is the member's
+				// state, so it takes no write after it, writable or not — as the loaded folder's member a
+				// definition fixed does. A member the engine fixed closing the stand-in (a seal's or freeze's
+				// definitions, made once it is closed) is not one of these: it keeps the writability the
+				// member had, and takes a write as the loaded folder's sealed member does.
+				const defineFixedNames = () => (wrapper.____slothletInternal.defineFixedNames ??= setFrom([]));
 				const waitingHandler = {
 					set(target, prop, value) {
 						// A stand-in frozen (below) takes no write, as a frozen object takes none: the node will be frozen too.
@@ -969,11 +1039,21 @@ export function WaitingLayer(Base) {
 							assertChange(prop);
 							return false;
 						}
-						// A member the stand-in holds non-configurably — one a definition fixed on it — takes no
-						// write, as the node's does (#1249 review): the definition fixed it.
+						// A member the stand-in holds fixed takes the write only as the loaded folder's member
+						// does (#1249 review): one a definition fixed takes none, writable or not — the
+						// definition is the member's state, so the read answers the defined one. One the engine
+						// fixed closing the stand-in, left writable, takes it: the write lands on the member the
+						// stand-in holds, so the read answers it, and is queued for the load. A read-only one was
+						// refused above (isFixedReadOnly). A member the stand-in does not hold is queued for the
+						// load as any write is (#653): the node that loads refuses what it cannot take.
 						if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) {
-							assertChange(prop);
-							return false;
+							if (SetMethods.has(defineFixedNames(), prop)) {
+								assertChange(prop);
+								return false;
+							}
+							const queued = changeThroughStandIn("set", prop, value);
+							if (queued === true) Reflect.set(target, prop, value);
+							return queued;
 						}
 						return changeThroughStandIn("set", prop, value);
 					},
@@ -994,15 +1074,13 @@ export function WaitingLayer(Base) {
 						}
 						// A member defined fixed is fixed on the stand-in too, which may not report one its target does not hold; one
 						// already fixed there refuses a definition it cannot take, before anything is queued. A definition that fixes
-						// the member takes the rest of its descriptor from the member as it is — the reader's own queued one, or the
-						// target's — so the stand-in holds and reports what the node will hold, and the proxy invariants agree with
-						// it (#1249 review): a partial definition changes nothing else, as on the loaded folder.
+						// the member lands the member as the reader sees it with the definition's fields over it, completed the way
+						// defineProperty completes one (#1249 review): a partial definition changes nothing else, as on the loaded
+						// folder, and a compatible redefinition of a fixed member succeeds and updates the target.
 						if (descriptor.configurable === false || Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) {
 							assertChange(prop);
-							const queued = queuedMember(prop);
-							const base = queued !== null && queued.member !== null ? queued.member : Reflect.getOwnPropertyDescriptor(target, prop);
-							const landed = base !== undefined && base !== null ? { __proto__: null, ...base, ...descriptor } : descriptor;
-							if (!Reflect.defineProperty(target, prop, landed)) return false;
+							if (!Reflect.defineProperty(target, prop, completeDescriptor(memberAsSeen(prop), descriptor))) return false;
+							SetMethods.add(defineFixedNames(), prop);
 						}
 						return changeThroughStandIn("defineProperty", prop, { ...descriptor });
 					},
@@ -1032,6 +1110,65 @@ export function WaitingLayer(Base) {
 								// Pinned as the scheduler patch pins it: this runs on the host's queueMicrotask as it was when slothlet loaded.
 								queueMicrotask(pinToCurrentCaller(() => wrapper.___makeQueuedChange(queued, generation)));
 							} else wrapper.___queueStandInChange(change);
+							// The members the stand-in reports stand on its target before it closes, as the node's
+							// members stand on it when it is closed the same way (#1249 review): the scan's members,
+							// each as the reader sees it — the reader's own queued state over the scan's — and a
+							// member a removal was queued for is taken off. A closed stand-in lists what its target
+							// holds, so this is what the engine then seals or freezes.
+							const entry = standInEntry();
+							const scanNames = entry !== null && entry.names != null ? setToArray(entry.names) : [];
+							const pending = wrapper.____slothletInternal.pendingChanges;
+							const reader = pending
+								? changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID))
+								: null;
+							const queuedProps = [];
+							if (pending) {
+								const taken = setFrom([]);
+								for (let i = 0; i < pending.length; i++) {
+									const change = pending[i];
+									if (change.by !== reader || change.prop === null) continue;
+									if (change.chain.length !== propChain.length || ArrayMethods.some(change.chain, (key, index) => key !== propChain[index]))
+										continue;
+									if (SetMethods.has(taken, change.prop)) continue;
+									SetMethods.add(taken, change.prop);
+									listPush(queuedProps, change.prop);
+								}
+							}
+							// Whether a member stands at all: the scan's names the reader sees, or one the reader
+							// queued. Where none does — the scan names nothing of the folder (Rule 8, F05) and the
+							// reader queued none — the stand-in's own `length` and `name` stay, so the closed
+							// stand-in keeps the state the engine gave it, as it did, instead of reading as frozen
+							// where the loaded folder reads as sealed or closed (#1249 review).
+							let memberStands = false;
+							for (let nameIndex = 0; nameIndex < scanNames.length && !memberStands; nameIndex++) {
+								if (entry.sole !== scanNames[nameIndex] && memberAsSeen(scanNames[nameIndex]) !== undefined) memberStands = true;
+							}
+							for (let propIndex = 0; propIndex < queuedProps.length && !memberStands; propIndex++) {
+								if (memberAsSeen(queuedProps[propIndex]) !== undefined) memberStands = true;
+							}
+							// While a member stands, the stand-in's own `length` and `name` are the stand-in's, not
+							// the members' (#1249 review): they give way first, so a member the reader sees under
+							// the name lands in the scan's order and a queued one lands where its write put it.
+							if (memberStands) {
+								const ownNames = ["length", "name"];
+								for (let ownIndex = 0; ownIndex < ownNames.length; ownIndex++) {
+									const own = ownNames[ownIndex];
+									if (Reflect.getOwnPropertyDescriptor(target, own)?.configurable) Reflect.deleteProperty(target, own);
+								}
+							}
+							for (let nameIndex = 0; nameIndex < scanNames.length; nameIndex++) {
+								const name = scanNames[nameIndex];
+								if (entry.sole === name) continue;
+								const seen = memberAsSeen(name);
+								if (seen !== undefined) Reflect.defineProperty(target, name, seen);
+								else if (Reflect.getOwnPropertyDescriptor(target, name) !== undefined) Reflect.deleteProperty(target, name);
+							}
+							for (let propIndex = 0; propIndex < queuedProps.length; propIndex++) {
+								const seen = memberAsSeen(queuedProps[propIndex]);
+								if (seen !== undefined) Reflect.defineProperty(target, queuedProps[propIndex], seen);
+								else if (Reflect.getOwnPropertyDescriptor(target, queuedProps[propIndex]) !== undefined)
+									Reflect.deleteProperty(target, queuedProps[propIndex]);
+							}
 						}
 						// The stand-in reports no prototype; closed, its target must hold the one it reports (proxy invariant).
 						Reflect.setPrototypeOf(target, null);
@@ -1131,9 +1268,12 @@ export function WaitingLayer(Base) {
 						takeCapturedAccess(wrapper);
 						const kept = viewsShared.standInKeptRead?.standIn === wrapper ? viewsShared.standInKeptRead : null;
 						viewsShared.standInKeptRead = null;
-						// A member defined fixed through the stand-in reads as defined (proxy invariant), as it does on the node.
+						// A member defined fixed through the stand-in reads as defined (proxy invariant), as it does
+						// on the node — the definition landed on the stand-in's target, and the read answers it,
+						// writable or not (#1249 review): a write to a fixed member is refused, so the definition
+						// is the member's state, before the load as after it.
 						const fixed = Reflect.getOwnPropertyDescriptor(waitingTarget, prop);
-						if (fixed && !fixed.configurable && "value" in fixed && !fixed.writable) return fixed.value;
+						if (fixed && !fixed.configurable && "value" in fixed) return fixed.value;
 						if (prop === "then") {
 							// Make waiting proxies thenable so `await lg[0]` resolves after materialization
 							// This enables seamless consumer access to custom proxy properties (e.g., array indices)
@@ -1417,8 +1557,8 @@ export function WaitingLayer(Base) {
 							// Return 0 as a placeholder - the actual length will be available after materialization
 							return 0;
 						}
-						// waitingTarget.name is always the non-empty api-path based string; the || fallback is unreachable.
-						if (prop === "name") return /* v8 ignore next */ waitingTarget.name || "waitingProxyTarget";
+						// waitingProxyName is always the non-empty api-path based string; the || fallback is unreachable.
+						if (prop === "name") return /* v8 ignore next */ waitingProxyName || "waitingProxyTarget";
 						if (prop === "toString") {
 							// For waiting proxies, we can't access impl yet, so use target
 							return FunctionMethods.bind(functionToString, waitingTarget);
