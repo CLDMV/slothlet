@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T23:06:15-08:00 (1796799975)
+ *	@Last modified time: 2026-12-09T03:35:45-08:00 (1796816145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
+import { ownThen } from "#helpers/promise-context";
 import { ComponentBase } from "#factories/component-base";
 import { DEFAULT_API_DEPTH } from "#helpers/defaults";
 
@@ -65,7 +66,6 @@ import {
 	ObjectMethods,
 	Objects,
 	Promise,
-	PromiseMethods,
 	Reflect,
 	RegExpMethods,
 	regExpReplace,
@@ -517,7 +517,8 @@ function ensureRuntimeLoaded() {
 	const done = () => {
 		runtimeLoaded = true;
 	};
-	runtimeLoading ??= PromiseMethods.then(import("#runtime"), done, done);
+	// ownThen, not the patch: `done` only flips a module flag — no user code, no self/context/caller read.
+	runtimeLoading ??= ownThen(import("#runtime"), done, done);
 	return runtimeLoading;
 }
 
@@ -1109,7 +1110,9 @@ export class Loader extends ComponentBase {
 				break;
 			}
 			listPush(visited, current);
-			const raw = await PromiseMethods.catch(fsp.readFile(path.join(current, "package.json"), "utf8"), () => null);
+			// ownThen, not the patch: the reaction only substitutes null for a missing file — no user code, no
+			// self/context/caller read.
+			const raw = await ownThen(fsp.readFile(path.join(current, "package.json"), "utf8"), undefined, () => null);
 			if (raw !== null) {
 				const pkg = parseJsonOrNull(raw);
 				// Node rejects a package.json that is not a JSON object (ERR_INVALID_PACKAGE_CONFIG) and

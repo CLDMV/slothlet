@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T04:56:52-08:00 (1796561812)
+ *	@Last modified time: 2026-12-09T02:28:48-08:00 (1796812128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -908,6 +908,34 @@ function releaseHandledPromises() {
 	const stop = reactionHook.stop;
 	reactionHook.stop = null;
 	stop();
+}
+
+/**
+ * Subscribe reactions on a promise of slothlet's own through the engine's `then` as it was when slothlet loaded
+ * (see {@link NATIVE_THEN}), applied directly on the receiver.
+ *
+ * Never the registration patch (see {@link enablePromisePatching}): a `then` or `catch` read off `Promise.prototype`
+ * finds the wrapper while it is installed, and the framework's own reactions would be pinned as a caller's
+ * registration — refused when #1175 cannot say whose they are (see `pinManyFor` in `handlers/context-live`). For the
+ * framework's own subscriptions on its materialize and load promises, and their suppression catches. Captured before
+ * any patch installs, so it works with the patch off or not yet installed too. Unlike {@link nativeThen} the promise
+ * handed back is the one the engine's `then` returns, not one of slothlet's own.
+ *
+ * @param {Promise<*>} promise - A promise of the engine's own (a materialize or load promise), not a thenable of a module's.
+ * @param {Function} [onFulfilled] - Fulfillment reaction.
+ * @param {Function} [onRejected] - Rejection reaction.
+ * @returns {Promise<*>} What the engine's `then` returns.
+ * @internal
+ * @example
+ * ownThen(valueWrapper.___materialize(), undefined, () => {});
+ */
+export function ownThen(promise, onFulfilled, onRejected) {
+	// Applied directly, never through `Promise.prototype.then` or a `catch` that looks `then` up on the receiver: while
+	// the registration patch is installed (see {@link enablePromisePatching}) that lookup finds the wrapper, and the
+	// framework's own reactions would be pinned as a caller's registration — refused when #1175 cannot say whose they
+	// are (see `pinManyFor` in `handlers/context-live`). Captured before any patch installs, this works with the patch
+	// off or not yet installed too.
+	return FunctionMethods.apply(NATIVE_THEN, promise, [onFulfilled, onRejected]);
 }
 
 /**

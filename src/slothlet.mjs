@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T22:21:29-08:00 (1796624489)
+ *	@Last modified time: 2026-12-09T06:17:50-08:00 (1796825870)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -134,6 +134,7 @@ import { dataMemberOf, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { isGuardedInternal, internals as instanceImportsInternals } from "#helpers/instance-imports";
 import { normalizePermissionsConfig, normalizeClockConfig } from "#helpers/config";
 import { assertConfigKeys, assertOptionKeys } from "#helpers/config-schema";
+import { ownThen } from "#helpers/promise-context";
 import { DEFAULT_CLOCK } from "#helpers/clock";
 import { internals as framePlacementInternals } from "#handlers/frame-placement";
 import {
@@ -852,7 +853,9 @@ class Slothlet {
 		// registry cannot hold a wait no shutdown will ever settle.
 		/* v8 ignore if */
 		if (this.#ended === true && this._restarting !== true) {
-			PromiseMethods.catch(waiter.promise, () => {});
+			// ownThen, not the patch: the reaction only marks the rejection handled — no user code, no
+			// self/context/caller read.
+			ownThen(waiter.promise, undefined, () => {});
 			waiter.reject(new SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] }));
 			return () => {};
 		}
@@ -2362,7 +2365,8 @@ class Slothlet {
 		if (replaced.scope && MapMethods.get(this.#keptScopes, replaced.scope.instanceID) !== replaced) return;
 		if (replaced.scope) MapMethods.delete(this.#keptScopes, replaced.scope.instanceID);
 		// Nothing awaits it: what it removes from disk is stale either way, and a failure there is not the caller's.
-		PromiseMethods.catch(this.#retireScope(replaced), () => {});
+		// ownThen, not the patch: the reaction only swallows that failure — no user code, no self/context/caller read.
+		ownThen(this.#retireScope(replaced), undefined, () => {});
 	}
 
 	/**
@@ -4586,9 +4590,14 @@ class Slothlet {
 		const runWriter = this.#treeWriter();
 		if (runWriter !== null && runWriter !== undefined) return this.#restartRun(runWriter);
 		if (this._restartPromise) return this._restartPromise;
-		this._restartPromise = PromiseMethods.finally(this._restart(), () => {
+		// ownThen, not the patch: the reactions only clear the restart's own record and hand the settle
+		// through — no user code, no self/context/caller read.
+		const clearRestart = (settle) => (value) => {
 			this._restartPromise = null;
-		});
+			if (settle === "reject") throw value;
+			return value;
+		};
+		this._restartPromise = ownThen(this._restart(), clearRestart("resolve"), clearRestart("reject"));
 		return this._restartPromise;
 	}
 
@@ -4982,7 +4991,9 @@ class Slothlet {
 				for (const waiter of setValues(waiters)) {
 					// The rejection is the framework's own: it is marked handled as it is made, so a caller that never
 					// took the promise reports no unhandled rejection, and one that does still sees it.
-					PromiseMethods.catch(waiter.promise, () => {});
+					// ownThen, not the patch: the reaction only marks the rejection handled — no user code, no
+					// self/context/caller read.
+					ownThen(waiter.promise, undefined, () => {});
 					waiter.reject(ended);
 				}
 			}
