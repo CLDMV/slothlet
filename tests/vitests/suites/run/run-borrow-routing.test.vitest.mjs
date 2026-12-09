@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T09:38:59-08:00 (1796837939)
+ *	@Last modified time: 2026-12-09T11:22:24-08:00 (1796844144)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,6 +51,14 @@ const CONFIGS = [
 	{ mode: "lazy", runtime: "live" }
 ];
 
+const safeCounts = (api) => {
+	try {
+		return treeBorrowCounts(api);
+	} catch (error) {
+		return "THROW:" + error?.name;
+	}
+};
+
 const safe = async (fn) => {
 	try {
 		return await fn();
@@ -68,6 +76,7 @@ const safe = async (fn) => {
  * @returns {Promise<{out: *, post: *, counts: object, during: object}>} What the run answered and the instance held after.
  */
 async function scenario(cfg, variant, sc) {
+	let result = null;
 	const before = setTreeBorrow(variant === "borrow");
 	const api = await slothlet({ base: BASE, mode: cfg.mode, runtime: cfg.runtime, silent: true });
 	try {
@@ -98,9 +107,12 @@ async function scenario(cfg, variant, sc) {
 		release();
 		const out = await runP;
 		const post = sc.after ? await safe(() => sc.after(api)) : null;
-		return { out, post, during, counts: await settled(api) };
+		const counts = await settled(api);
+		result = { out, post, during, counts, afterShutdown: null };
+		return result;
 	} finally {
 		await api.shutdown();
+		if (result !== null) result.afterShutdown = safeCounts(api);
 		setTreeBorrow(before);
 	}
 }
@@ -273,6 +285,131 @@ SCENARIOS["R19 captured write"] = {
 	after: (api) => api.data.obj.x
 };
 
+// R44: code a view trap runs (a getter, a setter, a module's own Proxy) writes through a node captured before the run: the
+// write stays in the run, the instance is untouched.
+const NONCONFIG = "{ value: 57, configurable: false, writable: true, enumerable: true }";
+Object.assign(SCENARIOS, {
+	"R44 getter through self": {
+		inRun: ({ ev }) => ev("[self.data.acc.leak, cap.obj2.lk, self.data.obj2.lk]"),
+		after: (api) => api.data.obj2.lk ?? null
+	},
+	"R44 getter through a captured reference": {
+		inRun: ({ ev }) => ev("[cap.data.acc.leak, cap.obj2.lk, self.data.obj2.lk]"),
+		after: (api) => api.data.obj2.lk ?? null
+	},
+	"R44 getter through the host api": {
+		inRun: async ({ api, ev }) => [api.data.acc.leak, await ev("self.data.obj2.lk"), api.data.obj2.lk ?? null],
+		after: (api) => api.data.obj2.lk ?? null
+	},
+	"R44 setter": {
+		inRun: ({ ev }) => ev("(self.data.acc.put = 5, [self.data.obj2.lk2, cap.obj2.lk2])"),
+		after: (api) => api.data.obj2.lk2 ?? null
+	},
+	"R44 setter through the host api": {
+		inRun: async ({ api, ev }) => ((api.data.acc.put = 6), [await ev("self.data.obj2.lk2"), api.data.obj2.lk2 ?? null]),
+		after: (api) => api.data.obj2.lk2 ?? null
+	},
+	"R44 module Proxy": {
+		inRun: ({ ev }) => ev("[self.data.prox.p, self.data.obj2.lk3, cap.obj2.lk3]"),
+		after: (api) => api.data.obj2.lk3 ?? null
+	},
+	// R45: a host write through a built-in's method on a borrowed key reaches the instance, as it does on an owned key.
+	"R45 host Map.set": {
+		inRun: async ({ api, ev }) => (
+			api.data.map.set("h", 1),
+			[api.data.map.get("h"), await ev("self.data.map.get('h')"), await ev("cap.data.map.get('h')")]
+		),
+		after: (api) => [api.data.map.get("h") ?? null, api.data.map.size]
+	},
+	"R45 host store.set through a held front": {
+		inRun: async ({ api, ev }) => {
+			const held = api.store;
+			held.set("hs", 2);
+			return [held.get("hs"), api.store.get("hs"), await ev("self.store.get('hs')"), await ev("cap.store.get('hs')")];
+		},
+		after: (api) => [api.store.get("hs") ?? null, api.store.size]
+	},
+	"R45 host Date.setTime": {
+		inRun: async ({ api, ev }) => (api.data.date.setTime(5000), [api.data.date.getTime(), await ev("self.data.date.getTime()")]),
+		after: (api) => api.data.date.getTime()
+	},
+	"R45 proxy identity of a host built-in": {
+		inRun: ({ api }) => [globalThis.__isProxy(api.data.map), api.data.map instanceof Map]
+	},
+	// Symbol-keyed members of a borrowed node.
+	"SYM toPrimitive through self": { inRun: ({ ev }) => ev("[String(self.data.conv), `${self.data.conv}`]") },
+	"SYM iterator through self": { inRun: ({ ev }) => ev("[...self.data.iter]") },
+	"SYM member read": { inRun: ({ ev }) => ev("typeof self.data.conv[Symbol.toPrimitive]") },
+	"SYM through a captured reference": { inRun: ({ ev }) => ev("[String(cap.data.conv), [...cap.data.iter]]") },
+	"SYM through the host api": { inRun: ({ api }) => [String(api.data.conv), [...api.data.iter]] },
+	"SYM own keys": { inRun: ({ ev }) => ev("Reflect.ownKeys(self.data.iter).map(String)") },
+	// A non-configurable define through a view: the view's own target has to hold it for the proxy invariant.
+	"DP host define non-configurable": {
+		inRun: ({ api }) => (
+			Object.defineProperty(api.data.obj, "x", { value: 57, configurable: false, writable: true, enumerable: true }),
+			[api.data.obj.x, Object.getOwnPropertyDescriptor(api.data.obj, "x").configurable]
+		),
+		after: (api) => api.data.obj.x
+	},
+	"DP module handed the host's node": {
+		inRun: ({ api }) => api.calls.defineOn(api.data.obj),
+		after: (api) => api.data.obj.x
+	},
+	"DP self define non-configurable": {
+		inRun: ({ ev }) =>
+			ev(
+				`(Object.defineProperty(self.data.obj, 'x', ${NONCONFIG}), [self.data.obj.x, Object.getOwnPropertyDescriptor(self.data.obj, 'x').configurable])`
+			),
+		after: (api) => api.data.obj.x
+	},
+	// The same define on a key the run owns (the run's own add): it threw before the view's target held the member.
+	"DP self define non-configurable on an owned key": {
+		expected: [57, false],
+		inRun: ({ ev }) =>
+			ev(
+				`(Object.defineProperty(self.extra.obj, 'x', ${NONCONFIG}), [self.extra.obj.x, Object.getOwnPropertyDescriptor(self.extra.obj, 'x').configurable])`
+			)
+	},
+	// The registry: a reload or a restart inside the run, then the counts at run end and at shutdown.
+	"REG reload in the run": {
+		inRun: async ({ api, ev }) => (await api.slothlet.reload(), [await ev("self.data.obj.x").catch(() => null), api.data.obj.x]),
+		after: (api) => api.data.obj.x
+	},
+	"REG restart in the run": {
+		inRun: async ({ api }) => {
+			api.data.obj.x = 3;
+			await api.slothlet.restart();
+			return api.data.obj.x;
+		},
+		after: (api) => api.data.obj.x
+	},
+	"REG module write then restart": {
+		inRun: async ({ api }) => {
+			await api.calls.setSelfN(4);
+			await api.slothlet.restart();
+			return [api.data.cfg.n, await api.calls.getSelfN()];
+		},
+		after: (api) => api.data.cfg.n
+	},
+	"REG nested run reads and writes": {
+		inRun: async ({ api, view }) =>
+			api.slothlet.context.run.self({}, async (inner) => {
+				inner.data.cfg.n = 8;
+				return [inner.data.cfg.n, view.data.cfg.n];
+			}),
+		after: (api) => api.data.cfg.n
+	},
+	"REG nested run restart": {
+		inRun: async ({ api }) =>
+			api.slothlet.context.run.self({}, async (inner) => {
+				inner.data.obj.x = 2;
+				await api.slothlet.restart();
+				return typeof api.data;
+			}),
+		after: (api) => api.data.obj.x
+	}
+});
+
 const answers = new Map();
 const knownRows = new Set();
 async function expectedFor(cfg, name, sc) {
@@ -308,9 +445,15 @@ describe("a run's readers answer a borrowed key as an owned one (#936, stage 1a)
 				// Where today's owned run throws, the instance's own state after a captured closing is not asserted: only the
 				// run's answers are (the known difference, see expectedFor).
 				if (owned.known !== true) expect(borrowed.post).toEqual(owned.post);
+				// Rows with a stated answer (what plain JS does) hold for both variants.
+				if ("expected" in sc) {
+					expect(owned.out).toEqual(sc.expected);
+					expect(borrowed.out).toEqual(sc.expected);
+				}
 				// the borrow was really in place while the run answered, and is gone with the run
 				expect(borrowed.during).toEqual({ borrowers: 1, lenders: 1 });
 				expect(borrowed.counts).toEqual({ borrowers: 0, lenders: 0 });
+				expect(borrowed.afterShutdown).toEqual({ borrowers: 0, lenders: 0 });
 			}, 60000);
 		}
 	}

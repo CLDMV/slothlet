@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T09:36:15-08:00 (1796837775)
+ *	@Last modified time: 2026-12-09T11:19:25-08:00 (1796843965)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2724,6 +2724,8 @@ class Slothlet {
 	 * @private
 	 */
 	#dropEdges(holder) {
+		// A run nested in the borrowing one reads that run's set through its own record: the edges are the owner's alone.
+		if (holder.ownsTree !== true) return;
 		const values = holder.values;
 		const borrowed = values?._borrowedEpochs;
 		if (borrowed === null || borrowed === undefined) return;
@@ -3452,6 +3454,9 @@ class Slothlet {
 	 * @private
 	 */
 	#adoptTree(holder, next) {
+		// A tree built to replace the one a run holds (a reload, a restart, a rebuild) owns every key it holds: the keys the
+		// replaced tree borrowed are let go of here, since the new set records none (#936).
+		if (this._borrowers !== 0) this.#dropEdges(holder);
 		const ns = next.handlers;
 		for (let ofIndex = 0; ofIndex < FORKABLE_HANDLERS.length; ofIndex++) {
 			const handler = ns[FORKABLE_HANDLERS[ofIndex]];

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T09:31:45-08:00 (1796837505)
+ *	@Last modified time: 2026-12-09T11:14:51-08:00 (1796843691)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,3 +30,22 @@ export const obj = {
 };
 export const obj2 = { a: 1 };
 export const list = [1, 2, 3];
+export const map = new Map([["a", 1]]);
+export const date = new Date(0);
+export const conv = {
+	[Symbol.toPrimitive]() {
+		return "conv";
+	}
+};
+export const iter = {
+	*[Symbol.iterator]() {
+		yield 1;
+		yield 2;
+	}
+};
+export const gen = {
+	*g() {
+		yield 1;
+		yield 2;
+	}
+};

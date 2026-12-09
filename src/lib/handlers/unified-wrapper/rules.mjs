@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T09:36:01-08:00 (1796837761)
+ *	@Last modified time: 2026-12-09T11:19:11-08:00 (1796843951)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -169,6 +169,31 @@ const FRAMEWORK_WRITES = new Map();
  * @private
  */
 const ROOT_PROXIES = new WeakSet();
+
+/**
+ * The segments of a node's api path, with a symbol-keyed segment put back (#936): the framework names a node under a
+ * symbol key by the symbol's text, `Symbol(Symbol.toPrimitive)`, whose dot splits it as the path is split. A well-known
+ * symbol is the symbol again; another symbol's text names nothing that can be found.
+ * @param {string[]} parts - The path split at its dots.
+ * @returns {Array<string|symbol>} The segments.
+ * @private
+ */
+function symbolSegments(parts) {
+	const segments = [];
+	for (let index = 0; index < parts.length; index++) {
+		const part = parts[index];
+		if (StringMethods.startsWith(part, "Symbol(") && !StringMethods.endsWith(part, ")") && index + 1 < parts.length) {
+			const text = part + "." + parts[index + 1];
+			const name = StringMethods.slice(text, 7, -1);
+			const known = StringMethods.startsWith(name, "Symbol.") ? Symbol[StringMethods.slice(name, 7)] : undefined;
+			listPush(segments, typeof known === "symbol" ? known : text);
+			index++;
+			continue;
+		}
+		listPush(segments, part);
+	}
+	return segments;
+}
 
 /**
  * Make one write of the framework's own to a node: a mount, removal, or rebuild step of `api.add` /
@@ -2521,7 +2546,11 @@ export function RulesLayer(Base) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const contextManager = wrapper.____slothlet.contextManager;
-				if (!contextManager?.runInContext || !wrapper.____slothlet.instanceID) return Reflect.apply(accessor, thisArg, args);
+				if (!contextManager?.runInContext || !wrapper.____slothlet.instanceID) {
+					return wrapper.____slothlet._borrowers !== 0
+						? treeBorrow.outside(Reflect.apply, accessor, thisArg, args)
+						: Reflect.apply(accessor, thisArg, args);
+				}
 				const reader = accessorReader !== undefined ? accessorReader : contextManager.getCallerIdentity?.(wrapper.____slothlet.instanceID);
 				// Code no call accounts for reads only through a node a module kept, as that module (#661).
 				let kept = null;
@@ -2541,6 +2570,8 @@ export function RulesLayer(Base) {
 				// `self` is checked (a reader completed on behalf of is checked as that reader).
 				if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
 				else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
+				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
+				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
 				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
 			}
 
@@ -2924,9 +2955,15 @@ export function RulesLayer(Base) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const apiPath = wrapper.____slothletInternal.apiPath;
-				const segments = concatLists(apiPath ? splitText(String(apiPath), ".") : [], mapList(propChain, String));
+				// A symbol key stays the symbol: it names a member as the string of it never does (#936).
+				const segments = concatLists(
+					apiPath ? symbolSegments(splitText(String(apiPath), ".")) : [],
+					mapList(propChain, (key) => (typeof key === "symbol" ? key : String(key)))
+				);
 				const fail = () => {
-					throw new wrapper.____SlothletError("RESTART_REFERENCE_UNRESOLVED", { path: segmentsOf(ArrayMethods.join(segments, ".")) });
+					throw new wrapper.____SlothletError("RESTART_REFERENCE_UNRESOLVED", {
+						path: segmentsOf(ArrayMethods.join(mapList(segments, String), "."))
+					});
 				};
 				// The tree of the code reading the node: the instance's, or the run's own (#876).
 				const slothlet = wrapper.____slothlet;
