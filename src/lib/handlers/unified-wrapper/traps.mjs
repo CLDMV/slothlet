@@ -38,6 +38,7 @@ import {
 	FunctionMethods,
 	functionToString,
 	listPush,
+	mapFrom,
 	MapMethods,
 	NativeObject,
 	NativeProxy,
@@ -258,6 +259,52 @@ let realClass;
 
 /** Whether {@link TrapsLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */
 let built = false;
+
+/**
+ * The order a function lists the keys of its kind in, per kind, as the engine running lists them on a twin of that
+ * kind: the engines disagree on `length`, `name` and `prototype` (SpiderMonkey puts `prototype` first, V8 puts
+ * `length` first, #1230). Each kind's order and its set are computed once at load, from a twin of that kind; a node
+ * lacking one of the keys lists the ones it has in its kind's order.
+ * @type {ReadonlyMap<string, {order: string[], keys: Set<string>}>}
+ * @private
+ */
+const FUNCTION_KIND_ORDERS = (() => {
+	const kindOrder = (kind, twin) => {
+		const order = [];
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(twin); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (key === "length" || key === "name" || key === "prototype") listPush(order, key);
+		}
+		return [kind, { order, keys: setFrom(order) }];
+	};
+	return mapFrom([
+		kindOrder("plain", function slothletPlainTwin() {}),
+		kindOrder("class", class slothletClassTwin {}),
+		kindOrder("generator", function* slothletGeneratorTwin() {}),
+		kindOrder("asyncGenerator", async function* slothletAsyncGeneratorTwin() {}),
+		// An arrow stands for every function with no `prototype` of its own: an arrow, an async function, a method.
+		kindOrder("prototypeLess", () => {})
+	]);
+})();
+
+/** The constructors a generator and an async generator answer `instanceof` on, taken at load. @type {Function[]} */
+const FUNCTION_KIND_TWIN_CONSTRUCTORS = [function* () {}.constructor, async function* () {}.constructor];
+
+/**
+ * The kind of function `fn` is, as its own `prototype` tells: a generator or an async generator answers `instanceof`
+ * on its kind's constructor, a class holds a non-writable `prototype`, a function with no `prototype` of its own (an
+ * arrow, an async function, a method) is prototype-less, and anything else is a plain function.
+ * @param {Function} fn - The function.
+ * @returns {string} The kind, a key of {@link FUNCTION_KIND_ORDERS}.
+ * @private
+ */
+function functionKind(fn) {
+	const prototype = Objects.getOwnPropertyDescriptor(fn, "prototype");
+	if (!prototype || !("value" in prototype) || prototype.value === null) return "prototypeLess";
+	if (fn instanceof FUNCTION_KIND_TWIN_CONSTRUCTORS[0]) return "generator";
+	if (fn instanceof FUNCTION_KIND_TWIN_CONSTRUCTORS[1]) return "asyncGenerator";
+	return prototype.writable === false ? "class" : "plain";
+}
 
 /**
  * The `Symbol.hasInstance` a loaded callable node answers (#632): the language's own test against its function, which
@@ -3623,16 +3670,24 @@ export function TrapsLayer(Base) {
 						}
 					}
 
-					// A function lists its `prototype` right after `length` and `name`, before the members added to
-					// it, as `Reflect.ownKeys(function f() {})` does; the members are gathered from the target, the
-					// wrapper and the impl, so it is put back in its place once every key is known.
-					if (uw_listsAsFunction && SetMethods.has(keys, "prototype")) {
+					// A function lists the keys of its kind in the order its engine lists them on a twin of that kind
+					// (FUNCTION_KIND_ORDERS, #1230), before the members added to it: the members are gathered from the
+					// target, the wrapper and the impl, so they are put after those keys once every key is known. The kind
+					// is the impl's, where the impl is a plain function of its own; a node whose value the kind cannot be
+					// read off (an in-memory module object, a not-yet-loaded leaf) lists as a plain function. A node
+					// lacking one of the keys (an async function's `prototype`, an arrow's) lists the ones it has.
+					if (uw_listsAsFunction && (SetMethods.has(keys, "length") || SetMethods.has(keys, "name") || SetMethods.has(keys, "prototype"))) {
+						const uw_impl = wrapper.____slothletInternal.impl;
+						const uw_kind = typeof uw_impl === "function" && !isModuleProxy(uw_impl) ? functionKind(uw_impl) : "plain";
+						const { order: uw_kindOrder, keys: uw_known } = FUNCTION_KIND_ORDERS.get(uw_kind);
 						const uw_ordered = [];
-						for (let ofIndex = 0, ofList = ["length", "name", "prototype"]; ofIndex < ofList.length; ofIndex++) {
-							const key = ofList[ofIndex];
+						for (let ofIndex = 0; ofIndex < uw_kindOrder.length; ofIndex++) {
+							const key = uw_kindOrder[ofIndex];
 							if (SetMethods.has(keys, key)) listPush(uw_ordered, key);
 						}
-						for (const key of setValues(keys)) if (key !== "length" && key !== "name" && key !== "prototype") listPush(uw_ordered, key);
+						for (const key of setValues(keys)) {
+							if (!SetMethods.has(uw_known, key)) listPush(uw_ordered, key);
+						}
 						return ordinaryKeyOrder(uw_ordered);
 					}
 					return ordinaryKeyOrder(setToArray(keys));
