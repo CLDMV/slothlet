@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T12:14:34-08:00 (1796760874)
+ *	@Last modified time: 2026-12-08T21:41:50-08:00 (1796794910)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2003,8 +2003,24 @@ export class LiveContextManager {
 			// or, for the chain of the calls that asked for the load (see the guard below), the load its family's record
 			// says is running (see #loadApartFlowOfFamily, for the browser, where the field keeps naming the store it
 			// named before the load), and, where neither is trusted, by a frame in a file the load is loading, tagged
-			// with the load's instance, that placed on nothing.
-			const loadFlow = this.#loadApartFlow();
+			// with the load's instance, that placed on nothing. The walk answers one store's stack, and the suspended
+			// calls it places are all that store's family's, so only a load of that family is taken: another instance's
+			// load apart that happens to be active now (its build, or a compile inside it, runs while this store's stack
+			// is read) names its own family's node as its definer, which is not this store's code and would read it as
+			// this store's.
+			// The candidates come from one store's suspended set (see #candidatesOf, and #resolveSuspendedFromStack's
+			// callers hand in a single set), so they all carry that store's family — the family one walk answers for.
+			// The agreement check is the guarantee, not the assumption: if a set ever held a call of another family,
+			// taking the first's family would read that family's load apart as this store's, so the walk takes the
+			// family only when every candidate agrees, and answers none otherwise.
+			let family = candidates[0].family ?? null;
+			for (let i = 1; i < candidates.length; i++) {
+				if ((candidates[i].family ?? null) !== family) {
+					family = null;
+					break;
+				}
+			}
+			const loadFlow = this.#loadApartFlow(family);
 			const loadFamily = loadFlow === null ? null : (loadFlow.parentInstanceID ?? loadFlow.instanceID);
 			let loadTagged = false;
 			// Slothlet's own frames are passed over by their path alone, so they are read no further than that.
@@ -2074,7 +2090,7 @@ export class LiveContextManager {
 			// neither is the chain's (#776). Nor is a call that is executing now: its frame names itself, and the entry
 			// it runs under is on its store's entered stack (see #namesExecutingCall) — the host calling in after its
 			// own await runs as the host resolves it, not as the load's (#1212).
-			const chainFlow = loadFlow ?? this.#loadApartFlowOfFamily();
+			const chainFlow = loadFlow ?? this.#loadApartFlowOfFamily(family);
 			// On Node a job's own frames say whether anything of it is still suspended (each resumed call's frame is
 			// marked); where no promise hook reinstates the field per job, nothing on the stack is marked, so the
 			// frames read can't say it and the branch is taken on its other guards alone.
@@ -3092,14 +3108,20 @@ export class LiveContextManager {
 	 * never settles leaves the store registered — but no job of its runs again, so the field can only be left naming it
 	 * where nothing reinstates the field per job (a browser), where the stack is read as well (see
 	 * {@link LiveContextManager#resolveSuspendedFromStack}).
-	 * @returns {object|null} The load's flow store, or null when the field names no load apart's flow.
+	 * @param {string} family - The family the walk resolves for: the suspended calls it places are all one store's
+	 *   family's, and a load apart of another family that happens to be active (its build, or a compile inside it,
+	 *   runs while this store's stack is read) is not this store's load, and its definer is that other instance's node
+	 *   — answering with it would read that node's code as this store's.
+	 * @returns {object|null} The load's flow store, or null when the field names no load apart's flow of the family.
 	 * @private
 	 */
-	#loadApartFlow() {
+	#loadApartFlow(family) {
 		const flow = this.#activeID;
 		if (flow === null) return null;
 		const store = MapMethods.get(this.instances, flow);
-		return store !== undefined && WeakMapMethods.has(this.#loadAparts, store) ? store : null;
+		if (store === undefined || !WeakMapMethods.has(this.#loadAparts, store)) return null;
+		if ((store.parentInstanceID ?? store.instanceID) !== family) return null;
+		return store;
 	}
 
 	/**
@@ -3109,19 +3131,22 @@ export class LiveContextManager {
 	 * read off this record instead — the load's flow record, not the field's (see
 	 * {@link LiveContextManager#runLoadApart}). Several loads of one family in flight at once cannot be told apart by
 	 * their chain, so none is named. A store no longer in the instances (its load settled, or its instance cleaned up)
-	 * is not named.
+	 * is not named. A family other than the active store's own is answered only when it is the one the walk resolves
+	 * for (see {@link LiveContextManager#loadApartFlow}): another family's load is not this store's.
+	 * @param {string} family - The family the walk resolves for; another family's load is not this store's.
 	 * @returns {object|null} The load's flow store, or null.
 	 * @private
 	 */
-	#loadApartFlowOfFamily() {
+	#loadApartFlowOfFamily(family) {
 		// Where each flow is carried across its promise jobs the field names the code's own flow, and is taken as it is:
 		// the record is for where nothing reinstates the field per job (a browser), whose field keeps naming the load's
 		// flow across the load's own `await`s and, with it gone, the store it named before the load — there the field
 		// names no flow of its own, so the family's record says which load is running.
 		const active = this.#activeID === null ? undefined : MapMethods.get(this.instances, this.#activeID);
 		if (active === undefined) return null;
-		const family = active.parentInstanceID ?? active.instanceID;
-		const loads = MapMethods.get(this.#loadApartsByFamily, family);
+		const activeFamily = active.parentInstanceID ?? active.instanceID;
+		if (activeFamily !== family) return null;
+		const loads = MapMethods.get(this.#loadApartsByFamily, activeFamily);
 		if (loads === undefined || SetMethods.size(loads) !== 1) return null;
 		const store = setToArray(loads)[0];
 		return MapMethods.get(this.instances, store.instanceID) === store ? store : null;
