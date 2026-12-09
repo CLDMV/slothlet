@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T14:01:29-08:00 (1796767289)
+ *	@Last modified time: 2026-12-09T02:15:30-08:00 (1796811330)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3221,6 +3221,20 @@ export function TrapsLayer(Base) {
 						return true;
 					}
 
+					// A lazy folder that has not loaded yet holds its entries (#1248), which the build knows
+					// from the directory scan and `ownKeys` lists: `in` answers as it does once the folder has
+					// loaded, without loading anything.
+					if (
+						!isInternal &&
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						wrapper.____slothletInternal.impl == null &&
+						wrapper.____slothletInternal.memberNames &&
+						SetMethods.has(wrapper.____slothletInternal.memberNames, prop)
+					) {
+						return true;
+					}
+
 					// The impl carries framework metadata that is not an api member; `ownKeys` withholds it, so
 					// `has` must agree or `in` reports a property the surface will not enumerate or describe —
 					// the trap-by-trap disagreement read gating exists to prevent. A module's own Proxy answers as that
@@ -3419,6 +3433,21 @@ export function TrapsLayer(Base) {
 					// Report such a virtualized descriptor as configurable (the only invariant-legal shape);
 					// undefined and already-configurable descriptors pass through unchanged.
 					const virtualizeDescriptor = (desc) => (desc && !desc.configurable ? { __proto__: null, ...desc, configurable: true } : desc);
+
+					// A lazy folder that has not loaded yet describes its entries (#1248), which the build knows
+					// from the directory scan (`memberNames`) and `ownKeys` lists: describing one names no load
+					// and exposes no value beyond what reading the member hands out, the stand-in it reads as
+					// until the folder loads. A member the reader may not read was withheld above, as ownKeys
+					// withholds it, so the two stay in step (`Object.keys` and `Object.entries` agree).
+					if (
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						wrapper.____slothletInternal.impl == null &&
+						wrapper.____slothletInternal.memberNames &&
+						SetMethods.has(wrapper.____slothletInternal.memberNames, prop)
+					) {
+						return { __proto__: null, value: readNode(), writable: true, enumerable: true, configurable: true };
+					}
 
 					// Check wrapper properties (children), filter internals
 					const isInternal = isFrameworkReservedKey(prop);
@@ -3657,6 +3686,21 @@ export function TrapsLayer(Base) {
 					}
 					if (instanceFirst) addWrapperKeys();
 					if (target !== wrapper) addTargetKeys();
+
+					// A lazy folder that has not loaded yet lists its entries (#1248): the build knows them
+					// from the directory scan and handed them to the wrapper (`memberNames`), so listing
+					// names no load and exposes no value. A module's own exports are not listed here — they
+					// are known only once the folder loads, when its impl lists them above — and an entry the
+					// scan already flattened into the folder (a self-named or addapi file, a generic-named
+					// sole file) is not in the names the build handed over.
+					if (
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						wrapper.____slothletInternal.impl == null &&
+						wrapper.____slothletInternal.memberNames
+					) {
+						for (const name of setValues(wrapper.____slothletInternal.memberNames)) SetMethods.add(keys, name);
+					}
 
 					// Withhold keys whose terminal value this caller may not read, so enumeration cannot
 					// disclose the shape of a namespace the caller has no access to. Non-configurable own

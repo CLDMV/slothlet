@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T19:49:14-08:00 (1796788154)
+ *	@Last modified time: 2026-12-09T02:15:30-08:00 (1796811330)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1301,7 +1301,12 @@ class UnifiedWrapper extends TrapsLayer(
 	 *   folder (sanitized), when the build already listed them. A member by one of these names wins over
 	 *   anything the wrapper or its proxy target would answer for it (`session/name/` →
 	 *   `api.session.name`, `session/prototype/` → `api.session.prototype`), including before an
-	 *   unloaded lazy wrapper has loaded (#571).
+	 *   unloaded lazy wrapper has loaded (#571), and is what the folder lists before it loads (#1248).
+	 * @param {Map<string, {names: Set<string>, folders: Map<string, object>}>|null} [options.entryFolders=null] -
+	 *   The folder entries of this wrapper's folder, when the build already scanned them (#1248): each
+	 *   subdirectory's member names and its own folder entries the same way. What a stand-in for a
+	 *   member of this folder lists while it has not loaded, since the stood-for wrapper does not exist
+	 *   yet; a file's exports are known only once its module loads, so files record nothing.
 	 * @param {WeakSet<object>|null} [options.__adoptVisited=null] - Internal: one-shot cycle-guard set
 	 *   threaded through the eager child-adoption recursion so a self-referential value cannot recurse
 	 *   forever (#330). Set only on nested wrappers built during a single adopt traversal; null for a
@@ -1340,6 +1345,7 @@ class UnifiedWrapper extends TrapsLayer(
 			moduleID = null,
 			sourceFolder = null,
 			memberNames = null,
+			entryFolders = null,
 			// One-shot cycle-guard set threaded through the eager child-adoption recursion so a
 			// self-referential value cannot recurse forever (#330). Set only on nested wrappers
 			// built during a single adopt traversal; null for a normal (root / reload) construction.
@@ -1413,6 +1419,9 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.sourceFolder = sourceFolder;
 		// The folder's entry names (#571), so a member wins over the wrapper's own answers; null when unknown.
 		internal.memberNames = memberNames ? setFromNames(memberNames) : null;
+		// The folder's scanned folder entries (#1248), so a member of this folder lists what eager lists
+		// while the folder has not loaded; null when unknown.
+		internal.entryFolders = entryFolders ?? null;
 		// Cycle-guard set for this adopt traversal (see the constructor's __adoptVisited note, #330).
 		internal.adoptVisited = __adoptVisited;
 		// Propagated to getTrap-created descendants so a whole wrap-on-set subtree adopts lazily (#329).

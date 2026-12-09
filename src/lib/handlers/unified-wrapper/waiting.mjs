@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T04:56:45-08:00 (1796561805)
+ *	@Last modified time: 2026-12-09T02:15:30-08:00 (1796811330)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,6 +54,7 @@ import {
 	setFrom,
 	SetMethods,
 	setToArray,
+	setValues,
 	splitText,
 	String,
 	StringMethods,
@@ -895,6 +896,25 @@ export function WaitingLayer(Base) {
 					wrapper.___queueStandInChange(change);
 					return true;
 				};
+				// The folder the chain names below a wrapper that has not loaded yet (#1248), from the entry
+				// record the build handed the wrapper: the member names the stood-for folder will hold, and
+				// its own folder entries the same way, so listing the stand-in is the listing eager gives the
+				// node. Null when the wrapper has loaded (the node it stands for answers), when the chain
+				// leaves the scanned folders — a file's exports are its module's, known only once the module
+				// loads — or when a key names no folder entry.
+				const standInEntry = () => {
+					const internal = wrapper.____slothletInternal;
+					if (internal.state.materialized) return null;
+					let folders = internal.entryFolders;
+					if (!folders) return null;
+					for (let index = 0; index < propChain.length - 1; index++) {
+						const entry = MapMethods.get(folders, propChain[index]);
+						if (!entry) return null;
+						folders = entry.folders;
+					}
+					if (propChain.length === 0) return { names: internal.memberNames, folders };
+					return MapMethods.get(folders, propChain[propChain.length - 1]) ?? null;
+				};
 				const waitingHandler = {
 					set(target, prop, value) {
 						// A stand-in frozen (below) takes no write, as a frozen object takes none: the node will be frozen too.
@@ -968,22 +988,47 @@ export function WaitingLayer(Base) {
 					// reader as it would be on the node (#653). What the module will export is not known until it loads.
 					// Once the node has loaded, what the stand-in stands for answers, within what the stand-in's own target fixes.
 					has(target, prop) {
-						const node = Reflect.isExtensible(target) ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
+						const extensible = Reflect.isExtensible(target);
+						const node = extensible ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
 						if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) return RESTART_FORWARD_TRAPS.has(node, target, prop);
-						return queuedMember(prop) ? true : Reflect.has(target, prop);
+						const entry = extensible ? standInEntry() : null;
+						return queuedMember(prop)
+							? true
+							: (entry !== null && entry.names != null && SetMethods.has(entry.names, prop)) || Reflect.has(target, prop);
 					},
 					getOwnPropertyDescriptor(target, prop) {
-						const node = Reflect.isExtensible(target) ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
+						const extensible = Reflect.isExtensible(target);
+						const node = extensible ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
 						if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) {
 							return RESTART_FORWARD_TRAPS.getOwnPropertyDescriptor(node, target, prop);
 						}
-						const queued = Reflect.isExtensible(target) && !hasOwn(target, prop) ? queuedMember(prop) : null;
-						return queued ?? Reflect.getOwnPropertyDescriptor(target, prop);
+						const queued = extensible && !hasOwn(target, prop) ? queuedMember(prop) : null;
+						if (queued) return queued;
+						// A member the stood-for folder's scan names is described (#1248), holding what reading it
+						// hands out — the stand-in one level down the chain reads as. The stand-in is closed only
+						// what its target holds, so this answers for an open stand-in alone.
+						const entry = extensible ? standInEntry() : null;
+						if (entry !== null && entry.names != null && SetMethods.has(entry.names, prop)) {
+							return {
+								__proto__: null,
+								value: wrapper.___createWaitingProxy(concatLists(propChain, [prop])),
+								writable: true,
+								enumerable: true,
+								configurable: true
+							};
+						}
+						return Reflect.getOwnPropertyDescriptor(target, prop);
 					},
 					ownKeys(target) {
-						const node = Reflect.isExtensible(target) ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
+						const extensible = Reflect.isExtensible(target);
+						const node = extensible ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
 						if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) return RESTART_FORWARD_TRAPS.ownKeys(node, target);
-						return Reflect.ownKeys(target);
+						// A closed stand-in lists exactly what its target holds (proxy invariant), as it did.
+						const entry = extensible ? standInEntry() : null;
+						if (entry === null || entry.names == null) return Reflect.ownKeys(target);
+						const keys = setFrom(Reflect.ownKeys(target));
+						for (const name of setValues(entry.names)) SetMethods.add(keys, name);
+						return setToArray(keys);
 					},
 					get(___target, prop) {
 						// A stand-in is no node of its own: a kept node's access offered to it is dropped, before any code its

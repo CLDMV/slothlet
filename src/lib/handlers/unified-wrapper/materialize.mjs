@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T19:49:13-08:00 (1796788153)
+ *	@Last modified time: 2026-12-09T02:15:29-08:00 (1796811329)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1211,11 +1211,15 @@ export function MaterializeLayer(Base) {
 			 * from the fresh materializeFunc (which reads updated source files from disk).
 			 * @param {Function} newMaterializeFunc - Fresh materialization function from rebuild
 			 * @param {Iterable<string>|null} [memberNames=null] - The rebuilt folder's entry names, replacing the
-			 *   ones this wrapper was built with (#571): until the next load they decide which names are members.
+			 *   ones this wrapper was built with (#571): until the next load they decide which names are members,
+			 *   and what the folder lists before it loads (#1248).
+			 * @param {Map<string, {names: Set<string>, folders: Map<string, object>}>|null} [entryFolders=null] -
+			 *   The rebuilt folder's scanned folder entries, replacing the ones this wrapper was built with
+			 *   (#1248): what a stand-in for a member of this folder lists while it has not loaded.
 			 * @returns {void}
 			 * @private
 			 */
-			___resetLazy(newMaterializeFunc, memberNames = null) {
+			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null) {
 				// The node is about to be another; the refusals of changes made on the old one are not its own (#653).
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);
@@ -1273,6 +1277,7 @@ export function MaterializeLayer(Base) {
 				// Swap in the fresh materialization function
 				this.____slothletInternal.materializeFunc = newMaterializeFunc;
 				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
+				this.____slothletInternal.entryFolders = entryFolders ?? null;
 				this.____slothletInternal.userAssignedKeys = null;
 				this.____slothletInternal.runtimeKeys = null;
 				this.____slothletInternal.runtimeBuilt = null;
