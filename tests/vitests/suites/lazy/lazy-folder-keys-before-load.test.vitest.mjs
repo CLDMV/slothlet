@@ -677,6 +677,276 @@ describe.each(configs)(
 			);
 			expect(rewritten.has).toEqual([true, true]);
 		});
+
+		it("a write to a member the folder already has keeps the scan's place, listed straight after the change", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			// Listed straight after the change, with nothing read in between: the member was there before
+			// the write and no deletion came before it, so it lists where the scan put it, as on the
+			// loaded folder — only a deletion moves a member.
+			api.ns.alpha = 5;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			const ns = hostListing(api, "ns", ORDER_NAMES, false);
+			const eager = await eagerAfter(
+				options,
+				"ns",
+				ORDER_NAMES,
+				(eagerApi) => {
+					eagerApi.ns.alpha = 5;
+				},
+				false
+			);
+			expect(memberKeys(ns)).toEqual(memberKeys(eager));
+			expect(ns.has).toEqual(eager.has);
+			// The member reads and describes as the written one, as eager's does.
+			let eagerRead;
+			let eagerDescriptor;
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			try {
+				eagerApi.ns.alpha = 5;
+				eagerRead = eagerApi.ns.alpha;
+				eagerDescriptor = Object.getOwnPropertyDescriptor(eagerApi.ns, "alpha");
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(api.ns.alpha).toBe(eagerRead);
+			expect(Object.getOwnPropertyDescriptor(api.ns, "alpha")).toEqual(eagerDescriptor);
+		});
+
+		it("a definition to a member the folder already has keeps the scan's place, listed straight after the change", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			Object.defineProperty(api.ns, "alpha", { value: 5, enumerable: true, configurable: true, writable: true });
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			const ns = hostListing(api, "ns", ORDER_NAMES, false);
+			expect(memberKeys(ns)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns",
+						ORDER_NAMES,
+						(eagerApi) => {
+							Object.defineProperty(eagerApi.ns, "alpha", { value: 5, enumerable: true, configurable: true, writable: true });
+						},
+						false
+					)
+				)
+			);
+			expect(ns.has).toEqual([true, true, true, true, true, true, true, true, false]);
+		});
+
+		it("a write to a member a stand-in's folder already has keeps the scan's place, listed straight after the change", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			standIn.a = 1;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.sub).materialized).toBe(false);
+			}
+			const sub = hostListing(api, "ns.sub", ["a", "b"], false);
+			expect(memberKeys(sub)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns.sub",
+						["a", "b"],
+						(eagerApi) => {
+							eagerApi.ns.sub.a = 1;
+						},
+						false
+					)
+				)
+			);
+			expect(sub.has).toEqual([true, true]);
+		});
+
+		it("a definition to a member a stand-in's folder already has keeps the scan's place, listed straight after the change", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			Object.defineProperty(standIn, "a", { value: 1, enumerable: true, configurable: true, writable: true });
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.sub).materialized).toBe(false);
+			}
+			const sub = hostListing(api, "ns.sub", ["a", "b"], false);
+			expect(memberKeys(sub)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns.sub",
+						["a", "b"],
+						(eagerApi) => {
+							Object.defineProperty(eagerApi.ns.sub, "a", { value: 1, enumerable: true, configurable: true, writable: true });
+						},
+						false
+					)
+				)
+			);
+			expect(sub.has).toEqual([true, true]);
+		});
+
+		it("a definition with enumerable false is described and listed as the loaded folder's is, listed straight after the change", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			Object.defineProperty(api.ns, "alpha", { value: 5, enumerable: false, configurable: true, writable: true });
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			const ns = hostListing(api, "ns", ORDER_NAMES, false);
+			// The descriptor answers the definition before anything has awaited: enumerable false, as the
+			// loaded folder's is.
+			expect(Object.getOwnPropertyDescriptor(api.ns, "alpha")).toEqual({ value: 5, writable: true, enumerable: false, configurable: true });
+			// Object.keys, a spread and for…in leave a non-enumerable member out, as the loaded folder's
+			// listing does; Reflect.ownKeys still names it.
+			const eager = await eagerAfter(
+				options,
+				"ns",
+				ORDER_NAMES,
+				(eagerApi) => {
+					Object.defineProperty(eagerApi.ns, "alpha", { value: 5, enumerable: false, configurable: true, writable: true });
+				},
+				false
+			);
+			expect(ns.keys).toEqual(eager.keys);
+			expect(ns.spreadKeys).toEqual(eager.spreadKeys);
+			expect(ns.forIn).toEqual(eager.forIn);
+			expect(ns.ownKeys).toEqual(eager.ownKeys);
+			expect(ns.has).toEqual(eager.has);
+		});
+
+		it("a member deleted and defined with enumerable false lists where the definition put it, listed straight after the change", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			delete api.ns.alpha;
+			Object.defineProperty(api.ns, "alpha", { value: 5, enumerable: false, configurable: true, writable: true });
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			const moved = hostListing(api, "ns", ORDER_NAMES, false);
+			// The descriptor answers the definition before anything has awaited: enumerable false.
+			expect(Object.getOwnPropertyDescriptor(api.ns, "alpha")).toEqual({ value: 5, writable: true, enumerable: false, configurable: true });
+			const eagerMoved = await eagerAfter(
+				options,
+				"ns",
+				ORDER_NAMES,
+				(eagerApi) => {
+					delete eagerApi.ns.alpha;
+					Object.defineProperty(eagerApi.ns, "alpha", { value: 5, enumerable: false, configurable: true, writable: true });
+				},
+				false
+			);
+			// The member lists where the definition put it — after the scan's members, in ownKeys — and is
+			// left out of the enumerable listings the same way.
+			expect(moved.ownKeys).toEqual(eagerMoved.ownKeys);
+			expect(moved.keys).toEqual(eagerMoved.keys);
+			expect(moved.spreadKeys).toEqual(eagerMoved.spreadKeys);
+			expect(moved.forIn).toEqual(eagerMoved.forIn);
+		});
+
+		it("a member a stand-in's reader wrote over its own name or length is there as the written one", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			// `sub` scans no `name` or `length`: the names the stand-in's own target holds. A member the
+			// reader wrote over one of them is there as the written one — listed, described and answered
+			// by `in` — as the loaded folder's member is.
+			const standIn = api.ns.sub;
+			standIn.name = 5;
+			standIn.length = 6;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.sub).materialized).toBe(false);
+			}
+			const sub = hostListing(api, "ns.sub", ["a", "b", "name", "length"], false);
+			const eager = await eagerAfter(
+				options,
+				"ns.sub",
+				["a", "b", "name", "length"],
+				(eagerApi) => {
+					eagerApi.ns.sub.name = 5;
+					eagerApi.ns.sub.length = 6;
+				},
+				false
+			);
+			expect(memberKeys(sub)).toEqual(memberKeys(eager));
+			expect(sub.has).toEqual(eager.has);
+			expect(Object.getOwnPropertyDescriptor(api.ns.sub, "name")?.value).toBe(5);
+			expect(Object.getOwnPropertyDescriptor(api.ns.sub, "length")?.value).toBe(6);
+		});
+
+		it("a member a stand-in's reader wrote over a scanned name keeps the scan's place", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			// `inner` scans a `name`: the member written over it lists where the scan put it, as a write
+			// to a member the folder already has does, and describes as the written one.
+			const standIn = api.ns.inner;
+			standIn.name = 5;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.inner).materialized).toBe(false);
+			}
+			const inner = hostListing(api, "ns.inner", ["alpha", "name", "zeta"], false);
+			expect(memberKeys(inner)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns.inner",
+						["alpha", "name", "zeta"],
+						(eagerApi) => {
+							eagerApi.ns.inner.name = 5;
+						},
+						false
+					)
+				)
+			);
+			expect(inner.has).toEqual([true, true, true]);
+			expect(Object.getOwnPropertyDescriptor(api.ns.inner, "name")?.value).toBe(5);
+		});
+
+		it("a member written and deleted before the load reads as nothing, as eager's does", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			api.ns.alpha = 5;
+			delete api.ns.alpha;
+			api.ns.sub = 5;
+			delete api.ns.sub;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			// The read answers as the eager instance's does — no value of the member, no stand-in for it —
+			// and listing what the read gives throws the same way listing the gone member there does.
+			let eagerRead;
+			let eagerSubRead;
+			let eagerSubListThrows = false;
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			try {
+				eagerApi.ns.alpha = 5;
+				delete eagerApi.ns.alpha;
+				eagerApi.ns.sub = 5;
+				delete eagerApi.ns.sub;
+				eagerRead = eagerApi.ns.alpha;
+				eagerSubRead = eagerApi.ns.sub;
+				try {
+					Object.keys(eagerApi.ns.sub);
+				} catch {
+					eagerSubListThrows = true;
+				}
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(api.ns.alpha).toBe(eagerRead);
+			expect(typeof api.ns.alpha).toBe(typeof eagerRead);
+			expect("alpha" in api.ns).toBe(false);
+			expect(api.ns.sub).toBe(eagerSubRead);
+			let subListThrows = false;
+			try {
+				Object.keys(api.ns.sub);
+			} catch {
+				subListThrows = true;
+			}
+			expect(subListThrows).toBe(eagerSubListThrows);
+		});
 	}
 );
 

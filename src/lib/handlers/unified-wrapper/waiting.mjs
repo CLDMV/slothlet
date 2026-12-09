@@ -862,6 +862,8 @@ export function WaitingLayer(Base) {
 					let member = null;
 					let deleted = false;
 					let written = false;
+					let moved = false;
+					let sawDelete = false;
 					let found = false;
 					for (let i = 0; i < pending.length; i++) {
 						const change = pending[i];
@@ -874,6 +876,7 @@ export function WaitingLayer(Base) {
 						if (change.op === "set") {
 							member = { __proto__: null, value: change.payload, writable: true, enumerable: true, configurable: true };
 							written = true;
+							moved = sawDelete;
 						} else if (change.op === "defineProperty") {
 							const { get, set, value, writable, enumerable } = change.payload;
 							member =
@@ -881,17 +884,21 @@ export function WaitingLayer(Base) {
 									? { __proto__: null, get, set, enumerable: enumerable === true, configurable: true }
 									: { __proto__: null, value, writable: writable === true, enumerable: enumerable === true, configurable: true };
 							written = true;
+							moved = sawDelete;
 						} else if (change.op === "deleteProperty") {
 							member = null;
 							deleted = true;
+							sawDelete = true;
 						}
 					}
-					return found ? { __proto__: null, member, deleted, written } : null;
+					return found ? { __proto__: null, member, deleted, written, moved } : null;
 				};
 				// The members the code reading now wrote or defined through the stand-in and has not deleted
 				// since, in the order the writes queued them — where the loaded folder lists them once it takes
 				// the changes (#653): a member written again keeps the first write's place, one deleted and
-				// written again moves to where the new write put it.
+				// written again moves to where the new write put it. Which of them the listing needs — only
+				// the ones the scan does not already list, plus the ones a deletion came before the latest
+				// write of (#1249 review) — is the listing's own question.
 				const queuedWrittenNames = () => {
 					const pending = wrapper.____slothletInternal.pendingChanges;
 					if (!pending) return [];
@@ -1047,6 +1054,12 @@ export function WaitingLayer(Base) {
 						if (queued !== null) {
 							if (queued.deleted) return hasOwn(target, prop) ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
 							if (!hasOwn(target, prop)) return queued.member;
+							// A member the reader wrote or defined stands over the stand-in's own (`length`, `name`):
+							// what they wrote is described, as the loaded folder's member is (#1249 review) — reported
+							// non-configurable when the target holds the name so, as the proxy invariants require.
+							const held = Reflect.getOwnPropertyDescriptor(target, prop);
+							if (held !== undefined && !held.configurable) return { __proto__: null, ...queued.member, configurable: false };
+							return queued.member;
 						}
 						// A member the stood-for folder's scan names is described (#1248), holding what reading it
 						// hands out — the stand-in one level down the chain reads as. The stand-in is closed only
@@ -1074,19 +1087,19 @@ export function WaitingLayer(Base) {
 						// target's own keys — a function's `length` and `name`, and anything held on it — come
 						// after, in their place when the scan names them too (#1248). A member the reader deleted
 						// through the stand-in is not listed: the removal is queued for the load, and the listing
-						// answers as the loaded folder's will. A member the reader wrote or defined through it is
-						// listed where the write put it — after the scan's names, as the loaded folder lists a
-						// member written before it loads (#653, #1248) — not where the scan had it; a member
-						// deleted and written again is listed by the write alone. Nor is the file the stood-for
-						// folder composes as its own module (Rule 8, F05), whose exports are known only once it
-						// loads.
+						// answers as the loaded folder's will. A member the reader wrote or defined through it
+						// keeps the scan's place, as a write to a member the folder already has moves nothing —
+						// only a deletion moves a member (#1249 review); one a deletion came before the latest
+						// write of lists where the write put it — after the scan's names — and so does one beside
+						// the scan's names (#653, #1248). Nor is the file the stood-for folder composes as its own
+						// module (Rule 8, F05), whose exports are known only once it loads.
 						const keys = setFrom(
 							concatLists(
 								filterList(setToArray(entry.names), (name) => {
 									const queued = queuedMember(name);
-									return (queued === null || (!queued.deleted && !queued.written)) && entry.sole !== name;
+									return (queued === null || (!queued.deleted && !(queued.written && queued.moved))) && entry.sole !== name;
 								}),
-								queuedWrittenNames(),
+								filterList(queuedWrittenNames(), (name) => !SetMethods.has(entry.names, name) || queuedMember(name)?.moved),
 								Reflect.ownKeys(target)
 							)
 						);

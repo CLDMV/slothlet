@@ -1283,6 +1283,8 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.entryFolders = entryFolders ?? null;
 				this.____slothletInternal.soleEntry = soleEntry ?? null;
 				this.____slothletInternal.userAssignedKeys = null;
+				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
+				this.____slothletInternal.writtenAfterDelete = null;
 				this.____slothletInternal.runtimeKeys = null;
 				this.____slothletInternal.runtimeBuilt = null;
 				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload
