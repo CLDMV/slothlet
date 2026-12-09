@@ -1850,8 +1850,10 @@ export function TrapsLayer(Base) {
 							const pinned = pinReader(wrapper, access);
 							return (onFulfilled, onRejected) =>
 								PromiseMethods.catch(
-									// On the patch: this reaction runs the awaiting caller's `onFulfilled` — user code — so it
-									// is pinned with the caller, as their await is (see pinManyFor).
+									// The inner `then` is the engine's own, so the awaiting caller's `onFulfilled` runs
+									// unpinned. The outer `catch` looks `then` up on the promise and lands on the patch,
+									// so the caller's `onRejected` is pinned with the caller, as their await is (see
+									// pinManyFor).
 									PromiseMethods.then(wrapper.___materialize(), () => {
 										let held = nodePrimitive(wrapper);
 										if (held === NO_NODE_PRIMITIVE && wrapper.___holdsNullish()) held = wrapperInternal.nullish.value;

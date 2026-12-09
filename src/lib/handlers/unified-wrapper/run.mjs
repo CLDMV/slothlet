@@ -3710,8 +3710,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const standInThen = (onFulfilled, onRejected) => {
 			// Only the node loads here: the member is read once, through the run's views, below.
 			const loaded = loadStandIn(unwrapSelfView(real));
-			// ownThen, not the patch: this reaction only walks the run's snapshot for the value — no user code, no
-			// self/context/caller read; the awaiting caller keeps its own pinned reactions on what this hands back.
+			// ownThen, not the patch: only the engine's own `then` registers the reaction, so it is not pinned
+			// as a caller's registration. The read it makes is not gate-free: it walks the run's snapshot
+			// through the run's views, whose get traps run the read gate (and may run code the snapshot
+			// holds), as the same read through the view does; the awaiting caller keeps its own pinned
+			// reactions on what this hands back.
 			const read = ownThen(loaded, () => {
 				let value = root;
 				for (let index = 0; index < parts.length && value !== null && value !== undefined; index++) value = value[parts[index]];

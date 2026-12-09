@@ -41,7 +41,7 @@ const configs = ["live", "async"].flatMap((runtime) =>
 	[
 		{ mode: "eager", name: "eager" },
 		{ mode: "lazy", name: "lazy" }
-	].map((mode) => ({ runtime, mode, name: `${mode} / ${runtime}` }))
+	].map(({ mode, name }) => ({ runtime, mode, name: `${name} / ${runtime}` }))
 );
 
 describe.each(configs)(
@@ -90,9 +90,9 @@ describe("the same shape with the round-9 deny rules (#1245)", () => {
 
 	it("the spread answers without throwing, in eager and in lazy", async () => {
 		// Eager has every child loaded, so the denied ones are redacted from the listing: the keys are the
-		// eager node's. Lazy answers before the load, so its listing is the known gap design 58 D8 pins:
-		// before the load, a lazy folder lists unloaded children's names whatever the rules say — names
-		// only, never values.
+		// eager node's. Lazy answers before the load, so its listing is the known gap design 58 D8 pins
+		// (fixed by the design 58 build, #1221): before the load, a lazy folder lists unloaded children's
+		// names whatever the rules say — names only, never values.
 		api = await slothlet({ ...options, mode: "eager" });
 		await api.alpha(api);
 		expect(Object.keys(globalThis[GLOBAL_KEY]())).toEqual(["free", "vault"]);
@@ -130,7 +130,7 @@ describe("the same shape with the round-9 deny rules (#1245)", () => {
 	});
 });
 
-describe("a closure a module stored is called while its own module's load is pending (#1245)", () => {
+describe("a closure a module stored is called while a call of it is still pending (#1245)", () => {
 	const options = { base: FIXTURE, silent: true };
 	let api;
 
@@ -149,13 +149,14 @@ describe("a closure a module stored is called while its own module's load is pen
 
 		api = await slothlet({ ...options, mode: "lazy", runtime });
 		await api.ns.free;
-		// The module's load is pending while its top level has already stored the closure: the host
-		// calls the closure mid-load, and its read of the folder answers as any read of it does.
+		// The module has loaded — its top level stored the closure on the global — and a call of it is
+		// still pending: the host calls the closure mid-call, and its read of the folder answers as any
+		// read of it does.
 		const loading = api.pending();
-		// The sleep is past the load's early phase so the closure's frame places on the pending load: on the
-		// live runtime, whether identity resolves this way depends on load timing (see the load-timing note in
-		// docs/CONTEXT-PROPAGATION.md), and a read made too early fails closed. The module's own `await` holds
-		// the load for 50ms, so the read is still mid-load here.
+		// The sleep is past the call's early phase so the closure's frame places on the pending call: on the
+		// live runtime, whether identity resolves this way depends on call timing (see the load-timing note in
+		// docs/CONTEXT-PROPAGATION.md), and a read made too early fails closed. The module's `await` holds the
+		// call for 50ms, so the read is still mid-call here.
 		await new Promise((resolve) => setTimeout(resolve, 25));
 		expect(Object.keys(globalThis.pendingSpread())).toEqual(expected);
 		await loading;
