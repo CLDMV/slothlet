@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T05:03:45-08:00 (1796735025)
+ *	@Last modified time: 2026-12-08T19:49:13-08:00 (1796788153)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -71,6 +71,8 @@ const { enrollFront } = brandRecordInternals("lib/handlers/unified-wrapper/mater
  */
 let trustedRootOwn,
 	registerLeafFile,
+	releaseLeafFileRefs,
+	dropLeafFileRefsSubtree,
 	hasOwn,
 	frameworkWrite,
 	inherits,
@@ -416,6 +418,8 @@ export function MaterializeLayer(Base) {
 					isClassInstance = methods.is.classInstance;
 					isThenableModuleValue = methods.is.thenableModuleValue;
 					registerLeafFile = methods.uw.registerLeafFile;
+					releaseLeafFileRefs = methods.uw.releaseLeafFileRefs;
+					dropLeafFileRefsSubtree = methods.module.dropLeafFileRefsSubtree;
 					resolveWrapper = methods.uw.resolveWrapper;
 					setFromNames = methods.uw.setFromNames;
 					thenableExportError = methods.uw.thenableExportError;
@@ -1647,6 +1651,11 @@ export function MaterializeLayer(Base) {
 				// object, which the ESM loader keeps for the process, and would hold the discarded node — and the tree
 				// it still holds — reachable for the instance's whole life.
 				releaseModuleObjectNodes(this);
+				// The file index's references to it go with it too (#1236): a node taken off the tree has no standing
+				// while the permission system is on, and leaving its references indexed made every query at its file
+				// scan them — a reload's replaced nodes grew the pass by the reload. With the permission system off
+				// the references stay: a removed node keeps answering as plain JavaScript does (#726).
+				releaseLeafFileRefs(this);
 				// A discarded wrapper never loads, so it stops counting toward the materialization total (#588).
 				this.___trackLazyLoad("discard");
 				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653).
@@ -2352,6 +2361,11 @@ export function MaterializeLayer(Base) {
 							// The existing child is kept and the new wrapper is dropped: an unloaded new wrapper must stop
 							// counting toward the materialization total, or remaining never reaches 0 (#588).
 							newWrapper.___trackLazyLoad("discard");
+							// The rebuild's wrapper is off the tree from here on — the node it was built for keeps its
+							// place — so its file-index references go now (#1236). It never stood at its path, so this
+							// waits for no permission state: nothing the keep-gone rule answers (a removed node's code,
+							// #726) is lost, and the index stops carrying one duplicate of the live node per reload.
+							dropLeafFileRefsSubtree(newWrapper);
 							wrapped = existingChild;
 						} else {
 							// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was

@@ -48,6 +48,8 @@ import {
 	decodeURIComponent,
 	Error,
 	filterList,
+	FinalizationRegistry,
+	FinalizationRegistryMethods,
 	functionSource,
 	generatorSteps,
 	JSON,
@@ -5967,6 +5969,69 @@ const LEAF_FILES = new WeakMap();
 const LEAF_SOURCE_FILES = new WeakMap();
 
 /**
+ * The references each wrapper holds in the {@link LEAF_FILES} index, by the location each one was indexed at. A
+ * reload or a remove drops the wrappers it replaced out of the index at that point (see
+ * {@link releaseLeafFileRefs}), and the references are found here without a sweep over the file entries (#1236).
+ * @type {WeakMap<object, Map<string, WeakRef<object>>>}
+ * @private
+ */
+const LEAF_FILE_REFERENCES = new WeakMap();
+
+/**
+ * Prunes a collected wrapper's index references (see {@link LEAF_FILE_REFERENCES}): the fallback for a wrapper a
+ * reload or a remove let go of on a path {@link releaseLeafFileRefs} does not cover — the GC frees the wrapper, and
+ * the reference it still holds in a file entry goes with it, the way {@link pruneDeadLeafRefs} sweeps dead ones, but
+ * without the sweep (#1236). The held record names the instance weakly, so a dying instance's index is not held for
+ * the callback: nothing of it survives to prune.
+ * @param {{instance: WeakRef<object>, references: Map<string, WeakRef<object>>}} held - The record the wrapper was
+ *   registered with.
+ * @returns {void}
+ * @private
+ */
+function pruneCollectedLeafFileRef(held) {
+	const slothlet = WeakRefMethods.deref(held.instance);
+	if (!slothlet) return;
+	const files = WeakMapMethods.get(LEAF_FILES, slothlet);
+	if (!files) return;
+	for (const ofEntry of mapEntries(held.references)) {
+		const entry = MapMethods.get(files, ofEntry[0]);
+		if (!entry) continue;
+		dropDeadLeafRef(entry, ofEntry[1]);
+		if (MapMethods.size(entry.all) === 0) MapMethods.delete(files, ofEntry[0]);
+	}
+}
+
+/**
+ * The finalizer of the file index (see {@link pruneCollectedLeafFileRef}), when the engine has one. A wrapper is
+ * registered once for its indexing life (see {@link registerLeafFileCollected}) and unregistered when the tree
+ * releases it (see {@link dropLeafFileReferences}), so the callback only fires for a wrapper the GC frees while some
+ * path still had it indexed.
+ * @type {FinalizationRegistry<{instance: WeakRef<object>, references: Map<string, WeakRef<object>>>}|null}
+ * @private
+ */
+const LEAF_FILE_COLLECTED = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(pruneCollectedLeafFileRef) : null;
+
+/**
+ * Registers a wrapper's file-index record with the finalizer (see {@link LEAF_FILE_COLLECTED}), once for the
+ * wrapper's indexing life: the record map every registration writes into is the one the finalizer prunes from, so a
+ * later location needs no registration of its own. The wrapper is the unregister token, so releasing it (see
+ * {@link dropLeafFileReferences}) takes the registration out and the finalizer never fires for a wrapper the tree
+ * released on purpose.
+ * @param {object} wrapper - The wrapper registered.
+ * @param {object} slothlet - The instance the wrapper belongs to.
+ * @param {Map<string, WeakRef<object>>} recorded - The wrapper's reference record.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * registerLeafFileCollected(wrapper, slothlet, recorded);
+ */
+function registerLeafFileCollected(wrapper, slothlet, recorded) {
+	if (LEAF_FILE_COLLECTED === null) return;
+	FinalizationRegistryMethods.register(LEAF_FILE_COLLECTED, wrapper, { instance: new WeakRef(slothlet), references: recorded }, wrapper);
+}
+
+/**
  * Index a wrapper by the file it was built from (see {@link LEAF_FILES}).
  * @param {object} wrapper - A genuine wrapper.
  * @param {string} [at] - The file to index it at, when it is not the wrapper's own `filePath`: a lazy folder whose only
@@ -6008,10 +6073,24 @@ function registerLeafFile(wrapper, at = undefined) {
 		for (const existing of mapKeys(held.all)) {
 			if (WeakRefMethods.deref(existing) === wrapper) {
 				indexed = true;
+				// The reference the wrapper already holds at this location is the one a later release takes out
+				// (see LEAF_FILE_REFERENCES): note it under this location, as a first registration here would.
+				let known = WeakMapMethods.get(LEAF_FILE_REFERENCES, wrapper);
+				if (!known) {
+					WeakMapMethods.set(LEAF_FILE_REFERENCES, wrapper, (known = new Map()));
+					registerLeafFileCollected(wrapper, slothlet, known);
+				}
+				MapMethods.set(known, location, existing);
 				break;
 			}
 		}
 		if (indexed) continue;
+		let recorded = WeakMapMethods.get(LEAF_FILE_REFERENCES, wrapper);
+		if (!recorded) {
+			WeakMapMethods.set(LEAF_FILE_REFERENCES, wrapper, (recorded = new Map()));
+			registerLeafFileCollected(wrapper, slothlet, recorded);
+		}
+		MapMethods.set(recorded, location, reference);
 		const moduleID = internal.moduleID ?? null;
 		MapMethods.set(held.all, reference, moduleID);
 		// The module's own set: a query naming the mount reads it instead of scanning the file's every wrapper
@@ -6025,6 +6104,54 @@ function registerLeafFile(wrapper, at = undefined) {
 		if (!known) MapMethods.set(paths, location, (known = new Map()));
 		MapMethods.set(known, record.apiPath + "\0" + (record.moduleID ?? ""), record);
 	}
+}
+
+/**
+ * Take a wrapper's references out of the {@link LEAF_FILES} index, wherever they were indexed (see
+ * {@link LEAF_FILE_REFERENCES}). The module buckets go with them (see {@link dropDeadLeafRef}, which a live
+ * reference leaves the same way a dead one goes), and a file entry left holding nothing goes with its last one.
+ * @param {object} wrapper - The wrapper released.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * dropLeafFileReferences(replacedWrapper);
+ */
+function dropLeafFileReferences(wrapper) {
+	const slothlet = wrapper?.____slothlet;
+	if (!slothlet) return;
+	const files = WeakMapMethods.get(LEAF_FILES, slothlet);
+	const recorded = WeakMapMethods.get(LEAF_FILE_REFERENCES, wrapper);
+	if (!files || !recorded) return;
+	for (const ofEntry of mapEntries(recorded)) {
+		const held = MapMethods.get(files, ofEntry[0]);
+		if (!held) continue;
+		dropDeadLeafRef(held, ofEntry[1]);
+		if (MapMethods.size(held.all) === 0) MapMethods.delete(files, ofEntry[0]);
+	}
+	// The finalizer's registration goes with the release: the tree took the wrapper's references out itself, so the
+	// fallback has nothing left to prune, and a later GC must not fire the callback for it (see
+	// registerLeafFileCollected, whose token this unregister removes).
+	if (LEAF_FILE_COLLECTED !== null) FinalizationRegistryMethods.unregister(LEAF_FILE_COLLECTED, wrapper);
+	WeakMapMethods.delete(LEAF_FILE_REFERENCES, wrapper);
+}
+
+/**
+ * Let go of a released wrapper's index references (see {@link dropLeafFileReferences}) while the permission system
+ * is on. With it off, a removed node keeps answering as plain JavaScript does — `self` included — so its references
+ * stay indexed by design (the keep-gone rule of {@link runtime_leavesAtFile}, #726); dropping them would take the
+ * node's code out of where its frames are placed.
+ * @param {object} wrapper - The wrapper released (a removed or replaced node).
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * releaseLeafFileRefs(removedWrapper);
+ */
+function releaseLeafFileRefs(wrapper) {
+	const slothlet = wrapper?.____slothlet;
+	if (!slothlet || !runtime_checksPermissions(slothlet)) return;
+	dropLeafFileReferences(wrapper);
 }
 
 /**
@@ -6359,6 +6486,24 @@ function pruneDeadLeafRefs(slothlet) {
 		for (const reference of mapKeys(held.all)) if (WeakRefMethods.deref(reference) === undefined) dropDeadLeafRef(held, reference);
 		if (held.all.size === 0) MapMethods.delete(files, ofEntry[0]);
 	}
+}
+
+/**
+ * How many references the instance's file index holds at a file (see {@link LEAF_FILES}): the pass a query at the
+ * file makes over them (see {@link runtime_leavesAtFile}). Test-facing, as stack-read's read counter is: a reload
+ * or remove that leaves the wrappers it replaced indexed grows it past the nodes the tree holds (#1236).
+ * @param {object} slothlet - The instance.
+ * @param {string} path - The file, named as the code does; converted here the way registration does.
+ * @returns {number} The references indexed at the file.
+ *
+ * @example
+ * leafFileRegistryCount(slothlet, addFilePath); // the references the index holds at the file
+ */
+export function leafFileRegistryCount(slothlet, path) {
+	const files = WeakMapMethods.get(LEAF_FILES, slothlet);
+	if (!files) return 0;
+	const held = MapMethods.get(files, toComparablePath(path));
+	return held ? MapMethods.size(held.all) : 0;
 }
 
 /**
@@ -7027,6 +7172,8 @@ export function internals(consumer) {
 		frameDefiner,
 		handedCallArguments,
 		pruneDeadLeafRefs,
+		dropLeafFileReferences,
+		releaseLeafFileRefs,
 		handedLeafFunctions,
 		isLeafFileFunction,
 		leafOfCopy,
@@ -7150,6 +7297,10 @@ const guarded_frameDefiner = guardInternal(frameDefiner, "frameDefiner", import.
 const guarded_isLeafFileFunction = guardInternal(isLeafFileFunction, "isLeafFileFunction", import.meta.url);
 /** @type {typeof registerLeafFile} */
 const guarded_registerLeafFile = guardInternal(registerLeafFile, "registerLeafFile", import.meta.url);
+/** @type {typeof dropLeafFileReferences} */
+const guarded_dropLeafFileReferences = guardInternal(dropLeafFileReferences, "dropLeafFileReferences", import.meta.url);
+/** @type {typeof releaseLeafFileRefs} */
+const guarded_releaseLeafFileRefs = guardInternal(releaseLeafFileRefs, "releaseLeafFileRefs", import.meta.url);
 /** @type {typeof runtime_loadingFileRunning} */
 const guarded_runtime_loadingFileRunning = guardInternal(runtime_loadingFileRunning, "runtime_loadingFileRunning", import.meta.url);
 /** @type {typeof runtime_acceptedRegistryPath} */
@@ -7188,6 +7339,8 @@ export {
 	guarded_frameDefiner as frameDefiner,
 	guarded_isLeafFileFunction as isLeafFileFunction,
 	guarded_registerLeafFile as registerLeafFile,
+	guarded_dropLeafFileReferences as dropLeafFileReferences,
+	guarded_releaseLeafFileRefs as releaseLeafFileRefs,
 	guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath,
 	guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack,
 	guarded_runtime_loadingFileRunning as runtime_loadingFileRunning
