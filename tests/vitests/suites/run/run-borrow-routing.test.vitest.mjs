@@ -1,0 +1,407 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/run/run-borrow-routing.test.vitest.mjs
+ *	@Date: 2026-12-09T09:29:06-08:00 (1796837346)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T09:38:59-08:00 (1796837939)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview Routing of a run's readers through its own view of a borrowed top-level key (#936, stage 1a).
+ * @description
+ * A run that has a tree of its own can hold the instance's nodes at some top-level keys instead of copies of them (the
+ * work behind the internal switch of `helpers/tree-borrow`; nothing makes a run borrow by itself yet, so each row sets
+ * the borrow up through `borrowKeys`). A borrowed key has to answer exactly as a key the run owns does today. Every
+ * scenario therefore runs twice on a fresh instance: once with the switch off, where the run's full copy owns every key
+ * (the expected answer), and once with the switch on and the keys borrowed. The two answers, and what the instance holds
+ * after the run, must be equal.
+ *
+ * Eager and lazy, async and live. Rows where the owned run itself throws (Object.freeze of a captured lazy node, which
+ * the stale forward cannot answer today) assert the eager answer instead.
+ *
+ * Fixture: `api_tests/api_test_936_borrow` (the base), its `extra` folder is what the run mounts to get a tree.
+ * @module tests/vitests/suites/run/run-borrow-routing
+ */
+
+import path from "node:path";
+import { types } from "node:util";
+import { describe, it, expect, afterAll } from "vitest";
+import slothlet from "@cldmv/slothlet";
+import { borrowKeys, setTreeBorrow } from "#helpers/tree-borrow";
+import { treeBorrowCounts } from "#helpers/flow-stores";
+
+globalThis.__isProxy = (value) => types.isProxy(value);
+
+const FIXTURE = path.resolve("api_tests", "api_test_936_borrow");
+const BASE = path.join(FIXTURE, "api");
+const EXTRA = path.join(FIXTURE, "extra");
+const BORROW = ["data", "calls", "store"];
+
+const CONFIGS = [
+	{ mode: "eager", runtime: "async" },
+	{ mode: "eager", runtime: "live" },
+	{ mode: "lazy", runtime: "async" },
+	{ mode: "lazy", runtime: "live" }
+];
+
+const safe = async (fn) => {
+	try {
+		return await fn();
+	} catch (error) {
+		return "THROW:" + (error?.code ?? error?.name) + ":" + String(error?.message).slice(0, 80);
+	}
+};
+
+/**
+ * Run one scenario on a fresh instance. `owned` leaves the switch off: the run's copy holds every key. `borrow` turns the
+ * switch on and makes the run's root hold the instance's nodes at BORROW after the run's own add.
+ * @param {{mode: string, runtime: string}} cfg - The configuration.
+ * @param {"owned"|"borrow"} variant - Which of the two.
+ * @param {object} sc - The scenario: `inRun`, `outside`, `after`.
+ * @returns {Promise<{out: *, post: *, counts: object, during: object}>} What the run answered and the instance held after.
+ */
+async function scenario(cfg, variant, sc) {
+	const before = setTreeBorrow(variant === "borrow");
+	const api = await slothlet({ base: BASE, mode: cfg.mode, runtime: cfg.runtime, silent: true });
+	try {
+		await api.calls.capture();
+		let started;
+		const startedP = new Promise((resolve) => (started = resolve));
+		let release;
+		const gate = new Promise((resolve) => (release = resolve));
+		let during = null;
+		const runP = api.slothlet.context.run.self({}, async (view) => {
+			await api.slothlet.api.add("extra", EXTRA);
+			if (variant === "borrow") borrowKeys(view, BORROW);
+			during = treeBorrowCounts(api);
+			started();
+			await gate;
+			const ev = (src) => safe(() => api.calls.evalCold(src));
+			return safe(async () => {
+				const got = await sc.inRun({ api, view, ev });
+				try {
+					return JSON.parse(JSON.stringify(got ?? null));
+				} catch (error) {
+					return "UNSERIALIZABLE:" + error?.code;
+				}
+			});
+		});
+		await startedP;
+		if (sc.outside) await sc.outside(api);
+		release();
+		const out = await runP;
+		const post = sc.after ? await safe(() => sc.after(api)) : null;
+		return { out, post, during, counts: await settled(api) };
+	} finally {
+		await api.shutdown();
+		setTreeBorrow(before);
+	}
+}
+
+// A run's copy is let go once the run's work has settled; wait for it, bounded.
+const settled = async (api) => {
+	for (let attempt = 0; attempt < 100 && treeBorrowCounts(api).borrowers !== 0; attempt++)
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	return treeBorrowCounts(api);
+};
+
+const LAZY_FREEZE = { lazyFreeze: true };
+
+const SCENARIOS = {
+	// MF1: a write then a method through the run's view, through api, through a captured reference; no loop.
+	"MF1 self write then method": { inRun: ({ ev }) => ev("(self.data.obj.x = 1, self.data.obj.method())"), after: (api) => api.data.obj.x },
+	"MF1 api write then method": { inRun: ({ api }) => ((api.data.obj.x = 2), api.data.obj.method()), after: (api) => api.data.obj.x },
+	"MF1 captured write then method": {
+		inRun: ({ ev }) => ev("(cap.obj.x = 3, [cap.obj.method(), self.data.obj.x])"),
+		after: (api) => api.data.obj.x
+	},
+	"MF1 view call of a leaf": { inRun: async ({ view }) => [await view.calls.ping(5), await view.calls.getSelfN()] },
+	// MF2: closing a borrowed node through a captured reference, through `this` and through self.
+	"MF2 captured preventExtensions": {
+		inRun: ({ ev }) =>
+			ev(
+				"(Object.preventExtensions(cap.obj2), [Object.isExtensible(cap.obj2), Object.isExtensible(self.data.obj2), (cap.obj2.z = 1, 'z' in self.data.obj2)])"
+			),
+		after: (api) => [Object.isExtensible(api.data.obj2), "z" in api.data.obj2]
+	},
+	"MF2 captured freeze": {
+		...LAZY_FREEZE,
+		inRun: ({ ev }) => ev("(Object.freeze(cap.obj2), [Object.isFrozen(cap.obj2), Object.isFrozen(self.data.obj2)])"),
+		after: (api) => [Object.isFrozen(api.data.obj2), Object.isExtensible(api.data.obj2)]
+	},
+	"MF2 this freeze via captured": {
+		...LAZY_FREEZE,
+		inRun: ({ ev }) => ev("[cap.obj.freezeSelf(), Object.isFrozen(self.data.obj)]"),
+		after: (api) => Object.isFrozen(api.data.obj)
+	},
+	"MF2 self freeze": {
+		inRun: ({ ev }) => ev("(Object.freeze(self.data.obj2), [Object.isFrozen(self.data.obj2)])"),
+		after: (api) => Object.isFrozen(api.data.obj2)
+	},
+	"MF2 captured close then write": {
+		inRun: ({ ev }) =>
+			ev(
+				"(Object.preventExtensions(cap.obj2), cap.obj2.y = 2, [self.data.obj2.y, Object.isExtensible(self.data.obj2), (self.data.obj2.w = 3, self.data.obj2.w)])"
+			),
+		after: (api) => [Object.isExtensible(api.data.obj2), "y" in api.data.obj2, "w" in api.data.obj2]
+	},
+	"MF2 captured freeze then self write": {
+		...LAZY_FREEZE,
+		inRun: ({ ev }) => ev("(Object.freeze(cap.obj2), (self.data.obj2.a = 5, self.data.obj2.a))"),
+		after: (api) => api.data.obj2.a
+	},
+	// MF3: the host's writes on a borrowed key reach the instance and the run.
+	"MF3 A host write, module reads": {
+		inRun: async ({ api }) => {
+			api.data.cfg.n = 7;
+			return [await api.calls.getSelfN(), api.data.cfg.n];
+		},
+		after: (api) => api.data.cfg.n
+	},
+	"MF3 B module write, host write, host read": {
+		inRun: async ({ api }) => {
+			await api.calls.setSelfN(5);
+			api.data.cfg.n = 7;
+			return [api.data.cfg.n, await api.calls.getSelfN()];
+		},
+		after: (api) => api.data.cfg.n
+	},
+	"MF3 C host front o.x": {
+		inRun: async ({ api, ev }) => {
+			const o = api.data.obj;
+			o.x = 11;
+			return [o.x, await ev("self.data.obj.x")];
+		},
+		after: (api) => api.data.obj.x
+	},
+	"MF3 D module write, host reads": {
+		inRun: async ({ api }) => {
+			await api.calls.setSelfN(5);
+			return api.data.cfg.n;
+		},
+		after: (api) => api.data.cfg.n
+	},
+	// MF4: a built-in data node captured before the run, written by method inside it.
+	"MF4 captured store.set": {
+		inRun: ({ ev }) => ev("(cap.store.set('k', 2), [cap.store.get('k'), self.store.get('k'), self.store.size])"),
+		after: (api) => [api.store.has("k"), api.store.size]
+	},
+	"MF4 store identity": {
+		inRun: ({ ev }) => ev("[globalThis.__isProxy(cap.store), cap.store instanceof Map, globalThis.__isProxy(self.store)]")
+	},
+	// MF5: seven readers answer the start values after the instance changed outside the run.
+	"MF5 readers after outside change": {
+		outside: (api) => {
+			api.data.obj.x = 9;
+			api.data.cfg.n = 9;
+		},
+		inRun: async ({ api, ev }) => [
+			await ev("self.data.obj.x"),
+			await ev("cap.obj.x"),
+			await ev("cap.obj.method()"),
+			await ev("cap.data.cfg.n"),
+			api.data.obj.x,
+			api.data.obj.method(),
+			await api.calls.getSelfN()
+		],
+		after: (api) => [api.data.obj.x, api.data.cfg.n]
+	},
+	// The one-shot call pass: a captured reference written inside a leaf the run calls through self stays in the run.
+	"PASS captured write inside a leaf": {
+		inRun: ({ ev }) => ev("[self.calls.writeCaptured(4), self.data.obj.x]"),
+		after: (api) => api.data.obj.x
+	}
+};
+
+// Rows R13-R22: each write shape from module code (self), from host code (api) and from the held view.
+const SHAPES = {
+	R13: ["assignment", "(T.cfg.n = 3, T.cfg.n)"],
+	R14: [
+		"defineProperty",
+		"(Object.defineProperty(T.cfg, 'd', { value: 1, configurable: true, enumerable: true, writable: true }), [T.cfg.d, 'd' in T.cfg])"
+	],
+	R15: ["delete", "(delete T.cfg.n, ['n' in T.cfg, T.cfg.n])"],
+	R16: ["setPrototypeOf", "(Object.setPrototypeOf(T.cfg, { inherited: 1 }), [T.cfg.inherited, Object.getPrototypeOf(T.cfg).inherited])"],
+	R17a: ["preventExtensions", "(Object.preventExtensions(T.obj2), [Object.isExtensible(T.obj2), (T.obj2.q = 1, 'q' in T.obj2)])"],
+	R17b: ["seal", "(Object.seal(T.obj2), [Object.isSealed(T.obj2), (T.obj2.a = 2, T.obj2.a), (delete T.obj2.a, T.obj2.a)])"],
+	R17c: ["freeze", "(Object.freeze(T.obj2), [Object.isFrozen(T.obj2), (T.obj2.a = 2, T.obj2.a)])"],
+	R18a: ["array element write", "(T.list[0] = 9, [T.list[0], T.list.length])"],
+	R18b: ["array push", "(T.list.push(4), [T.list.length, T.list[3]])"],
+	R20: ["this write in a method", "[T.obj.bump(), T.obj.x]"],
+	R22: ["read-your-write", "(T.cfg.n = 2, T.cfg.n)"]
+};
+const SOURCES = {
+	self: (body) => ({ inRun: ({ ev }) => ev(body.replaceAll("T.", "self.data.")) }),
+	api: (body) => ({
+		inRun: ({ api }) => new Function("T", `return ${body.replaceAll("T.", "T.")}`)(api.data)
+	}),
+	view: (body) => ({
+		inRun: ({ view }) => new Function("T", `return ${body}`)(view.data)
+	})
+};
+for (const [row, [label, body]] of Object.entries(SHAPES)) {
+	for (const [source, make] of Object.entries(SOURCES)) {
+		SCENARIOS[`${row} ${label} from ${source}`] = {
+			...make(body),
+			...(row === "R17c" ? LAZY_FREEZE : {}),
+			after: (api) =>
+				JSON.parse(
+					JSON.stringify({
+						cfg: api.data.cfg,
+						list: [...api.data.list],
+						frozen: Object.isFrozen(api.data.obj2),
+						sealed: Object.isSealed(api.data.obj2),
+						ext: Object.isExtensible(api.data.obj2),
+						x: api.data.obj.x,
+						proto: api.data.cfg.inherited ?? null,
+						d: api.data.cfg.d ?? null
+					})
+				)
+		};
+	}
+}
+// R19: a write through a reference captured before the run.
+SCENARIOS["R19 captured write"] = {
+	inRun: ({ ev }) => ev("(cap.obj.x = 6, [cap.obj.x, self.data.obj.x])"),
+	after: (api) => api.data.obj.x
+};
+
+const answers = new Map();
+const knownRows = new Set();
+async function expectedFor(cfg, name, sc) {
+	const owned = await scenario(cfg, "owned", sc);
+	if (cfg.mode === "lazy" && sc.lazyFreeze === true && typeof owned.out === "string" && owned.out.startsWith("THROW:")) {
+		// Known difference: today's stale forward of a lazy node cannot answer a freeze; the borrowed run answers as eager does.
+		const key = `eager/${cfg.runtime}/${name}`;
+		if (!answers.has(key)) answers.set(key, await scenario({ ...cfg, mode: "eager" }, "owned", sc));
+		knownRows.add(`${cfg.mode}/${cfg.runtime} ${name}`);
+		return { ...answers.get(key), known: true };
+	}
+	return owned;
+}
+
+describe("a run's readers answer a borrowed key as an owned one (#936, stage 1a)", () => {
+	// The known differences are exactly the freezes of a captured lazy node, which throw in an owned run today.
+	afterAll(() => {
+		expect([...knownRows].sort()).toEqual(
+			["lazy/async", "lazy/live"]
+				.flatMap((config) =>
+					["MF2 captured freeze", "MF2 captured freeze then self write", "MF2 this freeze via captured"].map((name) => `${config} ${name}`)
+				)
+				.sort()
+		);
+	});
+
+	for (const cfg of CONFIGS) {
+		for (const [name, sc] of Object.entries(SCENARIOS)) {
+			it(`${cfg.mode}/${cfg.runtime}: ${name}`, async () => {
+				const owned = await expectedFor(cfg, name, sc);
+				const borrowed = await scenario(cfg, "borrow", sc);
+				expect(borrowed.out).toEqual(owned.out);
+				// Where today's owned run throws, the instance's own state after a captured closing is not asserted: only the
+				// run's answers are (the known difference, see expectedFor).
+				if (owned.known !== true) expect(borrowed.post).toEqual(owned.post);
+				// the borrow was really in place while the run answered, and is gone with the run
+				expect(borrowed.during).toEqual({ borrowers: 1, lenders: 1 });
+				expect(borrowed.counts).toEqual({ borrowers: 0, lenders: 0 });
+			}, 60000);
+		}
+	}
+});
+
+describe("with the internal switch off nothing borrows, and answers are next's (#936, stage 1a)", () => {
+	for (const cfg of CONFIGS) {
+		it(`${cfg.mode}/${cfg.runtime}: the seam refuses, no set holds a borrowed key, and the switch on with nothing borrowed answers the same`, async () => {
+			const sc = SCENARIOS["MF3 B module write, host write, host read"];
+			const off = await scenario(cfg, "owned", sc);
+			expect(off.during).toEqual({ borrowers: 0, lenders: 0 });
+			expect(off.counts).toEqual({ borrowers: 0, lenders: 0 });
+			// the seam is refused while the switch is off
+			const api = await slothlet({ base: BASE, mode: cfg.mode, runtime: cfg.runtime, silent: true });
+			try {
+				let refused = null;
+				await api.slothlet.context.run.self({}, async (view) => {
+					await api.slothlet.api.add("extra", EXTRA);
+					try {
+						borrowKeys(view, BORROW);
+					} catch (error) {
+						refused = error.message;
+					}
+				});
+				expect(refused).toBe("tree borrowing is off");
+			} finally {
+				await api.shutdown();
+			}
+			// the switch on, nothing borrowed: the run's full copy answers as with it off
+			const before = setTreeBorrow(true);
+			try {
+				const onNothing = await (async () => {
+					const a = await slothlet({ base: BASE, mode: cfg.mode, runtime: cfg.runtime, silent: true });
+					try {
+						return await a.slothlet.context.run.self({}, async () => {
+							await a.slothlet.api.add("extra", EXTRA);
+							await a.calls.setSelfN(5);
+							a.data.cfg.n = 7;
+							return [a.data.cfg.n, await a.calls.getSelfN(), treeBorrowCounts(a)];
+						});
+					} finally {
+						await a.shutdown();
+					}
+				})();
+				expect(onNothing).toEqual([...off.out, { borrowers: 0, lenders: 0 }]);
+			} finally {
+				setTreeBorrow(before);
+			}
+		}, 60000);
+	}
+});
+
+describe("the registry of borrowed keys (#936, stage 1a)", () => {
+	for (const cfg of CONFIGS) {
+		it(`${cfg.mode}/${cfg.runtime}: two runs borrowing from the instance share one lender, and each lets go with its run`, async () => {
+			const before = setTreeBorrow(true);
+			const api = await slothlet({ base: BASE, mode: cfg.mode, runtime: cfg.runtime, silent: true });
+			try {
+				const states = [];
+				let releaseFirst;
+				const holdFirst = new Promise((resolve) => (releaseFirst = resolve));
+				let firstReady;
+				const firstUp = new Promise((resolve) => (firstReady = resolve));
+				const first = api.slothlet.context.run.self({}, async (view) => {
+					await api.slothlet.api.add("extra", EXTRA);
+					borrowKeys(view, ["data"]);
+					firstReady();
+					await holdFirst;
+					return view.data.cfg.n;
+				});
+				await firstUp;
+				await api.slothlet.context.run.self({}, async (view) => {
+					await api.slothlet.api.add("extra", EXTRA);
+					borrowKeys(view, ["data", "calls"]);
+					states.push(treeBorrowCounts(api));
+					await view.calls.setSelfN(3);
+				});
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				states.push(treeBorrowCounts(api));
+				releaseFirst();
+				expect(await first).toBe(1);
+				states.push(await settled(api));
+				expect(states).toEqual([
+					{ borrowers: 2, lenders: 1 },
+					{ borrowers: 1, lenders: 1 },
+					{ borrowers: 0, lenders: 0 }
+				]);
+			} finally {
+				await api.shutdown();
+				setTreeBorrow(before);
+			}
+		}, 60000);
+	}
+});
