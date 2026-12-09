@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T21:41:50-08:00 (1796794910)
+ *	@Last modified time: 2026-12-08T23:26:48-08:00 (1796801208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1671,7 +1671,14 @@ export class LiveContextManager {
 		// in flight (a module being built at a module's request), a stack holding the instance's code may be that code:
 		// who is calling cannot be told. A stack holding none of it is the host's.
 		if (this.#unattributedOnStack(suspended)) return UNATTRIBUTED_IDENTITY;
-		return this.#baselineIdentity(store);
+		// The walk read the stack to its end and no suspended call placed or named: the answer is the
+		// resting flow. With calls in flight that is the host's only where the stack can say so — a
+		// resumed frame an engine reports with no name and no place (an anonymous continuation, which
+		// the fileless code of a leaf the host added can be) leaves it open, and the code may be a
+		// suspended call's own. The host answer stands for who calls in (#601); the marker says the
+		// calls are in flight, so a read of `self` under this identity is refused rather than handed
+		// the host's exemption (#726).
+		return { ...this.#baselineIdentity(store), callsInFlight: true };
 	}
 
 	/**
