@@ -848,6 +848,55 @@ export function forgetFlowStores(slothlet) {
 }
 
 /**
+ * What each instance's tree copies have cost: how many recorded operations their builds replayed (#936). Keyed by the
+ * instance object, so an entry goes when its instance does, however it ended (shutdown, restart or being dropped).
+ * Reload replays are counted too. Kept for the suite; read through {@link treeCopyCounts}.
+ * @type {WeakMap<object, {replayedOps: number}>}
+ * @private
+ */
+const TREE_COPY_COUNTS = new WeakMap();
+
+/**
+ * Each counted instance's bound api, mapped back to the instance, so {@link treeCopyCounts} can start from the api.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const TREE_COPY_OWNERS = new WeakMap();
+
+/**
+ * Count work a tree copy's build did for an instance (see {@link treeCopyCounts}). Reload replays count as well.
+ * @param {object} slothlet - The instance object.
+ * @param {number} replayedOps - How many recorded operations the build replayed.
+ * @returns {void}
+ * @internal
+ */
+export function countTreeCopy(slothlet, replayedOps) {
+	if (slothlet === null || typeof slothlet !== "object") return;
+	let counts = WeakMapMethods.get(TREE_COPY_COUNTS, slothlet);
+	if (counts === undefined) WeakMapMethods.set(TREE_COPY_COUNTS, slothlet, (counts = { replayedOps: 0 }));
+	counts.replayedOps += replayedOps;
+	const bound = slothlet.boundApi;
+	if (bound !== null && (typeof bound === "object" || typeof bound === "function")) WeakMapMethods.set(TREE_COPY_OWNERS, bound, slothlet);
+}
+
+/**
+ * How many operations the tree copies of an instance's runs have replayed since the instance started, for the suite.
+ * The count is the instance's, so a test reads it before and after the change it measures.
+ * @param {object} api - The instance's api.
+ * @returns {{replayedOps: number}} The count.
+ * @internal
+ *
+ * @example
+ * const before = treeCopyCounts(api).replayedOps;
+ */
+export function treeCopyCounts(api) {
+	const owner =
+		api !== null && (typeof api === "object" || typeof api === "function") ? WeakMapMethods.get(TREE_COPY_OWNERS, api) : undefined;
+	const counts = owner === undefined ? undefined : WeakMapMethods.get(TREE_COPY_COUNTS, owner);
+	return { replayedOps: counts?.replayedOps ?? 0 };
+}
+
+/**
  * The values each instance's own context stores hold of it (its api as `self`), by instance and then by store (see
  * {@link holdInstanceWeakly}): kept for as long as the instance and the store are, never longer.
  * @type {WeakMap<object, WeakMap<object, *>>}
