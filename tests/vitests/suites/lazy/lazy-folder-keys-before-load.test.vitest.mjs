@@ -522,6 +522,161 @@ describe.each(configs)(
 			);
 			expect(sub.has).toEqual([true, false]);
 		});
+
+		it("a member deleted and written again lists where the write put it, listed straight after the changes", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			// Listed straight after the changes, with nothing read in between: the write's member is there,
+			// at the place the write gave it — after the scan's members, as on the loaded folder — not where
+			// the scan had it.
+			delete api.ns.alpha;
+			api.ns.alpha = 5;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			const ns = hostListing(api, "ns", ORDER_NAMES, false);
+			const eager = await eagerAfter(
+				options,
+				"ns",
+				ORDER_NAMES,
+				(eagerApi) => {
+					delete eagerApi.ns.alpha;
+					eagerApi.ns.alpha = 5;
+				},
+				false
+			);
+			expect(memberKeys(ns)).toEqual(memberKeys(eager));
+			expect(ns.has).toEqual(eager.has);
+			// The member reads as the write's once the folder has loaded, as eager's does.
+			await api.ns;
+			expect(api.ns.alpha).toBe(5);
+		});
+
+		it("a member deleted and defined again is there, listed straight after the changes", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			// The definition is behind the queued removal as it is behind one made through a stand-in
+			// (#653): the member ends as the defined one, and the load does not replay the removal over it.
+			delete api.ns.alpha;
+			Object.defineProperty(api.ns, "alpha", { value: 5, enumerable: true, configurable: true, writable: true });
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns).materialized).toBe(false);
+			}
+			const ns = hostListing(api, "ns", ["alpha", "nope"], false);
+			expect(ns.has).toEqual([true, false]);
+			// The definition is what the node holds: the descriptor answers it before anything has awaited,
+			// where the queued removal is behind it (#653).
+			expect(Object.getOwnPropertyDescriptor(api.ns, "alpha")).toEqual({ value: 5, writable: true, enumerable: true, configurable: true });
+			expect(memberKeys(ns)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns",
+						["alpha", "nope"],
+						(eagerApi) => {
+							delete eagerApi.ns.alpha;
+							Object.defineProperty(eagerApi.ns, "alpha", { value: 5, enumerable: true, configurable: true, writable: true });
+						},
+						false
+					)
+				)
+			);
+			// The member is there once the folder has loaded — the queued removal no longer erases it. What
+			// it reads then is the module's own member, as every definition made before the load reads.
+			await api.ns;
+			expect(api.ns.alpha).not.toBeUndefined();
+			expect("alpha" in api.ns).toBe(true);
+		});
+
+		it("a member a stand-in's reader deleted is gone even when the stand-in's target holds the name", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.inner;
+			delete standIn.name;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.inner).materialized).toBe(false);
+			}
+			const inner = hostListing(api, "ns.inner", ["alpha", "name", "zeta"], false);
+			expect(memberKeys(inner)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns.inner",
+						["alpha", "name", "zeta"],
+						(eagerApi) => {
+							delete eagerApi.ns.inner.name;
+						},
+						false
+					)
+				)
+			);
+			expect(inner.has).toEqual([true, false, true]);
+			if (mode === "lazy") {
+				// What the stand-in's target holds under the name is the stand-in's own (`length`, `name`,
+				// LIFECYCLE.md), not the member's: the member's stand-in is handed out to no one once it is
+				// deleted, so the descriptor answers non-enumerable, as the target's own does.
+				const descriptor = Object.getOwnPropertyDescriptor(api.ns.inner, "name");
+				expect(descriptor?.enumerable ?? false).toBe(false);
+			} else {
+				expect(Object.getOwnPropertyDescriptor(api.ns.inner, "name")).toBeUndefined();
+			}
+		});
+
+		it("a member a stand-in's reader wrote before the load lists after the scan's members", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			// A member beside the scan's ones lists after them, as the loaded folder lists a member written
+			// before it loads. Listed straight after the change, with nothing read in between.
+			api.ns.sub.c = 3;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.sub).materialized).toBe(false);
+			}
+			const sub = hostListing(api, "ns.sub", ["a", "b", "c"], false);
+			expect(memberKeys(sub)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns.sub",
+						["a", "b", "c"],
+						(eagerApi) => {
+							eagerApi.ns.sub.c = 3;
+						},
+						false
+					)
+				)
+			);
+			expect(sub.has).toEqual([true, true, true]);
+			expect(Object.getOwnPropertyDescriptor(api.ns.sub, "c")).toEqual({ value: 3, writable: true, enumerable: true, configurable: true });
+		});
+
+		it("a member a stand-in's reader deleted and wrote again lists where the write put it", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			// Listed straight after the changes, with nothing read in between: the write's member is there,
+			// at the place the write gave it — after the scan's members, as on the loaded folder.
+			const standIn = api.ns.sub;
+			delete standIn.a;
+			standIn.a = 1;
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.sub).materialized).toBe(false);
+			}
+			const rewritten = hostListing(api, "ns.sub", ["a", "b"], false);
+			expect(memberKeys(rewritten)).toEqual(
+				memberKeys(
+					await eagerAfter(
+						options,
+						"ns.sub",
+						["a", "b"],
+						(eagerApi) => {
+							delete eagerApi.ns.sub.a;
+							eagerApi.ns.sub.a = 1;
+						},
+						false
+					)
+				)
+			);
+			expect(rewritten.has).toEqual([true, true]);
+		});
 	}
 );
 

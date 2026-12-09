@@ -861,6 +861,7 @@ export function WaitingLayer(Base) {
 					const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
 					let member = null;
 					let deleted = false;
+					let written = false;
 					let found = false;
 					for (let i = 0; i < pending.length; i++) {
 						const change = pending[i];
@@ -869,20 +870,42 @@ export function WaitingLayer(Base) {
 							continue;
 						found = true;
 						deleted = false;
-						if (change.op === "set")
+						written = false;
+						if (change.op === "set") {
 							member = { __proto__: null, value: change.payload, writable: true, enumerable: true, configurable: true };
-						else if (change.op === "defineProperty") {
+							written = true;
+						} else if (change.op === "defineProperty") {
 							const { get, set, value, writable, enumerable } = change.payload;
 							member =
 								"get" in change.payload || "set" in change.payload
 									? { __proto__: null, get, set, enumerable: enumerable === true, configurable: true }
 									: { __proto__: null, value, writable: writable === true, enumerable: enumerable === true, configurable: true };
+							written = true;
 						} else if (change.op === "deleteProperty") {
 							member = null;
 							deleted = true;
 						}
 					}
-					return found ? { __proto__: null, member, deleted } : null;
+					return found ? { __proto__: null, member, deleted, written } : null;
+				};
+				// The members the code reading now wrote or defined through the stand-in and has not deleted
+				// since, in the order the writes queued them — where the loaded folder lists them once it takes
+				// the changes (#653): a member written again keeps the first write's place, one deleted and
+				// written again moves to where the new write put it.
+				const queuedWrittenNames = () => {
+					const pending = wrapper.____slothletInternal.pendingChanges;
+					if (!pending) return [];
+					const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
+					const written = setFrom([]);
+					for (let i = 0; i < pending.length; i++) {
+						const change = pending[i];
+						if (change.by !== reader) continue;
+						if (change.chain.length !== propChain.length || ArrayMethods.some(change.chain, (key, index) => key !== propChain[index]))
+							continue;
+						if (change.op === "set" || change.op === "defineProperty") SetMethods.add(written, change.prop);
+						else if (change.op === "deleteProperty") SetMethods.delete(written, change.prop);
+					}
+					return setToArray(written);
 				};
 				const changeThroughStandIn = (op, prop, payload) => {
 					assertChange(prop);
@@ -1014,11 +1037,17 @@ export function WaitingLayer(Base) {
 						if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) {
 							return RESTART_FORWARD_TRAPS.getOwnPropertyDescriptor(node, target, prop);
 						}
-						const queued = extensible && !hasOwn(target, prop) ? queuedMember(prop) : null;
+						const queued = extensible ? queuedMember(prop) : null;
 						// A member the reader deleted through the stand-in is described as gone, scanned name or
 						// not (#1248): the removal is queued for the load, and the descriptor answers as the
-						// loaded folder's will.
-						if (queued !== null) return queued.deleted ? undefined : queued.member;
+						// loaded folder's will. A member the stand-in's own target holds (`length`, `name`) is
+						// answered with what the target holds: what remains under that name is the stand-in's
+						// own — the stand-in's `length` and `name` (LIFECYCLE.md) — not the member's, so a gone
+						// member hands the member's stand-in out to no one.
+						if (queued !== null) {
+							if (queued.deleted) return hasOwn(target, prop) ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
+							if (!hasOwn(target, prop)) return queued.member;
+						}
 						// A member the stood-for folder's scan names is described (#1248), holding what reading it
 						// hands out — the stand-in one level down the chain reads as. The stand-in is closed only
 						// what its target holds, so this answers for an open stand-in alone.
@@ -1045,11 +1074,19 @@ export function WaitingLayer(Base) {
 						// target's own keys — a function's `length` and `name`, and anything held on it — come
 						// after, in their place when the scan names them too (#1248). A member the reader deleted
 						// through the stand-in is not listed: the removal is queued for the load, and the listing
-						// answers as the loaded folder's will. Nor is the file the stood-for folder composes as
-						// its own module (Rule 8, F05), whose exports are known only once it loads.
+						// answers as the loaded folder's will. A member the reader wrote or defined through it is
+						// listed where the write put it — after the scan's names, as the loaded folder lists a
+						// member written before it loads (#653, #1248) — not where the scan had it; a member
+						// deleted and written again is listed by the write alone. Nor is the file the stood-for
+						// folder composes as its own module (Rule 8, F05), whose exports are known only once it
+						// loads.
 						const keys = setFrom(
 							concatLists(
-								filterList(setToArray(entry.names), (name) => !queuedMember(name)?.deleted && entry.sole !== name),
+								filterList(setToArray(entry.names), (name) => {
+									const queued = queuedMember(name);
+									return (queued === null || (!queued.deleted && !queued.written)) && entry.sole !== name;
+								}),
+								queuedWrittenNames(),
 								Reflect.ownKeys(target)
 							)
 						);

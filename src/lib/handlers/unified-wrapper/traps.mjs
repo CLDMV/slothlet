@@ -3701,14 +3701,11 @@ export function TrapsLayer(Base) {
 							: null;
 					if (uw_memberNames !== null) {
 						for (const name of setValues(uw_memberNames)) {
-							// A name the wrapper already holds is listed from the wrapper, in the position the
-							// write gave it — a member deleted and written again before the load lands at the
-							// end, as it does on the loaded folder (#1248) — unless its last queued change
-							// removes it, when it is gone from the listing the same way.
-							if (hasOwn(wrapper, name)) {
-								if (!unlistedByQueue(name)) SetMethods.add(keys, name);
-								continue;
-							}
+							// A name the wrapper already holds is not listed here: it is listed from the wrapper
+							// below, in the position the write gave it — a member deleted and written again before
+							// the load lands at the end, as it does on the loaded folder (#1248) — unless its last
+							// queued change removes it, when the wrapper pass skips it the same way.
+							if (hasOwn(wrapper, name)) continue;
 							if (!scanNameUnlisted(name)) SetMethods.add(keys, name);
 						}
 					}
@@ -4842,6 +4839,10 @@ export function TrapsLayer(Base) {
 							}
 							if (target === wrapper) {
 								if (!Reflect.defineProperty(target, prop, descriptor)) return false;
+								// A deletion of the member queued through a stand-in is behind this definition, which lands
+								// at once: the member ends as the defined one, as on the plain object (#653).
+								if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
+									wrapper.___dropQueuedChange("deleteProperty", prop);
 								if (heldNode !== null) SetMethods.add((wrapper.____slothletInternal.userAssignedKeys ??= new Set()), prop);
 								return true;
 							}
@@ -4900,6 +4901,9 @@ export function TrapsLayer(Base) {
 							const wasWritable = wasData && reportsWritable(wrapper, prop);
 							if (bindsTarget) Reflect.defineProperty(target, prop, shellDescriptor);
 							if (!Reflect.defineProperty(wrapper, prop, descriptor)) return false;
+							// A deletion of the member queued through a stand-in is behind this definition, which lands
+							// at once: the member ends as the defined one, as on the plain object (#653).
+							if (internal.mode === "lazy" && !internal.state.materialized) wrapper.___dropQueuedChange("deleteProperty", prop);
 							const isAccessor = "get" in descriptor || "set" in descriptor;
 							const staysWritable = !isAccessor && ("writable" in descriptor ? descriptor.writable === true : wasWritable);
 							if (isAccessor || staysWritable) {
