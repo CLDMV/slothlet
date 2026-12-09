@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T10:35:53-08:00 (1796754953)
+ *	@Last modified time: 2026-12-08T23:06:08-08:00 (1796799968)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -827,6 +827,18 @@ const IMPORT_GRAPHS = new Map();
 const GRAPH_VIEWS = new Map();
 
 /**
+ * The modules of an instance whose importers are unknown (#1233), per instance ID. A module lands here when one of its
+ * files carries an import a manifest scan met but could not resolve to a file (an `import()` whose argument is not a
+ * string literal, or a relative specifier that names no file of the tree), or when its manifest entry says nothing
+ * about what its file imports at all. Nothing that reads the instance's import graph may then take a file of the module
+ * for imported by nobody: an import no record names may still be a copy's maker. Kept beside the graphs, read through
+ * the shared object like they are.
+ * @type {Map<string, Set<string>>}
+ * @private
+ */
+const IMPORTERS_UNKNOWN = new Map();
+
+/**
  * The edges the load walk needs and nothing else reads (#1175): an api file's relative import of a helper file of its
  * own, outside the base. They are kept beside the import graph, never in it, so the helper's code is not held to the
  * files importing it for having an edge the load walk reads.
@@ -923,6 +935,21 @@ function recordImportsHere(instanceID, parent, children) {
 }
 
 /**
+ * Record, in this copy's records, that a module of an instance has importers nothing can name (#1233). The
+ * `recordImportersUnknown` of the shared object.
+ * @param {string} instanceID - The instance.
+ * @param {string|null} moduleID - The module whose importers are unknown, as the mount named it.
+ * @returns {void}
+ * @private
+ */
+function recordImportersUnknownHere(instanceID, moduleID) {
+	if (typeof instanceID !== "string") return;
+	let modules = MapMethods.get(IMPORTERS_UNKNOWN, instanceID);
+	if (!modules) MapMethods.set(IMPORTERS_UNKNOWN, instanceID, (modules = new Set()));
+	SetMethods.add(modules, typeof moduleID === "string" ? moduleID : "");
+}
+
+/**
  * A read-only view of one instance's import graph: what a `Map` of importers by imported file offers a reader, with
  * every collection of importers handed out as a copy. One object per instance for as long as the graph lives, so a
  * reader can key what it derived from the graph on it, and `edges` says whether the graph has grown since.
@@ -966,6 +993,19 @@ const IMPORTS_READER = Objects.freeze({
 		let view = MapMethods.get(GRAPH_VIEWS, instanceID);
 		if (!view) MapMethods.set(GRAPH_VIEWS, instanceID, (view = graphView(graph)));
 		return view;
+	}
+});
+
+/**
+ * The reader of {@link IMPORTERS_UNKNOWN} on the shared object: the modules of an instance whose importers are
+ * unknown (#1233), as a copy of the set.
+ * @type {{of: function(string): (Set<string>|null)}}
+ * @private
+ */
+const IMPORTERS_UNKNOWN_READER = Objects.freeze({
+	of: (instanceID) => {
+		const modules = MapMethods.get(IMPORTERS_UNKNOWN, instanceID);
+		return modules ? setFrom(setToArray(modules)) : null;
 	}
 });
 
@@ -1040,8 +1080,10 @@ function sharedState() {
 	}
 	OWN_STATE = Objects.freeze({
 		recordImports: recordImportsHere,
+		recordImportersUnknown: recordImportersUnknownHere,
 		recordLadderImports: recordLadderEdgesHere,
 		ladderImports: LADDER_READER,
+		importersUnknown: IMPORTERS_UNKNOWN_READER,
 		noteSelfImporter: noteSelfImporterForCopy,
 		selfImporterUrls: selfImporterUrlsForCopy,
 		forgetSelfImporters: forgetSelfImportersForCopy,
@@ -3911,6 +3953,29 @@ function recordImport(instanceID, parent, child) {
 }
 
 /**
+ * Record that a module of an instance has importers nothing can name (#1233): one of its files carries an import no
+ * scan resolved, or its manifest entry says nothing about what it imports. Through the shared object, so every copy's
+ * records land in the one record its readers read.
+ * @param {string} instanceID - The instance.
+ * @param {string|null} moduleID - The module whose importers are unknown, as the mount named it.
+ * @returns {void}
+ * @private
+ */
+function recordImportersUnknown(instanceID, moduleID) {
+	sharedState().recordImportersUnknown(instanceID, moduleID);
+}
+
+/**
+ * The modules of an instance whose importers are unknown (#1233), as the shared object holds them.
+ * @param {string} instanceID - The instance ID.
+ * @returns {Set<string>|null} Module IDs, or null when every module's importers are known.
+ * @private
+ */
+function importersUnknownModules(instanceID) {
+	return sharedState().importersUnknown.of(instanceID);
+}
+
+/**
  * Record that one file of an instance imports another, as an edge of its ladder graph: an edge the load walk reads
  * and nothing else does (see {@link recordLadderEdgesHere}).
  * @param {string} instanceID - The instance.
@@ -5835,6 +5900,9 @@ export function internals(consumer) {
 		instanceCopyExports,
 		instanceImporters,
 		instanceLadderImporters,
+		importersUnknownModules,
+		recordImport,
+		recordImportersUnknown,
 		loadedScriptLookup,
 		loadedScriptText,
 		noteLeafFiles,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T05:02:59-08:00 (1796648579)
+ *	@Last modified time: 2026-12-08T23:06:15-08:00 (1796799975)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -84,6 +84,8 @@ import {
 const {
 	installInstanceImportHooks,
 	requireInInstance,
+	recordImport,
+	recordImportersUnknown,
 	setImportRefusal,
 	setLeafImportRefusal,
 	setInstanceImportRefusal,
@@ -538,6 +540,13 @@ export class Loader extends ComponentBase {
 	 * @private
 	 */
 	#importedLocations = new Map();
+
+	/**
+	 * The manifest's file entries, by path, as `#manifestFileEntries` read them once.
+	 * @type {Map<string, object>|null}
+	 * @private
+	 */
+	#manifestEntries = null;
 
 	/**
 	 * {@link Loader#importedLocations}' list, kept until a location is recorded.
@@ -1534,26 +1543,16 @@ export class Loader extends ComponentBase {
 	}
 
 	/**
-	 * Browser-mode module loading: delegates to the `loader.resolve` callback
-	 * supplied in `config`, or falls back to resolving relative to `config.base`. Plain
-	 * filesystem paths are automatically converted to `file://` URLs so callers do not
-	 * need to prefix `base` with `"file://"`.
-	 *
-	 * @param {string} filePath - The relative path as stored in the manifest.
-	 * @returns {Promise<Object>} Loaded module namespace.
+	 * Resolve a browser file's specifier the config's resolver names, or the base-relative default: the URL the loader
+	 * imports the file from, without its instance tags (see {@link Loader#loadModule}).
+	 * @param {string} filePath - The file's path relative to the manifest root.
+	 * @returns {string} The URL.
 	 * @private
 	 *
 	 * @example
-	 * // Default resolver — no loader.resolve needed when base is a filesystem path:
-	 * // config.base = "/srv/api"  →  loads file:///srv/api/auth.mjs
-	 * await this.#loadModuleBrowser("auth.mjs");
-	 *
-	 * @example
-	 * // Custom resolver — user supplies loader.resolve:
-	 * // config.loader.resolve = ({ path }) => `https://cdn.example.com/api/${path}`;
-	 * await this.#loadModuleBrowser("auth.mjs");
+	 * this.#browserFileURL("auth.mjs"); // "https://cdn.example.com/api/auth.mjs"
 	 */
-	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null) {
+	#browserFileURL(filePath) {
 		// Use the user-supplied resolver, or fall back to resolving relative to config.base.
 		// Plain filesystem paths (no URL scheme) are automatically converted to file:// URLs
 		// so callers can pass base: "/path/to/api" without manually prefixing "file://".
@@ -1587,7 +1586,81 @@ export class Loader extends ComponentBase {
 		// ALLOWED_EXTS filter, which requires a dot + recognised JS extension.
 		const name = lastDot >= 0 ? StringMethods.slice(fullName, 0, lastDot) : /* v8 ignore next */ fullName;
 
-		const specifier = resolveModuleSpecifier({ path: filePath, name, full: fullName });
+		return String(resolveModuleSpecifier({ path: filePath, name, full: fullName }));
+	}
+
+	/**
+	 * The manifest's file entries, by the path each was stored under (see {@link Loader#loadModule}). Read once and
+	 * kept for the loader's life: the manifest a browser instance loads from does not grow.
+	 * @returns {Map<string, object>} File entries, by path.
+	 * @private
+	 */
+	#manifestFileEntries() {
+		let entries = this.#manifestEntries;
+		if (entries) return entries;
+		entries = new Map();
+		const walk = (node) => {
+			for (let i = 0, files = node.files ?? []; i < files.length; i++) MapMethods.set(entries, files[i].path, files[i]);
+			for (let i = 0, dirs = node.directories ?? []; i < dirs.length; i++) walk(dirs[i].children ?? dirs[i]);
+		};
+		const manifest = this.slothlet.config?.loader?.files;
+		if (manifest) walk(manifest);
+		this.#manifestEntries = entries;
+		return entries;
+	}
+
+	/**
+	 * Record, in the instance's import graph, what one loaded file imports (#1233). A browser has no resolve hook to
+	 * record the imports itself: the manifest entry's `imports` says which files of the tree the file imports, and an
+	 * entry that says nothing — or one that met an import the scan could not resolve — leaves the file's module with
+	 * importers nothing can name, which a frame at a file of the module is held to before it is placed on the module's
+	 * own calls. Recorded before the file's code runs, so a copy its imports evaluate runs with every edge in.
+	 * @param {string} filePath - The file's path relative to the manifest root.
+	 * @param {string} instanceID - The instance ID.
+	 * @param {string|null} moduleID - The module the file loads for.
+	 * @returns {void}
+	 * @private
+	 */
+	#recordManifestImporters(filePath, instanceID, moduleID) {
+		const entry = MapMethods.get(this.#manifestFileEntries(), filePath);
+		const imports = entry == null ? null : entry.imports;
+		if (!Arrays.isArray(imports)) {
+			// The manifest says nothing about what this file imports: its module's importers are unknown (#1233).
+			recordImportersUnknown(instanceID, moduleID ?? null);
+			return;
+		}
+		if (entry.unknownImports) recordImportersUnknown(instanceID, moduleID ?? null);
+		if (imports.length === 0) return;
+		const parent = this.#browserFileURL(filePath);
+		for (let i = 0; i < imports.length; i++) recordImport(instanceID, parent, this.#browserFileURL(imports[i]));
+	}
+
+	/**
+	 * Browser-mode module loading: delegates to the `loader.resolve` callback
+	 * supplied in `config`, or falls back to resolving relative to `config.base`. Plain
+	 * filesystem paths are automatically converted to `file://` URLs so callers do not
+	 * need to prefix `base` with `"file://"`.
+	 *
+	 * @param {string} filePath - The relative path as stored in the manifest.
+	 * @returns {Promise<Object>} Loaded module namespace.
+	 * @private
+	 *
+	 * @example
+	 * // Default resolver — no loader.resolve needed when base is a filesystem path:
+	 * // config.base = "/srv/api"  →  loads file:///srv/api/auth.mjs
+	 * await this.#loadModuleBrowser("auth.mjs");
+	 *
+	 * @example
+	 * // Custom resolver — user supplies loader.resolve:
+	 * // config.loader.resolve = ({ path }) => `https://cdn.example.com/api/${path}`;
+	 * await this.#loadModuleBrowser("auth.mjs");
+	 */
+	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null) {
+		// The manifest says which files each api file imports (see `generateManifest`), and a browser has no resolve
+		// hook to record the imports itself: feed the instance's import graph the file's edges, before any of its code
+		// runs — a copy its imports evaluate runs with them recorded (#1233).
+		this.#recordManifestImporters(filePath, instanceID, moduleID);
+		const specifier = this.#browserFileURL(filePath);
 		const imported = withInstanceQuery(specifier, instanceID, moduleID, cacheBust);
 		// The live runtime tells a suspended call apart from the host by the module's location in a stack
 		// frame. A resolver can return a URL that does not end in the manifest path (a `blob:` or `data:`
