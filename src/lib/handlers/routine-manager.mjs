@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:38-08:00 (1795869038)
+ *	@Last modified time: 2026-12-09T03:35:29-08:00 (1796816129)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
+import { ownThen } from "#helpers/promise-context";
 import { ComponentBase } from "#factories/component-base";
 import { SlothletError } from "#errors";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
@@ -50,7 +51,6 @@ import {
 	mapValuesToArray,
 	Math,
 	Objects,
-	PromiseMethods,
 	Reflect,
 	RegExpMethods,
 	Set,
@@ -488,7 +488,9 @@ export class RoutineManager extends ComponentBase {
 				// undefined on error rather than rejecting, and its own #applyStackFilter reads and every
 				// property write are individually try/caught, so the method never rejects — this .catch()
 				// defends a would-be unexpected rejection that no code path actually produces.
-				PromiseMethods.catch(this.#reactivelyPatchStack(entry), /* v8 ignore next */ () => {});
+				// ownThen, not the patch: the reaction only suppresses a would-be unexpected rejection of the
+				// framework's own stack rebuild — no user code, no self/context/caller read.
+				ownThen(this.#reactivelyPatchStack(entry), undefined, /* v8 ignore next */ () => {});
 			},
 			undefined,
 			this.clock

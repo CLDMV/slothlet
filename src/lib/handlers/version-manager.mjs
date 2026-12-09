@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T16:57:10-08:00 (1796259430)
+ *	@Last modified time: 2026-12-09T03:35:32-08:00 (1796816132)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+import { ownThen } from "#helpers/promise-context";
 import { util } from "#helpers/platform";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { ComponentBase } from "#factories/component-base";
@@ -1451,7 +1452,9 @@ export class VersionManager extends ComponentBase {
 		const isCurrent = () => MapMethods.get(this.#dispatchers, logicalPath) === dispatcher;
 		const mount = async () => {
 			const written = [];
-			const takeBack = () => promiseAll(mapList(written, (root) => PromiseMethods.catch(apiManager.deletePath(root, parts), () => {})));
+			// ownThen, not the patch: each reaction only suppresses a rollback delete's rejection — no user code,
+			// no self/context/caller read.
+			const takeBack = () => promiseAll(mapList(written, (root) => ownThen(apiManager.deletePath(root, parts), undefined, () => {})));
 			try {
 				// Mount on api, then on boundApi.
 				for (let ofIndex = 0, ofList = [api, boundApi]; ofIndex < ofList.length; ofIndex++) {
@@ -1510,9 +1513,9 @@ export class VersionManager extends ComponentBase {
 			// api/boundApi are null only after shutdown (teardownDispatcher is not called during shutdown) or before
 			// init, and deletePath does not reject here; the hints cover those arms and the .catch() bodies.
 			/* v8 ignore else */
-			if (api) await PromiseMethods.catch(apiManager.deletePath(api, parts), /* v8 ignore next */ () => {});
+			if (api) await ownThen(apiManager.deletePath(api, parts), undefined, /* v8 ignore next */ () => {});
 			/* v8 ignore else */
-			if (boundApi) await PromiseMethods.catch(apiManager.deletePath(boundApi, parts), /* v8 ignore next */ () => {});
+			if (boundApi) await ownThen(apiManager.deletePath(boundApi, parts), undefined, /* v8 ignore next */ () => {});
 		};
 		const previous = MapMethods.get(this.#dispatcherMounts, logicalPath);
 		const removing = PromiseMethods.then(previous ? PromiseMethods.then(previous, remove, remove) : remove(), () => {

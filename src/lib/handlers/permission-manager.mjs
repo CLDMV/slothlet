@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T04:44:29-08:00 (1796215469)
+ *	@Last modified time: 2026-12-09T06:17:28-08:00 (1796825848)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,7 @@ import { compilePattern, expandBraces } from "#helpers/pattern-matcher";
 import { namesSlothletMember } from "#helpers/slothlet-tree";
 import { translate } from "#i18n";
 import { MODULE_ID_SEPARATOR } from "#handlers/metadata";
+import { ownThen } from "#helpers/promise-context";
 import { DEFAULT_ROUTINES } from "#helpers/defaults";
 import { segmentsOf } from "#helpers/segments";
 import { runBaseline } from "#helpers/permission-baseline";
@@ -1728,8 +1729,10 @@ export class PermissionManager extends ComponentBase {
 			}
 		})();
 		MapMethods.set(record.inflight, identityKey, run);
-		// `run` never rejects (the body catches), so this settle handler never surfaces a rejection.
-		PromiseMethods.finally(run, () => {
+		// ownThen, not the patch: the reaction only clears the resolution's own record — no user code, no
+		// self/context/caller read. `run` never rejects (the body catches), so the settle handler never
+		// surfaces a rejection.
+		const settleInflight = () => {
 			// Nothing else writes or clears `inflight` while `run` is pending (a second resolve of the pair returns `run`),
 			// so the entry is still this one. Checked so a later change that replaces it never drops another resolve's.
 			/* v8 ignore else */
@@ -1737,7 +1740,8 @@ export class PermissionManager extends ComponentBase {
 				MapMethods.delete(record.inflight, identityKey);
 				MapMethods.delete(record.keyInvalidations, identityKey);
 			}
-		});
+		};
+		ownThen(run, settleInflight, settleInflight);
 		return run;
 	}
 

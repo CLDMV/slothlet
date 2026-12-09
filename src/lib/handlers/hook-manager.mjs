@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T03:57:25-08:00 (1796558245)
+ *	@Last modified time: 2026-12-09T03:35:28-08:00 (1796816128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,7 +20,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { joinClass, ownAwaitable, ownDerive, ownReaction, rejectsWith } from "#helpers/promise-context";
+import { joinClass, ownAwaitable, ownDerive, ownReaction, ownThen, rejectsWith } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { compilePattern, unsafeSegmentOf } from "#helpers/pattern-matcher";
@@ -49,7 +49,6 @@ import {
 	NativeProxy,
 	Objects,
 	Promise,
-	PromiseMethods,
 	Reflect,
 	RegExpMethods,
 	Set,
@@ -158,8 +157,10 @@ export function settleThenable(thenable, onFulfilled, onRejected) {
 	let settled = false;
 	let settle;
 	const adopted = new Promise((resolve, reject) => (settle = { resolve, reject }));
-	// Handled up front: it can reject before anything that is handed it attaches a handler.
-	PromiseMethods.then(adopted, undefined, () => {});
+	// Handled up front: it can reject before anything that is handed it attaches a handler. ownThen, not the
+	// patch: this reaction only suppresses that early rejection — no user code, no self/context/caller read;
+	// a hook's body runs later, under its own entry.
+	ownThen(adopted, undefined, () => {});
 	// slothlet's own promise: handed back to a `then` that reads what its callbacks return, it is the promise itself,
 	// never a second promise made for whoever wrote that `then`, whose rejection nothing would handle.
 	markFrameworkInternal(adopted);

@@ -98,11 +98,11 @@ describe("Permissions > a host like rummage's under vitest, with only server.dep
 
 	it.each(CONFIGS)("refuses a module's helper outside its api folder that vite loads after slothlet (#682) — %s", (config) => {
 		// The helper is evaluated after slothlet loads, so no record of it is taken (docs/PERMISSIONS.md "Where the source
-		// cannot be checked"); attributing a module's code under vitest is #682. The async runtime refuses the access;
-		// the live runtime, which tells the running call from the stack, refuses `self` itself ("`self` requires an
-		// executing module").
-		const code = config.endsWith("/live") ? "CONTEXT_NOT_ACTIVE_SELF" : "PERMISSION_DENIED";
-		expect(out[`${config}/helper`]).toEqual({ ok: false, code, caller: null });
+		// cannot be checked"); attributing a module's code under vitest is #682. The helper's `self` read happens on a
+		// resumed continuation of the call in flight, and the live runtime — which tells the running call from the stack —
+		// finds resumed frames it cannot place there, so it refuses the read as it does every access under a caller no one
+		// can name (#1240), as the async runtime does.
+		expect(out[`${config}/helper`]).toEqual({ ok: false, code: "PERMISSION_DENIED", caller: null });
 	});
 
 	it.each(CONFIGS)("runs the host's unpinned hook and its helper file within the call it intercepts — %s", (config) => {

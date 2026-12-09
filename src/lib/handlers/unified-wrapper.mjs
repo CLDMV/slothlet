@@ -52,7 +52,6 @@ import {
 	Objects,
 	Processes,
 	promiseAll,
-	PromiseMethods,
 	ObjectProtoSetter,
 	Reflect,
 	RegExpMethods,
@@ -74,6 +73,7 @@ import {
 	generatorSteps,
 	Number
 } from "#helpers/intrinsics";
+import { ownThen } from "#helpers/promise-context";
 import { isRawRunView, setKindCheck, setProxyCheck } from "#helpers/run-snapshot";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 
@@ -1622,7 +1622,9 @@ class UnifiedWrapper extends TrapsLayer(
 			if (this.____slothletInternal.materializeOnCreate) {
 				scheduleMacrotask(
 					() => {
-						PromiseMethods.catch(this.___materialize(), (err) => {
+						// ownThen, not the patch: the reaction only logs a background materialization failure — no user
+						// code, no self/context/caller read.
+						ownThen(this.___materialize(), undefined, (err) => {
 							// Silently catch errors - background materialization is best-effort
 							// With debug.materialize off a background materialization failure is dropped here.
 							if (slothlet.config?.debug?.materialize) {
@@ -1965,7 +1967,9 @@ async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
 		const waitingCalls = calls != null && calls.pending > 0;
 		if (!waitingCalls && !pending) return;
 		if (waitingCalls) {
-			await PromiseMethods.catch(calls.tail.done, () => {});
+			// ownThen, not the patch: the reaction only waits the call's tail out — no user code, no
+			// self/context/caller read.
+			await ownThen(calls.tail.done, undefined, () => {});
 			continue;
 		}
 		// Each pass loads the nodes holding changes; a change a pass makes on a node further down that has not loaded is
@@ -1979,7 +1983,7 @@ async function settleStandInChanges(slothlet, scope = null, moduleIDs = null) {
 				const holder = ofList[ofIndex];
 				SetMethods.add(tried, holder);
 			}
-			await promiseAll(mapList(holders, (holder) => PromiseMethods.catch(holder.___materialize(), () => {})));
+			await promiseAll(mapList(holders, (holder) => ownThen(holder.___materialize(), undefined, () => {})));
 		}
 		const calls2 = WeakMapMethods.get(PENDING_CALLS, slothlet);
 		if (calls2 == null || calls2.pending === 0) return;

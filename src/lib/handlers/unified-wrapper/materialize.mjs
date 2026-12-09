@@ -1114,7 +1114,15 @@ export function MaterializeLayer(Base) {
 					node = holder?.[segment];
 				}
 				if (node !== oldProxy) return;
-				Objects.defineProperty(holder, key, { __proto__: null, ...Reflect.getOwnPropertyDescriptor(holder, key), value: newProxy });
+				// A parent closed over the member — a frozen api (#1251) — cannot take the value: a non-configurable,
+				// non-writable data property, or a non-configurable accessor, refuses the redefinition. The old proxy
+				// already forwards to the new one (the settle's forwardHandlerTo runs before this), so the member's
+				// reads, calls, keys and listings go to the settled node, and the holder keeps the placeholder it
+				// was closed with — `typeof` stays the placeholder's, as the frozen-shell pin keeps it (a design 58
+				// item, not this change's).
+				const held = Reflect.getOwnPropertyDescriptor(holder, key);
+				if (held && !held.configurable && (("value" in held && !held.writable) || !("value" in held))) return;
+				Objects.defineProperty(holder, key, { __proto__: null, ...held, value: newProxy });
 			}
 
 			/**

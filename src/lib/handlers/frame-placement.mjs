@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T23:06:01-08:00 (1796799961)
+ *	@Last modified time: 2026-12-09T00:40:01-08:00 (1796805601)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6015,13 +6015,22 @@ const LEAF_SOURCE_FILES = new WeakMap();
 const LEAF_FILE_REFERENCES = new WeakMap();
 
 /**
+ * The record a wrapper is registered with (see {@link registerLeafFileCollected}), which the finalizer prunes from: the
+ * instance it belongs to, held weakly so a dying instance's index is not held for the callback, and the wrapper's
+ * reference record in the index (see {@link LEAF_FILE_REFERENCES}).
+ * @typedef {object} LeafFileCollectedHeld
+ * @property {WeakRef<object>} instance - The instance the wrapper belongs to.
+ * @property {Map<string, WeakRef<object>>} references - The wrapper's reference record.
+ * @private
+ */
+
+/**
  * Prunes a collected wrapper's index references (see {@link LEAF_FILE_REFERENCES}): the fallback for a wrapper a
  * reload or a remove let go of on a path {@link releaseLeafFileRefs} does not cover — the GC frees the wrapper, and
  * the reference it still holds in a file entry goes with it, the way {@link pruneDeadLeafRefs} sweeps dead ones, but
  * without the sweep (#1236). The held record names the instance weakly, so a dying instance's index is not held for
  * the callback: nothing of it survives to prune.
- * @param {{instance: WeakRef<object>, references: Map<string, WeakRef<object>>}} held - The record the wrapper was
- *   registered with.
+ * @param {LeafFileCollectedHeld} held - The record the wrapper was registered with.
  * @returns {void}
  * @private
  */
@@ -6043,7 +6052,7 @@ function pruneCollectedLeafFileRef(held) {
  * registered once for its indexing life (see {@link registerLeafFileCollected}) and unregistered when the tree
  * releases it (see {@link dropLeafFileReferences}), so the callback only fires for a wrapper the GC frees while some
  * path still had it indexed.
- * @type {FinalizationRegistry<{instance: WeakRef<object>, references: Map<string, WeakRef<object>>>}|null}
+ * @type {FinalizationRegistry<LeafFileCollectedHeld>|null}
  * @private
  */
 const LEAF_FILE_COLLECTED = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(pruneCollectedLeafFileRef) : null;

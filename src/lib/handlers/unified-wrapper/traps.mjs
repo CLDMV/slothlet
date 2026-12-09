@@ -28,7 +28,7 @@ import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
-import { handOn, ownAwaitable, ownDerive, ownReaction, pinnedResultThen, pinnedThen, rejectsWith } from "#helpers/promise-context";
+import { handOn, ownThen, ownAwaitable, ownDerive, ownReaction, pinnedResultThen, pinnedThen, rejectsWith } from "#helpers/promise-context";
 import {
 	ArrayMethods,
 	Arrays,
@@ -1858,6 +1858,10 @@ export function TrapsLayer(Base) {
 							const pinned = pinReader(wrapper, access);
 							return (onFulfilled, onRejected) =>
 								PromiseMethods.catch(
+									// The inner `then` is the engine's own, so the awaiting caller's `onFulfilled` runs
+									// unpinned. The outer `catch` looks `then` up on the promise and lands on the patch,
+									// so the caller's `onRejected` is pinned with the caller, as their await is (see
+									// pinManyFor).
 									PromiseMethods.then(wrapper.___materialize(), () => {
 										let held = nodePrimitive(wrapper);
 										if (held === NO_NODE_PRIMITIVE && wrapper.___holdsNullish()) held = wrapperInternal.nullish.value;
@@ -2175,7 +2179,7 @@ export function TrapsLayer(Base) {
 					}
 
 					if (wrapperInternal.mode === "lazy" && !wrapperInternal.state.materialized && !wrapperInternal.state.inFlight) {
-						PromiseMethods.catch(wrapper.___materialize(), () => {});
+						ownThen(wrapper.___materialize(), undefined, () => {});
 					}
 
 					// If lazy mode is materialized and property doesn't exist in ____impl, return undefined
@@ -2249,7 +2253,7 @@ export function TrapsLayer(Base) {
 							) {
 								// Fire-and-forget — rejection suppressed to avoid unhandled-rejection event.
 								/* v8 ignore next */
-								PromiseMethods.catch(cachedWrapper.___materialize(), () => {});
+								ownThen(cachedWrapper.___materialize(), undefined, () => {});
 							}
 						}
 						// For objects and functions, return the proxy as-is.
@@ -2327,7 +2331,7 @@ export function TrapsLayer(Base) {
 									!cachedWrapper.____slothletInternal.state.materialized &&
 									!cachedWrapper.____slothletInternal.state.inFlight
 								) {
-									PromiseMethods.catch(cachedWrapper.___materialize(), () => {});
+									ownThen(cachedWrapper.___materialize(), undefined, () => {});
 								}
 							}
 							enforceReadGate(wrapper, prop, cached, kept, access);
@@ -2364,7 +2368,7 @@ export function TrapsLayer(Base) {
 						// never simultaneously true here, so ___materialize() is never called from this path.
 						/* v8 ignore if */
 						if (!wrapperInternal.state.materialized && !wrapperInternal.state.inFlight) {
-							PromiseMethods.catch(wrapper.___materialize(), () => {});
+							ownThen(wrapper.___materialize(), undefined, () => {});
 						}
 
 						this.____slothlet.debug("wrapper", {
@@ -2862,7 +2866,7 @@ export function TrapsLayer(Base) {
 						if (wrapperInternal.mode === "lazy" && !wrapperInternal.state.materialized && !wrapperInternal.state.inFlight) {
 							// Fire-and-forget — rejection suppressed to avoid unhandled-rejection event.
 							/* v8 ignore next */
-							PromiseMethods.catch(wrapper.___materialize(), () => {});
+							ownThen(wrapper.___materialize(), undefined, () => {});
 						}
 
 						// Wait for materialization if in flight (returns Promise)
@@ -2884,7 +2888,7 @@ export function TrapsLayer(Base) {
 								// The framework's own rejection, marked handled as it is made, as the shutdown marks the
 								// waits it takes (#1132): a caller that never took the promise reports nothing, and one
 								// that does still sees it.
-								if (___waitingPromise !== null) PromiseMethods.catch(___waitingPromise, () => {});
+								if (___waitingPromise !== null) ownThen(___waitingPromise, undefined, () => {});
 								___waitingReject(new wrapper.____slothlet.SlothletError("INSTANCE_SHUT_DOWN", { operation: ["slothlet", "api", "call"] }));
 							};
 							const ___waiting = new Promise((resolve, reject) => {
@@ -2981,7 +2985,7 @@ export function TrapsLayer(Base) {
 								checkMaterialized();
 							});
 							___waitingPromise = ___waiting;
-							if (___taken) PromiseMethods.catch(___waiting, () => {});
+							if (___taken) ownThen(___waiting, undefined, () => {});
 							___waitingCell.outer = ___waiting;
 							return ___waiting;
 						}
@@ -3290,7 +3294,7 @@ export function TrapsLayer(Base) {
 					) {
 						// Fire-and-forget — rejection suppressed to avoid unhandled-rejection event.
 						/* v8 ignore next */
-						PromiseMethods.catch(wrapper.___materialize(), () => {});
+						ownThen(wrapper.___materialize(), undefined, () => {});
 					}
 
 					// An array-backed wrapper holds the elements it cached, but the array decides which indices
@@ -3380,7 +3384,7 @@ export function TrapsLayer(Base) {
 					) {
 						// Fire-and-forget — rejection suppressed to avoid unhandled-rejection event.
 						/* v8 ignore next */
-						PromiseMethods.catch(wrapper.___materialize(), () => {});
+						ownThen(wrapper.___materialize(), undefined, () => {});
 					}
 
 					if (prop === "____slothletInternal") return undefined;
@@ -3663,7 +3667,7 @@ export function TrapsLayer(Base) {
 					) {
 						// Fire-and-forget — rejection suppressed to avoid unhandled-rejection event.
 						/* v8 ignore next */
-						PromiseMethods.catch(wrapper.___materialize(), () => {});
+						ownThen(wrapper.___materialize(), undefined, () => {});
 					}
 
 					// The listing is one access: who is making it is resolved by the first gate the listing makes, and
@@ -4460,7 +4464,7 @@ export function TrapsLayer(Base) {
 						!wrapper.____slothletInternal.state.inFlight
 					) {
 						/* v8 ignore next */
-						PromiseMethods.catch(wrapper.___materialize(), () => {});
+						ownThen(wrapper.___materialize(), undefined, () => {});
 					}
 
 					// Lazy mode, in-flight: chain off the existing materializationPromise instead of polling.
@@ -4476,7 +4480,10 @@ export function TrapsLayer(Base) {
 						// materializationPromise is always set when inFlight=true; Promise.resolve() guards
 						// the unreachable case where it is somehow absent due to corrupted internal state.
 						/* v8 ignore next */
-						return PromiseMethods.then(Promises.resolve(wrapper.____slothletInternal.materializationPromise), () => {
+						// ownThen, not the patch: this reaction only re-marks a finished materialization or throws the
+						// framework's own error — no user code, no self/context/caller read; the constructed instance's
+						// awaiter keeps its own pinned reactions on the promise this returns.
+						return ownThen(Promises.resolve(wrapper.____slothletInternal.materializationPromise), () => {
 							if (!wrapper.____slothletInternal.state.materialized) {
 								// Materialization resolved without marking the wrapper as materialized —
 								// a defensive guard against corrupted internal state; unreachable in practice.

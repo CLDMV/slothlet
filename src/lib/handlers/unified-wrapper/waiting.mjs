@@ -22,7 +22,7 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { handBack, joinClass, joinedRejects, ownReaction } from "#helpers/promise-context";
+import { handBack, joinClass, joinedRejects, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
@@ -163,7 +163,9 @@ function ___awaitEndedLoad(slothlet, promise) {
 	let ___reject = null;
 	const ___waited = new Promise((resolve, reject) => {
 		___reject = reject;
-		PromiseMethods.then(promise, resolve, reject);
+		// ownThen, not the patch: these reactions only bridge the load into ___waited — no user code, no
+		// self/context/caller read; the call awaiting ___waited keeps its own pinned reactions.
+		ownThen(promise, resolve, reject);
 	});
 	const ___unregister = slothlet.___registerEndedWaiter({ promise: ___waited, reject: ___reject });
 	ownReaction(PrototypeFunctions.Promise.then, ___waited, ___unregister, ___unregister);
@@ -593,7 +595,9 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		} finally {
 			replayHolders = null;
 		}
-		if (!nodeWrapper.____slothletInternal.state.inFlight) PromiseMethods.catch(nodeWrapper.___materialize(), () => {});
+		// ownThen, not the patch: the reaction only suppresses the load's rejection — no user code, no
+		// self/context/caller read.
+		if (!nodeWrapper.____slothletInternal.state.inFlight) ownThen(nodeWrapper.___materialize(), undefined, () => {});
 		return true;
 	}
 	// Handed to a stand-in, the change is queued, or made at once through applyStandInChange if its node loaded
@@ -1376,7 +1380,7 @@ export function WaitingLayer(Base) {
 							// unhandled rejection (e.g. collision mode "error" during background trigger).
 							// Rejection handler is intentionally empty — errors are surfaced via the explicit-await path.
 							/* v8 ignore next */
-							PromiseMethods.catch(wrapper.___materialize(), () => {});
+							ownThen(wrapper.___materialize(), undefined, () => {});
 						}
 
 						if (prop === util.inspect.custom) {
@@ -1569,7 +1573,9 @@ export function WaitingLayer(Base) {
 								prop
 							});
 							// Trigger materialization NOW (async but we'll check after)
-							PromiseMethods.catch(wrapper.___materialize(), (err) => {
+							// ownThen, not the patch: the reaction only logs the materialization failure — no user code,
+							// no self/context/caller read.
+							ownThen(wrapper.___materialize(), undefined, (err) => {
 								wrapper.____slothlet.debug("wrapper", {
 									key: "DEBUG_MODE_WAITING_GET_IMMEDIATE_MAT_ERROR",
 									apiPath: wrapper.apiPath,
@@ -2218,7 +2224,7 @@ export function WaitingLayer(Base) {
 							const internal = wrapper.____slothletInternal;
 							/* v8 ignore next -- the load's error reaches whoever awaits the node; this start must never be unhandled. */
 							if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight)
-								PromiseMethods.catch(wrapper.___materialize(), () => {});
+								ownThen(wrapper.___materialize(), undefined, () => {});
 							return undefined;
 						}
 						// Raw data answers here (null); a front answers through its own record.

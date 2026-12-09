@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T00:05:31-08:00 (1796025931)
+ *	@Last modified time: 2026-12-09T03:35:26-08:00 (1796816126)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,13 +41,13 @@ import {
 	Map,
 	MapMethods,
 	Objects,
-	PromiseMethods,
 	Set,
 	setFrom,
 	SetMethods,
 	setValues,
 	String
 } from "#helpers/intrinsics";
+import { ownThen } from "#helpers/promise-context";
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/builders/api-assignment");
 const { resolveWrapper, frameworkWrite } = unifiedWrapperOwn;
 const { markFrameworkInternal } = frameworkInternalsInternals("lib/builders/api-assignment");
@@ -555,7 +555,7 @@ export class ApiAssignment extends ComponentBase {
 								!valueWrapper.____slothletInternal.state?.materialized &&
 								!valueWrapper.____slothletInternal.state?.inFlight
 							) {
-								PromiseMethods.catch(valueWrapper.___materialize(), () => {});
+								ownThen(valueWrapper.___materialize(), undefined, () => {});
 							}
 							// Keep the existing callable on the slot; the merge above finishes the composition.
 							frameworkWrite(targetApi, () => {
@@ -630,7 +630,9 @@ export class ApiAssignment extends ComponentBase {
 								!valueWrapper.____slothletInternal.state?.materialized &&
 								!valueWrapper.____slothletInternal.state?.inFlight
 							) {
-								PromiseMethods.catch(valueWrapper.___materialize(), (err) => {
+								// ownThen, not the patch: the reaction only warns on the materialization's failure — no user
+								// code, no self/context/caller read.
+								ownThen(valueWrapper.___materialize(), undefined, (err) => {
 									new this.slothlet.SlothletWarning(
 										"WARNING_COLLISION_TRIGGER_MATERIALIZE_ERROR",
 										{

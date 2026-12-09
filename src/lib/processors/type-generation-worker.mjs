@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:46-08:00 (1795869046)
+ *	@Last modified time: 2026-12-09T03:35:45-08:00 (1796816145)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,8 +34,9 @@ import * as nodeUrl from "node:url";
 import * as nodePath from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { generateTypes } from "#processors/type-generator";
+import { ownThen } from "#helpers/promise-context";
 import { SlothletError } from "#errors";
-import { JSON, NativeProcess, Processes, PromiseMethods } from "#helpers/intrinsics";
+import { JSON, NativeProcess, Processes } from "#helpers/intrinsics";
 
 // Node's built-ins, as slothlet loaded: frozen copies of their members (see helpers/platform), so code that replaces one
 // on Node's module object later does not run here.
@@ -102,7 +103,8 @@ export function runIfEntry(argv1, configJson, send, exit) {
 	if (!argv1 || resolve(argv1) !== fileURLToPath(import.meta.url)) {
 		return null;
 	}
-	return PromiseMethods.then(runTypeGeneration(configJson, send), exit);
+	// ownThen, not the patch: `exit` only ends the worker process — no user code, no self/context/caller read.
+	return ownThen(runTypeGeneration(configJson, send), exit);
 }
 
 runIfEntry(NativeProcess.argv[1], NativeProcess.env.SLOTHLET_CONFIG, Processes.send, Processes.exit);
