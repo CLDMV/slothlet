@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T06:17:50-08:00 (1796825870)
+ *	@Last modified time: 2026-12-09T09:36:15-08:00 (1796837775)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -123,6 +123,7 @@ import {
 	WRITE_TARGET
 } from "#helpers/flow-stores";
 import { closeRunSnapshot, domainOf, runsOpen } from "#helpers/run-snapshot";
+import { treeBorrow } from "#helpers/tree-borrow";
 import { registerInstance } from "#handlers/lifecycle-token";
 import { isCallableValue, internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
@@ -147,6 +148,7 @@ import {
 	listPush,
 	listSplice,
 	Map,
+	Error,
 	mapEntries,
 	mapList,
 	MapMethods,
@@ -406,7 +408,8 @@ const RELOAD_COPY_FIELDS = [
 	"_materializedPayload",
 	"_buildEpoch",
 	"_treeEpoch",
-	"_startTreeEpoch"
+	"_startTreeEpoch",
+	"_borrowedEpochs"
 ];
 
 /**
@@ -687,6 +690,15 @@ class Slothlet {
 	 * @private
 	 */
 	#treeSets = new Map();
+
+	/**
+	 * The registry of borrowed keys (#936), by the epoch of the lent node: which holders hold the node at which top-level
+	 * key, and the lender's set as it was when the first of them borrowed (see {@link Slothlet#_treeBorrow}). An entry
+	 * exists while any edge to its epoch does.
+	 * @type {Map<number, {values: object, byKey: Map<string, Set<object>>, edges: number, retiring: ("torn"|"replaced"|null)}>}
+	 * @private
+	 */
+	#lenders = new Map();
 
 	/**
 	 * How each tree built for a copy was let go of, by the tree's epoch (see {@link Slothlet#_treeTorn}): `"torn"` when
@@ -1016,6 +1028,11 @@ class Slothlet {
 		// For a copy kept for runs when the instance changed the tree they started on, that tree's epoch: its nodes answer
 		// as themselves to those runs while they stand (see Slothlet#copyForSharers). Null for every other set.
 		this._startTreeEpoch = null;
+		// For a run's set that borrows top-level keys of another tree (#936): each borrowed key with the epoch of the node
+		// the root holds there. Null for every other set, the instance's included.
+		this._borrowedEpochs = null;
+		// How many sets hold borrowed keys, instance-wide: the zero-cost gate of every check the borrowing adds.
+		this._borrowers = 0;
 		// How many api trees copies hold apart from the instance's own (a run that changed its tree, a copy kept for runs
 		// across a change of the instance's tree): while any is, a node answers for the tree of the code reading it.
 		this._treeCopies = 0;
@@ -2620,6 +2637,112 @@ class Slothlet {
 	}
 
 	/**
+	 * Make a run's tree hold nodes of the tree it started on at some top-level keys, and record who holds whose node
+	 * (#936). The lender's set is taken as a copy of its fields now, never the live fields: a full reload swaps those in
+	 * place, and the borrower keeps reading the set it borrowed from. Behind the internal switch.
+	 * @param {object} holder - The run's record; its set must exist.
+	 * @param {Array<{key: string, descriptor: object, epoch: number}>} entries - Each key, the root's descriptor for it and
+	 *   the epoch of the node it holds.
+	 * @returns {Array<[string, number]>} Each key borrowed with the epoch of its node.
+	 * @internal
+	 *
+	 * @example
+	 * slothlet._treeBorrow(record, [{ key: "data", descriptor, epoch: 0 }]);
+	 */
+	_treeBorrow(holder, entries) {
+		if (!treeBorrow.on) throw new Error("tree borrowing is off");
+		const values = holder.values;
+		if (values === null || values === undefined) throw new Error("the run has no tree of its own");
+		// Lets the suite's counters (see treeBorrowCounts) find the instance from its api.
+		countTreeCopy(this, 0);
+		if (values._borrowedEpochs === null || values._borrowedEpochs === undefined) {
+			values._borrowedEpochs = new Map();
+			this._borrowers++;
+		}
+		for (let index = 0; index < entries.length; index++) {
+			const entry = entries[index];
+			if (MapMethods.has(values._borrowedEpochs, entry.key))
+				this.#dropEdge(holder, entry.key, MapMethods.get(values._borrowedEpochs, entry.key));
+			Reflect.defineProperty(values.api, entry.key, entry.descriptor);
+			MapMethods.set(values._borrowedEpochs, entry.key, entry.epoch);
+			this.#addEdge(holder, entry.key, entry.epoch);
+		}
+		return mapList(entries, (entry) => [entry.key, entry.epoch]);
+	}
+
+	/**
+	 * Record that a holder holds the node at a top-level key of the tree with the given epoch. The first edge to an epoch
+	 * takes the lender's set as it is now, and shares its handlers, as a kept token does.
+	 * @param {object} holder - The borrowing record.
+	 * @param {string} key - The top-level key.
+	 * @param {number} epoch - The epoch of the node held.
+	 * @returns {void}
+	 * @private
+	 */
+	#addEdge(holder, key, epoch) {
+		let lent = MapMethods.get(this.#lenders, epoch);
+		if (lent === undefined) {
+			const source = MapMethods.get(this.#treeSets, epoch)?.values ?? this.#fields ?? this;
+			lent = { values: this.#copyOfFields(source), byKey: new Map(), edges: 0, retiring: null };
+			this.#shareHandlers(lent.values.handlers);
+			MapMethods.set(this.#lenders, epoch, lent);
+		}
+		let holders = MapMethods.get(lent.byKey, key);
+		if (holders === undefined) {
+			holders = new Set();
+			MapMethods.set(lent.byKey, key, holders);
+		}
+		SetMethods.add(holders, holder);
+		lent.edges++;
+	}
+
+	/**
+	 * Drop a holder's edge to a lender's node at a top-level key. The last edge to an epoch lets go of the lender's
+	 * handlers and retires its tree when its teardown was waiting on the holders.
+	 * @param {object} holder - The borrowing record.
+	 * @param {string} key - The top-level key.
+	 * @param {number} epoch - The epoch of the node held.
+	 * @returns {void}
+	 * @private
+	 */
+	#dropEdge(holder, key, epoch) {
+		const lent = MapMethods.get(this.#lenders, epoch);
+		if (lent === undefined) return;
+		const holders = MapMethods.get(lent.byKey, key);
+		if (holders === undefined || !SetMethods.delete(holders, holder)) return;
+		if (SetMethods.size(holders) === 0) MapMethods.delete(lent.byKey, key);
+		if (--lent.edges !== 0) return;
+		MapMethods.delete(this.#lenders, epoch);
+		this.#unshareHandlers(lent.values.handlers);
+		if (lent.retiring !== null) this.#retireTree(lent.values, lent.retiring);
+	}
+
+	/**
+	 * Drop every edge a holder has, when it is released.
+	 * @param {object} holder - The record or token.
+	 * @returns {void}
+	 * @private
+	 */
+	#dropEdges(holder) {
+		const values = holder.values;
+		const borrowed = values?._borrowedEpochs;
+		if (borrowed === null || borrowed === undefined) return;
+		values._borrowedEpochs = null;
+		this._borrowers--;
+		const held = mapEntriesToArray(borrowed);
+		for (let index = 0; index < held.length; index++) this.#dropEdge(holder, held[index][0], held[index][1]);
+	}
+
+	/**
+	 * Whether a run's tree is held by the registry for a lender, for tests: the number of lenders with an edge.
+	 * @returns {number} The count.
+	 * @internal
+	 */
+	_lenderCount() {
+		return MapMethods.size(this.#lenders);
+	}
+
+	/**
 	 * Let go of a copy {@link Slothlet#holdCopy} held, once no run reads it any more: it leaves the sets of the handlers
 	 * it shared, a kept token lets go of the import scope of the ID it was loaded under when it is the last to use it,
 	 * and the copy fields become plain fields again once nothing else is held.
@@ -2631,6 +2754,8 @@ class Slothlet {
 		if (!SetMethods.delete(this.#held, holder)) return;
 		this.#heldCopies--;
 		countHeldCopy(-1);
+		// The keys the holder borrows go first: a lender whose teardown waited on them retires with the last edge.
+		if (this._borrowers !== 0) this.#dropEdges(holder);
 		const ns = holder.ns !== undefined ? holder.ns : holder.values?.handlers;
 		if (ns !== null && ns !== undefined) this.#unshareHandlers(ns);
 		if (holder.ownsTree === true) {
@@ -3367,6 +3492,14 @@ class Slothlet {
 	#retireTree(values, kind = "torn") {
 		if (values === null || values === undefined) return;
 		WeakMapMethods.delete(this.#treeOwners, values.api);
+		// A tree whose nodes a run still holds (#936) is retired with the last of them: its teardown cannot materialize them.
+		if (this._borrowers !== 0) {
+			const lent = MapMethods.get(this.#lenders, values._treeEpoch);
+			if (lent !== undefined) {
+				lent.retiring = kind;
+				return;
+			}
+		}
 		MapMethods.delete(this.#treeSets, values._treeEpoch);
 		MapMethods.set(this.#retiredTrees, values._treeEpoch, kind);
 		const handlers = values.handlers;
@@ -3412,6 +3545,7 @@ class Slothlet {
 		next._buildEpoch = epoch;
 		next._treeEpoch = epoch;
 		next._startTreeEpoch = null;
+		next._borrowedEpochs = null;
 		next._lazyTally = {};
 		next._totalLazyCount = 0;
 		next._unmaterializedLazyCount = 0;

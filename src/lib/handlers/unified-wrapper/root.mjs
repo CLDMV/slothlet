@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T05:17:11-08:00 (1796476631)
+ *	@Last modified time: 2026-12-09T09:36:01-08:00 (1796837761)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  */
 
 import { util } from "#helpers/platform";
+import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
@@ -1011,6 +1012,11 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 			traps[name] = function slothlet_rootGet(a, b, c) {
 				const value = FunctionMethods.call(trap, handler, a, b, c);
 				if (!slothlet.api) return value;
+				// The host reads a key a run borrows (#936) as the run's view of it, as `self` reads it.
+				if (slothlet._borrowers !== 0 && typeof b === "string") {
+					const viewed = treeBorrow.startHost(slothlet, b);
+					if (viewed !== undefined) return viewed;
+				}
 				const fronted = hostFront(slothlet, inRunTree(), "", b, value);
 				if (fronted === value) return value;
 				// A member the target holds fixed read-only is read as the target holds it (proxy invariant).

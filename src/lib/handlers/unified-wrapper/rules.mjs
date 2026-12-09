@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T05:55:49-08:00 (1796738149)
+ *	@Last modified time: 2026-12-09T09:36:01-08:00 (1796837761)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,7 @@
  * @internal
  */
 
+import { treeBorrow } from "#helpers/tree-borrow";
 import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
@@ -2201,7 +2202,25 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				handedAccessKey = null;
 				handedAccess = null;
 				rulesShared.handedEntry = null;
+				// A closing made through a node the reader's root borrows (#936: a captured reference, `this`) reaches the node
+				// itself, as a stale node's closing does today. The node is saved first, so the run's view keeps reading it as of
+				// the run's start; the definition a closing fixes a member with is made on the node's target (the proxy
+				// invariant) and kept by the run's view.
+				const lent =
+					wrapper.____slothlet._borrowers !== 0 &&
+					(trap === "preventExtensions" || trap === "defineProperty") &&
+					treeBorrow.borrowedByReader(wrapper);
+				if (lent) treeBorrow.barrier(wrapper);
 				const live = wrapper.___resolveRestartTarget(propChain);
+				if (lent && trap === "defineProperty" && c !== null && typeof c === "object" && c.configurable === false) {
+					if (!Reflect.defineProperty(a, b, c)) return false;
+					try {
+						Reflect.defineProperty(live, b, c);
+					} catch {
+						// A member only the node's target holds (the framework's own) has no member on the view to fix.
+					}
+					return true;
+				}
 				if (resyncs) {
 					setResyncStaleTargets(tearingTree(wrapper));
 					try {
@@ -2912,7 +2931,16 @@ export function RulesLayer(Base) {
 				// The tree of the code reading the node: the instance's, or the run's own (#876).
 				const slothlet = wrapper.____slothlet;
 				let node = slothlet.api;
-				for (let ofIndex = 0, ofList = segments; ofIndex < ofList.length; ofIndex++) {
+				let from = 0;
+				// The reader's tree at a key a run borrows (#936) is the run's view of it.
+				if (slothlet._borrowers !== 0 && segments.length !== 0) {
+					const started = treeBorrow.start(slothlet, segments[0]);
+					if (started !== undefined) {
+						node = started;
+						from = 1;
+					}
+				}
+				for (let ofIndex = from, ofList = segments; ofIndex < ofList.length; ofIndex++) {
 					const segment = ofList[ofIndex];
 					if (node === null || node === undefined) fail();
 					node = node[segment];
