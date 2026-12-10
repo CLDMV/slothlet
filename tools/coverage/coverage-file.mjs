@@ -1,7 +1,7 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tools/coverage/coverage-file.mjs
+ *	@Filename: tools/coverage/coverage-file.mjs
  *	@Date: 2026-11-25T11:45:29-08:00 (1795635929)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
@@ -37,6 +37,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { readCoverageIndex, coverageIndexTests, COVERAGE_INDEX_GRANULARITIES, COVERAGE_INDEX_PATHS } from "@cldmv/vitest-runner";
 
 const __filename = fileURLToPath(import.meta.url);
 const PROJECT_ROOT = path.resolve(path.dirname(__filename), "..", "..");
@@ -53,9 +54,6 @@ export const PUBLISHED_INDEX_FILES = {
 	master: "coverage-index.json",
 	hotfixes: "coverage-index-hotfixes.json"
 };
-
-/** Index layout version this script reads. */
-const INDEX_VERSION = 1;
 
 const USAGE = `Usage: npm run coverage:file -- <src file> [--fn <name>] [--branch next|master|hotfixes] [--index <path>] [--dry-run] [-- <coverage:node args>]
 
@@ -135,16 +133,25 @@ export function toIndexPath(file, { root = PROJECT_ROOT, cwd = process.cwd() } =
 }
 
 /**
- * Check an index's layout.
+ * Check an index's layout. Reads version 1 (test paths inline) and version 2 (granularity and paths recorded).
  * @param {unknown} index - Parsed JSON.
  * @param {string} source - Where it came from, for the error message.
- * @returns {{ version: number, commit: string|null, files: Record<string, Record<string, string[]>> }} The index.
- * @throws {CoverageFileError} When it isn't a version 1 coverage index.
+ * @returns {{ version: number, commit: string|null, granularity?: string, paths?: string, tests?: string[], files: Record<string, any> }} The index.
+ * @throws {CoverageFileError} When it isn't a coverage index this script can read.
  */
 export function validateIndex(index, source) {
-	const ok = index && typeof index === "object" && index.version === INDEX_VERSION && index.files && typeof index.files === "object";
-	if (!ok) throw new CoverageFileError(`${source} is not a version ${INDEX_VERSION} coverage index`);
-	return /** @type {any} */ (index);
+	const i = /** @type {any} */ (index);
+	const shape = i && typeof i === "object" && !Array.isArray(i) && i.files && typeof i.files === "object" && !Array.isArray(i.files);
+	// A version 2 index always records both layout fields; an index without them is the version 1 layout.
+	const known =
+		shape &&
+		(i.version === 1 ||
+			(i.version === 2 &&
+				COVERAGE_INDEX_GRANULARITIES.includes(i.granularity) &&
+				COVERAGE_INDEX_PATHS.includes(i.paths) &&
+				(i.paths !== "table" || Array.isArray(i.tests))));
+	if (!known) throw new CoverageFileError(`${source} is not a version 1 coverage index, or a version 2 one with a known granularity and paths`);
+	return i;
 }
 
 /**
@@ -163,7 +170,7 @@ export function headCommit(root = PROJECT_ROOT) {
 /**
  * Load the index: `--index`, else the local one when it was written for `head`, else the published one for `branch`.
  * @param {{ index?: string|null, branch?: string, root?: string, head?: string|null, fetchImpl?: typeof fetch }} opts
- * @returns {Promise<{ index: { version: number, commit: string|null, files: Record<string, Record<string, string[]>> }, source: string }>}
+ * @returns {Promise<{ index: { version: number, commit: string|null, files: Record<string, any> }, source: string }>}
  * @throws {CoverageFileError} When no index can be read.
  * @example
  * const { index, source } = await loadIndex({ branch: "next", head: headCommit() });
@@ -172,11 +179,11 @@ export async function loadIndex({ index = null, branch = "next", root = PROJECT_
 	if (index) {
 		const file = path.resolve(index);
 		if (!fs.existsSync(file)) throw new CoverageFileError(`Index not found: ${index}`);
-		return { index: validateIndex(readJson(file), index), source: index };
+		return { index: await readIndexFile(file), source: index };
 	}
 
 	const localFile = path.join(root, LOCAL_INDEX);
-	const local = fs.existsSync(localFile) ? validateIndex(readJson(localFile), LOCAL_INDEX) : null;
+	const local = fs.existsSync(localFile) ? await readIndexFile(localFile) : null;
 	if (local && head && local.commit === head) return { index: local, source: LOCAL_INDEX };
 
 	const url = `${PUBLISHED_BASE_URL}/${PUBLISHED_INDEX_FILES[branch]}`;
@@ -193,7 +200,7 @@ export async function loadIndex({ index = null, branch = "next", root = PROJECT_
  * Fetch and check a published index.
  * @param {string} url
  * @param {typeof fetch} fetchImpl
- * @returns {Promise<{ version: number, commit: string|null, files: Record<string, Record<string, string[]>> }>}
+ * @returns {Promise<{ version: number, commit: string|null, files: Record<string, any> }>}
  * @throws {CoverageFileError} When it can't be fetched or isn't an index.
  */
 async function fetchIndex(url, fetchImpl) {
@@ -214,14 +221,14 @@ async function fetchIndex(url, fetchImpl) {
 }
 
 /**
- * Read and parse a JSON file.
+ * Read an index file from disk with the runner's reader, which validates it in any layout.
  * @param {string} file - Absolute path.
- * @returns {unknown}
- * @throws {CoverageFileError} When it isn't valid JSON.
+ * @returns {Promise<{ version: number, commit: string|null, files: Record<string, any> }>}
+ * @throws {CoverageFileError} When it can't be read or isn't a coverage index.
  */
-function readJson(file) {
+async function readIndexFile(file) {
 	try {
-		return JSON.parse(fs.readFileSync(file, "utf8"));
+		return await readCoverageIndex(file);
 	} catch (err) {
 		throw new CoverageFileError(`Couldn't read ${file}: ${err?.message ?? err}`);
 	}
@@ -244,7 +251,7 @@ export function staleWarning(index, head) {
 
 /**
  * The test files that reach a source file, or one of its functions.
- * @param {{ files: Record<string, Record<string, string[]>> }} index
+ * @param {{ files: Record<string, any>, granularity?: string, paths?: string, tests?: string[] }} index - Version 1 or 2.
  * @param {string} file - Project-relative source path.
  * @param {string|null} [fn] - Function name, or `name@line`; a bare name matches every `name@line` entry.
  * @returns {{ tests: string[], functions: string[] }} Sorted unique test files, and the index keys matched.
@@ -253,14 +260,17 @@ export function staleWarning(index, head) {
  * lookupTests(index, "src/lib/helpers/module-sort.mjs", "sortModules");
  */
 export function lookupTests(index, file, fn = null) {
-	const functions = index.files[file];
-	if (!functions) throw new CoverageFileError(`${file} is not in the coverage index (not under coverage, or no test loads it)`);
-	const keys = Object.keys(functions).filter((key) => !fn || key === fn || key.startsWith(`${fn}@`));
+	const entry = index.files[file];
+	if (!entry) throw new CoverageFileError(`${file} is not in the coverage index (not under coverage, or no test loads it)`);
+	// A file-granularity index keeps one list per source file, so it has no functions to name.
+	const names = Array.isArray(entry) || index.granularity === "file" ? [] : Object.keys(entry);
+	const keys = names.filter((key) => !fn || key === fn || key.startsWith(`${fn}@`));
 	if (fn && keys.length === 0) {
-		throw new CoverageFileError(`${file} has no function "${fn}" in the index. Known: ${Object.keys(functions).join(", ") || "(none)"}`);
+		throw new CoverageFileError(`${file} has no function "${fn}" in the index. Known: ${names.join(", ") || "(none)"}`);
 	}
 	const tests = new Set();
-	for (const key of keys) for (const test of functions[key]) tests.add(test);
+	if (index.granularity === "file") for (const test of coverageIndexTests(index, file) ?? []) tests.add(test);
+	else for (const key of keys) for (const test of coverageIndexTests(index, file, key) ?? []) tests.add(test);
 	return { tests: [...tests].sort(), functions: keys };
 }
 
