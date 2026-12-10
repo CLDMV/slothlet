@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T11:19:25-08:00 (1796843965)
+ *	@Last modified time: 2026-12-10T01:32:26-08:00 (1796895146)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1033,6 +1033,11 @@ class Slothlet {
 		this._borrowedEpochs = null;
 		// How many sets hold borrowed keys, instance-wide: the zero-cost gate of every check the borrowing adds.
 		this._borrowers = 0;
+		// The record of the run whose view a run's own view is forwarding a read or a call to, for that view's first trap (see
+		// `takeForward` in handlers/unified-wrapper/run): per instance, set for one synchronous call and then restored (#1277).
+		this._viewForward = null;
+		// The record of the run whose view's trap is answering now (see `viewRunRecord` in helpers/flow-stores), or null.
+		this._viewRun = null;
 		// How many api trees copies hold apart from the instance's own (a run that changed its tree, a copy kept for runs
 		// across a change of the instance's tree): while any is, a node answers for the tree of the code reading it.
 		this._treeCopies = 0;
@@ -2603,6 +2608,10 @@ class Slothlet {
 	#runRecord() {
 		// Telling the running store apart can read the instance's fields itself: those reads answer from its own set.
 		if (this.#resolvingCopy) return null;
+		// A view's trap answers for the run the view belongs to (#1277).
+		// Read as a field and tested inline: with no view answering (every host path) it costs one comparison.
+		const viewed = this._viewRun;
+		if (viewed !== null && !viewed.torn) return viewed;
 		this.#resolvingCopy = true;
 		try {
 			const contextManager = this.contextManager;
