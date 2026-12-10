@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T15:21:00-08:00 (1796858460)
+ *	@Last modified time: 2026-12-09T17:35:36-08:00 (1796866536)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -82,6 +82,7 @@ async function scenario(cfg, variant, sc) {
 	try {
 		await api.calls.capture();
 		await api.calls.captureMore();
+		if (sc.round4 === true) await api.calls.captureRound4();
 		let started;
 		const startedP = new Promise((resolve) => (started = resolve));
 		let release;
@@ -698,10 +699,134 @@ Object.assign(SCENARIOS, {
 	}
 });
 
+// R4: the fourth review round (#936): what a run nested in the borrowing one changes stays in it; a node setter and a Proxy's
+// traps run once on the instance; a nested run sees what the run it was opened in writes through its view. Each row reads
+// what the parent holds after the nested run ended as well as inside it.
+const withExtra = async (api, inner, variant, keys = ["data"]) => {
+	await api.slothlet.api.add("extra2", EXTRA);
+	if (variant === "borrow") borrowKeys(inner, keys);
+};
+Object.assign(SCENARIOS, {
+	"R4-1 a nested run's write stays in it": {
+		inRun: async ({ api, view, ev, variant }) => {
+			const inside = await nested(api, async (inner) => {
+				await withExtra(api, inner, variant);
+				inner.data.obj.x = 11;
+				return [inner.data.obj.x, view.data.obj.x];
+			});
+			return [inside, view.data.obj.x, await ev("self.data.obj.x"), api.data.obj.x];
+		},
+		after: (api) => api.data.obj.x
+	},
+	"R4-1b sibling nested runs": {
+		inRun: async ({ api, view, variant }) => {
+			const writes = [
+				(inner) => (inner.data.obj.x = 11),
+				(inner) => (inner.data.cfg.n = 12),
+				(inner) => (inner.data.obj2.q = 13),
+				(inner) => (inner.data.cfg.m = 14)
+			];
+			const inside = [];
+			for (const write of writes)
+				inside.push(
+					await nested(api, async (inner) => {
+						await withExtra(api, inner, variant);
+						write(inner);
+						return [inner.data.obj.x, inner.data.cfg.n, inner.data.obj2.q ?? null, inner.data.cfg.m ?? null];
+					})
+				);
+			return [inside, view.data.obj.x, view.data.cfg.n, view.data.obj2.q ?? null, view.data.cfg.m ?? null, api.data.cfg.n];
+		},
+		after: (api) => [api.data.obj.x, api.data.cfg.n, api.data.obj2.q ?? null, api.data.cfg.m ?? null]
+	},
+	"R4-1c a nested run's write, then the parent restarts": {
+		inRun: async ({ api, view, variant }) => {
+			const first = await nested(api, async (inner) => {
+				await withExtra(api, inner, variant);
+				inner.data.obj.x = 51;
+				return [inner.data.obj.x, inner.data.cfg.n];
+			});
+			await api.slothlet.restart();
+			view.data.obj.x = 52;
+			api.data.cfg.n = 53;
+			const second = await nested(api, async (inner) => {
+				await withExtra(api, inner, variant);
+				return [inner.data.obj.x, inner.data.cfg.n];
+			});
+			return [first, second, view.data.obj.x, view.data.cfg.n];
+		},
+		after: (api) => [api.data.obj.x, api.data.cfg.n]
+	},
+	"R4-1d three runs deep, a write through a node a getter returns": {
+		lazyOwnedThrows: true,
+		inRun: async ({ api, view, variant }) => {
+			const deep = await nested(api, async (inner2) => {
+				await withExtra(api, inner2, variant);
+				return nested(api, async (inner3) => {
+					await api.slothlet.api.add("extra3", EXTRA);
+					if (variant === "borrow") borrowKeys(inner3, ["data"]);
+					inner3.data.lent.node.z = 19;
+					return [inner3.data.lent.node.z, inner3.data.obj2.z ?? null, inner2.data.obj2.z ?? null];
+				});
+			});
+			return [deep, view.data.obj2.z ?? null, view.data.lent.node.z ?? null, api.data.obj2.z ?? null];
+		},
+		after: (api) => api.data.obj2.z ?? null
+	},
+	"R4-2 a node setter behind a module Proxy's trap runs once": {
+		round4: true,
+		inRun: async ({ api, view, ev }) => {
+			api.data.proxA.k = 66;
+			return [
+				api.data.cfg.cnt ?? null,
+				view.data.cfg.cnt ?? null,
+				await ev("self.data.cfg.cnt ?? null"),
+				await api.calls.getNoted(),
+				api.data.proxA.k ?? null
+			];
+		},
+		after: async (api) => [api.data.cfg.cnt ?? null, await api.calls.getNoted()]
+	},
+	"R4-3 a Proxy's trap writing through self stays in the run": {
+		round4: true,
+		inRun: async ({ api, view, ev }) => {
+			api.data.proxV.k = 68;
+			return [api.data.cfg.sv ?? null, view.data.cfg.sv ?? null, await ev("self.data.cfg.sv ?? null"), await ev("cap.data.cfg.sv ?? null")];
+		},
+		after: (api) => api.data.cfg.sv ?? null
+	},
+	"R4-4 a write through the parent's view inside a nested run": {
+		inRun: async ({ api, view, variant }) =>
+			nested(api, async (inner) => {
+				await withExtra(api, inner, variant);
+				view.data.obj.x = 55;
+				return [inner.data.obj.x, view.data.obj.x, api.data.obj.x];
+			}),
+		after: (api) => api.data.obj.x
+	},
+	"R4-4b parent writes after a restart inside a nested run": {
+		inRun: async ({ api, view, variant }) =>
+			nested(api, async (inner) => {
+				await withExtra(api, inner, variant);
+				view.data.obj.x = 51;
+				await api.slothlet.restart();
+				view.data.obj.x = 54;
+				view.data.cfg.n = 55;
+				return [inner.data.obj.x, inner.data.cfg.n, view.data.obj.x, view.data.cfg.n];
+			}),
+		after: (api) => [api.data.obj.x, api.data.cfg.n]
+	}
+});
+
 const answers = new Map();
 const knownRows = new Set();
 async function expectedFor(cfg, name, sc) {
 	const owned = await scenario(cfg, "owned", sc);
+	// Existing: a lazy owned run's read through a node a getter returns, three runs deep, throws (the node answers undefined); the
+	// borrowed run answers as an eager one does, which is the expected answer here.
+	if (cfg.mode === "lazy" && sc.lazyOwnedThrows === true && typeof owned.out === "string" && owned.out.startsWith("THROW:")) {
+		return scenario({ ...cfg, mode: "eager" }, "owned", sc);
+	}
 	if (cfg.mode === "lazy" && sc.lazyFreeze === true && typeof owned.out === "string" && owned.out.startsWith("THROW:")) {
 		// Known difference: today's stale forward of a lazy node cannot answer a freeze; the borrowed run answers as eager does.
 		const key = `eager/${cfg.runtime}/${name}`;
@@ -977,5 +1102,92 @@ describe("what a run's own definitions and generators answer as plain JS does, s
 				}, 60000);
 			}
 		}
+	}
+});
+
+/**
+ * Run `body` on a fresh instance with a run that borrows (or owns, with the switch off) its keys, as many times as the body asks.
+ * @param {{mode: string, runtime: string}} cfg - The configuration.
+ * @param {"owned"|"borrow"} variant - Which of the two.
+ * @param {function(object): Promise<*>} body - Gets `{ api, enter }`; `enter(fn)` opens a run with a tree of its own (keys borrowed).
+ * @returns {Promise<*>} What the body answered.
+ */
+async function acrossRuns(cfg, variant, body) {
+	const before = setTreeBorrow(variant === "borrow");
+	const api = await slothlet({ base: BASE, mode: cfg.mode, runtime: cfg.runtime, silent: true });
+	try {
+		await api.calls.capture();
+		await api.calls.captureMore();
+		const enter = (fn) =>
+			api.slothlet.context.run.self({}, async (view) => {
+				await api.slothlet.api.add("extra", EXTRA);
+				if (variant === "borrow") borrowKeys(view, BORROW);
+				return safe(() => fn(view));
+			});
+		return JSON.parse(JSON.stringify(await safe(() => body({ api, enter }))));
+	} finally {
+		await api.shutdown();
+		setTreeBorrow(before);
+	}
+}
+
+describe("the host's Proxy of a module's own is one object across runs, and routes by the run active when it is used (#936, round 4)", () => {
+	for (const cfg of CONFIGS) {
+		const at = `${cfg.mode}/${cfg.runtime}`;
+		it(`${at}: a Proxy kept from one run is the one the next run is handed, and its writes count once each`, async () => {
+			const body = async ({ api, enter }) => {
+				let h;
+				const first = await enter(() => {
+					h = api.data.prox2;
+					h.k = 1;
+					return [api.data.cfg.ps ?? null, typeof h];
+				});
+				const second = await enter(() => {
+					const h2 = api.data.prox2;
+					const same = h2 === h;
+					h.k = 2;
+					const afterOld = api.data.cfg.ps ?? null;
+					h2.k = 3;
+					return [same, afterOld, api.data.cfg.ps ?? null];
+				});
+				return [first, second, api.data.cfg.ps ?? null];
+			};
+			const owned = await acrossRuns(cfg, "owned", body);
+			expect(await acrossRuns(cfg, "borrow", body)).toEqual(owned);
+			expect(owned[1][0]).toBe(true);
+		}, 60000);
+		it(`${at}: a Proxy kept across a restart in the run, written after it`, async () => {
+			const body = async ({ api, enter }) => {
+				let h;
+				const out = await enter(async () => {
+					h = api.data.prox2;
+					h.k = 1;
+					const early = api.data.cfg.ps ?? null;
+					await api.slothlet.restart();
+					await api.calls.capture();
+					await api.calls.captureMore();
+					const before = api.data.cfg.ps ?? null;
+					h.k = 5;
+					return [early, before, api.data.cfg.ps ?? null];
+				});
+				return [out, api.data.cfg.ps ?? null];
+			};
+			const owned = await acrossRuns(cfg, "owned", body);
+			expect(await acrossRuns(cfg, "borrow", body)).toEqual(owned);
+		}, 60000);
+		it(`${at}: a Proxy the host keeps after its run ended answers as it does with the run's keys owned`, async () => {
+			const body = async ({ api, enter }) => {
+				let h;
+				await enter(() => {
+					h = api.data.prox2;
+					h.k = 1;
+				});
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				h.k = 2;
+				return [api.data.cfg.ps ?? null, h.k ?? null];
+			};
+			const owned = await acrossRuns(cfg, "owned", body);
+			expect(await acrossRuns(cfg, "borrow", body)).toEqual(owned);
+		}, 60000);
 	}
 });

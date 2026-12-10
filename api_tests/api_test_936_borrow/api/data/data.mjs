@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T15:13:19-08:00 (1796857999)
+ *	@Last modified time: 2026-12-09T17:26:14-08:00 (1796865974)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -60,5 +60,12 @@ export const gen2 = {
 	},
 	peek() {
 		return hidden.v;
+	}
+};
+
+// round 4: a getter of the module's returning a node it holds
+export const lent = {
+	get node() {
+		return obj2;
 	}
 };

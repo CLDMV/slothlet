@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T15:18:05-08:00 (1796858285)
+ *	@Last modified time: 2026-12-09T17:31:59-08:00 (1796866319)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@ import { Error } from "#helpers/intrinsics";
 
 /**
  * The state: the switch and the hooks `unified-wrapper/run` installs when it loads.
- * @type {{on: boolean, answers: (Function|null), start: (Function|null), startHost: (Function|null), borrowedByReader: (Function|null), barrier: (Function|null), borrow: (Function|null), outside: (Function|null), mirror: (Function|null)}}
+ * @type {{on: boolean, answers: (Function|null), start: (Function|null), startHost: (Function|null), borrowedByReader: (Function|null), barrier: (Function|null), borrow: (Function|null), outside: (Function|null), mirror: (Function|null), mirrorAround: (Function|null)}}
  * @private
  */
 export const treeBorrow = {
@@ -42,7 +42,8 @@ export const treeBorrow = {
 	barrier: null,
 	borrow: null,
 	outside: null,
-	mirror: null
+	mirror: null,
+	mirrorAround: null
 };
 
 /**
