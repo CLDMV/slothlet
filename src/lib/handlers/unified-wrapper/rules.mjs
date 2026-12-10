@@ -37,18 +37,6 @@ import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } fro
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 
-// TEMP DIAGNOSTIC (round 7 run isolation) — remove before export.
-function r7log(...parts) {
-	if (globalThis.__R7DIAG) process.stdout.write(`R7 ${parts.join(" ")}\n`);
-}
-const r7ids = new WeakMap();
-let r7next = 0;
-function r7id(value) {
-	if (value === null || (typeof value !== "object" && typeof value !== "function")) return String(value);
-	let id = r7ids.get(value);
-	if (id === undefined) r7ids.set(value, (id = `#${++r7next}`));
-	return id;
-}
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import { absorbsFrameworkName, isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
 import {
@@ -2236,16 +2224,6 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 		// common, non-stale path must not allocate. No trap takes more than four arguments.
 		const answer = function slothlet_restartForwardingAnswer(a, b, c, d) {
 			if (isRestartStale(wrapper)) {
-				if (globalThis.__R7DIAG && trap === "defineProperty" && b === "rr") {
-					const live = wrapper.___resolveRestartTarget(propChain);
-					const liveWrapper = live !== null && live !== undefined ? resolveWrapper(live) : null;
-					process.stdout.write(
-						`R7 restartForward define wrapper=${r7id(wrapper)} shared=${wrapper.____slothlet === globalThis.__R7SLOTHLET} ` +
-							`epoch=${wrapper.____slothletInternal.epoch} treeEpoch=${wrapper.____slothlet._treeEpoch} ` +
-						`copy=${globalThis.__R7COPY_SETS?.has(wrapper.____slothlet) === true} ` +
-							`liveWrapper=${liveWrapper === null ? "null" : r7id(liveWrapper)} liveShared=${liveWrapper !== null ? liveWrapper.____slothlet === globalThis.__R7SLOTHLET : "?"}\n`
-					);
-				}
 				// An access or a caller identity handed to this node is not handed on to the node it forwards to.
 				handedAccessKey = null;
 				handedAccess = null;

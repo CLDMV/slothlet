@@ -2377,7 +2377,14 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			Object.defineProperty(twin, "leaf", { value: 1, writable: true, enumerable: true, configurable: true });
 			twin.leaf = 2;
 			expect(reports.lazy).toEqual(reports.eager);
-			expect(reports.eager).toMatchObject({ defined: "done", wrote: "done", read: 2, before: Object.keys(twin), listed: Object.keys(twin), leaf: 2 });
+			expect(reports.eager).toMatchObject({
+				defined: "done",
+				wrote: "done",
+				read: 2,
+				before: Object.keys(twin),
+				listed: Object.keys(twin),
+				leaf: 2
+			});
 		});
 
 		it("runs an accessor's setter before the load and keeps the accessor, as eager mode does", async () => {

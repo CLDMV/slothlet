@@ -23,18 +23,6 @@
 
 import { segmentsOf } from "#helpers/segments";
 
-// TEMP DIAGNOSTIC (round 7 run isolation) — remove before export.
-function r7log(...parts) {
-	if (globalThis.__R7DIAG) process.stdout.write(`R7 ${parts.join(" ")}\n`);
-}
-const r7ids = new WeakMap();
-let r7next = 0;
-function r7id(value) {
-	if (value === null || (typeof value !== "object" && typeof value !== "function")) return String(value);
-	let id = r7ids.get(value);
-	if (id === undefined) r7ids.set(value, (id = `#${++r7next}`));
-	return id;
-}
 import { handBack, joinClass, joinedRejects, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
@@ -599,17 +587,9 @@ const QUEUED_SHADOW_ALL = Symbol("slothlet.queuedShadowAll");
  * @private
  */
 function lockAsStandIn(node, target) {
-	if (globalThis.__R7SEQ)
-		process.stdout.write(
-			`R7SEQ lockAsStandIn frozen=${Objects.isFrozen(target)} sealed=${Objects.isSealed(target)} targetKeys=${Reflect.ownKeys(target).map(String).join(",")}\n`
-		);
 	if (Objects.isFrozen(target)) Objects.freeze(node);
 	else if (Objects.isSealed(target)) Objects.seal(node);
 	else Objects.preventExtensions(node);
-	if (globalThis.__R7SEQ)
-		process.stdout.write(
-			`R7SEQ lockAsStandIn done nodeSealed=${Objects.isSealed(node)} nodeFrozen=${Objects.isFrozen(node)} z=${JSON.stringify(Reflect.getOwnPropertyDescriptor(node, "z") ?? null)}\n`
-		);
 }
 
 /**
@@ -623,16 +603,6 @@ function lockAsStandIn(node, target) {
  * @private
  */
 function makeStandInChange(wrapper, change, replayed, holders) {
-	if (change.prop === "rr")
-		r7log(
-			"makeStandInChange",
-			`wrapper=${r7id(wrapper)}`,
-			`shared=${wrapper.____slothlet === globalThis.__R7SLOTHLET}`,
-			`copy=${globalThis.__R7COPY_SETS?.has(wrapper.____slothlet) === true}`
-			`op=${change.op}`,
-			`chain=${(change.chain ?? []).join(".")}`,
-			`replayed=${replayed}`
-		);
 	let node = wrapper.___createProxy();
 	for (let ofIndex = 0, ofList = change.chain; ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
@@ -640,9 +610,7 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 	}
 	// The node itself, as a module's change through `self` reaches it, rather than the view the walk hands the module
 	// reading: the node's own traps judge the change as the module making it (#625).
-	if (change.prop === "rr") r7log("makeStandInChange walked", `beforeBehind=${r7id(node)}`);
 	node = nodeBehind(node);
-	if (change.prop === "rr") r7log("makeStandInChange walked", `afterBehind=${r7id(node)}`);
 	const { op, prop, payload } = change;
 	// A node further down that has not loaded either takes the change once it has: made on it now, the module's own
 	// members it adopts as it loads would replace what was written (#653).
@@ -712,15 +680,6 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 			prop !== undefined &&
 			!isFrameworkReservedKey(prop);
 		const before = noted ? memberState() : null;
-		if (change.prop === "rr")
-			r7log(
-				"replay apply",
-				`wrapper=${r7id(wrapper)}`,
-				`shared=${wrapper.____slothlet === globalThis.__R7SLOTHLET}`,
-			`copy=${globalThis.__R7COPY_SETS?.has(wrapper.____slothlet) === true}`
-				`node=${r7id(node)}`,
-				`op=${op}`
-			);
 		if (op === "set") node[prop] = payload;
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
@@ -1011,11 +970,9 @@ export function WaitingLayer(Base) {
 				};
 				const changeThroughStandIn = (op, prop, payload) => {
 					assertChange(prop);
-					r7log("changeThroughStandIn", `op=${op}`, `prop=${String(prop)}`, `chain=${propChain.join(".")}`);
 					// A full-isolation run's `self` changing a node that has not loaded yet (see runWrite): checked as above,
 					// and kept in the run's own record instead of being made on the node as it loads.
 					const runSink = takeRunWrite(wrapper, op === "setPrototypeOf" ? null : prop);
-					if (prop === "rr") r7log("changeThroughStandIn runSink", `matched=${runSink !== null}`);
 					if (runSink !== null) {
 						if (op === "set") return runSink({ op: "set", value: unwrapSelfView(payload) });
 						if (op === "defineProperty") return runSink({ op: "define", descriptor: payload });
@@ -1125,7 +1082,6 @@ export function WaitingLayer(Base) {
 				};
 				const waitingHandler = {
 					set(target, prop, value) {
-						if (prop === "deep" || prop === "w1" || prop === "k1") r7log("waitingHandler.set", `prop=${String(prop)}`, `wrapper=${r7id(wrapper)}`);
 						// A stand-in frozen (below) takes no write, as a frozen object takes none: the node will be frozen too.
 						if (Objects.isFrozen(target)) return false;
 						// A callable `then` would make the node awaitable (#571): refused at once, as a loaded node refuses it.
@@ -1166,7 +1122,6 @@ export function WaitingLayer(Base) {
 						return changeThroughStandIn("set", prop, value);
 					},
 					defineProperty(target, prop, descriptor) {
-						if (prop === "rr") r7log("waitingHandler.defineProperty", `wrapper=${r7id(wrapper)}, targetIsTarget=${target === waitingTarget}`, `extensible=${Reflect.isExtensible(target)}`);
 						// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
 						const absorbed = absorbsFrameworkName(target, prop, descriptor);
 						if (absorbed !== undefined) return absorbed;
@@ -1220,10 +1175,6 @@ export function WaitingLayer(Base) {
 						// stand-in is closed as the engine closes it, and the node is closed the same way after the changes made
 						// before it: what the stand-in's target reads as once the operation is done (see lockAsStandIn).
 						if (Reflect.isExtensible(target)) {
-							if (globalThis.__R7SEQ)
-								process.stdout.write(
-									`R7SEQ lock queue typeof=${typeof target} ownKeys=${Reflect.ownKeys(target).map(String).join(",")} frozen=${Objects.isFrozen(target)} sealed=${Objects.isSealed(target)} proto=${String(Object.getPrototypeOf(target))}\n`
-								);
 							const change = { chain: copyList(propChain), op: "lock", prop: null, payload: target };
 							if (wrapper.____slothletInternal.state.materialized) {
 								const queued = wrapper.___captureChange(change);
@@ -1297,8 +1248,6 @@ export function WaitingLayer(Base) {
 					ownKeys(target) {
 						const extensible = Reflect.isExtensible(target);
 						const node = extensible ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
-						if (globalThis.__R7SEQ)
-							process.stdout.write(`R7SEQ standin ownKeys chain=${propChain.join(".")} node=${node === STAND_IN_UNLOADED ? "unloaded" : node === null || node === undefined ? "null" : "node"} entry=${(() => { try { const e = standInEntry(); return e === null ? "null" : e.names == null ? "noNames" : "names"; } catch { return "throw"; } })()}\n`);
 						if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) return RESTART_FORWARD_TRAPS.ownKeys(node, target);
 						// A closed stand-in lists exactly what its target holds (proxy invariant), as it did.
 						const entry = extensible ? standInEntry() : null;
@@ -2683,11 +2632,7 @@ export function WaitingLayer(Base) {
 					listPush(events, { seq: change.seq ?? -1, landed: false, change });
 				}
 				// Both records were made in seq order, so a stable sort keeps the order they were made in within one.
-				events.sort((first, second) => first.seq - second.seq);
-				if (globalThis.__R7SEQ)
-					process.stdout.write(
-						`R7SEQ shadow events=${events.map((e) => (e.landed ? `L${String(e.key)}:${e.seq}` : `Q${String(e.change.prop)}:${e.seq}`)).join(",")} order=${Reflect.ownKeys(shadow).map(String).join(",")}\n`
-					);
+				ArrayMethods.sort(events, (first, second) => first.seq - second.seq);
 				for (let index = 0; index < events.length; index++) {
 					const event = events[index];
 					if (event.landed) applyChange({ op: "defineProperty", prop: event.key, payload: event.descriptor });
@@ -2800,18 +2745,6 @@ export function WaitingLayer(Base) {
 			___queueStandInChange(change) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/waiting", import.meta.url);
 				const wrapper = this;
-				if (change.prop === "rr")
-					r7log(
-						"queueStandInChange",
-						`prop=${String(change.prop)}`,
-						`op=${change.op}`,
-						`chain=${(change.chain ?? []).join(".")}`,
-						`wrapper=${r7id(wrapper)}`,
-						`shared=${wrapper.____slothlet === globalThis.__R7SLOTHLET}`,
-						`path=${(() => { try { return standInPath(wrapper, []); } catch { return "?"; } })()}`,
-						`copy=${globalThis.__R7COPY_SETS?.has(wrapper.____slothlet) === true}`,
-						`pending=${wrapper.____slothletInternal.pendingChanges?.length ?? 0}`
-					);
 				if (!wrapper.____slothletInternal.pendingChanges) wrapper.____slothletInternal.pendingChanges = [];
 				const captured = wrapper.___captureChange(change);
 				// The order the change was made in, in one sequence per node beside the writes and definitions that
@@ -2820,7 +2753,6 @@ export function WaitingLayer(Base) {
 				const seq = wrapper.____slothletInternal.changeSeq ?? 0;
 				wrapper.____slothletInternal.changeSeq = seq + 1;
 				captured.seq = seq;
-				if (globalThis.__R7SEQ) process.stdout.write(`R7SEQ queued ${String(change.prop)} seq=${seq}\n`);
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.
 				if (replayHolders) captured.holders = replayHolders;
 				// A change made while calls through stand-ins of unloaded nodes are still waiting applies once they have
@@ -2860,8 +2792,8 @@ export function WaitingLayer(Base) {
 				if (!again && hasOwn(this, prop)) return;
 				const seq = internal.changeSeq ?? 0;
 				internal.changeSeq = seq + 1;
-				(internal.keySeq ??= new Map()).set(prop, seq);
-				if (globalThis.__R7SEQ) process.stdout.write(`R7SEQ landed ${String(prop)} seq=${seq}\n`);
+				if (internal.keySeq === null || internal.keySeq === undefined) internal.keySeq = new Map();
+				MapMethods.set(internal.keySeq, prop, seq);
 			}
 
 			/**

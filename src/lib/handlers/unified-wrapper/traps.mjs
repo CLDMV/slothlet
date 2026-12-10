@@ -26,18 +26,6 @@ import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 
-// TEMP DIAGNOSTIC (round 7 run isolation) — remove before export.
-function r7log(...parts) {
-	if (globalThis.__R7DIAG) process.stdout.write(`R7 ${parts.join(" ")}\n`);
-}
-const r7ids = new WeakMap();
-let r7next = 0;
-function r7id(value) {
-	if (value === null || (typeof value !== "object" && typeof value !== "function")) return String(value);
-	let id = r7ids.get(value);
-	if (id === undefined) r7ids.set(value, (id = `#${++r7next}`));
-	return id;
-}
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
@@ -3928,16 +3916,9 @@ export function TrapsLayer(Base) {
 					// removes is not listed (see `unlistedByQueue`). A node with no scan of its own (a file's
 					// export) lists what the reader's queue leaves it with the same way (#1256 round 7).
 					const uw_pending = wrapper.____slothletInternal.pendingChanges;
-					if (globalThis.__R7SEQ)
-						process.stdout.write(
-							`R7SEQ listMembers shadow-check path=${wrapper.____slothletInternal.apiPath} pending=${uw_pending ? uw_pending.length : "null"} memberNames=${wrapper.____slothletInternal.memberNames ? "yes" : "null"} materialized=${wrapper.____slothletInternal.state.materialized}\n`
-						);
 					if (uw_pending) {
 						const uw_identity = wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID);
-						const uw_view = wrapper.___queuedShadowView(
-							changeAuthor(uw_identity),
-							uw_identity != null && uw_identity.unresolved === true
-						);
+						const uw_view = wrapper.___queuedShadowView(changeAuthor(uw_identity), uw_identity != null && uw_identity.unresolved === true);
 						if (uw_view !== null) {
 							const uw_shadowKeys = Reflect.ownKeys(uw_view.shadow);
 							for (let ofIndex = 0; ofIndex < uw_shadowKeys.length; ofIndex++) {
@@ -4075,7 +4056,6 @@ export function TrapsLayer(Base) {
 				 * Allows attaching properties directly to callable proxies.
 				 */
 				const setTrap = (target, prop, value) => {
-				if (prop === "w1" || prop === "k1" || prop === "rr") r7log("setTrap entry", `prop=${String(prop)}`, `wrapper=${r7id(wrapper)}`, `materialized=${wrapper.____slothletInternal.state.materialized}`);
 					// A member written can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 					wrapper.____slothlet._bumpFrontEpoch();
 					// A view `self` handed out stands for its node: the node is what is stored (#625).
@@ -5261,16 +5241,6 @@ export function TrapsLayer(Base) {
 									Objects.defineProperty(folded, prop, queued);
 									if (!canDefine(folded, prop, descriptor)) return false;
 								}
-								if (prop === "rr")
-									r7log(
-										"traps define queue",
-										`wrapper=${r7id(wrapper)}`,
-										`shared=${wrapper.____slothlet === globalThis.__R7SLOTHLET}`,
-										`path=${internal.apiPath}`,
-										`copy=${globalThis.__R7COPY_SETS?.has(wrapper.____slothlet) === true}`,
-										`inFlight=${internal.state.inFlight}`,
-										`materialized=${internal.state.materialized}`
-									);
 								wrapper.___queueStandInChange({ chain: [], op: "defineProperty", prop, payload: descriptor });
 								// A removal of the member queued before the definition lists it where the definition put
 								// it — after the scan's members — as the replay of the queue leaves it on the loaded
@@ -5340,8 +5310,7 @@ export function TrapsLayer(Base) {
 							// it lands, as the plain object does, and the op that puts it back takes the new order (see
 							// ___noteLandedKey). The queued removal is dropped once the definition has landed.
 							const wasKeyThere = hasOwn(wrapper, prop);
-							const queuedDeleteHere =
-								internal.mode === "lazy" && !internal.state.materialized && hasQueuedDelete(prop) && wasKeyThere;
+							const queuedDeleteHere = internal.mode === "lazy" && !internal.state.materialized && hasQueuedDelete(prop) && wasKeyThere;
 							let movedKey = false;
 							let movedDescriptor = null;
 							if (queuedDeleteHere) {

@@ -44,6 +44,7 @@ import {
 	Map,
 	MapMethods,
 	mapEntriesToArray,
+	Numbers,
 	Objects,
 	Reflect,
 	Set,
@@ -200,10 +201,6 @@ function adoptAccessor(wrapper, { get, set }) {
  * noteKeptWritability(wrapper, "f1", { value: 5, writable: false, enumerable: true, configurable: true });
  */
 function noteKeptWritability(wrapper, key, descriptor) {
-	if (globalThis.__R7SEQ)
-		process.stdout.write(
-			`R7SEQ keptWritability ${String(key)} writable=${descriptor && "value" in descriptor ? descriptor.writable : "n/a"}\n`
-		);
 	if (descriptor === undefined || descriptor === null || !("value" in descriptor)) return;
 	// A definition is a runtime write, and a runtime write is kept across a reload in both modes (#1256 round 6,
 	// docs/RELOAD.md): the member takes its writability from the definition that last left it there, whether the
@@ -381,18 +378,10 @@ function replayStandInChanges(wrapper, generation) {
 		const event = ordered[i];
 		if (event.landed) Reflect.defineProperty(wrapper, event.prop, event.descriptor);
 		else wrapper.___makeQueuedChange(event, generation);
-		if (globalThis.__R7SEQ)
-			process.stdout.write(
-				`R7SEQ replayed ${event.landed ? "L" : "Q"}${String(event.landed ? event.prop : event.prop)} -> z=${JSON.stringify(Objects.getOwnPropertyDescriptor(wrapper, "z") ?? null)}\n`
-			);
 	}
 	// The node has loaded: its keys are in their places, and the sequence starts over for what it takes from here.
 	internal.changeSeq = 0;
 	internal.keySeq = null;
-	if (globalThis.__R7SEQ)
-		process.stdout.write(
-			`R7SEQ replay events=${events.map((e) => (e.landed ? `L${String(e.prop)}:${e.seq}` : `Q${String(e.prop)}:${e.seq}`)).join(",")} ordered=${ordered.map((e) => (e.landed ? `L${String(e.prop)}:${e.seq}` : `Q${String(e.prop)}:${e.seq}`)).join(",")}\n`
-		);
 }
 
 /**
@@ -1828,10 +1817,6 @@ export function MaterializeLayer(Base) {
 			 * @private
 			 */
 			___runtimeWrites(seen = new Set()) {
-				if (globalThis.__R7SEQ)
-					process.stdout.write(
-						`R7SEQ runtimeWrites path=${this.____slothletInternal.apiPath} kept=${this.____slothletInternal.keptWrites != null ? `${this.____slothletInternal.keptWrites.own?.size ?? 0}+${this.____slothletInternal.keptWrites.changed?.size ?? 0}` : "null"} runtimeKeys=${this.____slothletInternal.runtimeKeys ? [...this.____slothletInternal.runtimeKeys].map(String).join(",") : "null"} materialized=${this.____slothletInternal.state.materialized}\n`
-					);
 				if (SetMethods.has(seen, this)) return null;
 				SetMethods.add(seen, this);
 				const kept = this.____slothletInternal.keptWrites ?? null;
@@ -1861,8 +1846,6 @@ export function MaterializeLayer(Base) {
 						child?.____slothletInternal.userAssigned === true ||
 						(this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key));
 					if (!moduleNode && assigned) {
-						if (globalThis.__R7SEQ && key === "ro")
-							process.stdout.write(`R7SEQ capture ro descriptor=${JSON.stringify(descriptor)} reportsWritable=${reportsWritable(this, key)}\n`);
 						// The store holds an adopted member read-only; what the node reports as writable is the note
 						// beside it (#749). The kept member carries the node's view, as `___runtimeMember`'s do, so the
 						// rebuild keeps the assignment's writability, not the store's (#1256 round 6).
@@ -1892,10 +1875,6 @@ export function MaterializeLayer(Base) {
 					const key = keys[index];
 					if (MapMethods.has(own, key)) continue;
 					const member = this.___runtimeMember(key);
-					if (globalThis.__R7SEQ && this.____slothletInternal.apiPath === "holder.deep")
-						process.stdout.write(
-							`R7SEQ changedLoop ${String(key)} member=${member === undefined ? "undef" : member === null ? "null" : JSON.stringify(member)} builtNote=${JSON.stringify(runtimeBuilt != null ? MapMethods.get(runtimeBuilt, key) ?? null : "noMap")}\n`
-						);
 					// A member back at the state the node was built with is no change to keep (#1132): the file's new value
 					// wins. A write that bypassed the noting (the framework's own, a run's) can leave one behind. The
 					// note's state is the store's, and the store holds an adopted member read-only; the node reports the
@@ -1940,7 +1919,11 @@ export function MaterializeLayer(Base) {
 						SetMethods.add(seen, list[index][0]);
 						listPush(madeKeys, list[index][0]);
 					}
-					made = madeKeys.sort((first, second) => (MapMethods.get(rank, first) ?? Number.MAX_SAFE_INTEGER) - (MapMethods.get(rank, second) ?? Number.MAX_SAFE_INTEGER));
+					made = ArrayMethods.sort(
+						madeKeys,
+						(first, second) =>
+							(MapMethods.get(rank, first) ?? Numbers.MAX_SAFE_INTEGER) - (MapMethods.get(rank, second) ?? Numbers.MAX_SAFE_INTEGER)
+					);
 				}
 				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, made };
 			}
@@ -1990,7 +1973,6 @@ export function MaterializeLayer(Base) {
 			 * @private
 			 */
 			___keepRuntimeWrites(writes) {
-				if (globalThis.__R7SEQ) process.stdout.write(`R7SEQ keepRuntimeWrites own=${writes?.own?.size ?? "null"} changed=${writes?.changed?.size ?? "null"} ro=${writes?.own?.has("ro") || writes?.changed?.has("ro") ? "yes" : "no"}\n`);
 				if (writes === null || this.____slothletInternal.invalid) return;
 				if (this.____slothletInternal.mode === "lazy" && !this.____slothletInternal.state.materialized) {
 					const kept = this.____slothletInternal.keptWrites;
@@ -2015,7 +1997,7 @@ export function MaterializeLayer(Base) {
 							if (!MapMethods.has(kept.children, list[index][0])) MapMethods.set(kept.children, list[index][0], list[index][1]);
 						if (writes.made != null) {
 							kept.made ??= [];
-							const keptMade = new Set(kept.made);
+							const keptMade = setFrom(kept.made);
 							for (let index = 0; index < writes.made.length; index++)
 								if (!SetMethods.has(keptMade, writes.made[index])) {
 									SetMethods.add(keptMade, writes.made[index]);

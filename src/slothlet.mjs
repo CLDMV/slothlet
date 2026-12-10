@@ -3316,7 +3316,6 @@ class Slothlet {
 	 * @private
 	 */
 	async #ownTree(holder, kind, keepStart = false) {
-		if (globalThis.__R7DIAG) process.stdout.write(`R7 ownTree kind=${kind} holder=${!!holder} torn=${holder?.torn}\n`);
 		let release;
 		holder.treeBusy = new Promise((resolve) => {
 			release = resolve;
@@ -3339,12 +3338,7 @@ class Slothlet {
 				this.#retireTree(next);
 				return;
 			}
-			if (globalThis.__R7DIAG) {
-			(globalThis.__R7COPY_SETS ??= new WeakSet()).add(next);
-			if (next.api) globalThis.__R7COPY_SETS.add(next.api);
-			process.stdout.write(`R7 ownTree built set=${next === this ? "this" : "next"}\n`);
-		}
-		if (kind === "copy") this.#carryRootPrototype(view.api, next.api);
+			if (kind === "copy") this.#carryRootPrototype(view.api, next.api);
 			if (keepStart) next._startTreeEpoch = view._treeEpoch;
 			this.#adoptTree(holder, next);
 			this.#noteRunRestart(holder, kind, next);
