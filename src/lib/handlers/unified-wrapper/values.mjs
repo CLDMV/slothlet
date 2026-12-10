@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T02:35:29-08:00 (1796726129)
+ *	@Last modified time: 2026-12-09T19:45:38-08:00 (1796874338)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -126,7 +126,7 @@ import { internals as sharedValuesInternals } from "#handlers/shared-values";
 const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrapper/values");
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
-import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
+import { codeLabel, dataName, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/values");
@@ -2916,12 +2916,64 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 		return internal.impl;
 	// The node's own members, read through it as the module reading them may.
 	if (typeof internal.impl !== "function") return wrapper.___inspectMembers();
-	const label = codeLabel(layered ? layerUnderlying(internal.impl) : internal.impl);
+	const shownImpl = layered ? layerUnderlying(internal.impl) : internal.impl;
 	const members = wrapper.___inspectMembers();
-	if (Objects.keys(members).length === 0) return label;
-	const options = args[1],
-		inspect = args[2];
-	return `${label} ${(typeof inspect === "function" ? inspect : util.inspect)(members, options)}`;
+	if (Objects.keys(members).length === 0) return codeLabel(shownImpl);
+	// The members ride a function of the impl's own form, for `util.inspect` to render form and members in the
+	// context it already has. Composing `codeLabel(impl) + inspect(members)` here started a fresh inspect per
+	// node, and one whose seen-set never carries: a node that reads as itself through a member (a folder whose
+	// only file composes as the folder) then recursed a fresh inspect per level until the stack ran out, where
+	// Node's cycle detection can never fire (#1275). A function of the impl's kind carrying the members renders
+	// the same form and members within that context, which marks the cycle where it marks one in plain JS.
+	return membersOnForm(shownImpl, members);
+}
+
+/**
+ * A function of `impl`'s own kind — plain, async, generator, async generator or class, named as it is —
+ * carrying `members` as its own enumerable properties, for `util.inspect` to render the form and the members
+ * in the context it already has (see {@link inspectShown}).
+ * @param {Function} impl - The impl the form comes from.
+ * @param {object} members - The members to carry, as `___inspectMembers` built them.
+ * @returns {Function} The form to render.
+ * @private
+ *
+ * @example
+ * membersOnForm(impl, { helper: node }); // a function named as impl is, with helper on it
+ */
+function membersOnForm(impl, members) {
+	const isClass = !util.types.isProxy(impl) && RegExpMethods.exec(/^class[\s{]/, functionSource(impl)) !== null;
+	const form = isClass
+		? memberBearingClass(impl)
+		: util.types.isGeneratorFunction(impl)
+			? util.types.isAsyncFunction(impl)
+				? async function* () {}
+				: function* () {}
+			: util.types.isAsyncFunction(impl)
+				? async function () {}
+				: function () {};
+	const name = util.types.isProxy(impl) ? "" : dataName(impl);
+	if (name !== "") {
+		Objects.defineProperty(form, "name", { __proto__: null, value: name, writable: false, enumerable: false, configurable: true });
+	}
+	for (let ofIndex = 0, ofList = Objects.entries(members); ofIndex < ofList.length; ofIndex++) {
+		const ofEntry = ofList[ofIndex];
+		Objects.defineProperty(form, ofEntry[0], { __proto__: null, value: ofEntry[1], writable: true, enumerable: true, configurable: true });
+	}
+	return form;
+}
+
+/**
+ * A class of `impl`'s own heritage, for {@link membersOnForm} to carry members on: one extending the impl's
+ * prototype when that is a named constructor, as `util.inspect` shows the extension, and a plain one when it
+ * is not, as `codeLabel` shows none.
+ * @param {Function} impl - The class the form comes from.
+ * @returns {Function} The class to render.
+ * @private
+ */
+function memberBearingClass(impl) {
+	const parent = Reflect.getPrototypeOf(impl);
+	if (typeof parent !== "function" || dataName(parent) === "") return class {};
+	return class extends parent {};
 }
 
 /**
