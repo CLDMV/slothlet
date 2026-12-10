@@ -5094,6 +5094,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						: Reflect.deleteProperty(target, prop);
 			if (forked()) {
 				const node = current();
+				// A change the run's view makes on the run's own tree node is the run's own: made as the framework's own
+				// operation, so the node's traps keep it in the run's tree — never classed as the host's change through
+				// `api`, which reaches the instance and is made in the run's tree too (see hostChange).
+				const nodeWrapper = nodeWrapperOf(node);
+				if (nodeWrapper !== null && inRunTree(nodeWrapper)) return asFrameworkOp(slothlet, () => apply(node));
 				return apply(node);
 			}
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.

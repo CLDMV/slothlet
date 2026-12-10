@@ -83,6 +83,8 @@ let trustedRootOwn,
 	assertOwnedWriteAt,
 	takeRunWrite,
 	runningRecord,
+	asFrameworkOp,
+	inRunTree,
 	checkpointHandout,
 	STAND_INS,
 	viewsShared,
@@ -744,6 +746,8 @@ export function WaitingLayer(Base) {
 					withRestartForwarding = methods.rules.withRestartForwarding;
 					checkpointHandout = methods.checkpoint.handout;
 					runningRecord = methods.run.runningRecord;
+					asFrameworkOp = methods.run.asFrameworkOp;
+					inRunTree = methods.run.inRunTree;
 					takeRunWrite = methods.run.takeRunWrite;
 					hasOwn = methods.has.own;
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
@@ -2715,7 +2719,13 @@ export function WaitingLayer(Base) {
 				const make = () =>
 					contextManager.runInContext(
 						instanceID,
-						() => wrapper.___applyStandInChange(change, true, holders),
+						// A change a node of a run's tree queued is the run's own, and replays onto the run's own node: it is
+						// made as the framework's own operation, so the node's traps keep it in the run's tree — never classed
+						// as the host's change through `api`, which reaches the instance and is made in the run's tree too (see
+						// hostChange). Counted in the flow the change applies in, the one its classification reads.
+						inRunTree(wrapper)
+							? () => asFrameworkOp(wrapper.____slothlet, () => wrapper.___applyStandInChange(change, true, holders))
+							: () => wrapper.___applyStandInChange(change, true, holders),
 						null,
 						[],
 						change.writer,
