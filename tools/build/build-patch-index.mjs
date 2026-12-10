@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:51:50-08:00 (1796104310)
+ *	@Last modified time: 2026-12-10T06:04:37-08:00 (1796911477)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,7 +27,7 @@
  *   node tools/build/build-patch-index.mjs --check   exit 1 when the committed index differs from the folder
  */
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, ftruncateSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as prettier from "prettier";
@@ -90,16 +90,39 @@ async function generatedBody(files) {
 	return prettier.format(text, { ...options, filepath: indexPath });
 }
 
-const check = process.argv.includes("--check");
-const current = existsSync(indexPath) ? readFileSync(indexPath, "utf8") : "";
-const { header, body } = splitHeader(current);
-const expected = await generatedBody(declarationFiles());
-
-if (check) {
-	if (body !== expected) {
-		process.stdout.write("src/lib/patches/index.mjs is out of date: run `npm run patches:index` and commit the result.\n");
-		process.exitCode = 1;
+/**
+ * Open the index with one call that creates it when missing, so no separate check precedes the open.
+ * @param {boolean} readOnly - True to open for reading only (check mode), which never creates the file.
+ * @returns {number|null} The handle, or null when the file is missing and `readOnly` is set.
+ */
+function openIndex(readOnly) {
+	if (!readOnly) return openSync(indexPath, constants.O_RDWR | constants.O_CREAT, 0o644);
+	try {
+		return openSync(indexPath, "r");
+	} catch (error) {
+		if (error?.code !== "ENOENT") throw error;
+		return null;
 	}
-} else if (body !== expected) {
-	writeFileSync(indexPath, header + expected);
+}
+
+const check = process.argv.includes("--check");
+// One handle for the read and the write, so the file read is the file written.
+const handle = openIndex(check);
+try {
+	const current = handle === null ? "" : readFileSync(handle, "utf8");
+	const { header, body } = splitHeader(current);
+	const expected = await generatedBody(declarationFiles());
+
+	if (check) {
+		if (body !== expected) {
+			process.stdout.write("src/lib/patches/index.mjs is out of date: run `npm run patches:index` and commit the result.\n");
+			process.exitCode = 1;
+		}
+	} else if (body !== expected) {
+		const next = Buffer.from(header + expected, "utf8");
+		ftruncateSync(handle, 0);
+		writeSync(handle, next, 0, next.length, 0);
+	}
+} finally {
+	if (handle !== null) closeSync(handle);
 }
