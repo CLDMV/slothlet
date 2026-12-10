@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T06:17:50-08:00 (1796825870)
+ *	@Last modified time: 2026-12-09T20:44:05-08:00 (1796877845)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -104,6 +104,7 @@ import {
 	forgetFlowStores,
 	INHERIT_COPY,
 	INSTANCE_FIELD,
+	viewRunRecord,
 	newRecord,
 	reparentFlowStores,
 	RUN_COPY,
@@ -2586,6 +2587,9 @@ class Slothlet {
 	#runRecord() {
 		// Telling the running store apart can read the instance's fields itself: those reads answer from its own set.
 		if (this.#resolvingCopy) return null;
+		// A view's trap answers for the run the view belongs to (#1277).
+		const viewed = viewRunRecord(this);
+		if (viewed !== null) return viewed;
 		this.#resolvingCopy = true;
 		try {
 			const contextManager = this.contextManager;

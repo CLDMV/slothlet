@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:35:31-08:00 (1796816131)
+ *	@Last modified time: 2026-12-09T20:43:51-08:00 (1796877831)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -108,7 +108,7 @@ import {
 	declaresPrivate,
 	anyRunOpen
 } from "#helpers/run-snapshot";
-import { IN_BUILD, INSTANCE_FIELD, RUN_COPY, RUN_SELF } from "#helpers/flow-stores";
+import { IN_BUILD, INSTANCE_FIELD, RUN_COPY, RUN_SELF, VIEW_RUN, viewRunRecord } from "#helpers/flow-stores";
 import { segmentsOf } from "#helpers/segments";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -469,6 +469,8 @@ function runWriteSinceClosed(node, prop, op, payload, sink) {
  * @private
  */
 function runningRecord(slothlet) {
+	const viewed = viewRunRecord(slothlet);
+	if (viewed !== null) return viewed;
 	const contextManager = slothlet?.contextManager;
 	let record = contextManager?.tryGetContext?.(slothlet.instanceID)?.[RUN_COPY];
 	if (record === undefined || record === null) {
@@ -557,11 +559,12 @@ let VIEW_TRAP_DEPTH = 0;
 /**
  * A run view's proxy handler, each trap but a call counted in {@link VIEW_TRAP_DEPTH} while it runs: the view reads
  * and changes the run's tree through the root and the nodes it holds, also when the host is the one using the view.
+ * @param {object|null} record - The record of the run the view belongs to.
  * @param {object} handler - The view's handler.
  * @returns {object} The handler the view's proxy is built on.
  * @private
  */
-function viewTraps(handler) {
+function viewTraps(record, handler) {
 	const traps = { __proto__: null };
 	for (let index = 0, keys = Reflect.ownKeys(handler); index < keys.length; index++) {
 		const name = keys[index];
@@ -572,9 +575,13 @@ function viewTraps(handler) {
 		}
 		traps[name] = function slothlet_runViewTrap(a, b, c, d) {
 			VIEW_TRAP_DEPTH++;
+			const previous = VIEW_RUN.record;
+			// The view acts for its own run, whichever run's code uses it (#1277).
+			if (record !== null) VIEW_RUN.record = record;
 			try {
 				return FunctionMethods.call(trap, handler, a, b, c, d);
 			} finally {
+				VIEW_RUN.record = previous;
 				VIEW_TRAP_DEPTH--;
 			}
 		};
@@ -595,6 +602,24 @@ function asRunView(access) {
 		return access();
 	} finally {
 		VIEW_TRAP_DEPTH--;
+	}
+}
+
+/**
+ * Read `access` as one of a run's views does, for the run the view belongs to (see {@link viewTraps}).
+ * @template T
+ * @param {object|null} record - The record of the run.
+ * @param {function(): T} access - The read.
+ * @returns {T} What it returns.
+ * @private
+ */
+function asOwnRun(record, access) {
+	const previous = VIEW_RUN.record;
+	if (record !== null && record !== undefined) VIEW_RUN.record = record;
+	try {
+		return asRunView(access);
+	} finally {
+		VIEW_RUN.record = previous;
 	}
 }
 
@@ -3676,9 +3701,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// What the view reads through once the run has a tree of its own: a node read before still answers for the
 		// run's tree (phase 4 forwards it there); a namespace only the run wrote is found in that tree by its path.
 		const current = () => {
-			if (real !== undefined) return real;
+			// What an outer run's view stands for is that run's, not this run's: once this run has a tree of its own it
+			// reads its own tree at the path (#1277).
+			if (real !== undefined && !(run.forked && WeakMapMethods.has(RUN_OF_VIEW, real))) return real;
 			// The run's tree, read as the run's views read it, also when the host calls through the view.
-			return asRunView(() => {
+			return asOwnRun(record, () => {
 				let node = slothlet.boundApi;
 				for (let index = 0; index < parts.length && node !== null && node !== undefined; index++) node = node[parts[index]];
 				return node;
@@ -4535,7 +4562,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const view = markSlothletProxy(
 			enrollFront(
 				shell,
-				viewTraps({
+				viewTraps(record, {
 					__proto__: null,
 					...callTraps,
 					get(_t, prop, receiver) {
@@ -5220,7 +5247,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// the run's own tree once it has one; declined for a value no front of this copy stands for.
 		const view = delegateFront(
 			shell,
-			viewTraps({
+			viewTraps(record, {
 				__proto__: null,
 				...(typeof real === "function"
 					? {
