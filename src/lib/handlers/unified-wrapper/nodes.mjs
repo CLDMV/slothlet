@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T19:49:13-08:00 (1796788153)
+ *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -426,13 +426,15 @@ function prototypeGiven(wrapper) {
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {PropertyKey} [prop] - A member about to be written: null is answered for one the object does not hold
  *   because the build put a named export of the file there.
+ * @param {boolean} [binding=false] - With `prop`: null is answered for a member the object has never held either, one the node
+ *   alone holds (a named export the file has beside an object default), which a read of what the node held must still list.
  * @returns {object|null} The module's object, or null.
  * @private
  *
  * @example
  * moduleObjectOf(resolveWrapper(api.m.config)); // the `config` object m.mjs exports
  */
-function moduleObjectOf(wrapper, prop = undefined) {
+function moduleObjectOf(wrapper, prop = undefined, binding = false) {
 	const internal = wrapper.____slothletInternal;
 	const object = internal.moduleObject;
 	if (object === null || object === undefined || object === internal.impl) return null;
@@ -443,6 +445,7 @@ function moduleObjectOf(wrapper, prop = undefined) {
 	if (prop !== undefined) {
 		const origin = internal.memberExportPaths?.[prop];
 		if (Arrays.isArray(origin) && origin[0] !== "default" && !hasOwn(object, prop)) return null;
+		if (binding && !hasOwn(object, prop) && !SetMethods.has(moduleObjectKeys(object), prop)) return null;
 	}
 	return object;
 }
@@ -490,10 +493,12 @@ function moduleObjectNodesOf(instance, create) {
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {*} value - The value the node is built from.
  * @param {boolean} asMember - True when the value was read off the value of the node's parent.
+ * @param {string|undefined} [filePath] - The file the value was exported by, when that is not the node's own `filePath`: a lazy
+ *   folder is built with the folder as its path, and its one file is known only once it loads (#1282).
  * @returns {object|null} The module's object, or null.
  * @private
  */
-function moduleObjectFor(wrapper, value, asMember) {
+function moduleObjectFor(wrapper, value, asMember, filePath = wrapper.____slothletInternal.filePath) {
 	// The node fronts one module object at a time: whatever it registered under before goes here, so a reload that
 	// gives the node a new value does not leave its record under the old module's object — which the ESM loader keeps
 	// for as long as the process runs — holding the node, and the tree it holds, reachable (#1041).
@@ -509,7 +514,6 @@ function moduleObjectFor(wrapper, value, asMember) {
 	const prototype = Reflect.getPrototypeOf(root);
 	if (prototype !== null && prototype !== Objects.prototype) return null;
 	const ownership = wrapper.____slothlet?.handlers?.ownership;
-	const filePath = wrapper.____slothletInternal.filePath;
 	if (!ownership || !filePath) return null;
 	if (ownership.resolveExportPath(filePath, root) || (asMember && !ownership.resolveMemberExportPaths(filePath, root))) {
 		registerModuleObject(wrapper, root);
