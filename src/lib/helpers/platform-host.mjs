@@ -205,6 +205,43 @@ function useNodeBuiltins(modules) {
 }
 
 /**
+ * The members a generator is stepped by.
+ * @type {string[]}
+ * @private
+ */
+const GENERATOR_STEP_NAMES = ["next", "return", "throw"];
+
+/**
+ * Whether a value is a generator object, judged by its prototypes alone (the browser has no brand check of one). The check
+ * is prototype-based, so it cannot tell a real generator from an object that only inherits a generator prototype: an
+ * `Object.create(generatorFunction.prototype)`, an `Object.create(asyncGeneratorFunction.prototype)` and a Proxy of a
+ * generator all read as generators, and a real generator given its own `next`, `return` or `throw` reads as not one. Steps
+ * of a generator are the engine's own, found on the intrinsic generator prototype: a value that inherits that prototype but
+ * answers `next`, `return` or `throw` from anywhere else is not taken for a generator. Reading goes by descriptors, so no
+ * getter of the value runs. A stand-in made for a value this takes wrongly steps as the raw value would (see the membrane's
+ * generator stand-in).
+ * @param {*} value - The value.
+ * @param {object[]} prototypes - The intrinsic generator and async generator prototypes.
+ * @returns {boolean} True for a value that inherits one of them and uses its steps.
+ * @internal
+ */
+function isGeneratorLike(value, prototypes) {
+	if (value === null || typeof value !== "object") return false;
+	const kind = ArrayMethods.find(prototypes, (prototype) =>
+		FunctionMethods.call(PrototypeFunctions.Object.isPrototypeOf, prototype, value)
+	);
+	if (kind === undefined) return false;
+	for (let at = 0; at < GENERATOR_STEP_NAMES.length; at++) {
+		const step = GENERATOR_STEP_NAMES[at];
+		let holder = value;
+		let own;
+		while (holder !== null && (own = Objects.getOwnPropertyDescriptor(holder, step)) === undefined) holder = Objects.getPrototypeOf(holder);
+		if (own === undefined || own.value !== kind[step]) return false;
+	}
+	return true;
+}
+
+/**
  * Fill in the platform values with the browser stand-ins, once, as the platform file loads: the Node-only values stay
  * `null` and `util` is the minimal shim. The browser host's arm, exercised by the vitest browser run.
  * @returns {void}
@@ -297,14 +334,10 @@ function useBrowserStandIns() {
 			// spots the Node check has, and fail in the same conservative direction — the sync
 			// pipeline, whose thenable refusal names the `{ async: true }` declaration fix.
 			isAsyncFunction: (fn) => typeof fn === "function" && fn.constructor?.name === "AsyncFunction",
-			// Prototype check: the browser stand-in for Node's brand check of a generator object, an async
-			// generator's included. An object merely inheriting from a generator function's `prototype` passes too.
-			isGeneratorObject: (value) =>
-				value !== null &&
-				typeof value === "object" &&
-				ArrayMethods.some(GENERATOR_PROTOTYPES, (prototype) =>
-					FunctionMethods.call(PrototypeFunctions.Object.isPrototypeOf, prototype, value)
-				),
+			// Prototype check: the browser stand-in for Node's brand check of a generator object, an async generator's
+			// included. An object that only inherits a generator prototype, or one whose own `next`, `return` or `throw`
+			// is not the engine's, cannot be told from a generator by its prototypes alone, and is not taken for one.
+			isGeneratorObject: (value) => isGeneratorLike(value, GENERATOR_PROTOTYPES),
 			// Prototype check: the browser stand-in for Node's brand check of a generator function, an async one included.
 			isGeneratorFunction: (fn) =>
 				typeof fn === "function" &&
@@ -554,5 +587,6 @@ export {
 	inheritsFrom,
 	hostHasNodeProcess,
 	useNodeBuiltins,
-	useBrowserStandIns
+	useBrowserStandIns,
+	isGeneratorLike
 };

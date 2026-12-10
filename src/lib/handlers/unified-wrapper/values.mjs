@@ -30,6 +30,7 @@
  */
 
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
+import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
@@ -2725,6 +2726,15 @@ function isRestartStale(wrapper) {
 		const epoch = internal.epoch;
 		// The tree being built for the reader's set (a restart's, while it builds) answers as itself too.
 		if (epoch === slothlet._treeEpoch || epoch === slothlet._buildEpoch) return false;
+		// A node a borrowing run's root holds (#936) answers the run's own view reading through it as itself, and no other
+		// reader: the rest forward to the view. A removed or invalidated one never answers as itself.
+		if (
+			slothlet._borrowers !== 0 &&
+			internal.invalid !== true &&
+			internal.removed !== true &&
+			treeBorrow.answers(slothlet, wrapper, internal)
+		)
+			return false;
 		// A copy kept for runs when the instance changed their start tree in place: that tree's nodes answer the runs as
 		// themselves while they stand, and a removed one from the copy.
 		return epoch !== slothlet._startTreeEpoch || internal.invalid === true || internal.removed === true;

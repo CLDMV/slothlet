@@ -1023,7 +1023,6 @@ function generatorStandIn(maker, owner, original) {
 		return existing;
 	}
 	const isAsync = FunctionMethods.call(PrototypeFunctions.Object.isPrototypeOf, GENERATOR_PROTOTYPES.asyncGenerator, original);
-	const steps = isAsync ? GENERATOR_PROTOTYPES.asyncGenerator : GENERATOR_PROTOTYPES.generator;
 	let mirror = null;
 	// A step's result is no one's value (R3-D17): the step runs as the module and the value in it is handed out as the
 	// module's, while the `{ value, done }` around it is a plain result, as the engine makes one (#758). An async step's
@@ -1040,7 +1039,10 @@ function generatorStandIn(maker, owner, original) {
 		const handed = runAsMaker(
 			owner,
 			(input) => {
-				const result = Reflect.apply(steps[name], original, [input]);
+				// The step is read off the value, as the raw value is stepped. A real generator answers the engine's own step; a value
+				// the platform took for one on its prototypes alone (the browser has no brand check) answers as it would unwrapped,
+				// so a step the engine refuses on it throws the engine's own error, not another.
+				const result = Reflect.apply(original[name], original, [input]);
 				return isAsync ? ownDerive(result, take, undefined, slotThen) : take(result);
 			},
 			undefined,
