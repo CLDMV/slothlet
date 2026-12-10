@@ -785,6 +785,24 @@ function isFlow(store) {
 }
 
 /**
+ * A store code that is not the flow's, as the store its call runs in once it has been told: the same leaf, record and
+ * context, and its marks (host trust, or that no single leaf stands for the code), which a spread does not carry, without
+ * the link to the flow a stand-in stands outside of, which would have the code told again by frames that no longer say who
+ * it is (#1277).
+ * @param {object} held - The store the code was told to be in.
+ * @returns {object} The store to run in.
+ * @private
+ */
+function pinnedStore(held) {
+	const store = Objects.create(Reflect.getPrototypeOf(held));
+	for (let index = 0, keys = Reflect.ownKeys(held); index < keys.length; index++) {
+		const key = keys[index];
+		if (key !== FLOW_OF) Objects.defineProperty(store, key, Reflect.getOwnPropertyDescriptor(held, key));
+	}
+	return store;
+}
+
+/**
  * The ID of the instance a store belongs to, as the instance is now. A store names its instance by ID
  * (`parentInstanceID` for a `run()` / `scope()` store, `instanceID` for the instance's own), and a call's store is a copy
  * of the store it was made in. A full reload gives the instance a new ID, so a store made before it (a call in flight, a
@@ -2303,6 +2321,55 @@ export class AsyncContextManager {
 			callerCeiling: identity.callerCeiling ?? null,
 			record: { wrapper: identity.currentWrapper, parent, flagged: false, ceiling }
 		};
+		return this.als.run(store, fn);
+	}
+
+	/**
+	 * Run `fn` in a run's store: its `self`, context and run, with the identity of the code making the call (#1277). A
+	 * view of a run answers for that run, whichever run's code uses it, and the code it calls runs in the run's flow; what
+	 * the caller is allowed to do is still the caller's, so the caller's identity stays.
+	 *
+	 * @param {string} instanceID - Instance to run against.
+	 * @param {object} runStore - The run's store.
+	 * @param {function(): *} fn - What to run.
+	 * @returns {*} What `fn` returned.
+	 * @internal
+	 */
+	runInRunStore(instanceID, runStore, fn) {
+		const held = this.activeStore();
+		// Code that entered the flow by itself (a resource it was handed) is told as outside it: nothing of the flow's is its,
+		// so the view hands it no run. It stays who it is told to be now, as the leaf it is (or as no single leaf's): told
+		// again once it is inside the view's call, its frames no longer say (#1277).
+		if (held !== this.als.getStore() || held?.[FLOW_OF] !== undefined)
+			return held === undefined ? fn() : this.als.run(pinnedStore(held), fn);
+		const active = this.captureFlow().store;
+		if (!active) {
+			// The host outside any flow (top level, after an await, a timer): the view's run is its, as inside a call, and it
+			// stays the host: no caller, trusted as a call made with no store is.
+			const own = {
+				...runStore,
+				currentWrapper: null,
+				callerWrapper: null,
+				currentCeiling: null,
+				callerCeiling: null,
+				record: null
+			};
+			Objects.defineProperty(own, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+			return this.als.run(own, fn);
+		}
+		if (active === runStore || storeInstanceID(active) === undefined) return fn();
+		const store = {
+			...active,
+			...runStore,
+			currentWrapper: active.currentWrapper,
+			callerWrapper: active.callerWrapper,
+			currentCeiling: active.currentCeiling,
+			callerCeiling: active.callerCeiling,
+			record: active.record
+		};
+		// The caller's trust is its own: the marker is non-enumerable, so a spread does not carry it.
+		if (held?.[trustedRootOwn.TRUSTED_ROOT] === true)
+			Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
 		return this.als.run(store, fn);
 	}
 

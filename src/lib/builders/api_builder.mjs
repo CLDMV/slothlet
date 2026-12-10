@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T10:15:39-08:00 (1796235339)
+ *	@Last modified time: 2026-12-09T20:43:47-08:00 (1796877827)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5163,7 +5163,9 @@ export class ApiBuilder extends ComponentBase {
 					const childInstanceID = `${slothlet.instanceID}__run_${slothlet.clock.now()}_${StringMethods.slice(NumberMethods.toString(Math.random(), 36), 2, 9)}`;
 					// The copy of the instance the run's calls are answered from: its parent run's, else the one the instance
 					// has now. A reload swapping another copy in does not change it.
-					const runCopy = copyForRun(slothlet, currentStore);
+					// A partial scope's `self` is the instance's, so it is opened as a run outside any other is: not on the tree of the run
+					// it was opened in, which its `self` would read and write instead of the instance (#1277).
+					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore);
 
 					const childStore = {
 						instanceID: childInstanceID,
@@ -5173,9 +5175,10 @@ export class ApiBuilder extends ComponentBase {
 						//    through it (deep ones, and synchronous ones made before the run has a tree of its own,
 						//    included) is checked as any write and stays in the run.
 						//  - `partial` (opt-in): `self` is the SHARED live reference —
-						//    mutations inside the callback reach the instance (by design).
+						//    mutations inside the callback reach the instance (by design). Opened inside a full run it is still the
+						//    instance's, not the outer run's view, which acts for that run (#1277).
 						// Context is isolated in both modes (child store discarded).
-						self: isolationMode === "full" ? makeRunSelf(slothlet, currentStore.self, runCopy) : currentStore.self,
+						self: isolationMode === "full" ? makeRunSelf(slothlet, currentStore.self, runCopy) : (slothlet.boundApi ?? currentStore.self),
 						config: currentStore.config,
 						createdAt: currentStore.createdAt,
 						parentInstanceID: slothlet.instanceID,
@@ -5274,7 +5277,9 @@ export class ApiBuilder extends ComponentBase {
 					const childInstanceID = `${slothlet.instanceID}__run_${slothlet.clock.now()}_${StringMethods.slice(NumberMethods.toString(Math.random(), 36), 2, 9)}`;
 					// The copy of the instance the run's calls are answered from: its parent run's, else the one the instance
 					// has now. A reload swapping another copy in does not change it.
-					const runCopy = copyForRun(slothlet, currentStore);
+					// A partial scope's `self` is the instance's, so it is opened as a run outside any other is: not on the tree of the run
+					// it was opened in, which its `self` would read and write instead of the instance (#1277).
+					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore);
 
 					const childStore = {
 						instanceID: childInstanceID,
@@ -5284,9 +5289,10 @@ export class ApiBuilder extends ComponentBase {
 						//    through it (deep ones, and synchronous ones made before the run has a tree of its own,
 						//    included) is checked as any write and stays in the run.
 						//  - `partial` (opt-in): `self` is the SHARED live reference —
-						//    mutations inside the callback reach the instance (by design).
+						//    mutations inside the callback reach the instance (by design). Opened inside a full run it is still the
+						//    instance's, not the outer run's view, which acts for that run (#1277).
 						// Context is isolated in both modes (child store discarded).
-						self: isolationMode === "full" ? makeRunSelf(slothlet, currentStore.self, runCopy) : currentStore.self,
+						self: isolationMode === "full" ? makeRunSelf(slothlet, currentStore.self, runCopy) : (slothlet.boundApi ?? currentStore.self),
 						config: currentStore.config,
 						createdAt: currentStore.createdAt,
 						parentInstanceID: slothlet.instanceID,
