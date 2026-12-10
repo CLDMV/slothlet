@@ -599,9 +599,17 @@ const QUEUED_SHADOW_ALL = Symbol("slothlet.queuedShadowAll");
  * @private
  */
 function lockAsStandIn(node, target) {
+	if (globalThis.__R7SEQ)
+		process.stdout.write(
+			`R7SEQ lockAsStandIn frozen=${Objects.isFrozen(target)} sealed=${Objects.isSealed(target)} targetKeys=${Reflect.ownKeys(target).map(String).join(",")}\n`
+		);
 	if (Objects.isFrozen(target)) Objects.freeze(node);
 	else if (Objects.isSealed(target)) Objects.seal(node);
 	else Objects.preventExtensions(node);
+	if (globalThis.__R7SEQ)
+		process.stdout.write(
+			`R7SEQ lockAsStandIn done nodeSealed=${Objects.isSealed(node)} nodeFrozen=${Objects.isFrozen(node)} z=${JSON.stringify(Reflect.getOwnPropertyDescriptor(node, "z") ?? null)}\n`
+		);
 }
 
 /**
@@ -1212,6 +1220,10 @@ export function WaitingLayer(Base) {
 						// stand-in is closed as the engine closes it, and the node is closed the same way after the changes made
 						// before it: what the stand-in's target reads as once the operation is done (see lockAsStandIn).
 						if (Reflect.isExtensible(target)) {
+							if (globalThis.__R7SEQ)
+								process.stdout.write(
+									`R7SEQ lock queue typeof=${typeof target} ownKeys=${Reflect.ownKeys(target).map(String).join(",")} frozen=${Objects.isFrozen(target)} sealed=${Objects.isSealed(target)} proto=${String(Object.getPrototypeOf(target))}\n`
+								);
 							const change = { chain: copyList(propChain), op: "lock", prop: null, payload: target };
 							if (wrapper.____slothletInternal.state.materialized) {
 								const queued = wrapper.___captureChange(change);
@@ -1285,10 +1297,18 @@ export function WaitingLayer(Base) {
 					ownKeys(target) {
 						const extensible = Reflect.isExtensible(target);
 						const node = extensible ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
+						if (globalThis.__R7SEQ)
+							process.stdout.write(`R7SEQ standin ownKeys chain=${propChain.join(".")} node=${node === STAND_IN_UNLOADED ? "unloaded" : node === null || node === undefined ? "null" : "node"} entry=${(() => { try { const e = standInEntry(); return e === null ? "null" : e.names == null ? "noNames" : "names"; } catch { return "throw"; } })()}\n`);
 						if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) return RESTART_FORWARD_TRAPS.ownKeys(node, target);
 						// A closed stand-in lists exactly what its target holds (proxy invariant), as it did.
 						const entry = extensible ? standInEntry() : null;
-						if (entry === null || entry.names == null) return Reflect.ownKeys(target);
+						if (entry === null || entry.names == null) {
+							// A stand-in for a member the stood-for file holds: what the file exports is not known
+							// until it loads, so nothing of the file's is listed — but a member the reader made
+							// through the stand-in is theirs, listed as they made it (#1256 round 7).
+							const keys = setFrom(concatLists(queuedWrittenNames(), Reflect.ownKeys(target)));
+							return setToArray(keys);
+						}
 						// The scan's names come first, in the scan's order, as the loaded folder lists them; the
 						// target's own keys — a function's `length` and `name`, and anything held on it — come
 						// after, in their place when the scan names them too (#1248). A member the reader deleted
@@ -1305,7 +1325,11 @@ export function WaitingLayer(Base) {
 									const queued = queuedMember(name);
 									return (queued === null || (!queued.deleted && !(queued.written && queued.moved))) && entry.sole !== name;
 								}),
-								filterList(queuedWrittenNames(), (name) => !SetMethods.has(entry.names, name) || queuedMember(name)?.moved),
+								// A member the reader wrote or defined through the stand-in lists as they made it: one
+								// the scan holds keeps the scan's place (the set keeps the first add), one a removal
+								// came before lists where the write put it, and one the folder composes as its own
+								// module (the sole entry) lists because the reader made it theirs (#1256 round 7).
+								queuedWrittenNames(),
 								Reflect.ownKeys(target)
 							)
 						);
@@ -1334,6 +1358,16 @@ export function WaitingLayer(Base) {
 							if ("value" in fixed) return fixed.value;
 						}
 						const seen = memberAsSeen(prop);
+						// A member only the reader's queue holds — the stood-for file's exports are not known yet, so
+						// the member is theirs alone: it answers as the plain object the queue leaves, before the
+						// load as after it (#1256 round 7).
+						const uw_entry = standInEntry();
+						const uw_scanned =
+							uw_entry !== null && uw_entry.names != null && uw_entry.sole !== prop && SetMethods.has(uw_entry.names, prop);
+						if (seen !== undefined && !uw_scanned) {
+							if ("get" in seen || "set" in seen) return seen.get ? FunctionMethods.call(seen.get, receiver) : undefined;
+							return seen.value;
+						}
 						if (seen !== undefined && (seen.configurable === false || !("value" in seen) || seen.writable === false)) {
 							if ("get" in seen || "set" in seen) return seen.get ? FunctionMethods.call(seen.get, receiver) : undefined;
 							return seen.value;

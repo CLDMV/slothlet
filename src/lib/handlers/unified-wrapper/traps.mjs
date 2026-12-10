@@ -3919,34 +3919,39 @@ export function TrapsLayer(Base) {
 						for (const name of setValues(uw_memberNames)) {
 							if (!hasOwn(wrapper, name) && movedByQueue(name)) SetMethods.add(keys, name);
 						}
-						// A member the reader's own queue leaves made — a write or a definition of a name the scan
-						// does not hold — lists where the queue puts it, after the scan's members, as the loaded
-						// folder lists it (#1256 round 6). The reader's shadow (see ___queuedShadowView) holds the
-						// members the reader's queue leaves the folder with: one the scan holds lists where the scan
-						// put it, whether the reader's queue remakes it or not, and one the queue's latest change
-						// removes is not listed (see `unlistedByQueue`).
-						const uw_pending = wrapper.____slothletInternal.pendingChanges;
-						if (uw_pending) {
-							const uw_identity = wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID);
-							const uw_view = wrapper.___queuedShadowView(
-								changeAuthor(uw_identity),
-								uw_identity != null && uw_identity.unresolved === true
-							);
-							if (uw_view !== null) {
-								const uw_shadowKeys = Reflect.ownKeys(uw_view.shadow);
-								for (let ofIndex = 0; ofIndex < uw_shadowKeys.length; ofIndex++) {
-									const uw_prop = uw_shadowKeys[ofIndex];
-									if (SetMethods.has(keys, uw_prop)) continue;
-									if (hasOwn(wrapper, uw_prop)) {
-										// A key the wrapper holds lists where the queue's sequence puts it (#1256 round 7) —
-										// the shadow holds it there — when it is enumerable; a non-enumerable one keeps the
-										// wrapper's own listing below.
-										const uw_landed = Objects.getOwnPropertyDescriptor(wrapper, uw_prop);
-										if (uw_landed === undefined || !uw_landed.enumerable) continue;
-									}
-									if (uw_memberNames !== null && SetMethods.has(uw_memberNames, uw_prop) && !scanNameUnlisted(uw_prop)) continue;
-									SetMethods.add(keys, uw_prop);
+					}
+					// A member the reader's own queue leaves made — a write or a definition of a name the scan
+					// does not hold — lists where the queue puts it, after the scan's members, as the loaded
+					// folder lists it (#1256 round 6). The reader's shadow (see ___queuedShadowView) holds the
+					// members the reader's queue leaves the folder with: one the scan holds lists where the scan
+					// put it, whether the reader's queue remakes it or not, and one the queue's latest change
+					// removes is not listed (see `unlistedByQueue`). A node with no scan of its own (a file's
+					// export) lists what the reader's queue leaves it with the same way (#1256 round 7).
+					const uw_pending = wrapper.____slothletInternal.pendingChanges;
+					if (globalThis.__R7SEQ)
+						process.stdout.write(
+							`R7SEQ listMembers shadow-check path=${wrapper.____slothletInternal.apiPath} pending=${uw_pending ? uw_pending.length : "null"} memberNames=${wrapper.____slothletInternal.memberNames ? "yes" : "null"} materialized=${wrapper.____slothletInternal.state.materialized}\n`
+						);
+					if (uw_pending) {
+						const uw_identity = wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID);
+						const uw_view = wrapper.___queuedShadowView(
+							changeAuthor(uw_identity),
+							uw_identity != null && uw_identity.unresolved === true
+						);
+						if (uw_view !== null) {
+							const uw_shadowKeys = Reflect.ownKeys(uw_view.shadow);
+							for (let ofIndex = 0; ofIndex < uw_shadowKeys.length; ofIndex++) {
+								const uw_prop = uw_shadowKeys[ofIndex];
+								if (SetMethods.has(keys, uw_prop)) continue;
+								if (hasOwn(wrapper, uw_prop)) {
+									// A key the wrapper holds lists where the queue's sequence puts it (#1256 round 7) —
+									// the shadow holds it there — when it is enumerable; a non-enumerable one keeps the
+									// wrapper's own listing below.
+									const uw_landed = Objects.getOwnPropertyDescriptor(wrapper, uw_prop);
+									if (uw_landed === undefined || !uw_landed.enumerable) continue;
 								}
+								if (uw_memberNames !== null && SetMethods.has(uw_memberNames, uw_prop) && !scanNameUnlisted(uw_prop)) continue;
+								SetMethods.add(keys, uw_prop);
 							}
 						}
 					}

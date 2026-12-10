@@ -2244,6 +2244,142 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			expect(reports.eager.listed).not.toContain("f2");
 		});
 
+		it("keeps an attribute-only definition of a member the module provides across a reload by path and a full reload", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const deep = await api.holder.deep;
+				const made = outcome(() => Object.defineProperty(deep, "cfg", { writable: false }));
+				await api.slothlet.api.reload("holder");
+				const reloaded = await api.holder.deep;
+				const wrote = outcome(() => {
+					reloaded.cfg = 3;
+				});
+				await api.slothlet.api.reload();
+				const again = await api.holder.deep;
+				reports[mode] = { made, after: described(reloaded, "cfg"), wrote, afterFull: described(again, "cfg") };
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			// Plain JavaScript leaves the member read-only once a definition made it so: the reload keeps the
+			// definition across a reload by path and a full one, and the write it refuses changes nothing
+			// (#1256 round 7).
+			const twin = { cfg: 1 };
+			Object.defineProperty(twin, "cfg", { writable: false });
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager).toMatchObject({ made: "done", wrote: "TypeError" });
+			expect(reports.eager.after.writable).toBe(false);
+			expect(reports.eager.after.enumerable).toBe(true);
+			expect(reports.eager.after.configurable).toBe(true);
+			expect(reports.eager.afterFull.writable).toBe(false);
+			expect(reports.eager.afterFull.enumerable).toBe(true);
+			expect(reports.eager.afterFull.configurable).toBe(true);
+			expect(described(twin, "cfg").writable).toBe(false);
+		});
+
+		it("lists kept writes and definitions in the order they were made across a reload by path", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const deep = api.holder.deep;
+				deep.w1 = 1;
+				Object.defineProperty(deep, "d1", { value: 2, writable: true, enumerable: true, configurable: true });
+				deep.w2 = 3;
+				const before = Object.keys(deep);
+				await api.slothlet.api.reload("holder");
+				const loaded = await api.holder.deep;
+				reports[mode] = { before, listed: Object.keys(loaded) };
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			// The rebuild lists the kept members interleaved, in the order they were made, as eager's reused
+			// node already lists them — not the writes first (#1256 round 7).
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager.before).toEqual(["cfg", "ctx", "inner", "w1", "d1", "w2"]);
+			expect(reports.eager.listed).toEqual(["cfg", "ctx", "inner", "w1", "d1", "w2"]);
+		});
+
+		it("lists kept writes and definitions in the order they were made when the load failed and the node is rebuilt", async () => {
+			const reports = {};
+			const tail = (list) => list.filter((key) => key === "w1" || key === "d1" || key === "w2");
+			for (const mode of ["eager", "lazy"]) {
+				api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, silent: true, diagnostics: true });
+				await api.slothlet.api.add("broken", path.join(FIXTURE, "broken"), { id: "broken" });
+				globalThis[BREAK] = mode === "lazy";
+				const deep = api.broken.deep;
+				deep.w1 = 1;
+				Object.defineProperty(deep, "d1", { value: 2, writable: true, enumerable: true, configurable: true });
+				deep.w2 = 3;
+				if (mode === "lazy") await withSuppressedSlothletErrorOutput(() => settled(api.broken.deep));
+				delete globalThis[BREAK];
+				await api.slothlet.api.reload("broken");
+				const loaded = await api.broken.deep;
+				reports[mode] = { listed: Object.keys(loaded) };
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(tail(reports.eager.listed)).toEqual(["w1", "d1", "w2"]);
+		});
+
+		it("lists writes and read-only definitions in the order they were made across a reload by path and a full reload", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const deep = api.holder.deep;
+				deep.u = 1;
+				Object.defineProperty(deep, "ro", { value: 2, writable: false, enumerable: true, configurable: true });
+				Object.defineProperty(deep, "ro2", { value: 3, writable: false, enumerable: true, configurable: true });
+				const before = Object.keys(deep);
+				await api.slothlet.api.reload("holder");
+				const mid = Object.keys(await api.holder.deep);
+				await api.slothlet.api.reload();
+				const listed = Object.keys(await api.holder.deep);
+				reports[mode] = { before, mid, listed };
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			// The kept members list in the order they were made, across a reload by path and a full one, as a
+			// plain object lists them (#1256 round 7).
+			const twin = {};
+			twin.u = 1;
+			Object.defineProperty(twin, "ro", { value: 2, writable: false, enumerable: true, configurable: true });
+			Object.defineProperty(twin, "ro2", { value: 3, writable: false, enumerable: true, configurable: true });
+			const tail = (list) => list.filter((key) => key === "u" || key === "ro" || key === "ro2");
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(tail(reports.eager.before)).toEqual(Object.keys(twin));
+			expect(tail(reports.eager.mid)).toEqual(Object.keys(twin));
+			expect(tail(reports.eager.listed)).toEqual(Object.keys(twin));
+		});
+
+		it("answers a member made through a stand-in for a member of an unloaded node, and lists it", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const inner = api.holder.deep.inner;
+				const defined = outcome(() =>
+					Object.defineProperty(inner, "leaf", { value: 1, writable: true, enumerable: true, configurable: true })
+				);
+				const wrote = outcome(() => {
+					inner.leaf = 2;
+				});
+				const read = inner.leaf;
+				const before = Object.keys(inner);
+				const loaded = await api.holder.deep;
+				const loadedInner = loaded.inner;
+				reports[mode] = { defined, wrote, read, before, listed: Object.keys(loadedInner), leaf: loadedInner.leaf };
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			// A member made through a stand-in for a member of an unloaded node is theirs: it answers and lists
+			// as the plain object they made, before the load as after it (#1256 round 7).
+			const twin = {};
+			Object.defineProperty(twin, "leaf", { value: 1, writable: true, enumerable: true, configurable: true });
+			twin.leaf = 2;
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager).toMatchObject({ defined: "done", wrote: "done", read: 2, before: Object.keys(twin), listed: Object.keys(twin), leaf: 2 });
+		});
+
 		it("runs an accessor's setter before the load and keeps the accessor, as eager mode does", async () => {
 			const reports = {};
 			for (const mode of ["eager", "lazy"]) {
