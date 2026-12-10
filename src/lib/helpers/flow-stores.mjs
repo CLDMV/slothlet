@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T01:32:17-08:00 (1796895137)
+ *	@Last modified time: 2026-12-10T11:38:45-08:00 (1796931525)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -634,9 +634,31 @@ export function copyForRun(slothlet, parentStore) {
  */
 function withSnapshot(record, slothlet, parent) {
 	record.snap = openRunSnapshot(slothlet, parent?.snap ?? null);
-	// The tree an outermost run starts on: the one the calling code answers from now.
-	if (parent === null) record.snap.root = slothlet.api ?? null;
+	// The tree an outermost run starts on: the one the run itself answers from now. Read as the run, not as the calling
+	// code: a partial scope opened inside a run is an outermost run (#1277), and the calling code there answers from the
+	// enclosing run's tree, which the new run neither reads nor is copied from.
+	if (parent === null) record.snap.root = readAsRun(slothlet, record, () => slothlet.api ?? null);
 	return record;
+}
+
+/**
+ * Read `access` as code of the run `record` belongs to (see {@link viewRunRecord}): the instance's copy fields answer
+ * for that run, whichever run's code is running now.
+ * @template T
+ * @param {object} slothlet - The instance object.
+ * @param {object} record - The run's record.
+ * @param {function(): T} access - The read.
+ * @returns {T} What it returns.
+ * @private
+ */
+function readAsRun(slothlet, record, access) {
+	const previous = slothlet._viewRun;
+	slothlet._viewRun = record;
+	try {
+		return access();
+	} finally {
+		slothlet._viewRun = previous;
+	}
 }
 
 /**
