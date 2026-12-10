@@ -2319,6 +2319,8 @@ export class AsyncContextManager {
 	 */
 	runInRunStore(instanceID, runStore, fn) {
 		const held = this.activeStore();
+		// Code that entered the flow by itself (a resource it was handed) is told as outside it: nothing of the flow's is its.
+		if (held !== this.als.getStore()) return fn();
 		const active = this.captureFlow().store;
 		if (!active || active === runStore || storeInstanceID(active) === undefined) return fn();
 		const store = {

@@ -518,7 +518,13 @@ function inRunOf(record, fn, direct = VIEW_TRAP_DEPTH === 0) {
 	const slothlet = record?.owner;
 	if (slothlet === null || slothlet === undefined || record.torn) return fn();
 	const store = record.stores?.[0];
-	if (store === undefined || !direct || OUTER_THROUGH !== 0 || ambientRecord(slothlet) === record) return fn();
+	if (store === undefined || !direct || OUTER_THROUGH !== 0) return fn();
+	// Only code of a run opened under the view's run uses the view for another run's: nothing else (a resource a host
+	// handed code, a run of another lineage) is told apart by its run, and answers as it does.
+	let ambient = ambientRecord(slothlet);
+	if (ambient === record) return fn();
+	while (ambient !== null && ambient !== undefined && ambient !== record) ambient = ambient.parent;
+	if (ambient !== record) return fn();
 	return slothlet.contextManager.runInRunStore(slothlet.instanceID, store, fn);
 }
 
