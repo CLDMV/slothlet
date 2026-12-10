@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T00:40:01-08:00 (1796805601)
+ *	@Last modified time: 2026-12-10T12:32:53-08:00 (1796934773)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5257,7 +5257,12 @@ function runningOutsideFlow(instanceID, owners, making = false) {
 		}
 		return path !== null && ArrayMethods.includes(ownerFiles, path);
 	};
+	// The instances the flow's calls belong to: a leaf of another instance holding the very same file is not the flow's code.
+	const ownerInstances = [slothlet];
+	for (let i = 0; i < owners.length; i++) if (owners[i]?.____slothlet) listPush(ownerInstances, owners[i].____slothlet);
 	const ownsFile = (leaf) => {
+		const home = leaf?.____slothlet;
+		if (home && !ArrayMethods.includes(ownerInstances, home)) return false;
 		const description = describeCall(leaf);
 		return runtime_ownsPath(description.comparablePath) || runtime_ownsPath(description.realComparablePath);
 	};

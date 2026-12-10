@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:00:00-08:00 (1796889600)
+ *	@Last modified time: 2026-12-10T12:32:53-08:00 (1796934773)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -100,6 +100,7 @@ beforeAll(() => {
 		"\t\t\t}, 50);",
 		"\t\t\tout.now = read(() => context.user ?? null);",
 		'\t\t\tout.self = read(() => self.slothlet.metadata.self()?.path?.join(".") ?? null);',
+		'\t\t\tout.caller = read(() => self.slothlet.metadata.caller()?.path?.join(".") ?? null);',
 		"\t\t\t// A lazy node answers with a promise: settled now, so a refusal is never left unhandled.",
 		"\t\t\tout.view = settle(read(() => view.job.who()));",
 		"\t\t\tout.secret = settle(read(() => self.secret.read()));",
@@ -214,10 +215,9 @@ describe.each(FRAMES)("Context > a resource of another run, used by module code 
 			expect(result[`${mode}/live/${run}/${maker}/${entry}:unhandled`]).toBeUndefined();
 			expect(result[`${mode}/live/${run}/${maker}/${entry}`]).toEqual({
 				now: "visitor",
-				// The entering module's own leaf, never the maker's. Through a resource a module's call made, with the
-				// permission system on, `metadata.self()` names the module's root node rather than the leaf (as it does while
-				// the run is still open).
-				self: maker === "host" ? `guest.${entry}` : expect.stringMatching(/^guest(\.|$)/),
+				// The entering module's own leaf and the entering call's own caller (the host, so none), never the maker's.
+				self: `guest.${entry}`,
+				caller: null,
 				view: "visitor",
 				secret: "PERMISSION_DENIED",
 				timer: "visitor",

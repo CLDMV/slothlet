@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:49:02-08:00 (1796111342)
+ *	@Last modified time: 2026-12-10T12:32:53-08:00 (1796934773)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -47,7 +47,9 @@ import {
 	Reflect,
 	Symbol,
 	WeakMap,
-	WeakMapMethods
+	WeakMapMethods,
+	WeakSet,
+	WeakSetMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 
@@ -71,6 +73,25 @@ let isPatchingEnabled = false;
  * @private
  */
 const RESOURCE_PINS = new WeakMap();
+
+/**
+ * The functions `AsyncLocalStorage.snapshot()`, `AsyncLocalStorage.bind()` and a resource's `bind()` returned, which a
+ * module's call hands back as they are (see {@link isResourceHandle}).
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const HANDLES = new WeakSet();
+
+/**
+ * Record a function a snapshot or binding returned.
+ * @param {*} fn - What the snapshot or binding returned.
+ * @returns {*} The same value.
+ * @private
+ */
+function runtime_noteHandle(fn) {
+	if (typeof fn === "function") WeakSetMethods.add(HANDLES, fn);
+	return fn;
+}
 
 /**
  * Whether a snapshot is being taken: Node builds one from `AsyncLocalStorage.bind()`, and the snapshot's own pin is
@@ -179,6 +200,39 @@ const SYNC_BUILTIN_ESM_EXPORTS = runtime_builtin("node:module")?.syncBuiltinESME
 const NODE_RUN_IN_ASYNC_SCOPE = ASYNC_HOOKS?.AsyncResource?.prototype?.runInAsyncScope;
 
 /**
+ * Node's own `AsyncResource`, taken as slothlet loads: every resource, whichever copy of the patch made it, is an
+ * instance of it. Undefined where the platform has no `node:async_hooks`.
+ * @type {Function|undefined}
+ * @private
+ */
+const NODE_ASYNC_RESOURCE = ASYNC_HOOKS?.AsyncResource;
+
+/**
+ * Node's own `util.types.isProxy`, taken as slothlet loads.
+ * @type {function(*): boolean}
+ * @private
+ */
+const IS_PROXY = runtime_builtin("node:util")?.types?.isProxy ?? (() => false);
+
+/**
+ * Whether a value is an async resource, or a function `AsyncLocalStorage.snapshot()`, `AsyncLocalStorage.bind()`,
+ * `AsyncResource.bind()` or a resource's `bind()` returned. A module's call hands such a value back as it is, not as a
+ * stand-in of the module's code: it holds an async context and runs whatever it is given in it, and the patched
+ * `runInAsyncScope` already applies the rule for whose code keeps the context it was made in. A stand-in would run the
+ * code that enters through it as a call of the module that made it.
+ * @param {*} value - The value.
+ * @returns {boolean} True for a resource or a function one of the four returned.
+ * @internal
+ * @example
+ * isResourceHandle(new AsyncResource("job")); // true
+ */
+export function isResourceHandle(value) {
+	if (typeof value === "function") return WeakSetMethods.has(HANDLES, value);
+	if (value === null || typeof value !== "object" || NODE_ASYNC_RESOURCE === undefined || IS_PROXY(value)) return false;
+	return FunctionMethods.call(PrototypeFunctions.Function.hasInstance, NODE_ASYNC_RESOURCE, value);
+}
+
+/**
  * Install a wrapper over `host[name]` and remember it for removal.
  * @param {object} host - The object carrying the function.
  * @param {string} name - Its key.
@@ -241,11 +295,11 @@ function enableAsyncResourcePatching() {
 				isTakingSnapshot = false;
 			}
 			const pinned = layer.active ? runtime_pinNow() : null;
-			if (!pinned) return run;
-			return function runInAsyncScope(fn, ...args) {
+			if (!pinned) return runtime_noteHandle(run);
+			return runtime_noteHandle(function runInAsyncScope(fn, ...args) {
 				if (typeof fn !== "function") return Reflect.apply(run, undefined, concatLists([fn], args));
 				return runtime_armed(fn, () => run(pinned, fn, this, args));
-			};
+			});
 		};
 	});
 	// `AsyncLocalStorage.bind(fn)`: the bound function runs in the captured async context, and as the caller that
@@ -253,7 +307,12 @@ function enableAsyncResourcePatching() {
 	runtime_install(Storage, "bind", (layer) => {
 		const original = layer.below;
 		return function bind(fn, ...rest) {
-			return Reflect.apply(original, this, concatLists([layer.active && !isTakingSnapshot ? pinScopeToCurrentCaller(fn) : fn], rest));
+			const bound = Reflect.apply(
+				original,
+				this,
+				concatLists([layer.active && !isTakingSnapshot ? pinScopeToCurrentCaller(fn) : fn], rest)
+			);
+			return isTakingSnapshot ? bound : runtime_noteHandle(bound);
 		};
 	});
 
@@ -291,6 +350,16 @@ function enableAsyncResourcePatching() {
 				const pinned = isPatchingEnabled ? WeakMapMethods.get(RESOURCE_PINS, this) : undefined;
 				if (!pinned || typeof fn !== "function") return Reflect.apply(belowRun, this, concatLists([fn, thisArg], args));
 				return runtime_armed(fn, () => Reflect.apply(belowRun, this, [pinned, undefined, fn, thisArg, args]));
+			}
+
+			/**
+			 * Bind a function to the resource: Node's own binding, recorded as one a module's call hands back as it is.
+			 * @param {Function} fn - The function.
+			 * @param {*} [thisArg] - The receiver to bind.
+			 * @returns {Function} The bound function.
+			 */
+			bind(fn, thisArg) {
+				return runtime_noteHandle(Reflect.apply(Below.prototype.bind, this, [fn, thisArg]));
 			}
 
 			/**
