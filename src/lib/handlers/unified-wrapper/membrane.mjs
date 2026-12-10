@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-03T03:09:35-08:00 (1796296175)
+ *	@Last modified time: 2026-12-10T12:32:53-08:00 (1796934773)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,6 +34,7 @@ import { isSharedExport } from "#handlers/shared-values";
 import { engineThenOf, ownDerive, ownReaction } from "#helpers/promise-context";
 import { anyRunOpen, declaresPrivate, isRawRunView, rawBehind, rawContent, viewOf } from "#helpers/run-snapshot";
 import { isFunctionSourcePatch } from "#helpers/function-source-context";
+import { isResourceHandle } from "#helpers/async-resource-context";
 import {
 	ArrayMethods,
 	Arrays,
@@ -1149,6 +1150,10 @@ function handOutValue(maker, owner, value) {
 	// A crossing view the module was handed is another module's value: handed on as it is, decided for whoever it
 	// reaches.
 	if (WeakMapMethods.has(CROSSINGS, value)) return value;
+	// An async resource, and a function a snapshot or binding of one returned, is handed out as it is: running code
+	// through it is the patched `runInAsyncScope`'s to decide, by whose code it is, and a stand-in of the module's would
+	// run that code as a call of the module that made the resource.
+	if (isResourceHandle(value)) return value;
 	// A view handed out for a holder not known yet is slothlet's, decided for the holder it reaches (#667).
 	const handedRecord = WeakMapMethods.get(SELF_MEMBER_VIEWS, value);
 	if (handedRecord?.reader === SEALED_SHELL_READER || handedRecord?.reader === PROTOTYPE_HANDLE_READER) return value;
