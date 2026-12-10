@@ -241,15 +241,17 @@ describe.each(CONFIGS)("a nested view's writes, and a view used by any run ($mod
 
 		// A module's own Proxy is read as the view's run reads it (its `has` and `get` traps answer for that run); a change
 		// through its view stays in the run, so its change traps are not called.
-		it.each(vias)("H1: a set, define and delete through the view of run %i ask a module Proxy's traps as that run", (via) =>
-			same(trees, async (views) => {
-				globalThis.r4log = [];
-				const data = views[via].data;
-				data.trapped.k = 2;
-				Object.defineProperty(data.trapped, "d", { value: 1, configurable: true });
-				delete data.trapped.k;
-				return settled(globalThis.r4log, NAMES[via]).asks;
-			})
+		it.each(vias)(
+			"H1: through the view of run %i a module Proxy's has and get asks run as that run, and a set, define and delete stay in the run's copy without calling the Proxy's set, define or delete traps",
+			(via) =>
+				same(trees, async (views) => {
+					globalThis.r4log = [];
+					const data = views[via].data;
+					data.trapped.k = 2;
+					Object.defineProperty(data.trapped, "d", { value: 1, configurable: true });
+					delete data.trapped.k;
+					return settled(globalThis.r4log, NAMES[via]).asks;
+				})
 		);
 
 		it.each(vias)("H1: a define and a delete on a plain object through the view of run %i stay in that run", (via) =>

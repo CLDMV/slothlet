@@ -85,3 +85,29 @@ export function readX() {
 export function useView(view) {
 	return [view.data.who(), view.data.obj.x, view.data.readX()];
 }
+
+export function both() {
+	return [context.who, self.data.obj.x];
+}
+
+export const host = {
+	get both() {
+		return [context.who, self.data.obj.x];
+	},
+	*steps() {
+		yield [context.who, self.data.obj.x];
+	},
+	[Symbol.toPrimitive]() {
+		return JSON.stringify([context.who, self.data.obj.x]);
+	},
+	*[Symbol.iterator]() {
+		yield [context.who, self.data.obj.x];
+	}
+};
+
+export class Probe {
+	static [Symbol.hasInstance]() {
+		globalThis.r5seen = [context.who, self.data.obj.x];
+		return true;
+	}
+}

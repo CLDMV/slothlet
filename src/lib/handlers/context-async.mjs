@@ -2343,7 +2343,21 @@ export class AsyncContextManager {
 		if (held !== this.als.getStore() || held?.[FLOW_OF] !== undefined)
 			return held === undefined ? fn() : this.als.run(pinnedStore(held), fn);
 		const active = this.captureFlow().store;
-		if (!active || active === runStore || storeInstanceID(active) === undefined) return fn();
+		if (!active) {
+			// The host outside any flow (top level, after an await, a timer): the view's run is its, as inside a call, and it
+			// stays the host: no caller, trusted as a call made with no store is.
+			const own = {
+				...runStore,
+				currentWrapper: null,
+				callerWrapper: null,
+				currentCeiling: null,
+				callerCeiling: null,
+				record: null
+			};
+			Objects.defineProperty(own, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+			return this.als.run(own, fn);
+		}
+		if (active === runStore || storeInstanceID(active) === undefined) return fn();
 		const store = {
 			...active,
 			...runStore,
