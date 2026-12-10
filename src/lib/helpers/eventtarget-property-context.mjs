@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T23:49:07-08:00 (1796111347)
+ *	@Last modified time: 2026-12-09T12:35:31-08:00 (1796848531)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -52,6 +52,8 @@
  */
 
 import { AsyncResource } from "#helpers/platform";
+import { isWrapperRegistryProxy } from "#handlers/unified-wrapper";
+import { isSlothletProxy } from "#handlers/framework-internals";
 import { anyAsyncInstance } from "#helpers/flow-stores";
 import { holdForCurrentFlow, pinToCurrentCaller } from "#helpers/caller-pinning";
 import { releaseWhenCollected, stopReleaseWhenCollected } from "#helpers/flow-stores";
@@ -76,7 +78,6 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-import { isSlothletProxy } from "#handlers/framework-internals";
 
 /**
  * Interfaces and the `on*` handler properties patched on each.
@@ -356,10 +357,16 @@ function runtime_patchDiscoveredHandlers() {
 	for (let ofIndex = 0, ofList = Objects.getOwnPropertyNames(globalThis); ofIndex < ofList.length; ofIndex++) {
 		const name = ofList[ofIndex];
 		const value = Objects.getOwnPropertyDescriptor(globalThis, name)?.value;
-		// Slothlet's own Proxies (a function root's `self`, #803) are no interface, and are not read here.
+		// Slothlet's own views are not read here, from any instance: a read through one runs its traps,
+		// and discovery triggers no one's side effects. A view of an instance that has shut down refuses
+		// the read and the load with it (#1250) — the wrapper registry and the framework-view table are
+		// statics of the wrapper class, so a view of any instance is known here, ended or live, and
+		// `isSlothletProxy` answers the marked ones (a function root's `self`, #803). A module's own
+		// Proxy is not slothlet's: it is scanned, as it is on a host without slothlet (#1250 review).
 		if (
 			typeof value !== "function" ||
 			isSlothletProxy(value) ||
+			isWrapperRegistryProxy(value) ||
 			!value.prototype ||
 			!FunctionMethods.call(PrototypeFunctions.Object.isPrototypeOf, base, value.prototype)
 		)

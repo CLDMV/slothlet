@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:29:49-08:00 (1796815789)
+ *	@Last modified time: 2026-12-09T12:35:28-08:00 (1796848528)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -160,6 +160,27 @@ const SNAPSHOT_KINDS = Objects.freeze({
 	weakref: "weak",
 	promise: "promise"
 });
+
+/**
+ * Whether a value is a Proxy the wrapper registry holds — a node's proxy, or a view of a node one of the
+ * framework's own views stands for — or one of the framework's own views of its members (`self.slothlet.*`,
+ * `shutdown`, `destroy`), from any instance: the registry and the framework-view table are statics of the
+ * wrapper class, so an entry outlives the instance it was made for, and both are as answerable in the
+ * browser as on Node.
+ * @param {*} value - The value.
+ * @returns {boolean} True for one of slothlet's own proxies. False before the wrapper class has built, which
+ * is before anything of slothlet's own exists to be registered.
+ * @internal
+ *
+ * @example
+ * if (isWrapperRegistryProxy(value)) return value;
+ */
+export function isWrapperRegistryProxy(value) {
+	return (
+		(isRegisteredProxy !== undefined && isRegisteredProxy(value)) ||
+		(FRAMEWORK_VIEW_TARGETS !== undefined && WeakMapMethods.has(FRAMEWORK_VIEW_TARGETS, value))
+	);
+}
 
 /**
  * Whether a value is a stand-in a lazy node handed out for a member it has not loaded (#653): a change made through
@@ -734,6 +755,7 @@ let isPrototypeHandle,
 	nodeHarborsCode,
 	registeredWrapper,
 	isRegisteredProxy,
+	FRAMEWORK_VIEW_TARGETS,
 	prototypeChain,
 	isPosition,
 	elementAt,
@@ -1236,6 +1258,7 @@ class UnifiedWrapper extends TrapsLayer(
 			implToAdopt = methods.impl.toAdopt;
 			registeredWrapper = methods.values.registeredWrapper;
 			isRegisteredProxy = methods.is.registeredProxy;
+			FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 			isModuleProxy = methods.is.moduleProxy;
 			prototypeChain = methods.prototype.chain;
 			isPosition = methods.is.position;
