@@ -104,7 +104,6 @@ import {
 	forgetFlowStores,
 	INHERIT_COPY,
 	INSTANCE_FIELD,
-	viewRunRecord,
 	newRecord,
 	reparentFlowStores,
 	RUN_COPY,
@@ -2610,8 +2609,9 @@ class Slothlet {
 		// Telling the running store apart can read the instance's fields itself: those reads answer from its own set.
 		if (this.#resolvingCopy) return null;
 		// A view's trap answers for the run the view belongs to (#1277).
-		const viewed = viewRunRecord(this);
-		if (viewed !== null) return viewed;
+		// Read as a field and tested inline: with no view answering (every host path) it costs one comparison.
+		const viewed = this._viewRun;
+		if (viewed !== null && !viewed.torn) return viewed;
 		this.#resolvingCopy = true;
 		try {
 			const contextManager = this.contextManager;

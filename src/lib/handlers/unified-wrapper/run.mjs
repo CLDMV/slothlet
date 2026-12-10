@@ -572,9 +572,9 @@ function forwardedTo(real, call) {
 }
 
 /**
- * The store of the run a view belongs to when code using the view acts for that run, or undefined when it does not: the
- * code running is in a run opened under the view's run (a descendant), and not in it already. Nothing else (a resource a
- * host handed code, a run of another lineage) is told apart by its run, and answers as it does (#1277).
+ * The store of the run a view belongs to when code using the view acts for that run, or undefined when it does not: a view
+ * acts for its own run whoever uses it (an ancestor, a descendant, a sibling, the host), unless the code is in that run
+ * already or the run is over, whose copy may be torn down (#1277).
  * @param {object|null} record - The record of the run the view belongs to.
  * @returns {object|undefined} The store to run in.
  * @private
@@ -585,10 +585,8 @@ function actingStore(record) {
 	const store = record.stores?.[0];
 	// A view's own trap running inside another of the same run's is not code using the view.
 	if (store === undefined || slothlet._viewRun === record) return undefined;
-	let ambient = ambientRecord(slothlet);
-	if (ambient === record) return undefined;
-	while (ambient !== null && ambient !== undefined && ambient !== record) ambient = ambient.parent;
-	return ambient === record ? store : undefined;
+	// Code already in the view's run runs as it is; code of any other run, or the host's, is acting for it.
+	return ambientRecord(slothlet) === record ? undefined : store;
 }
 
 /**
@@ -3740,6 +3738,53 @@ function frontsSharedLive(value) {
 }
 
 /**
+ * The run each function {@link actingFunction} handed out acts for.
+ * @type {WeakMap<Function, object>}
+ * @private
+ */
+const ACTING_FUNCTION_RUNS = new WeakMap();
+
+/**
+ * Each run's functions as {@link actingFunction} handed them out, by the function.
+ * @type {WeakMap<object, WeakMap<Function, Function>>}
+ * @private
+ */
+const ACTING_FUNCTIONS = new WeakMap();
+
+/**
+ * A method read through a run's view under a symbol key, as handed out: called on the view, it runs for the view's run
+ * whoever calls it (see {@link callInRunOf}), as a call through the view does. One that is another run's view's own, read
+ * through by this run's view that forwards to it, is called as that view's own access (see {@link forwardingTo}).
+ * @param {object} record - The record of the run the view belongs to.
+ * @param {Function} fn - The method.
+ * @returns {Function} The method as handed out.
+ * @private
+ */
+function actingFunction(record, fn) {
+	let byFunction = WeakMapMethods.get(ACTING_FUNCTIONS, record);
+	if (byFunction === undefined) {
+		byFunction = new WeakMap();
+		WeakMapMethods.set(ACTING_FUNCTIONS, record, byFunction);
+	}
+	let handed = WeakMapMethods.get(byFunction, fn);
+	if (handed === undefined) {
+		handed = new NativeProxy(fn, {
+			__proto__: null,
+			apply: (target, thisArg, args) =>
+				callInRunOf(record, true, () => {
+					const inner = WeakMapMethods.get(ACTING_FUNCTION_RUNS, target);
+					return inner === undefined
+						? callOnRunView(target, thisArg, args)
+						: forwardingTo(inner, () => callOnRunView(target, thisArg, args));
+				})
+		});
+		WeakMapMethods.set(byFunction, fn, handed);
+		WeakMapMethods.set(ACTING_FUNCTION_RUNS, handed, record);
+	}
+	return handed;
+}
+
+/**
  * A function read through a run's view, as handed out: called with one of the run's views as its receiver, it runs on
  * the node the view reads through, as it would when read off that node.
  * @param {Function} fn - The function.
@@ -4461,6 +4506,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// (named as the framework names the node, by the symbol's text), so the run reads it as an owned key's node (#936).
 				if (member && borrowedHere() && (isApiNode(value) || WeakMapMethods.has(RUN_OF_VIEW, value)))
 					return viewAt(concatLists(parts, [String(prop)]), value, childLocal || WeakSetMethods.has(run.local, value), host);
+				// A symbol-keyed method (`Symbol.toPrimitive`, `Symbol.iterator`) runs for the view's run as a string-keyed one
+				// does, whoever calls it: the language calls it on the view (#1277).
+				if (typeof value === "function" && !host && !runsNoModuleCode(value)) return actingFunction(record, value);
 				return value;
 			}
 			if (atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) return value;
@@ -4618,8 +4666,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const hasInstanceOf = (own) => {
 			if (hasInstance !== null && hasInstance.own === own) return hasInstance.fn;
+			const inner = WeakMapMethods.get(ACTING_FUNCTION_RUNS, own);
+			const answer = (instance) => Reflect.apply(own, real, [instance]);
+			// Called by whoever runs `instanceof`, the class's own answer runs for the view's run (see actingFunction).
 			const fn = (instance) => {
-				if (Reflect.apply(own, real, [instance])) return true;
+				if (callInRunOf(record, !host, () => (inner === undefined ? answer(instance) : forwardingTo(inner, () => answer(instance)))))
+					return true;
 				if (instance === null || (typeof instance !== "object" && typeof instance !== "function")) return false;
 				const prototype = Reflect.get(view, "prototype");
 				// The run's view of the class's own prototype (read as of the run's start) stands for it too.
@@ -4631,6 +4683,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return false;
 			};
 			hasInstance = { own, fn };
+			WeakMapMethods.set(ACTING_FUNCTION_RUNS, fn, record);
 			return fn;
 		};
 		// The prototype the run gave the node, if it gave one.
@@ -5070,7 +5123,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// An outer run's view: the change goes through it, kept by this run. A change the host made on the instance already
 			// (#936) is only kept: the outer view would make it a second time, running a setter again.
 			if (instanceMade && WeakMapMethods.has(RUN_OF_VIEW, real)) {
-				const held = op === "set" ? Reflect.getOwnPropertyDescriptor(real, prop) : undefined;
+				const held = op === "set" ? forwardedTo(real, () => Reflect.getOwnPropertyDescriptor(real, prop)) : undefined;
 				if (held !== undefined && !("value" in held)) return true;
 				return sink(op === "set" ? { op, value: payload } : op === "define" ? { op, descriptor: { __proto__: null, ...payload } } : { op });
 			}
@@ -5078,7 +5131,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const previous = delegatedRunSink;
 				delegatedRunSink = sink;
 				try {
-					return apply(real);
+					// The outer view's own copy-on-write access for this run, not a use of it by this run's code (see takeForward).
+					return forwardedTo(real, () => apply(real));
 				} finally {
 					delegatedRunSink = previous;
 				}
@@ -5243,6 +5297,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const forkedHandOut = (prop, value) => {
 			// A run opened in this one reads through this view and hands out its own views of what it reads (as of its start).
 			if (outerReadAt !== null && outerReadAt.run === run) return value;
+			// A symbol-keyed method runs for the view's run, whoever calls it (see actingFunction).
+			if (typeof prop === "symbol" && typeof value === "function" && !host && !runsNoModuleCode(value))
+				return actingFunction(record, value);
 			if (typeof prop === "string" && value !== null && (typeof value === "function" || typeof value === "object")) {
 				if (!(atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) && isApiNode(value) && !frontsSharedLive(value))
 					return viewAt(concatLists(parts, [prop]), value, local || WeakSetMethods.has(run.local, value), host);
@@ -5523,7 +5580,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// reports it as its reads hand it out, so the definition goes through as one. The node
 							// decides any other definition, as a write at its path.
 							if (!forked() && real !== undefined && descriptor !== null && typeof descriptor === "object" && "value" in descriptor) {
-								const fixed = Reflect.getOwnPropertyDescriptor(real, prop);
+								const fixed = forwardedTo(real, () => Reflect.getOwnPropertyDescriptor(real, prop));
 								if (
 									fixed &&
 									!fixed.configurable &&
@@ -6012,6 +6069,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {*} The value handed out.
 		 */
 		const handOutMember = (prop, value) => {
+			// A symbol-keyed method runs for the view's run, as handOut makes it for a node's (#1277).
+			if (typeof prop === "symbol" && typeof value === "function" && !runsNoModuleCode(value)) return actingFunction(record, value);
 			if (typeof prop !== "string" || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 			if (detached) {
 				// An object with internal state (a `Map`, a `Date`) answers its own methods only as itself.
