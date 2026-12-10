@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:28:56-08:00 (1796880536)
+ *	@Last modified time: 2026-12-09T23:31:47-08:00 (1796887907)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3014,7 +3014,8 @@ function shownMembersUnchanged(cached, members) {
 	if (keys.length !== cached.keys.length) return false;
 	for (let ofIndex = 0; ofIndex < keys.length; ofIndex++) {
 		const key = keys[ofIndex];
-		if (key !== cached.keys[ofIndex] || members[key] !== cached.values[key]) return false;
+		// `Objects.is`, so a member holding NaN compares equal to itself, as the render shows it (#1275).
+		if (key !== cached.keys[ofIndex] || !Objects.is(members[key], cached.values[key])) return false;
 	}
 	return true;
 }
@@ -3201,6 +3202,12 @@ function deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept) {
 	return !wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, targetPath, probePath);
 }
 
+// What `util.inspect` shows for an accessor, as it shows one of a plain object: `[Getter]`, `[Setter]` or
+// `[Getter/Setter]`, without running it. Shared constants, one per form, built on the first ask — the inspect
+// symbol they carry is wired when the layers link, after this module loads — so a member shown by one compares
+// equal across asks, and a node holding it is shown the same object again while its members stand (#1275).
+const ACCESSOR_LABELS = { getterSetter: null, getter: null, setter: null };
+
 /**
  * What `util.inspect` shows for an accessor, as it shows one of a plain object: `[Getter]`, `[Setter]` or
  * `[Getter/Setter]`, without running it.
@@ -3209,7 +3216,12 @@ function deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept) {
  * @private
  */
 function accessorLabel(descriptor) {
-	return inspectLabel(descriptor.get && descriptor.set ? "[Getter/Setter]" : descriptor.get ? "[Getter]" : "[Setter]");
+	if (ACCESSOR_LABELS.getter === null) {
+		ACCESSOR_LABELS.getterSetter = inspectLabel("[Getter/Setter]");
+		ACCESSOR_LABELS.getter = inspectLabel("[Getter]");
+		ACCESSOR_LABELS.setter = inspectLabel("[Setter]");
+	}
+	return descriptor.get && descriptor.set ? ACCESSOR_LABELS.getterSetter : descriptor.get ? ACCESSOR_LABELS.getter : ACCESSOR_LABELS.setter;
 }
 
 /**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:21:15-08:00 (1796851275)
+ *	@Last modified time: 2026-12-09T23:31:47-08:00 (1796887907)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -801,9 +801,11 @@ function rootInspectShown(slothlet, args) {
 		const key = ofList[ofIndex];
 		try {
 			const member = root[key];
-			// A member that is the root itself (`tool.me = tool`, #1060) is shown as the circular reference it is, as plain JS
-			// shows it, rather than inspected again from the top.
-			shown[key] = member === root || member === slothlet.boundApi ? shown : reader ? rootMemberShown(member, args, slothlet) : member;
+			// A member that is the root itself (`tool.me = tool`, #1060) is shown as the root it is: the render has it in
+			// its seen-set already, so it marks the repeat, as plain JS shows it, and an ask of the root again is answered
+			// from the cache (#1275) — where the members object itself would be held by the form that carries it, and no
+			// ask would ever compare equal to the last.
+			shown[key] = member === root || member === slothlet.boundApi ? root : reader ? rootMemberShown(member, args, slothlet) : member;
 		} catch (error) {
 			if (error?.code !== "PERMISSION_DENIED") throw error;
 		}

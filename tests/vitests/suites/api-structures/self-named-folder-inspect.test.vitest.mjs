@@ -159,6 +159,42 @@ describe.each(matrix)("a self-named folder that is its own member — $mode, $ru
 		helper.added = "Q";
 		expect(util.inspect(api.ns.e, { depth: null, sorted: true })).toBe(util.inspect(helper, { depth: null, sorted: true }));
 	});
+
+	it("a member holding NaN reads as itself on the next ask, as the twin's does", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		const { helper } = plainTwin();
+		api.ns.e.x = NaN;
+		helper.x = NaN;
+		// NaN is not equal to itself: a compare by identity would rebuild what the node shows on every ask of it,
+		// and a render that walks the node twice would never find the cycle (#1275).
+		expect(util.inspect(api.ns.e, { depth: null, sorted: true })).toBe(util.inspect(helper, { depth: null, sorted: true }));
+	});
+
+	it("an accessor member shows as its form on the next ask, as the twin's does", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		const { helper } = plainTwin();
+		Object.defineProperty(api.ns.e, "x", { get: () => 1, enumerable: true, configurable: true });
+		Object.defineProperty(helper, "x", { get: () => 1, enumerable: true, configurable: true });
+		// The accessor is shown by its form, never run; the form it shows by is one shared value, so the node
+		// shows the same members again while they stand (#1275).
+		expect(util.inspect(api.ns.e, { depth: null, sorted: true })).toBe(util.inspect(helper, { depth: null, sorted: true }));
+	});
+
+	it("an object node that holds itself and NaN renders as the twin object does", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		api.o = {};
+		api.o.self = api.o;
+		api.o.n = NaN;
+		const node = await api.o;
+		const twin = { n: NaN };
+		twin.self = twin;
+		// The node holds itself, so its render marks the repeat; NaN in its members must not keep the render
+		// from seeing the members it saw before (#1275).
+		expect(util.inspect(node, { depth: null, sorted: true })).toBe(util.inspect(twin, { depth: null, sorted: true }));
+	});
 });
 
 /**
@@ -201,23 +237,31 @@ describe.each(matrix)("a function node whose members name a function's own keys 
 });
 
 describe.each(matrix)("a cycle through a function api root — $mode, $runtime", ({ mode, runtime }) => {
-	it("renders a sync root bounded, with the circular marker", async () => {
-		api = await slothlet({ base: resolve("api_tests/api_test_root_self_member"), mode, runtime, silent: true });
+	it("renders a sync root as plain JS renders the twin function", async () => {
+		api = await slothlet({ base: resolve("api_tests/api_test_root_self_member/api"), mode, runtime, silent: true });
 		api.af = {};
 		api.af.back = api;
 		// The root used to be composed per render without a cycle marker: a root that a member holds again ran
-		// until the stack gave out (#1275).
-		const plain = util.inspect(api, { depth: null });
-		expect(plain).toContain("[Circular *1]");
+		// until the stack gave out (#1275). The markers sit where plain JS puts them: the render opens with the
+		// root's `<ref *1>` (a member holds it again below), and the member that is the root, and the one that
+		// holds it, read as the repeats they are.
+		const plain = util.inspect(api, { depth: null, sorted: true });
+		expect(plain.startsWith("<ref *1> [Function: tool] {")).toBe(true);
+		expect(plain).toContain("af: { back: [Circular *1] }");
+		expect(plain).toContain("me: [Circular *1]");
 		expect(plain.length).toBeLessThan(50000);
 	});
 
-	it("renders an async root bounded, with the circular marker", async () => {
-		api = await slothlet({ base: resolve("api_tests/api_test_root_async_self_member"), mode, runtime, silent: true });
+	it("renders an async root bounded, with the repeats marked", async () => {
+		api = await slothlet({ base: resolve("api_tests/api_test_root_async_self_member/api"), mode, runtime, silent: true });
 		api.af = {};
 		api.af.back = api;
+		// An async root's label and members are composed as base composed them, over a render of its own: the
+		// member holding the root is rendered again there with its `<ref *1>`, and the folder holding it reads
+		// as the repeat it is — bounded, where the composition used to run on (#1275).
 		const plain = util.inspect(api, { depth: null });
-		expect(plain).toContain("[Circular *1]");
+		expect(plain).toContain("<ref *1> [AsyncFunction: root]");
+		expect(plain).toContain("[Circular");
 		expect(plain.length).toBeLessThan(50000);
 	});
 });
