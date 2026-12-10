@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T12:32:53-08:00 (1796934773)
+ *	@Last modified time: 2026-12-10T15:08:00-08:00 (1796944080)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,8 +21,8 @@
  * A resource made by the host, or by a module's call (`job.make()` returning `new AsyncResource(...)`), is later used
  * by another module's code to run a function of its own. That code runs as its own call: it is the leaf it is, with
  * the entering call's caller, under that leaf's rules and no ceiling of the module that made the resource (a resource
- * a module's call returns reaches its holder as it is, not as a stand-in of the module's code). A function the host runs
- * through a resource a module made keeps the pin of the run the resource was made in, whether that run is open or has
+ * a module's call returns reaches its holder as a stand-in of the module's value, apart from its own scope and binding
+ * methods). A function the host runs through a resource a module made keeps the pin of the run the resource was made in, whether that run is open or has
  * returned. Another instance's code entering the resource, even with the very same files, is its own instance's code and
  * reads its own context (see CONTEXT-PROPAGATION.md, "`AsyncLocalStorage.snapshot()`, `bind()` and `AsyncResource` in
  * the live runtime"). The async runtime is the reference where the docs agree: its code enters outside the flow.

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T12:32:53-08:00 (1796934773)
+ *	@Last modified time: 2026-12-10T15:03:00-08:00 (1796943780)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,7 +34,7 @@ import { isSharedExport } from "#handlers/shared-values";
 import { engineThenOf, ownDerive, ownReaction } from "#helpers/promise-context";
 import { anyRunOpen, declaresPrivate, isRawRunView, rawBehind, rawContent, viewOf } from "#helpers/run-snapshot";
 import { isFunctionSourcePatch } from "#helpers/function-source-context";
-import { isResourceHandle } from "#helpers/async-resource-context";
+import { isBrandedResource, isGenuineResourceMethod } from "#helpers/async-resource-context";
 import {
 	ArrayMethods,
 	Arrays,
@@ -1150,10 +1150,6 @@ function handOutValue(maker, owner, value) {
 	// A crossing view the module was handed is another module's value: handed on as it is, decided for whoever it
 	// reaches.
 	if (WeakMapMethods.has(CROSSINGS, value)) return value;
-	// An async resource, and a function a snapshot or binding of one returned, is handed out as it is: running code
-	// through it is the patched `runInAsyncScope`'s to decide, by whose code it is, and a stand-in of the module's would
-	// run that code as a call of the module that made the resource.
-	if (isResourceHandle(value)) return value;
 	// A view handed out for a holder not known yet is slothlet's, decided for the holder it reaches (#667).
 	const handedRecord = WeakMapMethods.get(SELF_MEMBER_VIEWS, value);
 	if (handedRecord?.reader === SEALED_SHELL_READER || handedRecord?.reader === PROTOTYPE_HANDLE_READER) return value;
@@ -2121,6 +2117,47 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 		}
 		return target === original ? Reflect.set(original, prop, value, receiver) : Reflect.set(target, prop, value);
 	};
+	/**
+	 * The scope and binding methods of a resource the patched `AsyncResource` made, as they are read from its stand-in.
+	 * Each runs the patch's own method on the resource itself, not as the module that handed the resource out: whose code
+	 * runs through it is the patched `runInAsyncScope`'s to decide, from the code that enters. Only a member that is, by
+	 * identity, one of those methods is taken (found by descriptors alone, so nothing of the module's runs): a subclass's
+	 * method, an override of one of the names, an own property, a getter or anything added after the hand-out is the
+	 * module's code and goes through the stand-in as any member does.
+	 * @type {WeakMap<Function, Function>|null}
+	 */
+	let resourceMethods = null;
+	const isResource = !isProxy && !isFunction && isBrandedResource(original);
+	/**
+	 * @param {string|symbol} prop - The member read.
+	 * @returns {Function|undefined} The method that runs the patch's own, or undefined for any other member.
+	 */
+	const resourceMember = (prop) => {
+		if (!isResource || typeof prop !== "string") return undefined;
+		for (let holder = original, depth = 0; holder !== null && holder !== undefined && depth < 64; depth++) {
+			if (util.types.isProxy(holder)) return undefined;
+			const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
+			if (!descriptor) {
+				holder = Reflect.getPrototypeOf(holder);
+				continue;
+			}
+			if (!("value" in descriptor) || !isGenuineResourceMethod(original, descriptor.value)) return undefined;
+			const genuine = descriptor.value;
+			resourceMethods ??= new WeakMap();
+			let method = WeakMapMethods.get(resourceMethods, genuine);
+			if (!method) {
+				method = {
+					[prop](...args) {
+						const result = Reflect.apply(genuine, original, args);
+						return result === original ? standIn : result;
+					}
+				}[prop];
+				WeakMapMethods.set(resourceMethods, genuine, method);
+			}
+			return method;
+		}
+		return undefined;
+	};
 	const handler = {
 		apply: (_shadow, thisArg, args) => {
 			const receiver = receiverOf(thisArg);
@@ -2172,6 +2209,8 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			if (own && !own.configurable) sync(prop, reported(own));
 			// A private member the instance inherits from a module's prototype is read as through that prototype.
 			inheritedPrivate(owner.____slothlet, original, prop)?.refusePrivate(prop);
+			const genuineMember = resourceMember(prop);
+			if (genuineMember !== undefined) return genuineMember;
 			const snap = runSnap();
 			if (snap !== null) return fixedValue(prop, slotMethod(read(prop, runReceiver(snap, from), rawContent(snap, original)), null));
 			return fixedValue(prop, slotMethod(read(prop, from), null));
