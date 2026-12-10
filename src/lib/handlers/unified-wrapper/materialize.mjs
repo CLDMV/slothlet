@@ -41,6 +41,7 @@ import {
 	copyList,
 	filterList,
 	listPush,
+	listSplice,
 	Map,
 	MapMethods,
 	mapEntriesToArray,
@@ -1898,15 +1899,29 @@ export function MaterializeLayer(Base) {
 					if (member === undefined) MapMethods.delete(changed, key);
 					else MapMethods.set(changed, key, member);
 				}
-				// The order the members were made in (#1256 round 7): the wrapper holds every kept key where its
-				// op put it, so the wrapper's own key order is the made order. A lazy rebuild lands the kept
-				// members on a fresh node, and the apply needs it to list them interleaved the way eager's
-				// reused node already lists them.
+				// The order the members were made in (#1256 round 7): the node's own seq records — a landed key
+				// carries the seq of the op that created it (see `___noteLandedKey`), a queued change the one
+				// taken when it was queued (see `___queueStandInChange`) — so a member still queued for the load
+				// keeps its place among the ones the node holds. Members of an earlier generation, whose sequence
+				// the load reset, keep the order the node lists them in, ahead of the seq'd ones. A lazy rebuild
+				// lands the kept members on a fresh node, and the apply needs it to list them interleaved the way
+				// eager's reused node already lists them.
 				let made = null;
 				if (own.size !== 0 || changed.size !== 0) {
 					const rank = new Map();
 					const keys = Reflect.ownKeys(this);
 					for (let index = 0; index < keys.length; index++) MapMethods.set(rank, keys[index], index);
+					const seqs = [];
+					const keySeq = this.____slothletInternal.keySeq;
+					if (keySeq != null)
+						for (let index = 0, list = mapEntriesToArray(keySeq); index < list.length; index++) listPush(seqs, list[index]);
+					const pending = this.____slothletInternal.pendingChanges;
+					if (pending)
+						for (let index = 0; index < pending.length; index++)
+							if (pending[index].chain.length === 0 && pending[index].prop !== null && pending[index].prop !== undefined)
+								listPush(seqs, [pending[index].prop, pending[index].seq ?? 0]);
+					ArrayMethods.sort(seqs, (first, second) => first[1] - second[1]);
+					for (let index = 0; index < seqs.length; index++) MapMethods.set(rank, seqs[index][0], keys.length + index);
 					const madeKeys = [];
 					const seen = new Set();
 					for (let index = 0, list = mapEntriesToArray(own); index < list.length; index++) {
@@ -1918,6 +1933,13 @@ export function MaterializeLayer(Base) {
 						if (SetMethods.has(seen, list[index][0])) continue;
 						SetMethods.add(seen, list[index][0]);
 						listPush(madeKeys, list[index][0]);
+					}
+					// A member the queue still holds for the load is one of the made ones too: its op takes the
+					// place its seq gives it among the members the node holds (#1256 round 7).
+					for (let index = 0; index < seqs.length; index++) {
+						if (SetMethods.has(seen, seqs[index][0])) continue;
+						SetMethods.add(seen, seqs[index][0]);
+						listPush(madeKeys, seqs[index][0]);
 					}
 					made = ArrayMethods.sort(
 						madeKeys,
@@ -2033,7 +2055,38 @@ export function MaterializeLayer(Base) {
 					const provided = this.____slothletInternal.memberNames;
 					for (let index = 0; index < writes.made.length; index++) {
 						const key = writes.made[index];
-						if (!hasOwn(this, key)) continue;
+						if (!hasOwn(this, key)) {
+							// A member the queue still holds for this load — one queued before the node was
+							// displaced — is made here, at the place its op takes in the made order, on the fresh
+							// node directly, as the kept members are: the load is running, and a change made while
+							// it runs is what waits on the calls the load is for (#1256 round 7). The rest of the
+							// queue replays once the members are on, in the order it was made.
+							const pending = this.____slothletInternal.pendingChanges;
+							if (pending) {
+								const changeIndex = ArrayMethods.findIndex(
+									pending,
+									(change) => change.chain.length === 0 && change.prop === key && (change.op === "set" || change.op === "defineProperty")
+								);
+								if (changeIndex !== -1) {
+									const change = listSplice(pending, changeIndex, 1)[0];
+									if (change.op === "defineProperty") {
+										Reflect.defineProperty(this, key, change.payload);
+										noteKeptWritability(this, key, change.payload);
+									} else
+										Reflect.defineProperty(this, key, {
+											__proto__: null,
+											value: change.payload,
+											writable: true,
+											enumerable: true,
+											configurable: true
+										});
+									const value = change.op === "defineProperty" ? change.payload.value : change.payload;
+									if (resolveWrapper(value)?.____slothletInternal?.userAssigned !== true)
+										SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
+								}
+							}
+							continue;
+						}
 						if (provided != null && SetMethods.has(provided, key)) continue;
 						const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
 						if (descriptor === undefined || !descriptor.configurable) continue;
