@@ -2318,20 +2318,22 @@ export class AsyncContextManager {
 	 * @internal
 	 */
 	runInRunStore(instanceID, runStore, fn) {
+		const held = this.activeStore();
 		const active = this.captureFlow().store;
 		if (!active || active === runStore || storeInstanceID(active) === undefined) return fn();
-		return this.als.run(
-			{
-				...active,
-				...runStore,
-				currentWrapper: active.currentWrapper,
-				callerWrapper: active.callerWrapper,
-				currentCeiling: active.currentCeiling,
-				callerCeiling: active.callerCeiling,
-				record: active.record
-			},
-			fn
-		);
+		const store = {
+			...active,
+			...runStore,
+			currentWrapper: active.currentWrapper,
+			callerWrapper: active.callerWrapper,
+			currentCeiling: active.currentCeiling,
+			callerCeiling: active.callerCeiling,
+			record: active.record
+		};
+		// The caller's trust is its own: the marker is non-enumerable, so a spread does not carry it.
+		if (held?.[trustedRootOwn.TRUSTED_ROOT] === true)
+			Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+		return this.als.run(store, fn);
 	}
 
 	/**
