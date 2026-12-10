@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T00:14:21-08:00 (1796026461)
+ *	@Last modified time: 2026-12-09T21:28:57-08:00 (1796880537)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,7 +96,7 @@ export function codeLabel(fn) {
  * @param {Function} fn - A function that is not a Proxy.
  * @returns {string} The name, empty when there is none.
  */
-function dataName(fn) {
+export function dataName(fn) {
 	const descriptor = Reflect.getOwnPropertyDescriptor(fn, "name");
 	return typeof descriptor?.value === "string" ? descriptor.value : "";
 }

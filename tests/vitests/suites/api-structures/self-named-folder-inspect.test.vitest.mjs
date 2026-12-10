@@ -38,6 +38,15 @@ afterEach(async () => {
 	api = null;
 });
 
+/**
+ * Loads every member of a node, so a render reads loaded members in lazy mode as eager's does.
+ * @param {object} node - The node to settle.
+ * @returns {Promise<void>} Settled when every member has loaded.
+ */
+async function settled(node) {
+	for (const key of Object.keys(node)) await node[key];
+}
+
 describe.each(matrix)("a self-named folder that is its own member — $mode, $runtime", ({ mode, runtime }) => {
 	it("util.inspect returns and shows the cycle at unlimited depth, with and without colors", async () => {
 		api = await slothlet({ base: API, mode, runtime, silent: true });
@@ -53,5 +62,67 @@ describe.each(matrix)("a self-named folder that is its own member — $mode, $ru
 		// A render that never finds the cycle runs to the stack instead; bounded output fails fast when it does.
 		expect(plain.length).toBeLessThan(50000);
 		expect(colored.length).toBeLessThan(50000);
+	});
+
+	it("prints the self-named cycle with the markers plain JS prints", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		const plain = util.inspect(api, { depth: null });
+		expect(plain).toContain("<ref *1> [Function: helper]");
+		expect(plain).toContain("helper: [Circular *1]");
+	});
+
+	it("prints a member aliased twice in full, as plain JS prints a repeated node", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		// Two members holding the same node are two renders of it: neither is an ancestor of the other, so neither
+		// reads as a cycle, however many times the render has walked the node already (#1275).
+		api.alias1 = api.ns;
+		api.alias2 = api.ns;
+		const plain = util.inspect(api, { depth: null, sorted: true });
+		expect(plain).toMatch(/alias1: \{\s+data: \{ deep: \{ list: \[ 1, 2, 3 \] \} \},\s*e: <ref \*\d+> \[Function: helper\]/);
+		expect(plain).toMatch(/alias2: \{\s+data: \{ deep: \{ list: \[ 1, 2, 3 \] \} \},\s*e: <ref \*\d+> \[Function: helper\]/);
+		expect(plain).not.toContain("alias1: [Circular");
+		expect(plain).not.toContain("alias2: [Circular");
+	});
+
+	it("renders depth and line breaking as the same shape in plain JS does", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		function helper() {
+			return 1;
+		}
+		function other() {
+			return "other";
+		}
+		helper.helper = helper;
+		helper.other = other;
+		// The twin carries what the fixture's members render: the folder's cycle and its data member. Every depth
+		// and breaking option must render the node exactly as it renders the twin (#1275).
+		const twin = { e: helper, data: { deep: { list: [1, 2, 3] } } };
+		for (const options of [
+			{ depth: 0, sorted: true },
+			{ depth: 5, sorted: true },
+			{ depth: null, sorted: true },
+			{ depth: null, sorted: true, breakLength: 40, compact: 3 }
+		]) {
+			expect(util.inspect(api.ns, options)).toBe(util.inspect(twin, options));
+		}
+		// At depth 0 the data member collapses to [Object], as the twin's does.
+		expect(util.inspect(api.ns, { depth: 0, sorted: true })).toContain("data: [Object]");
+	});
+
+	it("a user inspect hook that inspects a sibling prints the sibling in full", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		// The hook's own `util.inspect` is a render of its own: the sibling was walked already in the outer render,
+		// and prints in full here all the same, as its traversal has seen nothing yet (#1275). A function value is
+		// adopted as its impl as it is, so the hook it carries is the one Node meets.
+		const hooked = () => 1;
+		hooked[util.inspect.custom] = () => `hooked ${util.inspect(api.ns.e, { depth: null })}`;
+		api.hooked = hooked;
+		const plain = util.inspect(api, { depth: null });
+		expect(plain).toContain("hooked <ref *1> [Function: helper]");
+		expect(plain).toContain("helper: [Circular *1]");
 	});
 });
