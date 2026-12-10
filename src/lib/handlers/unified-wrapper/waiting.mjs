@@ -22,6 +22,19 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
+
+// TEMP DIAGNOSTIC (round 7 run isolation) — remove before export.
+function r7log(...parts) {
+	if (globalThis.__R7DIAG) process.stdout.write(`R7 ${parts.join(" ")}\n`);
+}
+const r7ids = new WeakMap();
+let r7next = 0;
+function r7id(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return String(value);
+	let id = r7ids.get(value);
+	if (id === undefined) r7ids.set(value, (id = `#${++r7next}`));
+	return id;
+}
 import { handBack, joinClass, joinedRejects, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
@@ -602,6 +615,16 @@ function lockAsStandIn(node, target) {
  * @private
  */
 function makeStandInChange(wrapper, change, replayed, holders) {
+	if (change.prop === "rr")
+		r7log(
+			"makeStandInChange",
+			`wrapper=${r7id(wrapper)}`,
+			`shared=${wrapper.____slothlet === globalThis.__R7SLOTHLET}`,
+			`copy=${globalThis.__R7COPY_SETS?.has(wrapper.____slothlet) === true}`
+			`op=${change.op}`,
+			`chain=${(change.chain ?? []).join(".")}`,
+			`replayed=${replayed}`
+		);
 	let node = wrapper.___createProxy();
 	for (let ofIndex = 0, ofList = change.chain; ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
@@ -609,7 +632,9 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 	}
 	// The node itself, as a module's change through `self` reaches it, rather than the view the walk hands the module
 	// reading: the node's own traps judge the change as the module making it (#625).
+	if (change.prop === "rr") r7log("makeStandInChange walked", `beforeBehind=${r7id(node)}`);
 	node = nodeBehind(node);
+	if (change.prop === "rr") r7log("makeStandInChange walked", `afterBehind=${r7id(node)}`);
 	const { op, prop, payload } = change;
 	// A node further down that has not loaded either takes the change once it has: made on it now, the module's own
 	// members it adopts as it loads would replace what was written (#653).
@@ -679,6 +704,15 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 			prop !== undefined &&
 			!isFrameworkReservedKey(prop);
 		const before = noted ? memberState() : null;
+		if (change.prop === "rr")
+			r7log(
+				"replay apply",
+				`wrapper=${r7id(wrapper)}`,
+				`shared=${wrapper.____slothlet === globalThis.__R7SLOTHLET}`,
+			`copy=${globalThis.__R7COPY_SETS?.has(wrapper.____slothlet) === true}`
+				`node=${r7id(node)}`,
+				`op=${op}`
+			);
 		if (op === "set") node[prop] = payload;
 		else if (op === "defineProperty") Objects.defineProperty(node, prop, payload);
 		else if (op === "deleteProperty") delete node[prop];
@@ -969,9 +1003,11 @@ export function WaitingLayer(Base) {
 				};
 				const changeThroughStandIn = (op, prop, payload) => {
 					assertChange(prop);
+					r7log("changeThroughStandIn", `op=${op}`, `prop=${String(prop)}`, `chain=${propChain.join(".")}`);
 					// A full-isolation run's `self` changing a node that has not loaded yet (see runWrite): checked as above,
 					// and kept in the run's own record instead of being made on the node as it loads.
 					const runSink = takeRunWrite(wrapper, op === "setPrototypeOf" ? null : prop);
+					if (prop === "rr") r7log("changeThroughStandIn runSink", `matched=${runSink !== null}`);
 					if (runSink !== null) {
 						if (op === "set") return runSink({ op: "set", value: unwrapSelfView(payload) });
 						if (op === "defineProperty") return runSink({ op: "define", descriptor: payload });
@@ -1081,6 +1117,7 @@ export function WaitingLayer(Base) {
 				};
 				const waitingHandler = {
 					set(target, prop, value) {
+						if (prop === "deep" || prop === "w1" || prop === "k1") r7log("waitingHandler.set", `prop=${String(prop)}`, `wrapper=${r7id(wrapper)}`);
 						// A stand-in frozen (below) takes no write, as a frozen object takes none: the node will be frozen too.
 						if (Objects.isFrozen(target)) return false;
 						// A callable `then` would make the node awaitable (#571): refused at once, as a loaded node refuses it.
@@ -1121,6 +1158,7 @@ export function WaitingLayer(Base) {
 						return changeThroughStandIn("set", prop, value);
 					},
 					defineProperty(target, prop, descriptor) {
+						if (prop === "rr") r7log("waitingHandler.defineProperty", `wrapper=${r7id(wrapper)}, targetIsTarget=${target === waitingTarget}`, `extensible=${Reflect.isExtensible(target)}`);
 						// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
 						const absorbed = absorbsFrameworkName(target, prop, descriptor);
 						if (absorbed !== undefined) return absorbed;
@@ -2533,19 +2571,13 @@ export function WaitingLayer(Base) {
 				const cached = !unresolved ? MapMethods.get(cache, cacheKey) : undefined;
 				if (cached !== undefined && cached.queue === pending && cached.length === pending.length) return cached;
 				const shadow = { __proto__: null };
-				// A member the wrapper holds (a write that landed, a definition that fixed itself) is its own, as the
-				// fold took it; the scan's members stand as the stand-ins for them, the file the folder composes as
-				// its own module answering nothing until it loads (#571).
-				const wrapperKeys = Reflect.ownKeys(wrapper);
-				for (let index = 0; index < wrapperKeys.length; index++) {
-					const key = wrapperKeys[index];
-					if (isFrameworkReservedKey(key)) continue;
-					const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
-					if (descriptor !== undefined) Reflect.defineProperty(shadow, key, descriptor);
-				}
+				// The scan's members stand as the stand-ins for them, the file the folder composes as its own module
+				// answering nothing until it loads (#571). They are the members the load creates first, and they keep
+				// the places the module gives them (#1256 round 7): everything the reader made before the load follows,
+				// in the order it was made.
 				if (internal.memberNames != null) {
 					for (const name of setValues(internal.memberNames)) {
-						if (internal.soleEntry === name || Objects.hasOwn(shadow, name)) continue;
+						if (internal.soleEntry === name) continue;
 						Reflect.defineProperty(shadow, name, {
 							__proto__: null,
 							value: wrapper.___createWaitingProxy([name]),
@@ -2559,11 +2591,11 @@ export function WaitingLayer(Base) {
 				const held = new Map();
 				const holdsValue = (value) => value !== null && (typeof value === "object" || typeof value === "function");
 				const known = setFrom(Reflect.ownKeys(shadow));
-				// One queued change at a time, with the real operation: what it leaves on the shadow is what the
-				// replay leaves on the node (#1256 round 7). A change the shadow refuses was never queued — the trap
-				// that judged it refused it first — so an operation reaching here always applies. A setter the write
-				// runs on the shadow may make members of its own: they are the shadow's, as the replay's are the
-				// node's, and read from it the same way.
+				// One change at a time, with the real operation: what it leaves on the shadow is what the replay
+				// leaves on the node (#1256 round 7). A change the shadow refuses was never queued — the trap that
+				// judged it refused it first — so an operation reaching here always applies. A setter the write runs
+				// on the shadow may make members of its own: they are the shadow's, as the replay's are the node's,
+				// and read from it the same way.
 				const applyChange = (change) => {
 					const { op, prop, payload } = change;
 					if (op === "set") Reflect.set(shadow, prop, payload, shadow);
@@ -2593,11 +2625,39 @@ export function WaitingLayer(Base) {
 					else MapMethods.delete(held, prop);
 					SetMethods.add(touched, prop);
 				};
+				// The writes and definitions that landed on the wrapper before the load, and the queued changes, in
+				// the order they were made (#1256 round 7): one sequence per node — each landed key carries the seq of
+				// the op that created it (see ___noteLandedKey), each queued change the one taken when it was queued
+				// (see ___queueStandInChange). A key the scan holds too is the member that write or definition
+				// changed: it keeps its place in the scan, as the load keeps it; anything else is made where its op
+				// puts it, as plain JavaScript makes it.
+				const events = [];
+				const keySeq = internal.keySeq;
+				if (keySeq != null) {
+					for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
+						const key = keys[index];
+						if (isFrameworkReservedKey(key)) continue;
+						const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+						if (descriptor === undefined) continue;
+						listPush(events, { seq: MapMethods.get(keySeq, key) ?? -1, landed: true, key, descriptor });
+					}
+				}
 				for (let index = 0; index < pending.length; index++) {
 					const change = pending[index];
 					if ((change.chain ?? []).length !== 0) continue;
 					if (reader !== null && change.by !== reader) continue;
-					applyChange(change);
+					listPush(events, { seq: change.seq ?? -1, landed: false, change });
+				}
+				// Both records were made in seq order, so a stable sort keeps the order they were made in within one.
+				events.sort((first, second) => first.seq - second.seq);
+				if (globalThis.__R7SEQ)
+					process.stdout.write(
+						`R7SEQ shadow events=${events.map((e) => (e.landed ? `L${String(e.key)}:${e.seq}` : `Q${String(e.change.prop)}:${e.seq}`)).join(",")} order=${Reflect.ownKeys(shadow).map(String).join(",")}\n`
+					);
+				for (let index = 0; index < events.length; index++) {
+					const event = events[index];
+					if (event.landed) applyChange({ op: "defineProperty", prop: event.key, payload: event.descriptor });
+					else applyChange(event.change);
 				}
 				const view = { __proto__: null, queue: pending, length: pending.length, shadow, touched, held };
 				if (!unresolved) MapMethods.set(cache, cacheKey, view);
@@ -2706,8 +2766,27 @@ export function WaitingLayer(Base) {
 			___queueStandInChange(change) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/waiting", import.meta.url);
 				const wrapper = this;
+				if (change.prop === "rr")
+					r7log(
+						"queueStandInChange",
+						`prop=${String(change.prop)}`,
+						`op=${change.op}`,
+						`chain=${(change.chain ?? []).join(".")}`,
+						`wrapper=${r7id(wrapper)}`,
+						`shared=${wrapper.____slothlet === globalThis.__R7SLOTHLET}`,
+						`path=${(() => { try { return standInPath(wrapper, []); } catch { return "?"; } })()}`,
+						`copy=${globalThis.__R7COPY_SETS?.has(wrapper.____slothlet) === true}`,
+						`pending=${wrapper.____slothletInternal.pendingChanges?.length ?? 0}`
+					);
 				if (!wrapper.____slothletInternal.pendingChanges) wrapper.____slothletInternal.pendingChanges = [];
 				const captured = wrapper.___captureChange(change);
+				// The order the change was made in, in one sequence per node beside the writes and definitions that
+				// landed on the wrapper before the load (#1256 round 7): the shadow's seed order and the load's
+				// adoption order merge the two records by it.
+				const seq = wrapper.____slothletInternal.changeSeq ?? 0;
+				wrapper.____slothletInternal.changeSeq = seq + 1;
+				captured.seq = seq;
+				if (globalThis.__R7SEQ) process.stdout.write(`R7SEQ queued ${String(change.prop)} seq=${seq}\n`);
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.
 				if (replayHolders) captured.holders = replayHolders;
 				// A change made while calls through stand-ins of unloaded nodes are still waiting applies once they have
@@ -2724,6 +2803,31 @@ export function WaitingLayer(Base) {
 				if (!WeakMapMethods.has(PENDING_CHANGES, wrapper.____slothlet))
 					WeakMapMethods.set(PENDING_CHANGES, wrapper.____slothlet, new Set());
 				SetMethods.add(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
+			}
+
+			/**
+			 * Note a write or definition that landed on this node's wrapper while it had not loaded yet (#1256 round 7):
+			 * the key carries the order it was made in, the same one-per-node sequence the queued changes take (see
+			 * {@link WaitingLayer.___queueStandInChange}) — the seq of the op that created it. A write to a key the
+			 * wrapper holds does not move it, as in plain JavaScript: only the op that created the key stamps it. A
+			 * removal queued for the load that this op lands behind (see the set and define traps) takes the key off
+			 * first, so the op that puts it back stamps the new order.
+			 * @param {string|symbol} prop - The member that landed.
+			 * @param {boolean} [again=false] - Whether the op created the key, or re-created one the wrapper held
+			 *   (a removal queued for the load landed behind it): the key takes this op's order. `false` for a write
+			 *   to a key the wrapper held, which moves nothing.
+			 * @returns {void}
+			 * @private
+			 */
+			___noteLandedKey(prop, again = false) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/waiting", import.meta.url);
+				const internal = this.____slothletInternal;
+				if (internal.mode !== "lazy" || internal.state.materialized) return;
+				if (!again && hasOwn(this, prop)) return;
+				const seq = internal.changeSeq ?? 0;
+				internal.changeSeq = seq + 1;
+				(internal.keySeq ??= new Map()).set(prop, seq);
+				if (globalThis.__R7SEQ) process.stdout.write(`R7SEQ landed ${String(prop)} seq=${seq}\n`);
 			}
 
 			/**

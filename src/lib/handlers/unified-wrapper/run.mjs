@@ -254,6 +254,19 @@ const runShared = {
 	RUN_WRITE: null
 };
 
+// TEMP DIAGNOSTIC (round 7 run isolation) — remove before export.
+function r7log(...parts) {
+	if (globalThis.__R7DIAG) process.stdout.write(`R7 ${parts.join(" ")}\n`);
+}
+const r7ids = new WeakMap();
+let r7next = 0;
+function r7id(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return String(value);
+	let id = r7ids.get(value);
+	if (id === undefined) r7ids.set(value, (id = `#${++r7next}`));
+	return id;
+}
+
 /**
  * Make a change through a node of the api for a full-isolation run's `self`: the node's own trap decides it, and a
  * change it lets through is handed to `sink` instead of being made on the node.
@@ -267,6 +280,7 @@ const runShared = {
  * @internal
  */
 function runWrite(node, prop, sink, change) {
+	r7log("runWrite", `nodeProxy=${util.types.isProxy(node)}`, `prop=${String(prop)}`);
 	const previous = runShared.RUN_WRITE;
 	runShared.RUN_WRITE = { node, prop, sink };
 	try {
@@ -4494,6 +4508,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				: !forked() && borrowedHere() && hostWritesHere();
 		const handOut = (prop, value, childLocal) => {
 			const member = value !== null && (typeof value === "object" || typeof value === "function");
+			if (member && (prop === "holder" || prop === "deep"))
+				r7log(
+					"handOut",
+					`prop=${String(prop)}`,
+					`proxy=${util.types.isProxy(value)}`,
+					`apiNode=${isApiNode(value)}`,
+					`runOfView=${WeakMapMethods.has(RUN_OF_VIEW, value)}`,
+					`snap=${snap !== null}`,
+					`childLocal=${childLocal}`,
+					`snapStandin=${snap !== null && isLazyStandIn(unwrapSelfView(value))}`,
+					`fn=${typeof value === "function"}`
+				);
 			// The framework's own root members (the namespace, `shutdown`, `destroy`) are handed out as the run's views of
 			// them, so a change made to one, or below one, stays in the run.
 			if (atRoot && member && typeof prop === "string" && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) {
@@ -4544,7 +4570,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// the host's change through api does, and is made on the run's as well.
 					if (host && typeof prop === "string" && !isApiNode(value) && !WeakMapMethods.has(RUN_OF_VIEW, value) && hostOfBorrowed(prop))
 						return borrowedHostProxy(slothlet, value, parts.length === 0 ? prop : parts[0]);
-					if (viewed !== value) return viewed;
+					if (viewed !== value) {
+						if (prop === "holder" || prop === "deep") r7log("handOut->runProxyView wrapped", String(prop));
+						return viewed;
+					}
 				}
 			}
 			// A stand-in for a node not loaded yet is the run's view of it too, so what it settles with is read through the
@@ -4554,6 +4583,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				isApiNode(value) ||
 				(snap !== null && !childLocal && isLazyStandIn(unwrapSelfView(value)))
 			) {
+				if (prop === "holder" || prop === "deep") r7log("handOut->viewAt wrapped", String(prop));
 				return viewAt(concatLists(parts, [prop]), value, childLocal || WeakSetMethods.has(run.local, value), host);
 			}
 
@@ -5006,6 +5036,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const change = (op, prop, payload) => {
+			r7log("viewChange", `op=${op}`, `prop=${String(prop)}`, `parts=${parts.join(".")}`, `realProxy=${real !== undefined && util.types.isProxy(real)}`, `realUndef=${real === undefined}`, `forked=${forked()}`);
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)
@@ -5090,7 +5121,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: op === "define"
 						? Reflect.defineProperty(target, prop, payload)
 						: Reflect.deleteProperty(target, prop);
-			if (forked()) return apply(current());
+			if (forked()) {
+				const node = current();
+				return apply(node);
+			}
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) return apply(real);
 			// A setter the module's object holds runs with the view as `this`, so what it writes stays in the run.
@@ -5295,6 +5329,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {*} The value handed out.
 		 */
 		const forkedHandOut = (prop, value) => {
+			if (prop === "holder" || prop === "deep")
+				r7log(
+					"forkedHandOut",
+					`prop=${String(prop)}`,
+					`id=${r7id(value)}`,
+					`proxy=${util.types.isProxy(value)}`,
+					`apiNode=${isApiNode(value)}`,
+					`sharedLive=${typeof value === "object" && value !== null ? frontsSharedLive(value) : "?"}`,
+					`snap=${snap !== null}`,
+					`local=${local}`,
+					`outerRead=${outerReadAt !== null}`
+				);
 			// A run opened in this one reads through this view and hands out its own views of what it reads (as of its start).
 			if (outerReadAt !== null && outerReadAt.run === run) return value;
 			// A symbol-keyed method runs for the view's run, whoever calls it (see actingFunction).

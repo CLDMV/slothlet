@@ -321,20 +321,70 @@ let built = false;
  * @private
  */
 function replayStandInChanges(wrapper, generation) {
-	const pending = wrapper.____slothletInternal.pendingChanges;
-	if (!pending) return;
-	const ready = filterList(pending, (change) => change.after == null || change.after.settled);
-	if (ready.length === pending.length) {
-		wrapper.____slothletInternal.pendingChanges = null;
-		WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet) == null
-			? undefined
-			: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
-	} else {
-		wrapper.____slothletInternal.pendingChanges = filterList(pending, (change) => change.after != null && !change.after.settled);
+	const internal = wrapper.____slothletInternal;
+	const pending = internal.pendingChanges;
+	// The order the load leaves (#1256 round 7): the members the module provides keep the places the module gave
+	// them (the adoption keeps a member a landed write changed in its place); the keys the writes and definitions
+	// landed on the wrapper before the load, and the changes the queue holds, follow in the order they were made —
+	// one sequence per node (see ___queueStandInChange and ___noteLandedKey). A key the load provides too is the
+	// member that write or definition changed: it keeps its place, as eager mode's does.
+	const events = [];
+	const keySeq = internal.keySeq;
+	if (keySeq != null) {
+		const provided = internal.memberNames;
+		for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
+			const key = keys[index];
+			if (isFrameworkReservedKey(key)) continue;
+			if (provided != null && SetMethods.has(provided, key)) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+			if (descriptor === undefined || !descriptor.configurable) continue;
+			listPush(events, { seq: MapMethods.get(keySeq, key) ?? -1, landed: true, prop: key, descriptor });
+			Reflect.deleteProperty(wrapper, key);
+		}
 	}
-	for (let i = 0; i < ready.length; i++) {
-		wrapper.___makeQueuedChange(ready[i], generation);
+	if (!pending && events.length === 0) {
+		internal.changeSeq = 0;
+		internal.keySeq = null;
+		return;
 	}
+	const ready = pending === null ? [] : filterList(pending, (change) => change.after == null || change.after.settled);
+	if (pending !== null) {
+		if (ready.length === pending.length) {
+			internal.pendingChanges = null;
+			WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet) == null
+				? undefined
+				: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
+		} else {
+			internal.pendingChanges = filterList(pending, (change) => change.after != null && !change.after.settled);
+		}
+	}
+	// Both records were made in seq order, so the merge by seq keeps the order they were made in within one.
+	const ordered = [];
+	let landedIndex = 0;
+	let changeIndex = 0;
+	while (landedIndex < events.length || changeIndex < ready.length) {
+		const landed = landedIndex < events.length ? events[landedIndex] : null;
+		const change = changeIndex < ready.length ? ready[changeIndex] : null;
+		if (change === null || (landed !== null && landed.seq <= change.seq)) {
+			listPush(ordered, landed);
+			landedIndex++;
+		} else {
+			listPush(ordered, change);
+			changeIndex++;
+		}
+	}
+	for (let i = 0; i < ordered.length; i++) {
+		const event = ordered[i];
+		if (event.landed) Reflect.defineProperty(wrapper, event.prop, event.descriptor);
+		else wrapper.___makeQueuedChange(event, generation);
+	}
+	// The node has loaded: its keys are in their places, and the sequence starts over for what it takes from here.
+	internal.changeSeq = 0;
+	internal.keySeq = null;
+	if (globalThis.__R7SEQ)
+		process.stdout.write(
+			`R7SEQ replay events=${events.map((e) => (e.landed ? `L${String(e.prop)}:${e.seq}` : `Q${String(e.prop)}:${e.seq}`)).join(",")} ordered=${ordered.map((e) => (e.landed ? `L${String(e.prop)}:${e.seq}` : `Q${String(e.prop)}:${e.seq}`)).join(",")}\n`
+		);
 }
 
 /**
@@ -1711,8 +1761,11 @@ export function MaterializeLayer(Base) {
 				releaseLeafFileRefs(this);
 				// A discarded wrapper never loads, so it stops counting toward the materialization total (#588).
 				this.___trackLazyLoad("discard");
-				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653).
+				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653). The
+				// order they carried goes with them too (#1256 round 7).
 				this.____slothletInternal.pendingChanges = null;
+				this.____slothletInternal.changeSeq = 0;
+				this.____slothletInternal.keySeq = null;
 				WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
 					? undefined
 					: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
@@ -2536,6 +2589,15 @@ export function MaterializeLayer(Base) {
 							const queued = displaced.____slothletInternal.pendingChanges;
 							if (queued != null && !displaced.____slothletInternal.state.inFlight) {
 								displaced.____slothletInternal.pendingChanges = null;
+								displaced.____slothletInternal.changeSeq = 0;
+								displaced.____slothletInternal.keySeq = null;
+								// The order they were made in was the displaced node's; on the node built in its place
+								// they take the order this one's records leave, stamped fresh (#1256 round 7).
+								for (let ofIndex = 0; ofIndex < queued.length; ofIndex++) {
+									const seq = replacing.____slothletInternal.changeSeq ?? 0;
+									replacing.____slothletInternal.changeSeq = seq + 1;
+									queued[ofIndex].seq = seq;
+								}
 								replacing.____slothletInternal.pendingChanges = queued;
 								if (replacing.____slothletInternal.state.materialized)
 									replayStandInChanges(replacing, replacing.____slothletInternal.changeGeneration);

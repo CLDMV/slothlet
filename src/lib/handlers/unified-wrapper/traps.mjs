@@ -25,6 +25,19 @@ import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper"
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
+
+// TEMP DIAGNOSTIC (round 7 run isolation) — remove before export.
+function r7log(...parts) {
+	if (globalThis.__R7DIAG) process.stdout.write(`R7 ${parts.join(" ")}\n`);
+}
+const r7ids = new WeakMap();
+let r7next = 0;
+function r7id(value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return String(value);
+	let id = r7ids.get(value);
+	if (id === undefined) r7ids.set(value, (id = `#${++r7next}`));
+	return id;
+}
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
@@ -3912,7 +3925,13 @@ export function TrapsLayer(Base) {
 								for (let ofIndex = 0; ofIndex < uw_shadowKeys.length; ofIndex++) {
 									const uw_prop = uw_shadowKeys[ofIndex];
 									if (SetMethods.has(keys, uw_prop)) continue;
-									if (hasOwn(wrapper, uw_prop)) continue;
+									if (hasOwn(wrapper, uw_prop)) {
+										// A key the wrapper holds lists where the queue's sequence puts it (#1256 round 7) —
+										// the shadow holds it there — when it is enumerable; a non-enumerable one keeps the
+										// wrapper's own listing below.
+										const uw_landed = Objects.getOwnPropertyDescriptor(wrapper, uw_prop);
+										if (uw_landed === undefined || !uw_landed.enumerable) continue;
+									}
 									if (uw_memberNames !== null && SetMethods.has(uw_memberNames, uw_prop) && !scanNameUnlisted(uw_prop)) continue;
 									SetMethods.add(keys, uw_prop);
 								}
@@ -4039,6 +4058,7 @@ export function TrapsLayer(Base) {
 				 * Allows attaching properties directly to callable proxies.
 				 */
 				const setTrap = (target, prop, value) => {
+				if (prop === "w1" || prop === "k1" || prop === "rr") r7log("setTrap entry", `prop=${String(prop)}`, `wrapper=${r7id(wrapper)}`, `materialized=${wrapper.____slothletInternal.state.materialized}`);
 					// A member written can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 					wrapper.____slothlet._bumpFrontEpoch();
 					// A view `self` handed out stands for its node: the node is what is stored (#625).
@@ -4060,6 +4080,7 @@ export function TrapsLayer(Base) {
 					// the member the module holds is there to be written over. A write that queues instead — one a
 					// queued definition stands behind (#1256) — takes its place behind the definition in the order
 					// made, and the deletion stays queued ahead of both, for the replay to make in order.
+					let droppedDelete = false;
 					if (
 						wrapper.____slothletInternal.mode === "lazy" &&
 						!wrapper.____slothletInternal.state.materialized &&
@@ -4068,6 +4089,7 @@ export function TrapsLayer(Base) {
 					) {
 						SetMethods.add((wrapper.____slothletInternal.writtenAfterDelete ??= new Set()), prop);
 						wrapper.___dropQueuedChange("deleteProperty", prop);
+						droppedDelete = true;
 					}
 					// A node of a run's tree changes values the instance's tree shares: what it writes stays on the node itself.
 					const runTreeNode = inRunTree(wrapper);
@@ -4368,6 +4390,19 @@ export function TrapsLayer(Base) {
 						// a version dispatcher's traps — mirrors ___adoptImplChildren's proxy skip).
 						const inBuild = wrapper.____slothlet.____buildDepth > 0;
 						const stored = inBuild ? value : wrapper.___wrapOnSet(prop, value);
+						// The key's place (#1256 round 7): a removal of the member queued for the load, which this write
+						// lands behind (dropped above), ends as the written one — the write re-creates the key where it
+						// lands, as the plain object does, and the op that puts it back takes the new order (see
+						// ___noteLandedKey).
+						const wasKeyThere = hasOwn(wrapper, prop);
+						let movedKey = false;
+						if (droppedDelete && wasKeyThere) {
+							const heldHere = Objects.getOwnPropertyDescriptor(wrapper, prop);
+							if (heldHere !== undefined && heldHere.configurable) {
+								Reflect.deleteProperty(wrapper, prop);
+								movedKey = true;
+							}
+						}
 						// A member defined `configurable: false` keeps its attributes: a writable one takes the new value where it
 						// stands, a read-only one refuses the write, as on an object (#936).
 						const fixedHere = Objects.getOwnPropertyDescriptor(wrapper, prop);
@@ -4382,6 +4417,8 @@ export function TrapsLayer(Base) {
 								enumerable: true,
 								configurable: true
 							});
+						// The key carries the order the op that created it was made in (#1256 round 7).
+						wrapper.___noteLandedKey(prop, movedKey || !wasKeyThere);
 						if (runTreeNode) markRunTreeHeld(wrapper, prop);
 						// Remember a genuine user assignment by key, so adopting a (re)materialized impl never mistakes
 						// it for a stale module child and clears it (#543). Build-time scaffolding is not recorded.
@@ -5203,6 +5240,16 @@ export function TrapsLayer(Base) {
 									Objects.defineProperty(folded, prop, queued);
 									if (!canDefine(folded, prop, descriptor)) return false;
 								}
+								if (prop === "rr")
+									r7log(
+										"traps define queue",
+										`wrapper=${r7id(wrapper)}`,
+										`shared=${wrapper.____slothlet === globalThis.__R7SLOTHLET}`,
+										`path=${internal.apiPath}`,
+										`copy=${globalThis.__R7COPY_SETS?.has(wrapper.____slothlet) === true}`,
+										`inFlight=${internal.state.inFlight}`,
+										`materialized=${internal.state.materialized}`
+									);
 								wrapper.___queueStandInChange({ chain: [], op: "defineProperty", prop, payload: descriptor });
 								// A removal of the member queued before the definition lists it where the definition put
 								// it — after the scan's members — as the replay of the queue leaves it on the loaded
@@ -5267,8 +5314,29 @@ export function TrapsLayer(Base) {
 							// node's own store keeps every member read-only, so what was asked for is remembered beside it.
 							const wasData = hasOwn(wrapper, prop) && "value" in Reflect.getOwnPropertyDescriptor(wrapper, prop);
 							const wasWritable = wasData && reportsWritable(wrapper, prop);
+							// The key's place (#1256 round 7): a removal of the member queued for the load, which this
+							// definition lands behind, ends as the defined one — the definition re-creates the key where
+							// it lands, as the plain object does, and the op that puts it back takes the new order (see
+							// ___noteLandedKey). The queued removal is dropped once the definition has landed.
+							const wasKeyThere = hasOwn(wrapper, prop);
+							const queuedDeleteHere =
+								internal.mode === "lazy" && !internal.state.materialized && hasQueuedDelete(prop) && wasKeyThere;
+							let movedKey = false;
+							let movedDescriptor = null;
+							if (queuedDeleteHere) {
+								const heldHere = Objects.getOwnPropertyDescriptor(wrapper, prop);
+								if (heldHere === undefined || !heldHere.configurable) movedKey = false;
+								else {
+									movedDescriptor = heldHere;
+									Reflect.deleteProperty(wrapper, prop);
+									movedKey = true;
+								}
+							}
 							if (bindsTarget) Reflect.defineProperty(target, prop, shellDescriptor);
-							if (!Reflect.defineProperty(wrapper, prop, descriptor)) return false;
+							if (!Reflect.defineProperty(wrapper, prop, descriptor)) {
+								if (movedKey) Reflect.defineProperty(wrapper, prop, movedDescriptor);
+								return false;
+							}
 							// A deletion of the member queued for the load is behind this definition, which lands
 							// at once: the member ends as the defined one, as on the plain object (#653), and — a
 							// deletion having come before it — lists where the definition put it (#1249 review).
@@ -5276,6 +5344,8 @@ export function TrapsLayer(Base) {
 								SetMethods.add((internal.writtenAfterDelete ??= new Set()), prop);
 								wrapper.___dropQueuedChange("deleteProperty", prop);
 							}
+							// The key carries the order the op that created it was made in (#1256 round 7).
+							wrapper.___noteLandedKey(prop, movedKey || !wasKeyThere);
 							const isAccessor = "get" in descriptor || "set" in descriptor;
 							const staysWritable = !isAccessor && ("writable" in descriptor ? descriptor.writable === true : wasWritable);
 							if (isAccessor || staysWritable) {
