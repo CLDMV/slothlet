@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:48-08:00 (1795869108)
+ *	@Last modified time: 2026-12-09T18:17:14-08:00 (1796869034)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -236,5 +236,113 @@ describe("coverage:file loading the index", () => {
 		await expect(loadIndex({ root, fetchImpl: stubFetch({ body: { version: 1 } }).fetchImpl })).rejects.toThrow(
 			/not a version 1 coverage index/
 		);
+	});
+});
+
+/**
+ * A version 2 index: function granularity, paths table. `files[src][fn]` holds indexes into `tests`.
+ * @returns {any}
+ */
+const v2Fixture = () => ({
+	version: 2,
+	commit: FIXTURE_COMMIT,
+	granularity: "function",
+	paths: "table",
+	tests: [
+		"tests/vitests/suites/modules/coverage-gaps.test.vitest.mjs",
+		"tests/vitests/suites/modules/sort.test.vitest.mjs",
+		"tests/vitests/suites/rules/rule-coverage.test.vitest.mjs"
+	],
+	files: {
+		"src/lib/helpers/module-sort.mjs": { sortModules: [1], defaultModuleComparator: [0, 1] },
+		"src/lib/helpers/segments.mjs": { "join@12": [2], "join@40": [1], segmentsOf: [] }
+	}
+});
+
+describe("coverage:file version 2 index (function granularity, paths table)", () => {
+	it("resolves the table indexes to sorted unique test paths, for the file and for one function", () => {
+		expect(lookupTests(v2Fixture(), "src/lib/helpers/module-sort.mjs")).toEqual({
+			tests: ["tests/vitests/suites/modules/coverage-gaps.test.vitest.mjs", "tests/vitests/suites/modules/sort.test.vitest.mjs"],
+			functions: ["sortModules", "defaultModuleComparator"]
+		});
+		expect(lookupTests(v2Fixture(), "src/lib/helpers/module-sort.mjs", "sortModules").tests).toEqual([
+			"tests/vitests/suites/modules/sort.test.vitest.mjs"
+		]);
+	});
+
+	it("matches a bare repeated name against every name@line entry, and returns none for an unreached function", () => {
+		expect(lookupTests(v2Fixture(), "src/lib/helpers/segments.mjs", "join")).toEqual({
+			tests: ["tests/vitests/suites/modules/sort.test.vitest.mjs", "tests/vitests/suites/rules/rule-coverage.test.vitest.mjs"],
+			functions: ["join@12", "join@40"]
+		});
+		expect(lookupTests(v2Fixture(), "src/lib/helpers/segments.mjs", "segmentsOf")).toEqual({ tests: [], functions: ["segmentsOf"] });
+	});
+
+	it("keeps the Known: list in the error for a missing function, and the not-indexed error for a missing file", () => {
+		expect(() => lookupTests(v2Fixture(), "src/lib/helpers/module-sort.mjs", "nope")).toThrow(
+			/has no function "nope" in the index\. Known: sortModules, defaultModuleComparator/
+		);
+		expect(() => lookupTests(v2Fixture(), "src/lib/helpers/config.mjs")).toThrow(/is not in the coverage index/);
+	});
+
+	it("reads a file-granularity index, which has one list per file and no functions", () => {
+		const index = { version: 2, granularity: "file", paths: "table", tests: v2Fixture().tests, files: { "src/a.mjs": [0, 2] } };
+		expect(lookupTests(index, "src/a.mjs")).toEqual({
+			tests: ["tests/vitests/suites/modules/coverage-gaps.test.vitest.mjs", "tests/vitests/suites/rules/rule-coverage.test.vitest.mjs"],
+			functions: []
+		});
+		expect(() => lookupTests(index, "src/a.mjs", "run")).toThrow(/has no function "run" in the index\. Known: \(none\)/);
+	});
+
+	it("loads a version 2 index from --index, through the runner's reader", async () => {
+		const root = makeTestTmpDirSync("coverage-file");
+		try {
+			const file = path.join(root, "index.json");
+			fs.writeFileSync(file, JSON.stringify(v2Fixture()));
+			const { index, source } = await loadIndex({ index: file });
+			expect(source).toBe(file);
+			expect(lookupTests(index, "src/lib/helpers/module-sort.mjs", "defaultModuleComparator").tests).toHaveLength(2);
+			fs.writeFileSync(file, JSON.stringify({ ...v2Fixture(), tests: undefined }));
+			await expect(loadIndex({ index: file })).rejects.toThrow(/has no tests table/);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("coverage:file shape check of a fetched index", () => {
+	it("accepts a valid version 2 index and returns it", () => {
+		const index = v2Fixture();
+		expect(validateIndex(index, "x.json")).toBe(index);
+		expect(validateIndex({ ...index, granularity: "file", paths: "full" }, "x.json").granularity).toBe("file");
+	});
+
+	it("refuses a malformed version 2 index", () => {
+		const bad = [
+			{ ...v2Fixture(), files: null },
+			{ ...v2Fixture(), files: [] },
+			{ ...v2Fixture(), tests: undefined },
+			{ ...v2Fixture(), tests: "nope" },
+			{ ...v2Fixture(), paths: undefined },
+			{ ...v2Fixture(), granularity: undefined },
+			{ ...v2Fixture(), version: 3 }
+		];
+		for (const index of bad) expect(() => validateIndex(index, "x.json")).toThrow(CoverageFileError);
+	});
+
+	it("refuses an unknown granularity or paths mode", () => {
+		expect(() => validateIndex({ ...v2Fixture(), granularity: "line" }, "x.json")).toThrow(/x\.json is not a version 1 coverage index/);
+		expect(() => validateIndex({ ...v2Fixture(), paths: "zip" }, "x.json")).toThrow(CoverageFileError);
+	});
+
+	it("applies the check to the published index", async () => {
+		const ok = await loadIndex({ root: makeTestTmpDirSync("coverage-file"), fetchImpl: stubFetch({ body: v2Fixture() }).fetchImpl });
+		expect(ok.index.paths).toBe("table");
+		await expect(
+			loadIndex({
+				root: makeTestTmpDirSync("coverage-file"),
+				fetchImpl: stubFetch({ body: { ...v2Fixture(), granularity: "line" } }).fetchImpl
+			})
+		).rejects.toThrow(/not a version 1 coverage index/);
 	});
 });
