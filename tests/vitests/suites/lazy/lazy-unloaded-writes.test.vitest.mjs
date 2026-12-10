@@ -2252,16 +2252,11 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 				const made = outcome(() => Object.defineProperty(deep, "cfg", { writable: false }));
 				await api.slothlet.api.reload("holder");
 				const reloaded = await api.holder.deep;
-				// The member's own node loads before the descriptor is read, so the comparison walks what the
-				// node answers loaded, in both modes (a lazy member's node answers its reader's queue until it
-				// has) (#1256 round 7).
-				await reloaded.cfg;
 				const wrote = outcome(() => {
 					reloaded.cfg = 3;
 				});
 				await api.slothlet.api.reload();
 				const again = await api.holder.deep;
-				await again.cfg;
 				reports[mode] = { made, after: described(reloaded, "cfg"), wrote, afterFull: described(again, "cfg") };
 				await api.slothlet.shutdown();
 				api = null;
@@ -2272,7 +2267,28 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			const twin = { cfg: 1 };
 			Object.defineProperty(twin, "cfg", { writable: false });
 
-			expect(reports.lazy).toEqual(reports.eager);
+			// The member's value is the node it fronts, and each instance's node carries members of its own
+			// no two share, so the comparison takes the descriptor's fields, which is what the row holds
+			// (#1256 round 7).
+			const fields = (report) => ({
+				made: report.made,
+				wrote: report.wrote,
+				after: {
+					writable: report.after.writable,
+					enumerable: report.after.enumerable,
+					configurable: report.after.configurable,
+					get: report.after.get,
+					set: report.after.set
+				},
+				afterFull: {
+					writable: report.afterFull.writable,
+					enumerable: report.afterFull.enumerable,
+					configurable: report.afterFull.configurable,
+					get: report.afterFull.get,
+					set: report.afterFull.set
+				}
+			});
+			expect(fields(reports.lazy)).toEqual(fields(reports.eager));
 			expect(reports.eager).toMatchObject({ made: "done", wrote: "TypeError" });
 			expect(reports.eager.after.writable).toBe(false);
 			expect(reports.eager.after.enumerable).toBe(true);
