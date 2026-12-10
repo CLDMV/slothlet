@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:29:45-08:00 (1796815785)
+ *	@Last modified time: 2026-12-10T01:12:03-08:00 (1796893923)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3012,10 +3012,15 @@ export class ModesProcessor extends ComponentBase {
 								// not necessarily collision.initial (PR #366 review).
 								for (let ofIndex = 0, ofList = moduleKeys; ofIndex < ofList.length; ofIndex++) {
 									const key = ofList[ofIndex];
-									// A named export that is the default itself (`export { fn as alias }`) is not attached again.
-									if (!this.slothlet.processors.flatten.shouldAttachNamedExport(key, exports[key], implToWrap, exports.default)) {
+									// A named export that is the composed value itself is already on the folder under
+									// its own name: the self-named export is the impl, nothing to attach beside it.
+									if (exports[key] === implToWrap) {
 										continue;
 									}
+									// Every other named export attaches, as eager's flatten composes its content — a named
+									// export that is the default itself (`export { fn as helper }` beside
+									// `export default fn`) included: the composed node holds the member reading as the
+									// node, where a skip left the loaded folder without the member the file exports (#1282).
 									// Respect collision mode when attaching named exports
 									const hasExisting = this.slothlet.processors.flatten.defaultHasMember(exports.default, key);
 									if (hasExisting && !this.slothlet.processors.flatten.namedExportWinsOverDefault(key, collisionMode, apiPath)) continue;

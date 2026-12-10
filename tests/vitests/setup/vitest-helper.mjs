@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T22:38:50-08:00 (1796539130)
+ *	@Last modified time: 2026-12-10T05:19:52-08:00 (1796908792)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -62,6 +62,8 @@ export const TEST_DIRS = {
 	API_TEST_PRIMITIVES: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_primitives`),
 	API_TEST_RESERVED_NAME: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_reserved_name`),
 	API_TEST_SAME_NAMED_FOLDER: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_same_named_folder`),
+	API_TEST_SELF_NAMED_FOLDER_SOLO: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_self_named_folder_solo`),
+	API_TEST_SELF_NAMED_FOLDER_SIB: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_self_named_folder_sib`),
 	API_TEST_WRAPPER_PROP_MEMBERS: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_wrapper_prop_members`),
 	API_TEST_WRAPPER_PROP_MEMBERS_MOUNT: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_wrapper_prop_members_mount`),
 	API_TEST_WRAPPER_PROP_MEMBERS_NESTED: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_wrapper_prop_members_nested`),
