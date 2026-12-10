@@ -917,6 +917,23 @@ export function treeCopyCounts(api) {
 }
 
 /**
+ * How many sets hold keys borrowed from another tree, and how many lenders the instance's registry holds (#936), for the
+ * suite. Zero for both while the internal switch is off, since nothing borrows then. Reads through the instance a run
+ * copy has counted (see {@link treeCopyCounts}).
+ * @param {object} api - The instance's api.
+ * @returns {{borrowers: number, lenders: number}} The counts.
+ * @internal
+ *
+ * @example
+ * expect(treeBorrowCounts(api)).toEqual({ borrowers: 0, lenders: 0 });
+ */
+export function treeBorrowCounts(api) {
+	const owner =
+		api !== null && (typeof api === "object" || typeof api === "function") ? WeakMapMethods.get(TREE_COPY_OWNERS, api) : undefined;
+	return { borrowers: owner?._borrowers ?? 0, lenders: owner?._lenderCount?.() ?? 0 };
+}
+
+/**
  * The values each instance's own context stores hold of it (its api as `self`), by instance and then by store (see
  * {@link holdInstanceWeakly}): kept for as long as the instance and the store are, never longer.
  * @type {WeakMap<object, WeakMap<object, *>>}
