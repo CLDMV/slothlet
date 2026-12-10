@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T09:49:05-08:00 (1796838545)
+ *	@Last modified time: 2026-12-10T07:47:42-08:00 (1796917662)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -221,6 +221,26 @@ function standInPath(wrapper, chain) {
 function changeAuthor(identity) {
 	if (identity?.unresolved) return {};
 	return identity?.currentWrapper ? makerOf(identity.currentWrapper) : "host";
+}
+
+/**
+ * The node a queued definition's object or function value reads through before the load (#1256 round 6): a node of
+ * its own, as a value assigned to the node is held (see `definedValueNode` in traps) — made once and kept on the
+ * change, so every read of the member before the load hands out the same node. `null` for a value held as it is (a
+ * built-in data object, a value that is a node already).
+ * @param {object} wrapper - The node's wrapper, still unloaded.
+ * @param {string|symbol} prop - The member the definition names.
+ * @param {*} value - The value the queue leaves the member holding.
+ * @returns {object|null} The node to hold, or `null`.
+ * @private
+ */
+function holdQueuedValue(wrapper, prop, value) {
+	if (util.types.isProxy(value) || resolveWrapper(value) !== null) return null;
+	const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
+	const wrappedInternal = wrapped === null || wrapped === undefined ? null : resolveWrapper(wrapped);
+	if (!wrappedInternal) return null;
+	wrappedInternal.____slothletInternal.userAssigned = true;
+	return wrapped;
 }
 
 /**
@@ -680,6 +700,7 @@ export function WaitingLayer(Base) {
 					REFUSED_CHANGES,
 					PENDING_CHANGES,
 					PENDING_CALLS,
+					changeAuthor,
 					dropRefusedChanges,
 					checkedStandIn,
 					RESTART_FORWARD_TRAPS,
@@ -983,8 +1004,16 @@ export function WaitingLayer(Base) {
 				// stand-in's own `length`, `name` and `prototype` are never the member.
 				const memberAsSeen = (prop) => {
 					const entry = standInEntry();
+					// A member of a file the chain names — a file's exports are known only once it loads (#1248) —
+					// stands as the scan's stand-in for it: whether the load provides the member, and with which
+					// attributes, is unknown, so nothing is refused against a member guessed at here, and the
+					// load's own completion judges what was queued (#1256 round 6). One the scan names stands the
+					// same way; one a known folder does not hold is not there, and completes anew. A symbol names
+					// no scanned member and no file's export the scan could know, so it is not there (#1256 round
+					// 6) — the stand-in for it answers as the folder's own does.
+					const memberThere = entry !== null && entry.names != null && entry.sole !== prop && SetMethods.has(entry.names, prop);
 					let seen =
-						entry !== null && entry.names != null && entry.sole !== prop && SetMethods.has(entry.names, prop)
+						memberThere || (!(entry !== null && entry.names != null) && typeof prop === "string")
 							? {
 									__proto__: null,
 									value: wrapper.___createWaitingProxy(concatLists(propChain, [prop])),
@@ -2454,13 +2483,18 @@ export function WaitingLayer(Base) {
 			}
 
 			/**
-			 * The member of this node — still unloaded — as the reader's own queue leaves it (#1249 review): the one the
-			 * scan holds, with the changes the reader queued for it at the node's own path folded in the way
-			 * defineProperty folds them — a write replaces it, a definition changes the fields it names, a removal takes
-			 * it away. The node's own traps answer a read of the member from this, so a definition made before the load
-			 * answers as the loaded node's does (see {@link WaitingLayer.___applyStandInChange}), and a write the queue
-			 * leaves refused is refused at once, as eager mode refuses it (#1256).
+			 * The member of this node — still unloaded — as a queue leaves it (#1249 review): the one the scan holds, with
+			 * the changes queued for it at the node's own path folded in the way defineProperty folds them — a write
+			 * replaces it, a definition changes the fields it names, a removal takes it away. The node's own traps answer
+			 * a read of the member from this, so a definition made before the load answers as the loaded node's does (see
+			 * {@link WaitingLayer.___applyStandInChange}), and a write the queue leaves refused is refused at once, as
+			 * eager mode refuses it (#1256). A reader's own queue is folded for the reads a reader makes; the whole
+			 * queue is folded for a judgment, which asks what the load will leave, as eager mode answers at once
+			 * whatever reader queued the change (#1256 review).
 			 * @param {string|symbol} prop - The member.
+			 * @param {{all?: boolean, held?: boolean}} [options] - `all` folds every reader's changes, not the calling
+			 *   reader's own; `held` hands an object- or function-valued member out as a node of its own, made once for
+			 *   the change that holds it (#543).
 			 * @returns {*} The member's descriptor as the queue leaves it — `undefined` when the queue leaves it gone,
 			 *   and `NOT_QUEUED` when the reader queued nothing for it, so the trap answers as it would without a queue.
 			 * @private
@@ -2468,38 +2502,72 @@ export function WaitingLayer(Base) {
 			 * @example
 			 * wrapper.___queuedMemberView("alpha"); // the queued definition's descriptor
 			 */
-			___queuedMemberView(prop) {
+			___queuedMemberView(prop, options = {}) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/waiting", import.meta.url);
 				const wrapper = this;
 				const internal = wrapper.____slothletInternal;
 				if (internal.state.materialized) return NOT_QUEUED;
-				// The member as it stands before the queue: one the wrapper holds (a write that landed) is its
-				// own, and one the scan holds reads as the stand-in for it, as the node's traps answer it.
-				const held = !isFrameworkReservedKey(prop) && hasOwn(wrapper, prop) ? Objects.getOwnPropertyDescriptor(wrapper, prop) : null;
-				let seen =
-					held !== null
-						? { __proto__: null, ...held }
-						: internal.memberNames != null && internal.soleEntry !== prop && SetMethods.has(internal.memberNames, prop)
-							? {
-									__proto__: null,
-									value: wrapper.___createWaitingProxy([prop]),
-									writable: true,
-									enumerable: true,
-									configurable: true
-								}
-							: undefined;
 				const pending = internal.pendingChanges;
-				if (!pending) return seen === undefined ? NOT_QUEUED : seen;
-				const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
+				// Nothing queued at all: no fold to run, and no member view to build for one — the trap answers as
+				// it would without a queue (#1256 review).
+				if (!pending) return NOT_QUEUED;
+				const reader = options.all
+					? null
+					: changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
+				// The member as it stands before the queue: one the wrapper holds (a write that landed) is its
+				// own, and one the scan holds reads as the stand-in for it, as the node's traps answer it. Built
+				// only once a change of the folded set reaches it, so a member the fold never touches costs
+				// nothing (#1256 review).
+				let seen;
+				let queued = false;
+				// The change the folded member's value last came from, when that value is an object or a function: the
+				// node a read of the member answers through is made for it once and kept on the change, so every read
+				// before the load hands out the same node, as the loaded node's member does (#1256 round 6).
+				let valueChange = null;
+				const holdsValue = (value) => value !== null && (typeof value === "object" || typeof value === "function");
 				for (let index = 0; index < pending.length; index++) {
 					const change = pending[index];
-					if (change.prop !== prop || change.by !== reader) continue;
-					if ((change.chain ?? []).length !== 0) continue;
-					if (change.op === "set") seen = { __proto__: null, value: change.payload, writable: true, enumerable: true, configurable: true };
-					else if (change.op === "defineProperty") seen = wrapper.___completeDescriptor(seen, change.payload);
-					else if (change.op === "deleteProperty") seen = undefined;
+					if (change.prop !== prop || (change.chain ?? []).length !== 0) continue;
+					if (!options.all && change.by !== reader) continue;
+					if (!queued) {
+						const held = !isFrameworkReservedKey(prop) && hasOwn(wrapper, prop) ? Objects.getOwnPropertyDescriptor(wrapper, prop) : null;
+						seen =
+							held !== null
+								? { __proto__: null, ...held }
+								: internal.memberNames != null && internal.soleEntry !== prop && SetMethods.has(internal.memberNames, prop)
+									? {
+											__proto__: null,
+											value: wrapper.___createWaitingProxy([prop]),
+											writable: true,
+											enumerable: true,
+											configurable: true
+										}
+									: undefined;
+						queued = true;
+						valueChange = null;
+					}
+					if (change.op === "set") {
+						seen = { __proto__: null, value: change.payload, writable: true, enumerable: true, configurable: true };
+						valueChange = holdsValue(change.payload) ? change : null;
+					} else if (change.op === "defineProperty") {
+						const replaced = "value" in change.payload;
+						seen = wrapper.___completeDescriptor(seen, change.payload);
+						valueChange = !holdsValue(seen.value) ? null : replaced ? (holdsValue(change.payload.value) ? change : null) : valueChange;
+					} else if (change.op === "deleteProperty") {
+						seen = undefined;
+						valueChange = null;
+					}
 				}
-				return seen;
+				if (queued && options.held && seen !== undefined && valueChange !== null) {
+					// An object- or function-valued member the queue leaves the node holding reads through a node of its
+					// own, as the loaded node's member does (#543): the node is made once for the change whose value it
+					// is, and every read before the load hands out the same one. Only a read asks for it — a judgment
+					// folds the queue for the member as the load will leave it, and needs no node (#1256 review).
+					const heldNode = valueChange.heldNode ?? holdQueuedValue(wrapper, prop, seen.value);
+					if (heldNode !== null && heldNode !== undefined) valueChange.heldNode = heldNode;
+					if (valueChange.heldNode != null) seen = { __proto__: null, ...seen, value: valueChange.heldNode };
+				}
+				return queued ? seen : NOT_QUEUED;
 			}
 
 			/**

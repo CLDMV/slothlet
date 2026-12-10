@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T15:34:17-08:00 (1796859257)
+ *	@Last modified time: 2026-12-10T07:47:42-08:00 (1796917662)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,6 +54,7 @@ import {
 	SetMethods,
 	setToArray,
 	setValues,
+	mapEntriesToArray,
 	splitText,
 	String,
 	StringMethods,
@@ -122,6 +123,7 @@ let reservedKeysOwn,
 	NO_STORED_VALUE,
 	placingTrap,
 	assertOwnedWrite,
+	changeAuthor,
 	rulesShared,
 	runShared,
 	takeRunWrite,
@@ -914,26 +916,42 @@ function heldValueOf(value) {
 }
 
 /**
- * Whether a member's value and presence are as they were (see {@link heldMemberDescriptor}): a closing (`freeze`,
- * `seal`, `preventExtensions`) and any other definition or assignment that leaves them as they were change no member,
- * so a reload does not keep it; a different value, an added member, a deletion and a changed accessor do (#1132).
+ * Whether a member's value, presence and attributes are as they were (see {@link heldMemberDescriptor}): a closing
+ * (`freeze`, `seal`, `preventExtensions`) and any other definition or assignment that leaves them as they were change no
+ * member, so a reload does not keep it; a different value, an added member, a deletion, a changed accessor and a
+ * definition that changed only the member's attributes do (#1132, #1256 round 6). A closing leaves the node it closed
+ * non-extensible, so on a node that is closed the attribute work is the closing's and is no change: only a member's
+ * value, presence or accessor still counts there.
  * @param {PropertyDescriptor|undefined} before - The member as the node held it before the trap ran.
  * @param {PropertyDescriptor|undefined} after - The member as the node holds it after the trap ran.
+ * @param {boolean} closed - Whether the node is non-extensible now (a closing's own work among the differences).
  * @returns {boolean} True when neither changed.
  * @private
  */
-function memberUnchanged(before, after) {
+function memberUnchanged(before, after, closed = false) {
 	if (before === undefined || after === undefined) return before === after;
 	if ("value" in before !== "value" in after) return false;
 	if ("value" in before) {
-		if (Objects.is(before.value, after.value)) return true;
-		const held = heldValueOf(before.value);
-		if (held === undefined) return false;
-		return Objects.is(held, after.value) || Objects.is(held, heldValueOf(after.value));
+		if (!Objects.is(before.value, after.value)) {
+			const held = heldValueOf(before.value);
+			if (held === undefined) return false;
+			if (!Objects.is(held, after.value) && !Objects.is(held, heldValueOf(after.value))) return false;
+		}
+	} else {
+		const was = originalAccessor(before);
+		const is = originalAccessor(after);
+		if (was.get !== is.get || was.set !== is.set) return false;
 	}
-	const was = originalAccessor(before);
-	const is = originalAccessor(after);
-	return was.get === is.get && was.set === is.set;
+	// A definition that changed only the member's attributes changed it all the same: the reload keeps the
+	// member as the attributes now stand, and a write that puts them back takes the note off (#1256 round 6).
+	// On a closed node the attribute work is the closing's (`freeze`, `seal`), which changes no member (#1132):
+	// only the value, presence and accessor above still count there.
+	if (closed) return true;
+	return (
+		(before.writable ?? true) === (after.writable ?? true) &&
+		(before.enumerable ?? true) === (after.enumerable ?? true) &&
+		(before.configurable ?? true) === (after.configurable ?? true)
+	);
 }
 
 /**
@@ -1491,6 +1509,7 @@ export function TrapsLayer(Base) {
 					snapshotBarrier = methods.run.snapshotBarrier;
 					snapshotPrototype = methods.run.snapshotPrototype;
 					takeRunWrite = methods.run.takeRunWrite;
+					changeAuthor = methods.waiting.changeAuthor;
 					unwrapError = methods.run.unwrapError;
 					hasOwn = methods.has.own;
 					INTRINSIC_HAS_INSTANCE = methods.views.INTRINSIC_HAS_INSTANCE;
@@ -1785,6 +1804,39 @@ export function TrapsLayer(Base) {
 					// the names the wrapper answers for itself (`name`, `length`, …): a read of one answers the
 					// wrapper's own, before the load as after, as the loaded folder's does (#1249 review).
 					if (prop !== "then" && !SetMethods.has(WRAPPER_ANSWERED_PROPS, prop) && unlistedByQueue(prop)) return undefined;
+					// A member the reader's own queue leaves changed reads as the queue leaves it (#1256 round 6): a
+					// definition made before the load answers as the loaded node's does, a write the value written —
+					// the queue is what the load replays, so the answer before the load and the member after it
+					// agree. An object or function the queue leaves the member holding reads as the loaded node's
+					// member does, a node of its own made once for the change that holds it; the node is not kept
+					// on the wrapper, so a reader that queued nothing still answers the scan's stand-in.
+					if (
+						!isInternalProp &&
+						wrapperInternal.mode === "lazy" &&
+						!wrapperInternal.state.materialized &&
+						prop !== "then" &&
+						!SetMethods.has(WRAPPER_ANSWERED_PROPS, prop)
+					) {
+						const queued = wrapper.___queuedMemberView(prop, { held: true });
+						if (queued !== NOT_QUEUED) {
+							if (queued === undefined) return undefined;
+							const queuedValue = queued.value;
+							if (queuedValue === null || (typeof queuedValue !== "object" && typeof queuedValue !== "function")) {
+								enforceReadGate(wrapper, prop, queuedValue, kept, access);
+								return queuedValue;
+							}
+							if ("get" in queued || "set" in queued) {
+								// An accessor the queue leaves the member as: the loaded node's read runs its getter, as
+								// a read of the member does (#597).
+								const gotten = Reflect.apply(queued.get, wrapperInternal.proxy, []);
+								enforceReadGate(wrapper, prop, gotten, kept, access);
+								return gotten;
+							}
+							const wrapped = wrapper.___createChildWrapper(prop, queuedValue, null, wrapperInternal.deferChildAdopt);
+							enforceReadGate(wrapper, prop, wrapped ?? queuedValue, kept, access);
+							return wrapped ?? queuedValue;
+						}
+					}
 					// A loaded node holding a primitive (kept from before its folder loaded as one) answers as the value: its
 					// members are the value's, run on the value, and it serializes as the value (#797). Gated above.
 					const heldPrimitive = nodePrimitive(wrapper);
@@ -3587,6 +3639,27 @@ export function TrapsLayer(Base) {
 					// descriptor is.
 					const isInternal = isFrameworkReservedKey(prop);
 					if (!isInternal && hasOwn(wrapper, prop) && unlistedByQueue(prop)) return undefined;
+					// A member the reader's own queue leaves changed answers as the queue leaves it (#1256): a
+					// definition made before the load describes as the loaded node's does — one over a member the
+					// wrapper holds completes from the member as it stands, so its enumerability and writability
+					// answer as the queue leaves them, before the load as after (#1256 round 6). A write replaces
+					// the member, a removal takes it away — each as the loaded folder's description is, since the
+					// queue is what the load replays. The queue is asked only for a member it holds a change for
+					// at the node's own path: every other member is answered below, as it was.
+					if (!isInternal && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+						const queued = wrapper.___queuedMemberView(prop);
+						if (queued !== NOT_QUEUED) {
+							if (queued === undefined) return undefined;
+							if (redact && isReadRedacted(wrapper, prop, kept, access)) return undefined;
+							// A member the queue leaves fixed against change is defined on the target as the loaded
+							// path defines it, so the proxy takes the description (#1256 round 6): a trap may not
+							// report a member non-configurable that the target does not hold so.
+							if (queued.configurable === false && Objects.getOwnPropertyDescriptor(target, prop) === undefined) {
+								Reflect.defineProperty(target, prop, queued);
+							}
+							return queued;
+						}
+					}
 					// A member written through a node holding a class instance is the instance's, which the node only reads through
 					// (see the set trap): it is described below as the instance holds it, a value as a value (#971).
 					const forwarded =
@@ -3613,20 +3686,6 @@ export function TrapsLayer(Base) {
 								value: heldNode && heldNode.___holdsValue() ? heldNode.___heldValue() : described.value,
 								writable: reportsWritable(wrapper, prop)
 							};
-						}
-					}
-
-					// A member the reader's own queue leaves changed answers as the queue leaves it (#1256): a
-					// definition made before the load describes as the loaded node's does, a write replaces the
-					// member, a removal takes it away — each as the loaded folder's description is, since the
-					// queue is what the load replays. The queue is asked only for a member it holds a change
-					// for at the node's own path: every other member is answered below, as it was.
-					if (!isInternal && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
-						const queued = wrapper.___queuedMemberView(prop);
-						if (queued !== NOT_QUEUED) {
-							if (queued === undefined) return undefined;
-							if (redact && isReadRedacted(wrapper, prop, kept, access)) return undefined;
-							return queued;
 						}
 					}
 
@@ -3834,6 +3893,29 @@ export function TrapsLayer(Base) {
 						for (const name of setValues(uw_memberNames)) {
 							if (!hasOwn(wrapper, name) && movedByQueue(name)) SetMethods.add(keys, name);
 						}
+						// A member the reader's own queue leaves made — a write or a definition of a name the scan
+						// does not hold — lists where the queue puts it, after the scan's members, as the loaded
+						// folder lists it (#1256 round 6). One the scan holds lists where the scan put it, whether
+						// the reader's queue remakes it or not, and one the queue's latest change removes is not
+						// listed (see `unlistedByQueue`).
+						const uw_pending = wrapper.____slothletInternal.pendingChanges;
+						if (uw_pending) {
+							const uw_reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
+							const uw_last = new Map();
+							for (let ofIndex = 0; ofIndex < uw_pending.length; ofIndex++) {
+								const uw_change = uw_pending[ofIndex];
+								if ((uw_change.chain ?? []).length !== 0 || uw_change.by !== uw_reader) continue;
+								MapMethods.set(uw_last, uw_change.prop, uw_change.op);
+							}
+							for (let ofIndex = 0, uw_entries = mapEntriesToArray(uw_last); ofIndex < uw_entries.length; ofIndex++) {
+								const uw_prop = uw_entries[ofIndex][0];
+								if (uw_entries[ofIndex][1] === "deleteProperty") continue;
+								if (SetMethods.has(keys, uw_prop)) continue;
+								if (uw_memberNames !== null && SetMethods.has(uw_memberNames, uw_prop) && !scanNameUnlisted(uw_prop)) continue;
+								if (hasOwn(wrapper, uw_prop)) continue;
+								SetMethods.add(keys, uw_prop);
+							}
+						}
 					}
 
 					// A function target's own `length` / `name` come first, as on any function — after the entries
@@ -3973,8 +4055,15 @@ export function TrapsLayer(Base) {
 					// A deletion of the member queued for the load is behind this write, which lands at once: the member
 					// ends as the written one, as on the plain object (#653), and — a deletion having come before it —
 					// lists where the write put it, after the scan's members (#1249 review). The load still starts, so
-					// the member the module holds is there to be written over.
-					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized && hasQueuedDelete(prop)) {
+					// the member the module holds is there to be written over. A write that queues instead — one a
+					// queued definition stands behind (#1256) — takes its place behind the definition in the order
+					// made, and the deletion stays queued ahead of both, for the replay to make in order.
+					if (
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						hasQueuedDelete(prop) &&
+						!hasQueuedDefine(prop)
+					) {
 						SetMethods.add((wrapper.____slothletInternal.writtenAfterDelete ??= new Set()), prop);
 						wrapper.___dropQueuedChange("deleteProperty", prop);
 					}
@@ -4030,9 +4119,19 @@ export function TrapsLayer(Base) {
 						!wrapper.____slothletInternal.state.materialized &&
 						hasQueuedDefine(prop)
 					) {
-						const queued = wrapper.___queuedMemberView(prop);
-						if (queued !== undefined && ("get" in queued || "set" in queued ? !queued.set : !queued.writable)) return false;
+						// The write is judged against the member as the whole queue leaves it, as eager mode judges it
+						// against the member it holds, whoever queued the change (#1256 review).
+						const queued = wrapper.___queuedMemberView(prop, { all: true });
+						if (queued !== NOT_QUEUED && queued !== undefined && ("get" in queued || "set" in queued ? !queued.set : !queued.writable))
+							return false;
+						// A full-isolation run's `self` writing behind a queued definition keeps the write in the
+						// run's own record, as any write of its does — the run ends as it began (#1256 round 6).
+						const runSink = takeRunWrite(wrapper, prop);
+						if (runSink !== null) return runSink({ op: "set", value });
 						wrapper.___queueStandInChange({ chain: [], op: "set", prop, payload: value });
+						// A removal of the member queued before the write lists it where the write put it — after the
+						// scan's members — as the replay of the queue leaves it on the loaded folder (#1249 review).
+						if (hasQueuedDelete(prop)) SetMethods.add((wrapper.____slothletInternal.writtenAfterDelete ??= new Set()), prop);
 						return true;
 					}
 
@@ -4967,11 +5066,25 @@ export function TrapsLayer(Base) {
 							) {
 								refuseFixedObjectDefinition(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop, descriptor.value);
 							}
+							const internal = wrapper.____slothletInternal;
+							// A definition made while a lazy node is still unloaded — one that does not fix the member
+							// against change, and that is no one's but the reader's — joins the reader's own queue of
+							// changes for the load (#1256), an object- or function-valued one as much as a primitive's:
+							// the load replays every change the reader made before it in the order it was made, so the
+							// listing the load leaves is the one eager leaves (#1256 round 6). While the definition is
+							// queued, a read of the member answers from the queue's own node for the value (see
+							// `___queuedMemberView`).
+							const queueDefine =
+								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+								wrapper.____slothlet.____buildDepth === 0 &&
+								internal.mode === "lazy" &&
+								!internal.state.materialized &&
+								descriptor.configurable !== false;
 							// An object or function defined on the node is held as a node of its own, as one assigned to it is: what is
 							// read through it is gated at its own path and a write through it is held to its owner. The module's own
 							// object keeps the value itself.
 							const raw = descriptor;
-							const heldNode = definedValueNode(wrapper, target, prop, descriptor);
+							const heldNode = queueDefine ? null : definedValueNode(wrapper, target, prop, descriptor);
 							if (heldNode !== null) descriptor = { __proto__: null, ...descriptor, value: heldNode };
 							// A full-isolation run's `self` defining a member of a node of the tree the run does not own yet (see
 							// runWrite): checked as above, and kept in the run's own record instead of on the node.
@@ -5017,39 +5130,22 @@ export function TrapsLayer(Base) {
 							descriptor = adoptDefinedAccessor(wrapper, descriptor);
 							// An array member defines on its current array (#602), unless the position lies past a read-only length.
 							if (Arrays.isArray(target)) return isPastFixedLength(target, prop) ? false : definePropertyTrap(target, prop, descriptor);
-							const internal = wrapper.____slothletInternal;
-							// A definition made while a lazy node is still unloaded — one that does not fix the member
-							// against change, and that is no one's but the reader's — joins the reader's own queue of
-							// changes for the load (#1256), one ordered change more. Nothing is made for it now: the
-							// member a definition over a missing one creates is not the member the load provides, and
-							// it holds the fields the definition left out with a missing member's defaults, which the
-							// load's completion would then keep (a member the load provides comes out non-enumerable
-							// that eager leaves enumerable). Reads answer it from the queue until the load (see
-							// `___queuedMemberView`), a second definition folds into it field by field, and a write or
-							// a removal made after it stays behind it in the order made. At the load the queue is
-							// replayed in order: each definition is made over the member as the replay leaves it,
-							// completed the way defineProperty completes from an existing member, or over a new member
-							// when the load provides none, with the bookkeeping a define on a loaded node does. The
-							// read that reached here may itself have asked for the load, so a definition the load
-							// already runs is queued all the same: it completes from the member the load provides, or
-							// takes what a define over a missing one creates when it provides none, which is what the
-							// node held before (#1256 review). A definition whose value is held as a node of its own is
-							// the user's write at the key (#543): it lands as one, below. A definition the framework's
-							// own build or write makes is that machinery's content, which the adoption keeps as it
-							// keeps any member.
-							if (
-								heldNode === null &&
-								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
-								wrapper.____slothlet.____buildDepth === 0 &&
-								internal.mode === "lazy" &&
-								!internal.state.materialized &&
-								descriptor.configurable !== false
-							) {
+							// The definition joins the queue, whatever its value holds: at the load it is made over the
+							// member as the replay leaves it, completed the way defineProperty completes from an existing
+							// member, or over a new member when the load provides none, with the bookkeeping a define on
+							// a loaded node does — a value held as a node of its own is held so then, as the loaded
+							// node's define holds it (#543). The read that reached here may itself have asked for the
+							// load, so a definition the load already runs is queued all the same (#1256 review). A
+							// definition the framework's own build or write makes is that machinery's content, which the
+							// adoption keeps as it keeps any member.
+							if (queueDefine) {
 								// A definition the member as the queue leaves it cannot take is refused here, as the
 								// loaded node refuses it (#1256): the queue folds a second definition into the first
 								// field by field, and one the fold leaves non-configurable takes no value over it,
 								// as in plain JavaScript.
-								const queued = wrapper.___queuedMemberView(prop);
+								// The definition is judged against the member as the whole queue leaves it, as the loaded
+								// node judges it against the member it holds, whoever queued the change (#1256 review).
+								const queued = wrapper.___queuedMemberView(prop, { all: true });
 								if (queued !== NOT_QUEUED && queued !== undefined) {
 									const folded = { __proto__: null };
 									Objects.defineProperty(folded, prop, queued);
@@ -5080,6 +5176,17 @@ export function TrapsLayer(Base) {
 										configurable: member.configurable,
 										...descriptor
 									};
+									// A member the trap answered that the wrapper does not hold stands in the reader's
+									// queue — a definition made before the load: this one completes from the member as the
+									// queue leaves it, as on the loaded node, not anew over a member that is not there, and
+									// the value the queue leaves is the member's (#1256 round 6).
+									if (internal.mode === "lazy" && !internal.state.materialized && !hasOwn(wrapper, prop)) {
+										const queued = wrapper.___queuedMemberView(prop, { all: true });
+										if (queued !== NOT_QUEUED && queued !== undefined && "value" in queued) {
+											descriptor = { __proto__: null, ...queued, ...descriptor };
+											shellDescriptor = { __proto__: null, ...queued, ...descriptor };
+										}
+									}
 								}
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
