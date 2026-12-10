@@ -27,7 +27,7 @@ import { handBack, joinClass, joinedRejects, ownReaction, ownThen } from "#helpe
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { layerMethodOriginal } from "#helpers/composition";
-import { isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import {
 	ArrayMethods,
@@ -1252,6 +1252,10 @@ export function WaitingLayer(Base) {
 						// A closed stand-in lists exactly what its target holds (proxy invariant), as it did.
 						const entry = extensible ? standInEntry() : null;
 						if (entry === null || entry.names == null) {
+							// A closed stand-in's members are the target's alone: its descriptor trap answers what
+							// the target holds once it is closed, so a member the reader made through it may not
+							// be listed any more (#1256 round 7).
+							if (!extensible) return Reflect.ownKeys(target);
 							// A stand-in for a member the stood-for file holds: what the file exports is not known
 							// until it loads, so nothing of the file's is listed — but a member the reader made
 							// through the stand-in is theirs, listed as they made it (#1256 round 7).
@@ -1309,11 +1313,12 @@ export function WaitingLayer(Base) {
 						const seen = memberAsSeen(prop);
 						// A member only the reader's queue holds — the stood-for file's exports are not known yet, so
 						// the member is theirs alone: it answers as the plain object the queue leaves, before the
-						// load as after it (#1256 round 7).
+						// load as after it (#1256 round 7). The stand-in's own reads keep their own answers: `then`
+						// is the await's contract, and the framework's names are no member of anyone's.
 						const uw_entry = standInEntry();
 						const uw_scanned =
 							uw_entry !== null && uw_entry.names != null && uw_entry.sole !== prop && SetMethods.has(uw_entry.names, prop);
-						if (seen !== undefined && !uw_scanned) {
+						if (seen !== undefined && !SetMethods.has(STAND_IN_OWN_READS, prop) && !isFrameworkName(prop) && !uw_scanned) {
 							if ("get" in seen || "set" in seen) return seen.get ? FunctionMethods.call(seen.get, receiver) : undefined;
 							return seen.value;
 						}
