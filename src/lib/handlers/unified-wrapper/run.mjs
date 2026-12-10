@@ -817,7 +817,6 @@ function mirrorHostChange(wrapper, trap, prop, given) {
 		MIRRORING = false;
 	}
 }
-treeBorrow.mirror = mirrorHostChange;
 
 /**
  * How many writes of nodes a host change is inside of when a write is made (a module's own Proxy's trap counts as one): the

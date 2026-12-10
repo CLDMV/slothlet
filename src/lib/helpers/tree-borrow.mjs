@@ -30,7 +30,7 @@ import { Error } from "#helpers/intrinsics";
 
 /**
  * The state: the switch and the hooks `unified-wrapper/run` installs when it loads.
- * @type {{on: boolean, answers: (Function|null), start: (Function|null), startHost: (Function|null), borrowedByReader: (Function|null), barrier: (Function|null), borrow: (Function|null), outside: (Function|null), mirror: (Function|null), mirrorAround: (Function|null)}}
+ * @type {{on: boolean, answers: (Function|null), start: (Function|null), startHost: (Function|null), borrowedByReader: (Function|null), barrier: (Function|null), borrow: (Function|null), outside: (Function|null), mirrorAround: (Function|null)}}
  * @private
  */
 export const treeBorrow = {
@@ -42,7 +42,6 @@ export const treeBorrow = {
 	barrier: null,
 	borrow: null,
 	outside: null,
-	mirror: null,
 	mirrorAround: null
 };
 

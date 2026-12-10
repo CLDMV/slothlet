@@ -81,3 +81,29 @@ describe("the browser's generator detection takes only an object the engine's st
 		expect(ran).toBe(false);
 	});
 });
+
+describe("a value the browser's check takes for a generator on its prototypes alone steps as the raw value does (#936)", () => {
+	// On Node the engine's brand check tells a real generator from an object that only inherits a generator function's
+	// prototype, so this one is handed out as an ordinary object; the stand-in a browser makes for it must throw the same error.
+	function* genFn() {}
+	const stepError = (value) => {
+		try {
+			value.next();
+		} catch (error) {
+			return [error.constructor.name, error.message];
+		}
+		return null;
+	};
+	it("throws the TypeError the raw value throws", async () => {
+		const raw = Object.create(genFn.prototype);
+		const expected = stepError(raw);
+		expect(expected?.[0]).toBe("TypeError");
+		const api = await slothlet({ base: BASE, mode: "eager", runtime: "async", silent: true });
+		try {
+			const handed = await api.slothlet.context.run({}, async () => Object.create(genFn.prototype));
+			expect(stepError(handed)).toEqual(expected);
+		} finally {
+			await api.shutdown();
+		}
+	}, 60000);
+});

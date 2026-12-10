@@ -758,7 +758,7 @@ Object.assign(SCENARIOS, {
 		after: (api) => [api.data.obj.x, api.data.cfg.n]
 	},
 	"R4-1d three runs deep, a write through a node a getter returns": {
-		lazyOwnedThrows: true,
+		lazyOuterLent: true,
 		inRun: async ({ api, view, variant }) => {
 			const deep = await nested(api, async (inner2) => {
 				await withExtra(api, inner2, variant);
@@ -769,7 +769,14 @@ Object.assign(SCENARIOS, {
 					return [inner3.data.lent.node.z, inner3.data.obj2.z ?? null, inner2.data.obj2.z ?? null];
 				});
 			});
-			return [deep, view.data.obj2.z ?? null, view.data.lent.node.z ?? null, api.data.obj2.z ?? null];
+			// The outer read of the lent node is read on its own: a lazy owned run's read of it throws today (#1273).
+			let outer;
+			try {
+				outer = view.data.lent.node.z ?? null;
+			} catch (error) {
+				outer = "THROW:" + error?.name;
+			}
+			return [deep, view.data.obj2.z ?? null, outer, api.data.obj2.z ?? null];
 		},
 		after: (api) => api.data.obj2.z ?? null
 	},
@@ -822,10 +829,16 @@ const answers = new Map();
 const knownRows = new Set();
 async function expectedFor(cfg, name, sc) {
 	const owned = await scenario(cfg, "owned", sc);
-	// Existing: a lazy owned run's read through a node a getter returns, three runs deep, throws (the node answers undefined); the
-	// borrowed run answers as an eager one does, which is the expected answer here.
-	if (cfg.mode === "lazy" && sc.lazyOwnedThrows === true && typeof owned.out === "string" && owned.out.startsWith("THROW:")) {
-		return scenario({ ...cfg, mode: "eager" }, "owned", sc);
+	// Known lazy gap (#1273): a lazy owned run's read of a node a getter returns, through the outer view after three runs deep,
+	// throws (the node answers undefined); the borrowed run answers as an eager one does, which is the expected answer here.
+	// Only that read is the gap: the nested values are still compared against the lazy owned run's.
+	if (cfg.mode === "lazy" && sc.lazyOuterLent === true && Array.isArray(owned.out) && String(owned.out[2]).startsWith("THROW:")) {
+		const key = `eager/${cfg.runtime}/${name}`;
+		if (!answers.has(key)) answers.set(key, await scenario({ ...cfg, mode: "eager" }, "owned", sc));
+		knownRows.add(`${cfg.mode}/${cfg.runtime} ${name}`);
+		const out = [...owned.out];
+		out[2] = answers.get(key).out[2];
+		return { ...owned, out };
 	}
 	if (cfg.mode === "lazy" && sc.lazyFreeze === true && typeof owned.out === "string" && owned.out.startsWith("THROW:")) {
 		// Known difference: today's stale forward of a lazy node cannot answer a freeze; the borrowed run answers as eager does.
@@ -838,12 +851,17 @@ async function expectedFor(cfg, name, sc) {
 }
 
 describe("a run's readers answer a borrowed key as an owned one (#936, stage 1a)", () => {
-	// The known differences are exactly the freezes of a captured lazy node, which throw in an owned run today.
+	// The known differences are the freezes of a captured lazy node, which throw in an owned run today, and the outer view's read of a lent lazy node (#1273).
 	afterAll(() => {
 		expect([...knownRows].sort()).toEqual(
 			["lazy/async", "lazy/live"]
 				.flatMap((config) =>
-					["MF2 captured freeze", "MF2 captured freeze then self write", "MF2 this freeze via captured"].map((name) => `${config} ${name}`)
+					[
+						"MF2 captured freeze",
+						"MF2 captured freeze then self write",
+						"MF2 this freeze via captured",
+						"R4-1d three runs deep, a write through a node a getter returns"
+					].map((name) => `${config} ${name}`)
 				)
 				.sort()
 		);
