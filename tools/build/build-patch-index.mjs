@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:51:50-08:00 (1796104310)
+ *	@Last modified time: 2026-12-10T06:04:37-08:00 (1796911477)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -90,11 +90,28 @@ async function generatedBody(files) {
 	return prettier.format(text, { ...options, filepath: indexPath });
 }
 
+/**
+ * Open the index without asking whether it exists first: the open itself is the check.
+ * @param {boolean} readOnly - True to open for reading only (check mode), which never creates the file.
+ * @returns {{handle: number|null, created: boolean}} The handle (null when the file is missing and `readOnly` is set), and
+ * whether this call created the file.
+ */
+function openIndex(readOnly) {
+	try {
+		return { handle: openSync(indexPath, readOnly ? "r" : "r+"), created: false };
+	} catch (error) {
+		if (error?.code !== "ENOENT") throw error;
+	}
+	// Missing: check mode only reports it; generate mode creates it, failing if it appeared in the meantime.
+	return readOnly ? { handle: null, created: false } : { handle: openSync(indexPath, "wx"), created: true };
+}
+
 const check = process.argv.includes("--check");
 // One handle for the read and the write, so the file read is the file written.
-const handle = existsSync(indexPath) ? openSync(indexPath, "r+") : null;
+const { handle, created } = openIndex(check);
 try {
-	const current = handle === null ? "" : readFileSync(handle, "utf8");
+	// A file just created by "wx" is write-only and empty, so reading it is skipped.
+	const current = handle === null || created ? "" : readFileSync(handle, "utf8");
 	const { header, body } = splitHeader(current);
 	const expected = await generatedBody(declarationFiles());
 
@@ -105,17 +122,8 @@ try {
 		}
 	} else if (body !== expected) {
 		const next = Buffer.from(header + expected, "utf8");
-		if (handle === null) {
-			const created = openSync(indexPath, "w");
-			try {
-				writeSync(created, next);
-			} finally {
-				closeSync(created);
-			}
-		} else {
-			ftruncateSync(handle, 0);
-			writeSync(handle, next, 0, next.length, 0);
-		}
+		ftruncateSync(handle, 0);
+		writeSync(handle, next, 0, next.length, 0);
 	}
 } finally {
 	if (handle !== null) closeSync(handle);
