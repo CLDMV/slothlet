@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:43:55-08:00 (1796877835)
+ *	@Last modified time: 2026-12-10T01:32:17-08:00 (1796895137)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -235,23 +235,17 @@ export const COPY_SOURCE_URL = Symbol("slothlet.copySourceURL");
 export const RUN_BUILD_SEAL = Symbol("slothlet.runBuildSeal");
 
 /**
- * The record of the run whose view is answering now, while one of that view's traps runs (see `viewTraps` in
- * `handlers/unified-wrapper/run`); null otherwise. A view acts for the run it belongs to, whichever run's code uses it, so
- * what a node answers under a view's trap is answered for that run's tree, not the running code's (#1277).
- * @type {{record: (object|null)}}
- * @internal
- */
-export const VIEW_RUN = { __proto__: null, record: null };
-
-/**
- * The record of the run whose view is answering now for an instance (see {@link VIEW_RUN}), or null.
+ * The record of the run whose view is answering now for an instance, while one of that view's traps runs (the instance's
+ * `_viewRun`, set by `viewTraps` in `handlers/unified-wrapper/run`), or null. A view acts for the run it belongs to,
+ * whichever run's code uses it, so what a node answers under a view's trap is answered for that run's tree, not the running
+ * code's (#1277). Held per instance: another instance's views neither set it nor lose it.
  * @param {object} slothlet - The instance object.
  * @returns {object|null} The record.
  * @internal
  */
 export function viewRunRecord(slothlet) {
-	const record = VIEW_RUN.record;
-	return record !== null && record.owner === slothlet && !record.torn ? record : null;
+	const record = slothlet._viewRun;
+	return record !== null && record !== undefined && !record.torn ? record : null;
 }
 
 /**

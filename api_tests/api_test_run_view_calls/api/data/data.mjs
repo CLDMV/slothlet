@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:30:00-08:00 (1796880600)
+ *	@Last modified time: 2026-12-10T01:30:59-08:00 (1796895059)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,8 +37,80 @@ export const acc = {
 	},
 	set viaSelf(value) {
 		self.data.obj.x = value;
+	},
+	// Reads through a view a test left on `globalThis` (a reference the run captured earlier), as a getter and as a method.
+	get viaCaptured() {
+		return globalThis.capturedA.data.readX();
+	},
+	viaCapturedMethod() {
+		return globalThis.capturedA.data.readX();
+	},
+	get whoNow() {
+		return context.who;
+	},
+	get whoCaptured() {
+		return globalThis.capturedA.data.acc.whoNow;
 	}
 };
+
+export const box2 = {
+	v: 0,
+	getV() {
+		return this.v;
+	}
+};
+
+export function makeReader() {
+	return () => self.data.obj.x;
+}
+
+export async function readLater() {
+	await 0;
+	return self.data.obj.x;
+}
+
+export function* gen() {
+	yield self.data.obj.x;
+	yield context.who;
+}
+
+export async function* agen() {
+	yield self.data.obj.x;
+	await 0;
+	yield context.who;
+}
+
+export function* genCatch() {
+	try {
+		yield self.data.obj.x;
+	} catch (error) {
+		yield [context.who, error];
+	}
+}
+
+export function* genFinally() {
+	try {
+		yield self.data.obj.x;
+	} finally {
+		yield context.who;
+	}
+}
+
+export async function* agenCatch() {
+	try {
+		yield self.data.obj.x;
+	} catch (error) {
+		yield [context.who, error];
+	}
+}
+
+export async function* agenFinally() {
+	try {
+		yield self.data.obj.x;
+	} finally {
+		yield context.who;
+	}
+}
 
 export function readX() {
 	return self.data.obj.x;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:43:51-08:00 (1796877831)
+ *	@Last modified time: 2026-12-10T01:32:14-08:00 (1796895134)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -110,7 +110,7 @@ import {
 	declaresPrivate,
 	anyRunOpen
 } from "#helpers/run-snapshot";
-import { IN_BUILD, INSTANCE_FIELD, RUN_COPY, RUN_SELF, VIEW_RUN, viewRunRecord } from "#helpers/flow-stores";
+import { IN_BUILD, INSTANCE_FIELD, RUN_COPY, RUN_SELF, viewRunRecord } from "#helpers/flow-stores";
 import { segmentsOf } from "#helpers/segments";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -301,10 +301,34 @@ function takeRunWrite(node, prop) {
  * @internal
  */
 function runViewAccessor(accessor, half, receiver, args, attribute = true) {
-	// An accessor is code of its own, not the view reading through a node (#936).
-	if (accessor.wrapper.____slothlet._borrowers !== 0)
-		return treeBorrow.outside(() => accessor.wrapper.___runAccessor(half, receiver, args, attribute));
-	return accessor.wrapper.___runAccessor(half, receiver, args, attribute);
+	const slothlet = accessor.wrapper.____slothlet;
+	// An accessor is code of its own, not the view reading through a node (#936), and the code in it makes its own decision on
+	// any view it touches (#1277).
+	return asUserCode(slothlet, () =>
+		slothlet._borrowers !== 0
+			? treeBorrow.outside(() => accessor.wrapper.___runAccessor(half, receiver, args, attribute))
+			: accessor.wrapper.___runAccessor(half, receiver, args, attribute)
+	);
+}
+
+/**
+ * Run `fn`, code of a module's own, with no view marked as answering: a view the code touches decides for itself which run
+ * it acts for (#1277). The mark is restored after.
+ * @template T
+ * @param {object|null|undefined} slothlet - The instance.
+ * @param {function(): T} fn - The code.
+ * @returns {T} What it answered.
+ * @private
+ */
+function asUserCode(slothlet, fn) {
+	if (slothlet === null || slothlet === undefined || slothlet._viewRun === null) return fn();
+	const previous = slothlet._viewRun;
+	slothlet._viewRun = null;
+	try {
+		return fn();
+	} finally {
+		slothlet._viewRun = previous;
+	}
 }
 
 /**
@@ -496,36 +520,135 @@ function ambientRecord(slothlet) {
 }
 
 /**
- * How deep in reads a run's own view makes through its parent's view the code running is (see `readThroughOuter` in
- * {@link makeRunSelf}): such a read is the nested run's own and answers for it, so the parent's view it reaches is not used
- * by code, and nothing runs for the parent's run there (see {@link inRunOf}).
- * @type {number}
+ * Whether a view's trap or call was reached by another view forwarding to it, and take the mark (see {@link forwardingTo}).
+ * A run's own view that reads or calls through its parent's view is that run's own access to a copy of the parent's world,
+ * not a use of the parent's view by code, so the parent's view does not act for the parent there. The mark names the run
+ * the forwarded-to view belongs to and is taken by that view's first trap or call, so code the trap goes on to run (an
+ * accessor, a method body, a Proxy's trap) never sees it and makes its own decision on any view it touches (#1277).
+ * @param {object|null} record - The record of the run the view being entered belongs to.
+ * @returns {boolean} Whether another view forwarded to it.
  * @private
  */
-let OUTER_THROUGH = 0;
+function takeForward(record) {
+	const slothlet = record?.owner;
+	if (slothlet === undefined || slothlet === null || slothlet._viewForward !== record) return false;
+	slothlet._viewForward = null;
+	return true;
+}
+
+/**
+ * Make `call`, a read or a call a run's view forwards to a view of an outer run, marked as the view's own access (see
+ * {@link takeForward}). The mark is per instance, set for this synchronous call only, and restored after it.
+ * @template T
+ * @param {object|null|undefined} target - The record of the run whose view `call` reaches first.
+ * @param {function(): T} call - The read or call.
+ * @returns {T} What it answered.
+ * @private
+ */
+function forwardingTo(target, call) {
+	const slothlet = target?.owner;
+	if (slothlet === undefined || slothlet === null) return call();
+	const previous = slothlet._viewForward;
+	slothlet._viewForward = target;
+	try {
+		return call();
+	} finally {
+		slothlet._viewForward = previous;
+	}
+}
+
+/**
+ * {@link forwardingTo} for a call made on `real` when it is one of a run's views.
+ * @template T
+ * @param {*} real - What the calling view reads through.
+ * @param {function(): T} call - The call.
+ * @returns {T} What it answered.
+ * @private
+ */
+function forwardedTo(real, call) {
+	if (real === null || (typeof real !== "object" && typeof real !== "function")) return call();
+	const outer = WeakMapMethods.get(RUN_OF_VIEW, real);
+	return outer === undefined ? call() : forwardingTo(outer.record, call);
+}
+
+/**
+ * The store of the run a view belongs to when code using the view acts for that run, or undefined when it does not: the
+ * code running is in a run opened under the view's run (a descendant), and not in it already. Nothing else (a resource a
+ * host handed code, a run of another lineage) is told apart by its run, and answers as it does (#1277).
+ * @param {object|null} record - The record of the run the view belongs to.
+ * @returns {object|undefined} The store to run in.
+ * @private
+ */
+function actingStore(record) {
+	const slothlet = record?.owner;
+	if (slothlet === null || slothlet === undefined || record.torn) return undefined;
+	const store = record.stores?.[0];
+	// A view's own trap running inside another of the same run's is not code using the view.
+	if (store === undefined || slothlet._viewRun === record) return undefined;
+	let ambient = ambientRecord(slothlet);
+	if (ambient === record) return undefined;
+	while (ambient !== null && ambient !== undefined && ambient !== record) ambient = ambient.parent;
+	return ambient === record ? store : undefined;
+}
 
 /**
  * Run `fn` for the run a view belongs to: its `self`, context and tree, with the identity of the code making the call (a
  * view gives its caller nothing). Code running in that run already, or a run that is over, runs `fn` as it is (#1277).
  * @param {object|null} record - The record of the run the view belongs to.
  * @param {function(): *} fn - What to run.
- * @param {boolean} [direct] - Whether code uses the view, not another view's own read through it (a view's trap that
- *   runs inside another's reads for that view's run, as it does today).
  * @returns {*} What `fn` answered.
  * @private
  */
-function inRunOf(record, fn, direct = VIEW_TRAP_DEPTH === 0) {
-	const slothlet = record?.owner;
-	if (slothlet === null || slothlet === undefined || record.torn) return fn();
-	const store = record.stores?.[0];
-	if (store === undefined || !direct || OUTER_THROUGH !== 0) return fn();
-	// Only code of a run opened under the view's run uses the view for another run's: nothing else (a resource a host
-	// handed code, a run of another lineage) is told apart by its run, and answers as it does.
-	let ambient = ambientRecord(slothlet);
-	if (ambient === record) return fn();
-	while (ambient !== null && ambient !== undefined && ambient !== record) ambient = ambient.parent;
-	if (ambient !== record) return fn();
+function inRunOf(record, fn) {
+	const store = actingStore(record);
+	if (store === undefined) return fn();
+	const slothlet = record.owner;
 	return slothlet.contextManager.runInRunStore(slothlet.instanceID, store, fn);
+}
+
+/**
+ * A call through a run's view: it runs for the view's run (see {@link inRunOf}) unless the view was reached by another
+ * view forwarding to it (see {@link takeForward}), or stands for the host's `api` (`acts` false), whose calls the reader's
+ * run answers. A generator the call returns runs each step for that run too: its body runs at `next()`, outside the call.
+ * @param {object|null} record - The record of the run the view belongs to.
+ * @param {boolean} acts - Whether the view acts for its run.
+ * @param {function(): *} fn - The call.
+ * @returns {*} What `fn` answered.
+ * @private
+ */
+function callInRunOf(record, acts, fn) {
+	if (record === null || record === undefined) return fn();
+	const slothlet = record.owner;
+	if (takeForward(record) || !acts) return asUserCode(slothlet, fn);
+	const store = actingStore(record);
+	if (store === undefined) return asUserCode(slothlet, fn);
+	const result = slothlet.contextManager.runInRunStore(slothlet.instanceID, store, () => asUserCode(slothlet, fn));
+	return util.types.isGeneratorObject(result) ? stepsInRunOf(record, result) : result;
+}
+
+/**
+ * A generator object a call through a run's view returned, whose every step runs for the view's run (see {@link inRunOf}):
+ * the steps are taken by whoever iterates, and a generator's body runs at each, not at the call.
+ * @param {object|null} record - The record of the run the view belongs to.
+ * @param {object} original - The generator object.
+ * @returns {object} The generator to iterate.
+ * @private
+ */
+function stepsInRunOf(record, original) {
+	const isAsync = FunctionMethods.call(PrototypeFunctions.Object.isPrototypeOf, GENERATOR_STEPS.asyncGenerator, original);
+	const steps = isAsync ? GENERATOR_STEPS.asyncGenerator : GENERATOR_STEPS.generator;
+	const step = (name) => (value) => inRunOf(record, () => asUserCode(record.owner, () => Reflect.apply(steps[name], original, [value])));
+	const driver = { next: step("next"), return: step("return"), throw: step("throw") };
+	driver[isAsync ? Symbol.asyncIterator : Symbol.iterator] = () => driver;
+	const standIn = isAsync
+		? (async function* () {
+				return yield* driver;
+			})()
+		: (function* () {
+				return yield* driver;
+			})();
+	Reflect.setPrototypeOf(standIn, Reflect.getPrototypeOf(original));
+	return standIn;
 }
 
 /**
@@ -1002,18 +1125,23 @@ function viewTraps(record, handler, acts = true) {
 			continue;
 		}
 		traps[name] = function slothlet_runViewTrap(a, b, c, d) {
-			const direct = VIEW_TRAP_DEPTH === 0;
+			// A view another run's view forwarded to is that run's own access, and answers for that run (see takeForward).
+			const forwarded = record !== null && takeForward(record);
+			// Decided here, where code enters the view, before the view marks itself as the one answering.
+			const store = forwarded || !acts ? undefined : actingStore(record);
 			VIEW_TRAP_DEPTH++;
-			const previous = VIEW_RUN.record;
-			// The view acts for its own run, whichever run's code uses it (#1277).
-			// A view another view of a run opened under it reads through is that run's read, and answers for that run.
-			if (record !== null && OUTER_THROUGH === 0) VIEW_RUN.record = record;
+			const owner = record?.owner;
+			const previous = owner?._viewRun;
+			// The view acts for its own run, whichever run's code uses it (#1277); the host's `api` is answered by the reader's.
+			if (owner !== undefined && !forwarded) owner._viewRun = acts ? record : null;
 			try {
-				return record === null
+				return store === undefined
 					? FunctionMethods.call(trap, handler, a, b, c, d)
-					: inRunOf(acts ? record : null, () => FunctionMethods.call(trap, handler, a, b, c, d), direct);
+					: record.owner.contextManager.runInRunStore(record.owner.instanceID, store, () =>
+							FunctionMethods.call(trap, handler, a, b, c, d)
+						);
 			} finally {
-				VIEW_RUN.record = previous;
+				if (owner !== undefined) owner._viewRun = previous;
 				VIEW_TRAP_DEPTH--;
 			}
 		};
@@ -1046,12 +1174,14 @@ function asRunView(access) {
  * @private
  */
 function asOwnRun(record, access) {
-	const previous = VIEW_RUN.record;
-	if (record !== null && record !== undefined) VIEW_RUN.record = record;
+	const owner = record?.owner;
+	if (owner === undefined || owner === null) return asRunView(access);
+	const previous = owner._viewRun;
+	owner._viewRun = record;
 	try {
 		return asRunView(access);
 	} finally {
-		VIEW_RUN.record = previous;
+		owner._viewRun = previous;
 	}
 }
 
@@ -3749,7 +3879,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		borrowed: new Set(),
 		// Each key it borrows with the epoch of the node the run's tree holds there.
 		epochs: new Map(),
-		parent: WeakMapMethods.get(RUN_OF_VIEW, parentSelf) ?? null
+		parent: WeakMapMethods.get(RUN_OF_VIEW, parentSelf) ?? null,
+		record
 	};
 	/**
 	 * Read through an outer run's view as of this run's start on it: what the outer run writes after this one opened
@@ -3759,14 +3890,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @returns {T} What it read.
 	 */
 	const readThroughOuter = (read) => {
-		if (run.parent === null || snap === null || snap.parent === null) return read();
+		if (run.parent === null || snap === null || snap.parent === null) return forwardingTo(run.parent?.record, read);
 		const previous = outerReadAt;
 		outerReadAt = { run: run.parent, start: snap.start };
-		OUTER_THROUGH++;
 		try {
-			return read();
+			return forwardingTo(run.parent.record, read);
 		} finally {
-			OUTER_THROUGH--;
 			outerReadAt = previous;
 		}
 	};
@@ -5244,28 +5373,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			? {
 					// Called with one of the run's views as its receiver, the function runs on that view (see runViewFunction).
 					apply: (_t, thisArg, args) =>
-						inRunOf(host ? null : record, () => {
+						callInRunOf(record, !host, () => {
 							// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
 							// the run's views is the node that view reads through.
 							if (forked()) {
 								// A `#private` class's method runs on the instance itself there too (see callOnRunView).
 								const instance = privateCallReceiverOf(thisArg);
 								if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
-								const receiver = WeakMapMethods.has(RUN_OF_VIEW, thisArg)
-									? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg)
-									: thisArg;
+								// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
+								const receiver =
+									WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
 								return Reflect.apply(current(), receiver, args);
 							}
 							let instance = null;
 							const result = throughRunView(() => {
 								instance = privateCallReceiverOf(thisArg);
 								// With no run borrowing there is no pass to set.
-								if (slothlet._borrowers === 0) return Reflect.apply(real, instance ?? thisArg, args);
+								if (slothlet._borrowers === 0) return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
 								// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
 								const previousPass = VIEW_PASS;
 								VIEW_PASS = nodeWrapperOf(real);
 								try {
-									return Reflect.apply(real, instance ?? thisArg, args);
+									return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
 								} finally {
 									VIEW_PASS = previousPass;
 								}
@@ -5277,13 +5406,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// of it, which reads what the run wrote to the prototype (see constructedView). A subclass's own constructor
 					// is its own new target, as before.
 					construct: (_t, args, newTarget) =>
-						inRunOf(host ? null : record, () => {
+						callInRunOf(record, !host, () => {
 							const node = forked() ? current() : real;
 							const previousPass = VIEW_PASS;
 							VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(real) : null;
 							try {
-								if (newTarget !== view) return Reflect.construct(node, args, newTarget);
-								return constructedView(node, Reflect.construct(node, args));
+								if (newTarget !== view) return forwardedTo(node, () => Reflect.construct(node, args, newTarget));
+								return constructedView(
+									node,
+									forwardedTo(node, () => Reflect.construct(node, args))
+								);
 							} finally {
 								VIEW_PASS = previousPass;
 							}
@@ -6029,21 +6161,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				...(typeof real === "function"
 					? {
 							apply: (_t, thisArg, args) =>
-								inRunOf(record, () =>
-									Reflect.apply(
-										forked() ? current() : real,
-										thisArg === view
-											? real
-											: receivers && WeakMapMethods.has(RUN_VIEW_REALS, thisArg)
-												? WeakMapMethods.get(RUN_VIEW_REALS, thisArg)
-												: thisArg,
-										args
+								callInRunOf(record, true, () =>
+									forwardedTo(forked() ? null : real, () =>
+										Reflect.apply(
+											forked() ? current() : real,
+											thisArg === view
+												? real
+												: receivers && WeakMapMethods.has(RUN_VIEW_REALS, thisArg)
+													? WeakMapMethods.get(RUN_VIEW_REALS, thisArg)
+													: thisArg,
+											args
+										)
 									)
 								),
 							// The view is the new target, as `new` makes it: the class reads its `prototype` through the view (the
 							// run's view of it, for a value a node holds), so the instance inherits through it and `instanceof`
 							// against the view holds, as it does against the class (#974).
-							construct: (_t, args, newTarget) => inRunOf(record, () => Reflect.construct(forked() ? current() : real, args, newTarget))
+							construct: (_t, args, newTarget) =>
+								callInRunOf(record, true, () =>
+									forwardedTo(forked() ? null : real, () => Reflect.construct(forked() ? current() : real, args, newTarget))
+								)
 						}
 					: {}),
 				get(_t, prop, receiver) {
