@@ -2352,6 +2352,50 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			expect(reports.eager.listed).toEqual(["cfg", "ctx", "inner", "w1", "d1", "w2"]);
 		});
 
+		it("lists symbols and strings mixed, in the order they were made within each kind", async () => {
+			const reports = {};
+			const SYM_A = Symbol("a");
+			const SYM_B = Symbol("b");
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const deep = api.holder.deep;
+				const first = outcome(() => {
+					deep[SYM_A] = 1;
+				});
+				const middle = outcome(() =>
+					Object.defineProperty(deep, "str", { value: 2, writable: true, enumerable: true, configurable: true })
+				);
+				const last = outcome(() => {
+					deep[SYM_B] = 3;
+				});
+				// The unloaded stand-in lists the function's own `length` and `name` first, as a function does
+				// (#1230) — the loaded node does not carry them. The members' order is what this row answers,
+				// so the listing is taken without them.
+				const listed = Reflect.ownKeys(deep)
+					.map(String)
+					.filter((key) => key !== "length" && key !== "name");
+				const loaded = await deep;
+				reports[mode] = {
+					first,
+					middle,
+					last,
+					listed,
+					after: Reflect.ownKeys(loaded).map(String),
+					strv: loaded.str,
+					av: loaded[SYM_A],
+					bv: loaded[SYM_B]
+				};
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			// A string and a symbol the same reader made keep the order they were made in within their own
+			// kind — the loaded node lists a plain object's names before its symbols (#1256 round 7).
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager).toMatchObject({ first: "done", middle: "done", last: "done", strv: 2, av: 1, bv: 3 });
+			expect(reports.eager.listed).toEqual(["cfg", "ctx", "inner", "str", "Symbol(a)", "Symbol(b)"]);
+			expect(reports.eager.after).toEqual(["cfg", "ctx", "inner", "str", "Symbol(a)", "Symbol(b)"]);
+		});
+
 		it("hands a defined object out as itself before the load and after it", async () => {
 			const reports = {};
 			for (const mode of ["eager", "lazy"]) {

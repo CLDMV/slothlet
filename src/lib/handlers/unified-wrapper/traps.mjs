@@ -979,6 +979,12 @@ function memberUnchanged(before, after, closed = false) {
  */
 function noteRuntimeChange(wrapper, prop, built) {
 	const internal = wrapper.____slothletInternal;
+	// The note holds the member as the node reported it when the change began (#749): the store may hold an
+	// adopted member read-only that the node reported writable, the note beside it being what the node answered
+	// then — and what the capture judges the member against later (#1256 round 7). A note taken while the node
+	// already reported the member read-only records it as it was.
+	if (built !== undefined && built !== null && "value" in built && built.writable === false && reportsWritable(wrapper, prop))
+		built = { __proto__: null, ...built, writable: true };
 	SetMethods.add((internal.runtimeKeys ??= new Set()), prop);
 	MapMethods.set((internal.runtimeBuilt ??= new Map()), prop, built);
 }
@@ -4361,15 +4367,17 @@ export function TrapsLayer(Base) {
 						// changes. The framework's own writes (the build, a sibling file merged onto the node) change only the node:
 						// composing never changes a module's value.
 						const ownWrite = wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper);
-						const moduleObject = ownWrite || runTreeNode ? null : moduleObjectOf(wrapper, prop);
-						if (moduleObject !== null && !writeModuleObject(wrapper, moduleObject, prop, value)) return false;
-						// A member defined read-only through the node takes no assignment, as on an object (#749).
+						// A member defined read-only through the node takes no assignment, as on an object (#749) — before
+						// anything is written anywhere: a refused write leaves the member as it was, the module's object
+						// included (#1256 round 7).
 						if (
 							!ownWrite &&
 							(wrapper.____slothletInternal.readOnlyKeys ? SetMethods.has(wrapper.____slothletInternal.readOnlyKeys, prop) : false) &&
 							hasOwn(wrapper, prop)
 						)
 							return false;
+						const moduleObject = ownWrite || runTreeNode ? null : moduleObjectOf(wrapper, prop);
+						if (moduleObject !== null && !writeModuleObject(wrapper, moduleObject, prop, value)) return false;
 
 						// A member the node already holds is replaced where it stands (the definition below), so it keeps its
 						// place among the node's keys, as an assignment to an object's member does (#746).
@@ -4876,9 +4884,11 @@ export function TrapsLayer(Base) {
 						// attributes of its own reports them.
 						const lazyState = wrapper.____slothletInternal;
 						if (lazyState.mode === "lazy" && !lazyState.state.materialized) {
-							const closedPayload = {};
-							Objects.preventExtensions(closedPayload);
-							wrapper.___queueStandInChange({ chain: [], op: "lock", prop: null, payload: closedPayload });
+							// The shell is the closing's payload: the engine fixes the members it reports on it right
+							// after this trap (non-configurable for a seal, non-writable too for a freeze), so what it
+							// reads as once the operation is done is what the load makes on the node (see
+							// lockAsStandIn) — a seal keeps a data member writable, as on the loaded node.
+							wrapper.___queueStandInChange({ chain: [], op: "lock", prop: null, payload: target });
 							const closedView = wrapper.___queuedShadowView(null);
 							if (closedView !== null) {
 								const closedKeys = Reflect.ownKeys(closedView.shadow);
