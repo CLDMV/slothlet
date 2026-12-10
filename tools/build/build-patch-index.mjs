@@ -27,7 +27,7 @@
  *   node tools/build/build-patch-index.mjs --check   exit 1 when the committed index differs from the folder
  */
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as prettier from "prettier";
@@ -91,15 +91,32 @@ async function generatedBody(files) {
 }
 
 const check = process.argv.includes("--check");
-const current = existsSync(indexPath) ? readFileSync(indexPath, "utf8") : "";
-const { header, body } = splitHeader(current);
-const expected = await generatedBody(declarationFiles());
+// One handle for the read and the write, so the file read is the file written.
+const handle = existsSync(indexPath) ? openSync(indexPath, "r+") : null;
+try {
+	const current = handle === null ? "" : readFileSync(handle, "utf8");
+	const { header, body } = splitHeader(current);
+	const expected = await generatedBody(declarationFiles());
 
-if (check) {
-	if (body !== expected) {
-		process.stdout.write("src/lib/patches/index.mjs is out of date: run `npm run patches:index` and commit the result.\n");
-		process.exitCode = 1;
+	if (check) {
+		if (body !== expected) {
+			process.stdout.write("src/lib/patches/index.mjs is out of date: run `npm run patches:index` and commit the result.\n");
+			process.exitCode = 1;
+		}
+	} else if (body !== expected) {
+		const next = Buffer.from(header + expected, "utf8");
+		if (handle === null) {
+			const created = openSync(indexPath, "w");
+			try {
+				writeSync(created, next);
+			} finally {
+				closeSync(created);
+			}
+		} else {
+			ftruncateSync(handle, 0);
+			writeSync(handle, next, 0, next.length, 0);
+		}
 	}
-} else if (body !== expected) {
-	writeFileSync(indexPath, header + expected);
+} finally {
+	if (handle !== null) closeSync(handle);
 }
