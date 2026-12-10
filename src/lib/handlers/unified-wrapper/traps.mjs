@@ -1071,7 +1071,13 @@ function notingTrap(wrapper, trap) {
 			(!isFrameworkReservedKey(prop) &&
 				!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
 				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
-		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
+		let before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
+		// The note holds the member as the node reported it when the change began (#749): the store may hold the
+		// member read-only that the node reported writable, the note beside it being what it answered then. The
+		// descriptor is read here, before the trap runs, so the note still says what the node answered then
+		// (#1256 round 7).
+		if (before !== undefined && "value" in before && before.writable === false && reportsWritable(wrapper, prop))
+			before = { __proto__: null, ...before, writable: true };
 		const changed = deleted ? trap(target, prop) : trap(target, prop, value);
 		if (!wasNoted && (!changed || !noted)) return changed;
 		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
