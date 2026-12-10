@@ -785,6 +785,24 @@ function isFlow(store) {
 }
 
 /**
+ * A store code that is not the flow's, as the store its call runs in once it has been told: the same leaf, record and
+ * context, and its marks (host trust, or that no single leaf stands for the code), which a spread does not carry, without
+ * the link to the flow a stand-in stands outside of, which would have the code told again by frames that no longer say who
+ * it is (#1277).
+ * @param {object} held - The store the code was told to be in.
+ * @returns {object} The store to run in.
+ * @private
+ */
+function pinnedStore(held) {
+	const store = Objects.create(Reflect.getPrototypeOf(held));
+	for (let index = 0, keys = Reflect.ownKeys(held); index < keys.length; index++) {
+		const key = keys[index];
+		if (key !== FLOW_OF) Objects.defineProperty(store, key, Reflect.getOwnPropertyDescriptor(held, key));
+	}
+	return store;
+}
+
+/**
  * The ID of the instance a store belongs to, as the instance is now. A store names its instance by ID
  * (`parentInstanceID` for a `run()` / `scope()` store, `instanceID` for the instance's own), and a call's store is a copy
  * of the store it was made in. A full reload gives the instance a new ID, so a store made before it (a call in flight, a
@@ -2319,8 +2337,11 @@ export class AsyncContextManager {
 	 */
 	runInRunStore(instanceID, runStore, fn) {
 		const held = this.activeStore();
-		// Code that entered the flow by itself (a resource it was handed) is told as outside it: nothing of the flow's is its.
-		if (held !== this.als.getStore()) return fn();
+		// Code that entered the flow by itself (a resource it was handed) is told as outside it: nothing of the flow's is its,
+		// so the view hands it no run. It stays who it is told to be now, as the leaf it is (or as no single leaf's): told
+		// again once it is inside the view's call, its frames no longer say (#1277).
+		if (held !== this.als.getStore() || held?.[FLOW_OF] !== undefined)
+			return held === undefined ? fn() : this.als.run(pinnedStore(held), fn);
 		const active = this.captureFlow().store;
 		if (!active || active === runStore || storeInstanceID(active) === undefined) return fn();
 		const store = {
