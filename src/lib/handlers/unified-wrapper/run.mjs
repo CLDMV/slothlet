@@ -476,6 +476,16 @@ function runWriteSinceClosed(node, prop, op, payload, sink) {
 function runningRecord(slothlet) {
 	const viewed = viewRunRecord(slothlet);
 	if (viewed !== null) return viewed;
+	return ambientRecord(slothlet);
+}
+
+/**
+ * The record of the run the code running now is in, whatever view is answering (see {@link runningRecord}).
+ * @param {object} slothlet - The instance.
+ * @returns {object|null} The record.
+ * @private
+ */
+function ambientRecord(slothlet) {
 	const contextManager = slothlet?.contextManager;
 	let record = contextManager?.tryGetContext?.(slothlet.instanceID)?.[RUN_COPY];
 	if (record === undefined || record === null) {
@@ -483,6 +493,22 @@ function runningRecord(slothlet) {
 		record = active?.slothlet === slothlet ? (active[RUN_COPY] ?? null) : null;
 	}
 	return record === null || record.torn ? null : record;
+}
+
+/**
+ * Run `fn` for the run a view belongs to: its `self`, context and tree, with the identity of the code making the call (a
+ * view gives its caller nothing). Code running in that run already, or a run that is over, runs `fn` as it is (#1277).
+ * @param {object|null} record - The record of the run the view belongs to.
+ * @param {function(): *} fn - What to run.
+ * @returns {*} What `fn` answered.
+ * @private
+ */
+function inRunOf(record, fn) {
+	const slothlet = record?.owner;
+	if (slothlet === null || slothlet === undefined || record.torn) return fn();
+	const store = record.stores?.[0];
+	if (store === undefined || ambientRecord(slothlet) === record) return fn();
+	return slothlet.contextManager.runInRunStore(slothlet.instanceID, store, fn);
 }
 
 /**
@@ -962,7 +988,9 @@ function viewTraps(record, handler) {
 			// The view acts for its own run, whichever run's code uses it (#1277).
 			if (record !== null) VIEW_RUN.record = record;
 			try {
-				return FunctionMethods.call(trap, handler, a, b, c, d);
+				return record === null
+					? FunctionMethods.call(trap, handler, a, b, c, d)
+					: inRunOf(record, () => FunctionMethods.call(trap, handler, a, b, c, d));
 			} finally {
 				VIEW_RUN.record = previous;
 				VIEW_TRAP_DEPTH--;
@@ -5192,49 +5220,51 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const callTraps = callable
 			? {
 					// Called with one of the run's views as its receiver, the function runs on that view (see runViewFunction).
-					apply: (_t, thisArg, args) => {
-						// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
-						// the run's views is the node that view reads through.
-						if (forked()) {
-							// A `#private` class's method runs on the instance itself there too (see callOnRunView).
-							const instance = privateCallReceiverOf(thisArg);
-							if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
-							const receiver = WeakMapMethods.has(RUN_OF_VIEW, thisArg)
-								? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg)
-								: thisArg;
-							return Reflect.apply(current(), receiver, args);
-						}
-						let instance = null;
-						const result = throughRunView(() => {
-							instance = privateCallReceiverOf(thisArg);
-							// With no run borrowing there is no pass to set.
-							if (slothlet._borrowers === 0) return Reflect.apply(real, instance ?? thisArg, args);
-							// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
-							const previousPass = VIEW_PASS;
-							VIEW_PASS = nodeWrapperOf(real);
-							try {
-								return Reflect.apply(real, instance ?? thisArg, args);
-							} finally {
-								VIEW_PASS = previousPass;
+					apply: (_t, thisArg, args) =>
+						inRunOf(record, () => {
+							// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
+							// the run's views is the node that view reads through.
+							if (forked()) {
+								// A `#private` class's method runs on the instance itself there too (see callOnRunView).
+								const instance = privateCallReceiverOf(thisArg);
+								if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
+								const receiver = WeakMapMethods.has(RUN_OF_VIEW, thisArg)
+									? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg)
+									: thisArg;
+								return Reflect.apply(current(), receiver, args);
 							}
-						});
-						// Run on the instance, what it returns reaches the caller as outside a run (see callOnRunView).
-						return instance === null ? runResult(result) : privateCallResult(result, instance, thisArg);
-					},
+							let instance = null;
+							const result = throughRunView(() => {
+								instance = privateCallReceiverOf(thisArg);
+								// With no run borrowing there is no pass to set.
+								if (slothlet._borrowers === 0) return Reflect.apply(real, instance ?? thisArg, args);
+								// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
+								const previousPass = VIEW_PASS;
+								VIEW_PASS = nodeWrapperOf(real);
+								try {
+									return Reflect.apply(real, instance ?? thisArg, args);
+								} finally {
+									VIEW_PASS = previousPass;
+								}
+							});
+							// Run on the instance, what it returns reaches the caller as outside a run (see callOnRunView).
+							return instance === null ? runResult(result) : privateCallResult(result, instance, thisArg);
+						}),
 					// `new` on the view makes a real instance of the class (the class's own prototype) and hands out the run's view
 					// of it, which reads what the run wrote to the prototype (see constructedView). A subclass's own constructor
 					// is its own new target, as before.
-					construct: (_t, args, newTarget) => {
-						const node = forked() ? current() : real;
-						const previousPass = VIEW_PASS;
-						VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(real) : null;
-						try {
-							if (newTarget !== view) return Reflect.construct(node, args, newTarget);
-							return constructedView(node, Reflect.construct(node, args));
-						} finally {
-							VIEW_PASS = previousPass;
-						}
-					}
+					construct: (_t, args, newTarget) =>
+						inRunOf(record, () => {
+							const node = forked() ? current() : real;
+							const previousPass = VIEW_PASS;
+							VIEW_PASS = slothlet._borrowers !== 0 && !forked() ? nodeWrapperOf(real) : null;
+							try {
+								if (newTarget !== view) return Reflect.construct(node, args, newTarget);
+								return constructedView(node, Reflect.construct(node, args));
+							} finally {
+								VIEW_PASS = previousPass;
+							}
+						})
 				}
 			: {};
 		// A brand call on the view is the node's, made as the view's own reads are: through the run's view of it (or the
@@ -5971,19 +6001,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				...(typeof real === "function"
 					? {
 							apply: (_t, thisArg, args) =>
-								Reflect.apply(
-									forked() ? current() : real,
-									thisArg === view
-										? real
-										: receivers && WeakMapMethods.has(RUN_VIEW_REALS, thisArg)
-											? WeakMapMethods.get(RUN_VIEW_REALS, thisArg)
-											: thisArg,
-									args
+								inRunOf(record, () =>
+									Reflect.apply(
+										forked() ? current() : real,
+										thisArg === view
+											? real
+											: receivers && WeakMapMethods.has(RUN_VIEW_REALS, thisArg)
+												? WeakMapMethods.get(RUN_VIEW_REALS, thisArg)
+												: thisArg,
+										args
+									)
 								),
 							// The view is the new target, as `new` makes it: the class reads its `prototype` through the view (the
 							// run's view of it, for a value a node holds), so the instance inherits through it and `instanceof`
 							// against the view holds, as it does against the class (#974).
-							construct: (_t, args, newTarget) => Reflect.construct(forked() ? current() : real, args, newTarget)
+							construct: (_t, args, newTarget) => inRunOf(record, () => Reflect.construct(forked() ? current() : real, args, newTarget))
 						}
 					: {}),
 				get(_t, prop, receiver) {

@@ -5163,7 +5163,9 @@ export class ApiBuilder extends ComponentBase {
 					const childInstanceID = `${slothlet.instanceID}__run_${slothlet.clock.now()}_${StringMethods.slice(NumberMethods.toString(Math.random(), 36), 2, 9)}`;
 					// The copy of the instance the run's calls are answered from: its parent run's, else the one the instance
 					// has now. A reload swapping another copy in does not change it.
-					const runCopy = copyForRun(slothlet, currentStore);
+					// A partial scope's `self` is the instance's, so it is opened as a run outside any other is: not on the tree of the run
+					// it was opened in, which its `self` would read and write instead of the instance (#1277).
+					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore);
 
 					const childStore = {
 						instanceID: childInstanceID,
@@ -5275,7 +5277,9 @@ export class ApiBuilder extends ComponentBase {
 					const childInstanceID = `${slothlet.instanceID}__run_${slothlet.clock.now()}_${StringMethods.slice(NumberMethods.toString(Math.random(), 36), 2, 9)}`;
 					// The copy of the instance the run's calls are answered from: its parent run's, else the one the instance
 					// has now. A reload swapping another copy in does not change it.
-					const runCopy = copyForRun(slothlet, currentStore);
+					// A partial scope's `self` is the instance's, so it is opened as a run outside any other is: not on the tree of the run
+					// it was opened in, which its `self` would read and write instead of the instance (#1277).
+					const runCopy = copyForRun(slothlet, isolationMode === "partial" ? null : currentStore);
 
 					const childStore = {
 						instanceID: childInstanceID,

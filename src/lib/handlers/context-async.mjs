@@ -2307,6 +2307,34 @@ export class AsyncContextManager {
 	}
 
 	/**
+	 * Run `fn` in a run's store: its `self`, context and run, with the identity of the code making the call (#1277). A
+	 * view of a run answers for that run, whichever run's code uses it, and the code it calls runs in the run's flow; what
+	 * the caller is allowed to do is still the caller's, so the caller's identity stays.
+	 *
+	 * @param {string} instanceID - Instance to run against.
+	 * @param {object} runStore - The run's store.
+	 * @param {function(): *} fn - What to run.
+	 * @returns {*} What `fn` returned.
+	 * @internal
+	 */
+	runInRunStore(instanceID, runStore, fn) {
+		const active = this.captureFlow().store;
+		if (!active || active === runStore || storeInstanceID(active) === undefined) return fn();
+		return this.als.run(
+			{
+				...active,
+				...runStore,
+				currentWrapper: active.currentWrapper,
+				callerWrapper: active.callerWrapper,
+				currentCeiling: active.currentCeiling,
+				callerCeiling: active.callerCeiling,
+				record: active.record
+			},
+			fn
+		);
+	}
+
+	/**
 	 * Run `fn` attributed to no module (#597): inside a module's call, the flow keeps its context but no module is
 	 * executing and it is not the host's, so a permission check made from it fails closed. Outside any module's call
 	 * `fn` runs as it is. Used where slothlet runs code that is no caller's — a module being built at a module's
