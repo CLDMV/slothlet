@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T14:09:18-08:00 (1795903758)
+ *	@Last modified time: 2026-12-09T03:29:45-08:00 (1796815785)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,6 +54,7 @@ import {
 	Reflect,
 	regExpReplace,
 	Set,
+	setFrom,
 	SetMethods,
 	splitText,
 	StringMethods,
@@ -64,6 +65,14 @@ import { internals as instanceImportsInternals } from "#helpers/instance-imports
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/builders/modes-processor");
 const { setInstanceSelfKind, defaultExportLooksCallable } = instanceImportsInternals("lib/builders/modes-processor");
 const { resolveWrapper } = unifiedWrapperOwn;
+/**
+ * The generic file names a folder's ONLY file goes under the folder as: the file is the folder's
+ * module, not a member of it, exactly as a file named like the folder is (see the single-file
+ * materialization branch). With any other entry beside it the file is an ordinary member named
+ * after itself.
+ * @type {Set<string>}
+ */
+const GENERIC_FOLDER_FILE_NAMES = new Set(["singlefile", "index", "main", "default"]);
 /**
  * ModesProcessor - Handles mode-specific file and directory processing.
  *
@@ -592,9 +601,12 @@ export class ModesProcessor extends ComponentBase {
 	 * The member names a folder's own entries produce: its files and subdirectories, sanitized the way
 	 * the build names them. A FILE named after the folder is left out, since it flattens into the folder
 	 * rather than becoming a member; a subfolder named after it stays, because it is a nested namespace
-	 * (`name/name/` → `name.name`, #581). Handed to a lazy folder's wrapper so a member wins over
-	 * anything the wrapper or its proxy target answers for that name (`session/name/`,
-	 * `session/prototype/`) before the folder loads (#571).
+	 * (`name/name/` → `name.name`, #581). So is an `addapi` file, which is the folder's self-named file
+	 * wherever it sits (Rule 11 with F01), and a generic-named file (`singlefile`, `index`, `main`,
+	 * `default`) that is the folder's ONLY entry, which the folder takes as its module the way it takes
+	 * a self-named one. Handed to a lazy folder's wrapper so a member wins over anything the wrapper or
+	 * its proxy target answers for that name (`session/name/`, `session/prototype/`) before the folder
+	 * loads (#571), and so the folder lists exactly the members it will hold once it loads (#1248).
 	 * @param {{name: string, children: {files: Array<{name: string}>, directories: Array<{name: string}>}}} directory -
 	 *   The folder's scan node.
 	 * @returns {string[]} Member names.
@@ -604,14 +616,69 @@ export class ModesProcessor extends ComponentBase {
 		const sanitize = this.slothlet.helpers.sanitize;
 		const ownName = sanitize.sanitizePropertyName(directory.name);
 		const { files, directories } = directory.children;
+		// A generic-named file is the folder's module only as its sole entry, as the materialization's
+		// single-file branch takes it: with a sibling file or a subfolder beside it, it is an ordinary
+		// member named after itself.
+		const soleFile = files.length === 1 && directories.length === 0;
 		const fileNames = filterList(
 			mapList(files, (file) => sanitize.sanitizePropertyName(file.name)),
-			(name) => name !== ownName
+			(name) =>
+				name !== ownName && name !== "addapi" && !(soleFile && SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(name)))
 		);
 		return concatLists(
 			fileNames,
 			mapList(directories, (dir) => sanitize.sanitizePropertyName(dir.name))
 		);
+	}
+
+	/**
+	 * The name of the file a folder composes as its own module (Rule 8, F05): its only file, with no
+	 * subfolder beside it, when the file is neither named after the folder nor generically named — the
+	 * same shape the materialization's single-file branch takes as the folder's self file. The file's
+	 * exports are then the folder's members, known only once it loads, so the file's own name is not
+	 * one the folder lists before the load (#1248). It stays in `memberNames` (#571), which decides
+	 * member reads, not listings, so this is what the listing and `in` skip.
+	 * @param {{name: string, children: {files: Array<{name: string}>, directories: Array<{name: string}>}}} directory -
+	 *   The folder's scan node.
+	 * @returns {string|null} The sole file's sanitized name, or null when the folder does not compose
+	 *   one this way.
+	 * @private
+	 */
+	#folderSoleEntry(directory) {
+		const sanitize = this.slothlet.helpers.sanitize;
+		const ownName = sanitize.sanitizePropertyName(directory.name);
+		const { files, directories } = directory.children;
+		if (files.length !== 1 || directories.length !== 0) return null;
+		const name = sanitize.sanitizePropertyName(files[0].name);
+		if (name === ownName || name === "addapi") return null;
+		if (SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(name))) return null;
+		return name;
+	}
+
+	/**
+	 * The folder entries a folder's scan gives it, for listing a member of a folder that has not loaded
+	 * yet (#1248): each subdirectory's member names, and its own subdirectory entries the same way, so a
+	 * member of a folder nothing has loaded lists what eager lists of it. A file's exports are its
+	 * module's, known only once the module loads, so files record nothing.
+	 * @param {{children: {files: Array<{name: string}>, directories: Array<{name: string, children: object}>}}} directory -
+	 *   The folder's scan node.
+	 * @returns {Map<string, {names: Set<string>, sole: string|null, folders: Map<string, object>}>} Each
+	 *   subdirectory's entry record, by its sanitized name.
+	 * @private
+	 */
+	#folderEntryScan(directory) {
+		const sanitize = this.slothlet.helpers.sanitize;
+		const folders = new Map();
+		const subdirectories = directory.children.directories;
+		for (let index = 0; index < subdirectories.length; index++) {
+			const sub = subdirectories[index];
+			MapMethods.set(folders, sanitize.sanitizePropertyName(sub.name), {
+				names: setFrom(this.#folderMemberNames(sub)),
+				sole: this.#folderSoleEntry(sub),
+				folders: this.#folderEntryScan(sub)
+			});
+		}
+		return folders;
 	}
 
 	/**
@@ -2074,8 +2141,7 @@ export class ModesProcessor extends ComponentBase {
 					if (subDir.children.files.length === 1 && subDir.children.directories.length === 0) {
 						const file = subDir.children.files[0];
 						const moduleName = this.slothlet.helpers.sanitize.sanitizePropertyName(file.name);
-						const genericFilenames = ["singlefile", "index", "main", "default"];
-						const isGeneric = ArrayMethods.includes(genericFilenames, StringMethods.toLowerCase(moduleName));
+						const isGeneric = SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(moduleName));
 						const filenameMatchesFolder = moduleName === subDirName;
 						// Only apply folder-level flattening for specific cases:
 						// 1. Generic filenames (singlefile, index, main, default)
@@ -2857,8 +2923,7 @@ export class ModesProcessor extends ComponentBase {
 				// A folder's only file named `addapi` is its self-named file (Rule 11 with F01; see processFiles).
 				const fileName = this.slothlet.helpers.sanitize.sanitizePropertyName(file.name);
 				const moduleName = fileName === "addapi" ? categoryName : fileName;
-				const genericFilenames = ["singlefile", "index", "main", "default"];
-				const isGeneric = ArrayMethods.includes(genericFilenames, StringMethods.toLowerCase(moduleName));
+				const isGeneric = SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(moduleName));
 				const filenameMatchesFolder = moduleName === categoryName;
 				if (isGeneric || filenameMatchesFolder) {
 					const mod = await this.slothlet.processors.loader.loadModule(
@@ -3334,7 +3399,9 @@ export class ModesProcessor extends ComponentBase {
 			filePath: dir.path, // Use directory path so lifecycle events can tag system metadata
 			moduleID: moduleID, // Use parent moduleID
 			sourceFolder,
-			memberNames: this.#folderMemberNames(dir)
+			memberNames: this.#folderMemberNames(dir),
+			entryFolders: this.#folderEntryScan(dir),
+			soleEntry: this.#folderSoleEntry(dir)
 		});
 
 		// Set collision mode from parent (api.add config or parent wrapper's collision mode)

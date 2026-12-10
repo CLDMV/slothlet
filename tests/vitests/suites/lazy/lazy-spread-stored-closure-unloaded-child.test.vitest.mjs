@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:37:31-08:00 (1796816251)
+ *	@Last modified time: 2026-12-09T13:47:35-08:00 (1796852855)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@
  * @module tests/vitests/suites/lazy/lazy-spread-stored-closure-unloaded-child
  */
 
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 
@@ -135,9 +135,14 @@ describe("a closure a module stored is called while a call of it is still pendin
 	let api;
 
 	afterEach(async () => {
+		// The call holds until the host releases it; release one the row left pending, so a failing
+		// row cannot hang the shutdown on it.
+		globalThis.releasePendingCall?.();
 		await api?.shutdown?.();
 		api = null;
 		delete globalThis.pendingSpread;
+		delete globalThis.releasePendingCall;
+		delete globalThis.pendingCallStarted;
 	});
 
 	it.each(["live", "async"])("reads the folder as eager does, on the %s runtime", async (runtime) => {
@@ -146,19 +151,26 @@ describe("a closure a module stored is called while a call of it is still pendin
 		const expected = Object.keys(globalThis[GLOBAL_KEY]());
 		await eager.shutdown();
 		delete globalThis[GLOBAL_KEY];
+		// The eager baseline's own load evaluated the pending module too, and its closure is still
+		// here; it belongs to the instance that just shut down. The lazy instance's own load puts its
+		// closure in its place, but only once that load evaluates the file — under load that can be
+		// later than any fixed wait, and the shut-down instance's closure refuses the read outright
+		// (#1267). It goes away here, so what the row reads below is always the running instance's.
+		delete globalThis.pendingSpread;
 
 		api = await slothlet({ ...options, mode: "lazy", runtime });
 		await api.ns.free;
-		// The module has loaded — its top level stored the closure on the global — and a call of it is
-		// still pending: the host calls the closure mid-call, and its read of the folder answers as any
-		// read of it does.
 		const loading = api.pending();
-		// The sleep is past the call's early phase so the closure's frame places on the pending call: on the
-		// live runtime, whether identity resolves this way depends on call timing (see the load-timing note in
-		// docs/CONTEXT-PROPAGATION.md), and a read made too early fails closed. The module's `await` holds the
-		// call for 50ms, so the read is still mid-call here.
-		await new Promise((resolve) => setTimeout(resolve, 25));
+		// The lazy instance's own module stores its closure when its load evaluates the file, and the
+		// call marks itself started as its first statement — wait for both instead of a fixed sleep.
+		// The only instance alive is the one the closure belongs to, and the call is provably running,
+		// not merely loaded. The read is made while the call is still pending — the release below only
+		// follows it — so the host call of the closure is mid-call with no timing to race, and its
+		// read of the folder answers as any read of it does.
+		await vi.waitFor(() => expect(typeof globalThis.pendingSpread).toBe("function"));
+		await vi.waitFor(() => expect(globalThis.pendingCallStarted).toBe(true));
 		expect(Object.keys(globalThis.pendingSpread())).toEqual(expected);
+		globalThis.releasePendingCall();
 		await loading;
 	});
 });

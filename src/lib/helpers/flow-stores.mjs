@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T22:21:16-08:00 (1796624476)
+ *	@Last modified time: 2026-12-09T09:36:05-08:00 (1796837765)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -894,6 +894,23 @@ export function treeCopyCounts(api) {
 		api !== null && (typeof api === "object" || typeof api === "function") ? WeakMapMethods.get(TREE_COPY_OWNERS, api) : undefined;
 	const counts = owner === undefined ? undefined : WeakMapMethods.get(TREE_COPY_COUNTS, owner);
 	return { replayedOps: counts?.replayedOps ?? 0 };
+}
+
+/**
+ * How many sets hold keys borrowed from another tree, and how many lenders the instance's registry holds (#936), for the
+ * suite. Zero for both while the internal switch is off, since nothing borrows then. Reads through the instance a run
+ * copy has counted (see {@link treeCopyCounts}).
+ * @param {object} api - The instance's api.
+ * @returns {{borrowers: number, lenders: number}} The counts.
+ * @internal
+ *
+ * @example
+ * expect(treeBorrowCounts(api)).toEqual({ borrowers: 0, lenders: 0 });
+ */
+export function treeBorrowCounts(api) {
+	const owner =
+		api !== null && (typeof api === "object" || typeof api === "function") ? WeakMapMethods.get(TREE_COPY_OWNERS, api) : undefined;
+	return { borrowers: owner?._borrowers ?? 0, lenders: owner?._lenderCount?.() ?? 0 };
 }
 
 /**

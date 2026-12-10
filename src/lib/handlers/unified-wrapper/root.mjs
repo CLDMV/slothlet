@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T05:17:11-08:00 (1796476631)
+ *	@Last modified time: 2026-12-09T13:21:15-08:00 (1796851275)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  */
 
 import { util } from "#helpers/platform";
+import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
@@ -987,6 +988,23 @@ const ROOT_HOST_CHANGES = {
 const EMPTY_PATH = Objects.freeze([]);
 
 /**
+ * Read a member of the api root's own object. A getter the root holds is code of its own, not the reading view's trap, so while
+ * a run borrows nodes it runs outside the trap: a node it writes through answers as any node a reference captured earlier
+ * does (#936).
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The member.
+ * @returns {*} What it reads.
+ * @private
+ */
+function rootRead(slothlet, prop) {
+	if (slothlet._borrowers !== 0) {
+		const described = Reflect.getOwnPropertyDescriptor(slothlet.api, prop);
+		if (described !== undefined && typeof described.get === "function") return treeBorrow.outside(Reflect.get, slothlet.api, prop);
+	}
+	return slothlet.api[prop];
+}
+
+/**
  * The api root's proxy handler, each change the host makes to the root through `api` in a run that has a tree of its own
  * (see `hostOnInstance` in the run layer) made on the instance's root and on the run's tree's root alike (see `hostChange`
  * in the run layer): `api` is the instance's api in a run, so the change reaches the instance, and the host reads and
@@ -1011,6 +1029,11 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 			traps[name] = function slothlet_rootGet(a, b, c) {
 				const value = FunctionMethods.call(trap, handler, a, b, c);
 				if (!slothlet.api) return value;
+				// The host reads a key a run borrows (#936) as the run's view of it, as `self` reads it.
+				if (slothlet._borrowers !== 0 && typeof b === "string") {
+					const viewed = treeBorrow.startHost(slothlet, b);
+					if (viewed !== undefined) return viewed;
+				}
 				const fronted = hostFront(slothlet, inRunTree(), "", b, value);
 				if (fronted === value) return value;
 				// A member the target holds fixed read-only is read as the target holds it (proxy invariant).
@@ -1170,9 +1193,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					}
 					if (!isCallable && rootGiven() && !Objects.hasOwn(slothlet.api, prop)) {
 						const from = rootHeld();
-						if (from !== null) return rootInheritedRead(slothlet, rootViews, from, prop, slothlet.api[prop]);
+						if (from !== null) return rootInheritedRead(slothlet, rootViews, from, prop, rootRead(slothlet, prop));
 					}
-					return rootMemberRead(slothlet, prop, slothlet.api[prop]);
+					return rootMemberRead(slothlet, prop, rootRead(slothlet, prop));
 				},
 				// A change to the root is a change to the api, held to the rules the same change at a node is held to.
 				set: (target, prop, value) => {
