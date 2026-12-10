@@ -4162,6 +4162,23 @@ export class LiveContextManager {
 	}
 
 	/**
+	 * Run `fn` in a run's store: its `self`, context and run, with the identity of the code making the call (#1277). A
+	 * view of a run answers for that run, whichever run's code uses it, and the code it calls runs in the run's flow; what
+	 * the caller is allowed to do is still the caller's, so the caller's identity stays. A run that is over runs `fn` as it is.
+	 *
+	 * @param {string} instanceID - Instance to run against.
+	 * @param {object} runStore - The run's store.
+	 * @param {function(): *} fn - What to run.
+	 * @returns {*} What `fn` returned.
+	 * @internal
+	 */
+	runInRunStore(instanceID, runStore, fn) {
+		const flow = this.captureFlow(instanceID);
+		if (!flow || flow.store === runStore || MapMethods.get(this.instances, runStore.instanceID) !== runStore) return fn();
+		return this.runInFlow({ ...flow, instanceID: runStore.instanceID, store: runStore }, fn);
+	}
+
+	/**
 	 * Get current active context
 	 * @returns {Object} Current context store
 	 * @throws {SlothletError} If no active context

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T15:49:51-08:00 (1796255391)
+ *	@Last modified time: 2026-12-10T05:50:08-08:00 (1796910608)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -116,11 +116,14 @@ await (async () => {
 		const api = await make();
 		await api.calls.ping();
 		let reads;
+		// The reads wait for the reload to finish, not for a delay a loaded machine can overrun.
+		let reloaded;
+		const afterReload = new Promise((resolve) => (reloaded = resolve));
 		await api.slothlet.context.run({ k: 1 }, async () => {
 			await import(target);
 			const probe = api.probe;
 			reads = (async () => {
-				await sleep(100);
+				await afterReload;
 				return {
 					get: await T(() => api.slothlet.context.get()),
 					leaf: await T(() => probe.ctx()),
@@ -133,6 +136,7 @@ await (async () => {
 		// The reload brings the instance back: the flow that imported is its again, and reads what it read while the
 		// instance was up.
 		await api.slothlet.reload();
+		reloaded();
 		out.late = await reads;
 		refs.a = new WeakRef(api);
 		// The reloaded instance shuts down again: the store the load's promise kept is released once more (#1139).
