@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T15:49:51-08:00 (1796255391)
+ *	@Last modified time: 2026-12-10T07:14:46-08:00 (1796915686)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,13 +46,13 @@ export function ctx() {
  * Loads the file the URL names, then starts unawaited work that reads the flow's `self` and context when it runs —
  * on `globalThis.__late`, where the probe picks it up after the shutdown.
  * @param {string|null} url - The file to import (null skips the import: the control).
- * @param {number} ms - How long the late work waits before it reads.
+ * @param {Promise<void>} after - Settles when the late work may read (the probe resolves it once the reload or restart is done).
  * @returns {Promise<string>} "started" once the late work is scheduled.
  */
-export async function importThenLate(url, ms) {
+export async function importThenLate(url, after) {
 	if (url) await import(url);
 	globalThis.__late = (async () => {
-		await sleep(ms);
+		await after;
 		return {
 			selfType: await safe(() => typeof self.slow),
 			peek: await safe(() => self.secret.peek()),

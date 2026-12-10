@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T15:49:51-08:00 (1796255391)
+ *	@Last modified time: 2026-12-10T07:14:46-08:00 (1796915686)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -116,11 +116,14 @@ await (async () => {
 		const api = await make();
 		await api.calls.ping();
 		let reads;
+		// The reads wait for the reload to finish, not for a delay a loaded machine can overrun.
+		let reloaded;
+		const afterReload = new Promise((resolve) => (reloaded = resolve));
 		await api.slothlet.context.run({ k: 1 }, async () => {
 			await import(target);
 			const probe = api.probe;
 			reads = (async () => {
-				await sleep(100);
+				await afterReload;
 				return {
 					get: await T(() => api.slothlet.context.get()),
 					leaf: await T(() => probe.ctx()),
@@ -133,6 +136,7 @@ await (async () => {
 		// The reload brings the instance back: the flow that imported is its again, and reads what it read while the
 		// instance was up.
 		await api.slothlet.reload();
+		reloaded();
 		out.late = await reads;
 		refs.a = new WeakRef(api);
 		// The reloaded instance shuts down again: the store the load's promise kept is released once more (#1139).
@@ -153,11 +157,14 @@ await (async () => {
 	} else if (scenario === "lateLeafSelf" || scenario === "lateLeafSelfNoImport") {
 		const api = await make();
 		await api.calls.ping();
-		await api.slow.importThenLate(scenario === "lateLeafSelf" ? target : null, 200);
+		let done;
+		const after = new Promise((resolve) => (done = resolve));
+		await api.slow.importThenLate(scenario === "lateLeafSelf" ? target : null, after);
 		await api.slothlet.shutdown();
 		// The reload brings the instance back: the late work of the flow that imported reads what a flow that did not
 		// import reads.
 		await api.slothlet.reload();
+		done();
 		out.late = await T(() => globalThis.__late);
 		globalThis.__late = null;
 		refs.a = new WeakRef(api);
@@ -165,9 +172,12 @@ await (async () => {
 	} else if (scenario === "lateLeafSelfRestart" || scenario === "lateLeafSelfRestartNoImport") {
 		const api = await make();
 		await api.calls.ping();
-		await api.slow.importThenLate(scenario === "lateLeafSelfRestart" ? target : null, 200);
+		let done;
+		const after = new Promise((resolve) => (done = resolve));
+		await api.slow.importThenLate(scenario === "lateLeafSelfRestart" ? target : null, after);
 		await api.slothlet.shutdown();
 		await api.slothlet.restart();
+		done();
 		out.late = await T(() => globalThis.__late);
 		globalThis.__late = null;
 		refs.a = new WeakRef(api);
@@ -175,9 +185,12 @@ await (async () => {
 	} else if (scenario === "lateLeafSelfInRun" || scenario === "lateLeafSelfInRunNoImport") {
 		const api = await make();
 		await api.calls.ping();
-		await api.slothlet.context.run({ k: 1 }, () => api.slow.importThenLate(scenario === "lateLeafSelfInRun" ? target : null, 200));
+		let done;
+		const after = new Promise((resolve) => (done = resolve));
+		await api.slothlet.context.run({ k: 1 }, () => api.slow.importThenLate(scenario === "lateLeafSelfInRun" ? target : null, after));
 		await api.slothlet.shutdown();
 		await api.slothlet.reload();
+		done();
 		out.late = await T(() => globalThis.__late);
 		globalThis.__late = null;
 		refs.a = new WeakRef(api);

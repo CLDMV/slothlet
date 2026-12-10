@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:21:15-08:00 (1796851275)
+ *	@Last modified time: 2026-12-10T05:28:34-08:00 (1796909314)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -105,6 +105,9 @@ let trustedRootOwn,
 	refuseFixedObjectDefinition,
 	inspectLabel,
 	inspectSafe,
+	inspectStable,
+	inspectForm,
+	inspectComposing,
 	UnifiedWrapper,
 	resolveWrapper,
 	behindGivenView,
@@ -436,13 +439,12 @@ function noteRootKey(records, api, prop) {
  * Put members a reload kept (see {@link rootWrites}) onto the reloaded api object, over what its modules put there,
  * and note them as written, so the next reload keeps them too (#707). A member deleted at runtime (a null descriptor)
  * is taken off it again and noted as deleted (#1132). A member the reloaded api holds fixed stays as it is.
- * @param {object|Function|null} api - The reloaded api object.
+ * @param {object|Function} api - The reloaded api object.
  * @param {Array<Array<string|symbol|PropertyDescriptor|null>>} writes - `[key, descriptor]` pairs.
  * @returns {void}
  * @internal
  */
 function keepRootWrites(api, writes) {
-	if (api === null || api === undefined) return;
 	for (let index = 0; index < writes.length; index++) {
 		const key = writes[index][0];
 		const descriptor = writes[index][1];
@@ -798,20 +800,35 @@ function rootInspectShown(slothlet, args) {
 		const key = ofList[ofIndex];
 		try {
 			const member = root[key];
-			// A member that is the root itself (`tool.me = tool`, #1060) is shown as the circular reference it is, as plain JS
-			// shows it, rather than inspected again from the top.
-			shown[key] = member === root || member === slothlet.boundApi ? shown : reader ? rootMemberShown(member, args, slothlet) : member;
+			// A member that is the root itself (`tool.me = tool`, #1060) is shown as the root it is: the render has it in
+			// its seen-set already, so it marks the repeat, as plain JS shows it, and an ask of the root again is answered
+			// from the cache (#1275) — where the members object itself would be held by the form that carries it, and no
+			// ask would ever compare equal to the last.
+			shown[key] = member === root || member === slothlet.boundApi ? root : reader ? rootMemberShown(member, args, slothlet) : member;
 		} catch (error) {
 			if (error?.code !== "PERMISSION_DENIED") throw error;
 		}
 	}
 	const api = slothlet.api;
-	if (typeof api !== "function") return shown;
-	const label = codeLabel(isCompositionLayer(api) ? layerUnderlying(api) : api);
+	if (typeof api !== "function") return inspectStable(root, shown, (members) => members);
+	const shownImpl = isCompositionLayer(api) ? layerUnderlying(api) : api;
+	const label = codeLabel(shownImpl);
 	if (Objects.keys(shown).length === 0) return label;
-	const options = args[1],
-		inspect = args[2];
-	return `${label} ${(typeof inspect === "function" ? inspect : util.inspect)(shown, options)}`;
+	// A sync function root shows its members on its form, as a node does (see values' inspect shown); an async or
+	// generator root's members `util.inspect` renders expanded where a plain object's fit on one line, so its label
+	// and members are composed as base did — unless the render asks for the root again, where the form is what lets
+	// Node's own cycle detection mark the repeat instead of composing without end (#1275).
+	const standsInForm =
+		(!util.types.isAsyncFunction(shownImpl) && !util.types.isGeneratorFunction(shownImpl)) || WeakSetMethods.has(inspectComposing, root);
+	if (standsInForm) return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
+	WeakSetMethods.add(inspectComposing, root);
+	try {
+		const options = args[1],
+			inspect = args[2];
+		return `${label} ${(typeof inspect === "function" ? inspect : util.inspect)(shown, options)}`;
+	} finally {
+		WeakSetMethods.delete(inspectComposing, root);
+	}
 }
 
 /**
@@ -1353,6 +1370,9 @@ export function RootLayer(Base) {
 					INTRINSICS = methods.values.INTRINSICS;
 					inspectLabel = methods.inspect.label;
 					inspectSafe = methods.inspect.safe;
+					inspectStable = methods.inspect.stable;
+					inspectForm = methods.inspect.form;
+					inspectComposing = methods.inspect.composing;
 					isCodeMemberWithheld = methods.is.codeMemberWithheld;
 					isHeldPrimitive = methods.is.heldPrimitive;
 					isHostRead = methods.is.hostRead;
