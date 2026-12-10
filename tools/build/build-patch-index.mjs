@@ -27,7 +27,7 @@
  *   node tools/build/build-patch-index.mjs --check   exit 1 when the committed index differs from the folder
  */
 
-import { closeSync, existsSync, ftruncateSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, ftruncateSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as prettier from "prettier";
@@ -91,27 +91,25 @@ async function generatedBody(files) {
 }
 
 /**
- * Open the index without asking whether it exists first: the open itself is the check.
+ * Open the index with one call that creates it when missing, so no separate check precedes the open.
  * @param {boolean} readOnly - True to open for reading only (check mode), which never creates the file.
- * @returns {{handle: number|null, created: boolean}} The handle (null when the file is missing and `readOnly` is set), and
- * whether this call created the file.
+ * @returns {number|null} The handle, or null when the file is missing and `readOnly` is set.
  */
 function openIndex(readOnly) {
+	if (!readOnly) return openSync(indexPath, constants.O_RDWR | constants.O_CREAT, 0o644);
 	try {
-		return { handle: openSync(indexPath, readOnly ? "r" : "r+"), created: false };
+		return openSync(indexPath, "r");
 	} catch (error) {
 		if (error?.code !== "ENOENT") throw error;
+		return null;
 	}
-	// Missing: check mode only reports it; generate mode creates it, failing if it appeared in the meantime.
-	return readOnly ? { handle: null, created: false } : { handle: openSync(indexPath, "wx"), created: true };
 }
 
 const check = process.argv.includes("--check");
 // One handle for the read and the write, so the file read is the file written.
-const { handle, created } = openIndex(check);
+const handle = openIndex(check);
 try {
-	// A file just created by "wx" is write-only and empty, so reading it is skipped.
-	const current = handle === null || created ? "" : readFileSync(handle, "utf8");
+	const current = handle === null ? "" : readFileSync(handle, "utf8");
 	const { header, body } = splitHeader(current);
 	const expected = await generatedBody(declarationFiles());
 
