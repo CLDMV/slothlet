@@ -2291,8 +2291,10 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 				wrote: "done",
 				read: 5,
 				side: 5,
-				before: { value: undefined, writable: false, enumerable: true, configurable: true, get: true, set: true },
-				after: { value: undefined, writable: false, enumerable: true, configurable: true, get: true, set: true },
+				// An accessor's descriptor has no `writable`, as on a plain object: the helper reports the fields
+				// the descriptor carries (#1256 round 7).
+				before: { value: undefined, enumerable: true, configurable: true, get: true, set: true },
+				after: { value: undefined, enumerable: true, configurable: true, get: true, set: true },
 				afterSide: 5,
 				afterRead: 5
 			});
