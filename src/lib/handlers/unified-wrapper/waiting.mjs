@@ -105,6 +105,7 @@ let trustedRootOwn,
 	definitionBindsTarget,
 	isFixedReadOnly,
 	STAND_IN_UNLOADED,
+	NOT_QUEUED,
 	STAND_IN_OWN_READS,
 	withRestartForwarding,
 	inspectSafe,
@@ -592,6 +593,18 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 			// that was waiting for a call still does at the node it lands on. One made now, not off the queue, carries no
 			// `after` and is placed by the queue it lands on.
 			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload, after: change.after });
+			// A write or definition a queued removal of the member came before lists the member where it put it —
+			// after the scan's members — as the replay of the queue leaves it on the loaded folder (#1249 review),
+			// where the node's own traps note it for one that lands at once (see the set and define traps).
+			if (
+				(op === "set" || op === "defineProperty") &&
+				ArrayMethods.some(
+					nodeWrapper.____slothletInternal.pendingChanges ?? [],
+					(queued) => queued.prop === prop && queued.chain.length === 0 && queued.op === "deleteProperty"
+				)
+			) {
+				SetMethods.add((nodeWrapper.____slothletInternal.writtenAfterDelete ??= new Set()), prop);
+			}
 		} finally {
 			replayHolders = null;
 		}
@@ -686,6 +699,7 @@ export function WaitingLayer(Base) {
 					makerOf = methods.nodes.makerOf;
 					nodeBehind = methods.node.behind;
 					STAND_IN_UNLOADED = methods.nodes.STAND_IN_UNLOADED;
+					NOT_QUEUED = methods.nodes.NOT_QUEUED;
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
@@ -959,31 +973,9 @@ export function WaitingLayer(Base) {
 				// A definition completed the way defineProperty completes one (#1249 review): the fields it
 				// names stand, the rest come from the member as it is, and a member that was not there is
 				// completed anew — value undefined, writable false, enumerable false, configurable false. The
-				// definition's kind decides: accessor fields and data fields are never mixed.
-				const completeDescriptor = (base, descriptor) => {
-					const given = (field) => field in descriptor;
-					const takesAccessor = given("get") || given("set");
-					const takesData = given("value") || given("writable");
-					const baseAccessor = base !== undefined && base !== null && ("get" in base || "set" in base);
-					const fromBase = (field, fallback) =>
-						given(field) ? descriptor[field] : base !== undefined && base !== null && field in base ? base[field] : fallback;
-					if (takesAccessor || (!takesData && baseAccessor)) {
-						return {
-							__proto__: null,
-							get: fromBase("get", undefined),
-							set: fromBase("set", undefined),
-							enumerable: fromBase("enumerable", false) === true,
-							configurable: fromBase("configurable", false) === true
-						};
-					}
-					return {
-						__proto__: null,
-						value: fromBase("value", undefined),
-						writable: fromBase("writable", false) === true,
-						enumerable: fromBase("enumerable", false) === true,
-						configurable: fromBase("configurable", false) === true
-					};
-				};
+				// definition's kind decides: accessor fields and data fields are never mixed. Shared with the
+				// node's own traps through {@link WaitingLayer.___completeDescriptor}.
+				const completeDescriptor = (base, descriptor) => wrapper.___completeDescriptor(base, descriptor);
 				// The member as the reader sees it through the stand-in (#1249 review): the one the scan holds,
 				// with the changes the reader queued for it folded in the way defineProperty folds them — a
 				// write replaces it, a definition changes the fields it names, a removal takes it away.
@@ -2420,6 +2412,94 @@ export function WaitingLayer(Base) {
 				// The flow it was made in goes with it, so a setter it runs reads that flow's context, not the loader's.
 				const flow = contextManager.snapshotFlow(instanceID);
 				return { ...change, writer, ceiling: writer ? (identity.ceiling ?? null) : null, flow, by: changeAuthor(identity) };
+			}
+
+			/**
+			 * A definition completed the way defineProperty completes one (#1249 review): the fields it names stand, the
+			 * rest come from the member as it is, and a member that was not there is completed anew — value undefined,
+			 * writable false, enumerable false, configurable false. The definition's kind decides: accessor fields and
+			 * data fields are never mixed.
+			 * @param {object|undefined|null} base - The member's descriptor as it stands, or nothing for a member that
+			 *   was not there.
+			 * @param {object} descriptor - The definition.
+			 * @returns {object} The completed descriptor.
+			 * @private
+			 *
+			 * @example
+			 * wrapper.___completeDescriptor({ value: 1, writable: true, enumerable: true, configurable: true }, { enumerable: false });
+			 */
+			___completeDescriptor(base, descriptor) {
+				const given = (field) => field in descriptor;
+				const takesAccessor = given("get") || given("set");
+				const takesData = given("value") || given("writable");
+				const baseAccessor = base !== undefined && base !== null && ("get" in base || "set" in base);
+				const fromBase = (field, fallback) =>
+					given(field) ? descriptor[field] : base !== undefined && base !== null && field in base ? base[field] : fallback;
+				if (takesAccessor || (!takesData && baseAccessor)) {
+					return {
+						__proto__: null,
+						get: fromBase("get", undefined),
+						set: fromBase("set", undefined),
+						enumerable: fromBase("enumerable", false) === true,
+						configurable: fromBase("configurable", false) === true
+					};
+				}
+				return {
+					__proto__: null,
+					value: fromBase("value", undefined),
+					writable: fromBase("writable", false) === true,
+					enumerable: fromBase("enumerable", false) === true,
+					configurable: fromBase("configurable", false) === true
+				};
+			}
+
+			/**
+			 * The member of this node — still unloaded — as the reader's own queue leaves it (#1249 review): the one the
+			 * scan holds, with the changes the reader queued for it at the node's own path folded in the way
+			 * defineProperty folds them — a write replaces it, a definition changes the fields it names, a removal takes
+			 * it away. The node's own traps answer a read of the member from this, so a definition made before the load
+			 * answers as the loaded node's does (see {@link WaitingLayer.___applyStandInChange}), and a write the queue
+			 * leaves refused is refused at once, as eager mode refuses it (#1256).
+			 * @param {string|symbol} prop - The member.
+			 * @returns {*} The member's descriptor as the queue leaves it — `undefined` when the queue leaves it gone,
+			 *   and `NOT_QUEUED` when the reader queued nothing for it, so the trap answers as it would without a queue.
+			 * @private
+			 *
+			 * @example
+			 * wrapper.___queuedMemberView("alpha"); // the queued definition's descriptor
+			 */
+			___queuedMemberView(prop) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/waiting", import.meta.url);
+				const wrapper = this;
+				const internal = wrapper.____slothletInternal;
+				if (internal.state.materialized) return NOT_QUEUED;
+				// The member as it stands before the queue: one the wrapper holds (a write that landed) is its
+				// own, and one the scan holds reads as the stand-in for it, as the node's traps answer it.
+				const held = !isFrameworkReservedKey(prop) && hasOwn(wrapper, prop) ? Objects.getOwnPropertyDescriptor(wrapper, prop) : null;
+				let seen =
+					held !== null
+						? { __proto__: null, ...held }
+						: internal.memberNames != null && internal.soleEntry !== prop && SetMethods.has(internal.memberNames, prop)
+							? {
+									__proto__: null,
+									value: wrapper.___createWaitingProxy([prop]),
+									writable: true,
+									enumerable: true,
+									configurable: true
+								}
+							: undefined;
+				const pending = internal.pendingChanges;
+				if (!pending) return seen === undefined ? NOT_QUEUED : seen;
+				const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
+				for (let index = 0; index < pending.length; index++) {
+					const change = pending[index];
+					if (change.prop !== prop || change.by !== reader) continue;
+					if ((change.chain ?? []).length !== 0) continue;
+					if (change.op === "set") seen = { __proto__: null, value: change.payload, writable: true, enumerable: true, configurable: true };
+					else if (change.op === "defineProperty") seen = wrapper.___completeDescriptor(seen, change.payload);
+					else if (change.op === "deleteProperty") seen = undefined;
+				}
+				return seen;
 			}
 
 			/**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T15:34:18-08:00 (1796859258)
+ *	@Last modified time: 2026-12-09T09:49:04-08:00 (1796838544)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,15 +86,13 @@ let trustedRootOwn,
 	ADOPTED_ACCESSORS,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
+	NOT_QUEUED,
 	moduleObjectFor,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
 	registerModuleObject,
 	originalAccessor,
 	isModuleProxy,
-	NODE_TARGETS,
-	definitionBindsTarget,
-	reportsWritable,
 	makerOf,
 	permissionsOn,
 	membrane,
@@ -192,82 +190,6 @@ function adoptAccessor(wrapper, { get, set }) {
  * @private
  */
 const ADOPTIONS = new WeakMap();
-
-/**
- * Complete a definition recorded while a lazy node was still unloaded from the member the node's own load
- * provides (#1256): the fields the definition names win, the rest are the member's, as defineProperty
- * completes from an existing member. A member the load provides none of takes what a definition over a
- * missing member creates — nothing else supplies what the definition left out, so a flag the load's own
- * member does not carry comes out as a define over a missing member leaves it. A half of an accessor the
- * definition named is the one the definition itself was recorded with (the node's adoption of it, so it
- * runs as the node's module does), and a flag the definition does not name keeps the member's own, not
- * the store's read-only one (see the store's convention, #749).
- * @param {object} recorded - The descriptor as it was defined.
- * @param {object|null} provided - The member's descriptor the load adopted, or null when it provides none.
- * @returns {object} The descriptor to define.
- * @private
- *
- * @example
- * Reflect.defineProperty(wrapper, key, completedDefinition(recorded, descriptor));
- */
-function completedDefinition(recorded, provided) {
-	const has = (d, f) => d !== null && f in d;
-	const content = (f, fallback) => (has(recorded, f) ? recorded[f] : has(provided, f) ? provided[f] : fallback);
-	const flag = (f, fallback) => (has(recorded, f) ? recorded[f] : has(provided, f) ? provided[f] : fallback);
-	const accessor =
-		has(recorded, "get") || has(recorded, "set") || (!has(recorded, "value") && provided !== null && !has(provided, "value"));
-	if (accessor)
-		return {
-			__proto__: null,
-			get: content("get", undefined),
-			set: content("set", undefined),
-			enumerable: flag("enumerable", false),
-			configurable: flag("configurable", false)
-		};
-	return {
-		__proto__: null,
-		value: content("value", undefined),
-		writable: flag("writable", false),
-		enumerable: flag("enumerable", false),
-		configurable: flag("configurable", false)
-	};
-}
-
-/**
- * Apply a definition recorded while a lazy node was still unloaded onto the node as it holds its members now
- * (#1256): the member takes the definition's place, completed as {@link completedDefinition} completes it, and
- * the bookkeeping a define on a loaded node does goes with it, so what reads, lists and writes the member
- * report what the same definition leaves on a loaded node.
- * @param {object} wrapper - The node's wrapper.
- * @param {PropertyKey} key - The member's key.
- * @param {object} recorded - The descriptor as it was defined.
- * @param {object|null} provided - The member's descriptor the load adopted, or null when it provides none.
- * @param {boolean} keepImplProperties - Whether the node's impl keeps its members (a function's own do).
- * @returns {void}
- * @private
- *
- * @example
- * applyRecordedDefinition(wrapper, key, recorded, descriptor, keepImplProperties);
- */
-function applyRecordedDefinition(wrapper, key, recorded, provided, keepImplProperties) {
-	const completed = completedDefinition(recorded, provided);
-	// A member the definition makes non-configurable binds the shell as a define does (#603 review): the node
-	// reports what the shell holds first, so the member reads as the definition made it, as a define on the
-	// loaded node reads. One the definition leaves configurable reports from the member alone, as a define
-	// over an existing one does.
-	const shellTarget = WeakMapMethods.get(NODE_TARGETS, wrapper) ?? null;
-	const bindsShell = shellTarget !== null && shellTarget !== wrapper && definitionBindsTarget(shellTarget, wrapper, key, completed);
-	Objects.defineProperty(wrapper, key, completed);
-	if (bindsShell) Reflect.defineProperty(shellTarget, key, completed);
-	const isAccessor = !("value" in completed);
-	const staysWritable = !isAccessor && completed.writable === true;
-	if (isAccessor || staysWritable) {
-		if (wrapper.____slothletInternal.readOnlyKeys) SetMethods.delete(wrapper.____slothletInternal.readOnlyKeys, key);
-	} else SetMethods.add((wrapper.____slothletInternal.readOnlyKeys ??= new Set()), key);
-	if (provided !== null && provided.configurable && !keepImplProperties && wrapper.____slothletInternal.impl) {
-		delete wrapper.____slothletInternal.impl[key];
-	}
-}
 
 /**
  * A module's Proxy export as its node holds it (#597): its stand-in — under the layer the build laid over it, when it
@@ -473,6 +395,7 @@ export function MaterializeLayer(Base) {
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
+					NOT_QUEUED = methods.nodes.NOT_QUEUED;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
 					moduleObjectFor = methods.module.objectFor;
@@ -480,9 +403,6 @@ export function MaterializeLayer(Base) {
 					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 					registerModuleObject = methods.module.registerModuleObject;
 					originalAccessor = methods.nodes.originalAccessor;
-					NODE_TARGETS = methods.nodes.NODE_TARGETS;
-					definitionBindsTarget = methods.values.definitionBindsTarget;
-					reportsWritable = methods.nodes.reportsWritable;
 					forwardHandlerTo = methods.rules.forwardHandlerTo;
 					frameworkWrite = methods.framework.write;
 					registerLeafFunction = methods.rules.registerLeafFunction;
@@ -1038,8 +958,6 @@ export function MaterializeLayer(Base) {
 				defineProxyInspect(wrapper, target);
 				const newProxy = enrollFront(target, withRestartForwarding(internal.proxyHandler, wrapper), () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
-				// The wrapper's recorded proxy target is the callable shell it reports from now on (#1256).
-				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				// A callable node keeps its callable proxy through a reset; the lazy proxy a settle kept is not taken back (#811).
@@ -1077,14 +995,7 @@ export function MaterializeLayer(Base) {
 				const oldTraps = internal.lazyProxyTraps;
 				const handler = internal.lazyProxyHandler;
 				// Kept so a reload that resets the node to unloaded can give it its lazy proxy back (see ___unsettleLazyProxy).
-				const lazy = {
-					proxy: oldProxy,
-					handler,
-					traps: oldTraps,
-					ownTraps: { ...oldTraps },
-					isCallableLocked: internal.isCallableLocked,
-					shellTarget: WeakMapMethods.get(NODE_TARGETS, wrapper) ?? null
-				};
+				const lazy = { proxy: oldProxy, handler, traps: oldTraps, ownTraps: { ...oldTraps }, isCallableLocked: internal.isCallableLocked };
 				internal.lazyProxyHandler = null;
 				internal.lazyProxyTraps = null;
 				internal.isCallableLocked = true;
@@ -1096,9 +1007,6 @@ export function MaterializeLayer(Base) {
 				const traps = withRestartForwarding(handler, wrapper);
 				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
-				// The wrapper's recorded proxy target is the shell it reports from now on, so what reads it — a
-				// definition's shell binding among them (#1256) — reads the shell the node holds.
-				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
 				registerProxy(newProxy, wrapper);
 				// Indexed at its file once the file is known (#1182), as at the materialization above: a node settled here
@@ -1140,8 +1048,6 @@ export function MaterializeLayer(Base) {
 				Objects.assign(settled.traps, settled.ownTraps);
 				forwardHandlerTo(settled.settledTraps, () => internal.proxy);
 				internal.proxy = settled.proxy;
-				// The wrapper's recorded proxy target goes back to the lazy shell the node reports from again.
-				if (settled.shellTarget != null) WeakMapMethods.set(NODE_TARGETS, wrapper, settled.shellTarget);
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				internal.lazyProxyHandler = settled.handler;
@@ -1391,9 +1297,6 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.writtenAfterDelete = null;
 				this.____slothletInternal.runtimeKeys = null;
 				this.____slothletInternal.runtimeBuilt = null;
-				// Definitions recorded for a load that never happened go with the load they were recorded for (#1256);
-				// a definition made after the reset is recorded for the next one.
-				this.____slothletInternal.userDefinitions = null;
 				// The prototype the node took in place of its module value's goes with the node it replaces, as a reload
 				// resets prototypes (#1136).
 				this.____slothletInternal.runPrototype = undefined;
@@ -1549,12 +1452,16 @@ export function MaterializeLayer(Base) {
 							}
 							throw error;
 						} finally {
-							// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
+							// Changes queued for a node that did not load are dropped with it: what failed the load fails
+							// the awaits (#653). A definition queued among them is not: it waits for the node's next
+							// load, as the record it was held in before it joined the queue did (#1256).
 							if (!this.____slothletInternal.state.materialized) {
-								this.____slothletInternal.pendingChanges = null;
-								WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
-									? undefined
-									: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
+								const kept = filterList(this.____slothletInternal.pendingChanges ?? [], (change) => change.op === "defineProperty");
+								this.____slothletInternal.pendingChanges = kept.length > 0 ? kept : null;
+								if (kept.length === 0)
+									WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
+										? undefined
+										: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
 							}
 							// CRITICAL: Always clear inFlight flag and promise reference
 							this.____slothletInternal.state.inFlight = false;
@@ -1776,10 +1683,8 @@ export function MaterializeLayer(Base) {
 				releaseLeafFileRefs(this);
 				// A discarded wrapper never loads, so it stops counting toward the materialization total (#588).
 				this.___trackLazyLoad("discard");
-				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653), nor the
-				// definitions recorded for a load it will never make (#1256).
+				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653).
 				this.____slothletInternal.pendingChanges = null;
-				this.____slothletInternal.userDefinitions = null;
 				WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
 					? undefined
 					: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
@@ -2269,21 +2174,6 @@ export function MaterializeLayer(Base) {
 					if (typeof this.____slothletInternal.impl === "function" && !descriptor.enumerable) {
 						continue;
 					}
-					// A definition recorded while the node was still unloaded (#1256): one naming a value or an accessor
-					// takes the member's place, completed from the member the load provides as defineProperty completes
-					// from an existing member; the record then goes, and the node holds the definition as a define on a
-					// loaded node holds it. A partial one is applied over the member the load adopts, at the sweep
-					// below, from the member as the node reports it.
-					const recordedEntry =
-						this.____slothletInternal.userDefinitions != null ? MapMethods.get(this.____slothletInternal.userDefinitions, key) : undefined;
-					if (recordedEntry !== undefined) {
-						if ("value" in recordedEntry || "get" in recordedEntry || "set" in recordedEntry) {
-							SetMethods.add(observedKeys, key);
-							applyRecordedDefinition(this, key, recordedEntry, descriptor, keepImplProperties);
-							MapMethods.delete(this.____slothletInternal.userDefinitions, key);
-							continue;
-						}
-					}
 					// An object's non-enumerable own member is still its member: it is adopted, and keeps its enumerability, so
 					// `Object.keys()`, `JSON.stringify()` and its descriptor report what they report for the object (#964).
 					// An accessor becomes an accessor on the wrapper that runs the impl's own getter on every read and
@@ -2549,22 +2439,17 @@ export function MaterializeLayer(Base) {
 						const replacing = wrapped && displaced && displaced.____slothlet === this.____slothlet ? resolveWrapper(wrapped) : null;
 						if (replacing !== null && replacing !== displaced) {
 							replacing.___keepRuntimeWrites(displaced.___runtimeWrites());
-							// A definition recorded while the node it replaces was still unloaded goes with it too (#1256),
-							// as the same definition on the loaded node is kept by the reload: one naming a value, or a
-							// partial one, is kept for the load the node that takes its place makes; one naming an
-							// accessor is dropped, as the reload drops that (#1132).
-							if (displaced.____slothletInternal.userDefinitions != null) {
-								const carried = new Map();
-								for (
-									let ofIndex = 0, ofList = mapEntriesToArray(displaced.____slothletInternal.userDefinitions);
-									ofIndex < ofList.length;
-									ofIndex++
-								) {
-									if (!("get" in ofList[ofIndex][1] || "set" in ofList[ofIndex][1]))
-										MapMethods.set(carried, ofList[ofIndex][0], ofList[ofIndex][1]);
-								}
-								replacing.____slothletInternal.userDefinitions = MapMethods.size(carried) > 0 ? carried : null;
-								displaced.____slothletInternal.userDefinitions = null;
+							// The changes the node it replaces still held for its load go with it (#1256), as the
+							// writes kept beside them are: made on the node built in its place once it has, in the
+							// order they were made. One still to load holds them for its own load.
+							const queued = displaced.____slothletInternal.pendingChanges;
+							// A load the reload raced leaves its changes behind, as base does (#653): the reload rebuilding
+							// the node while its load ran is what drops them. One displaced idle carries them (#1256).
+							if (queued != null && !displaced.____slothletInternal.state.inFlight) {
+								displaced.____slothletInternal.pendingChanges = null;
+								replacing.____slothletInternal.pendingChanges = queued;
+								if (replacing.____slothletInternal.state.materialized)
+									replayStandInChanges(replacing, replacing.____slothletInternal.changeGeneration);
 							}
 						}
 						// A symbol key has no text for the log line.
@@ -2760,25 +2645,6 @@ export function MaterializeLayer(Base) {
 							}
 						}
 					}
-				}
-
-				// A definition recorded while the node was still unloaded that the per-key loop did not apply (#1256):
-				// a partial one over a member the load adopted, and one over a name the load provides none of. Each is
-				// completed from the member the node reports now — the load's own member where it adopted one, or none
-				// where it provides none, never a definition made before the load, since nothing is made for one
-				// (#1256) — as defineProperty completes from an existing member, and the record goes: the node holds
-				// the definition, as a define on a loaded node holds it.
-				if (this.____slothletInternal.userDefinitions != null && MapMethods.size(this.____slothletInternal.userDefinitions) > 0) {
-					const recordedEntries = mapEntriesToArray(this.____slothletInternal.userDefinitions);
-					for (let ofIndex = 0; ofIndex < recordedEntries.length; ofIndex++) {
-						const recordedKey = recordedEntries[ofIndex][0];
-						const recordedEntry = recordedEntries[ofIndex][1];
-						const held = Reflect.getOwnPropertyDescriptor(this, recordedKey) ?? null;
-						const provided =
-							held === null ? null : "value" in held ? { __proto__: null, ...held, writable: reportsWritable(this, recordedKey) } : held;
-						applyRecordedDefinition(this, recordedKey, recordedEntry, provided, keepImplProperties);
-					}
-					this.____slothletInternal.userDefinitions = null;
 				}
 
 				// Handle merge-after-materialize for lazy wrappers in merge-replace mode
@@ -3143,7 +3009,14 @@ export function MaterializeLayer(Base) {
 				const wrapper = this;
 				const current = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 				const shell = target === wrapper ? undefined : Reflect.getOwnPropertyDescriptor(target, prop);
-				const known = shell ?? current;
+				let known = shell ?? current;
+				// A lazy node that has not loaded yet holds its member where the reader's queue leaves it (#1256):
+				// the definition is judged as the loaded node's is, against the member the scan holds with the
+				// queue folded over it, never against a member that is not there yet.
+				if (known === undefined && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+					const queued = wrapper.___queuedMemberView(prop);
+					if (queued !== NOT_QUEUED && queued !== undefined) known = queued;
+				}
 				const configurable = "configurable" in descriptor ? descriptor.configurable : known ? known.configurable : false;
 				const writable =
 					"writable" in descriptor

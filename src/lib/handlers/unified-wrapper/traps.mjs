@@ -126,6 +126,7 @@ let reservedKeysOwn,
 	runShared,
 	takeRunWrite,
 	NODE_TARGETS,
+	NOT_QUEUED,
 	snapshotPrototype,
 	checkpointHandout,
 	builtinBehind,
@@ -1439,6 +1440,7 @@ export function TrapsLayer(Base) {
 					FUNCTION_NODES = methods.nodes.FUNCTION_NODES;
 					NO_NODE_PRIMITIVE = methods.nodes.NO_NODE_PRIMITIVE;
 					NODE_TARGETS = methods.nodes.NODE_TARGETS;
+					NOT_QUEUED = methods.nodes.NOT_QUEUED;
 					nodeRefOf = methods.node.refOf;
 					nodesShared = methods.nodes.nodesShared;
 					nodeInCycle = methods.node.inCycle;
@@ -3244,6 +3246,25 @@ export function TrapsLayer(Base) {
 				};
 
 				/**
+				 * Whether a definition of the member is queued for the load at all, last or not (#1256): a write
+				 * made after one takes its place behind it in the order made, so the load replays definition and
+				 * write as they were made, and a member the definition leaves read-only refuses the write before
+				 * the load, as the loaded node's does.
+				 * @param {string|symbol} prop - The member.
+				 * @returns {boolean} True when a definition of the member is queued.
+				 * @private
+				 */
+				const hasQueuedDefine = (prop) => {
+					const pending = wrapper.____slothletInternal.pendingChanges;
+					if (!pending) return false;
+					for (let index = 0; index < pending.length; index++) {
+						const change = pending[index];
+						if (change.prop === prop && change.chain.length === 0 && change.op === "defineProperty") return true;
+					}
+					return false;
+				};
+
+				/**
 				 * Whether a member the wrapper holds was written or defined after a removal of it was queued,
 				 * so it lists where the write put it — after the scan's members — and not where the scan had
 				 * it (#1249 review): on the loaded folder, as on any object, only a deletion before the latest
@@ -3313,6 +3334,15 @@ export function TrapsLayer(Base) {
 					const isInternal = isFrameworkReservedKey(prop);
 					if (!isInternal && hasOwn(wrapper, prop)) {
 						return !unlistedByQueue(prop);
+					}
+
+					// A member the reader's own queue leaves made is there, and one it leaves removed is not,
+					// as the loaded node's `in` answers them (#1256): the queue is what the load replays, so
+					// the answer before the load and the member after it agree. The queue is asked only for a
+					// member it holds a change for at the node's own path.
+					if (!isInternal && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+						const queued = wrapper.___queuedMemberView(prop);
+						if (queued !== NOT_QUEUED) return queued !== undefined;
 					}
 
 					// A lazy folder that has not loaded yet holds its entries (#1248), which the build knows
@@ -3586,6 +3616,20 @@ export function TrapsLayer(Base) {
 						}
 					}
 
+					// A member the reader's own queue leaves changed answers as the queue leaves it (#1256): a
+					// definition made before the load describes as the loaded node's does, a write replaces the
+					// member, a removal takes it away — each as the loaded folder's description is, since the
+					// queue is what the load replays. The queue is asked only for a member it holds a change
+					// for at the node's own path: every other member is answered below, as it was.
+					if (!isInternal && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+						const queued = wrapper.___queuedMemberView(prop);
+						if (queued !== NOT_QUEUED) {
+							if (queued === undefined) return undefined;
+							if (redact && isReadRedacted(wrapper, prop, kept, access)) return undefined;
+							return queued;
+						}
+					}
+
 					// A lazy folder that has not loaded yet describes its entries (#1248), which the build knows
 					// from the directory scan (`memberNames`) and `ownKeys` lists: describing one loads no child
 					// and exposes no value beyond what reading the member hands out, the stand-in it reads as
@@ -3770,17 +3814,25 @@ export function TrapsLayer(Base) {
 					if (uw_memberNames !== null) {
 						for (const name of setValues(uw_memberNames)) {
 							// A member whose last queued change removes it is gone from the listing the same way
-							// (#1248), and one a deletion came before its latest write lists where the write put
-							// it — from the wrapper below, after the scan's members, as the loaded folder lists it
-							// (#1249 review). Any other member the wrapper holds lists here, where the scan put it:
-							// a write or definition to a member the folder already has moves nothing, as on the
-							// loaded folder — only a deletion moves a member.
+							// (#1248), and one a deletion came before its latest write or definition lists where
+							// that put it — after the scan's members, as the loaded folder lists it (#1249 review),
+							// whether the write landed on the wrapper or is queued for the load. Any other member
+							// the wrapper holds lists here, where the scan put it: a write or definition to a
+							// member the folder already has moves nothing, as on the loaded folder — only a
+							// deletion moves a member.
 							if (hasOwn(wrapper, name)) {
 								if (unlistedByQueue(name) || movedByQueue(name)) continue;
 								SetMethods.add(keys, name);
 								continue;
 							}
+							if (movedByQueue(name)) continue;
 							if (!scanNameUnlisted(name)) SetMethods.add(keys, name);
+						}
+						// A member a queued removal came before its queued write or definition lists after the
+						// scan's members, where the replay of the queue leaves it on the loaded folder (#1249
+						// review).
+						for (const name of setValues(uw_memberNames)) {
+							if (!hasOwn(wrapper, name) && movedByQueue(name)) SetMethods.add(keys, name);
 						}
 					}
 
@@ -3965,6 +4017,24 @@ export function TrapsLayer(Base) {
 					// A module writes only under the subtree it owns, below the top level of `self` as at it (#625). A
 					// framework-reserved key is the framework's own state: the built-in write rules keep modules off it.
 					assertOwnedWrite(wrapper, prop);
+
+					// A definition the reader queued for this member stands between it and the write (#1256): the
+					// queue is what the load replays, so the write takes its place behind the definition, in the
+					// order they were made. A member the definition leaves fixed against writes — a data member
+					// made read-only, or an accessor left without a setter — refuses the write at once, as the
+					// same write on the loaded node is refused. A removal queued alone still takes the write at
+					// once, which takes it off, as the member ends as the written one (#653).
+					if (
+						!isFrameworkReservedKey(prop) &&
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						hasQueuedDefine(prop)
+					) {
+						const queued = wrapper.___queuedMemberView(prop);
+						if (queued !== undefined && ("get" in queued || "set" in queued ? !queued.set : !queued.writable)) return false;
+						wrapper.___queueStandInChange({ chain: [], op: "set", prop, payload: value });
+						return true;
+					}
 
 					// An array-backed wrapper fronts its array: a write (an index, `length`, or what `push`/`splice`
 					// do through it) lands on the array, exactly as it would on the array (#602). That is the
@@ -4949,20 +5019,24 @@ export function TrapsLayer(Base) {
 							if (Arrays.isArray(target)) return isPastFixedLength(target, prop) ? false : definePropertyTrap(target, prop, descriptor);
 							const internal = wrapper.____slothletInternal;
 							// A definition made while a lazy node is still unloaded — one that does not fix the member
-							// against change, and that is no one's but the reader's — is recorded for the node's own
-							// load (#1256). Nothing is made for it now: the member a definition over a missing one
-							// creates is not the member the load provides, and it holds the fields the definition left
-							// out with a missing member's defaults, which the load's completion would then keep (a
-							// member the load provides comes out non-enumerable that eager leaves enumerable). At the
-							// load the definition is made over the member the load provides, completed the way
-							// defineProperty completes from an existing member, or over a new member when the load
-							// provides none, with the bookkeeping a define on a loaded node does. The read that reached
-							// here may itself have asked for the load, so a definition the load already runs is recorded
-							// all the same: it completes from the member the load provides, or takes what a define over
-							// a missing one creates when it provides none, which is what the node held before (#1256
-							// review). A definition whose value is held as a node of its own is the user's write at the
-							// key (#543): it lands as one, below. A definition the framework's own build or write makes
-							// is that machinery's content, which the adoption keeps as it keeps any member.
+							// against change, and that is no one's but the reader's — joins the reader's own queue of
+							// changes for the load (#1256), one ordered change more. Nothing is made for it now: the
+							// member a definition over a missing one creates is not the member the load provides, and
+							// it holds the fields the definition left out with a missing member's defaults, which the
+							// load's completion would then keep (a member the load provides comes out non-enumerable
+							// that eager leaves enumerable). Reads answer it from the queue until the load (see
+							// `___queuedMemberView`), a second definition folds into it field by field, and a write or
+							// a removal made after it stays behind it in the order made. At the load the queue is
+							// replayed in order: each definition is made over the member as the replay leaves it,
+							// completed the way defineProperty completes from an existing member, or over a new member
+							// when the load provides none, with the bookkeeping a define on a loaded node does. The
+							// read that reached here may itself have asked for the load, so a definition the load
+							// already runs is queued all the same: it completes from the member the load provides, or
+							// takes what a define over a missing one creates when it provides none, which is what the
+							// node held before (#1256 review). A definition whose value is held as a node of its own is
+							// the user's write at the key (#543): it lands as one, below. A definition the framework's
+							// own build or write makes is that machinery's content, which the adoption keeps as it
+							// keeps any member.
 							if (
 								heldNode === null &&
 								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
@@ -4971,8 +5045,22 @@ export function TrapsLayer(Base) {
 								!internal.state.materialized &&
 								descriptor.configurable !== false
 							) {
-								MapMethods.set((internal.userDefinitions ??= new Map()), prop, { __proto__: null, ...descriptor });
-								if (!internal.state.inFlight) wrapper.___materialize();
+								// A definition the member as the queue leaves it cannot take is refused here, as the
+								// loaded node refuses it (#1256): the queue folds a second definition into the first
+								// field by field, and one the fold leaves non-configurable takes no value over it,
+								// as in plain JavaScript.
+								const queued = wrapper.___queuedMemberView(prop);
+								if (queued !== NOT_QUEUED && queued !== undefined) {
+									const folded = { __proto__: null };
+									Objects.defineProperty(folded, prop, queued);
+									if (!canDefine(folded, prop, descriptor)) return false;
+								}
+								wrapper.___queueStandInChange({ chain: [], op: "defineProperty", prop, payload: descriptor });
+								// A removal of the member queued before the definition lists it where the definition put
+								// it — after the scan's members — as the replay of the queue leaves it on the loaded
+								// folder, where a define lands after a delete (#1249 review).
+								if (hasQueuedDelete(prop)) SetMethods.add((internal.writtenAfterDelete ??= new Set()), prop);
+								if (!internal.state.inFlight) ownThen(wrapper.___materialize(), undefined, () => {});
 								return true;
 							}
 							// As the set trap does: a lazy node loads first, so loading does not overwrite the definition.
@@ -5036,9 +5124,9 @@ export function TrapsLayer(Base) {
 							} else SetMethods.add((internal.readOnlyKeys ??= new Set()), prop);
 							// A definition whose value is held as a node of its own is the user's write at the key, as an
 							// assignment is (#543): the load's adoption would otherwise take the member's place back, and
-							// a definition replaces the member, as it does on a loaded node and in plain JavaScript. The
-							// definitions the node records for its load are recorded before anything is made for them
-							// (see the record above), so none lands here to record.
+							// a definition replaces the member, as it does on a loaded node and in plain JavaScript. A
+							// definition an unloaded node queued for its load is not made here, so none lands here to
+							// note (see the queue above).
 							if (heldNode !== null) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
 							return true;
 						},
