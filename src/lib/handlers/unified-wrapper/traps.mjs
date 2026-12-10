@@ -3408,6 +3408,19 @@ export function TrapsLayer(Base) {
 									value: prototypeForReader(wrapper, wrapper.___exposePrototype(prototype), "prototype")
 								};
 						}
+						// A member defined `configurable: false` and writable is described with the value a read answers, not the one the
+						// shell was fixed with: a write after the definition changed it, and the invariants allow a writable member to
+						// report another value (#936).
+						if (
+							!ownDesc.configurable &&
+							"value" in ownDesc &&
+							ownDesc.writable &&
+							prop !== "prototype" &&
+							!isFrameworkReservedKey(prop) &&
+							!engineCheck &&
+							!(redact && isReadRedacted(wrapper, prop, kept, access))
+						)
+							return { __proto__: null, ...ownDesc, value: readNode() };
 						return ownDesc;
 					}
 
