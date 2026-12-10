@@ -2400,7 +2400,10 @@ export class LiveContextManager {
 		 */
 		const carryFlow = (listener, flowStore) => {
 			const flowID = flowStore.instanceID;
-			if (this.#pinSource === false) this.#pinSource = { instanceID: flowID, wrapper: null, ceiling: null, loading: null };
+			if (this.#pinSource === false) this.#pinSource = { instanceID: flowID, wrapper: null, ceiling: null, loading: null, flowStore };
+			// A module's pin made in the flow (see pinListener) records the flow's store too: a resource scope pinned in a
+			// `run()` / `scope()` that has since returned is told against that run's instance (see scopeSource).
+			else if (this.#pinSource && this.#pinSource.instanceID === flowID) this.#pinSource.flowStore = flowStore;
 			const ofRun = !!flowStore.parentInstanceID;
 			return function slothlet_flowCarriedListener(...args) {
 				const manager = liveContextManagerRef;
@@ -2714,7 +2717,9 @@ export class LiveContextManager {
 			}
 		}
 		const store = instanceID === null ? undefined : MapMethods.get(this.instances, instanceID);
-		const family = store ? (store.parentInstanceID ?? store.instanceID) : null;
+		const family = store
+			? (store.parentInstanceID ?? store.instanceID)
+			: this.#returnedFlowFamily(instanceID, source ? source.flowStore : undefined);
 		if (family === null) return { owners, family, kept: true };
 		let answer;
 		this.#tellingScope = true;
@@ -2727,6 +2732,31 @@ export class LiveContextManager {
 			this.#tellingScope = false;
 		}
 		return { owners, family, kept: answer === null || !answer.outside };
+	}
+
+	/**
+	 * The instance a resource scope is told against when the `run()` / `scope()` it was pinned in has returned and its
+	 * store is gone from the instances: the instance the run was opened on, as {@link LiveContextManager#reopenFlowStore}
+	 * finds it (under the ID a reload or restart gave it since). The run's work reopens the store when it runs, and code
+	 * entering the scope is told by the same rule as while the run was open, so code of anyone but the scope's maker runs
+	 * as the code that used the resource, never in the returned run. Null when the instance has shut down (nothing is
+	 * entered then) or the pin named no `run()` / `scope()` store.
+	 * @param {string|null} instanceID - The store id the pin named.
+	 * @param {object|undefined} flowStore - The flow's store, when the pin recorded it (see carryFlow).
+	 * @returns {string|null} The instance's id, or null.
+	 * @private
+	 */
+	#returnedFlowFamily(instanceID, flowStore) {
+		if (instanceID === null) return null;
+		if (flowStore !== undefined && flowStore !== null) {
+			const parent = flowStore.parentInstanceID;
+			if (typeof parent === "string" && MapMethods.has(this.instances, parent)) return parent;
+			const owner = flowStore.slothlet;
+			const current = owner !== null && typeof owner === "object" ? owner.instanceID : undefined;
+			if (typeof current === "string" && MapMethods.has(this.instances, current)) return current;
+		}
+		const base = this.#removedRunBase(instanceID);
+		return base === instanceID ? null : base;
 	}
 
 	/**
