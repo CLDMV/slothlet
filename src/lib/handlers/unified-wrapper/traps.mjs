@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T07:47:42-08:00 (1796917662)
+ *	@Last modified time: 2026-12-10T08:26:51-08:00 (1796920011)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,7 +54,6 @@ import {
 	SetMethods,
 	setToArray,
 	setValues,
-	mapEntriesToArray,
 	splitText,
 	String,
 	StringMethods,
@@ -1804,10 +1803,11 @@ export function TrapsLayer(Base) {
 					// the names the wrapper answers for itself (`name`, `length`, …): a read of one answers the
 					// wrapper's own, before the load as after, as the loaded folder's does (#1249 review).
 					if (prop !== "then" && !SetMethods.has(WRAPPER_ANSWERED_PROPS, prop) && unlistedByQueue(prop)) return undefined;
-					// A member the reader's own queue leaves changed reads as the queue leaves it (#1256 round 6): a
-					// definition made before the load answers as the loaded node's does, a write the value written —
-					// the queue is what the load replays, so the answer before the load and the member after it
-					// agree. An object or function the queue leaves the member holding reads as the loaded node's
+					// A member the reader's own queue leaves changed reads as the shadow holds it (#1256 round 7): the
+					// shadow is the object the load will leave, so the answer before the load and the member after it
+					// agree, exactly as plain JavaScript answers the object — a write's value, a definition's fields
+					// over the member, an accessor's getter run on the node, and a member the queue leaves gone reading
+					// as nothing. An object or function the queue leaves the member holding reads as the loaded node's
 					// member does, a node of its own made once for the change that holds it; the node is not kept
 					// on the wrapper, so a reader that queued nothing still answers the scan's stand-in.
 					if (
@@ -1820,17 +1820,18 @@ export function TrapsLayer(Base) {
 						const queued = wrapper.___queuedMemberView(prop, { held: true });
 						if (queued !== NOT_QUEUED) {
 							if (queued === undefined) return undefined;
+							if ("get" in queued || "set" in queued) {
+								// An accessor the queue leaves the member as: the loaded node's read runs its getter, as
+								// a read of the member does (#597). One without a getter reads as nothing, as it does
+								// on the loaded node.
+								const gotten = queued.get !== undefined ? Reflect.apply(queued.get, wrapperInternal.proxy, []) : undefined;
+								enforceReadGate(wrapper, prop, gotten, kept, access);
+								return gotten;
+							}
 							const queuedValue = queued.value;
 							if (queuedValue === null || (typeof queuedValue !== "object" && typeof queuedValue !== "function")) {
 								enforceReadGate(wrapper, prop, queuedValue, kept, access);
 								return queuedValue;
-							}
-							if ("get" in queued || "set" in queued) {
-								// An accessor the queue leaves the member as: the loaded node's read runs its getter, as
-								// a read of the member does (#597).
-								const gotten = Reflect.apply(queued.get, wrapperInternal.proxy, []);
-								enforceReadGate(wrapper, prop, gotten, kept, access);
-								return gotten;
 							}
 							const wrapped = wrapper.___createChildWrapper(prop, queuedValue, null, wrapperInternal.deferChildAdopt);
 							enforceReadGate(wrapper, prop, wrapped ?? queuedValue, kept, access);
@@ -3895,25 +3896,26 @@ export function TrapsLayer(Base) {
 						}
 						// A member the reader's own queue leaves made — a write or a definition of a name the scan
 						// does not hold — lists where the queue puts it, after the scan's members, as the loaded
-						// folder lists it (#1256 round 6). One the scan holds lists where the scan put it, whether
-						// the reader's queue remakes it or not, and one the queue's latest change removes is not
-						// listed (see `unlistedByQueue`).
+						// folder lists it (#1256 round 6). The reader's shadow (see ___queuedShadowView) holds the
+						// members the reader's queue leaves the folder with: one the scan holds lists where the scan
+						// put it, whether the reader's queue remakes it or not, and one the queue's latest change
+						// removes is not listed (see `unlistedByQueue`).
 						const uw_pending = wrapper.____slothletInternal.pendingChanges;
 						if (uw_pending) {
-							const uw_reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
-							const uw_last = new Map();
-							for (let ofIndex = 0; ofIndex < uw_pending.length; ofIndex++) {
-								const uw_change = uw_pending[ofIndex];
-								if ((uw_change.chain ?? []).length !== 0 || uw_change.by !== uw_reader) continue;
-								MapMethods.set(uw_last, uw_change.prop, uw_change.op);
-							}
-							for (let ofIndex = 0, uw_entries = mapEntriesToArray(uw_last); ofIndex < uw_entries.length; ofIndex++) {
-								const uw_prop = uw_entries[ofIndex][0];
-								if (uw_entries[ofIndex][1] === "deleteProperty") continue;
-								if (SetMethods.has(keys, uw_prop)) continue;
-								if (uw_memberNames !== null && SetMethods.has(uw_memberNames, uw_prop) && !scanNameUnlisted(uw_prop)) continue;
-								if (hasOwn(wrapper, uw_prop)) continue;
-								SetMethods.add(keys, uw_prop);
+							const uw_identity = wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID);
+							const uw_view = wrapper.___queuedShadowView(
+								changeAuthor(uw_identity),
+								uw_identity != null && uw_identity.unresolved === true
+							);
+							if (uw_view !== null) {
+								const uw_shadowKeys = Reflect.ownKeys(uw_view.shadow);
+								for (let ofIndex = 0; ofIndex < uw_shadowKeys.length; ofIndex++) {
+									const uw_prop = uw_shadowKeys[ofIndex];
+									if (SetMethods.has(keys, uw_prop)) continue;
+									if (hasOwn(wrapper, uw_prop)) continue;
+									if (uw_memberNames !== null && SetMethods.has(uw_memberNames, uw_prop) && !scanNameUnlisted(uw_prop)) continue;
+									SetMethods.add(keys, uw_prop);
+								}
 							}
 						}
 					}
@@ -4109,10 +4111,12 @@ export function TrapsLayer(Base) {
 
 					// A definition the reader queued for this member stands between it and the write (#1256): the
 					// queue is what the load replays, so the write takes its place behind the definition, in the
-					// order they were made. A member the definition leaves fixed against writes — a data member
-					// made read-only, or an accessor left without a setter — refuses the write at once, as the
-					// same write on the loaded node is refused. A removal queued alone still takes the write at
-					// once, which takes it off, as the member ends as the written one (#653).
+					// order they were made. A member the queue leaves fixed against writes — a data member made
+					// read-only, or an accessor left without a setter — refuses the write at once, as the same
+					// write on the loaded node is refused; the shadow (see ___queuedShadowView) holds the member
+					// as the queue leaves it, and the refusal is what plain JavaScript answers for it (#1256
+					// round 7). A removal queued alone still takes the write at once, which takes it off, as the
+					// member ends as the written one (#653).
 					if (
 						!isFrameworkReservedKey(prop) &&
 						wrapper.____slothletInternal.mode === "lazy" &&
@@ -4120,10 +4124,14 @@ export function TrapsLayer(Base) {
 						hasQueuedDefine(prop)
 					) {
 						// The write is judged against the member as the whole queue leaves it, as eager mode judges it
-						// against the member it holds, whoever queued the change (#1256 review).
-						const queued = wrapper.___queuedMemberView(prop, { all: true });
-						if (queued !== NOT_QUEUED && queued !== undefined && ("get" in queued || "set" in queued ? !queued.set : !queued.writable))
-							return false;
+						// against the member it holds, whoever queued the change (#1256 review). The setter an accessor
+						// with one has does not run here: the write is made on the shadow when it is built from the
+						// queue, which is where the load will make it (#1256 round 7).
+						const allView = wrapper.___queuedShadowView(null);
+						if (allView !== null) {
+							const queued = Reflect.getOwnPropertyDescriptor(allView.shadow, prop);
+							if (queued !== undefined && ("get" in queued || "set" in queued ? !queued.set : !queued.writable)) return false;
+						}
 						// A full-isolation run's `self` writing behind a queued definition keeps the write in the
 						// run's own record, as any write of its does — the run ends as it began (#1256 round 6).
 						const runSink = takeRunWrite(wrapper, prop);
@@ -4497,6 +4505,12 @@ export function TrapsLayer(Base) {
 					// node is not loaded for the deletion: a member the module holds fixed is refused then, as the load makes
 					// the change (see `makeStandInChange` in `unified-wrapper/waiting`).
 					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+						// A member the queue leaves fixed against change refuses the removal, as the loaded node's
+						// does: plain JavaScript takes no deletion of a non-configurable member, so none is queued
+						// for the load to refuse later (#1256 round 7).
+						const allView = wrapper.___queuedShadowView(null);
+						const queued = allView !== null ? Reflect.getOwnPropertyDescriptor(allView.shadow, prop) : undefined;
+						if (queued !== undefined && !queued.configurable) return false;
 						wrapper.___queueStandInChange({ chain: [], op: "deleteProperty", prop });
 						return true;
 					}
@@ -4817,10 +4831,46 @@ export function TrapsLayer(Base) {
 				};
 				const sealShell = (target) => {
 					if (target !== wrapper && Reflect.isExtensible(target)) {
-						// A lazy node not loaded yet has no members to fix in place, and loading it would have to add
-						// them; it is sealed once loaded.
+						// A lazy node not loaded yet closes with the queue it holds (#1256 round 7): the shadow — the
+						// object the load will leave — closes with the node, the closing is queued for the load to
+						// make last in the order the changes were made (see ___applyStandInChange), and the members
+						// the node reports are fixed on the shell, as the invariants require of a closed node. A
+						// member the shadow holds as an accessor stays one, and a member the queue leaves with
+						// attributes of its own reports them.
 						const lazyState = wrapper.____slothletInternal;
-						if (lazyState.mode === "lazy" && !lazyState.state.materialized) return false;
+						if (lazyState.mode === "lazy" && !lazyState.state.materialized) {
+							const closedPayload = {};
+							Objects.preventExtensions(closedPayload);
+							wrapper.___queueStandInChange({ chain: [], op: "lock", prop: null, payload: closedPayload });
+							const closedView = wrapper.___queuedShadowView(null);
+							if (closedView !== null) {
+								const closedKeys = Reflect.ownKeys(closedView.shadow);
+								for (let index = 0; index < closedKeys.length; index++) {
+									const key = closedKeys[index];
+									if (isFrameworkReservedKey(key) || Reflect.getOwnPropertyDescriptor(target, key) !== undefined) continue;
+									const member = Reflect.getOwnPropertyDescriptor(closedView.shadow, key);
+									if (member === undefined) continue;
+									if ("get" in member || "set" in member) {
+										Reflect.defineProperty(target, key, {
+											__proto__: null,
+											get: member.get,
+											set: member.set,
+											enumerable: member.enumerable === true,
+											configurable: true
+										});
+										continue;
+									}
+									Reflect.defineProperty(target, key, {
+										__proto__: null,
+										value: member.value,
+										writable: member.writable === true,
+										enumerable: member.enumerable === true,
+										configurable: true
+									});
+								}
+							}
+							return Reflect.preventExtensions(target);
+						}
 						// Each reported member, the shell's own `name` / `length` included, is fixed on the shell as the node
 						// reports it, so the sealed node describes, seals and freezes as an object of its own would. Every
 						// member is fixed, whoever seals the node: a sealed node lists one set of keys to every reader (proxy
@@ -5143,10 +5193,12 @@ export function TrapsLayer(Base) {
 								// loaded node refuses it (#1256): the queue folds a second definition into the first
 								// field by field, and one the fold leaves non-configurable takes no value over it,
 								// as in plain JavaScript.
-								// The definition is judged against the member as the whole queue leaves it, as the loaded
-								// node judges it against the member it holds, whoever queued the change (#1256 review).
-								const queued = wrapper.___queuedMemberView(prop, { all: true });
-								if (queued !== NOT_QUEUED && queued !== undefined) {
+								// The definition is judged against the member as the whole queue leaves it — what the
+								// shadow holds (see ___queuedShadowView) — as the loaded node judges it against the
+								// member it holds, whoever queued the change (#1256 review, #1256 round 7).
+								const allView = wrapper.___queuedShadowView(null);
+								const queued = allView !== null ? Reflect.getOwnPropertyDescriptor(allView.shadow, prop) : undefined;
+								if (queued !== undefined) {
 									const folded = { __proto__: null };
 									Objects.defineProperty(folded, prop, queued);
 									if (!canDefine(folded, prop, descriptor)) return false;
