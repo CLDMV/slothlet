@@ -2243,5 +2243,170 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			});
 			expect(reports.eager.listed).not.toContain("f2");
 		});
+
+		it("runs an accessor's setter before the load and keeps the accessor, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const deep = api.holder.deep;
+				const made = outcome(() =>
+					Object.defineProperty(deep, "acc", {
+						get() {
+							return this._v;
+						},
+						set(value) {
+							this._v = value;
+						},
+						configurable: true,
+						enumerable: true
+					})
+				);
+				const wrote = outcome(() => {
+					deep.acc = 5;
+				});
+				const read = deep.acc;
+				const side = deep._v;
+				const before = described(deep, "acc");
+				const loaded = await deep;
+				reports[mode] = {
+					made,
+					wrote,
+					read,
+					side,
+					before,
+					after: described(loaded, "acc"),
+					afterSide: loaded._v,
+					afterRead: loaded.acc,
+					listed: Object.keys(loaded)
+				};
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			// Plain JavaScript keeps the member the accessor a write through it ran the setter of, and the
+			// setter's own member is there: the shadow answers the same before the load, and the load replays
+			// the write the same way (#1256 round 7).
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager).toMatchObject({
+				made: "done",
+				wrote: "done",
+				read: 5,
+				side: 5,
+				before: { value: undefined, writable: false, enumerable: true, configurable: true, get: true, set: true },
+				after: { value: undefined, writable: false, enumerable: true, configurable: true, get: true, set: true },
+				afterSide: 5,
+				afterRead: 5
+			});
+		});
+
+		it("changes nothing a write the reloaded member refuses would, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const deep = await api.holder.deep;
+				const made = outcome(() => Object.defineProperty(deep, "ro", { value: 1, writable: false, configurable: true }));
+				await api.slothlet.api.reload("holder");
+				const reloaded = await api.holder.deep;
+				const wrote = outcome(() => {
+					reloaded.ro = 3;
+				});
+				const read = reloaded.ro;
+				const describedNow = described(reloaded, "ro");
+				await api.slothlet.api.reload("holder");
+				const again = await api.holder.deep;
+				reports[mode] = { made, wrote, read, describedNow, after: described(again, "ro") };
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			// A write the member fixed against change refuses, and leaves the member as it was: the kept
+			// descriptor carries what the definition made, not what the refused write would have (#1256 round 7).
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager).toMatchObject({
+				made: "done",
+				wrote: "TypeError",
+				read: 1,
+				describedNow: { value: 1, writable: false, configurable: true, get: false, set: false },
+				after: { value: 1, writable: false, configurable: true, get: false, set: false }
+			});
+		});
+
+		it("lists writes and definitions in the order they were made, before the load and after it", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const deep = api.holder.deep;
+				const w1 = outcome(() => {
+					deep.w1 = 1;
+				});
+				const d1 = outcome(() => Object.defineProperty(deep, "d1", { value: 2, writable: true, enumerable: true, configurable: true }));
+				const w2 = outcome(() => {
+					deep.w2 = 3;
+				});
+				const before = Object.keys(deep);
+				const loaded = await deep;
+				reports[mode] = { w1, d1, w2, before, listed: Object.keys(loaded), w1v: loaded.w1, d1v: loaded.d1, w2v: loaded.w2 };
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager).toMatchObject({ w1: "done", d1: "done", w2: "done", w1v: 1, d1v: 2, w2v: 3 });
+			expect(reports.eager.listed).toEqual(["cfg", "ctx", "inner", "w1", "d1", "w2"]);
+		});
+
+		it("hands a defined object out as itself before the load and after it", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const deep = api.holder.deep;
+				const made = { marker: 1 };
+				const defined = outcome(() =>
+					Object.defineProperty(deep, "obj", { value: made, writable: true, enumerable: true, configurable: true })
+				);
+				const before = deep.obj;
+				before.extra = 2;
+				const loaded = await deep;
+				reports[mode] = { defined, sameBefore: before.extra, after: loaded.obj.extra, throughMade: made.extra };
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			// The object the definition holds is the member's, before the load as after it: a change made
+			// through the pre-load read is there once the node has loaded, as on the plain object (#1256
+			// round 7).
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager).toMatchObject({ defined: "done", sameBefore: 2, after: 2, throughMade: 2 });
+		});
+
+		it("closes an unloaded node that holds a queue, as eager mode does", async () => {
+			const reports = {};
+			for (const mode of ["eager", "lazy"]) {
+				await load(mode);
+				const deep = api.holder.deep;
+				const defined = outcome(() => Object.defineProperty(deep, "z", { value: 7, writable: true, enumerable: true, configurable: true }));
+				const sealed = outcome(() => Object.seal(deep));
+				const has = "z" in deep;
+				const read = deep.z;
+				const listed = Object.keys(deep);
+				const refused = outcome(() => {
+					deep.w9 = 1;
+				});
+				const loaded = await deep;
+				reports[mode] = {
+					defined,
+					sealed,
+					has,
+					read,
+					listed,
+					refused,
+					sealedAfter: Object.isSealed(loaded),
+					after: described(loaded, "z"),
+					afterListed: Object.keys(loaded)
+				};
+				await api.slothlet.shutdown();
+				api = null;
+			}
+			expect(reports.lazy).toEqual(reports.eager);
+			expect(reports.eager).toMatchObject({ defined: "done", sealed: "done", has: true, read: 7, refused: "TypeError", sealedAfter: true });
+			expect(reports.eager.listed).toEqual(["cfg", "ctx", "inner", "z"]);
+			expect(reports.eager.afterListed).toEqual(["cfg", "ctx", "inner", "z"]);
+		});
 	}
 );
