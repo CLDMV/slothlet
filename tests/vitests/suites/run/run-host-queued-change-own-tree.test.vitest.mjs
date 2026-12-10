@@ -108,4 +108,60 @@ describe.each(CONFIGS)("a queued change a full-isolation run's view makes stays 
 		expect(reports.lazy).toEqual(reports.eager);
 		expect(reports.eager).toMatchObject({ inside: { made: "done", read: 2 }, after: false });
 	});
+
+	it("keeps a definition the run's view makes out of the instance once the run's node has loaded", async () => {
+		const reports = {};
+		for (const mode of ["eager", "lazy"]) {
+			await load(mode);
+			const inside = await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("extra", EXTRA, { id: "extra" });
+				const made = (() => {
+					try {
+						Object.defineProperty(view.holder.deep, "rr", { value: 1, writable: true, enumerable: true, configurable: true });
+						return "done";
+					} catch (error) {
+						return error?.code ?? error?.name ?? String(error);
+					}
+				})();
+				// The run's node loads while the run is open (the read asked for it), and the queued change
+				// replays onto the run's own node: it stays the run's, whatever the load timing is (#1256).
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				return { made, read: view.holder.deep.rr };
+			});
+			const deep = await api.holder.deep;
+			reports[mode] = { inside, after: "rr" in deep };
+			await api.slothlet.shutdown();
+			api = null;
+		}
+		expect(reports.lazy).toEqual(reports.eager);
+		expect(reports.eager).toMatchObject({ inside: { made: "done", read: 1 }, after: false });
+	});
+
+	it("carries a change the host queues on the unloaded node while a run is open to the instance and the run", async () => {
+		const reports = {};
+		for (const mode of ["eager", "lazy"]) {
+			await load(mode);
+			const inside = await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("extra", EXTRA, { id: "extra" });
+				// The host's change through `api` while the run is open: it reaches the instance, and is made in
+				// the run's tree too, so the host reads what it changed in the run as well (see hostChange).
+				const made = (() => {
+					try {
+						api.holder.deep.hh = 9;
+						return "done";
+					} catch (error) {
+						return error?.code ?? error?.name ?? String(error);
+					}
+				})();
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				return { made, read: view.holder.deep.hh };
+			});
+			const deep = await api.holder.deep;
+			reports[mode] = { inside, after: "hh" in deep };
+			await api.slothlet.shutdown();
+			api = null;
+		}
+		expect(reports.lazy).toEqual(reports.eager);
+		expect(reports.eager).toMatchObject({ inside: { made: "done", read: 9 }, after: true });
+	});
 });
