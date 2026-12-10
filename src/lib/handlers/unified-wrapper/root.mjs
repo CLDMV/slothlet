@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:21:15-08:00 (1796851275)
+ *	@Last modified time: 2026-12-10T05:28:34-08:00 (1796909314)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -436,13 +436,12 @@ function noteRootKey(records, api, prop) {
  * Put members a reload kept (see {@link rootWrites}) onto the reloaded api object, over what its modules put there,
  * and note them as written, so the next reload keeps them too (#707). A member deleted at runtime (a null descriptor)
  * is taken off it again and noted as deleted (#1132). A member the reloaded api holds fixed stays as it is.
- * @param {object|Function|null} api - The reloaded api object.
+ * @param {object|Function} api - The reloaded api object.
  * @param {Array<Array<string|symbol|PropertyDescriptor|null>>} writes - `[key, descriptor]` pairs.
  * @returns {void}
  * @internal
  */
 function keepRootWrites(api, writes) {
-	if (api === null || api === undefined) return;
 	for (let index = 0; index < writes.length; index++) {
 		const key = writes[index][0];
 		const descriptor = writes[index][1];
