@@ -105,6 +105,9 @@ let trustedRootOwn,
 	refuseFixedObjectDefinition,
 	inspectLabel,
 	inspectSafe,
+	inspectStable,
+	inspectForm,
+	inspectComposing,
 	UnifiedWrapper,
 	resolveWrapper,
 	behindGivenView,
@@ -806,12 +809,25 @@ function rootInspectShown(slothlet, args) {
 		}
 	}
 	const api = slothlet.api;
-	if (typeof api !== "function") return shown;
-	const label = codeLabel(isCompositionLayer(api) ? layerUnderlying(api) : api);
+	if (typeof api !== "function") return inspectStable(root, shown, (members) => members);
+	const shownImpl = isCompositionLayer(api) ? layerUnderlying(api) : api;
+	const label = codeLabel(shownImpl);
 	if (Objects.keys(shown).length === 0) return label;
-	const options = args[1],
-		inspect = args[2];
-	return `${label} ${(typeof inspect === "function" ? inspect : util.inspect)(shown, options)}`;
+	// A sync function root shows its members on its form, as a node does (see values' inspect shown); an async or
+	// generator root's members `util.inspect` renders expanded where a plain object's fit on one line, so its label
+	// and members are composed as base did — unless the render asks for the root again, where the form is what lets
+	// Node's own cycle detection mark the repeat instead of composing without end (#1275).
+	const standsInForm =
+		(!util.types.isAsyncFunction(shownImpl) && !util.types.isGeneratorFunction(shownImpl)) || WeakSetMethods.has(inspectComposing, root);
+	if (standsInForm) return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
+	WeakSetMethods.add(inspectComposing, root);
+	try {
+		const options = args[1],
+			inspect = args[2];
+		return `${label} ${(typeof inspect === "function" ? inspect : util.inspect)(shown, options)}`;
+	} finally {
+		WeakSetMethods.delete(inspectComposing, root);
+	}
 }
 
 /**
@@ -1353,6 +1369,9 @@ export function RootLayer(Base) {
 					INTRINSICS = methods.values.INTRINSICS;
 					inspectLabel = methods.inspect.label;
 					inspectSafe = methods.inspect.safe;
+					inspectStable = methods.inspect.stable;
+					inspectForm = methods.inspect.form;
+					inspectComposing = methods.inspect.composing;
 					isCodeMemberWithheld = methods.is.codeMemberWithheld;
 					isHeldPrimitive = methods.is.heldPrimitive;
 					isHostRead = methods.is.hostRead;

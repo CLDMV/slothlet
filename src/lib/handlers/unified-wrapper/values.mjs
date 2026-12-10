@@ -118,8 +118,7 @@ import {
 	WeakMapMethods,
 	WeakRef,
 	WeakSet,
-	WeakSetMethods,
-	queueMicrotask
+	WeakSetMethods
 } from "#helpers/intrinsics";
 import { anyRunOpen, isLanguagePrototype, rawContent } from "#helpers/run-snapshot";
 import { isEngineStackAccessor, runUnformatted } from "#helpers/stack-read";
@@ -2901,8 +2900,10 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
 	// A class instance the node holds as it is holds every member written or defined through the node (see
 	// definesOnInstance): it is shown as the instance, below, as it was before anything was written (#971).
-	if (childKeys.length > 0 && !internal.isCallable && !definesOnInstance(wrapper))
-		return shownOncePerRender(wrapper, internal, () => wrapper.___inspectMembers());
+	if (childKeys.length > 0 && !internal.isCallable && !definesOnInstance(wrapper)) {
+		const members = wrapper.___inspectMembers();
+		return stableShown(internal.impl ?? wrapper, members, () => members);
+	}
 	// A lazy node not loaded yet shows as the function stand-in it is, `[Function: name]` — the form a module's view of
 	// it shows (#824) — not as the Proxy around it, which `util.inspect` prints as `Proxy([Function: name])`. Its members
 	// are not read: reading them would load it. A node on an object shell that holds nothing (a loaded node removed, #811) shows what it holds, as eager's
@@ -2927,87 +2928,114 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	)
 		return internal.impl;
 	// The node's own members, read through it as the module reading them may.
-	if (typeof internal.impl !== "function") return shownOncePerRender(wrapper, internal, () => wrapper.___inspectMembers());
+	if (typeof internal.impl !== "function") {
+		const members = wrapper.___inspectMembers();
+		return stableShown(internal.impl ?? wrapper, members, () => members);
+	}
 	const shownImpl = layered ? layerUnderlying(internal.impl) : internal.impl;
-	// What this render already showed for the node (see {@link shownOncePerRender}): the form it built, handed back
-	// as it is, so Node's own cycle detection marks the repeat.
-	const state = openInspectRenderState();
-	const key = internal.impl ?? wrapper;
-	const shown = MapMethods.get(state.shown, key);
-	if (shown !== undefined) return shown;
 	const members = wrapper.___inspectMembers();
 	if (Objects.keys(members).length === 0) return codeLabel(shownImpl);
 	// A sync function or class shows its members on its form: `util.inspect` renders a sync function's members as it
 	// renders the same members on a plain object, so the form shows what the members show as an object does. An async
-	// or generator function's members it renders expanded where a plain object's fit on one line, so there the form
-	// cannot stand in for the composed text, and the label and members are composed as base did — unless the render
-	// asks for the node again (a member holds the node, or this composition already does), where the form is what
-	// lets Node's own cycle detection mark the repeat instead of composing without end.
-	const standsInForm =
-		(!util.types.isAsyncFunction(shownImpl) && !util.types.isGeneratorFunction(shownImpl)) ||
-		holdsItself(members, wrapper, internal) ||
-		SetMethods.has(state.composing, key);
-	if (standsInForm) return shownOncePerRender(wrapper, internal, () => membersOnForm(shownImpl, members));
-	SetMethods.add(state.composing, key);
+	// or generator function's members it renders expanded where a plain object's fit on one line, so there the label
+	// and members are composed as base did — unless a member holds the node or this composition already does, where
+	// the form is what lets Node's own cycle detection mark the repeat instead of composing without end. A member
+	// named as one of the function's own keys cannot go onto the form at all (#1275): there the label and members are
+	// composed as base did too, the form only on re-entry, where it breaks the composition instead of renaming the
+	// label or dropping the member.
+	const collides = formCollides(members);
+	const composesAgain = WeakSetMethods.has(inspectComposing, wrapper);
+	const standsInForm = collides
+		? composesAgain
+		: (!util.types.isAsyncFunction(shownImpl) && !util.types.isGeneratorFunction(shownImpl)) ||
+			holdsItself(members, wrapper, internal) ||
+			composesAgain;
+	if (standsInForm) return stableShown(internal.impl ?? wrapper, members, () => membersOnForm(shownImpl, members));
+	WeakSetMethods.add(inspectComposing, wrapper);
 	try {
 		const options = args[1],
 			inspect = args[2];
 		return `${codeLabel(shownImpl)} ${(typeof inspect === "function" ? inspect : util.inspect)(members, options)}`;
 	} finally {
-		SetMethods.delete(state.composing, key);
+		WeakSetMethods.delete(inspectComposing, wrapper);
 	}
 }
 
-// What each node has shown within the `util.inspect` render a hook call is running in, keyed by the node's impl, or
-// null between renders. The hook used to hand `util.inspect` a fresh object for every ask — a fresh object per
-// visit, so a node that reads as itself through a member (a folder whose only file composes as the folder) was
-// never seen twice and the render ran on until the stack ran out, where plain JS prints [Circular (#1275). The
-// first hook call of a render opens the state, the ones nested in that render join it, and a node asked for twice
-// hands back the object it built the first time — the very object the render is already walking, which Node's own
-// cycle detection then marks, with the depth, the line breaking and the `[Circular *N]` / `<ref *N>` markers plain
-// JS gets. A render is synchronous, so the state closes in a microtask: the next turn of the event loop, after the
-// render and anything nested in it — an independent `util.inspect` a user's own `[inspect.custom]` makes — have
-// finished walking. An independent render joins the same state, but prints what it was asked for in full: its own
-// traversal has seen nothing yet, and the members it is handed render as they are. `composing` holds the nodes a
-// composed text is being built for, whose nested asks answer with the form instead (see {@link inspectShown}).
-let inspectRenderState = null;
+// What each node last showed to `util.inspect`, keyed by the node's impl: the object shown, with the keys and the
+// values it was built from. An ask hands back the object it built before only while the node's members are exactly
+// what that object was built from — the same keys, in the same order, each holding the same value — and builds it
+// again from the members as they are now when anything differs (#1275). The hook used to hand `util.inspect` a
+// fresh object for every ask, so a node that reads as itself through a member (a folder whose only file composes as
+// the folder) was never seen twice and the render ran on until the stack ran out, where plain JS prints [Circular.
+// Within one render nothing changes, so a node asked for twice hands back the very object the render is walking,
+// which Node's own cycle detection marks, with the depth, the line breaking and the `[Circular *N]` / `<ref *N>`
+// markers plain JS gets. Across renders any change rebuilds, so a render always shows the node as it is now, and
+// one unchanged shows the same object again, which costs nothing and marks nothing. Nothing here lives by the
+// clock: there is no state to clear, so a nested `util.inspect` a user's own `[inspect.custom]` makes needs
+// nothing special, and prints what it was asked for in full, as its own traversal has seen nothing yet.
+const inspectShownCache = new WeakMap();
+
+// The nodes a composed label-and-members text is being built for right now: a nested ask of one answers with its
+// form, whose stable identity is what lets Node's own cycle detection mark the repeat, where the composition would
+// compose without end (#1275). The set is taken while a composition runs and given back when it returns; nothing
+// lives across asks, so there is nothing to clear between renders.
+const inspectComposing = new WeakSet();
 
 /**
- * The state of the `util.inspect` render a hook call is running in, opened by its first hook call.
- * @returns {{shown: Map<object, object>, composing: Set<object>}} The render's state.
- * @private
- */
-function openInspectRenderState() {
-	if (inspectRenderState === null) {
-		inspectRenderState = { shown: new Map(), composing: new Set() };
-		// The render runs to its end inside the turn that opened the state; the next turn has nothing left to mark.
-		queueMicrotask(() => {
-			inspectRenderState = null;
-		});
-	}
-	return inspectRenderState;
-}
-
-/**
- * What a node shows to `util.inspect`, the same object for every ask within one render (see {@link inspectShown}).
- * The members are built on the first ask of the render only; later asks of it are handed what was built.
- * @param {object} wrapper - The node's wrapper.
- * @param {object} internal - The node's internal record, whose impl keys the map.
- * @param {Function} make - Builds the members to show, as this render's first ask needs them.
+ * What a node shows to `util.inspect`, the object of its members it built last, reused while the members are what
+ * it was built from (see {@link inspectShown}).
+ * @param {object} key - What the showing belongs to: the node's impl, or the node when it has none yet.
+ * @param {object} members - The node's members, as this ask read them.
+ * @param {Function} make - Builds what is shown from the members.
  * @returns {object} What the node shows.
  * @private
  *
  * @example
- * shownOncePerRender(wrapper, internal, () => wrapper.___inspectMembers()); // built once, handed back after
+ * stableShown(internal.impl ?? wrapper, members, () => members); // the members themselves, held while they stand
  */
-function shownOncePerRender(wrapper, internal, make) {
-	const state = openInspectRenderState();
-	const key = internal.impl ?? wrapper;
-	if (MapMethods.has(state.shown, key)) return MapMethods.get(state.shown, key);
-	const made = make();
-	MapMethods.set(state.shown, key, made);
-	return made;
+function stableShown(key, members, make) {
+	const cached = WeakMapMethods.get(inspectShownCache, key);
+	if (cached !== undefined && shownMembersUnchanged(cached, members)) return cached.shown;
+	const shown = make(members);
+	WeakMapMethods.set(inspectShownCache, key, { shown, keys: Reflect.ownKeys(members), values: members });
+	return shown;
 }
+
+/**
+ * Whether `members` are exactly what a cached showing was built from: the same own keys, in the same order, each
+ * holding the same value (see {@link stableShown}).
+ * @param {{keys: Array<string|symbol>, values: object}} cached - The showing's keys and the members it came from.
+ * @param {object} members - The members as this ask read them.
+ * @returns {boolean} True when nothing differs.
+ * @private
+ */
+function shownMembersUnchanged(cached, members) {
+	const keys = Reflect.ownKeys(members);
+	if (keys.length !== cached.keys.length) return false;
+	for (let ofIndex = 0; ofIndex < keys.length; ofIndex++) {
+		const key = keys[ofIndex];
+		if (key !== cached.keys[ofIndex] || members[key] !== cached.values[key]) return false;
+	}
+	return true;
+}
+
+/**
+ * Whether a member of `members` shares a name with a key a function carries of its own (`prototype`, `name`,
+ * `length`, `arguments`, `caller`), where the form cannot take the member without losing the function's own, and
+ * the label and members are composed as base did instead (#1275).
+ * @param {object} members - The node's members, as `___inspectMembers` built them.
+ * @returns {boolean} True when a member collides.
+ * @private
+ */
+function formCollides(members) {
+	const keys = Reflect.ownKeys(members);
+	for (let ofIndex = 0; ofIndex < keys.length; ofIndex++)
+		for (let at = 0; at < INSPECT_FORM_KEYS.length; at++) if (keys[ofIndex] === INSPECT_FORM_KEYS[at]) return true;
+	return false;
+}
+
+/** The keys a function carries of its own, which a form carrying members cannot take (see {@link formCollides}). @type {Array<string>} */
+const INSPECT_FORM_KEYS = ["prototype", "name", "length", "arguments", "caller"];
 
 /**
  * Whether a member of `members` is the node itself, as a folder that composes its own-named file as itself holds
@@ -3058,9 +3086,11 @@ function membersOnForm(impl, members) {
 	}
 	// Every member the members object carries, a symbol-keyed one included, as `util.inspect` shows an object's own
 	// (#971): `Objects.entries` sees string keys only, and a symbol member left off the form is one the render leaves
-	// out, where the same members on an object node print.
+	// out, where the same members on an object node print. A member named as the form's own `prototype` is left off:
+	// a function's prototype is its own, non-configurable, and defining over it throws (#1275).
 	for (let ofIndex = 0, ofList = Reflect.ownKeys(members); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
+		if (key === "prototype") continue;
 		Objects.defineProperty(form, key, { __proto__: null, value: members[key], writable: true, enumerable: true, configurable: true });
 	}
 	return form;
@@ -3297,7 +3327,15 @@ export function ValuesLayer(Base) {
 					slottedData: holdsSlottedData
 				});
 				Base.define("captured", { viewSet: capturedViewSet });
-				Base.define("inspect", { label: inspectLabel, shown: inspectShown, safe: inspectSafe });
+				Base.define("inspect", {
+					label: inspectLabel,
+					shown: inspectShown,
+					safe: inspectSafe,
+					stable: stableShown,
+					form: membersOnForm,
+					collides: formCollides,
+					composing: inspectComposing
+				});
 				Base.define("is", { wrapper: (value) => value !== null && typeof value === "object" && #brand in value });
 				Base.linkLayer(this, (methods, registered) => {
 					definesOnInstance = methods.rules.definesOnInstance;

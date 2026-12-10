@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:35:14-08:00 (1796877314)
+ *	@Last modified time: 2026-12-09T23:32:37-08:00 (1796887957)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -124,5 +124,100 @@ describe.each(matrix)("a self-named folder that is its own member — $mode, $ru
 		const plain = util.inspect(api, { depth: null });
 		expect(plain).toContain("hooked <ref *1> [Function: helper]");
 		expect(plain).toContain("helper: [Circular *1]");
+	});
+
+	it("a member written between two asks shows on the second, as the twin's does", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		const { twin } = plainTwin();
+		util.inspect(api.ns, { depth: null, sorted: true });
+		api.ns.added = 1;
+		twin.added = 1;
+		// What the first ask read cannot stand for the second: the members are read again per ask, so a member
+		// written in between shows, as it does on the plain object (#1275).
+		expect(util.inspect(api.ns, { depth: null, sorted: true })).toBe(util.inspect(twin, { depth: null, sorted: true }));
+	});
+
+	it("a member deleted between two asks is gone on the second, as the twin's is", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		const { twin } = plainTwin();
+		api.ns.extra = 1;
+		twin.extra = 1;
+		util.inspect(api.ns, { depth: null, sorted: true });
+		delete api.ns.extra;
+		delete twin.extra;
+		expect(util.inspect(api.ns, { depth: null, sorted: true })).toBe(util.inspect(twin, { depth: null, sorted: true }));
+	});
+
+	it("a member written on a function node between two asks shows on the second, as the twin's does", async () => {
+		api = await slothlet({ base: API, mode, runtime, silent: true });
+		await settled(api.ns);
+		const { helper } = plainTwin();
+		util.inspect(api.ns.e, { depth: null, sorted: true });
+		api.ns.e.added = "Q";
+		helper.added = "Q";
+		expect(util.inspect(api.ns.e, { depth: null, sorted: true })).toBe(util.inspect(helper, { depth: null, sorted: true }));
+	});
+});
+
+/**
+ * Builds the plain functions the fixture's members render as, and a twin folder holding them: `helper` holds
+ * itself and `other`, and the twin carries what `ns` carries. Rows compare a node's render against the twin's.
+ * @returns {{helper: Function, other: Function, twin: object}} The plain twin's members.
+ */
+function plainTwin() {
+	function helper() {
+		return 1;
+	}
+	function other() {
+		return "other";
+	}
+	helper.helper = helper;
+	helper.other = other;
+	return { helper, other, twin: { e: helper, data: { deep: { list: [1, 2, 3] } } } };
+}
+
+describe.each(matrix)("a function node whose members name a function's own keys — $mode, $runtime", ({ mode, runtime }) => {
+	it("composes the label and members as base did, with the function's own label", async () => {
+		api = await slothlet({
+			base: resolve("api_tests/smart_flatten/api_smart_flatten_function_default_layer"),
+			mode,
+			runtime,
+			silent: true
+		});
+		await api.mark;
+		// A member named prototype cannot go onto the function's form: there the label and members are composed
+		// as base did, and the label stays `mark`, not a member's value (#1275).
+		expect(util.inspect(api.mark, { depth: null })).toBe("[Function: mark] { length: 9, name: 'mark.name', prototype: 'mark.prototype' }");
+	});
+
+	it("composes them as base did when only the label's own name is taken", async () => {
+		api = await slothlet({ base: resolve("api_tests/api_test_function_name_member"), mode, runtime, silent: true });
+		await api.onlyname;
+		// A member named `name` shows as a member, and the label stays the function's own name (#1275).
+		expect(util.inspect(api.onlyname, { depth: null })).toBe("[Function: onlyname] { name: 'renamed' }");
+	});
+});
+
+describe.each(matrix)("a cycle through a function api root — $mode, $runtime", ({ mode, runtime }) => {
+	it("renders a sync root bounded, with the circular marker", async () => {
+		api = await slothlet({ base: resolve("api_tests/api_test_root_self_member"), mode, runtime, silent: true });
+		api.af = {};
+		api.af.back = api;
+		// The root used to be composed per render without a cycle marker: a root that a member holds again ran
+		// until the stack gave out (#1275).
+		const plain = util.inspect(api, { depth: null });
+		expect(plain).toContain("[Circular *1]");
+		expect(plain.length).toBeLessThan(50000);
+	});
+
+	it("renders an async root bounded, with the circular marker", async () => {
+		api = await slothlet({ base: resolve("api_tests/api_test_root_async_self_member"), mode, runtime, silent: true });
+		api.af = {};
+		api.af.back = api;
+		const plain = util.inspect(api, { depth: null });
+		expect(plain).toContain("[Circular *1]");
+		expect(plain.length).toBeLessThan(50000);
 	});
 });
