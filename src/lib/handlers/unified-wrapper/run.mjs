@@ -5042,7 +5042,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (forked()) {
 					const node = treeNode();
 					if (node === null || Reflect.isExtensible(node)) return apply(shell);
-					const done = apply(node);
+					// The run's own tree node: made as the framework's own operation, so the node's traps keep it in
+					// the run's tree — never classed as the host's change through `api` (see hostChange).
+					const nodeWrapper = nodeWrapperOf(node);
+					const done = nodeWrapper !== null && inRunTree(nodeWrapper) ? asFrameworkOp(slothlet, () => apply(node)) : apply(node);
 					closed();
 					return done;
 				}
