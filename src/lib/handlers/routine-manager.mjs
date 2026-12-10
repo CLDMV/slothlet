@@ -111,6 +111,12 @@ const ROOT_BUILTIN_NAMES = setFrom(["shutdown", "destroy"]);
 export class RoutineManager extends ComponentBase {
 	static slothletProperty = "routineManager";
 
+	/** @type {Array<{apiPath: string, moduleID: string, fn: Function}>} */
+	#raw = [];
+
+	/** @type {{source: Array<object>, length: number, byPath: Map<string, Array<object>>, byModule: Map<string, Array<object>>}|null} */
+	#rawIndex = null;
+
 	/**
 	 * Create a RoutineManager instance.
 	 * @param {object} slothlet - Slothlet class instance.
@@ -173,6 +179,130 @@ export class RoutineManager extends ComponentBase {
 		 * @type {Set<unknown>|null}
 		 */
 		this.activeModeRun = null;
+	}
+
+	/**
+	 * The raw capture list. Assigning a new list drops the lookup index (see {@link RoutineManager#rawIndex}).
+	 * @type {Array<{apiPath: string, moduleID: string, fn: Function}>}
+	 */
+	get raw() {
+		// The index's self-check only catches outside changes that alter the list's identity or length; a same-length write or splice from outside would leave it stale (nothing in src does that).
+		return this.#raw;
+	}
+
+	set raw(list) {
+		this.#raw = list;
+		this.#rawIndex = null;
+	}
+
+	/**
+	 * Lookup index over `raw` (#936), so a mount's own bookkeeping does not scan every contribution mounted so far:
+	 * `byPath` holds each api path's entries and `byModule` each module's, both in `raw` order. It is built on first
+	 * use and kept in step by {@link RoutineManager#rawPush} and {@link RoutineManager#rawReplace}; any other change
+	 * to `raw` (a splice, a filter, a re-key) drops it and the next lookup rebuilds it. It also checks the list it was
+	 * built from and that list's length, so a change made to `raw` from outside is never read past.
+	 * @returns {{source: Array<object>, length: number, byPath: Map<string, Array<object>>, byModule: Map<string, Array<object>>}}
+	 * @private
+	 */
+	#index() {
+		let index = this.#rawIndex;
+		const raw = this.#raw;
+		if (index !== null && index.source === raw && index.length === raw.length) return index;
+		index = { source: raw, length: raw.length, byPath: new Map(), byModule: new Map() };
+		for (let ofIndex = 0; ofIndex < raw.length; ofIndex++) this.#indexAdd(index, raw[ofIndex]);
+		this.#rawIndex = index;
+		return index;
+	}
+
+	/**
+	 * Add an entry to an index's two maps, at the end of its path's and its module's lists.
+	 * @param {{byPath: Map<string, Array<object>>, byModule: Map<string, Array<object>>}} index - The index.
+	 * @param {{apiPath: string, moduleID: string}} entry - The entry added.
+	 * @returns {void}
+	 * @private
+	 */
+	#indexAdd(index, entry) {
+		let atPath = MapMethods.get(index.byPath, entry.apiPath);
+		if (atPath === undefined) MapMethods.set(index.byPath, entry.apiPath, (atPath = []));
+		listPush(atPath, entry);
+		let ofModule = MapMethods.get(index.byModule, entry.moduleID);
+		if (ofModule === undefined) MapMethods.set(index.byModule, entry.moduleID, (ofModule = []));
+		listPush(ofModule, entry);
+	}
+
+	/**
+	 * The entry for one (apiPath, moduleID) pair, or `undefined`.
+	 * @param {string} apiPath - The api path.
+	 * @param {string} moduleID - The module.
+	 * @returns {{apiPath: string, moduleID: string, fn: Function}|undefined}
+	 * @private
+	 */
+	#rawEntry(apiPath, moduleID) {
+		const atPath = MapMethods.get(this.#index().byPath, apiPath);
+		if (atPath === undefined) return undefined;
+		return ArrayMethods.find(atPath, (e) => e.moduleID === moduleID);
+	}
+
+	/**
+	 * Where one (apiPath, moduleID) pair sits in `raw`, or -1. The index finds the entry; only a pair that exists
+	 * needs the position, so a first contribution never scans `raw`.
+	 * @param {string} apiPath - The api path.
+	 * @param {string} moduleID - The module.
+	 * @returns {number}
+	 * @private
+	 */
+	#rawPosition(apiPath, moduleID) {
+		const entry = this.#rawEntry(apiPath, moduleID);
+		return entry === undefined ? -1 : ArrayMethods.indexOf(this.#raw, entry);
+	}
+
+	/**
+	 * Every raw entry at an exact api path, in `raw` order. Read-only: callers filter it into a list of their own.
+	 * @param {string} apiPath - The api path.
+	 * @returns {Array<{apiPath: string, moduleID: string, fn: Function}>}
+	 * @private
+	 */
+	#rawAt(apiPath) {
+		return MapMethods.get(this.#index().byPath, apiPath) ?? [];
+	}
+
+	/**
+	 * Append an entry to `raw`, keeping the index.
+	 * @param {{apiPath: string, moduleID: string, fn: Function}} entry - The entry.
+	 * @returns {void}
+	 * @private
+	 */
+	#rawPush(entry) {
+		const index = this.#index();
+		listPush(this.#raw, entry);
+		this.#indexAdd(index, entry);
+		index.length = this.#raw.length;
+	}
+
+	/**
+	 * Replace the entry at a position of `raw` with one for the same (apiPath, moduleID) pair, keeping the index.
+	 * @param {number} position - Where the entry being replaced sits in `raw`.
+	 * @param {{apiPath: string, moduleID: string, fn: Function}} entry - The entry that takes its place.
+	 * @returns {void}
+	 * @private
+	 */
+	#rawReplace(position, entry) {
+		const index = this.#index();
+		const old = this.#raw[position];
+		this.#raw[position] = entry;
+		const atPath = MapMethods.get(index.byPath, old.apiPath);
+		const ofModule = MapMethods.get(index.byModule, old.moduleID);
+		atPath[ArrayMethods.indexOf(atPath, old)] = entry;
+		ofModule[ArrayMethods.indexOf(ofModule, old)] = entry;
+	}
+
+	/**
+	 * Drop the lookup index after a change to `raw` it was not kept through; the next lookup rebuilds it.
+	 * @returns {void}
+	 * @private
+	 */
+	#rawChanged() {
+		this.#rawIndex = null;
 	}
 
 	/**
@@ -416,7 +546,7 @@ export class RoutineManager extends ComponentBase {
 		if (typeof apiPath !== "string" || apiPath.length === 0) return;
 		const moduleID = data.moduleID;
 		const fn = data.wrapper?.____impl;
-		const existingIndex = ArrayMethods.findIndex(this.raw, (e) => e.apiPath === apiPath && e.moduleID === moduleID);
+		const existingIndex = this.#rawPosition(apiPath, moduleID);
 		// A stacked callable installed by rebuildStacks() must never be captured as if it were a
 		// module's own contribution, no matter what later re-touches the property it was written
 		// to. `recording = false` only protects rebuildStacks()'s OWN write — a later, unrelated
@@ -436,15 +566,18 @@ export class RoutineManager extends ComponentBase {
 			// since changed to something else (a direct reassignment to an object/null, or a lazy
 			// placeholder resolving to a non-function export) — drop the now-stale entry so a later
 			// cascade/stack rebuild never invokes a function that no longer reflects current state.
-			if (existingIndex !== -1) listSplice(this.raw, existingIndex, 1);
+			if (existingIndex !== -1) {
+				listSplice(this.raw, existingIndex, 1);
+				this.#rawChanged();
+			}
 			MapMethods.get(this.rawWrappers, moduleID) == null
 				? undefined
 				: MapMethods.delete(MapMethods.get(this.rawWrappers, moduleID), apiPath);
 			return;
 		}
 		const entry = { apiPath, moduleID, fn };
-		if (existingIndex === -1) listPush(this.raw, entry);
-		else this.raw[existingIndex] = entry;
+		if (existingIndex === -1) this.#rawPush(entry);
+		else this.#rawReplace(existingIndex, entry);
 		// `data.wrapper` is a deliberately minimal frozen `{ ____impl }` shape (the emit sites'), never
 		// the actual UnifiedWrapper — it has no `___invalidate()` to call. The REAL wrapper instance is
 		// reachable via `data.____wrapperRef` (#398), set by the construction + `impl:changed` emit sites
@@ -548,7 +681,7 @@ export class RoutineManager extends ComponentBase {
 			const routine = ofList[ofIndex];
 			let group;
 			try {
-				group = this.#applyStackFilter(filterList(this.raw, (e) => e.apiPath === entry.apiPath && this.#matches(routine, e)));
+				group = this.#applyStackFilter(filterList(this.#rawAt(entry.apiPath), (e) => this.#matches(routine, e)));
 			} catch {
 				// Unreachable: #matches (a #compile of the config-validated routine name plus string ops on
 				// the non-empty-string apiPath onImplCreated admits to raw) and #applyStackFilter (a config
@@ -602,7 +735,7 @@ export class RoutineManager extends ComponentBase {
 		// replacing whatever real function currently sits there.
 		let freshWinnerGroup;
 		try {
-			freshWinnerGroup = this.#applyStackFilter(filterList(this.raw, (e) => e.apiPath === entry.apiPath && this.#matches(winner, e)));
+			freshWinnerGroup = this.#applyStackFilter(filterList(this.#rawAt(entry.apiPath), (e) => this.#matches(winner, e)));
 		} catch {
 			// Unreachable: same as the winner-loop filter above — #matches/#applyStackFilter cannot throw
 			// for the config-validated winner routine and the string-apiPath entries in raw.
@@ -728,6 +861,7 @@ export class RoutineManager extends ComponentBase {
 				}
 			}
 			ofList[ofIndex] = { ...entry, apiPath: next };
+			this.#rawChanged();
 		}
 	}
 
@@ -837,6 +971,8 @@ export class RoutineManager extends ComponentBase {
 	snapshotRawEntries(moduleID) {
 		const snapshot = new Map();
 		const moduleWrappers = MapMethods.get(this.rawWrappers, moduleID);
+		// A module with nothing captured yet (a first mount) has nothing to snapshot: no scan of `raw` (#936).
+		if (MapMethods.get(this.#index().byModule, moduleID) === undefined) return snapshot;
 		ArrayMethods.forEach(this.raw, (entry, index) => {
 			if (entry.moduleID === moduleID)
 				MapMethods.set(snapshot, entry.apiPath, {
@@ -876,7 +1012,7 @@ export class RoutineManager extends ComponentBase {
 	 * if (!assigned) routineManager.revertRawEntry("thing.initialize", moduleID, priorEntry);
 	 */
 	snapshotRawEntry(apiPath, moduleID) {
-		const index = ArrayMethods.findIndex(this.raw, (e) => e.apiPath === apiPath && e.moduleID === moduleID);
+		const index = this.#rawPosition(apiPath, moduleID);
 		if (index === -1) return undefined;
 		return {
 			fn: this.raw[index].fn,
@@ -903,17 +1039,20 @@ export class RoutineManager extends ComponentBase {
 	 * routineManager.revertRawEntry("thing.initialize", moduleID, priorEntry);
 	 */
 	revertRawEntry(apiPath, moduleID, priorEntry) {
-		const idx = ArrayMethods.findIndex(this.raw, (e) => e.apiPath === apiPath && e.moduleID === moduleID);
+		const idx = this.#rawPosition(apiPath, moduleID);
 		if (priorEntry !== undefined) {
 			const entry = { apiPath, moduleID, fn: priorEntry.fn };
-			if (idx !== -1) this.raw[idx] = entry;
+			if (idx !== -1) this.#rawReplace(idx, entry);
 			// The candidate's own touch deleted this pair outright (onImplCreated's non-function
 			// guard) rather than overwriting it — re-insert at its ORIGINAL position instead of
 			// appending, or a rejected re-touch would silently move this contributor to the end of
 			// `raw`, changing `routines.stack: true`'s registration-order execution (#372/#373 review,
 			// suppressed finding). Clamp to the current length in case other entries were removed
 			// in the interim.
-			else listSplice(this.raw, Math.min(priorEntry.index, this.raw.length), 0, entry);
+			else {
+				listSplice(this.raw, Math.min(priorEntry.index, this.raw.length), 0, entry);
+				this.#rawChanged();
+			}
 			// onImplCreated already overwrote rawWrappers with the candidate's own (about to be
 			// invalidated by the caller) wrapper — restore tracking to whatever genuinely preceded
 			// it, or drop it if nothing did, so a later lookup never finds a stale, already-invalid
@@ -924,7 +1063,10 @@ export class RoutineManager extends ComponentBase {
 					? undefined
 					: MapMethods.delete(MapMethods.get(this.rawWrappers, moduleID), apiPath);
 		} else {
-			if (idx !== -1) listSplice(this.raw, idx, 1);
+			if (idx !== -1) {
+				listSplice(this.raw, idx, 1);
+				this.#rawChanged();
+			}
 			MapMethods.get(this.rawWrappers, moduleID) == null
 				? undefined
 				: MapMethods.delete(MapMethods.get(this.rawWrappers, moduleID), apiPath);
@@ -972,19 +1114,22 @@ export class RoutineManager extends ComponentBase {
 		const revert = (revertPath) => {
 			const prior = MapMethods.get(priorEntries, revertPath);
 			if (prior) {
-				const idx = ArrayMethods.findIndex(this.raw, (e) => e.apiPath === revertPath && e.moduleID === moduleID);
+				const idx = this.#rawPosition(revertPath, moduleID);
 				// A raw entry captured earlier in the SAME candidate build can already have been
 				// deleted outright by onImplCreated() — a non-function re-touch at the same
 				// (apiPath, moduleID) drops the entry rather than overwriting it (see its own guard).
 				// Only updating an EXISTING entry silently no-ops here, leaving the prior, genuinely
 				// pre-candidate contribution unrestored even though this revert path was reached
 				// specifically to bring it back (#372 review, suppressed finding).
-				if (idx !== -1) this.raw[idx] = { apiPath: revertPath, moduleID, fn: prior.fn };
+				if (idx !== -1) this.#rawReplace(idx, { apiPath: revertPath, moduleID, fn: prior.fn });
 				// Re-insert at the ORIGINAL registration position rather than appending — otherwise a
 				// rejected re-touch silently moves this contributor to the end of `raw`, changing
 				// `routines.stack: true`'s registration-order execution (#372/#373 review, suppressed
 				// finding). Clamp to the current length in case other entries were removed meanwhile.
-				else listSplice(this.raw, Math.min(prior.index, this.raw.length), 0, { apiPath: revertPath, moduleID, fn: prior.fn });
+				else {
+					listSplice(this.raw, Math.min(prior.index, this.raw.length), 0, { apiPath: revertPath, moduleID, fn: prior.fn });
+					this.#rawChanged();
+				}
 				// Callers pair this with ApiManager#invalidateSpeculativeWrappers() on the concrete
 				// tree for actual invalidation — this just keeps rawWrappers tracking in sync with the
 				// just-restored raw entry (#372/#373 review, suppressed finding).
@@ -1089,11 +1234,14 @@ export class RoutineManager extends ComponentBase {
 				else moduleWrappers == null ? undefined : MapMethods.delete(moduleWrappers, path);
 			}
 			if (prior) {
-				const idx = ArrayMethods.findIndex(this.raw, (e) => e.apiPath === path && e.moduleID === moduleID);
-				if (idx !== -1) this.raw[idx] = { apiPath: path, moduleID, fn: prior.fn };
+				const idx = this.#rawPosition(path, moduleID);
+				if (idx !== -1) this.#rawReplace(idx, { apiPath: path, moduleID, fn: prior.fn });
 				// Re-insert at the ORIGINAL registration position rather than appending — see
 				// revertRawEntry()'s identical reasoning (#372/#373 review, suppressed finding).
-				else listSplice(this.raw, Math.min(prior.index, this.raw.length), 0, { apiPath: path, moduleID, fn: prior.fn });
+				else {
+					listSplice(this.raw, Math.min(prior.index, this.raw.length), 0, { apiPath: path, moduleID, fn: prior.fn });
+					this.#rawChanged();
+				}
 			} else {
 				this.raw = filterList(this.raw, (e) => !(e.apiPath === path && e.moduleID === moduleID));
 			}
