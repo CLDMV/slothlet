@@ -1054,11 +1054,15 @@ export function WaitingLayer(Base) {
 							assertChange(prop);
 							return false;
 						}
-						// A member the stand-in holds non-configurably — one a definition fixed on it — takes no
-						// write, as the node's does (#1249 review): the definition fixed it.
-						if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) {
+						// A member the stand-in holds non-configurably — one a definition fixed on it — takes a write
+						// only where the definition left it a writable data member, as plain JS does (#936): the value
+						// lands on the target too, so the proxy invariants hold and the member reads and is described
+						// as written. A read-only or accessor member is refused, as the node's is (#1249 review).
+						const heldFixed = Reflect.getOwnPropertyDescriptor(target, prop);
+						if (heldFixed?.configurable === false) {
 							assertChange(prop);
-							return false;
+							if (!("value" in heldFixed) || !heldFixed.writable) return false;
+							if (!Reflect.defineProperty(target, prop, { __proto__: null, value })) return false;
 						}
 						// A member the reader's queue leaves not writable takes no write, and a fixed accessor with
 						// no setter takes none, as the node's does (#1249 review): a definition queued for the

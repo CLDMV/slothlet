@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T16:10:00-08:00 (1796861400)
+ *	@Last modified time: 2026-12-09T20:19:31-08:00 (1796876371)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,6 +39,38 @@ describe("a member fixed writable on the instance describes the value a write le
 					const described = Object.getOwnPropertyDescriptor(node, "x");
 					expect(described.configurable).toBe(false);
 					expect([node.x, described.value]).toEqual([2, 2]);
+				} finally {
+					await api.shutdown();
+				}
+			}, 60000);
+		}
+	}
+});
+
+describe("a member defined fixed and writable takes a write, on a lazy stand-in as on the loaded folder and a plain object (#936)", () => {
+	const ORDER = path.resolve("api_tests", "api_test_lazy_folder_order");
+	const answer = (target) => {
+		Object.defineProperty(target, "name", { value: "x", configurable: false, writable: true });
+		let threw = false;
+		try {
+			target.name = 8;
+		} catch {
+			threw = true;
+		}
+		return { threw, value: target.name, descriptor: Object.getOwnPropertyDescriptor(target, "name") };
+	};
+	for (const runtime of ["async", "live"]) {
+		for (const mode of ["eager", "lazy"]) {
+			it(`${mode}/${runtime}: no throw, reads 8, described as a plain object describes it`, async () => {
+				const api = await slothlet({ base: ORDER, mode, runtime, silent: true });
+				try {
+					const plain = answer({});
+					expect(plain).toEqual({
+						threw: false,
+						value: 8,
+						descriptor: { value: 8, writable: true, enumerable: false, configurable: false }
+					});
+					expect(answer(api.ns.sub)).toEqual(plain);
 				} finally {
 					await api.shutdown();
 				}
