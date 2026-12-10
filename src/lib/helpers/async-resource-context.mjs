@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T12:32:53-08:00 (1796934773)
+ *	@Last modified time: 2026-12-10T15:03:00-08:00 (1796943780)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,6 +42,7 @@ import {
 	concatLists,
 	FunctionMethods,
 	listPush,
+	Objects,
 	Processes,
 	PrototypeFunctions,
 	Reflect,
@@ -75,23 +76,21 @@ let isPatchingEnabled = false;
 const RESOURCE_PINS = new WeakMap();
 
 /**
- * The functions `AsyncLocalStorage.snapshot()`, `AsyncLocalStorage.bind()` and a resource's `bind()` returned, which a
- * module's call hands back as they are (see {@link isResourceHandle}).
+ * The resources the patched constructor made. A resource's own scope and binding methods are the patched ones only for
+ * these (see {@link isGenuineResourceMethod}); an object that merely has `AsyncResource.prototype` in its chain is not
+ * one.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const BRANDED = new WeakSet();
+
+/**
+ * The methods a branded resource has of the patch's own: the patched class's `runInAsyncScope` and `bind`, and Node's
+ * own `emitDestroy`, `asyncId` and `triggerAsyncId`, each as it was when the class was made or slothlet loaded.
  * @type {WeakSet<Function>}
  * @private
  */
-const HANDLES = new WeakSet();
-
-/**
- * Record a function a snapshot or binding returned.
- * @param {*} fn - What the snapshot or binding returned.
- * @returns {*} The same value.
- * @private
- */
-function runtime_noteHandle(fn) {
-	if (typeof fn === "function") WeakSetMethods.add(HANDLES, fn);
-	return fn;
-}
+const GENUINE_METHODS = new WeakSet();
 
 /**
  * Whether a snapshot is being taken: Node builds one from `AsyncLocalStorage.bind()`, and the snapshot's own pin is
@@ -207,29 +206,39 @@ const NODE_RUN_IN_ASYNC_SCOPE = ASYNC_HOOKS?.AsyncResource?.prototype?.runInAsyn
  */
 const NODE_ASYNC_RESOURCE = ASYNC_HOOKS?.AsyncResource;
 
-/**
- * Node's own `util.types.isProxy`, taken as slothlet loads.
- * @type {function(*): boolean}
- * @private
- */
-const IS_PROXY = runtime_builtin("node:util")?.types?.isProxy ?? (() => false);
+const NODE_RESOURCE_METHODS = ["emitDestroy", "asyncId", "triggerAsyncId"];
+for (let i = 0; i < NODE_RESOURCE_METHODS.length; i++) {
+	const method = NODE_ASYNC_RESOURCE?.prototype?.[NODE_RESOURCE_METHODS[i]];
+	if (typeof method === "function") WeakSetMethods.add(GENUINE_METHODS, method);
+}
 
 /**
- * Whether a value is an async resource, or a function `AsyncLocalStorage.snapshot()`, `AsyncLocalStorage.bind()`,
- * `AsyncResource.bind()` or a resource's `bind()` returned. A module's call hands such a value back as it is, not as a
- * stand-in of the module's code: it holds an async context and runs whatever it is given in it, and the patched
- * `runInAsyncScope` already applies the rule for whose code keeps the context it was made in. A stand-in would run the
- * code that enters through it as a call of the module that made it.
+ * Whether a value is a resource the patched constructor made.
  * @param {*} value - The value.
- * @returns {boolean} True for a resource or a function one of the four returned.
+ * @returns {boolean} True for a branded resource.
  * @internal
  * @example
- * isResourceHandle(new AsyncResource("job")); // true
+ * isBrandedResource(new AsyncResource("job")); // true once the patches are on
  */
-export function isResourceHandle(value) {
-	if (typeof value === "function") return WeakSetMethods.has(HANDLES, value);
-	if (value === null || typeof value !== "object" || NODE_ASYNC_RESOURCE === undefined || IS_PROXY(value)) return false;
-	return FunctionMethods.call(PrototypeFunctions.Function.hasInstance, NODE_ASYNC_RESOURCE, value);
+export function isBrandedResource(value) {
+	return value !== null && typeof value === "object" && WeakSetMethods.has(BRANDED, value);
+}
+
+/**
+ * Whether a function is one of the methods a branded resource has of the patch's own, and the resource is one the
+ * patched constructor made: its scope and binding methods, and Node's `emitDestroy`, `asyncId` and `triggerAsyncId`.
+ * Code a module's call hands back as a member of such a resource runs as the caller that uses it, not as the module
+ * that made the resource, and the patched `runInAsyncScope` decides whose code it is. Anything else a resource holds
+ * (a subclass's method, an override of one of these names, an own property, a member added later) is the module's code.
+ * @param {*} resource - The object the member was read from.
+ * @param {*} method - The member's value.
+ * @returns {boolean} True for one of the patch's own methods of a branded resource.
+ * @internal
+ * @example
+ * isGenuineResourceMethod(resource, resource.runInAsyncScope); // true
+ */
+export function isGenuineResourceMethod(resource, method) {
+	return typeof method === "function" && isBrandedResource(resource) && WeakSetMethods.has(GENUINE_METHODS, method);
 }
 
 /**
@@ -295,11 +304,11 @@ function enableAsyncResourcePatching() {
 				isTakingSnapshot = false;
 			}
 			const pinned = layer.active ? runtime_pinNow() : null;
-			if (!pinned) return runtime_noteHandle(run);
-			return runtime_noteHandle(function runInAsyncScope(fn, ...args) {
+			if (!pinned) return run;
+			return function runInAsyncScope(fn, ...args) {
 				if (typeof fn !== "function") return Reflect.apply(run, undefined, concatLists([fn], args));
 				return runtime_armed(fn, () => run(pinned, fn, this, args));
-			});
+			};
 		};
 	});
 	// `AsyncLocalStorage.bind(fn)`: the bound function runs in the captured async context, and as the caller that
@@ -307,12 +316,7 @@ function enableAsyncResourcePatching() {
 	runtime_install(Storage, "bind", (layer) => {
 		const original = layer.below;
 		return function bind(fn, ...rest) {
-			const bound = Reflect.apply(
-				original,
-				this,
-				concatLists([layer.active && !isTakingSnapshot ? pinScopeToCurrentCaller(fn) : fn], rest)
-			);
-			return isTakingSnapshot ? bound : runtime_noteHandle(bound);
+			return Reflect.apply(original, this, concatLists([layer.active && !isTakingSnapshot ? pinScopeToCurrentCaller(fn) : fn], rest));
 		};
 	});
 
@@ -333,6 +337,7 @@ function enableAsyncResourcePatching() {
 			constructor(...args) {
 				// Node's AsyncResource takes (type, options); read by index so the rest array is not iterated.
 				super(args[0], args[1]);
+				WeakSetMethods.add(BRANDED, this);
 				const pinned = layer.active ? runtime_pinNow() : null;
 				if (pinned) WeakMapMethods.set(RESOURCE_PINS, this, pinned);
 			}
@@ -353,13 +358,24 @@ function enableAsyncResourcePatching() {
 			}
 
 			/**
-			 * Bind a function to the resource: Node's own binding, recorded as one a module's call hands back as it is.
+			 * Bind a function to the resource. A resource this class made binds through this class's own `runInAsyncScope`, taken
+			 * once when the class was made: what the bound function runs never depends on a `runInAsyncScope` the resource, its
+			 * subclass or its prototype holds or is given later. Anything else binds as Node's own binding does.
 			 * @param {Function} fn - The function.
 			 * @param {*} [thisArg] - The receiver to bind.
 			 * @returns {Function} The bound function.
 			 */
 			bind(fn, thisArg) {
-				return runtime_noteHandle(Reflect.apply(Below.prototype.bind, this, [fn, thisArg]));
+				if (typeof fn !== "function" || !WeakSetMethods.has(BRANDED, this)) return Reflect.apply(Below.prototype.bind, this, [fn, thisArg]);
+				const resource = this;
+				const bound = function (...args) {
+					return Reflect.apply(runScope, resource, concatLists([fn, thisArg === undefined ? this : thisArg], args));
+				};
+				Objects.defineProperties(bound, {
+					length: { __proto__: null, configurable: true, enumerable: false, value: fn.length, writable: false },
+					asyncResource: { __proto__: null, configurable: true, enumerable: true, value: resource, writable: true }
+				});
+				return bound;
 			}
 
 			/**
@@ -383,6 +399,10 @@ function enableAsyncResourcePatching() {
 				return FunctionMethods.call(PrototypeFunctions.Function.hasInstance, Below, value);
 			}
 		}
+		// This class's own scope runner, whatever the prototype holds later.
+		const runScope = AsyncResource.prototype.runInAsyncScope;
+		WeakSetMethods.add(GENUINE_METHODS, runScope);
+		WeakSetMethods.add(GENUINE_METHODS, AsyncResource.prototype.bind);
 		return AsyncResource;
 	});
 	// ES modules read a builtin's exports through bindings Node refreshes on request.
