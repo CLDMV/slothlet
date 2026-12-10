@@ -579,6 +579,15 @@ let built = false;
 const QUEUED_SHADOW_ALL = Symbol("slothlet.queuedShadowAll");
 
 /**
+ * The members the waiting proxy answers itself before anything else, whatever stands behind it (see the get trap's
+ * fast paths): the stand-in's own identity and serialization, never a member of the node it stands for. The queue's
+ * answers for a member of the node skip them; the node's answers once it has loaded do not.
+ * @type {Set<string>}
+ * @private
+ */
+const WAITING_OWN_READS = setFrom(["length", "name", "toString", "valueOf", "toJSON"]);
+
+/**
  * Close a node the way a stand-in for it was closed (#653): frozen when the stand-in's target reads as frozen, sealed
  * when it reads as sealed, and closed to extension otherwise. The target's own members are fixed so that only a
  * freeze reads as one (see ___createWaitingProxy). The node closes through its own traps, as a node closed directly.
@@ -1031,12 +1040,27 @@ export function WaitingLayer(Base) {
 					// no scanned member and no file's export the scan could know, so it is not there (#1256 round
 					// 6) — the stand-in for it answers as the folder's own does.
 					const memberThere = entry !== null && entry.names != null && entry.sole !== prop && SetMethods.has(entry.names, prop);
+					// The changes the reader queued for this member at this chain, in the order made: only these
+					// say the member is theirs — a member of a file that nothing queued for is not there to the
+					// reader, whatever the load will provide, and answers as it did without a queue (#1256 round 7).
+					const pending = wrapper.____slothletInternal.pendingChanges;
+					const changes = [];
+					if (pending) {
+						const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
+						for (let i = 0; i < pending.length; i++) {
+							const change = pending[i];
+							if (change.prop !== prop || change.by !== reader) continue;
+							if (change.chain.length !== propChain.length || ArrayMethods.some(change.chain, (key, index) => key !== propChain[index]))
+								continue;
+							listPush(changes, change);
+						}
+					}
 					// The member as a plain object the queue's operations are made on (#1256 round 7): what plain
 					// JavaScript leaves is what the load leaves — a write replaces the member, a definition changes
 					// the fields it names, a removal takes it away, and a write to an accessor with a setter runs
 					// the setter here, the member staying the accessor it was.
 					const shadow = { __proto__: null };
-					if (memberThere || (!(entry !== null && entry.names != null) && typeof prop === "string")) {
+					if (memberThere || (!(entry !== null && entry.names != null) && typeof prop === "string" && changes.length !== 0)) {
 						Reflect.defineProperty(shadow, prop, {
 							__proto__: null,
 							value: wrapper.___createWaitingProxy(concatLists(propChain, [prop])),
@@ -1045,18 +1069,11 @@ export function WaitingLayer(Base) {
 							configurable: true
 						});
 					}
-					const pending = wrapper.____slothletInternal.pendingChanges;
-					if (pending) {
-						const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
-						for (let i = 0; i < pending.length; i++) {
-							const change = pending[i];
-							if (change.prop !== prop || change.by !== reader) continue;
-							if (change.chain.length !== propChain.length || ArrayMethods.some(change.chain, (key, index) => key !== propChain[index]))
-								continue;
-							if (change.op === "set") Reflect.set(shadow, prop, change.payload, shadow);
-							else if (change.op === "defineProperty") Reflect.defineProperty(shadow, prop, change.payload);
-							else if (change.op === "deleteProperty") Reflect.deleteProperty(shadow, prop);
-						}
+					for (let i = 0; i < changes.length; i++) {
+						const change = changes[i];
+						if (change.op === "set") Reflect.set(shadow, prop, change.payload, shadow);
+						else if (change.op === "defineProperty") Reflect.defineProperty(shadow, prop, change.payload);
+						else if (change.op === "deleteProperty") Reflect.deleteProperty(shadow, prop);
 					}
 					return Reflect.getOwnPropertyDescriptor(shadow, prop);
 				};
@@ -1322,7 +1339,13 @@ export function WaitingLayer(Base) {
 						const uw_entry = standInEntry();
 						const uw_scanned =
 							uw_entry !== null && uw_entry.names != null && uw_entry.sole !== prop && SetMethods.has(uw_entry.names, prop);
-						if (seen !== undefined && !SetMethods.has(STAND_IN_OWN_READS, prop) && !isFrameworkName(prop) && !uw_scanned) {
+						if (
+							seen !== undefined &&
+							!SetMethods.has(STAND_IN_OWN_READS, prop) &&
+							!SetMethods.has(WAITING_OWN_READS, prop) &&
+							!isFrameworkName(prop) &&
+							!uw_scanned
+						) {
 							if ("get" in seen || "set" in seen) return seen.get ? FunctionMethods.call(seen.get, receiver) : undefined;
 							return seen.value;
 						}
