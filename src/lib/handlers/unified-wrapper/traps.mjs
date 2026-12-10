@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:35:31-08:00 (1796816131)
+ *	@Last modified time: 2026-12-09T04:06:11-08:00 (1796817971)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1775,6 +1775,14 @@ export function TrapsLayer(Base) {
 					// "____invalid" is not in allowedInternals so the filter above always short-circuits before this line.
 					/* v8 ignore if */
 					if (prop === "____invalid") return wrapperInternal.invalid;
+					// A member whose last queued change removes it is gone to every reader until the load has
+					// replayed the queue (#1248): no value of it is handed out and no stand-in for it either,
+					// as the loaded folder's read answers undefined once the removal has been made (#1249 review).
+					// A `then` is answered below either way: an unmaterialized node stays awaitable, and a member
+					// by that name a removal is queued for reads as the loaded folder's does — as nothing. So are
+					// the names the wrapper answers for itself (`name`, `length`, …): a read of one answers the
+					// wrapper's own, before the load as after, as the loaded folder's does (#1249 review).
+					if (prop !== "then" && !SetMethods.has(WRAPPER_ANSWERED_PROPS, prop) && unlistedByQueue(prop)) return undefined;
 					// A loaded node holding a primitive (kept from before its folder loaded as one) answers as the value: its
 					// members are the value's, run on the value, and it serializes as the value (#797). Gated above.
 					const heldPrimitive = nodePrimitive(wrapper);
@@ -1837,7 +1845,7 @@ export function TrapsLayer(Base) {
 					// so any other read skips the lookup.
 					const memberShadowsWrapperProp =
 						(prop === "then" || SetMethods.has(WRAPPER_ANSWERED_PROPS, prop)) &&
-						(hasOwnMember(wrapper, prop) || valueHoldsName(wrapper, prop));
+						((hasOwnMember(wrapper, prop) && !unlistedByQueue(prop)) || valueHoldsName(wrapper, prop));
 					if (prop === "then") {
 						// An unmaterialized lazy wrapper is thenable the same way its waiting proxies are: `await`
 						// means "load now". Resolving with the proxy itself keeps the awaited value identical to
@@ -3182,6 +3190,86 @@ export function TrapsLayer(Base) {
 				};
 
 				/**
+				 * The last change queued for the load for one member of this node, at the node's own path
+				 * (`chain: []`): a deletion through the node queues one, a write or definition of the same
+				 * member made through the node takes the queued one off (`___dropQueuedChange`), and a
+				 * change pushed down from a stand-in for a member of this node arrives as one too. The
+				 * queue keeps the order the code made them in, so the last one is the member's state until
+				 * the load replays it (#1248 review). Null when none is queued.
+				 * @param {string|symbol} prop - The member.
+				 * @returns {object|null} The last queued change at the node's own path, or null.
+				 * @private
+				 */
+				const lastQueuedChange = (prop) => {
+					const pending = wrapper.____slothletInternal.pendingChanges;
+					if (!pending) return null;
+					let last = null;
+					for (let index = 0; index < pending.length; index++) {
+						const change = pending[index];
+						if (change.prop === prop && change.chain.length === 0) last = change;
+					}
+					return last;
+				};
+
+				/**
+				 * Whether a member's last queued change removes it, so the folder does not report the member
+				 * before it loads (#1248): it is gone to every reader until the load replays the queue, as
+				 * the loaded folder's listing is. A name the wrapper holds (a member written before the
+				 * load) is hidden the same way when a removal was queued after the write, as on the loaded
+				 * folder.
+				 * @param {string|symbol} prop - The member.
+				 * @returns {boolean} True when the member's last queued change is its removal.
+				 * @private
+				 */
+				const unlistedByQueue = (prop) => lastQueuedChange(prop)?.op === "deleteProperty";
+
+				/**
+				 * Whether a removal of the member is queued for the load at all, last or not (#1249 review): a
+				 * write or definition that lands while one is does not take it off silently — it notes the
+				 * member as one a deletion came before, so the listing knows the member moved to where the
+				 * write put it, and takes the removal off the queue, the member ending as the written one
+				 * (#653).
+				 * @param {string|symbol} prop - The member.
+				 * @returns {boolean} True when a removal of the member is queued.
+				 * @private
+				 */
+				const hasQueuedDelete = (prop) => {
+					const pending = wrapper.____slothletInternal.pendingChanges;
+					if (!pending) return false;
+					for (let index = 0; index < pending.length; index++) {
+						const change = pending[index];
+						if (change.prop === prop && change.chain.length === 0 && change.op === "deleteProperty") return true;
+					}
+					return false;
+				};
+
+				/**
+				 * Whether a member the wrapper holds was written or defined after a removal of it was queued,
+				 * so it lists where the write put it — after the scan's members — and not where the scan had
+				 * it (#1249 review): on the loaded folder, as on any object, only a deletion before the latest
+				 * write moves a member. The note goes with the queue, which the load drains.
+				 * @param {string|symbol} prop - The member.
+				 * @returns {boolean} True when the member moved.
+				 * @private
+				 */
+				const movedByQueue = (prop) => {
+					const moved = wrapper.____slothletInternal.writtenAfterDelete;
+					return moved !== null && moved !== undefined && SetMethods.has(moved, prop);
+				};
+
+				/**
+				 * Whether a name the folder's scan holds is one the folder does not report before it loads
+				 * (#1248): its last queued change removes it (see `unlistedByQueue`), or it is the file the
+				 * folder composes as its own module (Rule 8, F05) — its exports are the folder's members,
+				 * known only once it loads, so the file's own name answers nothing until then. It stays in
+				 * `memberNames`, which decides member reads, not listings (#571).
+				 * @param {string|symbol} prop - The member.
+				 * @returns {boolean} True when the name is not listed before the load.
+				 * @private
+				 */
+				const scanNameUnlisted = (prop) => unlistedByQueue(prop) || wrapper.____slothletInternal.soleEntry === prop;
+
+				/**
 				 * @private
 				 * @param {Object} target - Proxy target (wrapper)
 				 * @param {string|symbol} prop - Property name
@@ -3219,9 +3307,28 @@ export function TrapsLayer(Base) {
 						return prop in arrayImpl || isFixedOnTarget(target, prop);
 					}
 
-					// Check wrapper properties (children), filter internals
+					// Check wrapper properties (children), filter internals. A member the wrapper holds (one
+					// written before the load) is there unless its last queued change removes it (#1248): a
+					// removal queued after the write takes it from the listing, as the loaded folder's is.
 					const isInternal = isFrameworkReservedKey(prop);
 					if (!isInternal && hasOwn(wrapper, prop)) {
+						return !unlistedByQueue(prop);
+					}
+
+					// A lazy folder that has not loaded yet holds its entries (#1248), which the build knows
+					// from the directory scan and `ownKeys` lists: `in` answers as it does once the folder has
+					// loaded. No child is loaded and no value is handed out to produce the answer, and a name
+					// the folder does not report yet (a queued removal, or the file it composes as its own
+					// module) answers as it will once the folder has.
+					if (
+						!isInternal &&
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						wrapper.____slothletInternal.impl == null &&
+						wrapper.____slothletInternal.memberNames &&
+						SetMethods.has(wrapper.____slothletInternal.memberNames, prop) &&
+						!scanNameUnlisted(prop)
+					) {
 						return true;
 					}
 
@@ -3237,6 +3344,11 @@ export function TrapsLayer(Base) {
 					) {
 						return true;
 					}
+
+					// A name the wrapper answers for itself (`name`, `length`, …) a removal is queued for answers
+					// as it will once the folder has loaded: as nothing — the member is gone, and the wrapper's
+					// own answer is the loaded folder's (#1249 review).
+					if (SetMethods.has(WRAPPER_ANSWERED_PROPS, prop) && unlistedByQueue(prop)) return false;
 
 					return Objects.hasOwn(target, prop);
 				};
@@ -3424,8 +3536,14 @@ export function TrapsLayer(Base) {
 					// undefined and already-configurable descriptors pass through unchanged.
 					const virtualizeDescriptor = (desc) => (desc && !desc.configurable ? { __proto__: null, ...desc, configurable: true } : desc);
 
-					// Check wrapper properties (children), filter internals
+					// Check wrapper properties (children), filter internals. A member the wrapper holds (one
+					// written or defined before the load) is described as the wrapper holds it — its own
+					// descriptor, its enumerability and its writability included (#1249 review): a definition
+					// with enumerable false is described as non-enumerable, as the loaded folder's is. A member
+					// whose last queued change removes it is described as gone (#1248), as the loaded folder's
+					// descriptor is.
 					const isInternal = isFrameworkReservedKey(prop);
+					if (!isInternal && hasOwn(wrapper, prop) && unlistedByQueue(prop)) return undefined;
 					// A member written through a node holding a class instance is the instance's, which the node only reads through
 					// (see the set trap): it is described below as the instance holds it, a value as a value (#971).
 					const forwarded =
@@ -3453,6 +3571,25 @@ export function TrapsLayer(Base) {
 								writable: reportsWritable(wrapper, prop)
 							};
 						}
+					}
+
+					// A lazy folder that has not loaded yet describes its entries (#1248), which the build knows
+					// from the directory scan (`memberNames`) and `ownKeys` lists: describing one loads no child
+					// and exposes no value beyond what reading the member hands out, the stand-in it reads as
+					// until the folder loads. A member the reader may not read was withheld above, as ownKeys
+					// withholds it, so the two stay in step (`Object.keys` and `Object.entries` agree), and a
+					// name the folder does not report yet (a removal queued last for it, or the file it composes
+					// as its own module) is described as it will be once the folder has. A member the wrapper
+					// holds is described above, as the wrapper holds it.
+					if (
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						wrapper.____slothletInternal.impl == null &&
+						wrapper.____slothletInternal.memberNames &&
+						SetMethods.has(wrapper.____slothletInternal.memberNames, prop) &&
+						!scanNameUnlisted(prop)
+					) {
+						return { __proto__: null, value: readNode(), writable: true, enumerable: true, configurable: true };
 					}
 
 					// Same reserved-name filter the impl branch of `has` applies: a key `ownKeys` withholds and
@@ -3602,8 +3739,42 @@ export function TrapsLayer(Base) {
 						return setToArray(keys);
 					}
 
-					// A function target's own `length` / `name` come first, as on any function. A lazy folder that loaded as a
-					// namespace lists none, as the eager node does: its function target only stood in while it loaded.
+					// A lazy folder that has not loaded yet lists its entries (#1248), before anything else: the
+					// build knows them from the directory scan and handed them to the wrapper (`memberNames`), so
+					// the listing names no child and hands out no value, and the members keep the scan's order —
+					// a member written before the load lands on the wrapper and sorts after them. A module's own
+					// exports are not listed here — they are known only once the folder loads, when its impl lists
+					// them below — and an entry the scan already flattened into the folder is not in the names the
+					// build handed over (a self-named or `addapi` file, a generic-named sole file, or the folder's
+					// single other file), nor is one whose removal is queued for the load.
+					const uw_memberNames =
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						wrapper.____slothletInternal.impl == null &&
+						wrapper.____slothletInternal.memberNames
+							? wrapper.____slothletInternal.memberNames
+							: null;
+					if (uw_memberNames !== null) {
+						for (const name of setValues(uw_memberNames)) {
+							// A member whose last queued change removes it is gone from the listing the same way
+							// (#1248), and one a deletion came before its latest write lists where the write put
+							// it — from the wrapper below, after the scan's members, as the loaded folder lists it
+							// (#1249 review). Any other member the wrapper holds lists here, where the scan put it:
+							// a write or definition to a member the folder already has moves nothing, as on the
+							// loaded folder — only a deletion moves a member.
+							if (hasOwn(wrapper, name)) {
+								if (unlistedByQueue(name) || movedByQueue(name)) continue;
+								SetMethods.add(keys, name);
+								continue;
+							}
+							if (!scanNameUnlisted(name)) SetMethods.add(keys, name);
+						}
+					}
+
+					// A function target's own `length` / `name` come first, as on any function — after the entries
+					// above, so a scanned member by either name keeps the scan's order (#1248). A lazy folder that
+					// loaded as a namespace lists none, as the eager node does: its function target only stood in
+					// while it loaded.
 					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace();
 					if (uw_listsAsFunction) {
 						SetMethods.add(keys, "length");
@@ -3617,6 +3788,9 @@ export function TrapsLayer(Base) {
 					const addTargetKeys = () => {
 						for (let ofIndex = 0, ofList = Reflect.ownKeys(target); ofIndex < ofList.length; ofIndex++) {
 							const key = ofList[ofIndex];
+							// A member whose last queued change removes it is not listed, written on the wrapper
+							// before the load or not (#1248); the queue holds nothing once the folder has loaded.
+							if (unlistedByQueue(key)) continue;
 							const descriptor = Objects.getOwnPropertyDescriptor(target, key);
 							if (!descriptor.configurable || descriptor.enumerable) {
 								SetMethods.add(keys, key);
@@ -3632,6 +3806,9 @@ export function TrapsLayer(Base) {
 						if (target === wrapper) return;
 						for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 							const key = ofList[ofIndex];
+							// A member whose last queued change removes it is not listed (#1248); the queue holds
+							// nothing once the folder has loaded.
+							if (unlistedByQueue(key)) continue;
 							if (!isFrameworkReservedKey(key)) SetMethods.add(keys, key);
 						}
 					};
@@ -3679,7 +3856,9 @@ export function TrapsLayer(Base) {
 					// target, the wrapper and the impl, so they are put after those keys once every key is known. The kind
 					// is the impl's, where the impl is a plain function of its own; a node whose value the kind cannot be
 					// read off (an in-memory module object, a not-yet-loaded leaf) lists as a plain function. A node
-					// lacking one of the keys (an async function's `prototype`, an arrow's) lists the ones it has.
+					// lacking one of the keys (an async function's `prototype`, an arrow's) lists the ones it has. A
+					// member of a folder that has not loaded yet keeps the scan's order instead (#1248): the kind's order
+					// is the loaded node's, and the members are the scan's until the folder loads.
 					if (uw_listsAsFunction && (SetMethods.has(keys, "length") || SetMethods.has(keys, "name") || SetMethods.has(keys, "prototype"))) {
 						const uw_impl = wrapper.____slothletInternal.impl;
 						const uw_kind = typeof uw_impl === "function" && !isModuleProxy(uw_impl) ? functionKind(uw_impl) : "plain";
@@ -3687,10 +3866,13 @@ export function TrapsLayer(Base) {
 						const uw_ordered = [];
 						for (let ofIndex = 0; ofIndex < uw_kindOrder.length; ofIndex++) {
 							const key = uw_kindOrder[ofIndex];
-							if (SetMethods.has(keys, key)) listPush(uw_ordered, key);
+							if (SetMethods.has(keys, key) && !(uw_memberNames !== null && SetMethods.has(uw_memberNames, key))) listPush(uw_ordered, key);
 						}
 						for (const key of setValues(keys)) {
-							if (!SetMethods.has(uw_known, key)) listPush(uw_ordered, key);
+							// A member of a folder that has not loaded yet is listed even when the kind knows its
+							// name: the kind's order skipped it above, and the scan's order is where it goes.
+							if (!SetMethods.has(uw_known, key) || (uw_memberNames !== null && SetMethods.has(uw_memberNames, key)))
+								listPush(uw_ordered, key);
 						}
 						return ordinaryKeyOrder(uw_ordered);
 					}
@@ -3723,11 +3905,14 @@ export function TrapsLayer(Base) {
 					) {
 						wrapper.___materialize();
 					}
-					// A deletion of the member queued through a stand-in is behind this write, which lands at once: the member
-					// ends as the written one, as on the plain object (#653). The load still starts, so the member the module
-					// holds is there to be written over.
-					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
+					// A deletion of the member queued for the load is behind this write, which lands at once: the member
+					// ends as the written one, as on the plain object (#653), and — a deletion having come before it —
+					// lists where the write put it, after the scan's members (#1249 review). The load still starts, so
+					// the member the module holds is there to be written over.
+					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized && hasQueuedDelete(prop)) {
+						SetMethods.add((wrapper.____slothletInternal.writtenAfterDelete ??= new Set()), prop);
 						wrapper.___dropQueuedChange("deleteProperty", prop);
+					}
 					// A node of a run's tree changes values the instance's tree shares: what it writes stays on the node itself.
 					const runTreeNode = inRunTree(wrapper);
 					if (runTreeNode) ownRunTreeArray(wrapper);
@@ -4721,6 +4906,17 @@ export function TrapsLayer(Base) {
 							}
 							if (target === wrapper) {
 								if (!Reflect.defineProperty(target, prop, descriptor)) return false;
+								// A deletion of the member queued for the load is behind this definition, which lands
+								// at once: the member ends as the defined one, as on the plain object (#653), and — a
+								// deletion having come before it — lists where the definition put it (#1249 review).
+								if (
+									wrapper.____slothletInternal.mode === "lazy" &&
+									!wrapper.____slothletInternal.state.materialized &&
+									hasQueuedDelete(prop)
+								) {
+									SetMethods.add((wrapper.____slothletInternal.writtenAfterDelete ??= new Set()), prop);
+									wrapper.___dropQueuedChange("deleteProperty", prop);
+								}
 								if (heldNode !== null) SetMethods.add((wrapper.____slothletInternal.userAssignedKeys ??= new Set()), prop);
 								return true;
 							}
@@ -4779,6 +4975,13 @@ export function TrapsLayer(Base) {
 							const wasWritable = wasData && reportsWritable(wrapper, prop);
 							if (bindsTarget) Reflect.defineProperty(target, prop, shellDescriptor);
 							if (!Reflect.defineProperty(wrapper, prop, descriptor)) return false;
+							// A deletion of the member queued for the load is behind this definition, which lands
+							// at once: the member ends as the defined one, as on the plain object (#653), and — a
+							// deletion having come before it — lists where the definition put it (#1249 review).
+							if (internal.mode === "lazy" && !internal.state.materialized && hasQueuedDelete(prop)) {
+								SetMethods.add((internal.writtenAfterDelete ??= new Set()), prop);
+								wrapper.___dropQueuedChange("deleteProperty", prop);
+							}
 							const isAccessor = "get" in descriptor || "set" in descriptor;
 							const staysWritable = !isAccessor && ("writable" in descriptor ? descriptor.writable === true : wasWritable);
 							if (isAccessor || staysWritable) {
