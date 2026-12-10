@@ -178,6 +178,26 @@ function printableApi(api) {
 }
 
 /**
+ * Print the api as `util.inspect` renders it. That render walks a function's own properties past the
+ * stack when a composed folder reads as itself through them (a self-referential shape): Node's walk
+ * catches its own exhaustion and prints an interruption marker, but its string phase runs outside
+ * that guard and can still throw — and a dump that dies must not take the inspection with it, since
+ * the API type and the structure display below are what read the api. The dump is then skipped for a
+ * one-line note.
+ * @param {object|Function} shown - The api as {@link printableApi} built it.
+ * @param {number|null} inspectDepth - The depth the dump renders to; null for unlimited.
+ * @returns {void}
+ * @internal
+ */
+function printStructureDump(shown, inspectDepth) {
+	try {
+		console.log(util.inspect(shown, { depth: inspectDepth, colors: true }));
+	} catch (error) {
+		console.log(chalk.yellow(`(structure dump skipped: ${error.message})`));
+	}
+}
+
+/**
  * Display the structure of an object or function recursively.
  * @param {any} obj - Object to inspect
  * @param {string} [path=""] - Current path for display
@@ -451,16 +471,14 @@ async function inspectApi(apiName, options = {}) {
 			// console.log(api);
 			// console.log(api.utilities.helpers);
 			// process.exit(0);
-			const inspectDepth = Number.isFinite(maxDepth) ? maxDepth : null;
-			console.log(util.inspect(printableApi(api), { depth: inspectDepth, colors: true }));
+			printStructureDump(printableApi(api), Number.isFinite(maxDepth) ? maxDepth : null);
 			if (typeof api.shutdown === "function") {
 				await api.shutdown();
 			}
 			return;
 		}
 
-		const inspectDepth = Number.isFinite(maxDepth) ? maxDepth : null;
-		console.log(util.inspect(printableApi(api), { depth: inspectDepth, colors: true }));
+		printStructureDump(printableApi(api), Number.isFinite(maxDepth) ? maxDepth : null);
 
 		// Display basic info
 		console.log(chalk.bold("API Type:"), typeof api);
