@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:45:05-08:00 (1796867105)
+ *	@Last modified time: 2026-12-09T20:35:14-08:00 (1796877314)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,9 +17,9 @@
  * @fileoverview A self-named folder that is its own member is inspected as circular, not to the stack (#1275).
  * @description
  * `ns/e/e.mjs` exports `helper` and `default helper`, and the folder composes the file as itself, so the folder
- * reads as its own member. `util.inspect(api, { depth: null })` — with and without colors — returns, shows the
- * cycle, and stays small: the render used to restart `util.inspect` per node, whose seen-set never carries, and a
- * node that is its own member recursed one per level until the stack ran out.
+ * reads as its own member; `ns/e/other.mjs` stands beside it. `util.inspect(api, { depth: null })` — with and
+ * without colors — returns, shows the cycle, and stays small: the render used to restart `util.inspect` per node,
+ * whose seen-set never carries, and a node that is its own member recursed one per level until the stack ran out.
  * @module tests/vitests/suites/api-structures/self-named-folder-inspect
  */
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T19:45:38-08:00 (1796874338)
+ *	@Last modified time: 2026-12-09T20:34:27-08:00 (1796877267)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -126,7 +126,7 @@ import { internals as sharedValuesInternals } from "#handlers/shared-values";
 const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrapper/values");
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
-import { codeLabel, dataName, isLanguageNameDescriptor } from "#helpers/builtin-forms";
+import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/values");
@@ -2890,7 +2890,8 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
 	// A class instance the node holds as it is holds every member written or defined through the node (see
 	// definesOnInstance): it is shown as the instance, below, as it was before anything was written (#971).
-	if (childKeys.length > 0 && !internal.isCallable && !definesOnInstance(wrapper)) return wrapper.___inspectMembers();
+	if (childKeys.length > 0 && !internal.isCallable && !definesOnInstance(wrapper))
+		return inspectShownInTraversal(wrapper, internal, wrapper.___inspectMembers(), null, args);
 	// A lazy node not loaded yet shows as the function stand-in it is, `[Function: name]` — the form a module's view of
 	// it shows (#824) — not as the Proxy around it, which `util.inspect` prints as `Proxy([Function: name])`. Its members
 	// are not read: reading them would load it. A node on an object shell that holds nothing (a loaded node removed, #811) shows what it holds, as eager's
@@ -2915,65 +2916,47 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	)
 		return internal.impl;
 	// The node's own members, read through it as the module reading them may.
-	if (typeof internal.impl !== "function") return wrapper.___inspectMembers();
+	if (typeof internal.impl !== "function") return inspectShownInTraversal(wrapper, internal, wrapper.___inspectMembers(), null, args);
 	const shownImpl = layered ? layerUnderlying(internal.impl) : internal.impl;
+	const label = codeLabel(shownImpl);
 	const members = wrapper.___inspectMembers();
-	if (Objects.keys(members).length === 0) return codeLabel(shownImpl);
-	// The members ride a function of the impl's own form, for `util.inspect` to render form and members in the
-	// context it already has. Composing `codeLabel(impl) + inspect(members)` here started a fresh inspect per
-	// node, and one whose seen-set never carries: a node that reads as itself through a member (a folder whose
-	// only file composes as the folder) then recursed a fresh inspect per level until the stack ran out, where
-	// Node's cycle detection can never fire (#1275). A function of the impl's kind carrying the members renders
-	// the same form and members within that context, which marks the cycle where it marks one in plain JS.
-	return membersOnForm(shownImpl, members);
+	if (Objects.keys(members).length === 0) return label;
+	return inspectShownInTraversal(wrapper, internal, members, label, args);
 }
 
-/**
- * A function of `impl`'s own kind — plain, async, generator, async generator or class, named as it is —
- * carrying `members` as its own enumerable properties, for `util.inspect` to render the form and the members
- * in the context it already has (see {@link inspectShown}).
- * @param {Function} impl - The impl the form comes from.
- * @param {object} members - The members to carry, as `___inspectMembers` built them.
- * @returns {Function} The form to render.
- * @private
- *
- * @example
- * membersOnForm(impl, { helper: node }); // a function named as impl is, with helper on it
- */
-function membersOnForm(impl, members) {
-	const isClass = !util.types.isProxy(impl) && RegExpMethods.exec(/^class[\s{]/, functionSource(impl)) !== null;
-	const form = isClass
-		? memberBearingClass(impl)
-		: util.types.isGeneratorFunction(impl)
-			? util.types.isAsyncFunction(impl)
-				? async function* () {}
-				: function* () {}
-			: util.types.isAsyncFunction(impl)
-				? async function () {}
-				: function () {};
-	const name = util.types.isProxy(impl) ? "" : dataName(impl);
-	if (name !== "") {
-		Objects.defineProperty(form, "name", { __proto__: null, value: name, writable: false, enumerable: false, configurable: true });
-	}
-	for (let ofIndex = 0, ofList = Objects.entries(members); ofIndex < ofList.length; ofIndex++) {
-		const ofEntry = ofList[ofIndex];
-		Objects.defineProperty(form, ofEntry[0], { __proto__: null, value: ofEntry[1], writable: true, enumerable: true, configurable: true });
-	}
-	return form;
-}
+// The seen-set of the `util.inspect` traversal a hook render is running in, or null between renders. Node's own
+// cycle detection lives in the seen-set of one traversal, and that set never carries across a custom-inspect
+// boundary — not through the hook's return value, which Node renders as a fresh traversal, and not through the
+// `inspect` function it hands the hook, which starts one as well. A node that reads as itself through a member —
+// a folder whose only file composes as the folder — then recursed one fresh render per level until the stack ran
+// out, where plain JS prints [Circular (#1275).
+let inspectTraversalSeen = null;
 
 /**
- * A class of `impl`'s own heritage, for {@link membersOnForm} to carry members on: one extending the impl's
- * prototype when that is a named constructor, as `util.inspect` shows the extension, and a plain one when it
- * is not, as `codeLabel` shows none.
- * @param {Function} impl - The class the form comes from.
- * @returns {Function} The class to render.
+ * Render `members` — with `label` in front when the node has a function form to show — inside the traversal seen:
+ * the first hook invocation of a traversal opens the set, the ones nested in its render join it, and a node
+ * already in it shows as circular, where plain JS prints [Circular (see {@link inspectShown}).
+ * @param {object} wrapper - The node's wrapper.
+ * @param {object} internal - The node's internal record, whose impl keys the set.
+ * @param {object} members - The members to render, as `___inspectMembers` built them.
+ * @param {string|null} label - The function form to show in front, or null for a node with none.
+ * @param {Array<*>} args - The hook's arguments (`depth`, `options`, `inspect`).
+ * @returns {string} The render.
  * @private
  */
-function memberBearingClass(impl) {
-	const parent = Reflect.getPrototypeOf(impl);
-	if (typeof parent !== "function" || dataName(parent) === "") return class {};
-	return class extends parent {};
+function inspectShownInTraversal(wrapper, internal, members, label, args) {
+	const first = inspectTraversalSeen === null;
+	inspectTraversalSeen ??= new Map();
+	const key = internal.impl ?? wrapper;
+	if (MapMethods.has(inspectTraversalSeen, key)) return `[Circular *${MapMethods.get(inspectTraversalSeen, key)}]`;
+	MapMethods.set(inspectTraversalSeen, key, MapMethods.size(inspectTraversalSeen) + 1);
+	try {
+		const render = typeof args[2] === "function" ? args[2] : util.inspect;
+		const body = render(members, args[1]);
+		return label === null ? body : `${label} ${body}`;
+	} finally {
+		if (first) inspectTraversalSeen = null;
+	}
 }
 
 /**
