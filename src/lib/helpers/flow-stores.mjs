@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T09:36:05-08:00 (1796837765)
+ *	@Last modified time: 2026-12-10T01:32:17-08:00 (1796895137)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -233,6 +233,20 @@ export const COPY_SOURCE_URL = Symbol("slothlet.copySourceURL");
  * @internal
  */
 export const RUN_BUILD_SEAL = Symbol("slothlet.runBuildSeal");
+
+/**
+ * The record of the run whose view is answering now for an instance, while one of that view's traps runs (the instance's
+ * `_viewRun`, set by `viewTraps` in `handlers/unified-wrapper/run`), or null. A view acts for the run it belongs to,
+ * whichever run's code uses it, so what a node answers under a view's trap is answered for that run's tree, not the running
+ * code's (#1277). Held per instance: another instance's views neither set it nor lose it.
+ * @param {object} slothlet - The instance object.
+ * @returns {object|null} The record.
+ * @internal
+ */
+export function viewRunRecord(slothlet) {
+	const record = slothlet._viewRun;
+	return record !== null && record !== undefined && !record.torn ? record : null;
+}
 
 /**
  * How many run records are not yet `done`, across every instance.
