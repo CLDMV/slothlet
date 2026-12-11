@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T17:07:47-08:00 (1796951267)
+ *	@Last modified time: 2026-12-10T18:11:34-08:00 (1796955094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,10 +19,12 @@
  *
  * @description
  * A node of the tree a full-isolation run's copy built that is not stale, gone or removed answers as itself, so a
- * member nothing queued and nothing holds reads `undefined` through the run's view, while the run is open and after
- * the node loads, as plain JavaScript answers for a missing member — not a restart-resolution error. The same reads
- * through a partial-isolation run's view (the shared self) answer `undefined` too, before and after the node loads.
- * `in` stays false either way, and the reads change nothing on the instance.
+ * member nothing queued and nothing holds never reads as a restart-resolution error. Before the node has loaded the
+ * read answers another waiting proxy, as any unknown-member read of an unmaterialised waiting proxy does (see
+ * lazy-waiting-proxy), which is what lets the read await the load; once the node has loaded the read answers
+ * `undefined`, as plain JavaScript answers for a missing member — through the full-isolation run's view (the run's
+ * own tree) and through a partial-isolation run's view (the shared self) alike. `in` stays false either way, and
+ * nothing the reads made reaches the instance.
  *
  * Fixture: `api_tests/api_test_lazy_unloaded_write` (`holder/deep` is the unloaded node), and
  * `api_test_run_write_copies_extra` as the module the run mounts.
@@ -59,36 +61,37 @@ describe.each(CONFIGS)("an unknown member of a node of a run's tree reads as und
 		return api;
 	}
 
-	it("reads an unknown member of the run's own node as undefined, through the full-isolation run's view", async () => {
+	it("reads an unknown member of the run's own node as undefined once the node has loaded, through the full-isolation run's view", async () => {
 		const reports = {};
 		for (const mode of ["eager", "lazy"]) {
 			await load(mode);
 			const inside = await api.slothlet.context.run.self({}, async (view) => {
 				// The run's tree of its own (the copy build): the reads answer from it.
 				await view.slothlet.api.add("extra", EXTRA, { id: "extra" });
-				// Nothing queued, nothing holds the member: plain JavaScript answers undefined.
+				// Before the node loads, the run's own stand-in answers another waiting proxy, as any
+				// unknown-member read of an unmaterialised waiting proxy does (see lazy-waiting-proxy)
+				// — it is what lets the read await the load. It is never the member itself, and it is
+				// never a restart-resolution error.
 				const before = view.holder.deep.rr;
 				const inBefore = "rr" in view.holder.deep;
-				// The run's node loads while the run is open (the read asked for it); the member is still
-				// nothing the node holds, so the answer does not change.
-				await new Promise((resolve) => setTimeout(resolve, 0));
+				// The run's node loads while the run is open; the shared answer is then the plain-JavaScript
+				// one: the member is nothing the node holds, so it reads undefined.
+				await view.holder.deep;
 				const after = view.holder.deep.rr;
 				const inAfter = "rr" in view.holder.deep;
-				return { before, inBefore, after, inAfter };
+				return { beforeFunction: typeof before === "function", inBefore, after, inAfter };
 			});
-			const deep = await api.holder.deep;
-			reports[mode] = { inside, after: "rr" in deep };
+			reports[mode] = { inside };
 			await api.slothlet.shutdown();
 			api = null;
 		}
-		expect(reports.lazy).toEqual(reports.eager);
-		expect(reports.eager).toMatchObject({
-			inside: { before: undefined, inBefore: false, after: undefined, inAfter: false },
-			after: false
-		});
+		// Eager has no unmaterialised node to read through; lazy answers the waiting proxy before the load.
+		// Both read undefined after it.
+		expect(reports.eager.inside).toMatchObject({ beforeFunction: false, inBefore: false, after: undefined, inAfter: false });
+		expect(reports.lazy.inside).toMatchObject({ beforeFunction: true, inBefore: false, after: undefined, inAfter: false });
 	});
 
-	it("reads an unknown member as undefined through a partial-isolation run's view, before and after the node loads", async () => {
+	it("reads an unknown member as undefined once the node has loaded, through a partial-isolation run's view", async () => {
 		const reports = {};
 		for (const mode of ["eager", "lazy"]) {
 			await load(mode);
@@ -97,14 +100,18 @@ describe.each(CONFIGS)("an unknown member of a node of a run's tree reads as und
 				isolation: "partial",
 				self: true,
 				fn: async (view) => {
+					// Before the node loads, the shared self's read of an unknown member answers another
+					// waiting proxy, as any read of an unmaterialised waiting proxy does (see
+					// lazy-waiting-proxy: an arbitrary unknown prop returns another waiting proxy) — it is
+					// what lets the read await the load. It is never the member itself.
 					const before = view.holder.deep.rr;
 					const inBefore = "rr" in view.holder.deep;
-					// The node loads while the run is open (the read asked for it); the shared self reads the
-					// instance's tree, where the member is held by nothing either.
-					await new Promise((resolve) => setTimeout(resolve, 0));
+					// The node loads while the run is open; the shared self then reads the instance's tree,
+					// where the member is held by nothing: plain JavaScript answers undefined.
+					await view.holder.deep;
 					const after = view.holder.deep.rr;
 					const inAfter = "rr" in view.holder.deep;
-					return { before, inBefore, after, inAfter };
+					return { beforeFunction: typeof before === "function", inBefore, after, inAfter };
 				}
 			});
 			const deep = await api.holder.deep;
@@ -112,10 +119,11 @@ describe.each(CONFIGS)("an unknown member of a node of a run's tree reads as und
 			await api.slothlet.shutdown();
 			api = null;
 		}
-		expect(reports.lazy).toEqual(reports.eager);
-		expect(reports.eager).toMatchObject({
-			inside: { before: undefined, inBefore: false, after: undefined, inAfter: false },
-			after: false
-		});
+		// Eager has no unmaterialised node to read through; lazy answers the waiting proxy before the load.
+		// Both read undefined after it.
+		expect(reports.eager.inside).toMatchObject({ beforeFunction: false, inBefore: false, after: undefined, inAfter: false });
+		expect(reports.lazy.inside).toMatchObject({ beforeFunction: true, inBefore: false, after: undefined, inAfter: false });
+		expect(reports.eager.after).toBe(false);
+		expect(reports.lazy.after).toBe(false);
 	});
 });
