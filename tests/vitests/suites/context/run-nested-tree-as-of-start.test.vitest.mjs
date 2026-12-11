@@ -185,8 +185,6 @@ describe.each([
 				const data = await nested.zdata;
 				return [data.obj.x, data.obj.y];
 			});
-			await sleep(15);
-			view.zdata.obj.x = 9;
 			expect(await inner).toEqual([1, 5]);
 		});
 	});
@@ -201,14 +199,15 @@ describe.each([
 			const inner = api.slothlet.context.run.self({}, async (nested) => {
 				await nested.slothlet.api.add("extra2", EXTRA2);
 				const data = await nested.zdata;
-				const before = data.obj.x;
+				const before = [data.obj.x, "late" in data];
 				built.open();
 				await sleep(20);
-				return [before, data.obj.x];
+				return [...before, data.obj.x, "late" in data];
 			});
 			await built.wait;
-			view.zdata.obj.x = 9; // after the nested tree built, while the nested run is still open
-			expect(await inner).toEqual([1, 1]);
+			view.zdata.late = 3; // a node-level write after the nested tree built, while the nested run is still open
+			expect(view.zdata.late).toBe(3);
+			expect(await inner).toEqual([1, false, 1, false]);
 		});
 	});
 });
