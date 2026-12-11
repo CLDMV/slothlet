@@ -1047,9 +1047,14 @@ export function WaitingLayer(Base) {
 					const changes = [];
 					if (pending) {
 						const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
+						// The reader's own changes and the host's fold, the whole queue in the order made (#1256 round
+						// 7): the node's queue is one sequence of the changes made on it, and the member reads as the
+						// last one made it — the host's write mirrored into the tree is a change made on it the same
+						// as the reader's own, so the last write wins as plain JavaScript reads it. Another module's
+						// queued value stays that module's, read through the node's gates once it loads (#625).
 						for (let i = 0; i < pending.length; i++) {
 							const change = pending[i];
-							if (change.prop !== prop || change.by !== reader) continue;
+							if (change.prop !== prop || (change.by !== null && change.by !== reader)) continue;
 							if (change.chain.length !== propChain.length || ArrayMethods.some(change.chain, (key, index) => key !== propChain[index]))
 								continue;
 							listPush(changes, change);
@@ -2670,7 +2675,11 @@ export function WaitingLayer(Base) {
 				for (let index = 0; index < pending.length; index++) {
 					const change = pending[index];
 					if ((change.chain ?? []).length !== 0) continue;
-					if (reader !== null && change.by !== reader) continue;
+					// The reader's own changes and the host's fold, in the order made (#1256 round 7): the host's
+					// write mirrored into the tree is a change made on the node the same as the reader's own, so
+					// the last write wins as plain JavaScript reads it. Another module's queued value stays that
+					// module's, read through the node's gates once it loads (#625).
+					if (reader !== null && change.by !== reader && change.by !== null) continue;
 					listPush(events, { seq: change.seq ?? -1, landed: false, change });
 				}
 				// Both records were made in seq order, so a stable sort keeps the order they were made in within one.

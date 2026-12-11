@@ -1040,7 +1040,7 @@ function noteMemberChange(wrapper, prop, before, wasNoted, deleted) {
  * @returns {Function} The trap, noting what it changed.
  * @private
  */
-function notingTrap(wrapper, trap) {
+function notingTrap(wrapper, name, trap) {
 	return function (target, prop, value) {
 		const deleted = arguments.length === 2;
 		// A member noted needs no gate and reads nothing: it stays a change, and the capture drops it when it is back at
@@ -1061,11 +1061,24 @@ function notingTrap(wrapper, trap) {
 				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
 		let before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
 		// The note holds the member as the node reported it when the change began (#749): the store may hold the
-		// member read-only that the node reported writable, the note beside it being what it answered then. The
-		// descriptor is read here, before the trap runs, so the note still says what the node answered then
-		// (#1256 round 7).
-		if (before !== undefined && "value" in before && before.writable === false && reportsWritable(wrapper, prop))
+		// member read-only that the node reported writable, the note beside it being what it answered then — the
+		// capture judges the member against it later, so the note has to say what the node answered, not what the
+		// store held. A write and an attribute-only definition restate the member as it now stands, so the note
+		// takes the node's answer (the descriptor is read here, before the trap runs, while the node still answers
+		// as it did before — #1256 round 7). A definition that names a value, and a closing's (`freeze`, `seal`)
+		// attribute work, which names every member's value as it keeps it, are never rewritten: an explicit
+		// definition's flags survive a rebuild exactly as defined, and a writable flag a closing set as a side
+		// effect is not rewritten to true (#1256 round 7, freezeWrite through self).
+		const attributeOnly = name === "defineProperty" && value !== null && typeof value === "object" && !("value" in value);
+		if (
+			(name === "set" || attributeOnly) &&
+			before !== undefined &&
+			"value" in before &&
+			before.writable === false &&
+			reportsWritable(wrapper, prop)
+		) {
 			before = { __proto__: null, ...before, writable: true };
+		}
 		const changed = deleted ? trap(target, prop) : trap(target, prop, value);
 		if (!wasNoted && (!changed || !noted)) return changed;
 		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
@@ -5496,9 +5509,9 @@ export function TrapsLayer(Base) {
 					}
 				};
 				// What code changes on the node at runtime is noted, so a reload keeps it (#1132).
-				proxyHandler.set = notingTrap(wrapper, proxyHandler.set);
-				proxyHandler.defineProperty = notingTrap(wrapper, proxyHandler.defineProperty);
-				proxyHandler.deleteProperty = notingTrap(wrapper, proxyHandler.deleteProperty);
+				proxyHandler.set = notingTrap(wrapper, "set", proxyHandler.set);
+				proxyHandler.defineProperty = notingTrap(wrapper, "defineProperty", proxyHandler.defineProperty);
+				proxyHandler.deleteProperty = notingTrap(wrapper, "deleteProperty", proxyHandler.deleteProperty);
 				// A run that started before a change reads the node as it was (see helpers/run-snapshot): every trap that changes
 				// the node saves it first, once per window, while a run is open.
 				{
