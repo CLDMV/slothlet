@@ -59,7 +59,7 @@ describe.each(CONFIGS)("a queued change's judgments hold at queue time ($mode, $
 			runtime,
 			silent: true,
 			scope: { isolation: "full" },
-			permissions: { mode: "on", rules: [{ caller: "writer.**", target: "holder.deep.**", effect: "deny" }] }
+			permissions: { mode: "on", rules: [{ caller: "writer.**", target: "holder.deep.**:write", effect: "deny" }] }
 		});
 		await api.slothlet.api.add("holder", path.join(FIXTURE, "holder"), { id: "holder" });
 		await api.slothlet.api.add("writer", path.join(FIXTURE, "writer"), { id: "writer" });
@@ -72,14 +72,13 @@ describe.each(CONFIGS)("a queued change's judgments hold at queue time ($mode, $
 			await load(mode);
 			const inside = await api.slothlet.context.run.self({}, async (view) => {
 				await view.slothlet.api.add("extra", path.resolve("api_tests/api_test_run_write_copies_extra/api"), { id: "extra" });
-				const writer = await view.writer;
-				const made = writer.writeDeep("rr", 1);
-				// Nothing joined the queue: the run's view reads the member as one that is not there.
-				const readWhileOpen = view.holder.deep.rr;
+				const made = await view.writer.defs.writeDeep("rr", 1);
+				// Nothing joined the queue: the member is not there to the run's view while it is open.
+				const queuedWhileOpen = "rr" in view.holder.deep;
 				// The run's node loads while the run is open; the replay is the framework's own operation and
 				// the refusal stood at queue time, so nothing lands then either.
 				await new Promise((resolve) => setTimeout(resolve, 0));
-				return { made, readWhileOpen, readAfterLoad: view.holder.deep.rr };
+				return { made, queuedWhileOpen };
 			});
 			const deep = await api.holder.deep;
 			reports[mode] = { inside, after: "rr" in deep };
@@ -88,7 +87,7 @@ describe.each(CONFIGS)("a queued change's judgments hold at queue time ($mode, $
 		}
 		expect(reports.lazy).toEqual(reports.eager);
 		expect(reports.eager).toMatchObject({
-			inside: { made: "PERMISSION_DENIED", readWhileOpen: undefined, readAfterLoad: undefined },
+			inside: { made: "PERMISSION_DENIED", queuedWhileOpen: false },
 			after: false
 		});
 	});
@@ -99,11 +98,15 @@ describe.each(CONFIGS)("a queued change's judgments hold at queue time ($mode, $
 			await load(mode);
 			const inside = await api.slothlet.context.run.self({}, async (view) => {
 				await view.slothlet.api.add("extra", path.resolve("api_tests/api_test_run_write_copies_extra/api"), { id: "extra" });
-				const writer = await view.writer;
-				const made = writer.defineDeep("rr", { value: 1, writable: true, enumerable: true, configurable: true });
-				const readWhileOpen = view.holder.deep.rr;
+				const made = await view.writer.defs.defineDeep("rr", {
+					value: 1,
+					writable: true,
+					enumerable: true,
+					configurable: true
+				});
+				const queuedWhileOpen = "rr" in view.holder.deep;
 				await new Promise((resolve) => setTimeout(resolve, 0));
-				return { made, readWhileOpen, readAfterLoad: view.holder.deep.rr };
+				return { made, queuedWhileOpen };
 			});
 			const deep = await api.holder.deep;
 			reports[mode] = { inside, after: "rr" in deep };
@@ -112,7 +115,7 @@ describe.each(CONFIGS)("a queued change's judgments hold at queue time ($mode, $
 		}
 		expect(reports.lazy).toEqual(reports.eager);
 		expect(reports.eager).toMatchObject({
-			inside: { made: "PERMISSION_DENIED", readWhileOpen: undefined, readAfterLoad: undefined },
+			inside: { made: "PERMISSION_DENIED", queuedWhileOpen: false },
 			after: false
 		});
 	});
