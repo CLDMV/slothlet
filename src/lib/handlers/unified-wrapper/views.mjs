@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:41:19-08:00 (1796629279)
+ *	@Last modified time: 2026-12-11T02:22:34-08:00 (1796984554)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4095,6 +4095,43 @@ export function ViewsLayer(Base) {
 					(typeof impl === "object" || typeof impl === "function") &&
 					Reflect.getOwnPropertyDescriptor(impl, prop) !== undefined
 				);
+			}
+
+			/**
+			 * The inspect hook the node's value holds itself, under `util.inspect.custom`: its own member, or one a
+			 * prototype set on it supplies — the function plain JavaScript answers `value[sym]` with, or null when the
+			 * value holds none (#1285).
+			 * @param {object} wrapper - The node's wrapper.
+			 * @returns {Function|null} The value's own hook, or null.
+			 * @private
+			 *
+			 * @example
+			 * const hook = wrapper.___valueInspectHook();
+			 * if (hook !== null) return Reflect.apply(hook, wrapper.____slothletInternal.proxy, args);
+			 */
+			___valueInspectHook() {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/views", import.meta.url);
+				const wrapper = this;
+				// Adoption moves the value's members, the hook included, onto the wrapper: its own member is a
+				// child wrapper of the hook (see ___hasOwnSymbolMember).
+				if (hasOwn(wrapper, util.inspect.custom)) {
+					const held = wrapper[util.inspect.custom];
+					const hook = resolveWrapper(held)?.____slothletInternal?.impl ?? held;
+					if (typeof hook === "function") return hook;
+				}
+				const impl = wrapper.____slothletInternal.impl;
+				// A user proxy answers through its own trap, as a read of the member does (see ___hasOwnSymbolMember).
+				if (impl !== null && (typeof impl === "object" || typeof impl === "function")) {
+					const own = impl[util.inspect.custom];
+					if (typeof own === "function") return own;
+				}
+				// A prototype set on the node supplies it too, as the member read answers it.
+				const from = wrapper.___nodeInherits(util.inspect.custom);
+				if (from !== undefined && from !== null) {
+					const inherited = Reflect.get(from, util.inspect.custom);
+					if (typeof inherited === "function") return inherited;
+				}
+				return null;
 			}
 
 			/**
