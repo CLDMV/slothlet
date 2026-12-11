@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T07:47:41-08:00 (1796917661)
+ *	@Last modified time: 2026-12-10T21:51:48-08:00 (1796968308)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -91,6 +91,7 @@ let trustedRootOwn,
 	RECONSTRUCTED_FROM,
 	NOT_QUEUED,
 	moduleObjectFor,
+	moduleObjectOf,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
 	registerModuleObject,
@@ -474,6 +475,7 @@ export function MaterializeLayer(Base) {
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
 					moduleObjectFor = methods.module.objectFor;
+					moduleObjectOf = methods.module.objectOf;
 					releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
 					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 					registerModuleObject = methods.module.registerModuleObject;
@@ -1875,10 +1877,23 @@ export function MaterializeLayer(Base) {
 				// A closing (`freeze`, `seal`, `preventExtensions`) seals the shell it closed and the array it fronts, so
 				// its attribute work on the members is the closing's and is no change to keep (#1132, #1256 round 6). An
 				// array member's target is an empty shell while its members live on the wrapper, so the array's own
-				// extensibility is closed with the shell's (#609).
+				// extensibility is closed with the shell's (#609). A node fronting a module's own object closes that
+				// object too, as closing the object does (#757) — the copy of the tree a run reads shares the module's
+				// object, which the closing sealed while the copy's shell stayed open — so the closure the node's
+				// holder reports is the closing's as well: the members' attribute work it left is no change to keep
+				// (#1256 round 7, freezeWrite through self).
 				const implNow = this.____slothletInternal.impl;
 				const arrayNow = Arrays.isArray(implNow) ? (isCompositionLayer(implNow) ? layerUnderlying(implNow) : implNow) : null;
-				const closed = !Reflect.isExtensible(this) || (arrayNow !== null && !Reflect.isExtensible(arrayNow));
+				const objectNow = Arrays.isArray(implNow) ? null : moduleObjectOf(this);
+				const holderNow =
+					objectNow ??
+					(implNow !== null && (typeof implNow === "object" || typeof implNow === "function") && !util.types.isProxy(implNow)
+						? implNow
+						: null);
+				const closed =
+					!Reflect.isExtensible(this) ||
+					(arrayNow !== null && !Reflect.isExtensible(arrayNow)) ||
+					(holderNow !== null && !Reflect.isExtensible(holderNow));
 				for (let index = 0, keys = runtimeKeys ? setToArray(runtimeKeys) : []; index < keys.length; index++) {
 					const key = keys[index];
 					if (MapMethods.has(own, key)) continue;

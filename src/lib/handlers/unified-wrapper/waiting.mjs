@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T08:26:52-08:00 (1796920012)
+ *	@Last modified time: 2026-12-10T21:51:49-08:00 (1796968309)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1047,14 +1047,17 @@ export function WaitingLayer(Base) {
 					const changes = [];
 					if (pending) {
 						const reader = changeAuthor(wrapper.____slothlet.contextManager.getCallerIdentity(wrapper.____slothlet.instanceID));
-						// The reader's own changes and the host's fold, the whole queue in the order made (#1256 round
-						// 7): the node's queue is one sequence of the changes made on it, and the member reads as the
-						// last one made it — the host's write mirrored into the tree is a change made on it the same
-						// as the reader's own, so the last write wins as plain JavaScript reads it. Another module's
-						// queued value stays that module's, read through the node's gates once it loads (#625).
+						// The member reads as the whole queue leaves it when the load decides what it holds: one the
+						// scan holds, or one of a file whose exports are not known until the file loads — the last
+						// write wins, as plain JavaScript reads the object the load leaves (#1256 round 7, the borrow
+						// seam). A member the scan rules out — a folder the scan names that holds no such member —
+						// reads as its reader's own alone: another reader's new member waits for the load, read
+						// through the node's gates once it loads (#625).
+						const othersFold = !(entry !== null && entry.names != null) || memberThere;
 						for (let i = 0; i < pending.length; i++) {
 							const change = pending[i];
-							if (change.prop !== prop || (change.by !== null && change.by !== reader)) continue;
+							if (change.prop !== prop) continue;
+							if (!othersFold && change.by !== reader) continue;
 							if (change.chain.length !== propChain.length || ArrayMethods.some(change.chain, (key, index) => key !== propChain[index]))
 								continue;
 							listPush(changes, change);
@@ -2675,11 +2678,14 @@ export function WaitingLayer(Base) {
 				for (let index = 0; index < pending.length; index++) {
 					const change = pending[index];
 					if ((change.chain ?? []).length !== 0) continue;
-					// The reader's own changes and the host's fold, in the order made (#1256 round 7): the host's
-					// write mirrored into the tree is a change made on the node the same as the reader's own, so
-					// the last write wins as plain JavaScript reads it. Another module's queued value stays that
-					// module's, read through the node's gates once it loads (#625).
-					if (reader !== null && change.by !== reader && change.by !== null) continue;
+					// The member reads as the whole queue leaves it when the load decides what it holds: one the
+					// scan holds, or one of a node whose members are not known until it loads — the last write
+					// wins, as plain JavaScript reads the object the load leaves (#1256 round 7, the borrow seam).
+					// A member the scan rules out reads as its reader's own alone: another reader's new member
+					// waits for the load, read through the node's gates once it loads (#625).
+					const scanned =
+						internal.memberNames != null && internal.soleEntry !== change.prop && SetMethods.has(internal.memberNames, change.prop);
+					if (reader !== null && change.by !== reader && !scanned && internal.memberNames != null) continue;
 					listPush(events, { seq: change.seq ?? -1, landed: false, change });
 				}
 				// Both records were made in seq order, so a stable sort keeps the order they were made in within one.
