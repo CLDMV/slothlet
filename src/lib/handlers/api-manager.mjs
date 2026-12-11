@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:29:45-08:00 (1796815785)
+ *	@Last modified time: 2026-12-10T21:03:56-08:00 (1796965436)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6661,9 +6661,20 @@ export class ApiManager extends ComponentBase {
 				const key = list[index][0];
 				const held = list[index][1];
 				if (typeof key !== "string" || SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
-				if (held.live === true || held.accessor !== undefined || held.enumerable === false) continue;
-				let value = held.value;
-				if (value !== null && (typeof value === "object" || typeof value === "function") && resolveWrapper(value) === null) {
+				// An accessor the node held then is read live by the run: the copy keeps answering it, through its own
+				// accessor (the module's, which the copy's build holds) — it is kept here so the copy does not take the
+				// member for one the node did not hold then (#1273). A member answered live without an accessor of its
+				// own (a function's `length` and `name`), and a non-enumerable one, is left to the copy as it is built.
+				if (held.accessor === undefined && (held.live === true || held.enumerable === false)) continue;
+				// An accessor's entry is the version's record of it, so nothing reads the member (a getter would run);
+				// the walk tells the record from a member's value by it being a plain, proxy-free object.
+				let value = held.accessor !== undefined ? held : held.value;
+				if (
+					held.accessor === undefined &&
+					value !== null &&
+					(typeof value === "object" || typeof value === "function") &&
+					resolveWrapper(value) === null
+				) {
 					let live;
 					try {
 						live = wrapper[key];
@@ -6745,6 +6756,25 @@ export class ApiManager extends ComponentBase {
 					const key = list[index][0];
 					const member = list[index][1];
 					if (key === LENGTH_AT_START) continue;
+					// An accessor the node held then reads live: the copy's value holds it as the accessor it was, so a
+					// read runs it as the module's own does (#1273). The record is the version's own plain one; a member
+					// that is a node is the node itself, never touched here.
+					if (
+						member !== null &&
+						typeof member === "object" &&
+						!util.types.isProxy(member) &&
+						Objects.getPrototypeOf(member) === null &&
+						member.accessor !== undefined
+					) {
+						Reflect.defineProperty(value, key, {
+							__proto__: null,
+							get: member.accessor.get,
+							set: member.accessor.set,
+							enumerable: member.accessor.enumerable === true,
+							configurable: member.accessor.configurable !== false
+						});
+						continue;
+					}
 					const child = member !== null && (typeof member === "object" || typeof member === "function") ? resolveWrapper(member) : null;
 					value[key] = child === null ? member : writtenNode(member) ? writtenValue(child, made) : (child.____impl ?? member);
 				}
@@ -6838,6 +6868,17 @@ export class ApiManager extends ComponentBase {
 				} catch {
 					continue;
 				}
+				// An accessor the node held then reads live: the copy answers it through its own accessor, which its build
+				// holds — nothing is carried for it here (#1273). The record is the version's own plain one; a member that
+				// is a node is the node itself, never touched here.
+				if (
+					fromValue !== null &&
+					typeof fromValue === "object" &&
+					!util.types.isProxy(fromValue) &&
+					Objects.getPrototypeOf(fromValue) === null &&
+					fromValue.accessor !== undefined
+				)
+					continue;
 				const memberPath = path ? `${path}.${key}` : key;
 				if (isTreeNode(fromValue)) {
 					const toValue = toWrapper[key];
