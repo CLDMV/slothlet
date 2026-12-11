@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
+ *	@Last modified time: 2026-12-10T20:12:46-08:00 (1796962366)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -524,6 +524,83 @@ function ambientRecord(slothlet) {
 		record = active?.slothlet === slothlet ? (active[RUN_COPY] ?? null) : null;
 	}
 	return record === null || record.torn ? null : record;
+}
+
+/**
+ * The view of the run's `self` at an api path, for the code running now in a full-isolation run: what the module's
+ * `self` resolves to there, reached through a view of the instance's tree the code holds from before the run (#1271).
+ * The view reads and changes as the run's `self` does — a write made through the captured view stays in the run, and a
+ * read answers the instance as of the run's start — so the access answers as one through `self` in the run does,
+ * whichever path reached it. Null when the code running is not a module's own inside such a run: the host's accesses
+ * are its own (a change through `api` there reaches the instance, #1111), the code the host's change on the instance
+ * runs acts on the instance as the change does, a partial run keeps no snapshot, and the framework's own work and a
+ * build read and write what they work on, never for a run.
+ * @param {object} slothlet - The instance.
+ * @param {string[]} parts - The api path the view stands at.
+ * @returns {object|null} The run's `self` view at the path, or null.
+ * @internal
+ */
+function runSelfAt(slothlet, parts) {
+	// A view the run's `self` itself reads through answers as it reads: its own access decides for its run, and an
+	// access one of these delegations is making answers plainly, as the run's views answer for their run (see
+	// {@link runSelfDelegated}).
+	if (RUN_SELF_DELEGATION !== 0) return null;
+	// A view of a run that is answering answers for the run it belongs to, whoever's code uses it, with the caller
+	// evidence the view's own access carries (#1277, #1284): its access is never the running code's to answer as the
+	// run's `self` would.
+	if (viewRunRecord(slothlet) !== null) return null;
+	const record = runningRecord(slothlet);
+	if (record === null || record.frameworkOps > 0 || slothlet.____buildDepth > 0 || HOST_CHANGE_DEPTH !== 0) return null;
+	// A run that has a tree of its own answers its readers through that tree and the borrowed keys it holds (#936), and a
+	// run opened in another reads through its parent's views: a captured reference there is routed by that machinery, so
+	// the delegation keeps to the outermost run still reading the instance's tree — the case the issue is about.
+	const run = record[RUN_SELF];
+	if (run === undefined || run === null || run.forked || run.parent !== null) return null;
+	const snap = record.snap ?? null;
+	if (snap === null || snap.closed) return null;
+	// The run's own `self`, as the flow's store holds it: the root view `makeRunSelf` made when the run opened (a call's
+	// store, a copy of the run's, carries it too). The walk reads through the run's views, which read through the very
+	// views that delegate to them, so it is guarded the same way (see {@link runSelfDelegated}).
+	const contextManager = slothlet.contextManager;
+	const store = contextManager?.tryGetContext?.(slothlet.instanceID) ?? contextManager?.tryGetContext?.() ?? null;
+	let at = store === null ? undefined : store.self;
+	if (at === undefined || at === null) return null;
+	RUN_SELF_DELEGATION++;
+	try {
+		for (let index = 0; index < parts.length; index++) {
+			if (at === null || at === undefined) return null;
+			at = at[parts[index]];
+		}
+	} finally {
+		RUN_SELF_DELEGATION--;
+	}
+	return typeof at === "object" || typeof at === "function" ? at : null;
+}
+
+/**
+ * How deep the accesses delegated to a run's `self` through captured views are (see {@link runSelfAt} and
+ * {@link runSelfDelegated}).
+ * @type {number}
+ * @private
+ */
+let RUN_SELF_DELEGATION = 0;
+
+/**
+ * Make the access a view of the instance's tree delegates to the run's `self` at its path (see {@link runSelfAt}):
+ * while it runs, a view of the instance's tree the code touches answers plainly, as the run's views answer for their
+ * run themselves and read through the views that delegate (#936, #1277).
+ * @template T
+ * @param {function(): T} access - The access.
+ * @returns {T} What it answered.
+ * @internal
+ */
+function runSelfDelegated(access) {
+	RUN_SELF_DELEGATION++;
+	try {
+		return access();
+	} finally {
+		RUN_SELF_DELEGATION--;
+	}
 }
 
 /**
@@ -6593,6 +6670,8 @@ export function RunLayer(Base) {
 					takeRunWrite,
 					snapshotPrototype,
 					runningRecord,
+					runSelfAt,
+					runSelfDelegated,
 					getterCopy: runGetterCopy,
 					snapshotBarrier,
 					fillPrototype,
