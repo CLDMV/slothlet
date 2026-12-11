@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T15:03:00-08:00 (1796943780)
+ *	@Last modified time: 2026-12-10T19:30:00-08:00 (1796959800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,9 +31,9 @@
  * scope and binding methods as the patched class defines them (CONTEXT-PROPAGATION.md, "`AsyncLocalStorage.snapshot()`,
  * `bind()` and `AsyncResource` in the live runtime", the maker bullet): those run on the resource, so code entering
  * through them is told by the entering rule. A subclass's method, an override of one of those names, an own property or
- * a member added after the hand-out is the module's code. A function bound to a resource runs through the patched
- * `runInAsyncScope()` the class had when the resource was made, never one the resource holds later (live runtime only:
- * the async runtime does not patch the class, so Node's own binding reads the resource's member on each call).
+ * a member added after the hand-out is the module's code. *
+ * A bound function is Node's own: it reads the resource's `runInAsyncScope` when it runs, so a method assigned after the
+ * bind is used, as the author's code (live and async runtimes alike).
  *
  * A legitimate `class Job extends AsyncResource` the author returns answers for its own methods as the author's leaf
  * (`metadata.self()` is `author.job`), to the host and to another module.
@@ -70,7 +70,7 @@ const VARIANTS = [
 	{ name: "override", use: "scope", about: "a subclass overriding runInAsyncScope" },
 	{ name: "bindCall", use: "call", about: "AsyncResource.prototype.bind.call on a plain object" },
 	{ name: "bindThis", use: "call", about: "AsyncResource.prototype.bind.call on a plain object, with a thisArg" },
-	{ name: "lateBind", use: "callArmed", about: "a genuine bind, runInAsyncScope set on the resource after the hand-out", late: true },
+	{ name: "lateBind", use: "callArmed", about: "a genuine bind, runInAsyncScope set on the resource after the hand-out" },
 	{ name: "lateScope", use: "scopeArmed", about: "a genuine resource, runInAsyncScope set on it after the hand-out" },
 	{ name: "plainClass", use: "run", about: "control: a plain class instance" },
 	{ name: "plainObject", use: "run", about: "control: a plain object" }
@@ -277,6 +277,9 @@ function probe() {
  */
 const expectedFor = (provenance, attribution) => (provenance === false && attribution === "fast" ? "SECRET" : "PERMISSION_DENIED");
 
+/** The variants whose code the async runtime still tells as the author's when the host runs it, under "fast" with no provenance. */
+const ASYNC_TOLD = ["classLeaf", "classHelper", "override", "plainClass"];
+
 const COMBOS = [
 	{ provenance: false, attribution: "precise" },
 	{ provenance: false, attribution: "fast" },
@@ -296,19 +299,17 @@ describe("Context > what a module hands out built on AsyncResource stays the mod
 	describe.each(COMBOS)("provenance $provenance, attribution $attribution", ({ provenance, attribution }) => {
 		const rows = MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => VARIANTS.map((variant) => ({ mode, runtime, ...variant }))));
 
-		it.each(rows)("the runner calling $name ($about) is the author's code ($mode, $runtime)", ({ mode, runtime, name, late }) => {
+		it.each(rows)("the runner calling $name ($about) is the author's code ($mode, $runtime)", ({ mode, runtime, name }) => {
 			const row = result[[mode, runtime, provenance, attribution, "runner", name].join("/")];
-			// The bound function of a resource of the patched class runs the class's own `runInAsyncScope`, so a member the
-			// resource gets later is never run (the async runtime's Node binding reads it on each call).
-			if (late && runtime === "live") expect(row).toBe(0);
-			else expect(row).toBe(expectedFor(provenance, attribution));
+			expect(row).toBe(expectedFor(provenance, attribution));
 		});
 
-		it.each(rows)("the host calling $name ($about) is the author's code ($mode, $runtime)", ({ mode, runtime, name, late }) => {
+		it.each(rows)("the host calling $name ($about) is the author's code ($mode, $runtime)", ({ mode, runtime, name }) => {
 			const row = result[[mode, runtime, provenance, attribution, "host", name].join("/")];
-			if (late && runtime === "live") expect(row).toBe(0);
-			// Run by the host, code no author check tells has no `self` to read the vault through.
-			else if (provenance === false && attribution === "fast") expect(row).not.toBe(undefined);
+			// Run by the host, code no author check tells has no `self` to read the vault through (CONTEXT_NOT_ACTIVE_SELF).
+			// The async runtime still tells the methods of a class the author wrote (the store carries the author there).
+			if (provenance === false && attribution === "fast")
+				expect(row).toBe(runtime === "async" && ASYNC_TOLD.includes(name) ? "PERMISSION_DENIED" : "CONTEXT_NOT_ACTIVE_SELF");
 			else expect(row).toBe("PERMISSION_DENIED");
 		});
 

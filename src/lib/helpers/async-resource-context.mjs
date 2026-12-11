@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T15:03:00-08:00 (1796943780)
+ *	@Last modified time: 2026-12-10T19:00:00-08:00 (1796958000)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,6 +53,7 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+import { util } from "#helpers/platform";
 
 /**
  * What is patched: the host object, the key, the wrapper installed and its layer.
@@ -91,6 +92,99 @@ const BRANDED = new WeakSet();
  * @private
  */
 const GENUINE_METHODS = new WeakSet();
+
+/**
+ * The symbol-keyed slots Node's own `AsyncResource` constructor puts on a resource (its async ids, the async context
+ * frame, the object that says whether it was destroyed), found by making one resource as the patch is turned on. Node's
+ * methods read these with plain property reads.
+ * @type {Array<symbol>}
+ * @private
+ */
+let SLOT_KEYS = [];
+
+/**
+ * For each branded resource, the slots Node put on it as own data properties.
+ * @type {WeakMap<object, Array<symbol>>}
+ * @private
+ */
+const SLOTS_OF = new WeakMap();
+
+/**
+ * Brand a resource the patched constructor just made, only when every slot Node's own methods read is an own data
+ * property of it, and none is an accessor an author put on the class's prototype ahead of construction. The slots are
+ * then made non-configurable and non-writable, and the object that says whether the resource was destroyed (the only
+ * slot's value Node writes to) is shut to new members and its flag made non-configurable, so they stay as they are.
+ * @param {object} resource - The resource, just built.
+ * @returns {boolean} Whether it was branded.
+ * @private
+ */
+function runtime_brand(resource) {
+	const keys = SLOT_KEYS;
+	const present = [];
+	for (let i = 0; i < keys.length; i++) {
+		const descriptor = Reflect.getOwnPropertyDescriptor(resource, keys[i]);
+		if (descriptor === undefined) {
+			if (runtime_slotInChain(resource, keys[i])) return false;
+			continue;
+		}
+		if (!("value" in descriptor)) return false;
+		listPush(present, keys[i]);
+	}
+	if (present.length === 0) return false;
+	for (let i = 0; i < present.length; i++) {
+		const key = present[i];
+		const value = Reflect.getOwnPropertyDescriptor(resource, key).value;
+		Reflect.defineProperty(resource, key, { __proto__: null, configurable: false, writable: false });
+		if (value !== null && typeof value === "object" && Reflect.getOwnPropertyDescriptor(value, "destroyed") !== undefined) {
+			Reflect.defineProperty(value, "destroyed", { __proto__: null, configurable: false });
+			Reflect.preventExtensions(value);
+		}
+	}
+	WeakSetMethods.add(BRANDED, resource);
+	WeakMapMethods.set(SLOTS_OF, resource, present);
+	return true;
+}
+
+/**
+ * Whether anything in the object's chain holds a property under a key (a proxy in the chain is taken to).
+ * @param {object} object - The object.
+ * @param {symbol} key - The key.
+ * @returns {boolean} True when something does.
+ * @private
+ */
+function runtime_slotInChain(object, key) {
+	for (let holder = object, depth = 0; holder !== null && holder !== undefined && depth < 64; depth++) {
+		if (util.types.isProxy(holder)) return true;
+		if (Reflect.getOwnPropertyDescriptor(holder, key) !== undefined) return true;
+		holder = Reflect.getPrototypeOf(holder);
+	}
+	return false;
+}
+
+/**
+ * Whether a branded resource still has every slot Node's methods read as it had when it was made: each slot is still an
+ * own data property, and no slot it was made without has come to exist anywhere in its chain.
+ * @param {*} resource - The resource.
+ * @returns {boolean} True when Node's methods read only plain values from it.
+ * @internal
+ * @example
+ * resourceSlotsIntact(new AsyncResource("job")); // true
+ */
+export function resourceSlotsIntact(resource) {
+	const present = WeakMapMethods.get(SLOTS_OF, resource);
+	if (present === undefined) return false;
+	const keys = SLOT_KEYS;
+	for (let i = 0; i < keys.length; i++) {
+		const key = keys[i];
+		let own = false;
+		for (let j = 0; j < present.length; j++) if (present[j] === key) own = true;
+		if (own) {
+			const descriptor = Reflect.getOwnPropertyDescriptor(resource, key);
+			if (descriptor === undefined || !("value" in descriptor)) return false;
+		} else if (runtime_slotInChain(resource, key)) return false;
+	}
+	return true;
+}
 
 /**
  * Whether a snapshot is being taken: Node builds one from `AsyncLocalStorage.bind()`, and the snapshot's own pin is
@@ -327,6 +421,18 @@ function enableAsyncResourcePatching() {
 		// it is now: called through this reference, so code that replaces the method on the class's prototype later is
 		// never handed a pinned runner.
 		const belowRun = Below === Original && NODE_RUN_IN_ASYNC_SCOPE ? NODE_RUN_IN_ASYNC_SCOPE : Below.prototype.runInAsyncScope;
+		// The slots Node's methods read, from a resource made now, before any code of a module's can touch the class.
+		try {
+			const probe = new Below("slothlet-slots");
+			const keys = [];
+			const own = Reflect.ownKeys(probe);
+			for (let i = 0; i < own.length; i++) if (typeof own[i] === "symbol") listPush(keys, own[i]);
+			SLOT_KEYS = keys;
+		} catch {
+			// A platform whose resource cannot be made here brands none.
+			/* v8 ignore next */
+			SLOT_KEYS = [];
+		}
 		/**
 		 * `AsyncResource`, remembering the caller that made each resource.
 		 */
@@ -337,7 +443,7 @@ function enableAsyncResourcePatching() {
 			constructor(...args) {
 				// Node's AsyncResource takes (type, options); read by index so the rest array is not iterated.
 				super(args[0], args[1]);
-				WeakSetMethods.add(BRANDED, this);
+				runtime_brand(this);
 				const pinned = layer.active ? runtime_pinNow() : null;
 				if (pinned) WeakMapMethods.set(RESOURCE_PINS, this, pinned);
 			}
@@ -355,27 +461,6 @@ function enableAsyncResourcePatching() {
 				const pinned = isPatchingEnabled ? WeakMapMethods.get(RESOURCE_PINS, this) : undefined;
 				if (!pinned || typeof fn !== "function") return Reflect.apply(belowRun, this, concatLists([fn, thisArg], args));
 				return runtime_armed(fn, () => Reflect.apply(belowRun, this, [pinned, undefined, fn, thisArg, args]));
-			}
-
-			/**
-			 * Bind a function to the resource. A resource this class made binds through this class's own `runInAsyncScope`, taken
-			 * once when the class was made: what the bound function runs never depends on a `runInAsyncScope` the resource, its
-			 * subclass or its prototype holds or is given later. Anything else binds as Node's own binding does.
-			 * @param {Function} fn - The function.
-			 * @param {*} [thisArg] - The receiver to bind.
-			 * @returns {Function} The bound function.
-			 */
-			bind(fn, thisArg) {
-				if (typeof fn !== "function" || !WeakSetMethods.has(BRANDED, this)) return Reflect.apply(Below.prototype.bind, this, [fn, thisArg]);
-				const resource = this;
-				const bound = function (...args) {
-					return Reflect.apply(runScope, resource, concatLists([fn, thisArg === undefined ? this : thisArg], args));
-				};
-				Objects.defineProperties(bound, {
-					length: { __proto__: null, configurable: true, enumerable: false, value: fn.length, writable: false },
-					asyncResource: { __proto__: null, configurable: true, enumerable: true, value: resource, writable: true }
-				});
-				return bound;
 			}
 
 			/**
@@ -402,6 +487,7 @@ function enableAsyncResourcePatching() {
 		// This class's own scope runner, whatever the prototype holds later.
 		const runScope = AsyncResource.prototype.runInAsyncScope;
 		WeakSetMethods.add(GENUINE_METHODS, runScope);
+		// `bind` is Node's own (read from the prototype chain): it reads `runInAsyncScope` from the resource, as Node's does.
 		WeakSetMethods.add(GENUINE_METHODS, AsyncResource.prototype.bind);
 		return AsyncResource;
 	});
