@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T15:17:58-08:00 (1796858278)
+ *	@Last modified time: 2026-12-11T00:01:01-08:00 (1796976061)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1847,12 +1847,16 @@ export function TrapsLayer(Base) {
 						(prop === "then" || SetMethods.has(WRAPPER_ANSWERED_PROPS, prop)) &&
 						((hasOwnMember(wrapper, prop) && !unlistedByQueue(prop)) || valueHoldsName(wrapper, prop));
 					if (prop === "then") {
+						// A `then` the reader wrote onto the node answers as they wrote it (#1260): the write landed
+						// on the node at once, and the member read below answers it, as the loaded node's would —
+						// the node is thenable no more, as an object whose `then` is not a function is not.
+						const userThen = hasOwn(wrapper, "then") && typeof wrapper.then !== "function";
 						// An unmaterialized lazy wrapper is thenable the same way its waiting proxies are: `await`
 						// means "load now". Resolving with the proxy itself keeps the awaited value identical to
 						// every later access, so enumeration cannot race a fire-and-forget materialization and
 						// answer with a partial surface. A materialized wrapper stays non-thenable, so awaits on
 						// settled values remain pass-throughs rather than re-entrant loads.
-						if (wrapperInternal.mode === "lazy" && !wrapperInternal.state.materialized) {
+						if (!userThen && wrapperInternal.mode === "lazy" && !wrapperInternal.state.materialized) {
 							// A node that loads as a primitive, or as a file's `null` or `undefined`, resolves with the value, as an
 							// `await` of the value does, and is a read of the node for whoever awaits it (#797, #1059).
 							const pinned = pinReader(wrapper, access);
@@ -3499,6 +3503,20 @@ export function TrapsLayer(Base) {
 					if (redact && (!ownDesc || ownDesc.configurable) && isReadRedacted(wrapper, prop, kept, access)) {
 						return undefined;
 					}
+					// A member the reader's last queued change removes is described as gone, scanned name or not
+					// (#1248, #1260): the removal is queued for the load, and the description answers as the loaded
+					// folder's will — the stand-in's own `length` or `name` included, which the loaded folder's
+					// listing has none of. The engine's own check of a definition reads what the target holds, not
+					// what the queue will make of it.
+					if (
+						!engineCheck &&
+						!isFrameworkReservedKey(prop) &&
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						unlistedByQueue(prop)
+					) {
+						return undefined;
+					}
 
 					// The function target's own `name` / `length` are configurable, so a member by that name
 					// (`tool/name/`) is described as the member, as the get trap reads it (#571).
@@ -3787,11 +3805,13 @@ export function TrapsLayer(Base) {
 					// A function target's own `length` / `name` come first, as on any function — after the entries
 					// above, so a scanned member by either name keeps the scan's order (#1248). A lazy folder that
 					// loaded as a namespace lists none, as the eager node does: its function target only stood in
-					// while it loaded.
+					// while it loaded. One a queued removal took off is not listed, as the loaded folder lists it
+					// gone (#1260): the removal is queued for the load, and the listing answers as the loaded
+					// folder's will.
 					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace();
 					if (uw_listsAsFunction) {
-						SetMethods.add(keys, "length");
-						SetMethods.add(keys, "name");
+						if (!unlistedByQueue("length")) SetMethods.add(keys, "length");
+						if (!unlistedByQueue("name")) SetMethods.add(keys, "name");
 					}
 
 					// Add all target keys (wrapper or function), checking configurability: non-configurable properties (required by
@@ -3829,7 +3849,16 @@ export function TrapsLayer(Base) {
 					// or defined through the node included (they land on it): it is listed first, as the instance lists itself
 					// (#971). The wrapper holds no member of its own there but what was written through the node.
 					const instanceFirst = definesOnInstance(wrapper);
-					if (!instanceFirst) addWrapperKeys();
+					// A lazy folder the load is still building lists the members it holds after the ones its impl
+					// still holds (#1260): the writes made before the load stand on the wrapper ahead of the members
+					// the load is adopting, and the loaded folder lists them after, so the listing mid-load answers
+					// as the loaded one will. Once the folder has loaded its impl holds none, so the order is the
+					// wrapper's own.
+					const lazyLoading =
+						wrapper.____slothletInternal.mode === "lazy" &&
+						!wrapper.____slothletInternal.state.materialized &&
+						wrapper.____slothletInternal.impl != null;
+					if (!instanceFirst && !lazyLoading) addWrapperKeys();
 
 					// Add impl keys
 					const implKeys =
@@ -3849,7 +3878,7 @@ export function TrapsLayer(Base) {
 							SetMethods.add(keys, key);
 						}
 					}
-					if (instanceFirst) addWrapperKeys();
+					if (instanceFirst || lazyLoading) addWrapperKeys();
 					if (target !== wrapper) addTargetKeys();
 
 					// Withhold keys whose terminal value this caller may not read, so enumeration cannot
@@ -3879,12 +3908,22 @@ export function TrapsLayer(Base) {
 						const uw_ordered = [];
 						for (let ofIndex = 0; ofIndex < uw_kindOrder.length; ofIndex++) {
 							const key = uw_kindOrder[ofIndex];
-							if (SetMethods.has(keys, key) && !(uw_memberNames !== null && SetMethods.has(uw_memberNames, key))) listPush(uw_ordered, key);
+							// A kind key the wrapper holds is a member the reader wrote or defined through the
+							// node — a `prototype` or `length` of the reader's making (#1260) — not the function's
+							// own: it lists where the members go, as the loaded folder lists it, not first among
+							// the kind's own.
+							if (SetMethods.has(keys, key) && !(uw_memberNames !== null && SetMethods.has(uw_memberNames, key)) && !hasOwn(wrapper, key))
+								listPush(uw_ordered, key);
 						}
 						for (const key of setValues(keys)) {
 							// A member of a folder that has not loaded yet is listed even when the kind knows its
-							// name: the kind's order skipped it above, and the scan's order is where it goes.
-							if (!SetMethods.has(uw_known, key) || (uw_memberNames !== null && SetMethods.has(uw_memberNames, key)))
+							// name: the kind's order skipped it above, and the scan's order is where it goes. One
+							// the wrapper holds goes with them for the same reason.
+							if (
+								!SetMethods.has(uw_known, key) ||
+								(uw_memberNames !== null && SetMethods.has(uw_memberNames, key)) ||
+								hasOwn(wrapper, key)
+							)
 								listPush(uw_ordered, key);
 						}
 						return ordinaryKeyOrder(uw_ordered);
@@ -4937,7 +4976,12 @@ export function TrapsLayer(Base) {
 									SetMethods.add((wrapper.____slothletInternal.writtenAfterDelete ??= new Set()), prop);
 									wrapper.___dropQueuedChange("deleteProperty", prop);
 								}
-								if (heldNode !== null) SetMethods.add((wrapper.____slothletInternal.userAssignedKeys ??= new Set()), prop);
+								// A definition on a node that has not loaded is the user's write, a primitive one as much
+								// as a node's (#1260): the load adopts the writes standing on the node where plain JS put
+								// them, and this one counts among them. A loaded node's definitions keep the bookkeeping
+								// they had (#543).
+								if (heldNode !== null || (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized))
+									SetMethods.add((wrapper.____slothletInternal.userAssignedKeys ??= new Set()), prop);
 								return true;
 							}
 							// A sealed node holds its members on the shell (see the preventExtensions trap), where a definition
@@ -4994,7 +5038,22 @@ export function TrapsLayer(Base) {
 							const wasData = hasOwn(wrapper, prop) && "value" in Reflect.getOwnPropertyDescriptor(wrapper, prop);
 							const wasWritable = wasData && reportsWritable(wrapper, prop);
 							if (bindsTarget) Reflect.defineProperty(target, prop, shellDescriptor);
-							if (!Reflect.defineProperty(wrapper, prop, descriptor)) return false;
+							// A definition on a node that has not loaded takes the definition re-placeable on the
+							// node's own store (#1260): the load adopts the writes standing on the node where plain
+							// JS put them, and a member it cannot take off stays first however it is placed. What
+							// the definition fixed stays fixed on the shell, which the proxy invariants read (a
+							// removal and a redefinition it cannot take are refused there), and what the node
+							// reports is what it reports for any member of its own (#749).
+							if (
+								!Reflect.defineProperty(
+									wrapper,
+									prop,
+									internal.mode === "lazy" && !internal.state.materialized
+										? { __proto__: null, ...descriptor, configurable: true }
+										: descriptor
+								)
+							)
+								return false;
 							// A deletion of the member queued for the load is behind this definition, which lands
 							// at once: the member ends as the defined one, as on the plain object (#653), and — a
 							// deletion having come before it — lists where the definition put it (#1249 review).
@@ -5007,7 +5066,11 @@ export function TrapsLayer(Base) {
 							if (isAccessor || staysWritable) {
 								if (internal.readOnlyKeys) SetMethods.delete(internal.readOnlyKeys, prop);
 							} else SetMethods.add((internal.readOnlyKeys ??= new Set()), prop);
-							if (heldNode !== null) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
+							// A definition on a node that has not loaded is the user's write, a primitive one as much as a
+							// node's (#1260): the load adopts the writes standing on the node where plain JS put them, and
+							// this one counts among them. A loaded node's definitions keep the bookkeeping they had (#543).
+							if (heldNode !== null || (internal.mode === "lazy" && !internal.state.materialized))
+								SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
 							return true;
 						},
 						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE)

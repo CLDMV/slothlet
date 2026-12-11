@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T21:56:31-08:00 (1796968591)
+ *	@Last modified time: 2026-12-11T00:00:59-08:00 (1796976059)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2130,7 +2130,7 @@ export function MaterializeLayer(Base) {
 				// already-loaded node adopts with nothing standing on it to move.
 				const userKeysAtAdopt =
 					!this.____slothletInternal.state.materialized && this.____slothletInternal.userAssignedKeys != null
-						? setFrom(filterList(Objects.keys(this), (k) => this.___isUserAssignedKey(k)))
+						? setFrom(filterList(Reflect.ownKeys(this), (k) => this.___isUserAssignedKey(k)))
 						: null;
 
 				// Define metadata/helper keys that should never be adopted as children
@@ -2623,7 +2623,7 @@ export function MaterializeLayer(Base) {
 				// every member, as a write made after a deletion lands last, and a member the folder does not
 				// bring goes after the folder's members, where #1249 leaves it before the load.
 				if (userKeysAtAdopt !== null && userKeysAtAdopt.size > 0) {
-					for (let ofIndex = 0, ofList = Objects.keys(this); ofIndex < ofList.length; ofIndex++) {
+					for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
 						if (!SetMethods.has(userKeysAtAdopt, key)) continue;
 						const heldDescriptor = Objects.getOwnPropertyDescriptor(this, key);
