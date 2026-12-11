@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:24:36-08:00 (1796984676)
+ *	@Last modified time: 2026-12-11T02:46:59-08:00 (1796986019)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -107,7 +107,6 @@ let trustedRootOwn,
 	inspectSafe,
 	inspectStable,
 	inspectForm,
-	inspectComposing,
 	UnifiedWrapper,
 	resolveWrapper,
 	behindGivenView,
@@ -796,7 +795,6 @@ function rootInspectShown(slothlet, args) {
 	const reader = selfModuleReader(slothlet);
 	const root = reader ? selfRootView(slothlet, reader) : slothlet.boundApi;
 	const shown = {};
-	let holdsRoot = false;
 	for (let ofIndex = 0, ofList = Objects.keys(root); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		try {
@@ -806,7 +804,6 @@ function rootInspectShown(slothlet, args) {
 			// from the cache (#1275) — where the members object itself would be held by the form that carries it, and no
 			// ask would ever compare equal to the last.
 			const isRoot = member === root || member === slothlet.boundApi;
-			if (isRoot) holdsRoot = true;
 			shown[key] = isRoot ? root : reader ? rootMemberShown(member, args, slothlet) : member;
 		} catch (error) {
 			if (error?.code !== "PERMISSION_DENIED") throw error;
@@ -818,21 +815,12 @@ function rootInspectShown(slothlet, args) {
 	const label = codeLabel(shownImpl);
 	if (Objects.keys(shown).length === 0) return label;
 	// A function root shows its members on its form, as a node does (see values' inspect shown): `util.inspect`
-	// renders the form the way it renders the same function with the same members in plain JS (#1286) — unless a
-	// member holds the root or the render asks for the root again, where the form is what lets Node's own cycle
-	// detection mark the repeat, as a node does (see values' inspect shown). Composed, a root that holds itself had
-	// the whole tree rendered again under each member reaching it, where plain JS opens with `<ref *1>` and marks
-	// each repeat (#1275).
-	const standsInForm = holdsRoot || WeakSetMethods.has(inspectComposing, root);
-	if (standsInForm) return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
-	WeakSetMethods.add(inspectComposing, root);
-	try {
-		const options = args[1],
-			inspect = args[2];
-		return `${label} ${(typeof inspect === "function" ? inspect : util.inspect)(shown, options)}`;
-	} finally {
-		WeakSetMethods.delete(inspectComposing, root);
-	}
+	// renders the form the way it renders the same function with the same members in plain JS (#1286), and a member
+	// reaching the root again — one of its own or one a member of a member holds — is answered with the same form,
+	// which the render walking it holds in its seen-set, so the engine marks the repeat where plain JS marks it
+	// (#1306). Composed, the label and members printed the whole root a second time under the member that reaches
+	// it, where plain JS opens with `<ref *1>` and marks each repeat (#1275).
+	return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
 }
 
 /**
@@ -1376,7 +1364,6 @@ export function RootLayer(Base) {
 					inspectSafe = methods.inspect.safe;
 					inspectStable = methods.inspect.stable;
 					inspectForm = methods.inspect.form;
-					inspectComposing = methods.inspect.composing;
 					isCodeMemberWithheld = methods.is.codeMemberWithheld;
 					isHeldPrimitive = methods.is.heldPrimitive;
 					isHostRead = methods.is.hostRead;

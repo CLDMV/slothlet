@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:24:36-08:00 (1796984676)
+ *	@Last modified time: 2026-12-11T02:46:58-08:00 (1796986018)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2939,18 +2939,20 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	// renders the same function with the same members in plain JS — the members' expansion at the caller's depth,
 	// its line breaking, its colors and its cycle markers all carried (#971, #1286). A member named as one of the
 	// function's own keys cannot go onto the form at all (#1275): there the label and members are composed as base
-	// did, the form only on re-entry, where it breaks the composition instead of renaming the label or dropping the
-	// member.
+	// did. A member reaching the node again while that composition runs answers with the very members object the
+	// composition is walking: the ask is in the render's seen-set already, so the engine marks the repeat, where a
+	// form built again would print the whole node a second time and rename the label with the member (#1306).
 	const collides = formCollides(members);
-	const composesAgain = WeakSetMethods.has(inspectComposing, wrapper);
-	if (!collides || composesAgain) return stableShown(internal.impl ?? wrapper, members, () => membersOnForm(shownImpl, members));
-	WeakSetMethods.add(inspectComposing, wrapper);
+	const composing = WeakMapMethods.get(inspectComposing, wrapper);
+	if (composing !== undefined) return composing;
+	if (!collides) return stableShown(internal.impl ?? wrapper, members, () => membersOnForm(shownImpl, members));
+	WeakMapMethods.set(inspectComposing, wrapper, members);
 	try {
 		const options = args[1],
 			inspect = args[2];
 		return `${codeLabel(shownImpl)} ${(typeof inspect === "function" ? inspect : util.inspect)(members, options)}`;
 	} finally {
-		WeakSetMethods.delete(inspectComposing, wrapper);
+		WeakMapMethods.delete(inspectComposing, wrapper);
 	}
 }
 
@@ -2968,11 +2970,12 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 // nothing special, and prints what it was asked for in full, as its own traversal has seen nothing yet.
 const inspectShownCache = new WeakMap();
 
-// The nodes a composed label-and-members text is being built for right now: a nested ask of one answers with its
-// form, whose stable identity is what lets Node's own cycle detection mark the repeat, where the composition would
-// compose without end (#1275). The set is taken while a composition runs and given back when it returns; nothing
-// lives across asks, so there is nothing to clear between renders.
-const inspectComposing = new WeakSet();
+// The members object each composed label-and-members text is being built over right now, keyed by the node: a
+// nested ask of one answers with that very object, which the render walking it has in its seen-set, so Node's own
+// cycle detection marks the repeat, where the composition would compose without end (#1275) and a form built again
+// would print the whole node a second time (#1306). The entry is taken while a composition runs and given back when
+// it returns; nothing lives across asks, so there is nothing to clear between renders.
+const inspectComposing = new WeakMap();
 
 /**
  * What a node shows to `util.inspect`, the object of its members it built last, reused while the members are what
