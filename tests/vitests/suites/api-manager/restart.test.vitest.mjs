@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:14-08:00 (1795869074)
+ *	@Last modified time: 2026-12-11T00:58:52-08:00 (1796979532)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,9 @@
  * `remove()` history, runtime hooks, permission rules, event and lifecycle subscriptions) and every
  * module's module-scope state, while the api reference and held child references keep working —
  * re-pointed at the node at the same path in the new instance. Lifecycle order is
- * `restart` → `shutdown` → `init` → `restarted`.
+ * `restart` → `shutdown` → `init` → `restarted`. A member read through a held reference answers as the
+ * member does — undefined when the node does not hold it (#1308); the RESTART_REFERENCE_UNRESOLVED error
+ * stays reserved for a reference whose path no longer exists.
  */
 
 import path from "node:path";
@@ -731,4 +733,86 @@ describe("api.slothlet.restart() (#504) > a held array reference", () => {
 		expect(items.length).toBe(2);
 		expect(globalThis.__slothletRestartSparseItems).toEqual([1, 2]);
 	}, 10000);
+});
+
+describe.each(getMatrixConfigs({}))("api.slothlet.restart() (#504) > a held reference's member reads (#1308) > $name", ({ config }) => {
+	let api;
+	let root;
+
+	beforeEach(async () => {
+		root = path.resolve("tmp", `restart-holder-${process.pid}-${Date.now()}`);
+		await mkdir(path.join(root, "holder"), { recursive: true });
+		await mkdir(path.join(root, "extra"), { recursive: true });
+		await writeFile(
+			path.join(root, "holder", "deep.mjs"),
+			'/**\n * restart() fixture (#1308): a lazy leaf of `holder`, read through a held reference, with a\n * member of its own (`fn`) a chain below a stand-in can reach.\n *\n * @param {string} x - Input.\n * @returns {string} Echo.\n */\nexport default Object.assign(function deep(x) {\n\treturn `deep:${x}`;\n}, { fn: () => "fn" });\n'
+		);
+		await writeFile(
+			path.join(root, "holder", "other.mjs"),
+			'/**\n * restart() fixture (#1308): a second member, so `deep` stays a lazy leaf of `holder`.\n *\n * @returns {string} Value.\n */\nexport const other = () => "other";\n'
+		);
+		await writeFile(
+			path.join(root, "extra", "plugin.mjs"),
+			'/**\n * restart() fixture (#1308): mounted at runtime, so its path is gone after the restart.\n *\n * @returns {string} Value.\n */\nexport function ping() {\n\treturn "plugin";\n}\n'
+		);
+	});
+
+	afterEach(async () => {
+		await api?.shutdown?.();
+		api = null;
+		await rm(root, { recursive: true, force: true });
+	});
+
+	/**
+	 * Boot the fixture api for the current matrix config.
+	 * @returns {Promise<object>} The api.
+	 */
+	async function create() {
+		api = await slothlet({ ...config, base: root, silent: true });
+		return api;
+	}
+
+	it("reads a member a held stand-in's node does not hold as undefined across a restart, as it did before it", async () => {
+		await create();
+		// The reference is kept before the node loads (a waiting stand-in in lazy); `rr` is the member the
+		// node does not hold, read through it.
+		const held = api.holder.deep;
+		const missing = held.rr;
+		await api.holder.deep;
+		expect(await missing).toBeUndefined();
+		await api.slothlet.restart();
+		await api.holder.deep;
+		expect(await missing).toBeUndefined();
+		expect(await missing?.x).toBeUndefined();
+	});
+
+	it("still refuses a held reference whose path no longer exists", async () => {
+		await create();
+		await api.slothlet.api.add("plugin", path.join(root, "extra"), { id: "restart-holder-plugin" });
+		const plugin = api.plugin;
+		expect(await plugin.ping()).toBe("plugin");
+
+		await api.slothlet.restart();
+		expect(api.plugin).toBeUndefined();
+		let caught = null;
+		try {
+			await plugin.ping();
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught?.code).toBe("RESTART_REFERENCE_UNRESOLVED");
+	});
+
+	it("keeps a held stand-in's read of a member the node holds working across the restart", async () => {
+		await create();
+		// `r` is the chain below a stand-in for the unloaded `deep`, read before the node loads.
+		const held = api.holder.deep;
+		const r = held.fn;
+		await api.holder.deep;
+		expect(await r()).toBe("fn");
+
+		await api.slothlet.restart();
+		await api.holder.deep;
+		expect(await r()).toBe("fn");
+	});
 });

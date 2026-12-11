@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:31:51-08:00 (1796866311)
+ *	@Last modified time: 2026-12-11T00:58:51-08:00 (1796979531)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2236,7 +2236,21 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 					(trap === "preventExtensions" || trap === "defineProperty") &&
 					treeBorrow.borrowedByReader(wrapper);
 				if (lent) treeBorrow.barrier(wrapper);
-				const live = wrapper.___resolveRestartTarget(propChain);
+				// A read or a call through a waiting stand-in answers through the stand-in's own traps when the chain's
+				// final member is missing on a node that resolved (#1308): the reference is not gone, a member the node
+				// does not hold reads as undefined (and a call on it is the loaded stand-in's CHAIN_NOT_CALLABLE), so
+				// the live node is not read and nothing is forwarded. Writes stay forwarded: the walk still fails for
+				// them, so a write through a reference whose path is gone is refused as gone.
+				const reads =
+					propChain.length !== 0 &&
+					(trap === "get" ||
+						trap === "has" ||
+						trap === "getOwnPropertyDescriptor" ||
+						trap === "ownKeys" ||
+						trap === "apply" ||
+						trap === "construct");
+				const live = wrapper.___resolveRestartTarget(propChain, reads);
+				if (reads && live === undefined) return FunctionMethods.call(original, handler, a, b, c, d);
 				if (lent && trap === "defineProperty" && c !== null && typeof c === "object" && c.configurable === false) {
 					if (!Reflect.defineProperty(a, b, c)) return false;
 					try {
@@ -2949,14 +2963,16 @@ export function RulesLayer(Base) {
 			 *
 			 * @param {UnifiedWrapper} wrapper - The stale wrapper.
 			 * @param {string[]} [propChain=[]] - Property chain below the wrapper (waiting proxies).
-			 * @returns {unknown} The live node.
+			 * @param {boolean} [memberEnd=false] - Whether the chain's final member is a member read, not a node of
+			 *   the path: a missing one is then answered as undefined rather than gone (#1308).
+			 * @returns {unknown} The live node, or undefined when `memberEnd` is set and the final member is missing.
 			 * @throws {SlothletError} RESTART_REFERENCE_UNRESOLVED when the path is gone after the restart.
 			 * @private
 			 *
 			 * @example
 			 * const live = resolveRestartTarget(wrapper, ["handlers"]);
 			 */
-			___resolveRestartTarget(propChain = []) {
+			___resolveRestartTarget(propChain = [], memberEnd = false) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const apiPath = wrapper.____slothletInternal.apiPath;
@@ -2987,7 +3003,15 @@ export function RulesLayer(Base) {
 					if (node === null || node === undefined) fail();
 					node = node[segment];
 				}
-				if (node === null || node === undefined) fail();
+				// A missing member at the end of a waiting stand-in's chain is not a gone reference (#1308): every node
+				// along the path resolved and only the member read came up empty, which is the plain-JS undefined —
+				// the reference a member read of an unloaded node holds. The intermediate members are checked by the
+				// loop above, so only the final read reaches here; with `memberEnd` unset the final read IS the
+				// reference's own node, and its absence is the gone path the error is reserved for.
+				if (node === null || node === undefined) {
+					if (memberEnd && propChain.length !== 0) return undefined;
+					fail();
+				}
 				// What the reader's tree holds at the path is a node of yet another tree (an alias stored across trees): it has no
 				// node of its own there to forward to.
 				const found = registeredWrapper(node);
