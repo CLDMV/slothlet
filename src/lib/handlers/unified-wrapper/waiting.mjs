@@ -1050,10 +1050,14 @@ export function WaitingLayer(Base) {
 						// The member reads as the whole queue leaves it when the load decides what it holds: one the
 						// scan holds, or one of a file whose exports are not known until the file loads — the last
 						// write wins, as plain JavaScript reads the object the load leaves (#1256 round 7, the borrow
-						// seam). A member the scan rules out — a folder the scan names that holds no such member —
-						// reads as its reader's own alone: another reader's new member waits for the load, read
-						// through the node's gates once it loads (#625).
-						const othersFold = !(entry !== null && entry.names != null) || memberThere;
+						// seam). On the run's own tree — a copy the run built, its epoch below the instance's — the
+						// queue is the tree's state, so every change made on it folds the same way. On the instance's
+						// nodes a run before its fork reads the instance as of its start, so only the reader's own
+						// changes fold: a change the host queues after the start is the run's to receive when it
+						// forks, not one it reads now. A member the scan rules out — a folder the scan names that
+						// holds no such member — reads as its reader's own alone: another reader's new member waits
+						// for the load, read through the node's gates once it loads (#625).
+						const othersFold = (!(entry !== null && entry.names != null) || memberThere) && wrapper.____slothletInternal.epoch < 0;
 						for (let i = 0; i < pending.length; i++) {
 							const change = pending[i];
 							if (change.prop !== prop) continue;
@@ -2681,11 +2685,14 @@ export function WaitingLayer(Base) {
 					// The member reads as the whole queue leaves it when the load decides what it holds: one the
 					// scan holds, or one of a node whose members are not known until it loads — the last write
 					// wins, as plain JavaScript reads the object the load leaves (#1256 round 7, the borrow seam).
-					// A member the scan rules out reads as its reader's own alone: another reader's new member
-					// waits for the load, read through the node's gates once it loads (#625).
+					// On the run's own tree — a copy the run built, its epoch below the instance's — the queue is
+					// the tree's state, so every change made on it folds the same way; on the instance's nodes a
+					// run before its fork reads the instance as of its start, so only the reader's own changes
+					// fold. A member the scan rules out reads as its reader's own alone: another reader's new
+					// member waits for the load, read through the node's gates once it loads (#625).
 					const scanned =
 						internal.memberNames != null && internal.soleEntry !== change.prop && SetMethods.has(internal.memberNames, change.prop);
-					if (reader !== null && change.by !== reader && !scanned && internal.memberNames != null) continue;
+					if (reader !== null && change.by !== reader && !(internal.epoch < 0 && (internal.memberNames == null || scanned))) continue;
 					listPush(events, { seq: change.seq ?? -1, landed: false, change });
 				}
 				// Both records were made in seq order, so a stable sort keeps the order they were made in within one.
