@@ -478,6 +478,8 @@ A restart:
 
 See [LIFECYCLE.md](LIFECYCLE.md#instance-events) for the four events and who receives them.
 
+On a lazy api the rebuilt instance starts with nothing loaded, as a fresh lazy instance does: the first synchronous read of a member that has not loaded yet answers `undefined` for that one read — the read starts the load, as any lazy first read does — and the reads after it, or one awaited (`await api.data.obj`), give the value. A `restart()` in a `run()` / `scope()` rebuilds the run's copy the same way.
+
 ### Reload vs restart
 
 |                                                   | full reload (`api.slothlet.reload()`)                                                              | `restart()`                                             |
