@@ -120,6 +120,10 @@ export const ALLOWED = {
 		{
 			line: /^PromiseMethods\.then\(___queuedSignal, resolve, reject\);$/,
 			why: "the instance's shutdown signal, not a call's (#1132)"
+		},
+		{
+			line: /^___handed = \(await ___boxed\)\.value;$/,
+			why: "the boxed own-await of a deferred call's result: ownBoxed's promise is slothlet's own, and the value it fulfils with settles the queued promise (#1254)"
 		}
 	],
 	"handlers/unified-wrapper/run.mjs": [

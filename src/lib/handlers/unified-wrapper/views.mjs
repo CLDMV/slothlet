@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:41:19-08:00 (1796629279)
+ *	@Last modified time: 2026-12-11T02:33:15-08:00 (1796985195)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -513,6 +513,24 @@ function selfViewResult(result, reader, slothlet = null, from = null) {
 		const derive = util.types.isPromise(result)
 			? pinnedThen
 			: (source, onFulfilled, onRejected) => FunctionMethods.call(readThen, source, onFulfilled, onRejected);
+		// A stand-in's queued promise for this reader's own call is settled with the viewed value by the stand-in
+		// itself: no promise of the view's own stands between the call and the reader. The view claims its mapping
+		// onto the settlement, and the mappings compose in the order the views claimed — the inner view over the
+		// stand-in first, the view of `self` second, the same values eager hands the reader (#1254). Only the call
+		// the view itself just made through the stand-in may claim: the stand-in recorded the view call's reader
+		// (the `standInViewCall` token its application took), and a reader the stand-in did not record — the host
+		// holding the promise, or another module passing it on — claims nothing, as does a call already settling.
+		const cell = util.types.isPromise(result) ? WeakMapMethods.get(viewsShared.queuedCells, result) : undefined;
+		if (cell !== undefined && cell.settling !== true && cell.caller != null && cell.caller === reader) {
+			const innerValue = cell.mapValue;
+			const innerReason = cell.mapReason;
+			cell.mapValue = innerValue ? (value) => selfView(innerValue(value), reader, from) : (value) => selfView(value, reader, from);
+			if (slothlet !== null)
+				cell.mapReason = innerReason
+					? (error) => crossTo(innerReason(error), reader, slothlet, from)
+					: (error) => crossTo(error, reader, slothlet, from);
+			return result;
+		}
 		const then = (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, derive);
 		if (slothlet === null) return then((value) => selfView(value, reader, from));
 		// What it rejects with reaches the reader as values crossing between modules do (#667).
@@ -2662,6 +2680,10 @@ const viewsShared = {
 	// that has loaded, as eager mode checks the same call (#1006). Checked before the load, the member has no owner yet,
 	// so the owner grant could not apply to it.
 	standInViewCall: null,
+	// A stand-in's queued promise, with the settlement its call's views map their value onto: the stand-in settles it
+	// itself, with the mappings the views handed it composed in the order they claimed, so no promise of a view's own
+	// stands between the call and the reader (#1254). promise -> cell.
+	queuedCells: new WeakMap(),
 	// The objects of the instance's the host's fronts over a run's copies stand for, while the host's change stores them
 	// on the instance (see `hostChange` in the run layer): each front is stored as the instance's object, never as the
 	// run's copy.
@@ -3092,7 +3114,7 @@ function callAsDefiner(target, call) {
 		// A caller identity already handed to the call (one resolved before an await) stands.
 		const resolved = rulesShared.handedEntry !== null && rulesShared.handedEntry.wrapper === target ? null : {};
 		const held = {};
-		const leaf = hostRunDefiner(slothlet, false, resolved, held);
+		const leaf = hostRunDefiner(slothlet, resolved, held);
 		const instanceID = leaf ? makerInstanceID(slothlet) : null;
 		// The call is made as it is, by the code whose identity was just read: the target's gate takes that identity
 		// as it starts, with nothing but slothlet's own code run in between, instead of reading the stack again.

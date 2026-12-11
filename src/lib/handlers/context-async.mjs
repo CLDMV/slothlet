@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T22:21:08-08:00 (1796624468)
+ *	@Last modified time: 2026-12-11T02:33:12-08:00 (1796985192)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2142,9 +2142,17 @@ export class AsyncContextManager {
 					// handler: async rejections already propagate untouched here, matching the leaf
 					// error contract pinned by sync-leaf-error-propagation (#252).
 					if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
-						return ownDerive(result, (value) =>
-							this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost, held, args)
-						);
+						return ownDerive(result, (value) => {
+							const wrapped = this.#wrapClassInstanceResult(
+								attributed(value),
+								instanceID,
+								executionStore.currentWrapper,
+								callerIsHost,
+								held,
+								args
+							);
+							return wrapped;
+						});
 					}
 					return this.#wrapClassInstanceResult(attributed(result), instanceID, executionStore.currentWrapper, callerIsHost, held, args);
 				} catch (error) {
@@ -2174,9 +2182,17 @@ export class AsyncContextManager {
 				// handler: async rejections already propagate untouched here, matching the leaf
 				// error contract pinned by sync-leaf-error-propagation (#252).
 				if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
-					return ownDerive(result, (value) =>
-						this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost, held, args)
-					);
+					return ownDerive(result, (value) => {
+						const wrapped = this.#wrapClassInstanceResult(
+							attributed(value),
+							instanceID,
+							executionStore.currentWrapper,
+							callerIsHost,
+							held,
+							args
+						);
+						return wrapped;
+					});
 				}
 				return this.#wrapClassInstanceResult(attributed(result), instanceID, executionStore.currentWrapper, callerIsHost, held, args);
 			} catch (error) {
