@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:31:51-08:00 (1796866311)
+ *	@Last modified time: 2026-12-10T17:04:33-08:00 (1796951073)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,6 +147,7 @@ let trustedRootOwn,
 	hostOnInstance,
 	hostChange,
 	noteInstanceChange,
+	runningRecord,
 	runNodeAtPath,
 	heldMemberDescriptor,
 	noteMemberChange;
@@ -2459,6 +2460,7 @@ export function RulesLayer(Base) {
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
+					runningRecord = methods.run.runningRecord;
 					runNodeAtPath = methods.run.nodeAtPath;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					noteMemberChange = methods.traps.noteMemberChange;
@@ -2971,9 +2973,14 @@ export function RulesLayer(Base) {
 						path: segmentsOf(ArrayMethods.join(mapList(segments, String), "."))
 					});
 				};
-				// The tree of the code reading the node: the instance's, or the run's own (#876).
+				// The tree of the code reading the node: the instance's, or the run's own (#876). A node of a tree a
+				// run's copy built that the copy's own restart replaced resolves in the run's own tree — the
+				// instance's tree never held what the run's did; a torn one resolves in the instance's, its run gone
+				// (see `Slothlet#_treeRetired`).
 				const slothlet = wrapper.____slothlet;
-				let node = slothlet.api;
+				const runTree = wrapper.____slothletInternal.epoch < 0 && slothlet._treeTorn(wrapper.____slothletInternal.epoch) !== true;
+				const record = runTree ? runningRecord(slothlet) : null;
+				let node = runTree ? (record?.values?.api ?? record?.from?.values?.api ?? slothlet.api) : slothlet.api;
 				let from = 0;
 				// The reader's tree at a key a run borrows (#936) is the run's view of it.
 				if (slothlet._borrowers !== 0 && segments.length !== 0) {

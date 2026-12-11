@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T23:31:47-08:00 (1796887907)
+ *	@Last modified time: 2026-12-10T17:04:33-08:00 (1796951073)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2735,6 +2735,15 @@ function isRestartStale(wrapper) {
 			treeBorrow.answers(slothlet, wrapper, internal)
 		)
 			return false;
+		// A node of a tree a run's copy built is never replaced by the instance's epochs (#876): the run's own
+		// restarts are what replace it. It answers as itself while its copy stands; a torn one forwards to the
+		// instance's object at its path (#1141), and one the copy's own restart replaced keeps the shape it was
+		// left with (#504) and resolves in the run's own tree (see `___resolveRestartTarget`). A gone or removed
+		// one never answers as itself.
+		if (epoch < 0) {
+			const retired = slothlet._treeRetired?.(epoch);
+			return retired !== null || internal.invalid === true || internal.removed === true;
+		}
 		// A copy kept for runs when the instance changed their start tree in place: that tree's nodes answer the runs as
 		// themselves while they stand, and a removed one from the copy.
 		return epoch !== slothlet._startTreeEpoch || internal.invalid === true || internal.removed === true;
