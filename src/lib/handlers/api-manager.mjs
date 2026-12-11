@@ -117,7 +117,8 @@ const {
 	pruneDeadFunctionNodes,
 	nodeVersion,
 	sameSnapshotMember,
-	builtinBehind
+	builtinBehind,
+	reportsWritable
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
 
@@ -6719,11 +6720,11 @@ export class ApiManager extends ComponentBase {
 			const creator = createdBy(path);
 			if (creator !== null) this.recordCreated(splitText(path, "."), creator, value);
 		};
-		// A member carried as the node held it (#1269): one writable, enumerable and configurable at once is written as an
-		// assignment makes it; any other is defined with the attributes it had, which an assignment would not keep.
+		// A member carried as the node reports it (#1269): one writable, enumerable and configurable at once is written as
+		// an assignment makes it; any other is defined with the attributes it had, which an assignment would not keep.
 		const carryMember = (target, key, held, value, path) => {
 			const described = held !== undefined && held !== null && typeof held === "object" && "value" in held ? held : null;
-			if (described === null || (described.enumerable === true && described.writable === true && described.configurable === true)) {
+			if (described === null || (described.enumerable !== false && described.writable !== false && described.configurable !== false)) {
 				write(target, key, value, path);
 				return;
 			}
@@ -6738,6 +6739,14 @@ export class ApiManager extends ComponentBase {
 			if (runtimeMemberChanged(before, runtimeMemberState(target, key))) noteRuntimeWrite(target, key);
 			const creator = createdBy(path);
 			if (creator !== null) this.recordCreated(splitText(path, "."), creator, value);
+		};
+		// The attributes a member of a node is carried with (#1269): the ones the snapshot holds, with `writable` as the
+		// node reports it — `writable: false` on the node's own store is how it holds a member it takes a write for
+		// (see `reportsWritable`), so only the node's own answer decides that one.
+		const carriedDescriptor = (wrapper, key, held) => {
+			return held.writable === false && held.configurable !== false
+				? { __proto__: null, ...held, writable: reportsWritable(wrapper, key) }
+				: held;
 		};
 		const isTreeNode = (value) => {
 			if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
@@ -6860,6 +6869,7 @@ export class ApiManager extends ComponentBase {
 				try {
 					held = atStart === null ? Reflect.getOwnPropertyDescriptor(fromWrapper, key) : MapMethods.get(atStart, key);
 					fromValue = atStart === null ? fromWrapper[key] : held.value;
+					held = held === undefined || held === null ? held : carriedDescriptor(fromWrapper, key, held);
 				} catch {
 					continue;
 				}
