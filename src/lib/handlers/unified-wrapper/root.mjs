@@ -675,6 +675,54 @@ function registerRoot(root) {
 }
 
 /**
+ * The members a root's target holds fixed read-only (non-configurable, non-writable data), per instance: the keys
+ * {@link rootFixedRead} may have to answer for. A member once fixed stays fixed (the language lets no definition
+ * unfix it), so the set only grows; the answer itself is confirmed against the target when it is asked.
+ * @type {WeakMap<object, Set<string|symbol>>}
+ * @private
+ */
+const ROOT_FIXED_MEMBERS = new WeakMap();
+
+/**
+ * Record what a definition the root's target just took left there (see {@link rootFixedRead}): a member the target
+ * holds fixed read-only is one the language requires be handed out as the target holds it, so a view of the root
+ * may put no view of its own on it.
+ * @param {object} slothlet - The instance.
+ * @param {object|Function} target - The root proxy's target the definition was made on.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {void}
+ * @private
+ */
+function noteRootFixedMember(slothlet, target, prop) {
+	const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+	if (descriptor === undefined || descriptor.configurable || !("value" in descriptor) || descriptor.writable) return;
+	let set = WeakMapMethods.get(ROOT_FIXED_MEMBERS, slothlet);
+	if (set === undefined) {
+		set = new Set();
+		WeakMapMethods.set(ROOT_FIXED_MEMBERS, slothlet, set);
+	}
+	SetMethods.add(set, prop);
+}
+
+/**
+ * Whether a member of the api root's target is one the invariants bind (fixed read-only; see
+ * {@link noteRootFixedMember}): a read of it through a view of the root must answer the target's exact value, so the
+ * reader gets no view of its own on it. Only a key the registry holds is confirmed, and the confirmation reads the
+ * root as its descriptor trap reports it, which is what the engine checks a view's answers against.
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The member's key.
+ * @param {object} root - The root proxy a view reads through.
+ * @returns {boolean} Whether the member is fixed read-only on the target.
+ * @internal
+ */
+function rootFixedRead(slothlet, prop, root) {
+	const set = WeakMapMethods.get(ROOT_FIXED_MEMBERS, slothlet);
+	if (set === undefined || !SetMethods.has(set, prop)) return false;
+	const descriptor = Reflect.getOwnPropertyDescriptor(root, prop);
+	return descriptor !== undefined && !descriptor.configurable && "value" in descriptor && !descriptor.writable;
+}
+
+/**
  * What the api root's target holds for a member once the invariants bind it there: a file's primitive default export
  * as its value, as a read of it answers, and anything else as the root holds it.
  * @param {PropertyDescriptor} descriptor - The api's own descriptor of the member.
@@ -889,6 +937,7 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
 	for (let ofIndex = 0, ofList = Reflect.ownKeys(api); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		Reflect.defineProperty(target, key, rootShellDescriptor(Reflect.getOwnPropertyDescriptor(api, key), slothlet, key));
+		noteRootFixedMember(slothlet, target, key);
 	}
 	return Reflect.preventExtensions(target);
 }
@@ -916,7 +965,11 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	if (absorbed !== undefined) return absorbed;
 	if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 	// A key only the target holds (its inspect hook) is the target's own.
-	if (!hasOwn(api, prop) && hasOwn(target, prop)) return Reflect.defineProperty(target, prop, descriptor);
+	if (!hasOwn(api, prop) && hasOwn(target, prop)) {
+		const taken = Reflect.defineProperty(target, prop, descriptor);
+		if (taken) noteRootFixedMember(slothlet, target, prop);
+		return taken;
+	}
 	if (!rootTakesKey(target, prop)) return false;
 	// An object or function defined on the root is held as a node, as one assigned to it is, unless the definition fixes
 	// it (read-only and non-configurable): the language requires the root to hand that value out as it was defined.
@@ -935,7 +988,9 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	noteRootWrite(slothlet, api, prop, true);
 	const held = Reflect.getOwnPropertyDescriptor(api, prop);
 	if (held.configurable && Reflect.isExtensible(target)) return true;
-	return Reflect.defineProperty(target, prop, rootShellDescriptor(held, slothlet, prop));
+	const taken = Reflect.defineProperty(target, prop, rootShellDescriptor(held, slothlet, prop));
+	if (taken) noteRootFixedMember(slothlet, target, prop);
+	return taken;
 }
 
 /**
@@ -1368,6 +1423,7 @@ export function RootLayer(Base) {
 					fileOf: rootFileOf,
 					noteRootFile,
 					proxy: rootProxy,
+					fixedRead: rootFixedRead,
 					treeWrites,
 					keepTreeWrites
 				});

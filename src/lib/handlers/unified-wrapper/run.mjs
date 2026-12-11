@@ -5209,7 +5209,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							: { op }
 				);
 			}
-			if (op === "define" && !atInstanceRoot && payload !== null && typeof payload === "object" && payload.configurable === false) {
+			// The root is checked like a node: the definition that fixes the member is handed to it configurable, and the
+			// record keeps it as it was given, so a proxy answering true for a fixed member it does not hold is never
+			// refused by the engine (#1265, as #936 does for a node).
+			if (op === "define" && payload !== null && typeof payload === "object" && payload.configurable === false) {
 				return runWrite(
 					node,
 					prop,

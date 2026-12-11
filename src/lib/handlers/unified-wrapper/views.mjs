@@ -122,6 +122,7 @@ let runtime_unwrapClassInstance,
 	dataKind,
 	ACTING_FOR,
 	assertReaderWrite,
+	rootFixedRead,
 	isEngineMember,
 	isEngineAddedMember,
 	ENGINE_DATA_PROTOTYPES,
@@ -2421,7 +2422,11 @@ function selfRootView(slothlet, reader) {
 		root,
 		{
 			get(target, prop) {
-				return member(prop, Reflect.get(target, prop));
+				const value = Reflect.get(target, prop);
+				// A member the root's target holds fixed read-only is read as the target holds it (proxy invariant): the
+				// language requires that exact value of every reader, so no view of the reader's own is put on it (#1265).
+				if (rootFixedRead(slothlet, prop, target)) return value;
+				return member(prop, value);
 			},
 			getOwnPropertyDescriptor(target, prop) {
 				const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
@@ -3954,6 +3959,7 @@ export function ViewsLayer(Base) {
 					hasInternalSlots = methods.has.internalSlots;
 					holdsDataKind = methods.holds.dataKind;
 					snapshotBarrier = methods.run.snapshotBarrier;
+					rootFixedRead = methods.root.fixedRead;
 					inherits = methods.values.inherits;
 					isArrayMember = methods.is.arrayMember;
 					isConstructor = methods.is.constructor;
