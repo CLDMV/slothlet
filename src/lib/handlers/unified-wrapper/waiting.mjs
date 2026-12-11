@@ -58,6 +58,7 @@ import {
 	String,
 	StringMethods,
 	Symbol,
+	TypeError,
 	WeakMap,
 	WeakMapMethods,
 	WeakSetMethods
@@ -410,7 +411,26 @@ function resyncStaleTarget(live, target) {
 }
 
 /**
- * Proxy traps used once a wrapper's tree has been replaced by restart() (#504): each forwards the
+ * The documented not-callable refusal a forwarded call or construction answers when the node it reaches is not
+ * callable (#1303): a reference that keeps the stand-in's callable form was told the path is callable, and learns
+ * through the documented error that it is not — the same answer the node's own call and construction give — instead
+ * of the language's raw one from applying a non-function.
+ * @param {object|Function} live - The node the operation forwards to.
+ * @returns {never} Nothing: it always throws.
+ * @throws {SlothletError} `API_PATH_NOT_CALLABLE`.
+ * @private
+ */
+function throwForwardNotCallable(live) {
+	const wrapper = resolveWrapper(live);
+	throw new (wrapper !== null ? wrapper.____slothlet.SlothletError : TypeError)("API_PATH_NOT_CALLABLE", {
+		path: segmentsOf(wrapper !== null ? wrapper.____slothletInternal.apiPath : ""),
+		received: typeof live
+	});
+}
+
+/**
+ * Proxy traps used once a wrapper's tree has been replaced by restart() (#504), and the ones an old proxy's handler
+ * is re-pointed with when a lazy node settles or a namespace is upgraded to callable (#533): each forwards the
  * operation to the node at the same path in the live tree, staying within the proxy invariants of the
  * original target (a function target's non-configurable `prototype`, a non-extensible target).
  * @type {Record<string, Function>}
@@ -463,8 +483,14 @@ const RESTART_FORWARD_TRAPS = {
 		const descriptor = Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
 		return descriptor ? { __proto__: null, ...descriptor, configurable: true } : undefined;
 	},
-	apply: (live, target, thisArg, args) => Reflect.apply(live, liveThis(thisArg), args),
-	construct: (live, target, args, newTarget) => Reflect.construct(live, args, liveThis(newTarget)),
+	// A call or a construction the reference makes of a node that is not callable (#1303) is the documented
+	// not-callable refusal, as the node's own call and construction answer it: the reference keeps the stand-in's
+	// callable form, so the caller was told the path is callable and learns through the documented error that it is
+	// not, instead of the language's raw one from applying a non-function.
+	apply: (live, target, thisArg, args) =>
+		typeof live === "function" ? Reflect.apply(live, liveThis(thisArg), args) : throwForwardNotCallable(live),
+	construct: (live, target, args, newTarget) =>
+		typeof live === "function" ? Reflect.construct(live, args, liveThis(newTarget)) : throwForwardNotCallable(live),
 	getPrototypeOf: (live, target) =>
 		Reflect.isExtensible(target) ? Reflect.getPrototypeOf(NativeObject(live)) : Reflect.getPrototypeOf(target),
 	// A sealed stale target keeps the prototype it reports (proxy invariant); otherwise the live node takes it.
