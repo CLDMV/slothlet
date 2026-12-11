@@ -173,6 +173,17 @@ const WRITES = {
 			}),
 			m.readPartly()
 		];
+	},
+	"an assignment to a member the object defines non-enumerable (#1287)": (m) => {
+		Object.defineProperty(m.config, "hid", { value: 1, writable: true, enumerable: false, configurable: true });
+		m.config.hid = 2;
+		return [described(m.config, "hid"), m.read("hid"), Object.keys(m.config), JSON.stringify({ ...m.config })];
+	},
+	"an assignment to a symbol member the object defines non-enumerable (#1287)": (m) => {
+		const KEY = Symbol("hid");
+		Object.defineProperty(m.config, KEY, { value: 1, writable: true, enumerable: false, configurable: true });
+		m.config[KEY] = 2;
+		return [described(m.config, KEY), m.config[KEY]];
 	}
 };
 

@@ -4197,7 +4197,17 @@ export function TrapsLayer(Base) {
 						if (fixedHere !== undefined && !fixedHere.configurable) {
 							if (!("value" in fixedHere) || !fixedHere.writable) return false;
 							if (!Reflect.defineProperty(wrapper, prop, { __proto__: null, value: stored })) return false;
-						} else
+						} else if (fixedHere !== undefined && "value" in fixedHere)
+							// An assignment to a member the node already holds changes only its value, as [[Set]] does on an
+							// object: every attribute the member has stays, enumerable included (#1287).
+							Objects.defineProperty(wrapper, prop, {
+								__proto__: null,
+								value: stored,
+								writable: fixedHere.writable,
+								enumerable: fixedHere.enumerable,
+								configurable: true
+							});
+						else
 							Objects.defineProperty(wrapper, prop, {
 								__proto__: null,
 								value: stored,
