@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T02:00:00-08:00 (1796896800)
+ *	@Last modified time: 2026-12-10T06:26:16-08:00 (1796912776)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -189,5 +189,35 @@ describe.each(CONFIGS)("a view's caller stays who it was ($mode, $runtime)", ({ 
 		});
 		const answers = await inRun(api, "A", (view) => both(async (leaf) => api[leaf].enter(resource, view)));
 		expect(answers).toEqual(EXPECTED.adopted);
+	});
+
+	it.runIf(runtime === "async")("code inside an adopted resource gets the view's run, as the same caller", async () => {
+		const api = await make();
+		let resource;
+		await api.slothlet.context.run({ who: "root" }, () => {
+			resource = new AsyncResource("host");
+		});
+		const answers = await inRun(api, "A", async (view) => {
+			view.x = 99;
+			return api.agenta.adopted(resource, view);
+		});
+		// The caller leaf is the leaf that entered the resource, whichever way the code runs there; agenta is allowed, so the
+		// target reports the run's context and the run's world is the view's.
+		for (const key of ["sync", "promise", "timer"]) {
+			expect(answers[key].x).toBe(99);
+			expect(answers[key].answer.who).toBe("A");
+			expect(answers[key].answer.self).toBe("target.ping");
+			expect(answers[key].answer.caller).toBe("agenta.adopted");
+		}
+	});
+
+	it.runIf(runtime === "async")("a caller-leaf deny rule still refuses code inside an adopted resource using a view", async () => {
+		const api = await make();
+		let resource;
+		await api.slothlet.context.run({ who: "root" }, () => {
+			resource = new AsyncResource("host");
+		});
+		const answers = await inRun(api, "A", (view) => api.agentb.adopted(resource, view));
+		for (const key of ["sync", "promise", "timer"]) expect(answers[key].answer).toEqual(DENIED);
 	});
 });

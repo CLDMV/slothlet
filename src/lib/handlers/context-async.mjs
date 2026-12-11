@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T22:21:08-08:00 (1796624468)
+ *	@Last modified time: 2026-12-10T17:30:00-08:00 (1796952600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -159,6 +159,23 @@ const OUTSIDE_FLOW = Symbol("slothlet.outsideFlow");
  * @private
  */
 const FLOW_OF = Symbol("slothlet.flowOf");
+
+/**
+ * The run's record a stand-in store {@link AsyncContextManager#outsideView} made stands for the code of: the run the code
+ * that entered the flow by itself came from. Work that code hands Node counts for that run, never for the flow it entered
+ * (see {@link AsyncContextManager#countWork}). Not enumerable, so the call stores made from a stand-in do not carry it.
+ * @type {symbol}
+ * @private
+ */
+const ORIGIN_RUN = Symbol("slothlet.originRun");
+
+/**
+ * Stands for "no run" as the key of the stand-ins of code that came from outside every run (see
+ * {@link AsyncContextManager#outsideView}).
+ * @type {object}
+ * @private
+ */
+const NO_ORIGIN = Objects.freeze(Objects.create(null));
 
 /**
  * The async resources code that entered a flow by itself made there (a promise, a timer, an immediate, a microtask, an
@@ -658,6 +675,12 @@ class SealedStorage {
 	}
 
 	/**
+	 * What a resource held before each stand-in token {@link SealedStorage#enterAdopted} put on it.
+	 * @type {WeakMap<object, {had: boolean, previous: *}>}
+	 */
+	#adoptedFrom = new WeakMap();
+
+	/**
 	 * Enter a store for the rest of the code running now, as `enterWith()` does, and say how to take it back off the async
 	 * resource it was put on. While `AsyncContextFrame` is off Node keeps the store on the resource running now, which can
 	 * be one its owner runs again later (an `AsyncResource`, an interval's timer); with frames on, the scope Node opened
@@ -679,8 +702,13 @@ class SealedStorage {
 		// Where Node keeps the storage's value for this resource depends on the Node (see `helpers/async-store-slot`):
 		// on the resource itself, or in an object Node puts on it the first time a storage writes there.
 		const before = resourceStoreHolder(resource);
-		const had = before !== null && Objects.hasOwn(before, key);
-		const previous = had ? before[key] : undefined;
+		const held = before !== null && Objects.hasOwn(before, key);
+		// A stand-in this put there earlier in the stretch (a second entry before the first one's restore ran): what the
+		// resource held before that one is what to put back.
+		const inherited = held ? WeakMapMethods.get(this.#adoptedFrom, before[key]) : undefined;
+		const had = inherited === undefined ? held : inherited.had;
+		const previous = inherited === undefined ? (held ? before[key] : undefined) : inherited.previous;
+		WeakMapMethods.set(this.#adoptedFrom, token, { had, previous });
 		this.#place(token);
 		storage.enterWith(token);
 		return () => {
@@ -1010,7 +1038,7 @@ export class AsyncContextManager {
 
 	/**
 	 * The stand-in stores handed to code that entered a flow by itself, by the flow's store and the leaf the code is.
-	 * @type {WeakMap<object, Map<object|null, object>>}
+	 * @type {WeakMap<object, WeakMap<object, Map<object|null, object>>>}
 	 */
 	#outsideViews = new WeakMap();
 
@@ -1193,7 +1221,7 @@ export class AsyncContextManager {
 		// A function bound to a resource of the flow, which the flow's own code handed Node: the flow, as the bind meant.
 		if (answer.outside && answer.begun && scoped && this.#jobHook !== null && this.#flowJobBelow(resource, store)) return store;
 		if (answer.outside) {
-			const view = this.outsideView(store, instanceID, answer.reader);
+			const view = this.outsideView(store, instanceID, answer.reader, this.#originRun(instanceID));
 			if (view !== undefined) this.#adopt(view);
 			return view;
 		}
@@ -1230,9 +1258,39 @@ export class AsyncContextManager {
 	 */
 	#writtenView(store, instanceID, made) {
 		const reader = made !== undefined && made !== null && storeInstanceID(made) === instanceID ? (made.currentWrapper ?? null) : null;
-		const view = this.outsideView(store, instanceID, reader);
+		const view = this.outsideView(store, instanceID, reader, this.#originRun(instanceID));
 		if (view !== undefined) this.#adopt(view);
 		return view;
+	}
+
+	/**
+	 * The run the code that entered a flow by itself came from (see {@link ORIGIN_RUN}): the run of the call slothlet
+	 * entered and is still running, else of the job just below the resource's scope (code that entered after an `await`
+	 * or from a timer of the run, with no call of slothlet's on the stack). Undefined when no run of the instance names
+	 * itself there, or the run's copy is gone.
+	 * @param {string} instanceID - The instance.
+	 * @returns {object|undefined} The run's record.
+	 * @private
+	 */
+	#originRun(instanceID) {
+		let from;
+		const entered = this.store?.entered();
+		if (entered !== undefined && entered !== NO_STORE) from = entered;
+		else {
+			const stack = this.#jobStack;
+			const resource = executionAsyncResource?.();
+			let index = stack.length - 1;
+			if (index >= 0 && stack[index] === resource) index--;
+			const job = index >= 0 ? stack[index] : undefined;
+			if (job === null || typeof job !== "object") return undefined;
+			const view = WeakMapMethods.get(OUTSIDE_JOBS, job);
+			if (view !== undefined) return view[ORIGIN_RUN];
+			from = PromiseFlow.of(job) ?? WeakMapMethods.get(MADE_IN, job);
+			if (from !== undefined && from !== null && from[SCOPE] !== undefined) from = from[SCOPE];
+		}
+		if (from === undefined || from === null || storeInstanceID(from) !== instanceID) return undefined;
+		const record = from[RUN_COPY];
+		return record === undefined || record === null || record.torn ? undefined : record;
 	}
 
 	/**
@@ -1370,7 +1428,12 @@ export class AsyncContextManager {
 		if (view[FLOW_OF] === store) return this.#stillOutside(view, store);
 		const instanceID = storeInstanceID(store);
 		const sameInstance = storeInstanceID(view) === instanceID;
-		const other = this.outsideView(store, instanceID, sameInstance ? view.currentWrapper : null);
+		const other = this.outsideView(
+			store,
+			instanceID,
+			sameInstance ? view.currentWrapper : null,
+			sameInstance ? view[ORIGIN_RUN] : undefined
+		);
 		return other === undefined ? store : this.#stillOutside(other, store);
 	}
 
@@ -1393,12 +1456,14 @@ export class AsyncContextManager {
 			hook = createHook({
 				init(asyncId, type, triggerAsyncId, resource) {
 					manager.store?.stamp?.(resource);
+					// Told first: a resource made as the first thing code does after entering a flow by itself is marked, and
+					// counted for the run that code came from, not for the flow it entered.
+					manager.#jobMade(resource, type);
 					if (manager.#countingWork) manager.#countWork(asyncId, type, resource);
 					if (trustedRootOwn.ACTING_FOR.length !== 0) {
 						WeakMapMethods.set(JOB_ACTING_FOR, resource, trustedRootOwn.actingForNow());
 						jobActingForFilled = true;
 					}
-					manager.#jobMade(resource, type);
 				},
 				before() {
 					manager.#stretch++;
@@ -1502,11 +1567,13 @@ export class AsyncContextManager {
 			!StringMethods.startsWith(type, "slothlet-")
 		)
 			return;
-		const store = this.store?.getStore();
+		// Work made by code that entered a flow by itself (a stand-in store, or a job marked as made there) is work of the
+		// run that code came from, never of the flow it entered.
+		const store = (this.#jobsMarked ? WeakMapMethods.get(OUTSIDE_JOBS, resource) : undefined) ?? this.store?.getStore();
 		// Work in a run's store is the run's (see RUN_COPY); work in a load's store, outside any run, is the load's
 		// generation's (see GENERATION_RECORD) — a reload that replaces the load drains it once nothing of its
 		// generation holds on (#1041). The host's own work (no store, or a store of neither) counts for neither.
-		const record = store?.[RUN_COPY] ?? store?.[GENERATION_RECORD];
+		const record = store?.[FLOW_OF] !== undefined ? store[ORIGIN_RUN] : (store?.[RUN_COPY] ?? store?.[GENERATION_RECORD]);
 		if (record === undefined || !holdRunWork(record)) return;
 		const promise = type === "PROMISE";
 		MapMethods.set(this.#work, asyncId, promise ? record : { record });
@@ -1596,7 +1663,19 @@ export class AsyncContextManager {
 				return;
 			}
 			if (this.#telling) return;
-			if (store === undefined || store[FLOW_OF] !== undefined) return;
+			if (store === undefined) return;
+			if (store[FLOW_OF] !== undefined) {
+				// With frames off the first entry's stand-in is still on the resource when another run's call enters it in the
+				// same stretch: what is made there is that call's run's, told against the stand-in (see stillOutside).
+				const entered = this.store.entered();
+				if (entered === undefined || entered === NO_STORE || storeInstanceID(entered) !== storeInstanceID(store)) return;
+				const active = this.activeStore();
+				if (active !== undefined && active !== store && active[FLOW_OF] !== undefined) {
+					WeakMapMethods.set(OUTSIDE_JOBS, resource, active);
+					this.#jobsMarked = true;
+				}
+				return;
+			}
 			// A file's load whose module is not known yet is no flow to tell code in, but what its code makes there is the
 			// load's own: recorded, so its callback is the load's continuation once the module is known (a lazy node's file
 			// loads before its node takes it).
@@ -1810,6 +1889,20 @@ export class AsyncContextManager {
 	 */
 	#stillOutside(view, flow) {
 		const instanceID = storeInstanceID(flow);
+		// With frames off Node leaves the first stand-in on the resource for the rest of the stretch: a call of slothlet's
+		// entered meanwhile (another run's) is the origin now, not the run the stand-in was made for.
+		const entered = this.store?.entered();
+		if (entered !== undefined && entered !== NO_STORE && entered !== flow && storeInstanceID(entered) === instanceID) {
+			const origin = this.#originRun(instanceID);
+			if (origin !== view[ORIGIN_RUN]) {
+				const other = this.outsideView(flow, instanceID, view.currentWrapper, origin);
+				if (other !== undefined) {
+					// What this stretch hands Node from here carries the new origin, not the first entry's.
+					this.#adopt(other);
+					view = other;
+				}
+			}
+		}
 		this.#telling = true;
 		let answer;
 		try {
@@ -1818,7 +1911,8 @@ export class AsyncContextManager {
 			this.#telling = false;
 		}
 		if (answer === null) return view;
-		if (answer.outside) return answer.reader === view.currentWrapper ? view : this.outsideView(flow, instanceID, answer.reader);
+		if (answer.outside)
+			return answer.reader === view.currentWrapper ? view : this.outsideView(flow, instanceID, answer.reader, view[ORIGIN_RUN]);
 		return answer.found ? flow : view;
 	}
 
@@ -1845,16 +1939,23 @@ export class AsyncContextManager {
 	 * @param {object} store - The flow's store.
 	 * @param {string} instanceID - The instance.
 	 * @param {object|null} reader - The leaf.
+	 * @param {object} [origin] - The record of the run the code came from, when it came from one (see {@link ORIGIN_RUN}).
 	 * @returns {object|undefined} The stand-in; undefined when the instance has no store.
 	 * @internal
 	 */
-	outsideView(store, instanceID, reader) {
+	outsideView(store, instanceID, reader, origin) {
 		const base = MapMethods.get(this.instances, instanceID);
 		if (!base) return undefined;
-		let views = WeakMapMethods.get(this.#outsideViews, store);
+		let byOrigin = WeakMapMethods.get(this.#outsideViews, store);
+		if (!byOrigin) {
+			byOrigin = new WeakMap();
+			WeakMapMethods.set(this.#outsideViews, store, byOrigin);
+		}
+		const originKey = origin ?? NO_ORIGIN;
+		let views = WeakMapMethods.get(byOrigin, originKey);
 		if (!views) {
 			views = new Map();
-			WeakMapMethods.set(this.#outsideViews, store, views);
+			WeakMapMethods.set(byOrigin, originKey, views);
 		}
 		let view = MapMethods.get(views, reader);
 		if (view === undefined || view.instanceID !== base.instanceID || view.context !== base.context) {
@@ -1868,6 +1969,7 @@ export class AsyncContextManager {
 			};
 			if (!reader) Objects.defineProperty(view, OUTSIDE_FLOW, { __proto__: null, value: true });
 			Objects.defineProperty(view, FLOW_OF, { __proto__: null, value: store });
+			if (origin !== undefined) Objects.defineProperty(view, ORIGIN_RUN, { __proto__: null, value: origin });
 			MapMethods.set(views, reader, view);
 		}
 		return view;
@@ -2325,6 +2427,17 @@ export class AsyncContextManager {
 	}
 
 	/**
+	 * Whether the code running now entered a flow by itself (a resource it was handed), so it acts in a stand-in store: its
+	 * frames say it is in the run its async context names, but it is not (#1277).
+	 * @returns {boolean} Whether the code runs in a stand-in store.
+	 * @internal
+	 */
+	runsInStandIn() {
+		const held = this.activeStore();
+		return held !== undefined && (held !== this.als.getStore() || held[FLOW_OF] !== undefined);
+	}
+
+	/**
 	 * Run `fn` in a run's store: its `self`, context and run, with the identity of the code making the call (#1277). A
 	 * view of a run answers for that run, whichever run's code uses it, and the code it calls runs in the run's flow; what
 	 * the caller is allowed to do is still the caller's, so the caller's identity stays.
@@ -2337,11 +2450,29 @@ export class AsyncContextManager {
 	 */
 	runInRunStore(instanceID, runStore, fn) {
 		const held = this.activeStore();
-		// Code that entered the flow by itself (a resource it was handed) is told as outside it: nothing of the flow's is its,
-		// so the view hands it no run. It stays who it is told to be now, as the leaf it is (or as no single leaf's): told
-		// again once it is inside the view's call, its frames no longer say (#1277).
-		if (held !== this.als.getStore() || held?.[FLOW_OF] !== undefined)
-			return held === undefined ? fn() : this.als.run(pinnedStore(held), fn);
+		// Code that entered the flow by itself (a resource it was handed) is told as outside it: it gets the view's run like
+		// all other code, and stays who it is told to be now, as the leaf it is (or as no single leaf's): told again once it
+		// is inside the view's call, its frames no longer say (#1277).
+		if (held !== this.als.getStore() || held?.[FLOW_OF] !== undefined) {
+			if (held === undefined) return fn();
+			const pinned = pinnedStore(held);
+			if (pinned === runStore || storeInstanceID(pinned) === undefined) return this.als.run(pinned, fn);
+			const own = {
+				...pinned,
+				...runStore,
+				currentWrapper: pinned.currentWrapper,
+				callerWrapper: pinned.callerWrapper,
+				currentCeiling: pinned.currentCeiling,
+				callerCeiling: pinned.callerCeiling,
+				record: pinned.record
+			};
+			// The marks a spread does not carry (host trust, no single leaf) stay the code's own.
+			for (let index = 0, keys = Reflect.ownKeys(pinned); index < keys.length; index++) {
+				const descriptor = Reflect.getOwnPropertyDescriptor(pinned, keys[index]);
+				if (!descriptor.enumerable) Objects.defineProperty(own, keys[index], descriptor);
+			}
+			return this.als.run(own, fn);
+		}
 		const active = this.captureFlow().store;
 		if (!active) {
 			// The host outside any flow (top level, after an await, a timer): the view's run is its, as inside a call, and it

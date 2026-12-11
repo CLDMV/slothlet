@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T01:32:14-08:00 (1796895134)
+ *	@Last modified time: 2026-12-10T07:20:00-08:00 (1796916000)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -574,7 +574,7 @@ function forwardedTo(real, call) {
 /**
  * The store of the run a view belongs to when code using the view acts for that run, or undefined when it does not: a view
  * acts for its own run whoever uses it (an ancestor, a descendant, a sibling, the host), unless the code is in that run
- * already or the run is over, whose copy may be torn down (#1277).
+ * already (code in a stand-in store is not) or the run is over, whose copy may be torn down (#1277).
  * @param {object|null} record - The record of the run the view belongs to.
  * @returns {object|undefined} The store to run in.
  * @private
@@ -586,7 +586,8 @@ function actingStore(record) {
 	// A view's own trap running inside another of the same run's is not code using the view.
 	if (store === undefined || slothlet._viewRun === record) return undefined;
 	// Code already in the view's run runs as it is; code of any other run, or the host's, is acting for it.
-	return ambientRecord(slothlet) === record ? undefined : store;
+	// Code in a stand-in store (it entered a flow by itself) is not in the run its async context names.
+	return ambientRecord(slothlet) === record && slothlet.contextManager.runsInStandIn?.() !== true ? undefined : store;
 }
 
 /**

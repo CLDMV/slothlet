@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:11-08:00 (1795869131)
+ *	@Last modified time: 2026-12-10T15:45:00-08:00 (1796949900)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -258,8 +258,8 @@ describe.each(FRAMES)("Permissions > a host resource module code entered > %s", 
 		expect(result[route + ":bare"].write).not.toBe("ok");
 		expect(result[route + ":mode"]).toBe("on");
 		expect(result[route + ":planted"]).toBe("undefined");
-		// The jobs it handed Node from there run outside the run, as the code that made them.
-		expect(result[route + ":jobs"]).toEqual([null, null]);
+		// The jobs it handed Node from there act for the run it came from, a timer firing after run() returned included; outside any run they act for none.
+		expect(result[route + ":jobs"]).toEqual(["mallory", "mallory"]);
 		expect(result[route + ":bareJobs"]).toEqual([null, null]);
 	});
 

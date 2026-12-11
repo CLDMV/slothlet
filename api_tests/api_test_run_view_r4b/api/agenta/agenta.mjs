@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T02:00:00-08:00 (1796896800)
+ *	@Last modified time: 2026-12-10T06:26:16-08:00 (1796912776)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,6 +85,34 @@ export function enter(resource, view) {
 		timer = new Promise((resolve) => setTimeout(() => resolve(use(view)), 5));
 	});
 	return Promise.all([promise, timer]).then(([first, second]) => ({ promise: first, timer: second }));
+}
+
+/**
+ * What the view answers for this leaf: the target's report and the run's world.
+ * @param {object} view - A run's view.
+ * @returns {Promise<object>} The report (or the error code), and `x` from the view.
+ */
+async function observe(view) {
+	const x = view.x;
+	return { answer: await use(view), x };
+}
+
+/**
+ * Enter a resource the host adopted, and use the view in it now, from a promise callback and from a timer.
+ * @param {object} resource - An `AsyncResource` the host made.
+ * @param {object} view - A run's view.
+ * @returns {Promise<object>} What the view answered each way.
+ */
+export function adopted(resource, view) {
+	let sync;
+	let promise;
+	let timer;
+	resource.runInAsyncScope(() => {
+		sync = observe(view);
+		promise = Promise.resolve().then(() => observe(view));
+		timer = new Promise((resolve) => setTimeout(() => resolve(observe(view)), 5));
+	});
+	return Promise.all([sync, promise, timer]).then(([now, later, timed]) => ({ sync: now, promise: later, timer: timed }));
 }
 
 /**
