@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:41:19-08:00 (1796629279)
+ *	@Last modified time: 2026-12-10T23:21:49-08:00 (1796973709)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2428,11 +2428,11 @@ function selfRootView(slothlet, reader) {
 				if (!descriptor || !("value" in descriptor) || !descriptor.configurable) return descriptor;
 				return { __proto__: null, ...descriptor, value: member(prop, descriptor.value) };
 			},
-			set(target, prop, value) {
+			set(target, prop, value, receiver) {
 				value = unwrapSelfView(value);
 				if (typeof prop === "symbol") {
 					assertChange(prop);
-					return Reflect.set(target, prop, value);
+					return Reflect.set(target, prop, value, receiver);
 				}
 				return slothlet.handlers.apiManager.setOwnedProperty(prop, value, selfRootWriter(slothlet, reader, [prop]));
 			},

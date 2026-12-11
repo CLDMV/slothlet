@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T15:17:58-08:00 (1796858278)
+ *	@Last modified time: 2026-12-10T23:21:48-08:00 (1796973708)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -999,6 +999,27 @@ function noteMemberChange(wrapper, prop, before, wasNoted, deleted) {
 }
 
 /**
+ * Whether a write's receiver is one the language handed the write that is not the node itself: an object that
+ * inherits from the node writing a member, or `Reflect.set` given a receiver (#1278). Such a write lands on the
+ * receiver, never on the node, so the node's own accounting — its notes, its ownership, its run mirrors — sees
+ * none of it. (The same predicate serves the restart-forwarding and placing traps in
+ * `lib/handlers/unified-wrapper/rules`.)
+ * @param {object} wrapper - The node's wrapper.
+ * @param {object|function} receiver - The receiver the write was made on.
+ * @returns {boolean} True when the receiver is not the node's own.
+ * @private
+ */
+function receiverIsForeign(wrapper, receiver) {
+	return (
+		receiver !== undefined &&
+		receiver !== null &&
+		receiver !== wrapper &&
+		receiver !== wrapper.____slothletInternal.proxy &&
+		(typeof receiver === "object" || typeof receiver === "function")
+	);
+}
+
+/**
  * A node's `set`, `defineProperty` or `deleteProperty` trap that notes the member it changed, when code changed it at
  * runtime, so a reload keeps the change (#1132): an assignment, a definition and a deletion alike, on any node, an
  * array's elements and `length` included. A trap that leaves the member's value and presence as they were (a closing,
@@ -1016,8 +1037,12 @@ function noteMemberChange(wrapper, prop, before, wasNoted, deleted) {
  * @private
  */
 function notingTrap(wrapper, trap) {
-	return function (target, prop, value) {
+	// The receiver a write was made on rides along (#1278): an object that inherits from the node writing a member
+	// hands the trap its own receiver, and the trap underneath decides where the write lands. A write that lands on
+	// its own receiver changes nothing of the node's, so nothing is noted for it.
+	return function (target, prop, value, receiver) {
 		const deleted = arguments.length === 2;
+		if (!deleted && receiverIsForeign(wrapper, receiver)) return trap(target, prop, value, receiver);
 		// A member noted needs no gate and reads nothing: it stays a change, and the capture drops it when it is back at
 		// its built state, so a write on a noted member checks one map and nothing more. One not noted passes the gate —
 		// a write the framework makes (a build, a mount, a sibling file merged on) and one a full-isolation run keeps in
@@ -1035,7 +1060,7 @@ function notingTrap(wrapper, trap) {
 				!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
 				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
 		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
-		const changed = deleted ? trap(target, prop) : trap(target, prop, value);
+		const changed = deleted ? trap(target, prop) : trap(target, prop, value, receiver);
 		if (!wasNoted && (!changed || !noted)) return changed;
 		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
 		return changed;
@@ -2233,7 +2258,14 @@ export function TrapsLayer(Base) {
 							materialized: wrapperInternal.state.materialized,
 							hasImpl: wrapperInternal.impl !== null
 						});
-						const cached = wrapper[prop];
+						// A read handed a receiver of its own (#1278) answers an own accessor through its getter run on
+						// that receiver, as the language answers the same read of a plain object: the member lives on the
+						// wrapper, the read was made on the receiver.
+						const cachedDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
+						const cached =
+							receiverIsForeign(wrapper, ____receiver) && cachedDesc !== undefined && typeof cachedDesc.get === "function"
+								? FunctionMethods.call(cachedDesc.get, ____receiver)
+								: wrapper[prop];
 						// If it's a wrapper (proxy) with a primitive impl, return the unwrapped value
 						// This ensures live runtime gets the actual value, not the wrapper object
 						const _cachedWrapper = resolveWrapper(cached);
@@ -2321,7 +2353,14 @@ export function TrapsLayer(Base) {
 									)
 								});
 							}
-							const cached = wrapper[prop];
+							// A read handed a receiver of its own (#1278) answers an own accessor through its getter run on
+							// that receiver, as the language answers the same read of a plain object: the member lives on
+							// the wrapper, the read was made on the receiver.
+							const cachedDesc2 = Objects.getOwnPropertyDescriptor(wrapper, prop);
+							const cached =
+								receiverIsForeign(wrapper, ____receiver) && cachedDesc2 !== undefined && typeof cachedDesc2.get === "function"
+									? FunctionMethods.call(cachedDesc2.get, ____receiver)
+									: wrapper[prop];
 							// If cached is a wrapper (proxy) in lazy mode that needs materialization, trigger it
 							const _cachedWrapper4 = resolveWrapper(cached);
 							if (_cachedWrapper4) {
@@ -2408,7 +2447,9 @@ export function TrapsLayer(Base) {
 					/* v8 ignore next */
 					// An accessor the impl holds that adoption did not put on the wrapper — one on an object assigned through
 					// the api, or inherited — runs as the module the node belongs to, never as whoever reads it (#597).
-					let value = arrayElement ? arrayElement.value : wrapperInternal.impl ? wrapper.___readImplMember(prop) : undefined;
+					// The receiver the read was made on rides along: an object that inherits from the node reading a member
+					// of it runs the accessor with itself as `this`, as plain JS does (#1278).
+					let value = arrayElement ? arrayElement.value : wrapperInternal.impl ? wrapper.___readImplMember(prop, ____receiver) : undefined;
 					// A member the node inherits from its own prototype, or the module's object inherits from its, stays inherited:
 					// read as a member of the node is, and never kept as one of the node's own (#913).
 					const inheritedImpl = wrapperInternal.impl;
@@ -3897,12 +3938,14 @@ export function TrapsLayer(Base) {
 				 * @param {Object} target - Proxy target (wrapper)
 				 * @param {string|symbol} prop - Property name
 				 * @param {unknown} value - Value to assign
+				 * @param {object|function} [receiver] - The receiver the write was made on, when the language handed one
+				 *   that is not the node itself (#1278).
 				 * @returns {boolean} True when set succeeds
 				 *
 				 * @description
 				 * Allows attaching properties directly to callable proxies.
 				 */
-				const setTrap = (target, prop, value) => {
+				const setTrap = (target, prop, value, receiver) => {
 					// A member written can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 					wrapper.____slothlet._bumpFrontEpoch();
 					// A view `self` handed out stands for its node: the node is what is stored (#625).
@@ -3961,6 +4004,44 @@ export function TrapsLayer(Base) {
 					// holding data is an ordinary member and reads back.
 					if (prop === "then" && isAwaitableThen({ value })) {
 						throw new wrapper.____SlothletError("API_MEMBER_THEN_RESERVED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
+					}
+					// A write the language hands a receiver of its own — an object that inherits from the node writing a
+					// member, or `Reflect.set` given a receiver — lands on that receiver, as the same write on a plain
+					// object does (#1278): a setter the node holds runs with the receiver as `this`, and a member it holds
+					// is defined on the receiver with the shape the language gives a member a write creates. The node is
+					// not touched, so the write rules below — the subtree's ownership, the node's shape — do not apply. A
+					// member the node holds fixed takes no write, as on the object it was read from (checked above). The
+					// module's own Proxy among the holders is not written through: its traps are the module's code, and
+					// running them with a stranger's receiver is not the write the read of the member is.
+					const nodeProxy = wrapper.____slothletInternal.proxy;
+					if (
+						receiver !== undefined &&
+						receiver !== null &&
+						receiver !== wrapper &&
+						receiver !== nodeProxy &&
+						(typeof receiver === "object" || typeof receiver === "function")
+					) {
+						// The accessor the node holds for the member: its own on the wrapper first, one the impl holds or
+						// inherits beside it.
+						const accessorDescriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
+						const accessor = accessorDescriptor && !("value" in accessorDescriptor) ? accessorDescriptor : wrapper.___implAccessor(prop);
+						if (accessor && accessor.proxy !== true) {
+							const descriptor = accessor.descriptor ?? accessor;
+							if (typeof descriptor.set !== "function") return false;
+							FunctionMethods.call(descriptor.set, receiver, value);
+							return true;
+						}
+						// The member the node reports (see the descriptor trap) decides: a member it holds as its own is
+						// defined on the receiver with the shape the language gives a member a write creates. A member the
+						// node holds fixed takes no write, as on the object it was read from (checked above).
+						Reflect.defineProperty(receiver, prop, {
+							__proto__: null,
+							value,
+							writable: true,
+							enumerable: true,
+							configurable: true
+						});
+						return true;
 					}
 					// A module writes only under the subtree it owns, below the top level of `self` as at it (#625). A
 					// framework-reserved key is the framework's own state: the built-in write rules keep modules off it.

@@ -534,8 +534,15 @@ function standInKind(wrapper, propChain) {
  * @returns {*} The member.
  * @private
  */
-function standInMember(node, prop) {
-	const value = node[prop];
+function standInMember(node, prop, receiver) {
+	// The receiver the read was made on rides along (#1278): an object that inherits from a stand-in reading a
+	// member of it runs the accessor with itself as `this`, as plain JS does. The node's own read keeps the
+	// receiver it would have had. A primitive node answers as it answers itself: a read of its member is its own,
+	// and the stand-in it is called on cannot be one (see the method below).
+	const value =
+		(typeof node !== "object" && typeof node !== "function") || receiver === undefined || receiver === node
+			? node[prop]
+			: Reflect.get(node, prop, receiver);
 	if (typeof value !== "function" || node === null || typeof node === "object" || typeof node === "function") return value;
 	return function standIn_primitiveMethod(...args) {
 		return Reflect.apply(value, node, args);
@@ -1499,10 +1506,10 @@ export function WaitingLayer(Base) {
 							const node = standInNode(wrapper, propChain);
 							if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) {
 								const end = kept ? resolveWrapper(node) : null;
-								if (!end) return standInMember(node, prop);
+								if (!end) return standInMember(node, prop, receiver);
 								// A kept stand-in reads for the module that kept it: the read of the node says so to the node's own
 								// check, as a kept node's read does, so code the read runs (a getter) cannot make it anyone else's (#661).
-								return end.___accessAsKept(kept.reader, () => standInMember(node, prop));
+								return end.___accessAsKept(kept.reader, () => standInMember(node, prop, receiver));
 							}
 						}
 
