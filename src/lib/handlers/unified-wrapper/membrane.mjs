@@ -34,7 +34,7 @@ import { isSharedExport } from "#handlers/shared-values";
 import { engineThenOf, ownDerive, ownReaction } from "#helpers/promise-context";
 import { anyRunOpen, declaresPrivate, isRawRunView, rawBehind, rawContent, viewOf } from "#helpers/run-snapshot";
 import { isFunctionSourcePatch } from "#helpers/function-source-context";
-import { isBrandedResource, isGenuineResourceMethod } from "#helpers/async-resource-context";
+import { isBrandedResource, isGenuineResourceMethod, resourceSlotsIntact } from "#helpers/async-resource-context";
 import {
 	ArrayMethods,
 	Arrays,
@@ -2142,21 +2142,63 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 				continue;
 			}
 			if (!("value" in descriptor) || !isGenuineResourceMethod(original, descriptor.value)) return undefined;
+			// Node's methods read the resource's own slots with plain reads: one an author turned into an accessor runs the
+			// author's code, so the member is the author's as any other.
+			if (!resourceSlotsIntact(original)) return undefined;
 			const genuine = descriptor.value;
 			resourceMethods ??= new WeakMap();
 			let method = WeakMapMethods.get(resourceMethods, genuine);
 			if (!method) {
-				method = {
-					[prop](...args) {
-						const result = Reflect.apply(genuine, original, args);
-						return result === original ? standIn : result;
-					}
-				}[prop];
+				const run = (name, args) => {
+					// Checked again as the method runs: it may have been read before a slot changed.
+					if (!resourceSlotsIntact(original)) return Reflect.apply(ordinaryMember(name, receiverOf(standIn)), standIn, args);
+					const result = Reflect.apply(genuine, original, args);
+					return result === original ? standIn : result;
+				};
+				if (prop === "bind") {
+					method = {
+						// As Node's `bind` does it, through the hand-out: the scope method it runs is read from the stand-in, so an
+						// override or a later assignment is the module's code, recorded as its author's.
+						bind(fn, thisArg) {
+							if (typeof fn !== "function") return Reflect.apply(genuine, original, [fn, thisArg]);
+							let bound;
+							if (thisArg === undefined) {
+								bound = function (...args) {
+									return Reflect.apply(standIn.runInAsyncScope, standIn, [fn, this, ...args]);
+								};
+							} else {
+								const scope = standIn.runInAsyncScope;
+								bound = function (...args) {
+									return Reflect.apply(scope, standIn, [fn, thisArg, ...args]);
+								};
+							}
+							Reflect.defineProperty(bound, "length", { __proto__: null, configurable: true, enumerable: false, value: fn.length, writable: false });
+							return bound;
+						}
+					}.bind;
+				} else {
+					method = {
+						[prop](...args) {
+							return run(prop, args);
+						}
+					}[prop];
+				}
 				WeakMapMethods.set(resourceMethods, genuine, method);
 			}
 			return method;
 		}
 		return undefined;
+	};
+	/**
+	 * A member read as a member of the module's own object (no patch method).
+	 * @param {string|symbol} prop - The member read.
+	 * @param {*} from - The receiver it is read for.
+	 * @returns {*} The member.
+	 */
+	const ordinaryMember = (prop, from) => {
+		const snap = runSnap();
+		if (snap !== null) return fixedValue(prop, slotMethod(read(prop, runReceiver(snap, from), rawContent(snap, original)), null));
+		return fixedValue(prop, slotMethod(read(prop, from), null));
 	};
 	const handler = {
 		apply: (_shadow, thisArg, args) => {
@@ -2211,9 +2253,7 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			inheritedPrivate(owner.____slothlet, original, prop)?.refusePrivate(prop);
 			const genuineMember = resourceMember(prop);
 			if (genuineMember !== undefined) return genuineMember;
-			const snap = runSnap();
-			if (snap !== null) return fixedValue(prop, slotMethod(read(prop, runReceiver(snap, from), rawContent(snap, original)), null));
-			return fixedValue(prop, slotMethod(read(prop, from), null));
+			return ordinaryMember(prop, from);
 		},
 		set: (_shadow, prop, value, receiver) => {
 			const into = handIn(maker, value);
