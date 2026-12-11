@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
+ *	@Last modified time: 2026-12-10T21:56:31-08:00 (1796968591)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2121,6 +2121,18 @@ export function MaterializeLayer(Base) {
 					}
 				}
 
+				// The writes standing on the node when the load adopts are the ones made while it had none of
+				// its own: a write onto an unloaded lazy node lands on the wrapper at once, ahead of every
+				// member the load brings, and the loaded listing would put it first (#1257). Plain JS puts a
+				// write over a member at the member's own place, and after every member once a deletion came
+				// before the write; adoption re-places those writes to match. A reload clears them
+				// (___resetLazy) before it adopts again, so a write made after a load is never moved, and an
+				// already-loaded node adopts with nothing standing on it to move.
+				const userKeysAtAdopt =
+					!this.____slothletInternal.state.materialized && this.____slothletInternal.userAssignedKeys != null
+						? setFrom(filterList(Objects.keys(this), (k) => this.___isUserAssignedKey(k)))
+						: null;
+
 				// Define metadata/helper keys that should never be adopted as children
 				const metadataKeys = setFrom(["____childFilePaths", "____filePath", "____childFilePathsPreMaterialize"]);
 				const skipKeys = typeof this.____slothletInternal.impl === "function" ? setFrom(["length", "name", "prototype"]) : null;
@@ -2263,6 +2275,24 @@ export function MaterializeLayer(Base) {
 						// A wrap-on-set node the user assigned is kept by the per-key loop below.
 						if (this.___isUserAssignedKey(key) && resolveWrapper(this[key]) === null) {
 							if (descriptor.configurable) delete this.____slothletInternal.impl[key];
+							// The write stands where plain JS put it, not first on the wrapper (#1257): over the
+							// member, at the member's own place — unless a deletion came before it
+							// (writtenAfterDelete, #1249), when it waits for the loop to end and goes after every
+							// member, as a write made after a deletion lands last. The wrapper's member keys are
+							// adoption-defined configurable, so a held descriptor that cannot move leaves the
+							// write where it is.
+							if (userKeysAtAdopt !== null && SetMethods.has(userKeysAtAdopt, key)) {
+								const afterEveryMember =
+									this.____slothletInternal.writtenAfterDelete != null && SetMethods.has(this.____slothletInternal.writtenAfterDelete, key);
+								if (!afterEveryMember) {
+									const heldDescriptor = Objects.getOwnPropertyDescriptor(this, key);
+									if (heldDescriptor !== undefined && heldDescriptor.configurable) {
+										SetMethods.delete(userKeysAtAdopt, key);
+										delete this[key];
+										Objects.defineProperty(this, key, heldDescriptor);
+									}
+								}
+							}
 							continue;
 						}
 						// Property exists but is NOT collision-merged
@@ -2319,6 +2349,22 @@ export function MaterializeLayer(Base) {
 					if (existingChildUA?.____slothletInternal?.userAssigned) {
 						// A user-assigned wrap-on-set override at this key shadows the module path — preserve it
 						// verbatim across reload; do NOT merge the reloaded module's value into it (#329).
+						// The write stands where plain JS put it, as the primitive write above (#1257): over the
+						// member, at the member's own place — unless a deletion came before it, when it waits
+						// for the loop to end and goes after every member. A waiting one stays where the write
+						// put it, so the define below sees the node it kept standing.
+						if (userKeysAtAdopt !== null && SetMethods.has(userKeysAtAdopt, key)) {
+							const afterEveryMember =
+								this.____slothletInternal.writtenAfterDelete != null && SetMethods.has(this.____slothletInternal.writtenAfterDelete, key);
+							if (!afterEveryMember) {
+								const heldDescriptor = Objects.getOwnPropertyDescriptor(this, key);
+								if (heldDescriptor !== undefined && heldDescriptor.configurable) {
+									SetMethods.delete(userKeysAtAdopt, key);
+									delete this[key];
+									Objects.defineProperty(this, key, heldDescriptor);
+								}
+							}
+						}
 						wrapped = existingChild;
 					} else if (!skipChildReuse && existingChild && resolveWrapper(existingChild) !== null) {
 						// Reuse existing wrapper - update its implementation to maintain live binding
@@ -2569,6 +2615,21 @@ export function MaterializeLayer(Base) {
 						if (descriptor.configurable && !keepImplProperties && this.____slothletInternal.impl) {
 							delete this.____slothletInternal.impl[key];
 						}
+					}
+				}
+
+				// The writes made while the node had none of its own go after the members the load brought, in
+				// the order they were made (#1257): a member a queued deletion came before is put back after
+				// every member, as a write made after a deletion lands last, and a member the folder does not
+				// bring goes after the folder's members, where #1249 leaves it before the load.
+				if (userKeysAtAdopt !== null && userKeysAtAdopt.size > 0) {
+					for (let ofIndex = 0, ofList = Objects.keys(this); ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						if (!SetMethods.has(userKeysAtAdopt, key)) continue;
+						const heldDescriptor = Objects.getOwnPropertyDescriptor(this, key);
+						if (heldDescriptor === undefined || !heldDescriptor.configurable) continue;
+						delete this[key];
+						Objects.defineProperty(this, key, heldDescriptor);
 					}
 				}
 
