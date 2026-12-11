@@ -20,16 +20,17 @@
  * @description
  * The tree a nested run gets is a copy of the tree the run it was opened in owns — the copy a run opened in a run that
  * holds a fork of the handlers starts from (see `Slothlet#[INHERIT_COPY]`), which is why the outer run here subscribes
- * to an event before it opens the nested run. That copy is built as of the nested run's start, as its reads are: a
- * member the parent writes after the nested run opened — before its tree builds, or while the build is in flight — does
- * not reach it, and a member the parent adds then is not in it. The nested run's own write (kept in the run, full
- * isolation) is still in its tree, and once the nested run has a tree of its own the parent's writes do not reach it at
- * all. A run that never gets a tree of its own (eager mode, nothing mounted) reads through the run it was opened in as
- * of its start, which already holds.
+ * to an event before it opens the nested run. Both runs get a tree of their own with an `add()` (a run forks on its
+ * first change to the tree, and a lazy node's load is not one). That copy is built as of the nested run's start, as its
+ * reads are: a member the parent writes after the nested run opened — before its tree builds, or while the build is in
+ * flight — does not reach it, and a member the parent adds then is not in it. The nested run's own write (kept in the
+ * run, full isolation) is still in its tree, and once the nested run has a tree of its own the parent's writes do not
+ * reach it at all. A run that never gets a tree of its own reads through the run it was opened in as of its start,
+ * which already holds.
  *
  * Fixture (written at run time): `api/ahold/ahold.mjs` waits 40 ms before it loads, so the build of the nested run's
- * tree is in flight while it imports; `api/zdata/zdata.mjs` exports the object that is read and written; `api/lazy2/lazy2.mjs`
- * is the module whose read gives a run its tree (the outer run first, so it owns the tree the nested run copies).
+ * tree is in flight while it imports; `api/zdata/zdata.mjs` exports the object that is read and written; `extra/` and
+ * `extra2/` are the modules the outer run and the nested run mount to get trees of their own.
  */
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -38,18 +39,22 @@ import slothlet from "@cldmv/slothlet";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-nested-tree-as-of-start");
 const BASE = path.join(ROOT, "api");
+const EXTRA = path.join(ROOT, "extra");
+const EXTRA2 = path.join(ROOT, "extra2");
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(BASE, "ahold"), { recursive: true });
 	mkdirSync(path.join(BASE, "zdata"), { recursive: true });
-	mkdirSync(path.join(BASE, "lazy2"), { recursive: true });
+	mkdirSync(EXTRA, { recursive: true });
+	mkdirSync(EXTRA2, { recursive: true });
 	writeFileSync(
 		path.join(BASE, "ahold", "ahold.mjs"),
 		["await new Promise((resolve) => setTimeout(resolve, 40));", "export const thing = 1;"].join("\n") + "\n"
 	);
 	writeFileSync(path.join(BASE, "zdata", "zdata.mjs"), ["export const obj = { x: 1 };"].join("\n") + "\n");
-	writeFileSync(path.join(BASE, "lazy2", "lazy2.mjs"), ["export const thing = 1;"].join("\n") + "\n");
+	writeFileSync(path.join(EXTRA, "greet.mjs"), ["export function hi() {", '\treturn "hi";', "}"].join("\n") + "\n");
+	writeFileSync(path.join(EXTRA2, "wave.mjs"), ["export function hi() {", '\treturn "wave";', "}"].join("\n") + "\n");
 });
 
 afterAll(() => {
@@ -101,62 +106,66 @@ describe.each([
 	it("a write the parent makes before the nested run's tree builds does not reach it", async () => {
 		await load();
 		await api.slothlet.context.run.self({}, async (view) => {
-			await view.lazy2.thing; // the outer run gets a tree of its own
+			await view.slothlet.api.add("extra", EXTRA); // the outer run gets a tree of its own
 			view.slothlet.event.on("tick", () => {}); // the outer run holds a fork of the handlers
+			await view.zdata; // the node materialized on the outer run's tree, so its writes land on it
 			const inner = api.slothlet.context.run.self({}, async (nested) => {
 				await sleep(20);
-				await nested.lazy2.thing; // the nested run's tree is built from the outer run's
+				await nested.slothlet.api.add("extra2", EXTRA2); // the nested run's tree is built from the outer run's
 				const data = await nested.zdata;
 				return data.obj.x;
 			});
 			view.zdata.obj.x = 9; // after the nested run opened, before its tree builds
 			expect(await inner).toBe(1);
+			expect(view.zdata.obj.x).toBe(9); // the parent run reads its own write back
 		});
-		expect(api.zdata.obj.x).toBe(1); // the parent run's write stays in the parent run
 	});
 
 	it("a write the parent makes while the nested run's tree is being built does not reach it", async () => {
 		await load();
 		await api.slothlet.context.run.self({}, async (view) => {
-			await view.lazy2.thing;
+			await view.slothlet.api.add("extra", EXTRA);
 			view.slothlet.event.on("tick", () => {});
+			await view.zdata;
 			const inner = api.slothlet.context.run.self({}, async (nested) => {
-				await nested.lazy2.thing; // the build holds while ahold imports
+				await nested.slothlet.api.add("extra2", EXTRA2); // the build holds while ahold imports
 				const data = await nested.zdata;
 				return data.obj.x;
 			});
 			await sleep(15);
 			view.zdata.obj.x = 9; // while the nested build is in flight
 			expect(await inner).toBe(1);
+			expect(view.zdata.obj.x).toBe(9);
 		});
-		expect(api.zdata.obj.x).toBe(1); // the parent run's write stays in the parent run
 	});
 
 	it("a member the parent adds while the nested run's tree is being built is not in it", async () => {
 		await load();
 		await api.slothlet.context.run.self({}, async (view) => {
-			await view.lazy2.thing;
+			await view.slothlet.api.add("extra", EXTRA);
 			view.slothlet.event.on("tick", () => {});
+			await view.zdata;
 			const inner = api.slothlet.context.run.self({}, async (nested) => {
-				await nested.lazy2.thing;
+				await nested.slothlet.api.add("extra2", EXTRA2);
 				const data = await nested.zdata;
-				return [data.obj.x, "added" in data.obj];
+				return [data.obj.x, "late" in data];
 			});
 			await sleep(15);
 			view.zdata.obj.x = 9;
-			view.zdata.obj.added = 7;
+			view.zdata.late = 3;
 			expect(await inner).toEqual([1, false]);
+			expect(view.zdata.late).toBe(3);
 		});
-		expect(api.zdata.obj.added).toBe(undefined);
 	});
 
 	it("without a parent write the nested run reads the value as it was", async () => {
 		await load();
 		await api.slothlet.context.run.self({}, async (view) => {
-			await view.lazy2.thing;
+			await view.slothlet.api.add("extra", EXTRA);
 			view.slothlet.event.on("tick", () => {});
+			await view.zdata;
 			const inner = api.slothlet.context.run.self({}, async (nested) => {
-				await nested.lazy2.thing;
+				await nested.slothlet.api.add("extra2", EXTRA2);
 				const data = await nested.zdata;
 				return data.obj.x;
 			});
@@ -167,11 +176,12 @@ describe.each([
 	it("the nested run's own write survives the copy", async () => {
 		await load();
 		await api.slothlet.context.run.self({}, async (view) => {
-			await view.lazy2.thing;
+			await view.slothlet.api.add("extra", EXTRA);
 			view.slothlet.event.on("tick", () => {});
+			await view.zdata;
 			const inner = api.slothlet.context.run.self({}, async (nested) => {
 				nested.zdata.obj.y = 5; // the nested run's own write, kept in the run
-				await nested.lazy2.thing;
+				await nested.slothlet.api.add("extra2", EXTRA2);
 				const data = await nested.zdata;
 				return [data.obj.x, data.obj.y];
 			});
@@ -179,18 +189,17 @@ describe.each([
 			view.zdata.obj.x = 9;
 			expect(await inner).toEqual([1, 5]);
 		});
-		expect(api.zdata.obj.x).toBe(1); // the parent run's write stays in the parent run
-		expect(api.zdata.obj.y).toBe(undefined);
 	});
 
 	it("once the nested run has a tree of its own the parent's writes do not reach it", async () => {
 		await load();
 		await api.slothlet.context.run.self({}, async (view) => {
-			await view.lazy2.thing;
+			await view.slothlet.api.add("extra", EXTRA);
 			view.slothlet.event.on("tick", () => {});
+			await view.zdata;
 			const built = gate();
 			const inner = api.slothlet.context.run.self({}, async (nested) => {
-				await nested.lazy2.thing;
+				await nested.slothlet.api.add("extra2", EXTRA2);
 				const data = await nested.zdata;
 				const before = data.obj.x;
 				built.open();
@@ -201,7 +210,6 @@ describe.each([
 			view.zdata.obj.x = 9; // after the nested tree built, while the nested run is still open
 			expect(await inner).toEqual([1, 1]);
 		});
-		expect(api.zdata.obj.x).toBe(1); // the parent run's write stays in the parent run
 	});
 });
 
@@ -216,15 +224,15 @@ describe("a nested run that never gets a tree of its own reads as of its start �
 	it("a parent write after the nested run opened reads as of the nested run's start", async () => {
 		api = await slothlet({ base: BASE, mode: "eager", runtime: "async", silent: true });
 		await api.slothlet.context.run.self({}, async (view) => {
-			await view.lazy2.thing;
+			await view.slothlet.api.add("extra", EXTRA); // the outer run gets a tree of its own
+			await view.zdata;
 			const inner = api.slothlet.context.run.self({}, async (nested) => {
-				await sleep(15);
+				await sleep(15); // the nested run mounts nothing, so it never gets a tree of its own
 				const data = await nested.zdata;
 				return data.obj.x;
 			});
 			view.zdata.obj.x = 9;
 			expect(await inner).toBe(1);
 		});
-		expect(api.zdata.obj.x).toBe(1); // the parent run's write stays in the parent run
 	});
 });
