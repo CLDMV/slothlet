@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T23:31:47-08:00 (1796887907)
+ *	@Last modified time: 2026-12-10T11:23:28-08:00 (1796930608)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -447,13 +447,12 @@ function noteRootKey(records, api, prop) {
  * Put members a reload kept (see {@link rootWrites}) onto the reloaded api object, over what its modules put there,
  * and note them as written, so the next reload keeps them too (#707). A member deleted at runtime (a null descriptor)
  * is taken off it again and noted as deleted (#1132). A member the reloaded api holds fixed stays as it is.
- * @param {object|Function|null} api - The reloaded api object.
+ * @param {object|Function} api - The reloaded api object.
  * @param {Array<Array<string|symbol|PropertyDescriptor|null>>} writes - `[key, descriptor]` pairs.
  * @returns {void}
  * @internal
  */
 function keepRootWrites(api, writes) {
-	if (api === null || api === undefined) return;
 	for (let index = 0; index < writes.length; index++) {
 		const key = writes[index][0];
 		const descriptor = writes[index][1];
@@ -837,6 +836,7 @@ function rootInspectShown(slothlet, args) {
 	const reader = selfModuleReader(slothlet);
 	const root = reader ? selfRootView(slothlet, reader) : slothlet.boundApi;
 	const shown = {};
+	let holdsRoot = false;
 	for (let ofIndex = 0, ofList = Objects.keys(root); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		try {
@@ -845,7 +845,9 @@ function rootInspectShown(slothlet, args) {
 			// its seen-set already, so it marks the repeat, as plain JS shows it, and an ask of the root again is answered
 			// from the cache (#1275) — where the members object itself would be held by the form that carries it, and no
 			// ask would ever compare equal to the last.
-			shown[key] = member === root || member === slothlet.boundApi ? root : reader ? rootMemberShown(member, args, slothlet) : member;
+			const isRoot = member === root || member === slothlet.boundApi;
+			if (isRoot) holdsRoot = true;
+			shown[key] = isRoot ? root : reader ? rootMemberShown(member, args, slothlet) : member;
 		} catch (error) {
 			if (error?.code !== "PERMISSION_DENIED") throw error;
 		}
@@ -857,10 +859,14 @@ function rootInspectShown(slothlet, args) {
 	if (Objects.keys(shown).length === 0) return label;
 	// A sync function root shows its members on its form, as a node does (see values' inspect shown); an async or
 	// generator root's members `util.inspect` renders expanded where a plain object's fit on one line, so its label
-	// and members are composed as base did — unless the render asks for the root again, where the form is what lets
-	// Node's own cycle detection mark the repeat instead of composing without end (#1275).
+	// and members are composed as base did — unless a member holds the root or the render asks for the root again,
+	// where the form is what lets Node's own cycle detection mark the repeat, as a node does (see values' inspect
+	// shown). Composed, a root that holds itself had the whole tree rendered again under each member reaching it,
+	// where plain JS opens with `<ref *1>` and marks each repeat (#1275).
 	const standsInForm =
-		(!util.types.isAsyncFunction(shownImpl) && !util.types.isGeneratorFunction(shownImpl)) || WeakSetMethods.has(inspectComposing, root);
+		(!util.types.isAsyncFunction(shownImpl) && !util.types.isGeneratorFunction(shownImpl)) ||
+		holdsRoot ||
+		WeakSetMethods.has(inspectComposing, root);
 	if (standsInForm) return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
 	WeakSetMethods.add(inspectComposing, root);
 	try {

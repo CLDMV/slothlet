@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T01:32:14-08:00 (1796895134)
+ *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -390,6 +390,13 @@ function captureNode(wrapper) {
 	if (object !== null) {
 		const keys = Reflect.ownKeys(object);
 		for (let index = 0; index < keys.length; index++) keep(keys[index], Reflect.getOwnPropertyDescriptor(object, keys[index]));
+		// A named export the file has beside the object default is the node's own member, never the object's: the node holds it
+		// (see moduleObjectOf), so a run that started before the node's next change reads it as well (#1282).
+		const held = Reflect.ownKeys(wrapper);
+		for (let index = 0; index < held.length; index++) {
+			if (!MapMethods.has(members, held[index]) && moduleObjectOf(wrapper, held[index], true) === null)
+				keep(held[index], Reflect.getOwnPropertyDescriptor(wrapper, held[index]));
+		}
 		return { members, extensible: open && Reflect.isExtensible(object), prototype };
 	}
 	const own = Reflect.ownKeys(wrapper);
@@ -4732,6 +4739,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return handOut(prop, value, local);
 		};
 		/**
+		 * Whether a value is a lazy node that has not loaded yet: its `then` loads it, as a stand-in's does.
+		 * @param {*} value - The node the view reads through.
+		 * @returns {boolean} True for a node still to load.
+		 */
+		const unloadedLazyNode = (value) => {
+			const wrapper = nodeWrapperOf(unwrapSelfView(value));
+			return wrapper !== null && wrapper.____slothletInternal.mode === "lazy" && wrapper.____slothletInternal.state?.materialized === false;
+		};
+		/**
 		 * Read a member before the run has a tree of its own.
 		 * @param {string|symbol} prop - The member.
 		 * @param {*} receiver - The receiver of the read.
@@ -4740,7 +4756,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const readMember = (prop, receiver) => {
 			// A read through a stand-in for a node not loaded yet waits for the node to load, then is made again through the
 			// run's views, so it reads the node as of the run's start, as a read made after the load does.
-			if (prop === "then" && snap !== null && !local && real !== null && real !== undefined && isLazyStandIn(unwrapSelfView(real)))
+			// A lazy node not loaded yet reached through a stand-in's load is the same: awaiting it loads it, and its settled value is
+			// read from the run's root, never the instance's own node its `then` answers (#1289).
+			if (
+				prop === "then" &&
+				snap !== null &&
+				!local &&
+				real !== null &&
+				real !== undefined &&
+				(isLazyStandIn(unwrapSelfView(real)) || unloadedLazyNode(real))
+			)
 				return standInThen;
 			if (arrayView) {
 				const copy = arrayCopy();

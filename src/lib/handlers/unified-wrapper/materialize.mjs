@@ -646,8 +646,11 @@ export function MaterializeLayer(Base) {
 			 * @package
 			 */
 			static _recordSourceFile(wrapper, filePath) {
-				if (wrapper && typeof filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, wrapper))
+				if (wrapper && typeof filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, wrapper)) {
 					registerLeafFile(wrapper, filePath);
+					// The value about to be applied is this file's: its module object is found by the file, as eager's is (#1282).
+					wrapper.____slothletInternal.sourceFile = filePath;
+				}
 			}
 
 			/**
@@ -880,6 +883,10 @@ export function MaterializeLayer(Base) {
 				// Refresh the impl's module origin (#484) from the value as exported, before it is cloned. A new
 				// impl that is not a known export of this wrapper's file keeps the origin already recorded.
 				const originIndex = this.____slothlet.handlers?.ownership;
+				// A lazy folder's one file, once it has loaded: the folder is the node's own path, and the file is where its
+				// exports are indexed (#1282).
+				const sourceFile = this.____slothletInternal.sourceFile;
+				this.____slothletInternal.sourceFile = undefined;
 				const newExportPath = originIndex?.resolveExportPath(this.____slothletInternal.filePath, newImpl) ?? null;
 				if (newExportPath) {
 					this.____slothletInternal.exportPath = newExportPath;
@@ -898,7 +905,7 @@ export function MaterializeLayer(Base) {
 				if (newImpl !== null && newImpl !== undefined) this.____slothletInternal.nullish = null;
 				// The module's own object behind the new value, when its file exports it (#746); a member's is set by the
 				// node that hands it its value (see ___adoptImplChildren).
-				this.____slothletInternal.moduleObject = moduleObjectFor(this, newImpl, false);
+				this.____slothletInternal.moduleObject = moduleObjectFor(this, newImpl, false, sourceFile ?? this.____slothletInternal.filePath);
 				noteInstanceSource(this, newImpl);
 				// The node's members come from the new value from here on: none of them was defined read-only through the node.
 				this.____slothletInternal.readOnlyKeys = null;

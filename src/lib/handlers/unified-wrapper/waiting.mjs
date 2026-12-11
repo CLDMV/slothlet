@@ -26,7 +26,7 @@ import { segmentsOf } from "#helpers/segments";
 import { handBack, joinClass, joinedRejects, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
-import { layerMethodOriginal } from "#helpers/composition";
+import { isCompositionLayer, layerMethodOriginal } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import {
@@ -1488,10 +1488,13 @@ export function WaitingLayer(Base) {
 									// If we get here with no propChain consumed, return the impl itself — to the host. A module gets the
 									// node, as it does once the node has loaded: the Proxy's traps are its module's code, which a read
 									// through the node checks as a call of the node, and a read of the Proxy itself would not (#632).
+									// A composition layer is not the module's own Proxy: it is the node's own composed value, which
+									// the reader never holds — the node answers for it below (#1282, #1289).
 									if (
 										current.____slothletInternal.impl &&
 										typeof current.____slothletInternal.impl === "object" &&
 										util.types.isProxy(current.____slothletInternal.impl) &&
+										!isCompositionLayer(current.____slothletInternal.impl) &&
 										!(__readGateCaller?.currentWrapper && wrapper.____slothlet.handlers?.permissionManager?.isEnabled())
 									) {
 										return current.____slothletInternal.impl;
@@ -1534,9 +1537,16 @@ export function WaitingLayer(Base) {
 										typeof finalImpl === "function" &&
 										Boolean(__readGateCaller?.currentWrapper) &&
 										__permissionManager?.isEnabled() === true;
+									// The walk ending on the node's own composed value (a composition layer) resolves to the node,
+									// as eager's await does and every later lazy read gives: the layer is the node's own
+									// construction, never a value a reader holds — its members answer through the node, and a raw
+									// layer lists the framework's own bookkeeping keys beside them (#1282, #1289). A callable impl
+									// that is no layer keeps the value itself: its members sit on it, not on the wrapper, and the
+									// plain callable leaf resolves as it always has.
 									if (
 										callableCarriesWrapperMembers ||
 										callableReadByModule ||
+										isCompositionLayer(finalImpl) ||
 										(finalImpl !== null && typeof finalImpl === "object" && !Arrays.isArray(finalImpl) && !isTerminalData(finalImpl))
 									) {
 										const resolvedProxy = current.____slothletInternal.proxy;
