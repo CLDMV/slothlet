@@ -840,6 +840,9 @@ export function WaitingLayer(Base) {
 				// Waiting proxies always use function target since they represent unknown/in-flight values
 				// Native typeof will always return "function" - use slothlet.node(target).type for actual state
 				const waitingTarget = createNamedProxyTarget(`${wrapper.____slothletInternal.apiPath}_waitingProxy`, "waitingProxyTarget");
+				// The stand-in's own `name`, read before it is made writable below: the value the listing tells the
+				// stand-in's own apart from a member a reader made under the name (#1293).
+				const waitingOwnName = Reflect.getOwnPropertyDescriptor(waitingTarget, "name").value;
 				// Its `name` is writable, as a bound function's `length` and `name` are not, so that only a freeze makes the target
 				// read as frozen: a seal or a preventExtensions leaves it as it was (#653, see lockAsStandIn).
 				Reflect.defineProperty(waitingTarget, "name", { __proto__: null, writable: true });
@@ -1222,15 +1225,49 @@ export function WaitingLayer(Base) {
 						// only a deletion moves a member (#1249 review); one a deletion came before the latest
 						// write of lists where the write put it — after the scan's names — and so does one beside
 						// the scan's names (#653, #1248). Nor is the file the stood-for folder composes as its own
-						// module (Rule 8, F05), whose exports are known only once it loads.
+						// module (Rule 8, F05), whose exports are known only once it loads. When the scan knows a
+						// member of the stood-for folder — a name of its own that is not the file it composes as
+						// its module — the folder's loaded form is the namespace of its members, never a
+						// function, so the target's own `length` and `name` — the bound function's own, which
+						// the loaded folder never lists — leave the listing (#1293); the target is a bound
+						// function, whose `length` and `name` are configurable, so the listing may leave them
+						// out without breaking an invariant. One the reader queued, wrote or defined over the
+						// name stays, as the loaded folder lists the reader's member.
+						const uw_names = setToArray(entry.names);
+						let uw_scanHoldsMember = false;
+						for (let ofIndex = 0; ofIndex < uw_names.length; ofIndex++) {
+							if (uw_names[ofIndex] !== entry.sole) {
+								uw_scanHoldsMember = true;
+								break;
+							}
+						}
+						const uw_targetKeys = Reflect.ownKeys(target);
+						const uw_targetListed = !uw_scanHoldsMember
+							? uw_targetKeys
+							: filterList(uw_targetKeys, (key) => {
+									if (key !== "length" && key !== "name") return true;
+									if (queuedMember(key) !== null) return true;
+									const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+									// The stand-in's own `length` and `name` are the bound function's:
+									// non-enumerable and configurable, `length` holding 0 and not writable,
+									// `name` holding the stand-in's own (made writable below its making, so a
+									// reader's write can land). Anything else there is the reader's own — a
+									// write or definition over the name — and lists as the loaded folder's
+									// would. A definition the reader made with the stand-in's own value and
+									// attributes exactly is read as the stand-in's own; nothing else tells
+									// them apart.
+									if (descriptor === undefined || descriptor.enumerable || !descriptor.configurable) return true;
+									if (key === "length") return !(descriptor.value === 0 && descriptor.writable === false);
+									return descriptor.value !== waitingOwnName;
+								});
 						const keys = setFrom(
 							concatLists(
-								filterList(setToArray(entry.names), (name) => {
+								filterList(uw_names, (name) => {
 									const queued = queuedMember(name);
 									return (queued === null || (!queued.deleted && !(queued.written && queued.moved))) && entry.sole !== name;
 								}),
 								filterList(queuedWrittenNames(), (name) => !SetMethods.has(entry.names, name) || queuedMember(name)?.moved),
-								Reflect.ownKeys(target)
+								uw_targetListed
 							)
 						);
 						return setToArray(keys);
