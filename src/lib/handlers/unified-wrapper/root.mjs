@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T11:23:28-08:00 (1796930608)
+ *	@Last modified time: 2026-12-11T02:24:36-08:00 (1796984676)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -817,16 +817,13 @@ function rootInspectShown(slothlet, args) {
 	const shownImpl = isCompositionLayer(api) ? layerUnderlying(api) : api;
 	const label = codeLabel(shownImpl);
 	if (Objects.keys(shown).length === 0) return label;
-	// A sync function root shows its members on its form, as a node does (see values' inspect shown); an async or
-	// generator root's members `util.inspect` renders expanded where a plain object's fit on one line, so its label
-	// and members are composed as base did — unless a member holds the root or the render asks for the root again,
-	// where the form is what lets Node's own cycle detection mark the repeat, as a node does (see values' inspect
-	// shown). Composed, a root that holds itself had the whole tree rendered again under each member reaching it,
-	// where plain JS opens with `<ref *1>` and marks each repeat (#1275).
-	const standsInForm =
-		(!util.types.isAsyncFunction(shownImpl) && !util.types.isGeneratorFunction(shownImpl)) ||
-		holdsRoot ||
-		WeakSetMethods.has(inspectComposing, root);
+	// A function root shows its members on its form, as a node does (see values' inspect shown): `util.inspect`
+	// renders the form the way it renders the same function with the same members in plain JS (#1286) — unless a
+	// member holds the root or the render asks for the root again, where the form is what lets Node's own cycle
+	// detection mark the repeat, as a node does (see values' inspect shown). Composed, a root that holds itself had
+	// the whole tree rendered again under each member reaching it, where plain JS opens with `<ref *1>` and marks
+	// each repeat (#1275).
+	const standsInForm = holdsRoot || WeakSetMethods.has(inspectComposing, root);
 	if (standsInForm) return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
 	WeakSetMethods.add(inspectComposing, root);
 	try {

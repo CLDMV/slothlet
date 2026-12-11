@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:51-08:00 (1795869171)
+ *	@Last modified time: 2026-12-11T02:24:36-08:00 (1796984676)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,7 +43,8 @@ const configs = ["eager", "lazy"].flatMap((mode) =>
 const LABEL = { objroot: null, fnroot: "[Function: root]", asyncroot: "[AsyncFunction: root]" };
 
 /**
- * What a node or the root shows: its listed members as a plain object, after its function's form for a function.
+ * What a node or the root shows: its listed members, after its function's form for a function — rendered the way
+ * the same function with the same members prints in plain JS (#1286), not beside the label as a fresh object.
  * @param {object} node - The node.
  * @param {string|null} label - The function's form, or null for an object.
  * @returns {string} The expected text.
@@ -51,8 +52,9 @@ const LABEL = { objroot: null, fnroot: "[Function: root]", asyncroot: "[AsyncFun
 function expected(node, label) {
 	const members = {};
 	for (const key of Object.keys(node)) members[key] = node[key];
-	const text = util.inspect(members, { depth: 0 });
-	return label ? `${label} ${text}` : text;
+	if (label === null) return util.inspect(members, { depth: 0 });
+	const form = label === "[AsyncFunction: root]" ? async function root() {} : function root() {};
+	return util.inspect(Object.assign(form, members), { depth: 0 });
 }
 
 describe.each(ROOTS)("util.inspect of the api root > %s", (root) => {

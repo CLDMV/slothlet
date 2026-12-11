@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T23:31:47-08:00 (1796887907)
+ *	@Last modified time: 2026-12-11T02:24:36-08:00 (1796984676)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2935,22 +2935,15 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	const shownImpl = layered ? layerUnderlying(internal.impl) : internal.impl;
 	const members = wrapper.___inspectMembers();
 	if (Objects.keys(members).length === 0) return codeLabel(shownImpl);
-	// A sync function or class shows its members on its form: `util.inspect` renders a sync function's members as it
-	// renders the same members on a plain object, so the form shows what the members show as an object does. An async
-	// or generator function's members it renders expanded where a plain object's fit on one line, so there the label
-	// and members are composed as base did — unless a member holds the node or this composition already does, where
-	// the form is what lets Node's own cycle detection mark the repeat instead of composing without end. A member
-	// named as one of the function's own keys cannot go onto the form at all (#1275): there the label and members are
-	// composed as base did too, the form only on re-entry, where it breaks the composition instead of renaming the
-	// label or dropping the member.
+	// A function or class shows its members on a form of its own kind: `util.inspect` renders the form the way it
+	// renders the same function with the same members in plain JS — the members' expansion at the caller's depth,
+	// its line breaking, its colors and its cycle markers all carried (#971, #1286). A member named as one of the
+	// function's own keys cannot go onto the form at all (#1275): there the label and members are composed as base
+	// did, the form only on re-entry, where it breaks the composition instead of renaming the label or dropping the
+	// member.
 	const collides = formCollides(members);
 	const composesAgain = WeakSetMethods.has(inspectComposing, wrapper);
-	const standsInForm = collides
-		? composesAgain
-		: (!util.types.isAsyncFunction(shownImpl) && !util.types.isGeneratorFunction(shownImpl)) ||
-			holdsItself(members, wrapper, internal) ||
-			composesAgain;
-	if (standsInForm) return stableShown(internal.impl ?? wrapper, members, () => membersOnForm(shownImpl, members));
+	if (!collides || composesAgain) return stableShown(internal.impl ?? wrapper, members, () => membersOnForm(shownImpl, members));
 	WeakSetMethods.add(inspectComposing, wrapper);
 	try {
 		const options = args[1],
@@ -3037,26 +3030,6 @@ function formCollides(members) {
 
 /** The keys a function carries of its own, which a form carrying members cannot take (see {@link formCollides}). @type {Array<string>} */
 const INSPECT_FORM_KEYS = ["prototype", "name", "length", "arguments", "caller"];
-
-/**
- * Whether a member of `members` is the node itself, as a folder that composes its own-named file as itself holds
- * itself (#1275).
- * @param {object} members - The node's members, as `___inspectMembers` built them.
- * @param {object} wrapper - The node's wrapper.
- * @param {object} internal - The node's internal record, whose proxy is the node.
- * @returns {boolean} True when a member is the node.
- * @private
- *
- * @example
- * holdsItself({ helper: wrapper }, wrapper, internal); // true
- */
-function holdsItself(members, wrapper, internal) {
-	for (let ofIndex = 0, ofList = Reflect.ownKeys(members); ofIndex < ofList.length; ofIndex++) {
-		const value = members[ofList[ofIndex]];
-		if (value === wrapper || value === internal.proxy) return true;
-	}
-	return false;
-}
 
 /**
  * A function of `impl`'s own kind — plain, async, generator, async generator or class, named as it is —
