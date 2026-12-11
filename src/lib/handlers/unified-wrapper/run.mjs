@@ -5465,7 +5465,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
 								const receiver =
 									WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
-								return Reflect.apply(current(), receiver, args);
+								// What the call hands back is held as a call through the view holds it (runResult): an object the
+								// module returned as itself is the run's view of it, read as of the run's start, also once the run
+								// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
+								return runResult(Reflect.apply(current(), receiver, args));
 							}
 							let instance = null;
 							const result = throughRunView(() => {

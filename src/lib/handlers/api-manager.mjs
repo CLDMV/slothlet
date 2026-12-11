@@ -6660,8 +6660,11 @@ export class ApiManager extends ComponentBase {
 			for (let index = 0, list = mapEntriesToArray(version.members); index < list.length; index++) {
 				const key = list[index][0];
 				const held = list[index][1];
-				if (typeof key !== "string" || SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
-				if (held.live === true || held.accessor !== undefined || held.enumerable === false) continue;
+				if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
+				// A member a getter or setter answers is read live; a data member is carried as the node held it, under a
+				// symbol key as under a string one and with the attributes it had, so the copy holds every member the
+				// instance held when the run started (#1269).
+				if (held.live === true || held.accessor !== undefined) continue;
 				let value = held.value;
 				if (value !== null && (typeof value === "object" || typeof value === "function") && resolveWrapper(value) === null) {
 					let live;
@@ -6672,7 +6675,7 @@ export class ApiManager extends ComponentBase {
 					}
 					if (sameSnapshotMember(live, value)) value = live;
 				}
-				MapMethods.set(members, key, value);
+				MapMethods.set(members, key, { __proto__: null, ...held, value });
 			}
 			// An array's length as of the start, which its elements follow.
 			const length = MapMethods.get(version.members, "length");
@@ -6716,6 +6719,26 @@ export class ApiManager extends ComponentBase {
 			const creator = createdBy(path);
 			if (creator !== null) this.recordCreated(splitText(path, "."), creator, value);
 		};
+		// A member carried as the node held it (#1269): one writable, enumerable and configurable at once is written as an
+		// assignment makes it; any other is defined with the attributes it had, which an assignment would not keep.
+		const carryMember = (target, key, held, value, path) => {
+			const described = held !== undefined && held !== null && typeof held === "object" && "value" in held ? held : null;
+			if (described === null || (described.enumerable === true && described.writable === true && described.configurable === true)) {
+				write(target, key, value, path);
+				return;
+			}
+			const before = runtimeMemberState(target, key);
+			try {
+				frameworkWrite(target, () => {
+					Reflect.defineProperty(target, key, { __proto__: null, ...described, value });
+				});
+			} catch {
+				return;
+			}
+			if (runtimeMemberChanged(before, runtimeMemberState(target, key))) noteRuntimeWrite(target, key);
+			const creator = createdBy(path);
+			if (creator !== null) this.recordCreated(splitText(path, "."), creator, value);
+		};
 		const isTreeNode = (value) => {
 			if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const wrapper = resolveWrapper(value);
@@ -6743,7 +6766,7 @@ export class ApiManager extends ComponentBase {
 			if (atStart !== null) {
 				for (let index = 0, list = mapEntriesToArray(atStart); index < list.length; index++) {
 					const key = list[index][0];
-					const member = list[index][1];
+					const member = list[index][1].value;
 					if (key === LENGTH_AT_START) continue;
 					const child = member !== null && (typeof member === "object" || typeof member === "function") ? resolveWrapper(member) : null;
 					value[key] = child === null ? member : writtenNode(member) ? writtenValue(child, made) : (child.____impl ?? member);
@@ -6826,19 +6849,22 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 			for (
-				let ofIndex = 0, keys = atStart === null ? Objects.keys(fromWrapper) : mapKeysToArray(atStart);
+				let ofIndex = 0, keys = atStart === null ? Reflect.ownKeys(fromWrapper) : mapKeysToArray(atStart);
 				ofIndex < keys.length;
 				ofIndex++
 			) {
 				const key = keys[ofIndex];
 				if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
+				let held;
 				let fromValue;
 				try {
-					fromValue = atStart === null ? fromWrapper[key] : MapMethods.get(atStart, key);
+					held = atStart === null ? Reflect.getOwnPropertyDescriptor(fromWrapper, key) : MapMethods.get(atStart, key);
+					fromValue = atStart === null ? fromWrapper[key] : held.value;
 				} catch {
 					continue;
 				}
-				const memberPath = path ? `${path}.${key}` : key;
+				// A member under a symbol key has no path of its own: it is carried at the member's path, as its owner's.
+				const memberPath = typeof key === "string" ? (path ? `${path}.${key}` : key) : (path ?? "");
 				if (isTreeNode(fromValue)) {
 					const toValue = toWrapper[key];
 					if (ownBuiltin(toProxy, key, toValue, memberPath)) continue;
@@ -6851,17 +6877,24 @@ export class ApiManager extends ComponentBase {
 					ownBuiltin(toProxy, key, fromValue, memberPath);
 					continue;
 				}
-				if (!ownBuiltin(toProxy, key, fromValue, memberPath)) write(toProxy, key, carryValue(fromValue), memberPath);
+				if (!ownBuiltin(toProxy, key, fromValue, memberPath)) carryMember(toProxy, key, held, carryValue(fromValue), memberPath);
 			}
 		};
 		const toTarget = this.slothlet.boundApi ?? toRoot;
 		// The root as of the run's start: the members it held then, when the instance changed it since.
 		const rootAtStart = snap === null ? CURRENT : versionAt(snap.instance, fromRoot, snap.base);
 		const rootFrom = rootAtStart === CURRENT ? fromRoot : rootAtStart;
-		for (let ofIndex = 0, keys = Objects.keys(rootFrom); ofIndex < keys.length; ofIndex++) {
+		for (let ofIndex = 0, keys = Reflect.ownKeys(rootFrom); ofIndex < keys.length; ofIndex++) {
 			const key = keys[ofIndex];
 			if (isFrameworkReservedKey(key) || key === "slothlet" || key === "shutdown" || key === "destroy") continue;
-			const fromValue = rootFrom[key];
+			let held;
+			let fromValue;
+			try {
+				held = Reflect.getOwnPropertyDescriptor(rootFrom, key);
+				fromValue = rootFrom[key];
+			} catch {
+				continue;
+			}
 			if (isTreeNode(fromValue)) {
 				const toValue = toRoot[key];
 				if (ownBuiltin(toTarget, key, toValue, key)) continue;
@@ -6870,7 +6903,7 @@ export class ApiManager extends ComponentBase {
 				continue;
 			}
 			if (Objects.hasOwn(toRoot, key) && Objects.is(toRoot[key], fromValue)) continue;
-			write(toTarget, key, carryValue(fromValue), key);
+			carryMember(toTarget, key, held, carryValue(fromValue), key);
 		}
 	}
 
