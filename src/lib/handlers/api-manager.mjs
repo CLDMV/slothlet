@@ -6672,15 +6672,22 @@ export class ApiManager extends ComponentBase {
 		};
 		// What a node of the copied tree held as of the run's start: its members then (by key, in their order), or null
 		// while it is as it was then (and without a snapshot). A member saved as a module's object held it is the node
-		// the tree holds for it now when that node fronts the same object, so the copy's node there is walked.
+		// the tree holds for it now when that node fronts the same object, so the copy's node there is walked. A node of
+		// the tree a run owns is answered from the owner's saved versions alone: the instance's do not hold it as the
+		// tree does (a lazy node of a run's tree is checkpointed for the instance's runs when it loads, which holds what
+		// the module held, not what the tree does).
 		const startMembers = (wrapper) => {
 			if (snap === null) return null;
-			let version = nodeVersion(wrapper.____slothletInternal.proxy ?? wrapper, snap);
-			if (version === null) {
+			const epoch = wrapper.____slothletInternal?.epoch;
+			let version;
+			if (outer !== null && typeof epoch === "number" && epoch < 0) {
 				const held = outerVersion(wrapper);
 				if (held === CURRENT) return null;
 				version = held;
+			} else {
+				version = nodeVersion(wrapper.____slothletInternal.proxy ?? wrapper, snap);
 			}
+			if (version === null) return null;
 			const members = new Map();
 			for (let index = 0, list = mapEntriesToArray(version.members); index < list.length; index++) {
 				const key = list[index][0];
@@ -6881,11 +6888,13 @@ export class ApiManager extends ComponentBase {
 		};
 		const toTarget = this.slothlet.boundApi ?? toRoot;
 		// The root as of the run's start: the members it held then, when the instance changed it since (#1129); for a
-		// tree a run owns, as of the run nested in it (#1281).
-		let rootAtStart = snap === null ? CURRENT : versionAt(snap.instance, fromRoot, snap.base);
-		if (rootAtStart === CURRENT) {
-			const held = outerVersion(fromRoot);
-			if (held !== CURRENT) rootAtStart = held;
+		// tree a run owns, as of the run nested in it (#1281), from the owner's saved versions alone (see
+		// `startMembers`).
+		let rootAtStart = CURRENT;
+		if (snap !== null) {
+			const epoch = fromRoot.____slothletInternal?.epoch;
+			rootAtStart =
+				outer !== null && typeof epoch === "number" && epoch < 0 ? outerVersion(fromRoot) : versionAt(snap.instance, fromRoot, snap.base);
 		}
 		const rootFrom = rootAtStart === CURRENT ? fromRoot : rootAtStart;
 		for (let ofIndex = 0, keys = Objects.keys(rootFrom); ofIndex < keys.length; ofIndex++) {
