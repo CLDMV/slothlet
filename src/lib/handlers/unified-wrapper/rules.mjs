@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T08:57:40-08:00 (1797094660)
+ *	@Last modified time: 2026-12-12T10:06:46-08:00 (1797098806)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1399,6 +1399,20 @@ function definesOnInstance(wrapper) {
 }
 
 /**
+ * Whether a node fronts a value a module keeps whole and live (a class instance, an emitter, a value grafted at
+ * runtime), whose members the node reads from the value itself.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @returns {boolean} True for such a node.
+ * @private
+ */
+function frontsLiveValue(wrapper) {
+	const internal = wrapper.____slothletInternal;
+	const impl = internal.impl;
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
+	return internal.deferChildAdopt || (EventEmitter && inherits(impl, EventEmitter)) || isClassInstance(impl);
+}
+
+/**
  * The definer of the code making a call while no call runs (#726): when the frames tell it is a module's code (a
  * function the module handed out, run by the host), that code's definer, the nearest leaf frame of its file or the
  * file's module. Null while a call runs, for the host's own code, with the permission system off or `provenance` off,
@@ -2558,6 +2572,7 @@ export function RulesLayer(Base) {
 					onImpl,
 					noteInstanceSource,
 					definesOnInstance,
+					frontsLiveValue,
 					hostRunDefiner,
 					memberHoldsCode,
 					gateLeafCopy,
