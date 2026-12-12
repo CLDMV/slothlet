@@ -701,6 +701,7 @@ api.zz.count === 7; // true
 
 ## Changes Before a Node Loads
 
+<<<<<<< HEAD
 In lazy mode, reading a member of a node that has not loaded yet hands back a stand-in for it until it loads. Reading the folder itself (`api.data`) or its `typeof` doesn't load it. Reading a member starts the load but doesn't wait for it, so that read still hands back the stand-in. Awaiting the node or calling into it waits for the load. The stand-in is a value, so `??`, `||` and `if` treat it as one, even when the loaded node has no such member. Await the node first when the code needs the real value:
 
 ```javascript
@@ -712,8 +713,22 @@ api.data.obj2.rg ?? null; // the stand-in, not null: `data` hasn't finished load
 Calling something that isn't a function throws at once in eager mode. In lazy mode, if its folder hasn't loaded yet, the call is queued and its promise rejects with the same `TypeError`.
 
 A change made through the stand-in is made on the node:
+||||||| f945d1f24
+In lazy mode, reading a member of a node that has not loaded yet hands back a stand-in for it until it loads. A change made through the stand-in is made on the node:
+=======
+In lazy mode, await a folder before you change it, or before you build an object on it with `Object.create()`: until it loads, slothlet can't know what it holds.
+>>>>>>> 60071dec9
 
-- **Assigning, defining, or deleting a member, or setting the prototype**, is checked at once, by the same write rules and ownership checks a loaded node applies (see [PERMISSIONS.md](PERMISSIONS.md#write-permissions)), and refused there exactly as it would be in eager mode. A change that passes is made on the node when it loads, in the order the changes were made, as the code that made it and in the context it was made in (the `context.run()` data a setter reads), whoever's access loads the node. Any `await` of the node, or call through it, sees the change. A stand-in kept after its node has loaded makes the change at once.
+```javascript
+await api.holder.deep; // load it first
+api.holder.deep.planted = 1; // then change it, as in eager mode
+```
+
+A change made before the load is kept in the common cases: an assigned value, a defined value, a getter or setter, and a deletion are all there once the folder loads, as in eager mode, and a write that is refused changes nothing, so an earlier deletion of the member stays. Not everything is covered. A definition that changes only flags (`Object.defineProperty(api.holder.deep, "name", { enumerable: false })`) loses them at the load, and flags a definition leaves out come out as they do on a new member. Also lost or read wrongly after the load: the elements and named members of an array folder, a definition over a file's own accessor, and a field assigned on a class instance. A write through an object that inherits from a stand-in is made on the node it stands for, not on that object. Listing or checking members before the folder has loaded (`Object.keys`, `in`, `hasOwnProperty`, descriptors, member order) can also differ from what it gives afterwards. Await the folder first.
+
+Reading a member of a node that has not loaded yet hands back a stand-in for it until it loads. A change made through the stand-in is made on the node:
+
+- **Assigning, defining, or deleting a member, or setting the prototype**, is checked at once, by the same write rules and ownership checks a loaded node applies (see [PERMISSIONS.md](PERMISSIONS.md#write-permissions)), and refused there exactly as it would be in eager mode. A change that passes is made on the node when it loads, in the order the changes were made, as the code that made it and in the context it was made in (the `context.run()` data a setter reads), whoever's access loads the node. An `await` of the node, or a call through it, then sees the change. A stand-in kept after its node has loaded makes the change at once.
 - **Freezing, sealing, or closing the node to extension** closes the stand-in at once, so a later change through it fails as it would on the closed object: an assignment to a frozen stand-in, or a new member defined on a closed one, is refused there and then. When the node loads it is closed the same way, after the changes made before the close, as the code that closed it and in the context it was closed in; if several stand-ins for the node were closed, the node ends up in the strongest state any of them reached.
 - **Assigning a callable `then`** is refused at once with `API_MEMBER_THEN_RESERVED`, as on any node.
 - **Assigning a `then` that is no function** to a folder that is a node of its own (a top-level folder, or a subfolder whose parent has loaded) holds it as written, as on a loaded node. The assignment starts the folder's load, but an `await` of the folder does not wait for it, because `then` reads as written: `(await folder).alpha()` gives a promise until the folder has loaded. To wait for the load, await a call or a member (`await folder.alpha()`), or delete the `then` again and await the folder.

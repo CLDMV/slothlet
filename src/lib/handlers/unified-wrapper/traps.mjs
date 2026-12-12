@@ -4223,11 +4223,16 @@ export function TrapsLayer(Base) {
 					// A deletion of the member queued for the load is behind this write, which lands at once: the member
 					// ends as the written one, as on the plain object (#653), and — a deletion having come before it —
 					// lists where the write put it, after the scan's members (#1249 review). The load still starts, so
-					// the member the module holds is there to be written over.
-					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized && hasQueuedDelete(prop)) {
+					// the member the module holds is there to be written over. The queue is touched only once the write
+					// lands on this node (`landed`): a write refused, or one a run keeps in its own record, leaves the
+					// removal queued (#1335).
+					const queuedDelete =
+						wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized && hasQueuedDelete(prop);
+					const landed = () => {
+						if (!queuedDelete) return;
 						SetMethods.add((wrapper.____slothletInternal.writtenAfterDelete ??= new Set()), prop);
 						wrapper.___dropQueuedChange("deleteProperty", prop);
-					}
+					};
 					// A node of a run's tree changes values the instance's tree shares: what it writes stays on the node itself.
 					const runTreeNode = inRunTree(wrapper);
 					if (runTreeNode) ownRunTreeArray(wrapper);
@@ -4304,6 +4309,7 @@ export function TrapsLayer(Base) {
 						if (prop === "length" && Arrays.isArray(target) && !Reflect.isExtensible(target))
 							Reflect.set(target, "length", arrayImpl.length);
 						if (!written) return false;
+						landed();
 						if (hasOwn(wrapper, prop)) delete wrapper[prop];
 						// An element moved by an array method keeps its node at the index it lands on: the node holds what was
 						// written through it, which a fresh node over the module's element would not (#603 review).
@@ -4330,6 +4336,7 @@ export function TrapsLayer(Base) {
 						Arrays.isArray(uw_arrayImpl) &&
 						(prop === "length" || (typeof prop === "string" && RegExpMethods.exec(/^(?:0|[1-9]\d*)$/, prop) !== null))
 					) {
+						landed();
 						return Reflect.set(uw_arrayImpl, prop, value);
 					}
 					if (
@@ -4338,6 +4345,7 @@ export function TrapsLayer(Base) {
 						isCompositionLayer(uw_arrayImpl) &&
 						!(typeof prop === "string" && RegExpMethods.exec(/^(?:0|[1-9]\d*)$/, prop) !== null)
 					) {
+						landed();
 						holdMember(uw_arrayImpl, prop, value);
 						return true;
 					}
@@ -4357,6 +4365,7 @@ export function TrapsLayer(Base) {
 							originalAccessor(ownAccessor).get === ownAccessor.get;
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared) {
 							if (!ownAccessor.set) return false;
+							landed();
 							FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
 							return true;
 						}
@@ -4415,6 +4424,7 @@ export function TrapsLayer(Base) {
 								// A setter the impl holds runs as the module the node belongs to, never as the writer (#597).
 								const setSucceeded = wrapper.___writeImplMember(prop, value);
 								if (!setSucceeded) return false;
+								landed();
 								const existingDescriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
 								if (!existingDescriptor || typeof existingDescriptor.set !== "function") {
 									const forward = () => {
@@ -4453,6 +4463,7 @@ export function TrapsLayer(Base) {
 							const liveImpl = wrapper.____slothletInternal.impl;
 							if (liveImpl !== null && (typeof liveImpl === "object" || typeof liveImpl === "function")) {
 								if (!wrapper.___writeImplMember(prop, value)) return false;
+								landed();
 								if (hasOwn(wrapper, prop)) delete wrapper[prop];
 								return true;
 							}
@@ -4517,6 +4528,7 @@ export function TrapsLayer(Base) {
 								enumerable: true,
 								configurable: true
 							});
+						landed();
 						if (runTreeNode) markRunTreeHeld(wrapper, prop);
 						// Remember a genuine user assignment by key, so adopting a (re)materialized impl never mistakes
 						// it for a stale module child and clears it (#543). Build-time scaffolding is not recorded.
@@ -4559,11 +4571,15 @@ export function TrapsLayer(Base) {
 				const definePropertyTrap = (target, prop, descriptor) => {
 					const arrayImpl = wrapper.____slothletInternal.impl;
 					// A deletion of the member queued through a stand-in is behind this definition, which lands at once: the
-					// member ends as the defined one, as on the plain object (#653).
-					if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
-						wrapper.___dropQueuedChange("deleteProperty", prop);
+					// member ends as the defined one, as on the plain object (#653). The removal comes off the queue only
+					// once the definition has landed (#1335).
+					const landed = () => {
+						if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized)
+							wrapper.___dropQueuedChange("deleteProperty", prop);
+					};
 					if (!Arrays.isArray(arrayImpl) || arrayImpl === target) {
 						if (!Reflect.defineProperty(target, prop, descriptor)) return false;
+						landed();
 						if (Arrays.isArray(arrayImpl) && hasOwn(wrapper, prop)) delete wrapper[prop];
 						return true;
 					}
@@ -4579,6 +4595,7 @@ export function TrapsLayer(Base) {
 					// Both are checked before either changes, so a refusal by one leaves the other as it was.
 					if ((bindsTarget && !canDefine(target, prop, descriptor)) || !canDefine(holder, prop, descriptor)) return false;
 					if (!Reflect.defineProperty(holder, prop, descriptor)) return false;
+					landed();
 					// The shell takes the member as the array now holds it, value included: a definition that leaves
 					// out the value (`{ writable: false }` on `length`) would otherwise fix the shell's own.
 					if (bindsTarget) Reflect.defineProperty(target, prop, Reflect.getOwnPropertyDescriptor(holder, prop));
@@ -5217,6 +5234,16 @@ export function TrapsLayer(Base) {
 							const raw = descriptor;
 							const heldNode = definedValueNode(wrapper, target, prop, descriptor);
 							if (heldNode !== null) descriptor = { __proto__: null, ...descriptor, value: heldNode };
+							// A member defined on a lazy node before it loads is one the user holds, as an assigned one is (#1256): the
+							// load keeps it over the file's member of the name, and a reload keeps it as it keeps an assignment. A
+							// definition that names no value or accessor (`{ enumerable: false }`) holds no member to keep, and the
+							// framework's own writes (a build, a mount) are never the user's.
+							const definedBeforeLoad = () =>
+								wrapper.____slothletInternal.mode === "lazy" &&
+								!wrapper.____slothletInternal.state.materialized &&
+								wrapper.____slothlet.____buildDepth === 0 &&
+								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+								("value" in raw || "get" in raw || "set" in raw);
 							// A full-isolation run's `self` defining a member of a node of the tree the run does not own yet (see
 							// runWrite): checked as above, and kept in the run's own record instead of on the node.
 							// A closed node, or a member it holds fixed, refuses a definition it could not take first.
@@ -5251,7 +5278,8 @@ export function TrapsLayer(Base) {
 									SetMethods.add((wrapper.____slothletInternal.writtenAfterDelete ??= new Set()), prop);
 									wrapper.___dropQueuedChange("deleteProperty", prop);
 								}
-								if (heldNode !== null) SetMethods.add((wrapper.____slothletInternal.userAssignedKeys ??= new Set()), prop);
+								if (heldNode !== null || definedBeforeLoad())
+									SetMethods.add((wrapper.____slothletInternal.userAssignedKeys ??= new Set()), prop);
 								return true;
 							}
 							// A sealed node holds its members on the shell (see the preventExtensions trap), where a definition
@@ -5321,7 +5349,7 @@ export function TrapsLayer(Base) {
 							if (isAccessor || staysWritable) {
 								if (internal.readOnlyKeys) SetMethods.delete(internal.readOnlyKeys, prop);
 							} else SetMethods.add((internal.readOnlyKeys ??= new Set()), prop);
-							if (heldNode !== null) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
+							if (heldNode !== null || definedBeforeLoad()) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
 							return true;
 						},
 						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE)

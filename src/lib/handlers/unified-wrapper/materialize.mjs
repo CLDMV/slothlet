@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:29:47-08:00 (1797046187)
+ *	@Last modified time: 2026-12-12T07:37:15-08:00 (1797089835)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -869,7 +869,15 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.moduleObject = moduleObjectFor(this, newImpl, false, sourceFile ?? this.____slothletInternal.filePath);
 				noteInstanceSource(this, newImpl);
 				// The node's members come from the new value from here on: none of them was defined read-only through the node.
-				this.____slothletInternal.readOnlyKeys = null;
+				// A member the user holds there (see `userAssignedKeys`) is not the new value's: one defined read-only before the
+				// node loaded stays so (#1256).
+				const heldReadOnly = this.____slothletInternal.readOnlyKeys;
+				const heldAssigned = this.____slothletInternal.userAssignedKeys;
+				const keptReadOnly =
+					heldReadOnly != null && heldAssigned != null
+						? filterList(setToArray(heldReadOnly), (key) => SetMethods.has(heldAssigned, key) && hasOwn(this, key))
+						: [];
+				this.____slothletInternal.readOnlyKeys = keptReadOnly.length > 0 ? setFrom(keptReadOnly) : null;
 				fillPrototype(this);
 				registerLeafFunction(this, this.____slothletInternal.impl);
 				this.____slothletInternal.invalid = false;
@@ -1304,13 +1312,14 @@ export function MaterializeLayer(Base) {
 						continue;
 					}
 					const assigned = this.___isUserAssignedKey(key);
-					const child = this[key];
+					// Read off the descriptor: a member defined as an accessor runs the writer's code when it is read (#1256).
+					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
+					const child = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 					const childRaw = resolveWrapper(child);
 					// A node written here at runtime is kept as it is, to go back once this node loads again.
 					if (childRaw && !assigned) {
 						childRaw.___invalidate();
 					}
-					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
 					// Adoption defines every child configurable. One that isn't is left in place rather than throwing; the suite
 					// resets no node holding one.
 					/* v8 ignore else */
@@ -2361,7 +2370,12 @@ export function MaterializeLayer(Base) {
 						// A value the user wrote at this key before the node loaded (a primitive, null, or anything not a node) is
 						// a write over the module's member, made in the order plain JS makes it: the load does not undo it (#705).
 						// A wrap-on-set node the user assigned is kept by the per-key loop below.
-						if (this.___isUserAssignedKey(key) && resolveWrapper(this[key]) === null) {
+						// A member defined as an accessor is read off its descriptor, never through the node: a read runs the getter.
+						const heldHere = Objects.getOwnPropertyDescriptor(this, key);
+						if (
+							this.___isUserAssignedKey(key) &&
+							((heldHere !== undefined && !("value" in heldHere)) || resolveWrapper(this[key]) === null)
+						) {
 							if (descriptor.configurable) delete this.____slothletInternal.impl[key];
 							// The write stands where plain JS put it, not first on the wrapper (#1257): over the
 							// member, at the member's own place — unless a deletion came before it
