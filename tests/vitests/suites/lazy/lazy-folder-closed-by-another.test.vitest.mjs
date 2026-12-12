@@ -1,0 +1,113 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/lazy/lazy-folder-closed-by-another.test.vitest.mjs
+ *	@Date: 2026-12-12T04:00:00-08:00 (1797076800)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-12T04:00:00-08:00 (1797076800)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A folder still to load, one party deletes a `name` or `length` of and another closes, still lists (#1260).
+ *
+ * @description
+ * The host deletes the member and a leaf closes the folder, or a leaf deletes it and the host closes it, and then either of
+ * them lists the folder: the listing answers instead of throwing, and once the folder loads it lists what the same steps list on
+ * an eager folder. Freeze, seal and `preventExtensions`; `name`, `length` and both; every kind of folder, the subfolder of an
+ * `api.add` mount included; permissions off and on; eager and lazy; async and live.
+ * @module tests/vitests/suites/lazy/lazy-folder-closed-by-another
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import { resolve } from "node:path";
+import slothlet from "@cldmv/slothlet";
+
+const BASE = resolve("api_tests/api_test_lazy_cross_close");
+
+const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
+const FOLDERS = [
+	{ name: "ns.inner", path: "ns.inner" },
+	{ name: "a self-named subfolder", path: "ns.w" },
+	{ name: "a folder with an addapi file", path: "ns.plug" },
+	{ name: "a folder mounted with api.add", path: "mnt", mount: ["mnt", resolve(BASE, "ns/inner")] },
+	{ name: "a subfolder of a folder mounted with api.add", path: "mnt.inner", mount: ["mnt", resolve(BASE, "ns")] }
+];
+const DELETIONS = [["name"], ["length"], ["name", "length"]];
+const CLOSINGS = ["freeze", "seal", "preventExtensions"];
+const DIRECTIONS = [
+	{ name: "the host deletes and a leaf closes", hostDeletes: true },
+	{ name: "a leaf deletes and the host closes", hostDeletes: false }
+];
+
+let api;
+afterEach(async () => {
+	await api?.shutdown?.();
+	api = null;
+});
+
+/**
+ * The node at a dotted path.
+ * @param {object} root - The api.
+ * @param {string} path - The path.
+ * @returns {object} The node.
+ */
+const at = (root, path) => path.split(".").reduce((node, key) => node[key], root);
+
+/**
+ * Build, mount, make the deletions and the closing as the direction says, and list as the host and as a leaf, before and after the load.
+ * @param {object} config - The mode, the runtime and the permissions.
+ * @param {object} folder - The folder.
+ * @param {Array<string>} names - What is deleted.
+ * @param {string} closing - How it is closed.
+ * @param {boolean} hostDeletes - Whether the host deletes, or the leaf does.
+ * @returns {Promise<object>} The listings.
+ */
+async function listings({ mode, runtime, perm }, folder, names, closing, hostDeletes) {
+	api = await slothlet({
+		base: BASE,
+		mode,
+		runtime,
+		silent: true,
+		...(perm === "on" ? { permissions: { mode: "on", policy: "allow", rules: [] } } : {})
+	});
+	if (folder.mount) await api.slothlet.api.add(...folder.mount);
+	const node = at(api, folder.path);
+	for (const key of names) {
+		if (hostDeletes) delete node[key];
+		else await api.leaves.closer.remove(folder.path, key);
+	}
+	if (hostDeletes) await api.leaves.closer.close(folder.path, closing);
+	else Object[closing](node);
+	const before = { host: Reflect.ownKeys(node).map(String), leaf: await api.leaves.closer.list(folder.path) };
+	await node;
+	const after = { host: Reflect.ownKeys(at(api, folder.path)).map(String), leaf: await api.leaves.closer.list(folder.path) };
+	await api.shutdown();
+	api = null;
+	return { before, after };
+}
+
+describe.each(matrix)("a folder one party deletes from and another closes ($mode, $runtime)", ({ mode, runtime }) => {
+	describe.each(["off", "on"])("permissions %s", (perm) => {
+		describe.each(FOLDERS)("$name", (folder) => {
+			describe.each(CLOSINGS)("%s", (closing) => {
+				describe.each(DIRECTIONS)("$name", ({ hostDeletes }) => {
+					it.each(DELETIONS)("after %s, both list, and the load lists what eager lists", async (...names) => {
+						const config = { mode, runtime, perm };
+						const lazyAnswer = await listings(config, folder, names, closing, hostDeletes);
+						const eagerAnswer = await listings({ ...config, mode: "eager" }, folder, names, closing, hostDeletes);
+						expect(lazyAnswer.after).toEqual(eagerAnswer.after);
+						for (const key of names) expect(lazyAnswer.after.host).not.toContain(key);
+						expect(Array.isArray(lazyAnswer.before.host)).toBe(true);
+						expect(Array.isArray(lazyAnswer.before.leaf)).toBe(true);
+					});
+				});
+			});
+		});
+	});
+});
