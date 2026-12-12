@@ -112,6 +112,7 @@ const {
 	handedCallArguments,
 	resolveSupplier,
 	loadOnStack,
+	runtime_loadingIdentity,
 	ownReceiver,
 	runningOutsideFlow,
 	runtime_captureFrames,
@@ -1629,7 +1630,7 @@ export class LiveContextManager {
 		}
 
 		const suspended = this.#suspendedFor(store);
-		if (SetMethods.size(suspended) === 0) return this.#baselineIdentity(store);
+		if (SetMethods.size(suspended) === 0) return this.#loadingIdentity(store) ?? this.#baselineIdentity(store);
 		// A suspended call's own caller is the one recorded when it entered: the store's caller field is
 		// restored in settle order too, so once calls overlap it can name another call's caller.
 		//
@@ -1670,6 +1671,8 @@ export class LiveContextManager {
 		// inherited caller — never whichever call the field happens to name. While code that runs as no module is
 		// in flight (a module being built at a module's request), a stack holding the instance's code may be that code:
 		// who is calling cannot be told. A stack holding none of it is the host's.
+		const loading = this.#loadingIdentity(store);
+		if (loading !== null) return loading;
 		if (this.#unattributedOnStack(suspended)) return UNATTRIBUTED_IDENTITY;
 		// The walk read the stack to its end and no suspended call placed or named: the answer is the
 		// resting flow. With calls in flight that is the host's only where the stack can say so — a
@@ -1753,6 +1756,20 @@ export class LiveContextManager {
 			ceiling: store.__baselineCeiling ?? undefined,
 			callerCeiling: store.callerCeiling ?? undefined
 		};
+	}
+
+	/**
+	 * The identity of a loading file's own top-level code, which no call runs: the file's module (see
+	 * `runtime_loadingIdentity` in `frame-placement`). The async manager runs a load in a store that names it.
+	 * @param {object} store - Instance context store.
+	 * @returns {{currentWrapper: object, callerWrapper: null, ceiling: object|undefined}|null} The identity, or null for
+	 *   other code.
+	 * @private
+	 */
+	#loadingIdentity(store) {
+		if (SetMethods.size(this.#loads) === 0) return null;
+		const loading = runtime_loadingIdentity(store.slothlet);
+		return loading === null ? null : { currentWrapper: loading.wrapper, callerWrapper: null, ceiling: loading.ceiling };
 	}
 
 	/**

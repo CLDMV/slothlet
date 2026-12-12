@@ -171,7 +171,8 @@ let trustedRootOwn,
 	WAITING_CHAINS,
 	resolveWrapper,
 	snapshotBarrier,
-	definesOnInstance;
+	definesOnInstance,
+	BUILD_WRITES;
 /** The proxy registry's accessors (see `Values.#proxyRegistry`), set when the class is defined. */
 let registeredWrapper, isRegisteredProxy, registerProxy;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
@@ -3334,6 +3335,7 @@ export function ValuesLayer(Base) {
 				});
 				Base.define("is", { wrapper: (value) => value !== null && typeof value === "object" && #brand in value });
 				Base.linkLayer(this, (methods, registered) => {
+					BUILD_WRITES = methods.rules.BUILD_WRITES;
 					definesOnInstance = methods.rules.definesOnInstance;
 					snapshotBarrier = methods.run.snapshotBarrier;
 					realClass = registered;
@@ -3477,7 +3479,7 @@ export function ValuesLayer(Base) {
 			___markAssignedData(value) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
-				if (value === null || typeof value !== "object" || wrapper.____slothlet?.____buildDepth > 0) return;
+				if (value === null || typeof value !== "object" || MapMethods.has(BUILD_WRITES, wrapper)) return;
 				if (util.types.isProxy(value) || resolveWrapper(value) !== null || isTerminalData(value)) return;
 				WeakSetMethods.add(ASSIGNED_DATA, value);
 			}

@@ -1569,7 +1569,10 @@ export class ApiManager extends ComponentBase {
 			// Modules mounted at one point share that point's subtree only, never each other's other mounts.
 			const path = ArrayMethods.join(parts, ".");
 			const sharedHere = (mount) => mount !== "." && mount !== "" && (path === mount || StringMethods.startsWith(path, `${mount}.`));
-			const ownMounts = filterList(ownership.getModuleMounts(moduleID), sharedHere);
+			const ownMounts = filterList(
+				ownership.getModuleMounts(moduleID).length ? ownership.getModuleMounts(moduleID) : [ownedRoot],
+				sharedHere
+			);
 			return ArrayMethods.some(
 				stack,
 				(entry) =>
@@ -1954,6 +1957,8 @@ export class ApiManager extends ComponentBase {
 				// A token the id no longer holds (its module removed, and a reload replaying an add of it) is stale too.
 				return callerWrapper.____slothletInternal.incarnation === this.incarnationOf(callerModuleID) ? endpoint : null;
 			}
+			// A file of a module being mounted for the first time owns what the mount will.
+			if (callerWrapper.____slothletInternal.loadingMount != null) return callerWrapper.____slothletInternal.loadingMount || ".";
 			// The endpoint is recorded when a module is mounted and dropped when it is removed: code of a module
 			// that is no longer mounted (a call still in flight, a function it handed out) owns nothing (#625).
 			return null;
@@ -4191,6 +4196,7 @@ export class ApiManager extends ComponentBase {
 
 		let newApi;
 		try {
+			if (this.slothlet.handlers.ownership) MapMethods.set(this.slothlet.handlers.ownership.pendingMounts, moduleID, effectivePath);
 			newApi = await this.slothlet.builders.builder.buildAPI({
 				dir: dirForBuild,
 				mode: this.____config.mode,

@@ -103,6 +103,7 @@ const {
 	fileNodes,
 	handedLeafFunctions,
 	registerLeafFile,
+	setLoadingLeafMaker,
 	releaseLeafFileRefs,
 	dropLeafFileReferences,
 	pruneDeadLeafRefs,
@@ -814,6 +815,15 @@ function frameworkViewCaller(slothlet) {
  */
 function frameworkWrite(node, write) {
 	return M.framework.write(node, write);
+}
+
+/**
+ * Forwards to the Rules layer's `buildWrite`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function buildWrite(node, write) {
+	return M.framework.buildWrite(node, write);
 }
 
 /**
@@ -2164,7 +2174,8 @@ export function internals(consumer) {
 					return UnifiedWrapper;
 				},
 				resolveWrapper,
-				frameworkWrite
+				frameworkWrite,
+				buildWrite
 			};
 		case "lib/builders/api_builder":
 			return {
@@ -2192,7 +2203,7 @@ export function internals(consumer) {
 				},
 				resolveWrapper,
 				noteRootFile,
-				frameworkWrite
+				buildWrite
 			};
 		case "lib/handlers/api-manager":
 			return {
@@ -2324,3 +2335,22 @@ export {
 	guarded_UnifiedWrapper as UnifiedWrapper,
 	guarded_resolveWrapper as resolveWrapper
 };
+
+setLoadingLeafMaker((slothlet, apiPath, moduleID, filePath) => {
+	const leaf = new UnifiedWrapper(slothlet, {
+		mode: "eager",
+		apiPath,
+		initialImpl: {},
+		isCallable: false,
+		deferChildAdopt: true,
+		exportPath: null,
+		moduleID
+	});
+	// The file is recorded after construction, so making the leaf announces no node of the tree.
+	leaf.____slothletInternal.filePath = filePath;
+	leaf.____slothletInternal.loadingMount = slothlet.handlers.ownership
+		? (MapMethods.get(slothlet.handlers.ownership.pendingMounts, moduleID) ?? null)
+		: null;
+	WeakSetMethods.add(trustedRootOwn.genuineWrappers, leaf);
+	return leaf;
+});

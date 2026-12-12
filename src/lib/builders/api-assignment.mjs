@@ -49,7 +49,7 @@ import {
 } from "#helpers/intrinsics";
 import { ownThen } from "#helpers/promise-context";
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/builders/api-assignment");
-const { resolveWrapper, frameworkWrite } = unifiedWrapperOwn;
+const { resolveWrapper, frameworkWrite, buildWrite } = unifiedWrapperOwn;
 const { markFrameworkInternal } = frameworkInternalsInternals("lib/builders/api-assignment");
 
 /**
@@ -199,6 +199,7 @@ export class ApiAssignment extends ComponentBase {
 	 * @param {string} [options.collisionMode="merge"] - Mode used by the mutateExisting/hot-reload path (Case 1) when syncing two existing wrappers
 	 * @param {string|null} [options.collisionModeOverride=null] - Per-call override (e.g. `api.add()`'s `forceOverwrite`) for the collision-detection branch (Case 2); takes precedence over `config.api.collision.mode[collisionContext]`
 	 * @param {string|null} [options.moduleID=null] - Module id to associate with this assignment, forwarded to `syncWrapper`
+	 * @param {boolean} [options.live=false] - Whether `targetApi` is of a tree already in use (a mount's or a reload's merge) rather than of the one a build composes
 	 * @returns {Promise<boolean>} True if assignment succeeded, false if blocked by collision or other constraint
 	 *
 	 * @description
@@ -254,8 +255,11 @@ export class ApiAssignment extends ComponentBase {
 			// option) so a caller can override ONLY the config-derived collision-detection decision
 			// without also having to supply a `collisionMode` meant for the other branch (#365/#366).
 			collisionModeOverride = null,
-			moduleID = null
+			moduleID = null,
+			live = false
 		} = options;
+		// A build's own write composes the node; one onto a tree already in use is a framework write (see `buildWrite`).
+		const write = live ? frameworkWrite : buildWrite;
 
 		// Get existing value
 		const existing = targetApi[key];
@@ -424,7 +428,7 @@ export class ApiAssignment extends ComponentBase {
 							propKey: key,
 							collisionMode: valueWrapper.____slothletInternal.state.collisionMode
 						});
-						frameworkWrite(targetApi, () => {
+						write(targetApi, () => {
 							targetApi[key] = value;
 						});
 						this.slothlet.debug("api", {
@@ -442,7 +446,7 @@ export class ApiAssignment extends ComponentBase {
 					// For other combinations, fall through to default replacement logic
 				}
 				// Default: Just replace
-				frameworkWrite(targetApi, () => {
+				write(targetApi, () => {
 					targetApi[key] = value;
 				});
 				return true;
@@ -479,7 +483,7 @@ export class ApiAssignment extends ComponentBase {
 						if (isMergeReplace && valueWrapper.____slothletInternal.isCallable) {
 							valueWrapper.____slothletInternal.offSlotCollisionFolder = existingWrapper;
 							existingWrapper.____slothletInternal.needsImmediateChildAdoption = true;
-							frameworkWrite(targetApi, () => {
+							write(targetApi, () => {
 								targetApi[key] = value;
 							});
 							return true;
@@ -558,7 +562,7 @@ export class ApiAssignment extends ComponentBase {
 								ownThen(valueWrapper.___materialize(), undefined, () => {});
 							}
 							// Keep the existing callable on the slot; the merge above finishes the composition.
-							frameworkWrite(targetApi, () => {
+							write(targetApi, () => {
 								targetApi[key] = existing;
 							});
 							return true;
@@ -659,7 +663,7 @@ export class ApiAssignment extends ComponentBase {
 							propKey: key,
 							collisionMode: valueWrapper.____slothletInternal.state.collisionMode
 						});
-						frameworkWrite(targetApi, () => {
+						write(targetApi, () => {
 							targetApi[key] = value;
 						});
 						return true; // Assignment completed
@@ -713,7 +717,7 @@ export class ApiAssignment extends ComponentBase {
 						}
 						// Assign explicitly, as the lazy collision branch above does — a bare false return exits
 						// without anyone performing the assignment.
-						frameworkWrite(targetApi, () => {
+						write(targetApi, () => {
 							targetApi[key] = value;
 						});
 						return true; // The callable holds the slot, carrying both sources' members.
@@ -812,7 +816,7 @@ export class ApiAssignment extends ComponentBase {
 				} else {
 					// Both are plain objects - use Object.assign
 					if (typeof existing === "object" && existing !== null && typeof value === "object" && value !== null) {
-						frameworkWrite(existing, () => Objects.assign(existing, value));
+						write(existing, () => Objects.assign(existing, value));
 						return true;
 					}
 				}
@@ -828,7 +832,7 @@ export class ApiAssignment extends ComponentBase {
 		}
 
 		// Case 4: Direct assignment
-		frameworkWrite(targetApi, () => {
+		write(targetApi, () => {
 			targetApi[key] = value;
 		});
 		return true;
@@ -933,7 +937,7 @@ export class ApiAssignment extends ComponentBase {
 						propKey: key
 					});
 				}
-				await this.assignToApiPath(targetApi, key, sourceValue, { ...assignOptions, moduleID });
+				await this.assignToApiPath(targetApi, key, sourceValue, { ...assignOptions, moduleID, live: true });
 			}
 		}
 

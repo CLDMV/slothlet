@@ -165,6 +165,14 @@ let realClass;
 const FRAMEWORK_WRITES = new Map();
 
 /**
+ * Nodes a build is composing a member onto right now, each with how many such writes are open (see {@link buildWrite}).
+ * Each is in {@link FRAMEWORK_WRITES} too.
+ * @type {Map<UnifiedWrapper|object, number>}
+ * @private
+ */
+const BUILD_WRITES = new Map();
+
+/**
  * The instances' api root proxies ({@link registerRoot}).
  * @type {WeakSet<object>}
  * @private
@@ -243,6 +251,32 @@ function frameworkWrite(node, write) {
 		const open = MapMethods.get(FRAMEWORK_WRITES, wrapper) - 1;
 		if (open > 0) MapMethods.set(FRAMEWORK_WRITES, wrapper, open);
 		else MapMethods.delete(FRAMEWORK_WRITES, wrapper);
+	}
+}
+
+/**
+ * Make one write of a build's own to a node it composes: a framework write (see {@link frameworkWrite}) whose value is
+ * part of what the files build, so the node stores it as given, neither wrapped as a value assigned at runtime is nor
+ * recorded as one a reload keeps. Like it, marked for the synchronous extent of the write alone: a build awaits the
+ * files it loads, and what other code writes meanwhile is that code's.
+ * @param {object} node - The node written: a wrapper proxy or wrapper. Anything else needs no mark.
+ * @param {function(): *} write - The write; synchronous.
+ * @returns {*} What `write` returns.
+ * @internal
+ *
+ * @example
+ * buildWrite(folder, () => { folder[key] = child; });
+ */
+function buildWrite(node, write) {
+	const wrapper = resolveWrapper(node);
+	if (!wrapper) return frameworkWrite(node, write);
+	MapMethods.set(BUILD_WRITES, wrapper, (MapMethods.get(BUILD_WRITES, wrapper) ?? 0) + 1);
+	try {
+		return frameworkWrite(wrapper, write);
+	} finally {
+		const open = MapMethods.get(BUILD_WRITES, wrapper) - 1;
+		if (open > 0) MapMethods.set(BUILD_WRITES, wrapper, open);
+		else MapMethods.delete(BUILD_WRITES, wrapper);
 	}
 }
 
@@ -619,12 +653,7 @@ function placingTrap(wrapper, trap, valueOf) {
 		if (receiverIsForeign(wrapper, args[3])) return FunctionMethods.apply(trap, undefined, args);
 		const prop = args[1];
 		const slothlet = wrapper.____slothlet;
-		if (
-			typeof prop !== "string" ||
-			isFrameworkReservedKey(prop) ||
-			MapMethods.has(FRAMEWORK_WRITES, wrapper) ||
-			slothlet.____buildDepth > 0
-		)
+		if (typeof prop !== "string" || isFrameworkReservedKey(prop) || MapMethods.has(FRAMEWORK_WRITES, wrapper))
 			return FunctionMethods.apply(trap, undefined, args);
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
@@ -1649,7 +1678,7 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
  * @internal
  */
 function assertRootChange(slothlet, prop) {
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
 	assertOwnedWriteAt(rootGate(slothlet), typeof prop === "string" ? [prop] : []);
 	if (!SetMethods.has(SELF_FRAMEWORK_ROOTS, prop)) return;
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
@@ -2113,7 +2142,7 @@ function shellValue(wrapper, prop) {
  */
 function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
 	if (resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return;
 	// A definition the object cannot take: thrown as the language's `TypeError`, coded and translated.
@@ -2482,6 +2511,7 @@ export function RulesLayer(Base) {
 			static {
 				Base.define("rules", {
 					FRAMEWORK_WRITES,
+					BUILD_WRITES,
 					ROOT_PROXIES,
 					refuseEndedAccess,
 					registerRunView,
@@ -2531,7 +2561,7 @@ export function RulesLayer(Base) {
 					CONTEXT_HOST_VALUES,
 					CONTEXT_WRITERS
 				});
-				Base.define("framework", { write: frameworkWrite, viewOf: frameworkViewOf, viewCaller: frameworkViewCaller });
+				Base.define("framework", { write: frameworkWrite, buildWrite, viewOf: frameworkViewOf, viewCaller: frameworkViewCaller });
 				Base.define("access", { identity: accessIdentity, entry: accessEntry });
 				Base.define("read", {
 					withAccess: readWithAccess,
