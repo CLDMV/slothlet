@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:23:19-08:00 (1796984599)
+ *	@Last modified time: 2026-12-11T18:56:43-08:00 (1797044203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -88,6 +88,33 @@ describe.each(getMatrixConfigs({}))("a member written onto the api root (#1285) 
 	it("a member that is not a function under the symbol is listed, and no display hook stands in for it", () => {
 		api.o3 = { [util.inspect.custom]: 42, b: 1 };
 		expect(util.inspect(api.o3)).toBe(util.inspect({ [util.inspect.custom]: 42, b: 1 }));
+	});
+
+	it("a hook written onto the node after the write decides how it prints, as plain JS answers it", () => {
+		api.o2 = { a: 1 };
+		api.o2[util.inspect.custom] = () => "Y";
+		expect(util.inspect(api.o2)).toBe("Y");
+	});
+
+	it("a hook a prototype set on the written object supplies decides how it prints, as plain JS answers it", () => {
+		const proto = { [util.inspect.custom]: () => "P" };
+		const plain = Object.setPrototypeOf({ a: 1 }, proto);
+		api.o2 = { a: 1 };
+		Object.setPrototypeOf(api.o2, proto);
+		expect(util.inspect(api.o2)).toBe(util.inspect(plain));
+		expect(util.inspect(api.o2)).toBe("P");
+	});
+
+	it.each([
+		["frozen", Object.freeze],
+		["sealed", Object.seal],
+		["made non-extensible", Object.preventExtensions]
+	])("the written object %s still prints as its hook answers, as plain JS does", (_label, close) => {
+		const plain = close({ a: 1, [util.inspect.custom]: () => "Y" });
+		api.o2 = { a: 1, [util.inspect.custom]: () => "Y" };
+		close(api.o2);
+		expect(util.inspect(api.o2)).toBe(util.inspect(plain));
+		expect(util.inspect(api.o2)).toBe("Y");
 	});
 
 	it("the same object written into a loaded node's data keeps its hook, as it did before", async () => {

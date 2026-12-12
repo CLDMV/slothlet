@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:37:28-08:00 (1797043048)
+ *	@Last modified time: 2026-12-11T18:45:13-08:00 (1797043513)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4727,9 +4727,11 @@ export function TrapsLayer(Base) {
 							// The framework's own inspect hook is no member of the value's, and it is never an own key of a
 							// closed surface: a closed node lists, describes and renders exactly what the value does (#1166).
 							// A hook the module defined itself is the value's own, and stays, fixed as a member is.
+							// A hook the node's value holds under the symbol is that member (#1285): it takes the framework's place
+							// on the shell, fixed as any member is, so the closed node still prints as the value's hook answers.
 							if (key === util.inspect.custom && WeakSetMethods.has(INSPECT_HOOKS, Reflect.getOwnPropertyDescriptor(target, key)?.value)) {
 								Reflect.deleteProperty(target, key);
-								continue;
+								if (!wrapper.___hasOwnSymbolMember(key)) continue;
 							}
 							const descriptor = getOwnPropertyDescriptorTrap(target, key, false) ?? Reflect.getOwnPropertyDescriptor(target, key);
 							if (!descriptor) continue;
