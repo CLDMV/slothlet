@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T01:49:31-08:00 (1796982571)
+ *	@Last modified time: 2026-12-11T18:00:43-08:00 (1797040843)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,9 @@
  * is a bare `TypeError` reading exports off a value that is no object (a `then` that resolved with a primitive),
  * or a load that silently succeeds with the module's `then`'s own value as the exports. The lazy rows await the
  * node and assert the same refusal. The data row pins the boundary: a `then` holding data loads and reads back.
+ * The remaining rows take the other routes a file is loaded by: an `api.slothlet.api.add` of the folder or of the
+ * file, a reload (by moduleID, and a full reload of the base) after the file on disk gained a callable `then`, and
+ * the browser loader (a `loader.files` list) in eager and lazy mode.
  * @module tests/vitests/suites/modules/module-then-export-refusal
  */
 
@@ -35,6 +38,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { generateManifest } from "#helpers/generate-manifest";
 
 const ROOT = path.join(process.cwd(), "tmp", "module-then-export-refusal");
 const BASE = path.join(ROOT, "api");
@@ -64,6 +68,40 @@ function beforeAllWrite() {
 	);
 	// A `then` holding data: an ordinary export, never a thenable.
 	writeFileSync(path.join(BASE, "thendata", "m.mjs"), ["export const then = 1;", "export const k = 2;"].join("\n"));
+}
+
+/** The source of a file whose `then` resolves the import with a primitive. */
+const THEN_SOURCE = ["export function then(resolve) {", "\tresolve(42);", "}", "export const k = 1;"].join("\n");
+
+/**
+ * The error a call rejects with, or `undefined` when it settles.
+ * @param {() => Promise<unknown>} run - The call.
+ * @returns {Promise<any>} The error, if any.
+ */
+async function rejection(run) {
+	try {
+		await run();
+	} catch (caught) {
+		return caught;
+	}
+	return undefined;
+}
+
+/**
+ * Write a fresh folder for one reload row: a base holding `b.mjs` and a mount folder holding `p.mjs`.
+ * @param {string} name - The row's folder name.
+ * @returns {{ base: string, plug: string, baseFile: string, plugFile: string }} The paths.
+ */
+function reloadFixture(name) {
+	const dir = path.join(ROOT, "reload", name);
+	rmSync(dir, { recursive: true, force: true });
+	mkdirSync(path.join(dir, "base"), { recursive: true });
+	mkdirSync(path.join(dir, "plug"), { recursive: true });
+	const baseFile = path.join(dir, "base", "b.mjs");
+	const plugFile = path.join(dir, "plug", "p.mjs");
+	writeFileSync(baseFile, "export const k = 1;\n");
+	writeFileSync(plugFile, "export const k = 1;\n");
+	return { base: path.join(dir, "base"), plug: path.join(dir, "plug"), baseFile, plugFile };
 }
 
 afterAll(() => {
@@ -137,5 +175,83 @@ describe.each(["async", "live"])("a module exporting a callable then is refused 
 		} finally {
 			await api.slothlet.shutdown();
 		}
+	});
+	describe.each(["eager", "lazy"])("other load routes > %s", (mode) => {
+		it("an api.add of the folder refuses the module with MODULE_THENABLE_EXPORT", async () => {
+			const api = await slothlet({ base: path.join(BASE, "thendata"), mode, runtime, silent: true });
+			try {
+				const error = await rejection(async () => {
+					await api.slothlet.api.add("added", path.join(BASE, "thenres"));
+					await api.added.m;
+				});
+				expect(error?.code).toBe("MODULE_THENABLE_EXPORT");
+				expect(String(error?.message)).toContain("thenres");
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+
+		it("an api.add of the file refuses it with MODULE_THENABLE_EXPORT", async () => {
+			const api = await slothlet({ base: path.join(BASE, "thendata"), mode, runtime, silent: true });
+			try {
+				const error = await rejection(async () => {
+					await api.slothlet.api.add("added", path.join(BASE, "thenobj", "m.mjs"));
+					await api.added;
+				});
+				expect(error?.code).toBe("MODULE_THENABLE_EXPORT");
+				expect(String(error?.message)).toContain("thenobj");
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+
+		it("a reload by moduleID refuses a mounted file that gained a callable then", async () => {
+			const fixture = reloadFixture(`id-${runtime}-${mode}`);
+			const api = await slothlet({ base: fixture.base, mode, runtime, silent: true });
+			try {
+				await api.slothlet.api.add("plug", fixture.plug, { id: "plug-id" });
+				expect(await api.plug.p.k).toBe(1);
+				writeFileSync(fixture.plugFile, THEN_SOURCE);
+				const error = await rejection(async () => {
+					await api.slothlet.api.reload("plug-id");
+					await api.plug.p;
+				});
+				expect(error?.code).toBe("MODULE_THENABLE_EXPORT");
+				expect(String(error?.message)).toContain("p.mjs");
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+
+		it("a full reload refuses a base file that gained a callable then", async () => {
+			const fixture = reloadFixture(`full-${runtime}-${mode}`);
+			const api = await slothlet({ base: fixture.base, mode, runtime, silent: true });
+			try {
+				expect(await api.b.k).toBe(1);
+				writeFileSync(fixture.baseFile, THEN_SOURCE);
+				const error = await rejection(async () => {
+					await api.slothlet.api.reload();
+					await api.b;
+				});
+				expect(error?.code).toBe("MODULE_THENABLE_EXPORT");
+				expect(String(error?.message)).toContain("b.mjs");
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+
+		it("the browser loader refuses the module with MODULE_THENABLE_EXPORT", async () => {
+			const base = path.join(BASE, "thenres");
+			const manifest = await generateManifest(base);
+			let api;
+			const error = await rejection(async () => {
+				api = await slothlet({ base, mode, runtime, silent: true, loader: { files: manifest } });
+				await api.m;
+			});
+			if (api) await api.slothlet.shutdown();
+			expect(error?.code).toBe("MODULE_THENABLE_EXPORT");
+			// A browser file is named by its path in the file list, relative to the base.
+			expect(String(error?.message)).toContain("m.mjs");
+		});
 	});
 });
