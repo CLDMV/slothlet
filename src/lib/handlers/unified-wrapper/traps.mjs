@@ -827,12 +827,14 @@ function defineOnSealedShell(wrapper, target, prop, descriptor) {
  * module the node belongs to. A data descriptor is returned as it is.
  * @param {object} wrapper - The node's wrapper.
  * @param {PropertyDescriptor|undefined} descriptor - The impl's descriptor.
+ * @param {PropertyKey} prop - The member's key, which the adopted getter holds for its read gate (see
+ *   {@link adoptAccessor}).
  * @returns {PropertyDescriptor|undefined} The descriptor to report.
  * @private
  */
-function describeImplMember(wrapper, descriptor) {
+function describeImplMember(wrapper, descriptor, prop) {
 	if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) return descriptor;
-	const adopted = adoptAccessor(wrapper, descriptor);
+	const adopted = adoptAccessor(wrapper, descriptor, prop);
 	return { __proto__: null, ...descriptor, get: adopted.get, set: adopted.set };
 }
 
@@ -1466,12 +1468,14 @@ function adoptObjectIntegrity(wrapper) {
  * reads it. A data descriptor, or a partial one changing only attributes, is returned as it is.
  * @param {object} wrapper - The node's wrapper.
  * @param {PropertyDescriptor} descriptor - The descriptor being defined.
+ * @param {PropertyKey} prop - The member's key, which the adopted getter holds for its read gate (see
+ *   {@link adoptAccessor}).
  * @returns {PropertyDescriptor} The descriptor to define.
  * @private
  */
-function adoptDefinedAccessor(wrapper, descriptor) {
+function adoptDefinedAccessor(wrapper, descriptor, prop) {
 	if (typeof descriptor?.get !== "function" && typeof descriptor?.set !== "function") return descriptor;
-	const adopted = adoptAccessor(wrapper, descriptor);
+	const adopted = adoptAccessor(wrapper, descriptor, prop);
 	const result = { ...descriptor };
 	if ("get" in descriptor) result.get = adopted.get ?? descriptor.get;
 	if ("set" in descriptor) result.set = adopted.set ?? descriptor.set;
@@ -3843,7 +3847,7 @@ export function TrapsLayer(Base) {
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
-						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
+						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor, prop));
 					}
 
 					return undefined;
@@ -5162,7 +5166,7 @@ export function TrapsLayer(Base) {
 							// changes them as it would on the object, a value going through the node's own write.
 							if (!Reflect.isExtensible(target)) return defineOnSealedShell(wrapper, target, prop, descriptor);
 							// An accessor defined at runtime runs as the node's module, as an exported one does (#597).
-							descriptor = adoptDefinedAccessor(wrapper, descriptor);
+							descriptor = adoptDefinedAccessor(wrapper, descriptor, prop);
 							// An array member defines on its current array (#602), unless the position lies past a read-only length.
 							if (Arrays.isArray(target)) return isPastFixedLength(target, prop) ? false : definePropertyTrap(target, prop, descriptor);
 							const internal = wrapper.____slothletInternal;

@@ -141,7 +141,7 @@ let realClass;
 function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
-		...adoptAccessor(wrapper, accessor),
+		...adoptAccessor(wrapper, accessor, key),
 		enumerable,
 		configurable: true
 	});
@@ -174,24 +174,30 @@ function runAsReceiver(wrapper, receiver, nodeOf) {
  * adoption's is kept, and a half that is not a function is left out.
  * @param {object} wrapper - The wrapper to hold the member.
  * @param {{get?: Function, set?: Function}} accessor - The module's own getter and setter.
+ * @param {PropertyKey} key - The member's key: the adopted getter runs its read gate at the member's own path, so a
+ *   rule on the getter's own member refuses the getter before it runs, whatever it would return (see
+ *   {@link ___runAccessor}). One function can be the getter of two members, so the adoption is per member.
  * @returns {{get: Function|undefined, set: Function|undefined}} The adopted halves.
  * @private
  *
  * @example
- * Object.defineProperty(wrapper, "total", { ...adoptAccessor(wrapper, descriptor), enumerable: true });
+ * Object.defineProperty(wrapper, "total", { ...adoptAccessor(wrapper, descriptor, "total"), enumerable: true });
  */
-function adoptAccessor(wrapper, { get, set }) {
+function adoptAccessor(wrapper, { get, set }, key) {
 	const node = () => wrapper.____slothletInternal.proxy ?? wrapper;
 	let cache = WeakMapMethods.get(ADOPTIONS, wrapper);
 	if (!cache) WeakMapMethods.set(ADOPTIONS, wrapper, (cache = { get: new WeakMap(), set: new WeakMap() }));
-	// The same half of the same accessor is adopted once per node, so describing it twice gives the same function.
+	// The same half of the same accessor is adopted once per node and member, so describing it twice gives the same
+	// function, and the same half held by two members is adopted for each with its own key.
 	const adopt = (half, kind, make) => {
 		if (typeof half !== "function") return undefined;
 		if (WeakMapMethods.has(ADOPTED_ACCESSORS, half)) return half;
-		let adopted = WeakMapMethods.get(cache[kind], half);
+		let perMember = WeakMapMethods.get(cache[kind], half);
+		if (!perMember) WeakMapMethods.set(cache[kind], half, (perMember = new Map()));
+		let adopted = MapMethods.get(perMember, key);
 		if (!adopted) {
 			adopted = make(half);
-			WeakMapMethods.set(cache[kind], half, adopted);
+			MapMethods.set(perMember, key, adopted);
 			WeakMapMethods.set(ADOPTED_ACCESSORS, adopted, half);
 		}
 		return adopted;
@@ -207,7 +213,7 @@ function adoptAccessor(wrapper, { get, set }) {
 			(original) =>
 				function () {
 					const receiver = this;
-					return wrapper.___runAccessor(original, runAsReceiver(wrapper, receiver, node), [], false);
+					return wrapper.___runAccessor(original, runAsReceiver(wrapper, receiver, node), [], false, key);
 				}
 		),
 		set: adopt(

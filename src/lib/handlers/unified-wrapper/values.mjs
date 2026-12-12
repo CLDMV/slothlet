@@ -2543,6 +2543,9 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as
 	// `JSON.stringify` and `toJSON` do. Its description is still given, and running the getter it holds is refused.
+	// What the getter answers is held to the same path's rules once it is in the reader's hands: a view of an answer
+	// that is an object or a function answers a read, a listing, a description, a call or a construction of it as the
+	// read gate at the getter's own member does (see selfMemberView).
 	const isAccessor = listing && !("value" in desc) && typeof desc.get === "function";
 	// A lazy folder that has not loaded holds nothing yet, and is no data: it is listed and described as the folder it
 	// is once loaded, whatever the rules on its path say. What it holds is gated when it is read.

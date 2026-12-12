@@ -1318,6 +1318,29 @@ function pinnedCodeMember(gate, value) {
 const DATA_NODE_IMPLS = new WeakMap();
 
 /**
+ * What a getter returned, when the answer is an object or a function: a view of such an answer holds its reader to the
+ * rules at the getter's own member, as reading the answer through `self` is (see {@link selfMemberView}).
+ * @type {WeakSet<object|Function>}
+ * @private
+ */
+const GETTER_RESULTS = new WeakSet();
+
+/**
+ * Mark what a getter returned, when the answer is an object or a function: a view of it holds its reader to the rules
+ * at the getter's own member (see {@link selfMemberView}), as the read of the getter's answer through `self` is.
+ * @param {string|symbol|undefined} key - The member's key the getter ran for; undefined for a setter's run and every
+ *   other use.
+ * @param {*} made - What the getter returned.
+ * @returns {*} What it returned.
+ * @private
+ */
+function markGetterResult(key, made) {
+	if (key === undefined || made === null || (typeof made !== "object" && typeof made !== "function")) return made;
+	WeakSetMethods.add(GETTER_RESULTS, made);
+	return made;
+}
+
+/**
  * Run an operation on a wrapper's impl — a key check, a description, a listing — as the module the node belongs to
  * when the impl is a module's own Proxy, whose traps are that module's code (#597); otherwise as it is.
  * @template T
@@ -2538,7 +2561,8 @@ export function RulesLayer(Base) {
 					gateDecision: readGateDecision,
 					gateFor: readGateFor,
 					onBehalf: readOnBehalf,
-					asReader: readAsReader
+					asReader: readAsReader,
+					getterResults: GETTER_RESULTS
 				});
 				Base.define("impl", { default: implDefault });
 				Base.define("has", { ownMember: hasOwnMember });
@@ -2657,11 +2681,17 @@ export function RulesLayer(Base) {
 			 * @param {*} thisArg - Its receiver.
 			 * @param {Array<*>} args - Its arguments.
 			 * @param {boolean} [attribute=true] - Hand what it returns back as the module's (see {@link attributeResult}).
+			 * @param {PropertyKey} [key] - The member's key, for a getter's run: a getter's run is also a read of the member it
+			 *   belongs to, so the reader has to be allowed the read at the member's own path as the read gate answers it,
+			 *   whatever the getter would return — a rule on the getter's own member protects what it returns, and a refused
+			 *   getter does not run at all. Only a getter's run is held to the read; a setter's write is decided by the write
+			 *   gate.
 			 * @returns {*} What it returned.
-			 * @throws {SlothletError} PERMISSION_DENIED when who is reading cannot be told.
+			 * @throws {SlothletError} PERMISSION_DENIED when who is reading cannot be told, or the rules deny the reader the
+			 *   member.
 			 * @private
 			 */
-			___runAccessor(accessor, thisArg, args, attribute = true) {
+			___runAccessor(accessor, thisArg, args, attribute = true, key) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const contextManager = wrapper.____slothlet.contextManager;
@@ -2689,9 +2719,20 @@ export function RulesLayer(Base) {
 				// `self` is checked (a reader completed on behalf of is checked as that reader).
 				if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
 				else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
+				// A rule on the getter's own member protects what it returns: the read at the member's own path is answered as
+				// the read gate answers it, before the module's code runs, so nothing the getter would return is reached.
+				if (key !== undefined) {
+					const memberPath = memberPathOf(wrapper, key);
+					const decision = accessorReader?.currentWrapper
+						? readGateDecision(wrapper, memberPath, accessorReader, kept)
+						: readGateDecision(wrapper, memberPath, undefined, kept);
+					if (!decision.allowed)
+						throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(memberPath) });
+				}
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
-				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
-				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+				if (wrapper.____slothlet._borrowers !== 0)
+					return markGetterResult(key, treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true));
+				return markGetterResult(key, runAsMaker(wrapper, accessor, thisArg, args, attribute, true));
 			}
 
 			/**
@@ -2803,8 +2844,9 @@ export function RulesLayer(Base) {
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
-							// read hands one out, never attributed to the node as a call's result is.
-							wrapper.___runAccessor(accessor.descriptor.get, outer ?? accessor.receiver, [], false)
+							// read hands one out, never attributed to the node as a call's result is. The member's key rides along,
+							// so the run is held to the read at the member's own path.
+							wrapper.___runAccessor(accessor.descriptor.get, outer ?? accessor.receiver, [], false, prop)
 						: undefined;
 				// A run's view of the object the node holds (a node of a run's own tree) is the framework's, not the module's:
 				// the receiver rides through it as through the object itself.
