@@ -28,6 +28,7 @@ import { internals as brandRecordInternals } from "#handlers/unified-wrapper/bra
 import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
+	concatLists,
 	listPush,
 	Map,
 	MapMethods,
@@ -983,7 +984,24 @@ function rootAssign(slothlet, target, prop, value) {
  * @internal
  */
 function rootListing(slothlet, target, keys) {
-	if (!readsGated(slothlet)) return keys;
+	// A key the target holds fixed — a hook defined non-configurably on it (#1382) — is listed whatever the reader
+	// may: the language requires the listing to include it, and the api's own keys do not carry it, the target holds
+	// it alone.
+	const fixedKeys = [];
+	for (let ofIndex = 0, ofList = Reflect.ownKeys(target); ofIndex < ofList.length; ofIndex++) {
+		const key = ofList[ofIndex];
+		let known = false;
+		for (let index = 0; index < keys.length; index++) {
+			if (keys[index] === key) {
+				known = true;
+				break;
+			}
+		}
+		if (known) continue;
+		const fixed = Reflect.getOwnPropertyDescriptor(target, key);
+		if (fixed && !fixed.configurable) listPush(fixedKeys, key);
+	}
+	if (!readsGated(slothlet)) return concatLists(keys, fixedKeys);
 	const gate = rootGate(slothlet);
 	// The reader is the same for every key of one listing, so it is resolved once.
 	const host = isHostRead(gate);
@@ -997,7 +1015,7 @@ function rootListing(slothlet, target, keys) {
 		const fixed = Reflect.getOwnPropertyDescriptor(target, key);
 		if ((fixed && !fixed.configurable) || !isReadRedacted(gate, key, null, null, true)) listPush(listed, key);
 	}
-	return listed;
+	return concatLists(listed, fixedKeys);
 }
 
 /**
