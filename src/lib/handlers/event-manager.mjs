@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:37-08:00 (1795869037)
+ *	@Last modified time: 2026-12-12T04:22:09-08:00 (1797078129)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -814,11 +814,11 @@ export class EventManager extends ComponentBase {
 			throw new this.SlothletError("INVALID_ARGUMENT", { argument: "event", expected: "a non-empty string", received: typeof event });
 		}
 		if (subscriberPath !== null && typeof subscriberPath !== "string") {
-			throw new this.SlothletError("INVALID_ARGUMENT", {
-				argument: "subscriberPath",
-				expected: "a string or null",
-				received: typeof subscriberPath
-			});
+			throw new this.SlothletError(
+				"INVALID_ARGUMENT",
+				{ argument: "subscriberPath", expected: "a string or null", received: typeof subscriberPath },
+				{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+			);
 		}
 		const pm = this.#permissions;
 		// No permission manager → ungated (full payload), matching #levelFor and on().

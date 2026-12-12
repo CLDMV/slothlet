@@ -144,7 +144,7 @@ function ruleTargetTable(entries) {
  */
 function codesTable(codes) {
 	const renamed = Object.entries(codes.renamed).map(([from, to]) => [code(from), code(to)]);
-	const removed = (codes.removed ?? []).map((c) => [code(c)]);
+	const removed = (codes.removed ?? []).map((c) => [code(typeof c === "string" ? c : c.code)]);
 	return [table(["v3 code", "v4 code"], renamed), "", "Codes that no longer exist:", "", table(["Removed code"], removed)].join("\n");
 }
 

@@ -110,7 +110,11 @@
 		"V3_CONFIG_DEPRECATED",
 		"CONFIG_SCAN_HIDDEN_FOLDERS_DEPRECATED",
 		"WARN_SUPPRESS_FIX_ACTIVE",
-		"MODULE_MANIFEST_NOT_FOUND"
+		"MODULE_MANIFEST_NOT_FOUND",
+		{
+			"code": "CHAIN_NOT_CALLABLE",
+			"note": "No longer thrown: a call on a member that is not callable, taken through an unloaded folder, now answers the language's TypeError, as eager does (no code)."
+		}
 	],
 	"kept": [
 		"INVALID_CONFIG",
@@ -193,7 +197,6 @@
 		"LAZY_WRITE_REFUSED",
 		"CHAIN_ACCESS_UNDEFINED",
 		"CHAIN_MATERIALIZE_FAILED",
-		"CHAIN_NOT_CALLABLE",
 		"ROUTINE_FAILED",
 		"RESTART_REFERENCE_UNRESOLVED",
 		"MODULE_MANIFEST_INVALID",

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:18-08:00 (1795869198)
+ *	@Last modified time: 2026-12-12T04:26:15-08:00 (1797078375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -249,6 +249,11 @@ function findHintAdjacencyIssues(translations, automaticHints, usedCodes) {
 			// base-less hint is a dead orphan: its `HINT_${code}` is only reachable
 			// when `code` is thrown, and an un-thrown code has no translation.
 			if (automaticHints && automaticHints.has(key)) continue;
+			// ...or if the hint key itself is referenced in src/ or tests/ — selected
+			// explicitly by its full key, not via the `HINT_${code}` fallback, so it is
+			// reachable by construction (the argument-shape hint a throw site picks,
+			// #1358).
+			if (usedCodes && usedCodes.has(key)) continue;
 			// ...or if the base code is referenced anywhere in src/ or tests/ — then the
 			// hint is reachable via detectHint's `HINT_${code}` fallback when that code
 			// is thrown (scanning tests/ too avoids flagging a hint a test depends on).

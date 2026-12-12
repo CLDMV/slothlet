@@ -141,19 +141,22 @@ const isThenable = (value) =>
  * @param {object} thenable - A thenable that is not a native Promise.
  * @param {function(*): *} onFulfilled - Maps its value; a throw rejects the result.
  * @param {function(*): *} onRejected - Handles its rejection; returning recovers, a throw rejects the result.
+ * @param {function(*): *} [then] - The thenable's `then`, read where the call's thenability was decided (#1341).
+ *   Handed in by the apply trap, so a `then` getter runs once per await, as plain JS runs it; when omitted, the
+ *   thenable's `then` is read here, as every caller without it always did.
  * @returns {object} What its `then` returned when that is a thenable (of its own kind, for one that returns its
  *   kind), otherwise a native Promise settled with the reactions' outcome.
  * @public
  *
  * @description
- * Its `then` is called once, with two functions, as `await` calls it. The first call of either settles it;
- * a later call, or a throw from `then` after it, is ignored. A throw from `then` before either is called is
- * handled as a rejection. Neither function throws back into its `then`: a hand-written `then` may call one
- * later from its own code, such as a timer, where a throw would surface as an uncaught exception. Each
- * returns the reaction's value, or the rejected result when the reaction threw, so a `then` that builds on
- * the return value still sees the outcome.
+ * Its `then` is called once, with two functions, as `await` calls it — with the thenable as `this`, handed in or
+ * read here. The first call of either settles it; a later call, or a throw from `then` after it, is ignored. A
+ * throw from `then` before either is called is handled as a rejection. Neither function throws back into its
+ * `then`: a hand-written `then` may call one later from its own code, such as a timer, where a throw would
+ * surface as an uncaught exception. Each returns the reaction's value, or the rejected result when the reaction
+ * threw, so a `then` that builds on the return value still sees the outcome.
  */
-export function settleThenable(thenable, onFulfilled, onRejected) {
+export function settleThenable(thenable, onFulfilled, onRejected, then) {
 	let settled = false;
 	let settle;
 	const adopted = new Promise((resolve, reject) => (settle = { resolve, reject }));
@@ -178,7 +181,11 @@ export function settleThenable(thenable, onFulfilled, onRejected) {
 	};
 	let observed;
 	try {
-		observed = thenable.then(
+		// The handed-in `then` is the one the thenability check read (#1341): calling it here keeps the read count at
+		// plain JS's one per await. Without one, the thenable's `then` is read here, as always.
+		observed = FunctionMethods.call(
+			then ?? thenable.then,
+			thenable,
 			(value) => react(onFulfilled, value),
 			(error) => react(onRejected, error)
 		);
@@ -1701,6 +1708,9 @@ export class HookManager extends ComponentBase {
 	 * @param {function(*): *} onFulfilled - Maps its value; a throw rejects the result (it records its own failure).
 	 * @param {function(*): void} record - Records a rejection as this stage's.
 	 * @param {function(): void} onUnviewable - Called when the result's rejections cannot be recorded on their way out.
+	 * @param {function(*): *} [then] - The thenable's `then`, read where the call's result was checked (#1341);
+	 *   handed in by the hooked pipeline so the getter runs once. When omitted, the thenable's `then` is read here,
+	 *   as every caller without it always did.
 	 * @returns {object} The result, as {@link settleThenable} gives it, with its rejections recorded.
 	 * @public
 	 *
@@ -1710,7 +1720,7 @@ export class HookManager extends ComponentBase {
 	 * its rejection recorded on the way out, and one of its own kind is handed on as a recording view (see
 	 * {@link HookManager#recordRejections}).
 	 */
-	observeThenable(thenable, onFulfilled, record, onUnviewable) {
+	observeThenable(thenable, onFulfilled, record, onUnviewable, then) {
 		const fail = (error) => {
 			record(error);
 			throw error;
@@ -1721,7 +1731,9 @@ export class HookManager extends ComponentBase {
 			const then = thenable.then;
 			return ownDerive(thenable, onFulfilled, fail, (source, fulfilled, rejected) => ownReaction(then, source, fulfilled, rejected));
 		}
-		const observed = settleThenable(thenable, onFulfilled, fail);
+		// The handed-in `then` is the one the call's result was checked with (#1341): reacting through it keeps the
+		// read count at one, with the thenable as the receiver, as always.
+		const observed = settleThenable(thenable, onFulfilled, fail, then);
 		if (inheritsFrom(observed, Promise)) return observed.then(undefined, fail);
 		return this.recordRejections(observed, record, onUnviewable);
 	}
