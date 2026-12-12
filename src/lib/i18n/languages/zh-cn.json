@@ -363,8 +363,6 @@
 		"HINT_CHAIN_ACCESS_UNDEFINED": "方法链中的某个属性在到达目标前解析为 undefined。检查链中每个中间属性是否为有效的 API 路径。",
 		"CHAIN_MATERIALIZE_FAILED": "在遍历 '{path}.{chain}' 时无法 materialize '{prop}'。",
 		"HINT_CHAIN_MATERIALIZE_FAILED": "此路径的 lazy API 模块加载失败。检查模块文件是否存在并导出有效的值。",
-		"CHAIN_NOT_CALLABLE": "'{path}.{chain}' 不是可调用的或不存在。",
-		"HINT_CHAIN_NOT_CALLABLE": "链式属性解析为非函数值。确保 API 路径指向函数，或检查模块是否导出了期望的函数。",
 		"LAZY_SUBCLASS_BEFORE_LOAD": "'{path}' 在加载之前无法被继承。",
 		"HINT_LAZY_SUBCLASS_BEFORE_LOAD": "请先等待该节点 (await api.{path}) 并继承其结果，或以 eager 模式加载。",
 		"LAZY_WRITE_REFUSED": "在 '{path}' 加载前进行的更改 ({operation}) 在加载后被拒绝：{error}",

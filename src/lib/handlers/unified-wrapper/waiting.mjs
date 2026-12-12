@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:09:57-08:00 (1797052197)
+ *	@Last modified time: 2026-12-11T21:45:53-08:00 (1797054353)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -78,6 +78,7 @@ import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-s
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+import { nodeExpression } from "#handlers/unified-wrapper/rules";
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { registryKind, enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/waiting");
@@ -1981,6 +1982,9 @@ export function WaitingLayer(Base) {
 						invoke = (fn, self) => Reflect.apply(fn, self, args),
 						___entry = null
 					) {
+						// A construction's application is made with the AS_CONSTRUCT-marked invoke (see `construct`): read
+						// here, before the queued call's own wrapper replaces `invoke` and would drop the marker.
+						const ___asConstructCall = invoke[AS_CONSTRUCT] === true;
 						try {
 							const ___handBack = (value) => handBack(value, () => ___cell.outer);
 							// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
@@ -2509,19 +2513,11 @@ export function WaitingLayer(Base) {
 								return undefined;
 							}
 
-							// If current is undefined/null after traversing the chain, throw an error
-							// The property doesn't exist after materialization
-							if (current === undefined || current === null) {
-								throw new wrapper.____slothlet.SlothletError("CHAIN_NOT_CALLABLE", {
-									path: chainPath,
-									chain
-								});
-							}
-
-							throw new wrapper.____slothlet.SlothletError("CHAIN_NOT_CALLABLE", {
-								path: chainPath,
-								chain
-							});
+							// A chain whose end is not callable after the load — the member does not exist, or it is not a
+							// function — answers what eager answers for the same call: the engine's TypeError, named for the
+							// chain's path as the restart-forward answer is (#1303, #1333). A construction of the chain end
+							// names a constructor's absence, as eager's `new` does.
+							throwForwardNotCallable(() => nodeExpression(wrapper, propChain), ___asConstructCall);
 						} finally {
 							// A body that comes back without running the chain's end (a chain that reaches no callable, a refused
 							// caller) settles its entry here; one that ran it was settled by its invoke. The registration with

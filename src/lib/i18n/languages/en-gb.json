@@ -363,8 +363,6 @@
 		"HINT_CHAIN_ACCESS_UNDEFINED": "A property in the method chain resolved to undefined before reaching the target. Check that every intermediate property in the chain is a valid API path.",
 		"CHAIN_MATERIALIZE_FAILED": "Failed to materialize '{prop}' while traversing '{path}.{chain}'.",
 		"HINT_CHAIN_MATERIALIZE_FAILED": "The lazy API module at this path failed to load. Check that the module file exists and exports valid values.",
-		"CHAIN_NOT_CALLABLE": "'{path}.{chain}' is not callable or does not exist.",
-		"HINT_CHAIN_NOT_CALLABLE": "The chained property resolved to a non-function value. Ensure the API path refers to a function, or check that the module exports the expected function.",
 		"LAZY_SUBCLASS_BEFORE_LOAD": "'{path}' cannot be subclassed before it has loaded.",
 		"HINT_LAZY_SUBCLASS_BEFORE_LOAD": "Await the node first (await api.{path}) and extend what it resolves to, or load it with eager mode.",
 		"LAZY_WRITE_REFUSED": "A change ({operation}) made on '{path}' before it loaded was refused once it loaded: {error}",

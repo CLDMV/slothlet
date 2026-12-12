@@ -363,8 +363,6 @@
 		"HINT_CHAIN_ACCESS_UNDEFINED": "메서드 체인의 속성이 대상에 도달하기 전에 undefined로 확인되었습니다. 체인의 모든 중간 속성이 유효한 API 경로인지 확인하십시오.",
 		"CHAIN_MATERIALIZE_FAILED": "'{path}.{chain}'을(를) 탐색하는 동안 '{prop}' 구체화에 실패했습니다.",
 		"HINT_CHAIN_MATERIALIZE_FAILED": "이 경로의 지연 API 모듈 로드에 실패했습니다. 모듈 파일이 존재하고 유효한 값을 내보내는지 확인하십시오.",
-		"CHAIN_NOT_CALLABLE": "'{path}.{chain}' 호출이 불가능하거나 존재하지 않습니다.",
-		"HINT_CHAIN_NOT_CALLABLE": "체인된 속성이 함수가 아닌 값으로 확인되었습니다. API 경로가 함수를 가리키는지 확인하거나 모듈이 예상된 함수를 내보내는지 확인하십시오.",
 		"LAZY_SUBCLASS_BEFORE_LOAD": "'{path}'은(는) 로드되기 전에 상속할 수 없습니다.",
 		"HINT_LAZY_SUBCLASS_BEFORE_LOAD": "먼저 노드를 기다린 후 (await api.{path}) 그 결과를 상속하거나 eager 모드로 로드하세요.",
 		"LAZY_WRITE_REFUSED": "'{path}'이(가) 로드되기 전에 한 변경 ({operation})이 로드 후 거부되었습니다: {error}",

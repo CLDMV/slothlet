@@ -113,7 +113,7 @@ describe("SlothletWarning v4 shape", () => {
 
 describe("message rendering of arrays", () => {
 	it("joins a segments array with '.'", () => {
-		expect(translate("CHAIN_NOT_CALLABLE", { path: ["math", "deep"], chain: ["add"] })).toContain("'math.deep.add'");
+		expect(translate("CHAIN_ACCESS_UNDEFINED", { path: ["math", "deep"], chain: ["add"], prop: "x" })).toContain("'math.deep.add'");
 	});
 
 	it("renders {name.N} as one element and {name|list} as a list", () => {
@@ -123,6 +123,6 @@ describe("message rendering of arrays", () => {
 	});
 
 	it("renders a placeholder with no value as empty", () => {
-		expect(translate("CHAIN_NOT_CALLABLE", { path: ["math"] })).toContain("'math.'");
+		expect(translate("CHAIN_ACCESS_UNDEFINED", { path: ["math"], prop: "x" })).toContain("'math.'");
 	});
 });

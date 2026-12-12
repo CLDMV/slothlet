@@ -20,7 +20,7 @@
  * @internal
  */
 
-import { CODE_REMOVED, CODE_RENAMES, KNOWN_CODES } from "./data.mjs";
+import { CODE_REMOVED, CODE_REMOVED_NOTES, CODE_RENAMES, KNOWN_CODES } from "./data.mjs";
 import { flattenChain } from "./chains.mjs";
 import { quoteLike, staticName } from "./source.mjs";
 
@@ -139,7 +139,14 @@ export function rewriteCodeLiteral(node, ancestors, ctx) {
 	const value = node.value;
 	const id = `code|${value}`;
 	if (CODE_REMOVED.has(value)) {
-		ctx.result.manual(id, node.start, `"${value}" no longer exists in v4; update or remove the check.`);
+		// A removed code that carries a note of its own says what replaced the condition; the others keep the
+		// fixed text (#1333).
+		const note = CODE_REMOVED_NOTES.get(value);
+		ctx.result.manual(
+			id,
+			node.start,
+			note ? `"${value}" no longer exists in v4. ${note}` : `"${value}" no longer exists in v4; update or remove the check.`
+		);
 		return;
 	}
 	const next = CODE_RENAMES.get(value);
@@ -162,7 +169,13 @@ export function rewriteCodeRegex(node, ancestors, ctx) {
 	const value = node.regex.pattern;
 	const id = `code|${value}`;
 	if (CODE_REMOVED.has(value)) {
-		ctx.result.manual(id, node.start, `"${value}" no longer exists in v4; update or remove the check.`);
+		// The note a removed code carries, as the string form says (#1333).
+		const note = CODE_REMOVED_NOTES.get(value);
+		ctx.result.manual(
+			id,
+			node.start,
+			note ? `"${value}" no longer exists in v4. ${note}` : `"${value}" no longer exists in v4; update or remove the check.`
+		);
 		return;
 	}
 	const next = CODE_RENAMES.get(value);

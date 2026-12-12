@@ -363,8 +363,6 @@
 		"HINT_CHAIN_ACCESS_UNDEFINED": "Una propiedad en la cadena de métodos se resolvió como undefined antes de alcanzar el objetivo. Compruebe que cada propiedad intermedia en la cadena es una ruta de API válida.",
 		"CHAIN_MATERIALIZE_FAILED": "Error al materializar '{prop}' mientras se recorría '{path}.{chain}'.",
 		"HINT_CHAIN_MATERIALIZE_FAILED": "El módulo de API diferido en esta ruta falló al cargar. Compruebe que el archivo del módulo existe y exporta valores válidos.",
-		"CHAIN_NOT_CALLABLE": "'{path}.{chain}' no se puede llamar o no existe.",
-		"HINT_CHAIN_NOT_CALLABLE": "La propiedad encadenada se resolvió como un valor que no es una función. Asegúrese de que la ruta de la API se refiere a una función, o compruebe que el módulo exporta la función esperada.",
 		"LAZY_SUBCLASS_BEFORE_LOAD": "No se puede heredar de '{path}' antes de que se haya cargado.",
 		"HINT_LAZY_SUBCLASS_BEFORE_LOAD": "Espera primero al nodo (await api.{path}) y hereda de lo que devuelve, o cárgalo en modo eager.",
 		"LAZY_WRITE_REFUSED": "Un cambio ({operation}) hecho en '{path}' antes de cargarse fue rechazado al cargarse: {error}",

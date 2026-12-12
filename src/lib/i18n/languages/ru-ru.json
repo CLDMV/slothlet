@@ -363,8 +363,6 @@
 		"HINT_CHAIN_ACCESS_UNDEFINED": "Свойство цепочки оказалось undefined до достижения цели. Проверьте промежуточные пути.",
 		"CHAIN_MATERIALIZE_FAILED": "Не удалось материализовать '{prop}' при обходе '{path}.{chain}'.",
 		"HINT_CHAIN_MATERIALIZE_FAILED": "Lazy-модуль по этому пути не загрузился. Проверьте файл и экспорты.",
-		"CHAIN_NOT_CALLABLE": "'{path}.{chain}' не является вызываемым или не существует.",
-		"HINT_CHAIN_NOT_CALLABLE": "Убедитесь, что путь API указывает на функцию или модуль экспортирует ожидаемую функцию.",
 		"LAZY_SUBCLASS_BEFORE_LOAD": "Нельзя наследовать от '{path}' до его загрузки.",
 		"HINT_LAZY_SUBCLASS_BEFORE_LOAD": "Сначала дождитесь узла (await api.{path}) и наследуйте от полученного значения или загрузите его в режиме eager.",
 		"LAZY_WRITE_REFUSED": "Изменение ({operation}) '{path}', сделанное до загрузки, отклонено после загрузки: {error}",

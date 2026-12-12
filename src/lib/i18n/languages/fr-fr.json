@@ -363,8 +363,6 @@
 		"HINT_CHAIN_ACCESS_UNDEFINED": "Une propriété dans la chaîne de méthodes a été résolue comme undefined avant d'atteindre la cible. Vérifiez que chaque propriété intermédiaire dans la chaîne est un chemin d'API valide.",
 		"CHAIN_MATERIALIZE_FAILED": "Échec de la matérialisation de '{prop}' lors du parcours de '{path}.{chain}'.",
 		"HINT_CHAIN_MATERIALIZE_FAILED": "La matérialisation du module de l'API lazy à ce chemin a échoué. Vérifiez que le fichier du module existe et exporte des valeurs valides.",
-		"CHAIN_NOT_CALLABLE": "'{path}.{chain}' n'est pas appelable ou n'existe pas.",
-		"HINT_CHAIN_NOT_CALLABLE": "La propriété chaînée a été résolue en une valeur non appelée. Assurez-vous que le chemin d'API fait référence à une fonction, ou vérifiez que le module exporte la fonction attendue.",
 		"LAZY_SUBCLASS_BEFORE_LOAD": "Impossible d'hériter de '{path}' avant son chargement.",
 		"HINT_LAZY_SUBCLASS_BEFORE_LOAD": "Attendez d'abord le nœud (await api.{path}) et héritez de ce qu'il renvoie, ou chargez-le en mode eager.",
 		"LAZY_WRITE_REFUSED": "Une modification ({operation}) faite sur '{path}' avant son chargement a été refusée une fois chargé : {error}",
