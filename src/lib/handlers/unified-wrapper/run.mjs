@@ -6609,6 +6609,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// A member the tree holds non-configurably is held by the shell as it holds it, so the view may
 						// answer the definition (a Proxy may not answer a non-configurable member its target does not
 						// hold as such) (#974).
+						// A member the shell holds fixed keeps its value in step with the tree's, so the view answers the
+						// definition as an assignment keeps it in step (#974): a definition that changes a fixed writable
+						// member's value steps the shell up with it.
+						if (made && "value" in descriptor) {
+							const fixed = Reflect.getOwnPropertyDescriptor(shell, prop);
+							if (fixed !== undefined && !fixed.configurable && "value" in fixed && fixed.writable)
+								Reflect.defineProperty(shell, prop, { __proto__: null, ...fixed, value: descriptor.value });
+						}
+						// A member the tree holds non-configurably is held by the shell as it holds it, so the view may
+						// answer the definition (a Proxy may not answer a non-configurable member its target does not
+						// hold as such) (#974).
 						if (made && descriptor.configurable === false) {
 							const described = Reflect.getOwnPropertyDescriptor(current(), prop);
 							if (described !== undefined && !described.configurable)
