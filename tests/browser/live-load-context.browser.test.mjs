@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:01:20-08:00 (1797102080)
+ *	@Last modified time: 2026-12-12T12:41:23-08:00 (1797108083)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -149,6 +149,28 @@ describe("browser: code that runs while a lazy folder loads (#1393)", () => {
 			expect(reference).toMatch(/^!/);
 			expect(await row("denied", "plain", starter, (a, how) => a.x.go(how, "tick", op))).toBe(reference);
 		});
+	});
+
+	describe.each(["reload", "restart"])("%s() while a load is in flight", (kind) => {
+		it.each(["own", "host"])(
+			`a permitted module and the run's context are right after it, the load started by the %s read`,
+			async (starter) => {
+				const api = await boot("permitted");
+				try {
+					if (starter === "own") await api.x.go("own", "none", "get");
+					else void api.y.item.v;
+					await api.slothlet[kind]();
+					expect(await api.x.go("none", "tick", "call")).toBe(CALLED);
+					expect(await api.slothlet.context.run({ k: 1 }, () => api.x.ctx("none", "tick"))).toBe(1);
+					await PAUSE(200);
+					expect(await api.x.go("none", "tick", "call")).toBe(CALLED);
+					expect(await api.slothlet.context.run({ k: 1 }, () => api.x.ctx("none", "tick"))).toBe(1);
+					expect(await api.near.plain.call()).toBe("RESULT by null");
+				} finally {
+					await api.shutdown();
+				}
+			}
+		);
 	});
 
 	describe("what stays as it is", () => {
