@@ -10,7 +10,7 @@
  */
 export function rulePathPattern(target: string): string;
 export class PermissionManager extends ComponentBase {
-    [x: symbol]: () => PermissionManager;
+    [x: number]: () => PermissionManager;
     /**
      * Property name for auto-discovery by _initializeComponents.
      * @type {string}
@@ -1001,6 +1001,17 @@ export class PermissionManager extends ComponentBase {
      * pm.ruleEpoch !== before; // true
      */
     get ruleEpoch(): number;
+    /**
+     * Whether an allowed read verdict this manager makes may be kept beside the place it was made for and reused for
+     * the same caller, until a rule changes: false while the audit is verbose (every allowed read is reported), and
+     * while any call or read rule carries a condition or requires a principal, whose verdicts depend on the call's
+     * context. Computed once per rule change.
+     * @returns {boolean} True when verdicts may be kept.
+     * @internal
+     * @example
+     * if (!pm.isVerdictMemoizable()) decideEveryAccess();
+     */
+    isVerdictMemoizable(): boolean;
     /**
      * Emit a debug message. Delegates to slothlet.debug().
      *

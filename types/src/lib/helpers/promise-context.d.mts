@@ -82,6 +82,21 @@ export function ownAwaitable(source: any, outer: Promise<any> | undefined | (() 
  */
 export function joinClass(source: any, member: any): void;
 /**
+ * A member {@link joinClass} joined to `source`'s class rejects with what `source` rejected with: quieted when the
+ * class is handled or another member of it is the reporter, left to report when it is the reporter of a class nobody
+ * handled, and reported as any promise when the rejection is its own. Told by whoever settles the member with
+ * `source`'s settlement through the member's own `reject` — told before it rejects, so a member the class holds quiet
+ * never reports (see {@link runtime_memberRejects}).
+ * @param {*} source - The promise (or one of slothlet's views over one) whose class the member joined.
+ * @param {Promise<*>} member - The member.
+ * @param {*} reason - What it rejects with.
+ * @returns {void}
+ * @internal
+ * @example
+ * joinedRejects(cell.outer, queued, reason);
+ */
+export function joinedRejects(source: any, member: Promise<any>, reason: any): void;
+/**
  * A promise slothlet made with `async` code of its own, joined by {@link ownAwaitable}, is about to reject with
  * `error`: quieted when that is the class's rejection the `await` gave it (unless it is the reporter of a class nobody
  * handled), reported as any promise when it is a failure of its own.
@@ -103,6 +118,26 @@ export function rejectsWith(outer: Promise<any> | undefined, error: any): void;
  * @internal
  */
 export function ownReaction(then: Function, promise: any, onFulfilled?: Function, onRejected?: Function): any;
+/**
+ * Subscribe reactions on a promise of slothlet's own through the engine's `then` as it was when slothlet loaded
+ * (see {@link NATIVE_THEN}), applied directly on the receiver.
+ *
+ * Never the registration patch (see {@link enablePromisePatching}): a `then` or `catch` read off `Promise.prototype`
+ * finds the wrapper while it is installed, and the framework's own reactions would be pinned as a caller's
+ * registration — refused when #1175 cannot say whose they are (see `pinManyFor` in `handlers/context-live`). For the
+ * framework's own subscriptions on its materialize and load promises, and their suppression catches. Captured before
+ * any patch installs, so it works with the patch off or not yet installed too. Unlike {@link nativeThen} the promise
+ * handed back is the one the engine's `then` returns, not one of slothlet's own.
+ *
+ * @param {Promise<*>} promise - A promise of the engine's own (a materialize or load promise), not a thenable of a module's.
+ * @param {Function} [onFulfilled] - Fulfillment reaction.
+ * @param {Function} [onRejected] - Rejection reaction.
+ * @returns {Promise<*>} What the engine's `then` returns.
+ * @internal
+ * @example
+ * ownThen(valueWrapper.___materialize(), undefined, () => {});
+ */
+export function ownThen(promise: Promise<any>, onFulfilled?: Function, onRejected?: Function): Promise<any>;
 /**
  * Register reactions on a promise without pinning them to the current caller.
  *

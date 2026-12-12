@@ -866,10 +866,12 @@ export class ApiManager extends ComponentBase {
      * @param {object|Function} toRoot - The copy's root (this api manager's tree).
      * @param {object|null} fromOwnership - The copied tree's ownership records.
      * @param {object|null} [snap=null] - The snapshot of the run the copy is built for, or null to carry what the tree holds now.
+     * @param {object|null} [builtinSnap=snap] - The snapshot of the run whose own copies of built-ins the copy holds: a
+     *   nested run's, or a run's whose copy carries what the tree holds now, so what its code changes in them stays in it.
      * @returns {Promise<void>}
      * @internal
      */
-    carryRuntimeMembers(fromRoot: object | Function, toRoot: object | Function, fromOwnership: object | null, snap?: object | null): Promise<void>;
+    carryRuntimeMembers(fromRoot: object | Function, toRoot: object | Function, fromOwnership: object | null, snap?: object | null, builtinSnap?: object | null): Promise<void>;
     /**
      * Write what a full-isolation run's `self` kept before the run had a tree of its own (see `makeRunSelf` in
      * `handlers/unified-wrapper/run`), and what the run's changes made on the instance then (see `noteInstanceChange`

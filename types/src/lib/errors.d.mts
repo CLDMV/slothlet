@@ -1,8 +1,10 @@
+declare const SlothletError_base: any;
 /**
  * Custom error class for Slothlet-specific errors with details and i18n
  * @public
  */
-export class SlothletError extends Error {
+export class SlothletError extends SlothletError_base {
+    [x: string]: any;
     /**
      * Renders a thrown value for message interpolation.
      *
@@ -24,6 +26,12 @@ export class SlothletError extends Error {
     constructor(code: string, details?: Object, options?: {
         cause?: unknown;
     });
+    name: string;
+    /**
+     * Custom string representation
+     * @returns {string} Formatted error string
+     */
+    toString(): string;
     /**
      * JSON form: name, code, message and the translated hint (details are left out for a cleaner display).
      * @returns {Object} Simplified error object
@@ -84,4 +92,5 @@ export class SlothletWarning {
      */
     toString(): string;
 }
+export {};
 //# sourceMappingURL=errors.d.mts.map

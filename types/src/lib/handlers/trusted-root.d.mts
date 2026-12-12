@@ -69,7 +69,11 @@ declare const guarded_buildCapturedFlowStore: typeof buildCapturedFlowStore;
 declare const genuineWrappers: WeakSet<object>;
 /**
  * Each leaf function slothlet wraps, to the wrapper it is the function of (#597): a leaf's function handed to another
- * call as a value — imported raw from its file rather than read from `self` — is recognised as that api node.
+ * call as a value — imported raw from its file rather than read from `self` — is recognised as that api node. Read it
+ * through {@link implWrapperOf}: a wrapper that belongs to an instance is held here weakly (a reference in
+ * {@link IMPL_REFS}) and pinned to its instance in {@link implKeysOf}. The functions are a module's own, which Node keeps
+ * for as long as the process runs: an entry that held the wrapper would hold its instance, and an instance dropped
+ * without shutting down would never be collected.
  * @type {WeakMap<Function, object>}
  * @internal
  */

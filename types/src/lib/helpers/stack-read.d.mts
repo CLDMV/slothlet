@@ -86,6 +86,15 @@ export function runUnformatted(run: Function): {
  */
 export function stackReadCount(): number;
 /**
+ * Whether the engine hands a formatter set as `Error.prepareStackTrace` its call sites (V8), so a stack
+ * read is structured rather than text — the choice {@link runtime_captureFrames} makes per capture,
+ * settled once, when slothlet loads. A reader that stages its captures reads it up front, so it takes
+ * one capture on the structured path and the stages' own captures on the text path.
+ * @returns {boolean} Whether the stacks are structured.
+ * @internal
+ */
+export function hasFormatterHook(): boolean;
+/**
  * The stack as V8 formats an error with no message, from its call sites, with each site's own `toString` (fixed on its
  * prototype): the `name` and `message` an `Error.prototype` getter might report are not read.
  * @param {Error} _error - The error.

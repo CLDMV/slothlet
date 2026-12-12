@@ -240,6 +240,71 @@ export function reparentFlowStores(slothlet: object, fromIDs: ReadonlyArray<stri
  */
 export function forgetFlowStores(slothlet: object): void;
 /**
+ * Count work a tree copy's build did for an instance (see {@link treeCopyCounts}). Reload replays count as well.
+ * @param {object} slothlet - The instance object.
+ * @param {number} replayedOps - How many recorded operations the build replayed.
+ * @returns {void}
+ * @internal
+ */
+export function countTreeCopy(slothlet: object, replayedOps: number): void;
+/**
+ * How many operations the tree copies of an instance's runs have replayed since the instance started, for the suite.
+ * The count is the instance's, so a test reads it before and after the change it measures.
+ * @param {object} api - The instance's api.
+ * @returns {{replayedOps: number}} The count.
+ * @internal
+ *
+ * @example
+ * const before = treeCopyCounts(api).replayedOps;
+ */
+export function treeCopyCounts(api: object): {
+    replayedOps: number;
+};
+/**
+ * How many sets hold keys borrowed from another tree, and how many lenders the instance's registry holds (#936), for the
+ * suite. Zero for both while the internal switch is off, since nothing borrows then. Reads through the instance a run
+ * copy has counted (see {@link treeCopyCounts}).
+ * @param {object} api - The instance's api.
+ * @returns {{borrowers: number, lenders: number}} The counts.
+ * @internal
+ *
+ * @example
+ * expect(treeBorrowCounts(api)).toEqual({ borrowers: 0, lenders: 0 });
+ */
+export function treeBorrowCounts(api: object): {
+    borrowers: number;
+    lenders: number;
+};
+/**
+ * Make an instance's own context store (the one a context manager keeps for the instance's ID, for the life of the
+ * process) hold the instance (`slothlet`) and its api (`self`) weakly: the context managers are the process's, and an
+ * instance dropped without `shutdown()` must be collected. Both read and write as before; `self` stays as long as the
+ * instance does, pinned to it, so it never goes while the instance is up. Once the instance is collected, `release`
+ * runs (it takes the store out of its manager), unless {@link forgetInstanceWeakly} ran first. On a platform with no
+ * `FinalizationRegistry` or no `WeakRef` the store is returned as it is. Stores made from this one
+ * by spreading it hold what they read, as before: they are the flows' own and last only as long as those.
+ *
+ * The store handed back is a new object with the given store's own properties, in the same order, `slothlet` and
+ * `self` read and written through the instance's weak hold. Every held store shares the same two accessors, which read
+ * the hold from the store's own {@link HELD_HOLD} property (so a store made by copying this one's properties, accessors
+ * and all, reads and writes the same hold, as it did when each store had accessors of its own), and each store is built
+ * a property at a time: V8 keeps such stores in one fast shape. Turning a property that already exists into an accessor, or giving
+ * each store accessors of its own, leaves the store in V8's slow dictionary form instead, and every call from the host
+ * spreads this store into its own, which then costs several times as much (#981).
+ * @param {object} fields - The store's properties, as a plain object nothing else holds.
+ * @param {function(): void} release - What takes the store out once its instance is collected.
+ * @returns {object} The store to keep.
+ * @internal
+ */
+export function holdInstanceWeakly(fields: object, release: () => void): object;
+/**
+ * Stop watching for a store's instance to be collected (see {@link holdInstanceWeakly}): the store has been taken out.
+ * @param {object} store - The store.
+ * @returns {void}
+ * @internal
+ */
+export function forgetInstanceWeakly(store: object): void;
+/**
  * The key a `run()` / `scope()` store records its copy of the instance under. Every run gets a record of its own (see
  * {@link copyForRun}): `from` is the token of the copy that was current when the run started, shared with every run
  * that started on that copy, `parent` is the record of the run it was opened in (null for a run opened outside any),
@@ -310,6 +375,39 @@ export const FORK: symbol;
  */
 export const RUN_DONE: symbol;
 /**
+ * The key a module load's record is held under on the load's own objects: the loading object `createModuleLoad`
+ * makes and the store the async runtime builds for the load. Work made in the load's store counts toward it (see
+ * `holdRunWork`), and a reload that replaces the load drains it once nothing of its generation holds on (#1041).
+ * @type {symbol}
+ * @internal
+ */
+export const GENERATION_RECORD: symbol;
+/**
+ * The key of the instance's method that is told when a load's record is `done` (see {@link releaseRunWork}): the
+ * instance drains the load's closures and store — the generation the reload replaced — once nothing of it holds
+ * on (#1041). A load's record carries `generation`, and {@link endRun} tells this key for it, `RUN_DONE` for a
+ * run's.
+ * @type {symbol}
+ * @internal
+ */
+export const GENERATION_DONE: symbol;
+/**
+ * The key of the instance's method that is told which loads a reload replaced, for the drain decision at the
+ * reload's end (see {@link GENERATION_DONE}): the records of the module a module reload re-imported, or every
+ * record for a full reload (#1041).
+ * @type {symbol}
+ * @internal
+ */
+export const GENERATION_REPLACED: symbol;
+/**
+ * The key of the instance's field that counts its reloads: each reload bumps it, and a load's record carries the
+ * count the load was created under, so the reload that replaced the load is told from the loads that came after it
+ * (#1041).
+ * @type {symbol}
+ * @internal
+ */
+export const GENERATION_EPOCH: symbol;
+/**
  * The key of the instance's method that is told of each new run record, so `shutdown()` can tear down the copies of
  * runs still holding work.
  * @type {symbol}
@@ -345,6 +443,14 @@ export const RECORD_OPERATION: symbol;
  * @internal
  */
 export const SILENT_BUILD: symbol;
+/**
+ * The key of the instance's method that says whether the calling code is one of the instance's own builds (a load, a
+ * reload, a copy of a tree for a run, a lazy node's load): what a build reads and writes is the framework's, never the
+ * host's, whichever run it builds for.
+ * @type {symbol}
+ * @internal
+ */
+export const IN_BUILD: symbol;
 /**
  * The key of the instance's method that hands a copy build the URL the copied tree imported a file from, so the copy
  * uses the very module the tree it copies uses.

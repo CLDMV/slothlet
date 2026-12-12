@@ -275,8 +275,22 @@ export function builtinCopy(snap: RunSnapshot, raw: object): object;
  */
 export function currentBuiltinCopy(snap: RunSnapshot, raw: object): object;
 /**
+ * The object a run's own copy of a built-in (see {@link builtinCopy}) was made from, followed out to the instance's:
+ * what the copy stands for. Undefined for anything that is no run's copy.
+ * @param {*} value - A value.
+ * @returns {object|undefined} The object.
+ * @internal
+ */
+export function builtinOrigin(value: any): object | undefined;
+/**
  * The run's view of a plain object, an array or a class instance it reached through a raw value: reads answer the
  * object as of the run's start (or the run's own copy, once the run changed it), and writes go to the run's own copy.
+ *
+ * The view takes a closing (`Object.preventExtensions`, `seal`, `freeze`) as a plain object does: the run's own copy of
+ * the object is closed as the run's other writes close it, and the view's empty shell is closed with it — every own
+ * key of the copy is defined on the shell first, with the values reads hand out, so the view's own answers (its keys,
+ * descriptors and extensibility) are the shell's own from then on, as a Proxy invariant needs. A view of an object the
+ * instance closed before the run starts out closed the same way, on its first extensibility or descriptor read.
  * @param {RunSnapshot} snap - The run.
  * @param {object} raw - The object.
  * @returns {object} The view.
@@ -318,7 +332,7 @@ declare class Domain {
     /** The last tick handed out. */
     clock: number;
     /** Start → how many open runs started on it. */
-    starts: Map<any, any>;
+    starts: any;
     /** How many runs are open on it. */
     live: number;
     /** The newest open run's start (0 with none open). */
@@ -326,19 +340,19 @@ declare class Domain {
     /** The open runs' starts, ascending and each once: kept in step with `starts`. */
     sorted: any[];
     /** Object → the tick its current content dates from. */
-    stamps: WeakMap<object, any>;
+    stamps: any;
     /** Object → its saved versions `{from, to, content}`, oldest first. */
-    versions: WeakMap<object, any>;
+    versions: any;
     /** How many versions it keeps. */
     count: number;
     /** Key → the window (newest start) it was last checkpointed in (see {@link checkpointOnce}). */
-    windows: Map<any, any>;
+    windows: any;
     /**
      * The groups of versions it keeps, by who reads them (see {@link keep}): the newest open start that reads a
      * version → the oldest open start that did when it was counted → the group. A group holds a count, not the
      * versions: a version goes with the object it is a version of.
      */
-    readers: Map<any, any>;
+    readers: any;
 }
 /**
  * The snapshot state of one run: its start on its domain, the start it reads the instance at, and its own copies and
@@ -363,20 +377,20 @@ declare class RunSnapshot extends Domain {
      */
     root: any;
     /** Raw object → the run's own copy, made on its first change. */
-    copies: WeakMap<object, any>;
+    copies: any;
     /** Raw object → the run's view of it. */
-    views: WeakMap<object, any>;
+    views: any;
     /** Raw built-in → the run's own copy of it, made on its first read. */
-    builtins: WeakMap<object, any>;
+    builtins: any;
     /** The run's own copy → the tick of this run's clock it was made at. */
-    created: WeakMap<object, any>;
+    created: any;
     /** The run's own copy → the object it is a copy of. */
-    origins: WeakMap<object, any>;
+    origins: any;
     /** The run's own copies (its built-ins, and the plain objects it reached through a member getter), which it changes
      * where nothing sees it: saved when a run opens in it. */
     copyList: any[];
     /** Promise a call handed the run → the promise the run is handed (see {@link handOutSettled}). */
-    promises: WeakMap<object, any>;
+    promises: any;
     closed: boolean;
 }
 export {};

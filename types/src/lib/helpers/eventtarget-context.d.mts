@@ -43,9 +43,13 @@ declare function enableEventTargetPatching(): void;
  * it afterwards keeps ownership of its own restore. A patch left in place passes through from then
  * on, and a restore puts back what is under every such patch (see boundary-patch-layers).
  *
+ * @param {{settled?: function(): void}} [context] - From the patch manager: `settled` is called once a
+ *   `removeEventListener` patch left in place has put back what it wrapped.
  * @returns {void}
  * @public
  */
-declare function disableEventTargetPatching(): void;
+declare function disableEventTargetPatching(context?: {
+    settled?: () => void;
+}): void;
 export { guarded_enableEventTargetPatching as enableEventTargetPatching, guarded_disableEventTargetPatching as disableEventTargetPatching };
 //# sourceMappingURL=eventtarget-context.d.mts.map

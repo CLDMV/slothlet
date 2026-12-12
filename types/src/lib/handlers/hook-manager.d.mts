@@ -78,7 +78,7 @@ export function failureSource(fields: object, record: FailureRecord): object;
  */
 export function isHookProcessed(error: any): boolean;
 export class HookManager extends ComponentBase {
-    [x: symbol]: () => HookManager;
+    [x: number]: () => HookManager;
     /**
      * Property name for auto-discovery
      * @type {string}
@@ -94,11 +94,11 @@ export class HookManager extends ComponentBase {
     defaultPattern: string | undefined;
     suppressErrors: boolean | undefined;
     pinEnforced: boolean | undefined;
-    enabledPatterns: Set<any> | undefined;
+    enabledPatterns: any;
     patternFilterActive: boolean | undefined;
-    hooks: Map<any, any> | undefined;
+    hooks: any;
     registrationOrder: number | undefined;
-    reportedErrors: WeakSet<object> | undefined;
+    reportedErrors: any;
     /**
      * Register a hook for API functions.
      *
@@ -115,8 +115,11 @@ export class HookManager extends ComponentBase {
      *   call triggered it. On by default; pass `false` to opt out — the handler then
      *   runs un-pinned, with whatever async context is ambient when it fires (for a
      *   `before` hook, typically none, so a `self.*` call inside it has no context).
-     *   No effect when the hook is registered outside a module (no caller identity to
-     *   capture) or when `handler` is already a `pin`-wrapped function.
+     *   The opt-out changes whose identity the handler's own calls carry, not what the
+     *   payload hands it: a module's handler gets its registering module's views of the
+     *   payload either way (#633). No effect when the hook is registered outside a
+     *   module (no caller identity to capture) or when `handler` is already a
+     *   `pin`-wrapped function.
      * @param {boolean} [options.async] - Declare the handler asynchronous when its async-ness cannot be detected (a plain function returning a Promise)
      * @param {object} [options.versioning] - Version dispatch for the hook's pattern.
      * @param {boolean} [options.versioning.enabled=false] - Resolve `pattern` (written against the logical path) through the instance's configured

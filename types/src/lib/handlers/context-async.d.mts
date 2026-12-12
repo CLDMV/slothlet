@@ -34,7 +34,7 @@ export class AsyncContextManager {
     kind: string;
     store: SealedStorage | null;
     dormant: DormantStore | null;
-    instances: Map<any, any>;
+    instances: any;
     /**
      * The store the code running now acts in. Node's async context gives a flow's store to any code holding an async
      * resource of that flow (an `AsyncResource`, a function `AsyncLocalStorage.snapshot()` or `bind()` made there, the
@@ -142,7 +142,7 @@ export class AsyncContextManager {
     public runInContext(instanceID: string, fn: Function, thisArg: any, args: any[], currentWrapper?: Object, rawErrors?: boolean, asHost?: boolean, ceiling?: object | null, resolved?: {
         store: object | null;
         identity: object;
-    } | null, attribute?: boolean, madeCode?: boolean): any;
+    } | null, attribute?: boolean, madeCode?: boolean, ___follow?: boolean, load?: null, loading?: null): any;
     /**
      * Capture the executing async flow's slothlet store so it can be re-entered later.
      *
@@ -218,13 +218,70 @@ export class AsyncContextManager {
         record: () => (object | null);
     }, fn: () => any): any;
     /**
-     * Empty the stores the instance's files loaded in, as it shuts down (#1080): Node keeps each with its file's module
-     * for as long as the process runs, and the instance is collected only once none of them holds it.
+     * Empty the stores the instance's files loaded in, as it shuts down (#1080), and the stores a dynamic `import()`
+     * started in (#1139). Node keeps each load's store with its file's module, and the promise a module was loaded with
+     * carries the store its `import()` ran in, for as long as the process runs — the module-load cache keeps the promise
+     * — and the instance is collected only once none of them holds it. What a store holds that leads back to the
+     * instance goes (the instance object, its wrappers and the API references, the run record — parked by the instance,
+     * see {@link PARKED_STORE_FIELDS}), and the promise is left a store that keeps the flow's own context values and
+     * identity: a continuation of the flow reads those — and nothing else — until a reload takes the released flows
+     * back (see {@link AsyncContextManager#reattachReleasedStores}), when it reads again what it read while the
+     * instance was up. A store whose ID is still among the instances is a flow running now (a `run()` / `scope()` or a
+     * delivery that was open at the shutdown), and so is every call's store made inside it, which copies the flow's ID:
+     * they are held together for the flow's own end (see {@link AsyncContextManager#releaseHeldStore}).
      * @param {object} slothlet - The instance.
      * @returns {void}
      * @internal
      */
     releaseModuleLoadStores(slothlet: object): void;
+    /**
+     * Drain one load's generation (see `GENERATION_RECORD` in `helpers/flow-stores`): its release closures go, and with
+     * them the store's own fields, the way the shutdown releases a load store — what leads back to the instance goes,
+     * and reads after answer the clear refusal (#1041). A reload that replaced the load drains it once its record's
+     * count reaches zero — at the reload's end, or through the record's own end when work was still running.
+     * @param {object} slothlet - The instance.
+     * @param {object} generation - The load's record.
+     * @returns {void}
+     * @internal
+     *
+     * @example
+     * releaseModuleLoadStoresFor(slothlet, record);
+     */
+    releaseModuleLoadStoresFor(slothlet: object, generation: object): void;
+    /**
+     * Release what the shutdown held back for a flow that was open then, once the flow has ended (a `run()` /
+     * `scope()` callback's `finally`, a delivery's): the instance has ended and nothing of the flow runs any more, so
+     * what its store holds of the instance goes (see {@link AsyncContextManager#releaseModuleLoadStores}). Every
+     * store held under the flow's ID goes with it — the flow's own store and the call stores made inside it, which
+     * copy its ID (#1139). While the instance is live again (a reload took it), the stores are left as they are: the
+     * flow is the live instance's.
+     * @param {object} store - The store the flow ran in.
+     * @returns {void}
+     * @internal
+     */
+    releaseHeldStore(store: object): void;
+    /**
+     * Hold a store recorded after the instance has shut down: the flow it belongs to — a `run()` / `scope()` or a
+     * delivery that was open at the shutdown and still returns — was held at the shutdown, so no shutdown will
+     * release this store; the flow's own end does (see {@link AsyncContextManager#releaseHeldStore}). The call's
+     * stores made inside the flow copy its ID, so the store is held under the ID the flow ends under.
+     * @param {object} store - The store an `import()` of the still-open flow started in.
+     * @returns {void}
+     * @internal
+     */
+    holdStoreOfEndedInstance(store: object): void;
+    /**
+     * Take the instance's released flows back, as a reload or a restart brings it: the shutdown released what a
+     * module-load promise of the instance kept (see {@link AsyncContextManager#releaseModuleLoadStores}), and the
+     * instance is back now under the ID it has, so its flows are its again. Everything the release dropped goes back
+     * on (see {@link PARKED_STORE_FIELDS}) — the instance's api (`self`) included — so a flow that imported reads
+     * again what it read while the instance was up, `self` included, as a flow that was never released does. The
+     * context values the release kept were never gone.
+     * @param {object} slothlet - The instance.
+     * @returns {void}
+     * @internal
+     */
+    reattachReleasedStores(slothlet: object): void;
     /**
      * Whether no flow of an instance is active: no store at all, or another instance's. Code running then was started
      * by nothing slothlet entered, so only its frames can say whose it is.

@@ -131,6 +131,23 @@ export function parseStackFrame(line: string): {
     path: string;
 } | null;
 /**
+ * Whether a frame's path is slothlet's own code: this copy's sources. A frame of the brand-patch registry's file is not
+ * one: it stands for the built-in member it wraps (see {@link isRegistryPath}).
+ * @param {string} path - The frame's comparable path.
+ * @returns {boolean} True for a framework frame.
+ * @internal
+ */
+export function isFrameworkPath(path: string): boolean;
+/**
+ * Whether a frame's path is the brand-patch registry's file (#981, MF-1): a wrapper's frame stands for the built-in it
+ * wraps, which has no location, so a walk treats it as it treats a builtin's (passed over, marking a gap). Never a
+ * framework frame, or an engine-only chain a module queues through a wrapper would read as slothlet's own work.
+ * @param {string} path - The frame's comparable path.
+ * @returns {boolean} True for a registry frame.
+ * @internal
+ */
+export function isRegistryPath(path: string): boolean;
+/**
  * A new empty list with no prototype, for lists of slothlet's own entries kept inside slothlet's own code: an element is
  * written to it as `list[list.length] = value` without any check, as nothing a module puts on `Array.prototype` or
  * `Object.prototype` is on its chain. Read by index and length only (it has no iterator).
@@ -221,6 +238,20 @@ export function carriesCallerCode(thisArg: any, args: ArrayLike<any> | null | un
  */
 export function callerHeldCode(args: ArrayLike<any> | null | undefined, slothlet?: object | null): WeakSet<object> | null;
 /**
+ * The load records an instance holds (see {@link createModuleLoad}): one per file the instance's loads loaded, each
+ * carrying the mount it was loaded for, the work its generation still holds, and whether it was drained (#1041). The
+ * records themselves, so the drain decision and the tests read and act on the ones the counting holds. Given the api
+ * the instance returned (its `boundApi`), the instance it stands for answers instead: the proxy is what a host holds,
+ * and it is the same proxy across a reload and a restart.
+ * @param {object} slothlet - The instance, or the api the instance returned.
+ * @returns {Array<object>} The records.
+ * @internal
+ *
+ * @example
+ * generationRecords(slothlet);
+ */
+export function generationRecords(slothlet: object): Array<object>;
+/**
  * Whether what a module hands out and is handed is set up as that module's code (#597, #726): only while the
  * permission system of the wrapper's instance is on and `permissions.caller.attribution` is `"precise"` (the default). Then a
  * value that is itself code (a function, a class, a class instance, a generator, a promise, a Proxy export) is a
@@ -241,6 +272,18 @@ export function handsOutAsModule(wrapper: object | null | undefined): boolean;
  * @internal
  */
 export function attributesResults(wrapper: object | null | undefined): boolean;
+/**
+ * How many references the instance's file index holds at a file (see {@link LEAF_FILES}): the pass a query at the
+ * file makes over them (see {@link runtime_leavesAtFile}). Test-facing, as stack-read's read counter is: a reload
+ * or remove that leaves the wrappers it replaced indexed grows it past the nodes the tree holds (#1236).
+ * @param {object} slothlet - The instance.
+ * @param {string} path - The file, named as the code does; converted here the way registration does.
+ * @returns {number} The references indexed at the file.
+ *
+ * @example
+ * leafFileRegistryCount(slothlet, addFilePath); // the references the index holds at the file
+ */
+export function leafFileRegistryCount(slothlet: object, path: string): number;
 /**
  * Whether a call's identity is resolved from the stack (see {@link resolveSupplier}) rather than taken as its leaf's.
  * @param {{wrapper: object, flagged: boolean}|null|undefined} record - The call.
@@ -269,6 +312,21 @@ export function internals(consumer: string): object;
  * @private
  */
 export const FRAMEWORK_DIR: string;
+/**
+ * The record a wrapper is registered with (see {@link registerLeafFileCollected}), which the finalizer prunes from: the
+ * instance it belongs to, held weakly so a dying instance's index is not held for the callback, and the wrapper's
+ * reference record in the index (see {@link LEAF_FILE_REFERENCES}).
+ */
+export type LeafFileCollectedHeld = {
+    /**
+     * - The instance the wrapper belongs to.
+     */
+    instance: WeakRef<object>;
+    /**
+     * - The wrapper's reference record.
+     */
+    references: Map<string, WeakRef<object>>;
+};
 /** @type {typeof runtime_importedLocations} */
 declare const guarded_runtime_importedLocations: typeof runtime_importedLocations;
 /** @type {typeof runtime_realComparablePath} */
@@ -277,6 +335,8 @@ declare const guarded_runtime_realComparablePath: typeof runtime_realComparableP
 declare const guarded_runtime_entryNames: typeof runtime_entryNames;
 /** @type {typeof runtime_captureFrames} */
 declare const guarded_runtime_captureFrames: typeof runtime_captureFrames;
+/** @type {typeof runtime_captureBudget} */
+declare const guarded_runtime_captureBudget: typeof runtime_captureBudget;
 /** @type {typeof forgetInstanceScripts} */
 declare const guarded_forgetInstanceScripts: typeof forgetInstanceScripts;
 /** @type {typeof enterCall} */
@@ -329,6 +389,12 @@ declare const guarded_frameDefiner: typeof frameDefiner;
 declare const guarded_isLeafFileFunction: typeof isLeafFileFunction;
 /** @type {typeof registerLeafFile} */
 declare const guarded_registerLeafFile: typeof registerLeafFile;
+/** @type {typeof dropLeafFileReferences} */
+declare const guarded_dropLeafFileReferences: typeof dropLeafFileReferences;
+/** @type {typeof releaseLeafFileRefs} */
+declare const guarded_releaseLeafFileRefs: typeof releaseLeafFileRefs;
+/** @type {typeof runtime_acceptedRegistryPath} */
+declare const guarded_runtime_acceptedRegistryPath: typeof runtime_acceptedRegistryPath;
 /** @type {typeof runtime_codeWritersOnStack} */
 declare const guarded_runtime_codeWritersOnStack: typeof runtime_codeWritersOnStack;
 /** @type {typeof runtime_loadingFileRunning} */
@@ -399,6 +465,44 @@ declare function runtime_captureFrames(limit: number): Iterable<{
 }> & {
     truncated: boolean;
     trailingGap: boolean;
+};
+/**
+ * A capture read again at a smaller frame budget: the same sites, stopped at the budget, with the
+ * truncated flag and the trailing gap a capture taken at that budget would carry. The budget counts
+ * every site the engine walked, as a capture's own does, so a trace cut off at the smaller budget is
+ * exactly the trace a fresh capture at it would hold. Structured captures only: the text path's frames
+ * are parsed from text that drops a builtin's and an unparseable line (and an engine without the
+ * call-site hook may ignore the stack limit), so a view of its deeper capture is not the capture a
+ * fresh one at the smaller budget holds — its reads capture their own at each budget.
+ * @param {{structured: true, callSites: Array<object>, seen: number}} capture - The capture, as
+ *   {@link runtime_captureFrames} returned it on the structured path.
+ * @param {number} budget - The frame budget to read to.
+ * @returns {Iterable<{head: string, path: string, line: string, async: boolean, evaluated: boolean, hash: string|null, key: string|null, enter: "leaf"|"call"|null, gap: boolean}> & {structured: true, truncated: boolean, trailingGap: boolean, callSites: Array<object>, seen: number}} The frames, iterable innermost first, at the budget.
+ * @internal
+ * @example
+ * const full = runtime_captureFrames(50);
+ * runtime_captureBudget(full, 25); // the first 25 sites, truncated when the stack went past 25
+ */
+declare function runtime_captureBudget(capture: {
+    structured: true;
+    callSites: Array<object>;
+    seen: number;
+}, budget: number): Iterable<{
+    head: string;
+    path: string;
+    line: string;
+    async: boolean;
+    evaluated: boolean;
+    hash: string | null;
+    key: string | null;
+    enter: "leaf" | "call" | null;
+    gap: boolean;
+}> & {
+    structured: true;
+    truncated: boolean;
+    trailingGap: boolean;
+    callSites: Array<object>;
+    seen: number;
 };
 /**
  * Forget the scripts learned for an instance's own copies of its files, when it shuts down (#597), and remember its
@@ -724,9 +828,11 @@ declare function createModuleLoad(slothlet: object, filePath: string, moduleID: 
  * The load a stack's innermost code belongs to, among files being loaded (#726): the code registering something
  * while its file loads, for a runtime with no async store to carry the load (the live runtime). The innermost frame
  * that is neither slothlet's nor Node's decides: a frame in a loading file is that load's; a frame of another file of
- * a loading instance (a helper the file imports, evaluated as part of the load) is the load's when one load of that
- * instance is pending, and otherwise the first pending load whose file imports it. `false` when the code is a loading
- * instance's and no pending load imports its file; null when it is not a loading file's code.
+ * a loading instance (a helper the file imports, evaluated as part of the load) is pinned by a ladder (#1175) —
+ * every pending candidate a load of the one file (the same module either way) is that file's load; else the load
+ * whose file's import reached the helper first, the first importer the graph recorded, is the load that evaluated it;
+ * else one pending load alone reaches it through other files, and is it. `false` when nothing could be told — the
+ * registration is refused, never guessed (#1175); null when it is not a loading file's code.
  * @param {Iterable<{slothlet: object, filePath: string, moduleID: string|null}>} loads - The loads pending.
  * @returns {object|false|null} The load, false, or null.
  * @internal
@@ -828,6 +934,41 @@ declare function isLeafFileFunction(fn: Function, leaves: Array<object>): boolea
  */
 declare function registerLeafFile(wrapper: object, at?: string): void;
 /**
+ * Take a wrapper's references out of the {@link LEAF_FILES} index, wherever they were indexed (see
+ * {@link LEAF_FILE_REFERENCES}). The module buckets go with them (see {@link dropDeadLeafRef}, which a live
+ * reference leaves the same way a dead one goes), and a file entry left holding nothing goes with its last one.
+ * @param {object} wrapper - The wrapper released.
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * dropLeafFileReferences(replacedWrapper);
+ */
+declare function dropLeafFileReferences(wrapper: object): void;
+/**
+ * Let go of a released wrapper's index references (see {@link dropLeafFileReferences}) while the permission system
+ * is on. With it off, a removed node keeps answering as plain JavaScript does — `self` included — so its references
+ * stay indexed by design (the keep-gone rule of {@link runtime_leavesAtFile}, #726); dropping them would take the
+ * node's code out of where its frames are placed.
+ * @param {object} wrapper - The wrapper released (a removed or replaced node).
+ * @returns {void}
+ * @internal
+ *
+ * @example
+ * releaseLeafFileRefs(removedWrapper);
+ */
+declare function releaseLeafFileRefs(wrapper: object): void;
+/**
+ * The comparable path a registry's `file` names, when it is a file frames may be read as built-in frames from: this
+ * copy's own registry file, or another copy's, inside a package whose `package.json` names `@cldmv/slothlet` (#981,
+ * SF-7). A registry found on the global is trusted for its answers (R8), but never to make an arbitrary file's frames
+ * invisible: any other `file` gives null, and that copy's wrapper frames then read as the file they are in.
+ * @param {*} file - The registry's `file` (a URL or path).
+ * @returns {string|null} Its comparable path, or null.
+ * @private
+ */
+declare function runtime_acceptedRegistryPath(file: any): string | null;
+/**
  * Whose code is running while no call of an instance's is (#597): the code nearest the stack's top that is not
  * slothlet's own or Node's decides. Code written in a file a module's leaves were built from is those leaves'; code of
  * the instance no leaf accounts for (a helper file of a module's, code compiled by someone) is no one's, and is refused
@@ -852,5 +993,5 @@ declare function runtime_loadingFileRunning(slothlet: object, importer?: string 
     moduleID: string | null;
     paths: ReadonlyArray<string> | null;
 } | null;
-export { guarded_runtime_importedLocations as runtime_importedLocations, guarded_runtime_realComparablePath as runtime_realComparablePath, guarded_runtime_entryNames as runtime_entryNames, guarded_runtime_captureFrames as runtime_captureFrames, guarded_forgetInstanceScripts as forgetInstanceScripts, guarded_enterCall as enterCall, guarded_describeCall as describeCall, guarded_createFramePlacer as createFramePlacer, guarded_stackHoldsInstanceCode as stackHoldsInstanceCode, guarded_setApiValueCheck as setApiValueCheck, guarded_setResultAttributor as setResultAttributor, guarded_attributeResult as attributeResult, guarded_setHostPrototypeCheck as setHostPrototypeCheck, guarded_setHandedOutCheck as setHandedOutCheck, guarded_setInboundOriginal as setInboundOriginal, guarded_handedLeafFunctions as handedLeafFunctions, guarded_supplierChainCeiling as supplierChainCeiling, guarded_resolveSupplier as resolveSupplier, guarded_recordInstanceOwner as recordInstanceOwner, guarded_isInstanceOwnerFile as isInstanceOwnerFile, guarded_installViteHostRegistry as installViteHostRegistry, guarded_installViteLoadedRegistry as installViteLoadedRegistry, guarded_setModuleNodeResolver as setModuleNodeResolver, guarded_createModuleLoad as createModuleLoad, guarded_loadOnStack as loadOnStack, guarded_outerCallerCeiling as outerCallerCeiling, guarded_ownReceiver as ownReceiver, guarded_frameDefiner as frameDefiner, guarded_isLeafFileFunction as isLeafFileFunction, guarded_registerLeafFile as registerLeafFile, guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack, guarded_runtime_loadingFileRunning as runtime_loadingFileRunning };
+export { guarded_runtime_importedLocations as runtime_importedLocations, guarded_runtime_realComparablePath as runtime_realComparablePath, guarded_runtime_entryNames as runtime_entryNames, guarded_runtime_captureFrames as runtime_captureFrames, guarded_runtime_captureBudget as runtime_captureBudget, guarded_forgetInstanceScripts as forgetInstanceScripts, guarded_enterCall as enterCall, guarded_describeCall as describeCall, guarded_createFramePlacer as createFramePlacer, guarded_stackHoldsInstanceCode as stackHoldsInstanceCode, guarded_setApiValueCheck as setApiValueCheck, guarded_setResultAttributor as setResultAttributor, guarded_attributeResult as attributeResult, guarded_setHostPrototypeCheck as setHostPrototypeCheck, guarded_setHandedOutCheck as setHandedOutCheck, guarded_setInboundOriginal as setInboundOriginal, guarded_handedLeafFunctions as handedLeafFunctions, guarded_supplierChainCeiling as supplierChainCeiling, guarded_resolveSupplier as resolveSupplier, guarded_recordInstanceOwner as recordInstanceOwner, guarded_isInstanceOwnerFile as isInstanceOwnerFile, guarded_installViteHostRegistry as installViteHostRegistry, guarded_installViteLoadedRegistry as installViteLoadedRegistry, guarded_setModuleNodeResolver as setModuleNodeResolver, guarded_createModuleLoad as createModuleLoad, guarded_loadOnStack as loadOnStack, guarded_outerCallerCeiling as outerCallerCeiling, guarded_ownReceiver as ownReceiver, guarded_frameDefiner as frameDefiner, guarded_isLeafFileFunction as isLeafFileFunction, guarded_registerLeafFile as registerLeafFile, guarded_dropLeafFileReferences as dropLeafFileReferences, guarded_releaseLeafFileRefs as releaseLeafFileRefs, guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath, guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack, guarded_runtime_loadingFileRunning as runtime_loadingFileRunning };
 //# sourceMappingURL=frame-placement.d.mts.map
