@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:24:09-08:00 (1797042249)
+ *	@Last modified time: 2026-12-11T19:09:36-08:00 (1797044976)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -145,6 +145,7 @@ let trustedRootOwn,
 	isPrivateFunctionMember,
 	hostOnInstance,
 	hostChange,
+	asHostInstanceChange,
 	noteInstanceChange,
 	runNodeAtPath,
 	heldMemberDescriptor,
@@ -2339,8 +2340,10 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 		}
 		// A change made in a run that has no tree of its own yet is kept for the tree it gets later (see noteNodeChange).
 		const changed = (a, b, c, d) => {
-			const done = answer(a, b, c, d);
-			if (done && anyRunOpen()) noteNodeChange(wrapper, trap, propChain, b, c);
+			if (!anyRunOpen()) return answer(a, b, c, d);
+			// The host's change, made on the instance: code it runs acts on the instance as the change does (#1271).
+			const done = asHostInstanceChange(wrapper.____slothlet, wrapper, () => answer(a, b, c, d));
+			if (done) noteNodeChange(wrapper, trap, propChain, b, c);
 			return done;
 		};
 		wrapped[trap] = function slothlet_restartForwardingTrap(a, b, c, d) {
@@ -2536,6 +2539,7 @@ export function RulesLayer(Base) {
 					runAsMaker = methods.run.asMaker;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
+					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					runNodeAtPath = methods.run.nodeAtPath;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;

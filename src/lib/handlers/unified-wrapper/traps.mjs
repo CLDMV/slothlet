@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:29:47-08:00 (1797046187)
+ *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4297,7 +4297,17 @@ export function TrapsLayer(Base) {
 						if (fixedHere !== undefined && !fixedHere.configurable) {
 							if (!("value" in fixedHere) || !fixedHere.writable) return false;
 							if (!Reflect.defineProperty(wrapper, prop, { __proto__: null, value: stored })) return false;
-						} else
+						} else if (fixedHere !== undefined && "value" in fixedHere)
+							// An assignment to a member the node already holds changes only its value, as [[Set]] does on an
+							// object: every attribute the member has stays, enumerable included (#1287).
+							Objects.defineProperty(wrapper, prop, {
+								__proto__: null,
+								value: stored,
+								writable: fixedHere.writable,
+								enumerable: fixedHere.enumerable,
+								configurable: true
+							});
+						else
 							Objects.defineProperty(wrapper, prop, {
 								__proto__: null,
 								value: stored,
