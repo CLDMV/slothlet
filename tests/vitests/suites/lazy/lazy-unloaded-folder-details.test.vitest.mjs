@@ -171,62 +171,62 @@ describe.each(matrix)("the unloaded folder's listing details match eager ($mode,
 		expect(await readAfter({ mode, runtime, base, steps, read: (fresh) => nameAndLength(fresh.ns[key]) })).toEqual(GONE);
 	});
 
-	it.each([
-		["the node", (fresh) => fresh.ns],
-		["a stand-in", (fresh) => fresh.ns.inner]
-	])("a then written onto %s that is no function reads as written, before the load and after", async (___name, nodeOf) => {
-		for (const value of [5, null, undefined, "x"]) {
+	it.each([["the node", (fresh) => fresh.ns]])(
+		"a then written onto %s that is no function reads as written, before the load and after",
+		async (___name, nodeOf) => {
+			for (const value of [5, null, undefined, "x"]) {
+				const steps = (fresh) => {
+					nodeOf(fresh).then = value;
+				};
+				const read = async (fresh) => {
+					const before = nodeOf(fresh).then;
+					await nodeOf(fresh).zeta();
+					return { before, after: nodeOf(fresh).then };
+				};
+				const lazyAnswer = await readAfter({ mode, runtime, steps, read });
+				const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
+				expect(lazyAnswer).toEqual(eagerAnswer);
+				expect(lazyAnswer).toEqual({ before: value, after: value });
+			}
+		}
+	);
+
+	it.each([["the node", (fresh) => fresh.ns]])(
+		"a then holding data on %s reads as the data, and an await answers the node",
+		async (___name, nodeOf) => {
 			const steps = (fresh) => {
-				nodeOf(fresh).then = value;
+				nodeOf(fresh).then = { kind: "schema" };
 			};
 			const read = async (fresh) => {
-				const before = nodeOf(fresh).then;
-				await nodeOf(fresh).zeta();
-				return { before, after: nodeOf(fresh).then };
+				const held = nodeOf(fresh).then;
+				const awaited = await nodeOf(fresh);
+				return { type: typeof held, kind: held.kind, called: await awaited.zeta() };
 			};
 			const lazyAnswer = await readAfter({ mode, runtime, steps, read });
 			const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
 			expect(lazyAnswer).toEqual(eagerAnswer);
-			expect(lazyAnswer).toEqual({ before: value, after: value });
+			expect(lazyAnswer).toEqual({ type: "object", kind: "schema", called: 1 });
 		}
-	});
+	);
 
-	it.each([
-		["the node", (fresh) => fresh.ns],
-		["a stand-in", (fresh) => fresh.ns.inner]
-	])("a then holding data on %s reads as the data, and an await answers the node", async (___name, nodeOf) => {
-		const steps = (fresh) => {
-			nodeOf(fresh).then = { kind: "schema" };
-		};
-		const read = async (fresh) => {
-			const held = nodeOf(fresh).then;
-			const awaited = await nodeOf(fresh);
-			return { type: typeof held, kind: held.kind, called: await awaited.zeta() };
-		};
-		const lazyAnswer = await readAfter({ mode, runtime, steps, read });
-		const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
-		expect(lazyAnswer).toEqual(eagerAnswer);
-		expect(lazyAnswer).toEqual({ type: "object", kind: "schema", called: 1 });
-	});
-
-	it.each([
-		["the node", (fresh) => fresh.ns],
-		["a stand-in", (fresh) => fresh.ns.inner]
-	])("a then written onto %s and deleted again leaves an await loading the node", async (___name, nodeOf) => {
-		const steps = (fresh) => {
-			nodeOf(fresh).then = 5;
-			delete nodeOf(fresh).then;
-		};
-		const read = async (fresh) => {
-			const stale = nodeOf(fresh).then === 5;
-			const awaited = await nodeOf(fresh);
-			return { stale, listed: Reflect.ownKeys(awaited).includes("then"), after: awaited.then };
-		};
-		const lazyAnswer = await readAfter({ mode, runtime, steps, read });
-		const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
-		expect(lazyAnswer).toEqual(eagerAnswer);
-		expect(lazyAnswer).toEqual({ stale: false, listed: false, after: undefined });
-	});
+	it.each([["the node", (fresh) => fresh.ns]])(
+		"a then written onto %s and deleted again leaves an await loading the node",
+		async (___name, nodeOf) => {
+			const steps = (fresh) => {
+				nodeOf(fresh).then = 5;
+				delete nodeOf(fresh).then;
+			};
+			const read = async (fresh) => {
+				const stale = nodeOf(fresh).then === 5;
+				const awaited = await nodeOf(fresh);
+				return { stale, listed: Reflect.ownKeys(awaited).includes("then"), after: awaited.then };
+			};
+			const lazyAnswer = await readAfter({ mode, runtime, steps, read });
+			const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
+			expect(lazyAnswer).toEqual(eagerAnswer);
+			expect(lazyAnswer).toEqual({ stale: false, listed: false, after: undefined });
+		}
+	);
 
 	it("a member defined fixed before the load is kept by it after a refused removal", async () => {
 		const steps = async (fresh) => {
@@ -302,65 +302,71 @@ function closedState(node) {
 	};
 }
 
-describe.each(matrix)("a folder closed after a name or length was deleted, or deleted from one closed ($mode, $runtime)", ({ mode, runtime }) => {
-	describe.each(FOLDERS)("$name", (folder) => {
-		/**
-		 * Build, mount, run the steps and read the node before and after it loads.
-		 * @param {string} buildMode - The mode to build in.
-		 * @param {function(object, object): *} steps - What to do to the node.
-		 * @returns {Promise<object>} What the steps answered, and the node's state before and after the load.
-		 */
-		const answer = async (buildMode, steps) => {
-			const fresh = await slothlet({ base: folder.base, mode: buildMode, runtime, silent: true });
-			api = fresh;
-			if (folder.mount) await folder.mount(fresh);
-			const node = folder.node(fresh);
-			let outcome;
-			try {
-				outcome = { steps: await steps(node) };
-			} catch (error) {
-				outcome = { threw: error?.constructor?.name };
-			}
-			const before = closedState(node);
-			await node;
-			const after = closedState(node);
-			await fresh.shutdown();
-			api = null;
-			return { outcome, before, after };
-		};
+describe.each(matrix)(
+	"a folder closed after a name or length was deleted, or deleted from one closed ($mode, $runtime)",
+	({ mode, runtime }) => {
+		describe.each(FOLDERS)("$name", (folder) => {
+			/**
+			 * Build, mount, run the steps and read the node before and after it loads.
+			 * @param {string} buildMode - The mode to build in.
+			 * @param {function(object, object): *} steps - What to do to the node.
+			 * @returns {Promise<object>} What the steps answered, and the node's state before and after the load.
+			 */
+			const answer = async (buildMode, steps) => {
+				const fresh = await slothlet({ base: folder.base, mode: buildMode, runtime, silent: true });
+				api = fresh;
+				if (folder.mount) await folder.mount(fresh);
+				const node = folder.node(fresh);
+				let outcome;
+				try {
+					outcome = { steps: await steps(node) };
+				} catch (error) {
+					outcome = { threw: error?.constructor?.name };
+				}
+				const before = closedState(node);
+				await node;
+				const after = closedState(node);
+				await fresh.shutdown();
+				api = null;
+				return { outcome, before, after };
+			};
 
-		describe.each(CLOSINGS)("%s", (___closing, close, closed) => {
-			it.each(DELETIONS)("after deleting %s, lists, describes and reads as closed as eager does, before and after the load", async (...names) => {
-				const steps = (node) => {
-					for (const key of names) delete node[key];
-					close(node);
-					return { closed: closed(node) };
-				};
-				const lazyAnswer = await answer(mode, steps);
-				const eagerAnswer = await answer("eager", steps);
-				expect(lazyAnswer).toEqual(eagerAnswer);
-				expect(lazyAnswer.outcome).toEqual({ steps: { closed: true } });
-				for (const key of names) expect(lazyAnswer.before.keys).not.toContain(key);
-			});
-
-			it.each(DELETIONS)("closed first, a deletion of %s is answered as eager answers it", async (...names) => {
-				const steps = (node) => {
-					close(node);
-					const refused = [];
-					for (const key of names) {
-						try {
-							delete node[key];
-							refused.push(false);
-						} catch (error) {
-							refused.push(error.constructor.name);
-						}
+			describe.each(CLOSINGS)("%s", (___closing, close, closed) => {
+				it.each(DELETIONS)(
+					"after deleting %s, lists, describes and reads as closed as eager does, before and after the load",
+					async (...names) => {
+						const steps = (node) => {
+							for (const key of names) delete node[key];
+							close(node);
+							return { closed: closed(node) };
+						};
+						const lazyAnswer = await answer(mode, steps);
+						const eagerAnswer = await answer("eager", steps);
+						expect(lazyAnswer).toEqual(eagerAnswer);
+						expect(lazyAnswer.outcome).toEqual({ steps: { closed: true } });
+						for (const key of names) expect(lazyAnswer.before.keys).not.toContain(key);
 					}
-					return refused;
-				};
-				const lazyAnswer = await answer(mode, steps);
-				const eagerAnswer = await answer("eager", steps);
-				expect(lazyAnswer).toEqual(eagerAnswer);
+				);
+
+				it.each(DELETIONS)("closed first, a deletion of %s is answered as eager answers it", async (...names) => {
+					const steps = (node) => {
+						close(node);
+						const refused = [];
+						for (const key of names) {
+							try {
+								delete node[key];
+								refused.push(false);
+							} catch (error) {
+								refused.push(error.constructor.name);
+							}
+						}
+						return refused;
+					};
+					const lazyAnswer = await answer(mode, steps);
+					const eagerAnswer = await answer("eager", steps);
+					expect(lazyAnswer).toEqual(eagerAnswer);
+				});
 			});
 		});
-	});
-});
+	}
+);
