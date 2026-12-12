@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
+ *	@Last modified time: 2026-12-11T18:59:46-08:00 (1797044386)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -118,7 +118,8 @@ const {
 	nodeVersion,
 	sameSnapshotMember,
 	builtinBehind,
-	reportsWritable
+	reportsWritable,
+	originalAccessor
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
 
@@ -6819,6 +6820,23 @@ export class ApiManager extends ComponentBase {
 				? { __proto__: null, ...held, writable: reportsWritable(wrapper, key) }
 				: held;
 		};
+		// The accessor a node holds for a member, as the code that defined it gave it (an adoption's rebinding undone), or
+		// null for a data member or none. Read off the descriptor: nothing runs.
+		const heldAccessor = (holder, key) => {
+			let described;
+			try {
+				described = Reflect.getOwnPropertyDescriptor(holder, key);
+			} catch {
+				return null;
+			}
+			if (!isAccessor(described)) return null;
+			return {
+				__proto__: null,
+				...originalAccessor(described),
+				enumerable: described.enumerable === true,
+				configurable: described.configurable !== false
+			};
+		};
 		const isTreeNode = (value) => {
 			if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const wrapper = resolveWrapper(value);
@@ -6876,6 +6894,13 @@ export class ApiManager extends ComponentBase {
 					SetMethods.add(keys, own[index]);
 			for (let index = 0, list = setToArray(keys); index < list.length; index++) {
 				const key = list[index];
+				// A getter or setter the node holds stays one on the value: reading it here would run it once and keep
+				// what it answered then (#1273).
+				const accessor = heldAccessor(Objects.hasOwn(wrapper, key) ? wrapper : impl, key);
+				if (accessor !== null) {
+					Reflect.defineProperty(value, key, { __proto__: null, ...accessor });
+					continue;
+				}
 				let member;
 				try {
 					member = Objects.hasOwn(wrapper, key) ? wrapper[key] : impl[key];

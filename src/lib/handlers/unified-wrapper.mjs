@@ -883,6 +883,16 @@ function nodeVersion(node, snap) {
 }
 
 /**
+ * Forwards to the Nodes layer's `originalAccessor`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @param {PropertyDescriptor} descriptor - An accessor descriptor.
+ * @returns {{get: Function|undefined, set: Function|undefined}} The original halves.
+ * @internal
+ */
+function originalAccessorOf(descriptor) {
+	return M.nodes.originalAccessor(descriptor);
+}
+
+/**
  * Forwards to the Run layer's `sameSnapshotMember`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2213,7 +2223,8 @@ export function internals(consumer) {
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind,
-				reportsWritable
+				reportsWritable,
+				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/event-manager":
 			return {
