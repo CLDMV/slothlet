@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:33:15-08:00 (1796985195)
+ *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3114,7 +3114,7 @@ function callAsDefiner(target, call) {
 		// A caller identity already handed to the call (one resolved before an await) stands.
 		const resolved = rulesShared.handedEntry !== null && rulesShared.handedEntry.wrapper === target ? null : {};
 		const held = {};
-		const leaf = hostRunDefiner(slothlet, resolved, held);
+		const leaf = hostRunDefiner(slothlet, false, resolved, held);
 		const instanceID = leaf ? makerInstanceID(slothlet) : null;
 		// The call is made as it is, by the code whose identity was just read: the target's gate takes that identity
 		// as it starts, with nothing but slothlet's own code run in between, instead of reading the stack again.

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T05:19:18-08:00 (1796908758)
+ *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1774,13 +1774,6 @@ export function WaitingLayer(Base) {
 					// engine runs to adopt it would read as the caller handling it (#745). The body's promise joins the call's class.
 					apply(___target, ___thisArg, args, invoke) {
 						const ___cell = { outer: undefined };
-						// The caller the call was made by, as the entry resolved it: the context is the caller's here —
-						// this handler runs synchronously in the call. A rejection that lands before the body's own
-						// capture (a failed load, a refusal) maps under it (#1254): the crossing is decided for a reader,
-						// and it never runs with no caller.
-						const ___entryIdentity = wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____instanceID);
-						const ___entryCaller = ___entryIdentity?.currentWrapper ?? null;
-						const ___entryCeiling = ___entryCaller ? (___entryIdentity?.ceiling ?? null) : null;
 						// A call whose node has not loaded applies once it has; the continuation its application awaits can run
 						// behind another call's, so the calls would land out of the order they were made. Each one waits for the
 						// call made before it (#1132). One made from inside another's application runs within it and waits for
@@ -1863,11 +1856,12 @@ export function WaitingLayer(Base) {
 									let mapped = reason;
 									if (___cell.mapReason) {
 										// Crossed for a reader: run under the caller the call was made by, as the view's pinned
-										// reaction did (#1254). The caller is the call's entry one — this can fire before the
-										// body's invocation runs (a refusal in its synchronous part, or a failed load).
+										// reaction did (#1254). The body's synchronous part set `underCaller` before this promise
+										// existed, so a refusal or a failed load maps under the same caller.
 										try {
 											mapped = ___cell.underCaller(() => ___cell.mapReason(reason));
 										} catch (crossingError) {
+											/* v8 ignore next -- crossTo views a value it cannot describe instead of throwing; this guards an engine failure (a stack overflow) the suite cannot drive, so the call settles instead of hanging. */
 											mapped = crossingError;
 										}
 									}
@@ -1881,20 +1875,19 @@ export function WaitingLayer(Base) {
 							WeakMapMethods.set(viewsShared.queuedCells, ___queued, ___cell);
 							const ___unregister = wrapper.____slothlet.___registerEndedWaiter({
 								promise: ___queued,
-								// The shutdown's reason crosses the same way the view's derive crossed it, mapped under the call's
-								// entry caller (a rejection can arrive before the body runs, so not the invocation's) (#1254).
+								// The shutdown's reason crosses the same way the view's derive crossed it, mapped under the
+								// caller the call was made by (#1254).
 								reject: (error) => {
 									___cell.settling = true;
 									// A mapping that throws rejects with the thrown error, as the view's derive did before it — the
 									// wait settles either way, and the shutdown goes on to the waiters after this one (#1254).
 									let mapped = error;
 									if (___cell.mapReason) {
-										// A mapping that throws rejects with the thrown error, as the view's derive did before it —
-										// the wait settles either way, and the shutdown goes on to the waiters after this one
-										// (#1254). The crossing runs under the call's entry caller, as the view's reaction did.
+										// The crossing runs under the call's caller, as the view's reaction did.
 										try {
 											mapped = ___cell.underCaller(() => ___cell.mapReason(error));
 										} catch (mappingError) {
+											/* v8 ignore next -- crossTo views a value it cannot describe instead of throwing; this guards an engine failure (a stack overflow) the suite cannot drive, so the call settles instead of hanging. */
 											mapped = mappingError;
 										}
 									}
@@ -1979,7 +1972,7 @@ export function WaitingLayer(Base) {
 							const ___capturedCallerWrapper =
 								___liveCallerWrapper ??
 								___creationCallerWrapper ??
-								(___capture ? hostRunDefiner(wrapper.____slothlet, ___definerRead) : null);
+								(___capture ? hostRunDefiner(wrapper.____slothlet, true, ___definerRead) : null);
 							// The reader a view of `self` made this call for, when it did (the `standInViewCall` token its
 							// application took, this body's synchronous part): the views handing the result back claim their
 							// mapping onto the queued promise's settlement by it, and only a view whose reader it names may
@@ -2053,13 +2046,13 @@ export function WaitingLayer(Base) {
 							// on the stack, as the gate reads them when the call is made at once (eager mode, or a loaded node). The
 							// modules further out on the stack, and every other module importing a helper whose code it is, are held to
 							// as well; deciding after the load, with those frames gone, would drop them (#691).
-							// Rejections from here on — the forwarding's, and the shutdown's — map under the caller the
-							// invocation ran by, which the captures above resolved (#1254). Before the body runs, the cell
-							// carries the entry caller's, as the entry resolved it.
+							// The forwarding's and the shutdown's rejections map under the caller the captures above resolved
+							// (#1254). This runs in the body's synchronous part, before `apply` makes the queued promise, so no
+							// rejection can reach the cell before it is set.
 							___cell.underCaller = (thunk) => ___underCaller(thunk);
 							const ___callingCode =
 								!___liveCallerWrapper && ___creationCallerWrapper && ___capture
-									? hostRunDefiner(wrapper.____slothlet, ___definerRead)
+									? hostRunDefiner(wrapper.____slothlet, true, ___definerRead)
 									: null;
 							const ___capturedCeiling = ___liveCallerWrapper
 								? ___liveCeiling
@@ -2414,30 +2407,32 @@ export function WaitingLayer(Base) {
 								});
 								if (___handed === QUEUED_SETTLED) return undefined;
 								if (___cell.resolveQueued === undefined) return ___handBack(___handed);
-								// A call's promise is awaited boxed, as slothlet's own reaction (#745): the job the engine runs to adopt it
+								// The queued promise settles once, with the call's value, under the caller: the body fulfils the application's
+								// promise with nothing, which reads nothing, and the forwarding's later resolve on the already-resolved promise
+								// is a no-op.
+								const ___settleQueued = (value) => {
+									___cell.settling = true;
+									___underCaller(() => ___cell.resolveQueued(___cell.mapValue ? ___cell.mapValue(value) : value));
+								};
+								// A call's promise is reacted to boxed, as slothlet's own reaction (#745): the job the engine runs to adopt it
 								// reads as slothlet's, and the value it fulfils with is boxed, so resolving the queued promise with it reads
-								// no `then` of the value's. The value settles the queued promise under the caller as well; the apply trap's
-								// own derive may have settled it already through the hand the invocation gave it.
-								const ___boxed = ownBoxed(___handed, () => ___cell.outer);
-								if (___boxed !== null) {
-									try {
-										___handed = (await ___boxed).value;
-										if (___handed === SINK_SETTLED) return undefined;
-									} catch (error) {
+								// no `then` of the value's. The apply trap's own derive has usually settled the queued promise already,
+								// through the hand the invocation gave it, and fulfilled with SINK_SETTLED. The reaction is handed back, not
+								// awaited: an `await` here would leave this body suspended on a call's promise, and the live runtime reads
+								// the code running meanwhile as this stand-in's (#1254).
+								// The thunk above settled anything that is no call's promise, so what is left here always is one.
+								return ownReaction(
+									PrototypeFunctions.Promise.then,
+									ownBoxed(___handed, () => ___cell.outer),
+									(box) => {
+										if (box.value !== SINK_SETTLED) ___settleQueued(box.value);
+										return undefined;
+									},
+									(error) => {
 										rejectsWith(___cell.outer, error);
 										throw error;
 									}
-								}
-								// The queued promise settles once, with the call's value: the body fulfils it under the caller, and the async
-								// return fulfils the application's promise with nothing, which reads nothing. The forwarding's later resolve on
-								// the already-resolved promise is a no-op.
-								if (___cell.resolveQueued !== undefined) {
-									const ___value = ___handed;
-									___cell.settling = true;
-									___underCaller(() => ___cell.resolveQueued(___cell.mapValue ? ___cell.mapValue(___value) : ___value));
-									return undefined;
-								}
-								return ___handed;
+								);
 							}
 
 							// Handle serialization/inspection sentinel properties on non-function chain ends.
@@ -2548,18 +2543,6 @@ export function WaitingLayer(Base) {
 				const settle = ___resultSink !== null && ___resultSink.wrapper === forWrapper ? ___resultSink.settle : null;
 				___resultSink = null;
 				return settle;
-			}
-			/**
-			 * Give a taken settlement hand back: the chain end's trap took it at entry, before it could know whether
-			 * its own derive is the one the settlement rides on; one that is not (no hooks, and the promise is the
-			 * runtime's own) leaves it for the runtime's derive (#1254).
-			 * @param {object} forWrapper - The wrapper whose trap took it.
-			 * @param {function(*): void} settle - The settle closure.
-			 * @returns {void}
-			 * @internal
-			 */
-			___restoreResultSink(forWrapper, settle) {
-				___resultSink = { wrapper: forWrapper, settle };
 			}
 			/**
 			 * Make a change through a stand-in on the node it stands for, through the node's own traps, as the same change made on

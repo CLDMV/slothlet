@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:32:11-08:00 (1796985131)
+ *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,7 @@ import { self } from "@cldmv/slothlet/runtime";
  * @returns {Promise<{ok: boolean, value?: *, code?: string}>} The outcome.
  * @private
  */
-export function attempt(target) {
+function attempt(target) {
 	try {
 		const result = target === "whoami" ? self.c.vault.whoami() : self.c.vault.secret();
 		return Promise.resolve(result).then(
@@ -414,7 +414,7 @@ export class Gived {
  * @returns {object} The holder.
  * @public
  * @example
- * await api.b.give.holder.thenable; // "held"
+ * await (await api.b.give.holder()).thenable; // the vault's outcome
  */
 export function holder() {
 	return {
@@ -431,7 +431,7 @@ export function holder() {
  * @returns {object} An object whose `then` is a getter.
  * @public
  * @example
- * await api.b.give.getted(); // "got"
+ * await api.b.give.getted(); // the vault's outcome, through the getter's thenable
  */
 export function getted() {
 	return {

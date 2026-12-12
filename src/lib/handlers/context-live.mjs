@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:33:12-08:00 (1796985192)
+ *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1585,8 +1585,7 @@ export class LiveContextManager {
 		const store = this.tryGetContext(instanceID);
 		/* v8 ignore if -- callers reach this only with an active instance. */
 		if (!store) return undefined;
-		const __id = this.#identityFor(store);
-		return __id;
+		return this.#identityFor(store);
 	}
 
 	/**

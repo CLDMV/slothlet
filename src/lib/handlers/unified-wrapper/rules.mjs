@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:33:15-08:00 (1796985195)
+ *	@Last modified time: 2026-12-09T17:31:51-08:00 (1796866311)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1003,7 +1003,7 @@ function resolveEnforcedCaller(wrapper, ctxOverride, kept = null, preResolved = 
 		// The identity this gate just resolved is the one the definer read needs: nothing runs between the two
 		// points (the checks above are straight-line reads of the identity's fields), so the definer read takes
 		// it instead of resolving who is calling once more.
-		const definer = hostRunDefiner(wrapper.____slothlet, null, held, identity);
+		const definer = hostRunDefiner(wrapper.____slothlet, false, null, held, identity);
 		if (definer) identity = { ...identity, currentWrapper: definer, ceiling: held.ceiling ?? undefined };
 	}
 	const callerWrapper = identity?.currentWrapper;
@@ -1353,7 +1353,9 @@ function definesOnInstance(wrapper) {
  * The definer of the code making a call while no call runs (#726): when the frames tell it is a module's code (a
  * function the module handed out, run by the host), that code's definer, the nearest leaf frame of its file or the
  * file's module. Null while a call runs, for the host's own code, with the permission system off or `provenance` off,
+ * and for code of another instance. With `unaccounted`, code the live runtime finds no call for is read the same way.
  * @param {object} slothlet - The instance of the node called.
+ * @param {boolean} [unaccounted=false] - Read code no call accounts for by its frames too.
  * @param {{store?: object|null, identity?: object}|null} [resolved=null] - Receives the caller identity this read
  *   resolved and the store it resolved it on, as {@link liveEntry} gives them, so a call made right after
  *   takes it instead of reading it again.
@@ -1364,7 +1366,7 @@ function definesOnInstance(wrapper) {
  * @returns {object|null} The definer's wrapper.
  * @private
  */
-function hostRunDefiner(slothlet, resolved = null, held = resolved, identityRead = null) {
+function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = resolved, identityRead = null) {
 	const contextManager = slothlet?.contextManager;
 	if (!contextManager?.runInContext || !slothlet.handlers?.permissionManager?.isEnabled?.()) return null;
 	if (slothlet.config?.permissions?.caller?.provenance === false) return null;
@@ -1376,7 +1378,7 @@ function hostRunDefiner(slothlet, resolved = null, held = resolved, identityRead
 		resolved.store = contextManager.tryGetContext?.(slothlet.instanceID) ?? null;
 		resolved.identity = identity;
 	}
-	if (identity?.currentWrapper || identity?.unresolved) return null;
+	if (identity?.currentWrapper || (identity?.unresolved && !(unaccounted && identity.unaccounted))) return null;
 	const definer = frameDefiner(contextManager.runningInstanceID?.() ?? null);
 	// Code of a file several running instances hold, with nothing naming which of them is running, or code at a file of
 	// theirs running in a script that is not the file's: it names some module's file, so it is not run as the host's.
