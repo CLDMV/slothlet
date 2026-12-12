@@ -231,6 +231,25 @@ describe.each(getMatrixConfigs({}))("the api root's display hook after a delete 
 		expect(delete api[util.inspect.custom]).toBe(true);
 		expect(util.inspect(api)).toBe(before);
 	});
+
+	it("a hook defined with configurable: false refuses the delete, as the plain object does", () => {
+		const plain = {};
+		plain[util.inspect.custom] = () => "Z";
+		Object.defineProperty(plain, util.inspect.custom, { configurable: false });
+		Object.defineProperty(api, util.inspect.custom, { value: () => "Z", configurable: false });
+		expect(Reflect.deleteProperty(api, util.inspect.custom)).toBe(Reflect.deleteProperty(plain, util.inspect.custom));
+		expect(util.inspect(api)).toBe("Z");
+	});
+
+	it("a hook the definition pins on the target refuses the delete and keeps the print, as the plain object does", () => {
+		const before = util.inspect(api);
+		const plain = {};
+		plain[util.inspect.custom] = () => "Z";
+		Object.defineProperty(plain, util.inspect.custom, { configurable: false });
+		Object.defineProperty(api, util.inspect.custom, { configurable: false });
+		expect(Reflect.deleteProperty(api, util.inspect.custom)).toBe(Reflect.deleteProperty(plain, util.inspect.custom));
+		expect(util.inspect(api)).toBe(before);
+	});
 });
 
 /**
@@ -331,6 +350,16 @@ describe.each(getMatrixConfigs({}))("the api root closed (#1342) > $name", ({ mo
 		Object.preventExtensions(api);
 		expect(Reflect.deleteProperty(api, util.inspect.custom)).toBe(plainAnswer);
 	});
+
+	it("after a hook written and deleted, the print before closing equals the print after seal and freeze", () => {
+		api[util.inspect.custom] = () => "Z";
+		delete api[util.inspect.custom];
+		const before = util.inspect(api);
+		Object.seal(api);
+		expect(util.inspect(api)).toBe(before);
+		Object.freeze(api);
+		expect(util.inspect(api)).toBe(before);
+	});
 });
 
 describe.each(getMatrixConfigs({}))("the function api root closed (#1342) > $name", ({ mode, runtime }) => {
@@ -420,5 +449,15 @@ describe.each(getMatrixConfigs({}))("the function api root closed (#1342) > $nam
 		delete api[util.inspect.custom];
 		Object.preventExtensions(api);
 		expect(Reflect.deleteProperty(api, util.inspect.custom)).toBe(plainAnswer);
+	});
+
+	it("after a hook written and deleted, the print before closing equals the print after seal and freeze", () => {
+		api[util.inspect.custom] = () => "Z";
+		delete api[util.inspect.custom];
+		const before = util.inspect(api);
+		Object.seal(api);
+		expect(util.inspect(api)).toBe(before);
+		Object.freeze(api);
+		expect(util.inspect(api)).toBe(before);
 	});
 });

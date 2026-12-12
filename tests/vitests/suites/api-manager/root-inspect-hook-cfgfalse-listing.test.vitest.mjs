@@ -110,6 +110,12 @@ function runRows(writeBase, title) {
 			expect(keys.length).toBe(plainKeys.length + 1);
 			expect(keys).toContain(other);
 		});
+
+		it("util.inspect after a hook defined with configurable: false prints as it did before the define", async () => {
+			const before = util.inspect(api);
+			Object.defineProperty(api, util.inspect.custom, { configurable: false });
+			expect(util.inspect(api)).toBe(before);
+		});
 	});
 }
 
