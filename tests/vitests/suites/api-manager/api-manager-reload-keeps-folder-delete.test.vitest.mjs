@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T00:13:36-08:00 (1796976816)
+ *	@Last modified time: 2026-12-11T05:10:00-08:00 (1797081000)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,8 +20,10 @@
  * docs/RELOAD.md: a deletion is a write and stays deleted across a reload. In eager mode a subfolder member deleted
  * through the api (`delete api.holder.deep.inner`) is undone by a reload of the folder above it — `inner` is listed
  * again. A plain object keeps a deleted member deleted, so a reload answers the same: it puts back what the module
- * builds, and a member deleted at runtime is not one of them. On pristine `next` every mode/runtime row of this
- * suite fails — the deletion is undone by the reload in lazy mode too, once the folder has loaded.
+ * builds, and a member deleted at runtime is not one of them. On `next` before the fix the eager rows fail: the
+ * build's own write of the folder's slot was noted as a runtime change made over an absent member, so the deletion
+ * read as the member back at its built state. A write made while another mount is still building is the tree's own
+ * change too, and stays across both reloads.
  * @module tests/vitests/suites/api-manager/api-manager-reload-keeps-folder-delete
  */
 
@@ -32,6 +34,7 @@ import slothlet from "@cldmv/slothlet";
 
 const ROOT = path.join(process.cwd(), "tmp", "agents", "lane1-1292", "reload-keeps-folder-delete");
 const BASE = path.join(ROOT, "api");
+const SLOW = path.join(ROOT, "slow");
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
@@ -39,6 +42,9 @@ beforeAll(() => {
 	writeFileSync(path.join(BASE, "holder", "holder.mjs"), "export function top() {\n\treturn 'top';\n}\n");
 	writeFileSync(path.join(BASE, "holder", "deep", "deep.mjs"), "export function read() {\n\treturn 'read';\n}\n");
 	writeFileSync(path.join(BASE, "holder", "deep", "inner", "leaf.mjs"), "export const x = 1;\n");
+	// A mount whose file holds its build open: the build stays under way while the rows write to the tree.
+	mkdirSync(SLOW, { recursive: true });
+	writeFileSync(path.join(SLOW, "slow.mjs"), "await new Promise((resolve) => setTimeout(resolve, 200));\nexport const ready = true;\n");
 });
 
 afterAll(() => {
@@ -110,4 +116,29 @@ describe("Api manager > a folder member deleted at runtime stays deleted across 
 		expect(listedAgain.includes("inner")).toBe(false);
 		expect(listedAgain.includes("read")).toBe(true);
 	});
+
+	it.each(matrix)(
+		"a write made while another mount is building stays across a reload, as a plain object keeps it ($mode/$runtime)",
+		async ({ mode, runtime }) => {
+			const plain = { holder: { deep: { inner: { x: 1 }, read() {} } } };
+			plain.holder.deep.added = 7;
+			delete plain.holder.deep.inner;
+			const api = await build(mode, runtime);
+			await api.holder.deep;
+			const mounting = api.slothlet.api.add("slow", SLOW, { id: "slow" });
+			// The mount's file is still awaiting: its build is under way when the writes land.
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			api.holder.deep.added = 7;
+			delete api.holder.deep.inner;
+			await mounting;
+			await api.slothlet.api.reload("holder");
+			await api.holder.deep;
+			expect(api.holder.deep.added).toBe(plain.holder.deep.added);
+			expect("inner" in api.holder.deep).toBe("inner" in plain.holder.deep);
+			await api.slothlet.reload();
+			await api.holder.deep;
+			expect(api.holder.deep.added).toBe(plain.holder.deep.added);
+			expect("inner" in api.holder.deep).toBe("inner" in plain.holder.deep);
+		}
+	);
 });

@@ -1005,9 +1005,7 @@ function noteMemberChange(wrapper, prop, before, wasNoted, deleted) {
  * a same-value one) changes no member and is not noted, and neither is a write the framework makes (a build, a mount,
  * a sibling file merged on — every one of them held by `frameworkWrite`) or one a full-isolation run keeps in its own
  * record instead of on the node. A write another maker makes while a build is under way is noted as the tree's own
- * change, as a change queued through a stand-in is (see `makeStandInChange` in `unified-wrapper/waiting`); a define
- * the build itself makes through the node is noted with the state the build leaves, so a member the build made is
- * part of what the node was built with and a later deletion of it is a change to keep (#1292). A member
+ * change, as a change queued through a stand-in is (see `makeStandInChange` in `unified-wrapper/waiting`). A member
  * deleted that was absent at build loses its note at once, and one written back at its built state loses it at the
  * reload's capture, so the file's new value wins and no note outlives the churn that made it (see
  * {@link noteMemberChange}). What the reload keeps is the member as the node holds it then (see `___runtimeWrites` in
@@ -1039,14 +1037,6 @@ function notingTrap(wrapper, trap) {
 		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
 		const changed = deleted ? trap(target, prop) : trap(target, prop, value);
 		if (!wasNoted && (!changed || !noted)) return changed;
-		// A define the build itself makes through the node (#1292) notes the state the build leaves, not the absence the
-		// member had before it: the member is part of what the node was built with, so a later deletion of it is a
-		// change to keep, not a member back at its built state. A write noted already keeps the note it has (a
-		// stand-in's queued change notes itself, see `makeStandInChange`), and a deletion keeps the note it answers.
-		if (wrapper.____slothlet.____buildDepth > 0 && !wasNoted && !deleted) {
-			noteRuntimeChange(wrapper, prop, heldMemberDescriptor(wrapper, prop));
-			return changed;
-		}
 		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
 		return changed;
 	};
