@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:35:45-08:00 (1796816145)
+ *	@Last modified time: 2026-12-11T18:00:43-08:00 (1797040843)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -929,8 +929,9 @@ export class Loader extends ComponentBase {
 			// namespace whatever the file is (an ES module's, a CommonJS one's, a compiled or
 			// runner-made copy's), so anything else is the module's `then` speaking: refuse it with the
 			// documented error instead of the bare TypeError reading exports off it, or the wrong
-			// module accepted silently. A `then` that never settles still hangs the load; that is
-			// JavaScript's own resolution, before slothlet sees anything (see MODULE-STRUCTURE.md).
+			// module accepted silently. A `then` that never settles still hangs the load, and one that
+			// resolves with another module's namespace passes as that module; both are JavaScript's own
+			// resolution, before slothlet sees anything (see MODULE-STRUCTURE.md).
 			if (ObjectMethods.toString(module) !== "[object Module]") {
 				throw thenableExportError(this.SlothletError, `${filePath} (export 'then')`);
 			}
