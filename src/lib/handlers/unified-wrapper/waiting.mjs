@@ -582,8 +582,15 @@ function standInKind(wrapper, propChain) {
  * @returns {*} The member.
  * @private
  */
-function standInMember(node, prop) {
-	const value = node[prop];
+function standInMember(node, prop, receiver) {
+	// The receiver the read was made on rides along (#1278): an object that inherits from a stand-in reading a
+	// member of it runs the accessor with itself as `this`, as plain JS does. The node's own read keeps the
+	// receiver it would have had. A primitive node answers as it answers itself: a read of its member is its own,
+	// and the stand-in it is called on cannot be one (see the method below).
+	const value =
+		(typeof node !== "object" && typeof node !== "function") || receiver === undefined || receiver === node
+			? node[prop]
+			: Reflect.get(node, prop, receiver);
 	if (typeof value !== "function" || node === null || typeof node === "object" || typeof node === "function") return value;
 	return function standIn_primitiveMethod(...args) {
 		return Reflect.apply(value, node, args);
@@ -917,7 +924,6 @@ export function WaitingLayer(Base) {
 					let moved = false;
 					let sawDelete = false;
 					let found = false;
-					let lastIndex = -1;
 					for (let i = 0; i < pending.length; i++) {
 						const change = pending[i];
 						if (change.prop !== prop || change.by !== reader) continue;
@@ -926,7 +932,6 @@ export function WaitingLayer(Base) {
 						found = true;
 						deleted = false;
 						written = false;
-						lastIndex = i;
 						if (change.op === "set") {
 							member = { __proto__: null, value: change.payload, writable: true, enumerable: true, configurable: true };
 							written = true;
@@ -945,26 +950,7 @@ export function WaitingLayer(Base) {
 							sawDelete = true;
 						}
 					}
-					// A change another maker queued after the reader's last one on this member stands behind it in
-					// the queue, and the queue folds it over the reader's own (#653): a write or definition of
-					// theirs takes the member where theirs left it, a removal takes it away. The reader's own
-					// state answers only while nothing stands behind it that folds differently from it — a write
-					// or definition of theirs over a member the reader holds, or any change of theirs over one
-					// the reader removed, which theirs would re-create (#1260).
-					let superseded = false;
-					if (found) {
-						for (let i = lastIndex + 1; i < pending.length; i++) {
-							const change = pending[i];
-							if (change.by === reader || change.prop !== prop) continue;
-							if (change.chain.length !== propChain.length || ArrayMethods.some(change.chain, (key, index) => key !== propChain[index]))
-								continue;
-							if (!deleted || change.op !== "deleteProperty") {
-								superseded = true;
-								break;
-							}
-						}
-					}
-					return found ? { __proto__: null, member, deleted, written, moved, superseded } : null;
+					return found ? { __proto__: null, member, deleted, written, moved } : null;
 				};
 				// The members the code reading now wrote or defined through the stand-in and has not deleted
 				// since, in the order the writes queued them — where the loaded folder lists them once it takes
@@ -1358,34 +1344,6 @@ export function WaitingLayer(Base) {
 							if ("get" in seen || "set" in seen) return seen.get ? FunctionMethods.call(seen.get, receiver) : undefined;
 							return seen.value;
 						}
-						// A member the reader wrote or removed through this stand-in answers as they left it (#653,
-						// #1260): a removal reads as absent, as the loaded folder's would, and a write reads as the
-						// value they wrote — a primitive or null, which is what the node will hold; an object or a
-						// function still stands in until the load, which holds it as a node of its own. One a change
-						// another maker queued behind it supersedes is not answered here: the queue folds theirs
-						// over the reader's own, and the read that folds the queue answers it. The load still
-						// starts, as any read of the node's does.
-						const queued = queuedMember(prop);
-						if (queued !== null && !queued.superseded) {
-							if (
-								wrapper.____slothletInternal.mode === "lazy" &&
-								!wrapper.____slothletInternal.state.materialized &&
-								!wrapper.____slothletInternal.state.inFlight
-							) {
-								/* v8 ignore next */
-								ownThen(wrapper.___materialize(), undefined, () => {});
-							}
-							if (queued.deleted) return undefined;
-							const writtenState = queued.member;
-							if (writtenState !== null && "value" in writtenState) {
-								const written = writtenState.value;
-								if (written === null || typeof written !== "object") return written;
-							}
-						}
-						// A `then` the reader wrote onto the node answers as they wrote it (#1260): the write landed
-						// on the node at once, and the read answers it, as the loaded node's would — the node is
-						// thenable no more, as an object whose `then` is not a function is not.
-						if (prop === "then" && hasOwn(wrapper, "then")) return wrapper.then;
 						if (prop === "then") {
 							// Make waiting proxies thenable so `await lg[0]` resolves after materialization
 							// This enables seamless consumer access to custom proxy properties (e.g., array indices)
@@ -1623,10 +1581,10 @@ export function WaitingLayer(Base) {
 							const node = standInNode(wrapper, propChain);
 							if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) {
 								const end = kept ? resolveWrapper(node) : null;
-								if (!end) return standInMember(node, prop);
+								if (!end) return standInMember(node, prop, receiver);
 								// A kept stand-in reads for the module that kept it: the read of the node says so to the node's own
 								// check, as a kept node's read does, so code the read runs (a getter) cannot make it anyone else's (#661).
-								return end.___accessAsKept(kept.reader, () => standInMember(node, prop));
+								return end.___accessAsKept(kept.reader, () => standInMember(node, prop, receiver));
 							}
 						}
 

@@ -102,6 +102,7 @@ import {
 	isRawRunView,
 	handOutRaw,
 	handOutSettled,
+	noteHandedIn,
 	ownCopy,
 	rawBehind,
 	builtinOrigin,
@@ -1404,6 +1405,45 @@ function noteInstanceChange(slothlet, parts, trap, b, c) {
 }
 
 /**
+ * Keep the host's change through `api` made in a run that reads the tree another run owns (the run it was opened in, at
+ * any depth) and has no tree of its own: the change is made on that tree in place (see {@link hostChange}), and a tree
+ * the run gets later is copied from it as of the run's start (see `Slothlet#outerStartOf`), which leaves the change out,
+ * so it is written into that tree too, in the order made (see {@link carryRunChanges}, #1281).
+ * @param {object} slothlet - The instance.
+ * @param {Array<string|symbol>} parts - The path of the object changed, from the api root.
+ * @param {string} trap - The trap that made the change (see {@link INSTANCE_CHANGES}); any other is not kept.
+ * @param {*} b - The trap's second argument (the member, or the prototype given).
+ * @param {*} c - The trap's third argument (the value set, or the descriptor defined).
+ * @returns {void}
+ * @private
+ */
+function noteReaderChange(slothlet, parts, trap, b, c) {
+	const make = INSTANCE_CHANGES[trap];
+	if (make === undefined) return;
+	const record = runningRecord(slothlet);
+	if (record === null || record.ownsTree === true || record.values === null || record.values === undefined) return;
+	const snap = record.snap ?? null;
+	if (snap === null || snap.closed) return;
+	const epoch = slothlet._treeEpoch;
+	if (typeof epoch !== "number" || epoch >= 0 || !opensIn(snap, slothlet._runTreeSnapshot?.(epoch) ?? null)) return;
+	if (record.instanceChanges === null || record.instanceChanges === undefined) record.instanceChanges = [];
+	listPush(record.instanceChanges, { __proto__: null, ...make(b, c), parts: listCopy(parts), tick: ++RUN_CHANGE_TICK });
+}
+
+/**
+ * Whether a run's snapshot is of a run opened in the run that owns a snapshot (at any depth), not that run itself.
+ * @param {object} snap - The run's snapshot.
+ * @param {object|null} owner - The owning run's snapshot.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function opensIn(snap, owner) {
+	if (owner === null || owner.closed) return false;
+	for (let at = snap; at.parent !== null && at.parent !== undefined; at = at.parent) if (at.parent === owner) return true;
+	return false;
+}
+
+/**
  * The record of the run the code running now is in, when that run has no tree of its own yet and reads the instance
  * as of its start (the runs whose tree is copied as of then, see Slothlet#startOf); null otherwise.
  * @param {object} slothlet - The instance.
@@ -1539,35 +1579,56 @@ function nodeAtPath(slothlet, parts) {
  * @param {Array<string|symbol>} parts - The node's path.
  * @param {string} [trap] - The trap the change is made through.
  * @param {*} [given] - The trap's third argument: a write's value, a definition's descriptor.
+ * @param {*} [member] - The trap's second argument (the member, or the prototype given), for a change kept for a run
+ *   that reads the tree another run owns (see {@link noteReaderChange}).
  * @returns {boolean} What the change on the node itself answered.
  * @internal
  */
-function hostChange(slothlet, onInstance, here, there, parts, trap, given) {
+function hostChange(slothlet, onInstance, here, there, parts, trap, given, member) {
 	HOST_CHANGE_DEPTH++;
+	let done = false;
 	try {
-		const stored = storedBy(trap, given);
-		const resolve = stored === undefined ? NO_FRONTS : instanceValues(slothlet, stored);
-		const fronts = resolve === null || resolve === NO_FRONTS ? null : asInstance(slothlet, resolve);
-		if (resolve === null || (resolve !== NO_FRONTS && fronts === null)) {
-			// The run's tree alone: the instance holds nothing the change stores.
-			if (!onInstance) return here();
-			const node = nodeAtPath(slothlet, parts);
-			return node === undefined ? true : there(node);
-		}
-		const onInstanceSide = (change) => asInstance(slothlet, () => storingFronts(fronts, change));
-		if (onInstance) {
-			const done = onInstanceSide(here);
-			if (!done) return done;
-			const node = nodeAtPath(slothlet, parts);
-			if (node !== undefined) there(node);
-			return done;
-		}
-		const node = asInstance(slothlet, () => nodeAtPath(slothlet, parts));
-		if (node !== undefined && !onInstanceSide(() => there(node))) return false;
-		return here();
+		done = hostChangeOn(slothlet, onInstance, here, there, parts, trap, given);
+		return done;
 	} finally {
 		HOST_CHANGE_DEPTH--;
+		if (done !== false) noteReaderChange(slothlet, parts, trap, member, given);
 	}
+}
+
+/**
+ * Make one of the host's changes through `api` on each tree (see {@link hostChange}).
+ * @param {object} slothlet - The instance.
+ * @param {boolean} onInstance - Whether the node changed is the instance's (else the run's tree's).
+ * @param {function(): boolean} here - The change on the node itself.
+ * @param {function(object): boolean} there - The same change on the other tree's node at the node's path.
+ * @param {Array<string|symbol>} parts - The node's path.
+ * @param {string} [trap] - The trap the change is made through.
+ * @param {*} [given] - The trap's third argument.
+ * @returns {boolean} What the change on the node itself answered.
+ * @private
+ */
+function hostChangeOn(slothlet, onInstance, here, there, parts, trap, given) {
+	const stored = storedBy(trap, given);
+	const resolve = stored === undefined ? NO_FRONTS : instanceValues(slothlet, stored);
+	const fronts = resolve === null || resolve === NO_FRONTS ? null : asInstance(slothlet, resolve);
+	if (resolve === null || (resolve !== NO_FRONTS && fronts === null)) {
+		// The run's tree alone: the instance holds nothing the change stores.
+		if (!onInstance) return here();
+		const node = nodeAtPath(slothlet, parts);
+		return node === undefined ? true : there(node);
+	}
+	const onInstanceSide = (change) => asInstance(slothlet, () => storingFronts(fronts, change));
+	if (onInstance) {
+		const done = onInstanceSide(here);
+		if (!done) return done;
+		const node = nodeAtPath(slothlet, parts);
+		if (node !== undefined) there(node);
+		return done;
+	}
+	const node = asInstance(slothlet, () => nodeAtPath(slothlet, parts));
+	if (node !== undefined && !onInstanceSide(() => there(node))) return false;
+	return here();
 }
 
 /**
@@ -5614,6 +5675,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// Called with one of the run's views as its receiver, the function runs on that view (see runViewFunction).
 					apply: (_t, thisArg, args) =>
 						callInRunOf(record, !host, () => {
+							// What the caller hands the call it holds as itself: kept or returned, it comes back as it was given.
+							noteHandedIn(snap, args);
 							// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
 							// the run's views is the node that view reads through.
 							if (forked()) {
@@ -5623,7 +5686,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
 								const receiver =
 									WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
-								return Reflect.apply(current(), receiver, args);
+								// What the call hands back is held as a call through the view holds it (runResult): an object the
+								// module returned as itself is the run's view of it, read as of the run's start, also once the run
+								// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
+								return runResult(Reflect.apply(current(), receiver, args));
 							}
 							let instance = null;
 							const result = throughRunView(() => {
@@ -5676,6 +5742,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				answer: (key, args) => {
 					const node = to();
 					if (recordOf(node) === undefined) return UNHANDLED;
+					noteHandedIn(snap, args);
 					const answered = through(() => forwardCall(node, view, key, args));
 					return answered === UNHANDLED ? answered : runResult(answered);
 				},
@@ -5684,6 +5751,36 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return recordOf(node) === undefined ? UNHANDLED : through(() => forwardConstruct(node, view, name, args, newTarget));
 				}
 			};
+		};
+		/**
+		 * A write the language hands the view with a receiver of its own (#1278): an object that inherits from the view
+		 * writing a member, or `Reflect.set` given a receiver. It lands on the receiver as on an ordinary object: the
+		 * member the view reports decides it — a setter runs with the receiver as `this` (as the module the node belongs
+		 * to, on the node the run reads through), a read-only member takes no write, and any other member, or one the
+		 * view does not hold, is written on the receiver. Nothing of the node's or the run's changes, so the reader needs
+		 * no standing on the node and the run keeps nothing.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} value - The value written.
+		 * @param {object} receiver - The object written to.
+		 * @returns {boolean} Whether it was made.
+		 */
+		const receiverSet = (prop, value, receiver) => {
+			const held = Reflect.getOwnPropertyDescriptor(view, prop);
+			if (held === undefined) {
+				const from = Reflect.getPrototypeOf(view);
+				return Reflect.set(from === null ? NO_MEMBER_HOLDER : from, prop, value, receiver);
+			}
+			if ("value" in held) return held.writable === true && Reflect.set(NO_MEMBER_HOLDER, prop, value, receiver);
+			if (typeof held.set !== "function") return false;
+			if (forked()) return Reflect.set(current(), prop, value, receiver);
+			const accessor = real === undefined || atInstanceRoot ? null : viewAccessor(real, prop);
+			if (accessor !== null && typeof accessor.set === "function") {
+				runViewAccessor(accessor, accessor.set, receiver, [value]);
+				return true;
+			}
+			if (real !== undefined) return Reflect.set(real, prop, value, receiver);
+			Reflect.apply(held.set, receiver, [value]);
+			return true;
 		};
 		const view = markSlothletProxy(
 			enrollFront(
@@ -5717,18 +5814,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// A run opened in this one reads this run's root as of its start on it.
 								const atOuterStart = parts.length === 0 && typeof prop === "string" ? ownRootAtOuterRead() : null;
 								const held = atOuterStart === null ? undefined : Reflect.getOwnPropertyDescriptor(atOuterStart, prop);
+								// A read made on an object that inherits from the view runs a getter with that object as `this` (#1278).
+								const on = receiver === view ? node : receiver;
 								const value =
 									atOuterStart === null
-										? Reflect.get(node, prop)
+										? Reflect.get(node, prop, on)
 										: held === undefined
 											? Objects.hasOwn(node, prop)
 												? undefined
-												: Reflect.get(node, prop)
+												: Reflect.get(node, prop, on)
 											: "value" in held
 												? held.value
 												: typeof held.get === "function"
-													? Reflect.apply(held.get, node, [])
+													? Reflect.apply(held.get, on, [])
 													: undefined;
+								if (on === receiver && value === receiver) return value;
 								// A member of the root is handed to a reader as `self` hands it, as before the run had a tree of its own: a
 								// view keeping who read it, also for a run opened in this one, which reads it through this view.
 								if (parts.length === 0 && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop))
@@ -5737,7 +5837,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							}
 							return readMember(prop, receiver);
 						},
-						set(_t, prop, value) {
+						set(_t, prop, value, receiver) {
+							// A write reaching the view from an object that inherits from it lands on that object (#1278).
+							if (receiver !== view) return receiverSet(prop, value, receiver);
 							// `view.__proto__ = x` on a view of a node fronting a module's own object runs the language's own `__proto__`
 							// setter on the view, as the node runs it on itself: the prototype is set through the view, and kept by the
 							// run. Anywhere else it is a member write, which the node checks as it checks one.
@@ -6432,11 +6534,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// holds one — as data, the hook; as an accessor, the getter runs (#1166).
 						return Reflect.get(shell, prop, receiver);
 					}
-					if (forked()) return Reflect.get(current(), prop);
+					// A read made on an object that inherits from the view runs a getter with that object as `this` (#1278).
+					if (forked()) return Reflect.get(current(), prop, receiver === view ? current() : receiver);
 					return read(prop, receiver);
 				},
 				set(_t, prop, value, receiver) {
-					if (closed()) return Reflect.set(shell, prop, value);
+					// What an object inheriting from the view assigns lands on it, closed or not, before or after the run has
+					// a tree of its own (#1278).
+					if (closed()) return Reflect.set(shell, prop, value, receiver === view ? shell : receiver);
+					if (forked() && receiver !== view) return Reflect.set(current(), prop, value, receiver);
 					if (forked()) {
 						const made = Reflect.set(current(), prop, value);
 						// A member the shell holds fixed keeps its value in step with the tree's, so the view answers what
@@ -6733,6 +6839,14 @@ function runViewNode(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || !WeakMapMethods.has(RUN_OF_VIEW, value)) return null;
 	return WeakMapMethods.get(RUN_VIEW_REALS, value) ?? null;
 }
+
+/**
+ * The holder a write landing on a receiver is handed to (#1278): it holds no member and inherits none, so the language's
+ * own assignment makes the write a writable data member makes on the receiver, and the holder is never written.
+ * @type {object}
+ * @private
+ */
+const NO_MEMBER_HOLDER = Objects.freeze(Objects.create(null));
 
 /** Whether {@link RunLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */
 let built = false;

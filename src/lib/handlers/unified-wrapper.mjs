@@ -883,12 +883,32 @@ function nodeVersion(node, snap) {
 }
 
 /**
+ * Forwards to the Nodes layer's `originalAccessor`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @param {PropertyDescriptor} descriptor - An accessor descriptor.
+ * @returns {{get: Function|undefined, set: Function|undefined}} The original halves.
+ * @internal
+ */
+function originalAccessorOf(descriptor) {
+	return M.nodes.originalAccessor(descriptor);
+}
+
+/**
  * Forwards to the Run layer's `sameSnapshotMember`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
  */
 function sameSnapshotMember(live, held) {
 	return M.run.sameSnapshotMember(live, held);
+}
+
+/**
+ * Forwards to the Nodes layer's `reportsWritable`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function reportsWritable(wrapper, prop) {
+	return M.nodes.reportsWritable(wrapper, prop);
 }
 
 /**
@@ -2202,7 +2222,9 @@ export function internals(consumer) {
 				keepTreeWrites,
 				nodeVersion,
 				sameSnapshotMember,
-				builtinBehind
+				builtinBehind,
+				reportsWritable,
+				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/event-manager":
 			return {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:09:36-08:00 (1797044976)
+ *	@Last modified time: 2026-12-11T19:11:50-08:00 (1797045110)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1065,7 +1065,7 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 			) {
 				const change = () => FunctionMethods.call(trap, handler, a, b, c, d);
 				// The root is one proxy over both trees: the change is made through its own trap on each.
-				return hostChange(slothlet, true, change, change, EMPTY_PATH, name, c);
+				return hostChange(slothlet, true, change, change, EMPTY_PATH, name, c, b);
 			}
 			// The host's change on the instance's root while a run is open: code it runs acts on the instance as the change
 			// does (#1271).

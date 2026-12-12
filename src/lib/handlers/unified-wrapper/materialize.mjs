@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T20:51:23-08:00 (1797051083)
+ *	@Last modified time: 2026-12-11T19:29:47-08:00 (1797046187)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -148,6 +148,27 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
 }
 
 /**
+ * Who a module's adopted half runs as (#1278): the api node, unless the read or write that reached it was made on a
+ * receiver of its own — an object that inherits from the node running the half with itself as `this`, as the language
+ * answers the same read of a plain object.
+ * @param {object} wrapper - The wrapper the half was adopted for.
+ * @param {*} receiver - The `this` the half was invoked with.
+ * @param {Function} nodeOf - The wrapper's node reader (see {@link adoptAccessor}).
+ * @returns {*} The `this` to run the half with.
+ * @private
+ */
+function runAsReceiver(wrapper, receiver, nodeOf) {
+	const node = nodeOf();
+	return receiver !== undefined &&
+		receiver !== null &&
+		receiver !== wrapper &&
+		receiver !== node &&
+		(typeof receiver === "object" || typeof receiver === "function")
+		? receiver
+		: node;
+}
+
+/**
  * The getter and setter an adoption puts on a wrapper for a module's own: each runs the module's half with the api
  * node as `this`, as the module the node belongs to (see {@link runAccessor}). A half that is already an
  * adoption's is kept, and a half that is not a function is left out.
@@ -177,9 +198,27 @@ function adoptAccessor(wrapper, { get, set }) {
 	};
 	return {
 		// What the getter answers is the member the node holds, as a data member is: handed out as the member read hands
-		// one out, never attributed to the node as a call's result is.
-		get: adopt(get, "get", (original) => () => wrapper.___runAccessor(original, node(), [], false)),
-		set: adopt(set, "set", (original) => (value) => wrapper.___runAccessor(original, node(), [value]))
+		// one out, never attributed to the node as a call's result is. A read handed a receiver of its own (#1278) runs
+		// the module's half with that receiver as `this`, as the language answers the same read of a plain object: the
+		// half lives on the node, the read was made on the receiver.
+		get: adopt(
+			get,
+			"get",
+			(original) =>
+				function () {
+					const receiver = this;
+					return wrapper.___runAccessor(original, runAsReceiver(wrapper, receiver, node), [], false);
+				}
+		),
+		set: adopt(
+			set,
+			"set",
+			(original) =>
+				function (value) {
+					const receiver = this;
+					return wrapper.___runAccessor(original, runAsReceiver(wrapper, receiver, node), [value]);
+				}
+		)
 	};
 }
 
@@ -2179,7 +2218,7 @@ export function MaterializeLayer(Base) {
 				// already-loaded node adopts with nothing standing on it to move.
 				const userKeysAtAdopt =
 					!this.____slothletInternal.state.materialized && this.____slothletInternal.userAssignedKeys != null
-						? setFrom(filterList(Reflect.ownKeys(this), (k) => this.___isUserAssignedKey(k)))
+						? setFrom(filterList(Objects.keys(this), (k) => this.___isUserAssignedKey(k)))
 						: null;
 
 				// Define metadata/helper keys that should never be adopted as children
@@ -2673,7 +2712,7 @@ export function MaterializeLayer(Base) {
 				// every member, as a write made after a deletion lands last, and a member the folder does not
 				// bring goes after the folder's members, where #1249 leaves it before the load.
 				if (userKeysAtAdopt !== null && userKeysAtAdopt.size > 0) {
-					for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
+					for (let ofIndex = 0, ofList = Objects.keys(this); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
 						if (!SetMethods.has(userKeysAtAdopt, key)) continue;
 						const heldDescriptor = Objects.getOwnPropertyDescriptor(this, key);
