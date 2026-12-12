@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:36-08:00 (1795869036)
+ *	@Last modified time: 2026-12-12T04:22:09-08:00 (1797078129)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,6 +57,9 @@ export class SlothletError extends Error {
 	 * @param {unknown} [options.cause] - What was originally thrown. Not necessarily an `Error`: application code may
 	 *   throw a structured payload, a string, or any other value, and all of them are rendered into the message (as
 	 *   `details.error`) and chained as the standard `cause`. Only `null`/`undefined` mean "no cause".
+	 * @param {string} [options.hint] - A hint key of the throw's own, beside `cause` (#1358): a literal `HINT_<KEY>`
+	 *   the locales carry, used as the hint instead of the cause-detected or `HINT_<code>` one, for when the code's
+	 *   own hint is about the wrong thing — a throw whose argument is an api path takes the path sentence there.
 	 * @public
 	 */
 	constructor(code, details = {}, options = {}) {
@@ -70,8 +73,11 @@ export class SlothletError extends Error {
 		const translatedMessage = translate(code, enrichedDetails);
 
 		// The hint is always a translated sentence: detected from the cause when there is one (pattern rules, then the
-		// code's own HINT_<code>), otherwise the code's own HINT_<code> when it has one, otherwise none.
-		const hintKey = hasCause ? detectHint(cause, code) : `HINT_${code}`;
+		// code's own HINT_<code>), otherwise the code's own HINT_<code> when it has one, otherwise none. A throw can
+		// name its own hint key instead (#1358): `hint` in the options, beside `cause` — a literal `HINT_<KEY>` the
+		// locales carry — for when the code's own hint is about the wrong thing, such as a throw whose argument is an
+		// api path taking the path sentence rather than the generic one.
+		const hintKey = typeof options?.hint === "string" ? options.hint : hasCause ? detectHint(cause, code) : `HINT_${code}`;
 		const hintText = translate(hintKey, enrichedDetails);
 		// translate() answers "Error: <key>" for a key it has no sentence for: that is "no hint".
 		const translatedHint = hintText === `Error: ${hintKey}` ? undefined : hintText;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:59:46-08:00 (1797044386)
+ *	@Last modified time: 2026-12-12T04:22:09-08:00 (1797078129)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5432,11 +5432,12 @@ export class ApiManager extends ComponentBase {
 	async #removeApiComponentNow(pathOrModuleId, options = {}) {
 		const recordHistory = options.recordHistory !== false;
 		if (typeof pathOrModuleId !== "string" || !pathOrModuleId) {
-			throw new this.SlothletError("INVALID_ARGUMENT", {
-				argument: "pathOrModuleId",
-				expected: "non-empty string",
-				received: typeof pathOrModuleId
-			});
+			// A path or a module id — the caller meant an address into the api either way (#1358).
+			throw new this.SlothletError(
+				"INVALID_ARGUMENT",
+				{ argument: "pathOrModuleId", expected: "non-empty string", received: typeof pathOrModuleId },
+				{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+			);
 		}
 
 		// Refused before the lookup: a shut-down instance has no ownership records left, so the lookup would answer "not
