@@ -5346,6 +5346,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const holder = nodeWrapperOf(real);
 				if (holder !== null) assertOwnedWrite(holder, prop);
 			}
+			// An accessor the run defined is the run's own: assigning to it runs its setter with the view as `this`, as the language
+			// does for an accessor on an object, and leaves the member an accessor (#1354).
+			if (op === "set" && !atInstanceRoot && delegatedRunSink === null && !instanceMade) {
+				const defined = own(prop);
+				if (defined !== undefined && defined.op === "define" && !("value" in defined.descriptor)) return receiverSet(prop, payload, view);
+			}
 			// A setter the module's object holds runs with the view as `this`, so what it writes stays in the run.
 			if (op === "set" && !atInstanceRoot && delegatedRunSink === null && !instanceMade) {
 				const accessor = viewAccessor(real, prop);
