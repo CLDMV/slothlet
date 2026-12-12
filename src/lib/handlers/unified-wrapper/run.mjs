@@ -5988,6 +5988,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// A member the run fixed read-only takes no assignment, as on an object: the write is refused, not made and
 							// then reported against the shell (#936).
 							if (!closed() && !fixedTakesWrite(prop)) return false;
+							// A member the run defined read-only takes no assignment either, as on an object (#1403): the run keeps
+							// the definition, and an assignment must not replace it with one that is writable.
+							if (!closed() && !viewForked()) {
+								const defined = own(prop);
+								if (
+									defined !== undefined &&
+									defined.op === "define" &&
+									"value" in defined.descriptor &&
+									defined.descriptor.writable !== true
+								)
+									return false;
+							}
 							return change("set", prop, value);
 						},
 						defineProperty(_t, prop, descriptor) {
