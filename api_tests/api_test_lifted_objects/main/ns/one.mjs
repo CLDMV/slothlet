@@ -1,0 +1,40 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_lifted_objects/main/ns/one.mjs
+ *	@Date: 2026-12-12T04:00:00-08:00 (1797076800)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-12T04:00:00-08:00 (1797076800)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A file with no default whose named exports are lifted onto the folder: one of each shape.
+ * @module api_test_lifted_objects/main/ns/one
+ */
+
+import { SHAPES, DATA } from "../../lib/shapes.mjs";
+
+export const plain = SHAPES.plain();
+export const nested = SHAPES.nested();
+export const arr = SHAPES.arr();
+export const inst = SHAPES.inst();
+export const instPrivate = SHAPES.instPrivate();
+export const getterObj = SHAPES.getterObj();
+export const frozen = SHAPES.frozen();
+export const nullProto = SHAPES.nullProto();
+export const ownProxy = SHAPES.ownProxy();
+export const map = DATA.map();
+export const set = DATA.set();
+export const date = DATA.date();
+export const str = DATA.str();
+export const num = DATA.num();
+export const nul = DATA.nul();
+export const undef = DATA.undef();
+export const fn = DATA.fn();
+export const secret = SHAPES.plain();
