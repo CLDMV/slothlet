@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:42:16-08:00 (1797043336)
+ *	@Last modified time: 2026-12-11T18:59:46-08:00 (1797044386)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -899,6 +899,16 @@ function originalAccessorOf(descriptor) {
  */
 function sameSnapshotMember(live, held) {
 	return M.run.sameSnapshotMember(live, held);
+}
+
+/**
+ * Forwards to the Nodes layer's `reportsWritable`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function reportsWritable(wrapper, prop) {
+	return M.nodes.reportsWritable(wrapper, prop);
 }
 
 /**
@@ -2206,6 +2216,7 @@ export function internals(consumer) {
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind,
+				reportsWritable,
 				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/event-manager":

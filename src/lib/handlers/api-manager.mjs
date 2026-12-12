@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:42:16-08:00 (1797043336)
+ *	@Last modified time: 2026-12-11T18:59:46-08:00 (1797044386)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -118,6 +118,7 @@ const {
 	nodeVersion,
 	sameSnapshotMember,
 	builtinBehind,
+	reportsWritable,
 	originalAccessor
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
@@ -156,6 +157,16 @@ function runtimeMemberState(node, key) {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * Whether a descriptor (or a saved member) is an accessor: a getter or setter answers it.
+ * @param {*} described - The descriptor.
+ * @returns {boolean} True for an accessor.
+ * @private
+ */
+function isAccessor(described) {
+	return described !== undefined && described !== null && typeof described === "object" && ("get" in described || "set" in described);
 }
 
 /**
@@ -6661,21 +6672,18 @@ export class ApiManager extends ComponentBase {
 			for (let index = 0, list = mapEntriesToArray(version.members); index < list.length; index++) {
 				const key = list[index][0];
 				const held = list[index][1];
-				if (typeof key !== "string" || SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
-				// An accessor the node held then is read live by the run: the copy keeps answering it, through its own
-				// accessor (the module's, which the copy's build holds) — it is kept here so the copy does not take the
-				// member for one the node did not hold then (#1273). A member answered live without an accessor of its
-				// own (a function's `length` and `name`), and a non-enumerable one, is left to the copy as it is built.
-				if (held.accessor === undefined && (held.live === true || held.enumerable === false)) continue;
-				// An accessor's entry is the version's record of it, so nothing reads the member (a getter would run);
-				// the walk tells the record from a member's value by it being a plain, proxy-free object.
-				let value = held.accessor !== undefined ? held : held.value;
-				if (
-					held.accessor === undefined &&
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					resolveWrapper(value) === null
-				) {
+				if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
+				// A member a getter or setter answers is carried as that accessor, and a data member as the node held it, under
+				// a symbol key as under a string one and with the attributes it had, so the copy holds every member the
+				// instance held when the run started (#1269). What the node leaves to be read live (a function's own
+				// `length`, a module's own Proxy's members) is the copy's own.
+				if (held.accessor !== undefined) {
+					MapMethods.set(members, key, held.accessor);
+					continue;
+				}
+				if (held.live === true) continue;
+				let value = held.value;
+				if (value !== null && (typeof value === "object" || typeof value === "function") && resolveWrapper(value) === null) {
 					let live;
 					try {
 						live = wrapper[key];
@@ -6684,7 +6692,7 @@ export class ApiManager extends ComponentBase {
 					}
 					if (sameSnapshotMember(live, value)) value = live;
 				}
-				MapMethods.set(members, key, value);
+				MapMethods.set(members, key, { __proto__: null, ...held, value });
 			}
 			// An array's length as of the start, which its elements follow.
 			const length = MapMethods.get(version.members, "length");
@@ -6708,6 +6716,8 @@ export class ApiManager extends ComponentBase {
 			return wrapper !== null ? (wrapper.____impl ?? value) : value;
 		};
 		const createdBy = (path) => {
+			// A member under a symbol key has no api path: no module is recorded as having created it.
+			if (path === null) return null;
 			const history = /* v8 ignore next */ fromOwnership?.getPathHistory?.(path) ?? [];
 			for (let index = history.length - 1; index >= 0; index--)
 				if (history[index].source === CREATED_SOURCE) return history[index].moduleID;
@@ -6728,26 +6738,55 @@ export class ApiManager extends ComponentBase {
 			const creator = createdBy(path);
 			if (creator !== null) this.recordCreated(splitText(path, "."), creator, value);
 		};
-		// An accessor a node held as the run started, put on the copy as the accessor it was (#1273): a read runs it, as
-		// on the node. Only where the copy holds nothing at the key: an accessor its build made (the module's) is its own.
-		const carryAccessor = (target, key, accessor, path) => {
+		// A member carried as the node reports it (#1269): one writable, enumerable and configurable at once is written as
+		// an assignment makes it; any other is defined with the attributes it had, which an assignment would not keep.
+		const carryMember = (target, key, held, value, path) => {
+			const accessor = isAccessor(held) ? held : null;
+			const described =
+				accessor === null && held !== undefined && held !== null && typeof held === "object" && "value" in held ? held : null;
+			if (
+				accessor === null &&
+				(described === null || (described.enumerable !== false && described.writable !== false && described.configurable !== false))
+			) {
+				write(target, key, value, path);
+				return;
+			}
 			const before = runtimeMemberState(target, key);
+			// An accessor is carried as the accessor it is (its getter is not run for a value), the copy's own one of a
+			// module's kept: the copy built it from the same module.
+			if (accessor !== null && isAccessor(before)) return;
+			const descriptor =
+				accessor !== null
+					? {
+							__proto__: null,
+							get: accessor.get,
+							set: accessor.set,
+							enumerable: accessor.enumerable === true,
+							configurable: accessor.configurable !== false
+						}
+					: { __proto__: null, ...described, value };
 			try {
 				frameworkWrite(target, () => {
-					Reflect.defineProperty(target, key, {
-						__proto__: null,
-						get: accessor.get,
-						set: accessor.set,
-						enumerable: accessor.enumerable === true,
-						configurable: accessor.configurable !== false
-					});
+					Reflect.defineProperty(target, key, descriptor);
 				});
 			} catch {
 				return;
 			}
+			if (accessor !== null) {
+				if (runtimeMemberChanged(before, runtimeMemberState(target, key))) noteRuntimeWrite(target, key);
+				return;
+			}
 			if (runtimeMemberChanged(before, runtimeMemberState(target, key))) noteRuntimeWrite(target, key);
 			const creator = createdBy(path);
-			if (creator !== null) this.recordCreated(splitText(path, "."), creator, undefined);
+			if (creator !== null) this.recordCreated(splitText(path, "."), creator, value);
+		};
+		// The attributes a member of a node is carried with (#1269): the ones the snapshot holds, with `writable` as the
+		// node reports it — `writable: false` on the node's own store is how it holds a member it takes a write for
+		// (see `reportsWritable`), so only the node's own answer decides that one.
+		const carriedDescriptor = (wrapper, key, held) => {
+			return "value" in held && held.writable === false && held.configurable !== false
+				? { __proto__: null, ...held, writable: reportsWritable(wrapper, key) }
+				: held;
 		};
 		// The accessor a node holds for a member, as the code that defined it gave it (an adoption's rebinding undone), or
 		// null for a data member or none. Read off the descriptor: nothing runs.
@@ -6758,7 +6797,7 @@ export class ApiManager extends ComponentBase {
 			} catch {
 				return null;
 			}
-			if (described === undefined || "value" in described) return null;
+			if (!isAccessor(described)) return null;
 			return {
 				__proto__: null,
 				...originalAccessor(described),
@@ -6777,6 +6816,9 @@ export class ApiManager extends ComponentBase {
 			const moduleID = resolveWrapper(value).____slothletInternal?.moduleID;
 			return moduleID === null || moduleID === undefined;
 		};
+		// A node the copy, built from the modules, has none of its own for: one no module mounted, or one a module's code
+		// created at runtime (`self.made = { … }`), which the copy's modules do not build either (#1269).
+		const runtimeNode = (value, path) => writtenNode(value) || createdBy(path) !== null;
 		// What such a node holds, as a value for the copy: the node keeps the members of an object it was given on itself
 		// (its value is left without them), so a plain object or array is carried as one made of the node's members, the
 		// nodes below it carried the same way. Anything else is carried as the node's value.
@@ -6793,35 +6835,31 @@ export class ApiManager extends ComponentBase {
 			if (atStart !== null) {
 				for (let index = 0, list = mapEntriesToArray(atStart); index < list.length; index++) {
 					const key = list[index][0];
-					const member = list[index][1];
 					if (key === LENGTH_AT_START) continue;
-					// An accessor the node held then reads live: the copy's value holds it as the accessor it was, so a
-					// read runs it as the module's own does (#1273). The record is the version's own plain one; a member
-					// that is a node is the node itself, never touched here.
-					if (
-						member !== null &&
-						typeof member === "object" &&
-						!util.types.isProxy(member) &&
-						Objects.getPrototypeOf(member) === null &&
-						member.accessor !== undefined
-					) {
+					const saved = list[index][1];
+					if (isAccessor(saved)) {
 						Reflect.defineProperty(value, key, {
 							__proto__: null,
-							get: member.accessor.get,
-							set: member.accessor.set,
-							enumerable: member.accessor.enumerable === true,
-							configurable: member.accessor.configurable !== false
+							get: saved.get,
+							set: saved.set,
+							enumerable: saved.enumerable === true,
+							configurable: saved.configurable !== false
 						});
 						continue;
 					}
+					const member = saved.value;
 					const child = member !== null && (typeof member === "object" || typeof member === "function") ? resolveWrapper(member) : null;
 					value[key] = child === null ? member : writtenNode(member) ? writtenValue(child, made) : (child.____impl ?? member);
 				}
 				return value;
 			}
-			const keys = setFrom(Objects.keys(impl));
-			for (let index = 0, own = Objects.keys(wrapper); index < own.length; index++)
-				if (!SetMethods.has(ComponentBase.INTERNAL_KEYS, own[index])) SetMethods.add(keys, own[index]);
+			// Its enumerable members, under a symbol key as under a string one (#1269).
+			const enumerableKeys = (object) =>
+				filterList(Reflect.ownKeys(object), (key) => Reflect.getOwnPropertyDescriptor(object, key)?.enumerable === true);
+			const keys = setFrom(enumerableKeys(impl));
+			for (let index = 0, own = enumerableKeys(wrapper); index < own.length; index++)
+				if (!SetMethods.has(ComponentBase.INTERNAL_KEYS, own[index]) && !isFrameworkReservedKey(own[index]))
+					SetMethods.add(keys, own[index]);
 			for (let index = 0, list = setToArray(keys); index < list.length; index++) {
 				const key = list[index];
 				// A getter or setter the node holds stays one on the value: reading it here would run it once and keep
@@ -6875,7 +6913,7 @@ export class ApiManager extends ComponentBase {
 				if (MapMethods.has(atStart, LENGTH_AT_START)) {
 					const length = MapMethods.get(atStart, LENGTH_AT_START);
 					MapMethods.delete(atStart, LENGTH_AT_START);
-					if (toProxy.length !== length) write(toProxy, "length", length, path ? `${path}.length` : "length");
+					if (toProxy.length !== length) write(toProxy, "length", length, path === null ? null : path ? `${path}.length` : "length");
 				}
 				// A member the copy's node took from a module's object that it did not hold as of the run's start goes.
 				for (let ofIndex = 0, keys = Objects.keys(toWrapper); ofIndex < keys.length; ofIndex++) {
@@ -6902,46 +6940,34 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 			for (
-				let ofIndex = 0, keys = atStart === null ? Objects.keys(fromWrapper) : mapKeysToArray(atStart);
+				let ofIndex = 0, keys = atStart === null ? Reflect.ownKeys(fromWrapper) : mapKeysToArray(atStart);
 				ofIndex < keys.length;
 				ofIndex++
 			) {
 				const key = keys[ofIndex];
 				if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
-				// A getter or setter the node holds that the copy does not (one the host defined, not the module's) is carried
-				// as the accessor it is: reading it here would run it once and keep what it answered then (#1273).
-				if (atStart === null && !Objects.hasOwn(toWrapper, key)) {
-					const accessor = heldAccessor(fromWrapper, key);
-					if (accessor !== null) {
-						carryAccessor(toProxy, key, accessor, path ? `${path}.${key}` : key);
-						continue;
-					}
-				}
+				let held;
 				let fromValue;
 				try {
-					fromValue = atStart === null ? fromWrapper[key] : MapMethods.get(atStart, key);
+					held = atStart === null ? Reflect.getOwnPropertyDescriptor(fromWrapper, key) : MapMethods.get(atStart, key);
+					if (held === undefined || held === null) continue;
+					// An accessor is carried as itself: its getter is not run for a value.
+					fromValue = isAccessor(held) ? undefined : atStart === null ? fromWrapper[key] : held.value;
+					held = carriedDescriptor(fromWrapper, key, held);
 				} catch {
 					continue;
 				}
-				// An accessor the node held then reads live: the copy answers it through its own accessor, which its build
-				// holds — nothing is carried for it here (#1273). The record is the version's own plain one; a member that
-				// is a node is the node itself, never touched here.
-				if (
-					fromValue !== null &&
-					typeof fromValue === "object" &&
-					!util.types.isProxy(fromValue) &&
-					Objects.getPrototypeOf(fromValue) === null &&
-					fromValue.accessor !== undefined
-				) {
-					if (!Objects.hasOwn(toWrapper, key)) carryAccessor(toProxy, key, fromValue.accessor, path ? `${path}.${key}` : key);
+				// A member under a symbol key has no api path, nor does anything below it (see `createdBy`).
+				const memberPath = path === null || typeof key !== "string" ? null : path ? `${path}.${key}` : key;
+				if (isAccessor(held)) {
+					carryMember(toProxy, key, held, undefined, memberPath);
 					continue;
 				}
-				const memberPath = path ? `${path}.${key}` : key;
 				if (isTreeNode(fromValue)) {
 					const toValue = toWrapper[key];
 					if (ownBuiltin(toProxy, key, toValue, memberPath)) continue;
 					if (isTreeNode(toValue)) await walk(resolveWrapper(fromValue), resolveWrapper(toValue), memberPath);
-					else if (toValue === undefined && writtenNode(fromValue))
+					else if (toValue === undefined && runtimeNode(fromValue, memberPath))
 						write(toProxy, key, writtenValue(resolveWrapper(fromValue)), memberPath);
 					continue;
 				}
@@ -6949,34 +6975,41 @@ export class ApiManager extends ComponentBase {
 					ownBuiltin(toProxy, key, fromValue, memberPath);
 					continue;
 				}
-				if (!ownBuiltin(toProxy, key, fromValue, memberPath)) write(toProxy, key, carryValue(fromValue), memberPath);
+				if (!ownBuiltin(toProxy, key, fromValue, memberPath)) carryMember(toProxy, key, held, carryValue(fromValue), memberPath);
 			}
 		};
 		const toTarget = this.slothlet.boundApi ?? toRoot;
 		// The root as of the run's start: the members it held then, when the instance changed it since.
 		const rootAtStart = snap === null ? CURRENT : versionAt(snap.instance, fromRoot, snap.base);
 		const rootFrom = rootAtStart === CURRENT ? fromRoot : rootAtStart;
-		for (let ofIndex = 0, keys = Objects.keys(rootFrom); ofIndex < keys.length; ofIndex++) {
+		for (let ofIndex = 0, keys = Reflect.ownKeys(rootFrom); ofIndex < keys.length; ofIndex++) {
 			const key = keys[ofIndex];
 			if (isFrameworkReservedKey(key) || key === "slothlet" || key === "shutdown" || key === "destroy") continue;
-			// A getter or setter the root held that the copy's does not is carried as the accessor it is, as on a node.
-			if (!Objects.hasOwn(toRoot, key)) {
-				const accessor = heldAccessor(rootFrom, key);
-				if (accessor !== null) {
-					carryAccessor(toTarget, key, accessor, key);
-					continue;
-				}
+			const memberPath = typeof key === "string" ? key : null;
+			let held;
+			let fromValue;
+			try {
+				held = Reflect.getOwnPropertyDescriptor(rootFrom, key);
+				if (held === undefined) continue;
+				// An accessor is carried as itself: its getter is not run for a value.
+				fromValue = isAccessor(held) ? undefined : rootFrom[key];
+			} catch {
+				continue;
 			}
-			const fromValue = rootFrom[key];
+			if (isAccessor(held)) {
+				carryMember(toTarget, key, held, undefined, memberPath);
+				continue;
+			}
 			if (isTreeNode(fromValue)) {
 				const toValue = toRoot[key];
-				if (ownBuiltin(toTarget, key, toValue, key)) continue;
-				if (isTreeNode(toValue)) await walk(resolveWrapper(fromValue), resolveWrapper(toValue), key);
-				else if (toValue === undefined && writtenNode(fromValue)) write(toTarget, key, writtenValue(resolveWrapper(fromValue)), key);
+				if (ownBuiltin(toTarget, key, toValue, memberPath)) continue;
+				if (isTreeNode(toValue)) await walk(resolveWrapper(fromValue), resolveWrapper(toValue), memberPath);
+				else if (toValue === undefined && runtimeNode(fromValue, memberPath))
+					write(toTarget, key, writtenValue(resolveWrapper(fromValue)), memberPath);
 				continue;
 			}
 			if (Objects.hasOwn(toRoot, key) && Objects.is(toRoot[key], fromValue)) continue;
-			write(toTarget, key, carryValue(fromValue), key);
+			carryMember(toTarget, key, held, carryValue(fromValue), memberPath);
 		}
 	}
 
