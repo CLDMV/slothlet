@@ -701,9 +701,18 @@ api.zz.count === 7; // true
 
 ## Changes Before a Node Loads
 
-In lazy mode, reading a member of a node that has not loaded yet hands back a stand-in for it until it loads. A change made through the stand-in is made on the node:
+In lazy mode, await a folder before you change it, or before you build an object on it with `Object.create()`: until it loads, slothlet can't know what it holds.
 
-- **Assigning, defining, or deleting a member, or setting the prototype**, is checked at once, by the same write rules and ownership checks a loaded node applies (see [PERMISSIONS.md](PERMISSIONS.md#write-permissions)), and refused there exactly as it would be in eager mode. A change that passes is made on the node when it loads, in the order the changes were made, as the code that made it and in the context it was made in (the `context.run()` data a setter reads), whoever's access loads the node. Any `await` of the node, or call through it, sees the change. A stand-in kept after its node has loaded makes the change at once.
+```javascript
+await api.holder.deep; // load it first
+api.holder.deep.planted = 1; // then change it, as in eager mode
+```
+
+A change made before the load is applied on a best-effort basis and isn't guaranteed. Two cases are known to go wrong: a member defined with `Object.defineProperty()` can be lost when the folder has a file of the same name, and a refused write can cancel an earlier delete of the same member. A write through an object that inherits from a folder still to load is made on the folder, not on that object.
+
+Reading a member of a node that has not loaded yet hands back a stand-in for it until it loads. A change made through the stand-in is handled like this:
+
+- **Assigning, defining, or deleting a member, or setting the prototype**, is checked at once, by the same write rules and ownership checks a loaded node applies (see [PERMISSIONS.md](PERMISSIONS.md#write-permissions)), and refused there exactly as it would be in eager mode. A change that passes is made on the node when it loads, in the order the changes were made, as the code that made it and in the context it was made in (the `context.run()` data a setter reads), whoever's access loads the node. An `await` of the node, or a call through it, then sees the change, apart from the cases above. A stand-in kept after its node has loaded makes the change at once.
 - **Freezing, sealing, or closing the node to extension** closes the stand-in at once, so a later change through it fails as it would on the closed object: an assignment to a frozen stand-in, or a new member defined on a closed one, is refused there and then. When the node loads it is closed the same way, after the changes made before the close, as the code that closed it and in the context it was closed in; if several stand-ins for the node were closed, the node ends up in the strongest state any of them reached.
 - **Assigning a callable `then`** is refused at once with `API_MEMBER_THEN_RESERVED`, as on any node.
 
