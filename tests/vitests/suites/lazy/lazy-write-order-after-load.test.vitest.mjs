@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:04:02-08:00 (1797041042)
+ *	@Last modified time: 2026-12-11T19:30:32-08:00 (1797046232)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -119,6 +119,19 @@ describe.each(matrix)("the loaded folder lists pre-load writes where plain JS pu
 		expect(lazyKeys).toEqual(eagerKeys);
 	});
 
+	it("a new member written, then a member deleted and written again, lists both last in the order made, as eager lists it", async () => {
+		const steps = (fresh) => {
+			fresh.ns.bravo = 1;
+			delete fresh.ns.alpha;
+			fresh.ns.alpha = 5;
+		};
+		const lazyKeys = await listingAfter({ mode, runtime, steps, path: "ns" });
+		const eagerKeys = await listingAfter({ mode: "eager", runtime, steps, path: "ns" });
+		expect(lazyKeys).toEqual(eagerKeys);
+		// Plain JS: `bravo` is added last, then `alpha` is removed and added again after it.
+		expect(lazyKeys.slice(-2)).toEqual(["bravo", "alpha"]);
+	});
+
 	it("a write made after the load keeps its place, and a reload keeps it there", async () => {
 		api = await slothlet({ base: FIXTURE, mode, runtime, silent: true });
 		await api.ns;
@@ -182,6 +195,20 @@ describe.each(matrix)("the loaded folder lists pre-load writes where plain JS pu
 		const eagerKeys = await listingAfterReload({ mode: "eager", steps, path: "ns" });
 		expect(lazyKeys).toEqual(eagerKeys);
 		expect(lazyKeys.slice(-2)).toEqual(["alpha", "bravo"]);
+	});
+
+	it("a new member written, then a member deleted and written again, after the load keep their order across a reload", async () => {
+		const steps = async (fresh) => {
+			await fresh.ns;
+			fresh.ns.bravo = 1;
+			delete fresh.ns.alpha;
+			fresh.ns.alpha = 5;
+		};
+		const lazyKeys = await listingAfterReload({ mode, steps, path: "ns" });
+		const eagerKeys = await listingAfterReload({ mode: "eager", steps, path: "ns" });
+		expect(lazyKeys).toEqual(eagerKeys);
+		// Plain JS: `bravo` is added last, then `alpha` is removed and added again after it.
+		expect(lazyKeys.slice(-2)).toEqual(["bravo", "alpha"]);
 	});
 
 	it("a nested folder's writes keep their place across a reload", async () => {
