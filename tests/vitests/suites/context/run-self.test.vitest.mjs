@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:31-08:00 (1795869091)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -290,11 +290,11 @@ describe.each([
 
 		it("keeps closing the root view in the run", async () => {
 			await make();
-			const closed = await api.slothlet.context.run.self({}, async (view) => {
-				Object.preventExtensions(view);
-				return Object.isExtensible(view);
-			});
-			expect(closed).toBe(false);
+			await expect(
+				api.slothlet.context.run.self({}, async (view) => {
+					Object.preventExtensions(view);
+				})
+			).rejects.toMatchObject({ code: "API_STRUCTURE_CLOSE_REFUSED" });
 			expect(Object.isExtensible(api)).toBe(true);
 			await api.slothlet.api.add("more", MORE);
 			expect(await api.more.ping()).toBe("more");

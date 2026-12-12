@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:46-08:00 (1795869166)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -72,10 +72,11 @@ describe.each(CONFIGS)("writes with the permission system off (#625) — $mode /
 		return api;
 	}
 
+	// api.slothlet is read-only in every mode, "disabled" included.
 	describe.each([
-		["no permissions config", {}, "PERMISSION_DENIED"],
-		["enabled: false", { permissions: { mode: false, rules: [GRANT] } }, "PERMISSION_DENIED"],
-		["mode: disabled", { permissions: { mode: "disabled", rules: [GRANT] } }, "done"]
+		["no permissions config", {}, "SLOTHLET_NAMESPACE_READ_ONLY"],
+		["enabled: false", { permissions: { mode: false, rules: [GRANT] } }, "SLOTHLET_NAMESPACE_READ_ONLY"],
+		["mode: disabled", { permissions: { mode: "disabled", rules: [GRANT] } }, "SLOTHLET_NAMESPACE_READ_ONLY"]
 	])("with %s", (_label, options, framework) => {
 		it("keeps base-module code off the framework namespace unless the system is disabled", async () => {
 			await load(options);
@@ -123,10 +124,11 @@ describe.each(CONFIGS)("writes with the permission system off (#625) — $mode /
 
 		it("refuses base-module code and modules the framework namespace, and grants by rule", async () => {
 			await load({ permissions: { policy: "allow", rules: [GRANT] } });
-			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("PERMISSION_DENIED");
+			// A fixed rule, not a built-in write rule.
+			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 			expect(api.slothlet.lifted).toBeUndefined();
 			const framework = withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeAt("slothlet.metadata"));
-			expect(framework).toEqual(every(framework, "PERMISSION_DENIED"));
+			expect(framework).toEqual(every(framework, "SLOTHLET_NAMESPACE_READ_ONLY"));
 			const granted = api.guest.x.writeAt("victim.v");
 			expect(granted).toEqual(every(granted, "done"));
 		});
@@ -135,13 +137,13 @@ describe.each(CONFIGS)("writes with the permission system off (#625) — $mode /
 			await load({ permissions: { policy: "allow", rules: [GRANT] } });
 			api.slothlet.permissions.control.mode("off");
 			// Off, the framework namespace is still kept from module code; ownership and `:write` rules are not checked.
-			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("PERMISSION_DENIED");
+			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 			const ungranted = api.other.x.writeAt("victim.v");
 			expect(ungranted).toEqual(every(ungranted, "done"));
 			api.slothlet.permissions.control.mode("on");
 			const refused = withSuppressedSlothletErrorOutputSync(() => api.other.x.writeAt("victim.v"));
 			expect(refused).toEqual(every(refused, "LOOSE_SET_NOT_OWNED"));
-			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("PERMISSION_DENIED");
+			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 			const granted = api.guest.x.writeAt("victim.v");
 			expect(granted).toEqual(every(granted, "done"));
 		});

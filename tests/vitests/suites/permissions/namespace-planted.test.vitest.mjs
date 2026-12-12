@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:17-08:00 (1795869137)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -64,11 +64,18 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => PERMISSIONS.
 					self: target.changeSelf(),
 					global: globalThis.__slothletPlantedChange(),
 					timer: await api.planter.changeLater(api.slothlet)
-				}).toEqual({ handed: "PERMISSION_DENIED", self: "PERMISSION_DENIED", global: "PERMISSION_DENIED", timer: "PERMISSION_DENIED" });
+				}).toEqual({
+					handed: "SLOTHLET_NAMESPACE_READ_ONLY",
+					self: "SLOTHLET_NAMESPACE_READ_ONLY",
+					global: "SLOTHLET_NAMESPACE_READ_ONLY",
+					timer: "SLOTHLET_NAMESPACE_READ_ONLY"
+				});
 				for (const key of PLANTED) expect(api.slothlet[key]).toBeUndefined();
-				api.slothlet.hostOwn = round;
-				expect(api.slothlet.hostOwn).toBe(round);
-				delete api.slothlet.hostOwn;
+				// api.slothlet is read-only for the host as well.
+				expect(() => {
+					api.slothlet.hostOwn = round;
+				}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
+				expect(api.slothlet.hostOwn).toBeUndefined();
 			}
 		});
 	}

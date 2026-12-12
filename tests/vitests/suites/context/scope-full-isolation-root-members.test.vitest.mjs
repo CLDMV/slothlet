@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:35-08:00 (1795869095)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -246,7 +246,8 @@ describe.each(CONFIGS)(
 
 		// The default routine's root cascade is rebuilt by every add, at the instance as in a run, so only the members that
 		// an add keeps carry the run's change into its own tree.
-		describe.each(["shutdown", "destroy", "slothlet.shutdown"])("%s, once the run has a tree of its own", (member) => {
+		// A write to api.slothlet.shutdown is refused for the host, in a run too.
+		describe.each(["shutdown", "destroy"])("%s, once the run has a tree of its own", (member) => {
 			it.each(Object.keys(FLOWS))("inside %s: the run still reads its change, the instance never does", async (flowName) => {
 				api = await make(config);
 				const before = snapshot(api);

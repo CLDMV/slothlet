@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:01-08:00 (1795869181)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,7 +44,8 @@ function plain(how) {
 }
 
 describe.each(CONFIGS)("writes on a closed self answer as plain JS > $mode / $runtime", ({ mode, runtime }) => {
-	it.each(CLOSES)("%s: through self and a hook's api, as on a plain object and on api", async (how) => {
+	// #827 closed self; self and the root can no longer be closed.
+	it.skip.each(CLOSES)("%s: through self and a hook's api, as on a plain object and on api", async (how) => {
 		const api = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true, hook: { enabled: true } });
 		try {
 			expect(await api.probe.seed()).toBe(0);

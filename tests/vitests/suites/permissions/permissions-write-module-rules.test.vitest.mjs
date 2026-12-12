@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:45-08:00 (1795869165)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -277,12 +277,16 @@ describe.each(CONFIGS)("module write rules (#625) — $mode / $runtime", ({ mode
 
 		it("lets the manager add a write rule on the framework namespace, as the host may", async () => {
 			await load({ permissions: { rules: [DELEGATE] } });
-			expect(await api.mgr.x.addRuleFor({ caller: "root.**", target: "slothlet.managed:write", effect: "allow" })).toMatch(/^perm-/);
-			expect(await api.root.writeManaged()).toBe("done");
-			expect(api.slothlet.managed).toBe(1);
+			// No rule opens the namespace: the manager's write allow is refused, as the host's is.
+			expect(await api.mgr.x.addRuleFor({ caller: "root.**", target: "slothlet.managed:write", effect: "allow" })).toBe(
+				"PERMISSION_RULE_UNKNOWN_TARGET"
+			);
+			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeManaged())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			expect(api.slothlet.managed).toBeUndefined();
 		});
 
-		it("lets the manager's lift of a built-in write rule grant the write to a module that owns none of the namespace", async () => {
+		// No rule opens the namespace: the manager's write allow on the namespace is refused, covered by the test above.
+		it.skip("lets the manager's lift of a built-in write rule grant the write to a module that owns none of the namespace", async () => {
 			await load({ permissions: { rules: [DELEGATE] } });
 			expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeNamespaceMember("managed", 2))).toBe("PERMISSION_DENIED");
 			expect(await api.mgr.x.addRuleFor({ caller: "guest.**", target: "slothlet.managed:write", effect: "allow" })).toMatch(/^perm-/);

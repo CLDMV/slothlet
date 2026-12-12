@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:40-08:00 (1795869160)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -240,15 +240,11 @@ describe.each(CONFIGS)("Permissions > rule access levels — $mode / $runtime", 
 
 		it("refuses a level other than :write and :full on a slothlet member that is not there", async () => {
 			await load({ policy: "allow" });
-			for (const level of ["call", "read", "access"]) {
-				expect(() => api.slothlet.permissions.rules.add({ caller: "**", target: `slothlet.nope:${level}`, effect: "deny" })).toThrow(
-					expect.objectContaining({ code: "PERMISSION_RULE_UNKNOWN_TARGET" })
-				);
-			}
-			for (const level of ["write", "full"]) {
+			// Every level is refused on a namespace member that is not there.
+			for (const level of ["call", "read", "access", "write", "full"]) {
 				expect(() =>
 					api.slothlet.permissions.rules.add({ caller: "config.**", target: `slothlet.nope:${level}`, effect: "allow" })
-				).not.toThrow();
+				).toThrow(expect.objectContaining({ code: "PERMISSION_RULE_UNKNOWN_TARGET" }));
 			}
 		});
 

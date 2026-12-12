@@ -84,8 +84,10 @@ describe.each(getMatrixConfigs({}))("Permissions > Read Gating > a frozen callab
 		const length = api.vault.length;
 		const keys = Object.keys(api.vault);
 
-		expect(() => Object.freeze(api.vault)).not.toThrow();
-		expect(Object.isFrozen(api.vault)).toBe(true);
+		// `vault.mjs` exports a function default and a named export: a file with several exports is api structure, which
+		// does not freeze. The members stay as gated as they were.
+		expect(() => Object.freeze(api.vault)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
+		expect(Object.isFrozen(api.vault)).toBe(false);
 
 		expect(await api.rogue.direct()).toBe("denied");
 		expect(await api.rogue.viaDescriptor()).not.toContain("SECRET");

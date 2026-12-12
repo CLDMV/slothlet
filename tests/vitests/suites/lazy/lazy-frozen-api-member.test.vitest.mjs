@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T06:23:07-08:00 (1796826187)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -40,52 +40,53 @@ describe.each(configs)("a member of a frozen api answers as in eager mode (#1251
 		api = null;
 	});
 
-	it("a top-level member and a nested one load and answer after the freeze", async () => {
+	const REFUSED = expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" });
+
+	// The api root cannot be closed, so a member of it answers as it did before the attempt (#1251's path), in both modes.
+	it("a top-level member and a nested one load and answer after a refused freeze", async () => {
 		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
-		Object.freeze(eager);
+		expect(() => Object.freeze(eager)).toThrow(REFUSED);
 		const expectedTop = await eager.vault.get();
 		const expectedNested = await eager.ns.inner.value;
-		expect(Object.isFrozen(eager)).toBe(true);
+		expect(Object.isFrozen(eager)).toBe(false);
 		await eager.shutdown();
 
 		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
-		Object.freeze(api);
-		expect(Object.isFrozen(api)).toBe(true);
+		expect(() => Object.freeze(api)).toThrow(REFUSED);
+		expect(Object.isFrozen(api)).toBe(false);
 		expect(await api.vault.get()).toBe(expectedTop);
 		expect(await api.ns.inner.value).toBe(expectedNested);
 	});
 
-	it("the frozen member lists its keys and reads the same twice, as eager's does", async () => {
+	it("the member lists its keys and reads the same twice after a refused freeze, as eager's does", async () => {
 		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
-		Object.freeze(eager);
+		expect(() => Object.freeze(eager)).toThrow(REFUSED);
 		const expectedKeys = Object.keys(eager.vault);
 		await eager.shutdown();
 
 		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
-		Object.freeze(api);
+		expect(() => Object.freeze(api)).toThrow(REFUSED);
 		await api.vault.get();
 		expect(Object.keys(api.vault)).toEqual(expectedKeys);
-		// Two reads of the frozen member answer the same placeholder, as two reads of eager's member
-		// answer the same node.
 		const first = api.vault;
 		const second = api.vault;
 		expect(first).toBe(second);
 	});
 
-	it("a member of a sealed api settles and answers as eager's does", async () => {
+	it("a member of an api whose sealing was refused settles and answers as eager's does", async () => {
 		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
-		Object.seal(eager);
+		expect(() => Object.seal(eager)).toThrow(REFUSED);
 		await eager.vault.get();
 		const expectedType = typeof eager.vault;
 		await eager.shutdown();
 
 		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
-		Object.seal(api);
+		expect(() => Object.seal(api)).toThrow(REFUSED);
 		await api.vault.get();
 		expect(typeof api.vault).toBe(expectedType);
 	});
 
-	it("freezing after the member has loaded changes nothing", async () => {
+	it("freezing after the member has loaded is refused and changes nothing", async () => {
 		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
 		await eager.vault.get();
 		const expected = await eager.vault.get();
@@ -93,26 +94,22 @@ describe.each(configs)("a member of a frozen api answers as in eager mode (#1251
 
 		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
 		await api.vault.get();
-		Object.freeze(api);
-		expect(Object.isFrozen(api)).toBe(true);
+		expect(() => Object.freeze(api)).toThrow(REFUSED);
+		expect(Object.isFrozen(api)).toBe(false);
 		expect(await api.vault.get()).toBe(expected);
 	});
 
-	it("a member frozen before its load keeps its placeholder's `typeof` — the pinned gap", async () => {
+	it("a member's `typeof` after a refused freeze and its load is the node's, as eager's is", async () => {
 		const eager = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
-		Object.freeze(eager);
+		expect(() => Object.freeze(eager)).toThrow(REFUSED);
 		await eager.vault.get();
 		const eagerType = typeof eager.vault;
 		await eager.shutdown();
 
 		api = await slothlet({ base: FIXTURE, mode: "lazy", runtime, silent: true });
-		Object.freeze(api);
+		expect(() => Object.freeze(api)).toThrow(REFUSED);
 		await api.vault.get();
-		// The frozen-shell pin (a design 58 item) keeps the placeholder the api was frozen with: reads,
-		// calls, keys and listings go to the settled node, and `typeof` stays the placeholder's, where
-		// eager's member answers as the node it is. Pinned here as the known gap, not fixed by this
-		// change.
 		expect(eagerType).toBe("object");
-		expect(typeof api.vault).toBe("function");
+		expect(typeof api.vault).toBe(eagerType);
 	});
 });

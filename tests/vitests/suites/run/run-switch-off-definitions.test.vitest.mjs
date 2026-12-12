@@ -47,7 +47,7 @@ describe("a member fixed writable on the instance describes the value a write le
 	}
 });
 
-describe("a member defined fixed and writable takes a write, on a lazy stand-in as on the loaded folder and a plain object (#936)", () => {
+describe("a member defined fixed and writable takes a write on a plain object, and is refused on a folder, in eager mode at once and in lazy mode by the load (#936)", () => {
 	const ORDER = path.resolve("api_tests", "api_test_lazy_folder_order");
 	const answer = (target) => {
 		Object.defineProperty(target, "name", { value: "x", configurable: false, writable: true });
@@ -61,7 +61,7 @@ describe("a member defined fixed and writable takes a write, on a lazy stand-in 
 	};
 	for (const runtime of ["async", "live"]) {
 		for (const mode of ["eager", "lazy"]) {
-			it(`${mode}/${runtime}: no throw, reads 8, described as a plain object describes it`, async () => {
+			it(`${mode}/${runtime}: a plain object takes it and reads 8; a folder refuses the definition`, async () => {
 				const api = await slothlet({ base: ORDER, mode, runtime, silent: true });
 				try {
 					const plain = answer({});
@@ -70,7 +70,16 @@ describe("a member defined fixed and writable takes a write, on a lazy stand-in 
 						value: 8,
 						descriptor: { value: 8, writable: true, enumerable: false, configurable: false }
 					});
-					expect(answer(api.ns.sub)).toEqual(plain);
+					// A folder is api structure: a definition that fixes a member of it is refused, and the folder stays open.
+					let seen = "queued";
+					try {
+						Object.defineProperty(api.ns.sub, "name", { value: "x", configurable: false, writable: true });
+					} catch (error) {
+						seen = error.code;
+					}
+					if (seen === "queued") await expect(Promise.resolve(api.ns.sub)).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
+					else expect(seen).toBe("API_STRUCTURE_CLOSE_REFUSED");
+					expect(Object.isExtensible(api.ns.sub)).toBe(true);
 				} finally {
 					await api.shutdown();
 				}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:12-08:00 (1795869132)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -183,20 +183,25 @@ describe.each(configs)("closed node listing (#825) > $mode / $runtime", ({ mode,
 			expect(throughSelf, "self").toEqual(names);
 		};
 
-		it.each(["preventExtensions", "seal"])("%s: lists every name as its plain twin does, and withholds the values refused", async (how) => {
-			await closedRoot(nodesOnly, how);
-			await expectPlainListing(how);
-			// A name the module is refused is described with its value withheld, and reading it is refused.
-			for (const given of [api, undefined]) {
-				expect(await api.lister.member("", "pnum", given)).toEqual({
-					described: { enumerable: true, value: "undefined" },
-					read: { threw: "PERMISSION_DENIED" }
-				});
+		// #825 closed-root listing; the root can no longer be closed.
+		it.skip.each(["preventExtensions", "seal"])(
+			"%s: lists every name as its plain twin does, and withholds the values refused",
+			async (how) => {
+				await closedRoot(nodesOnly, how);
+				await expectPlainListing(how);
+				// A name the module is refused is described with its value withheld, and reading it is refused.
+				for (const given of [api, undefined]) {
+					expect(await api.lister.member("", "pnum", given)).toEqual({
+						described: { enumerable: true, value: "undefined" },
+						read: { threw: "PERMISSION_DENIED" }
+					});
+				}
+				expect(api.pnum).toBe(7);
 			}
-			expect(api.pnum).toBe(7);
-		});
+		);
 
-		it.each(CLOSINGS)("%s: lists as its plain twin does to a module that may read its members but not call it", async (how) => {
+		// #825 closed-root listing; the root can no longer be closed.
+		it.skip.each(CLOSINGS)("%s: lists as its plain twin does to a module that may read its members but not call it", async (how) => {
 			await closedRoot(allButCall, how);
 			await expectPlainListing(how);
 			if (root === "fnroot") {
@@ -209,7 +214,8 @@ describe.each(configs)("closed node listing (#825) > $mode / $runtime", ({ mode,
 			}
 		});
 
-		it("freeze: a value the module may not read is fixed as it is, so a listing reading its description is refused", async () => {
+		// #825 closed-root listing; the root can no longer be closed.
+		it.skip("freeze: a value the module may not read is fixed as it is, so a listing reading its description is refused", async () => {
 			// A frozen root reports each value as it holds it (proxy invariant), and no value the module may not read is
 			// handed over: the description is refused as the read is, as on a frozen node.
 			await closedRoot(nodesOnly, "freeze");

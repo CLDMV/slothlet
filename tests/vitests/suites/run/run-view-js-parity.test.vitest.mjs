@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T02:04:56-08:00 (1796551496)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -149,16 +149,19 @@ describe.each(CONFIGS)("a run's views answer as plain JS does ($mode, $runtime)"
 
 	it("a non-configurable member defined on the view of the namespace is made, and the definition answered", async () => {
 		const api = await load();
-		const expected = { objectDefine: { returnedSelf: true, read: 1 }, reflectDefine: true };
-		// The member the run kept is read through the namespace once the same run has a tree of its own, and a
-		// definition made then answers the same.
+		// A fixed definition on api.slothlet is refused as a closing, through a run's view too,
+		// both before and after the run has a tree of its own; nothing is made, so nothing is carried.
+		const expected = {
+			objectDefine: expect.stringContaining("API_STRUCTURE_CLOSE_REFUSED"),
+			reflectDefine: expect.stringContaining("API_STRUCTURE_CLOSE_REFUSED")
+		};
 		expect(
 			await api.slothlet.context.run({}, async () => {
 				const first = await api.reader.defineNamespace("A");
 				await api.slothlet.api.add("extra974", EXTRA, { id: "extra974" });
 				return { first, carried: await api.reader.readNamespace("xA") };
 			})
-		).toEqual({ first: expected, carried: 1 });
+		).toEqual({ first: expected, carried: undefined });
 		expect(await inOwnTree(api, () => api.reader.defineNamespace("B"))).toEqual(expected);
 	});
 
@@ -169,13 +172,15 @@ describe.each(CONFIGS)("a run's views answer as plain JS does ($mode, $runtime)"
 			await api.slothlet.api.add("extra974", EXTRA, { id: "extra974" });
 			return namespace;
 		});
-		const expected = { objectDefine: { returnedSelf: true, read: 1 }, reflectDefine: true };
-		expect(await api.slothlet.context.run({}, () => api.reader.defineOnKept(kept, "C"))).toEqual(expected);
-		// A member the run holds non-configurably is not deleted, and keeps what it held, as on an ordinary object.
-		const plain = {};
-		Object.defineProperty(plain, "zC", { value: 1, configurable: false });
-		expect(Reflect.deleteProperty(plain, "zC")).toBe(false);
-		expect(plain.zC).toBe(1);
-		expect(await api.slothlet.context.run({}, () => api.reader.deleteOnKept(kept, "C"))).toEqual({ deleted: false, read: 1 });
+		// A fixed definition on api.slothlet is refused as a closing, and a delete there is refused
+		// as a namespace write; nothing was made, so nothing reads back.
+		expect(await api.slothlet.context.run({}, () => api.reader.defineOnKept(kept, "C"))).toEqual({
+			objectDefine: expect.stringContaining("API_STRUCTURE_CLOSE_REFUSED"),
+			reflectDefine: expect.stringContaining("API_STRUCTURE_CLOSE_REFUSED")
+		});
+		expect(await api.slothlet.context.run({}, () => api.reader.deleteOnKept(kept, "C"))).toEqual({
+			deleted: expect.stringContaining("SLOTHLET_NAMESPACE_READ_ONLY"),
+			read: undefined
+		});
 	});
 });

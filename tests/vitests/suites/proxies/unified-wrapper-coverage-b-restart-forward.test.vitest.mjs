@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:56-08:00 (1795869176)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -56,22 +56,18 @@ describe.each([["eager"], ["lazy"]])("references held across restart (%s)", (mod
 			await api.arr;
 			await api.obj;
 		}
-		const folder = api.folder;
 		const arr = api.arr;
 		const obj = api.obj;
-		Object.seal(folder);
+		// The folder can no longer be sealed, and `obj` (a file of several exports) takes no fixed member.
 		Object.preventExtensions(arr);
 		await api.slothlet.restart();
 
-		expect(Reflect.defineProperty(folder, "fresh", { value: 1, configurable: true })).toBe(false);
 		expect(Reflect.defineProperty(arr, "0", { value: 5 })).toBe(true);
 		expect(stringKeys(arr)).toEqual(["0", "1", "2", "length"]);
-		expect(Reflect.defineProperty(obj, "nc", { value: 1, configurable: false, writable: false })).toBe(true);
-		expect(Reflect.defineProperty(obj, "nc", { value: 2 })).toBe(false);
-		expect(stringKeys(obj)).toEqual(["conf", "data", "hello", "nc", "num"]);
-		expect(Reflect.deleteProperty(obj, "nc")).toBe(false);
-		expect("nc" in obj).toBe(true);
-		expect(obj.nc).toBe(1);
+		expect(() => Reflect.defineProperty(obj, "nc", { value: 1, configurable: false, writable: false })).toThrow(
+			expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" })
+		);
+		expect(stringKeys(obj)).toEqual(["conf", "data", "hello", "num"]);
 	});
 
 	it("a definition with the object a member already holds keeps that member's node", async () => {

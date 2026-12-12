@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:16-08:00 (1795869196)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -40,6 +40,8 @@ async function makeApi(config, extra = {}) {
 	await api.slothlet.api.add("auth", `${BASE}/v2`, { version: { tag: "v2" } });
 	return api;
 }
+
+const REFUSED = expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" });
 
 describe.each(getMatrixConfigs())("Versioning > Dispatcher Internals > $name", ({ config }) => {
 	let api;
@@ -189,123 +191,55 @@ describe.each(getMatrixConfigs())("Versioning > Dispatcher Internals > $name", (
 
 	// ── defineProperty trap ───────────────────────────────────────────────────
 
-	it("Object.defineProperty with configurable:false on the dispatcher does not violate the get-trap invariant", async () => {
+	// api.auth is a versioned namespace: a non-configurable definition on it is refused as closing api structure.
+	it("Object.defineProperty with configurable:false on the dispatcher is refused, and reads go on", async () => {
 		api = await makeApi(config);
-		// Without a defineProperty trap, this seals rawTarget with { configurable:false }.
-		// The subsequent get read routes to the versioned wrapper (which has no such property),
-		// so the trap returns undefined. V8 §10.5.8 step 10a.i requires the trap to return
-		// the exact raw-target value when the descriptor is non-configurable+non-writable
-		// → TypeError: 'get' on proxy: property 'IS_TEST_MODE' is a read-only and
-		//   non-configurable property but the proxy did not return its actual value.
-		// Also tests V8 §10.5.6 step 28: when the defineProperty trap returns true for a
-		// non-configurable descriptor, V8 checks the raw target has a matching non-configurable
-		// descriptor — the trap must mirror a stub on the raw target to satisfy this invariant.
-		expect(() => {
-			Object.defineProperty(api.auth, "IS_TEST_MODE", {
-				value: true,
-				configurable: false,
-				writable: false,
-				enumerable: true
-			});
-		}).not.toThrow();
-		// Reading back via the dispatcher must not throw and must return the written value.
-		expect(api.auth.IS_TEST_MODE).toBe(true);
+		expect(() =>
+			Object.defineProperty(api.auth, "IS_TEST_MODE", { value: true, configurable: false, writable: false, enumerable: true })
+		).toThrow(REFUSED);
+		expect("IS_TEST_MODE" in api.auth).toBe(false);
+		expect(Object.keys(api.auth).length).toBeGreaterThan(0);
 	});
 
-	it("defining the same non-configurable property twice with the same reference does not throw", async () => {
+	// api.auth is a versioned namespace: a non-configurable definition on it is refused as closing api structure.
+	it("defining the same non-configurable property twice is refused each time", async () => {
 		api = await makeApi(config);
-		// Without a defineProperty trap, the first call seals rawTarget with
-		// { configurable:false }. The second call hits the sealed raw target and throws
-		// "Cannot redefine property: redisClient".
-		// With the trap forwarding to the versioned wrapper, repeated identical-reference
-		// definitions succeed: SameValue(client, client) === true satisfies the spec rule
-		// that allows redefining a non-configurable data property only when all attributes
-		// are identical (ES2024 §10.1.6.3 step 8e).
-		const client = { connected: true };
-		expect(() => {
-			const desc = { value: client, configurable: false, writable: false, enumerable: true };
-			Object.defineProperty(api.auth, "redisClient", desc);
-			Object.defineProperty(api.auth, "redisClient", desc);
-		}).not.toThrow();
+		const desc = { value: { connected: true }, configurable: false, writable: false, enumerable: true };
+		expect(() => Object.defineProperty(api.auth, "redisClient", desc)).toThrow(REFUSED);
+		expect(() => Object.defineProperty(api.auth, "redisClient", desc)).toThrow(REFUSED);
+		expect("redisClient" in api.auth).toBe(false);
 	});
 
-	it("redefining a non-configurable dispatcher property with an incompatible descriptor returns false without mutating the versioned wrapper", async () => {
+	// api.auth is a versioned namespace: a non-configurable definition on it is refused as closing api structure.
+	it("a non-configurable definition on the dispatcher is refused, so there is nothing to redefine incompatibly", async () => {
 		api = await makeApi(config);
-		// First definition — seals prop on the raw target with value 1.
-		const succeeded = Reflect.defineProperty(api.auth, "SEALED_PROP", {
-			value: 1,
-			configurable: false,
-			writable: false,
-			enumerable: true
-		});
-		expect(succeeded).toBe(true);
-		// Second definition — incompatible value. Without the fix, the guard
-		// `existing.configurable !== false` was false so the raw-target mirror was skipped,
-		// the versioned wrapper was mutated, and V8 threw a proxy-invariant TypeError after
-		// the fact. With the fix, Reflect.defineProperty(t, ...) returns false (plain-object
-		// semantics for incompatible non-configurable redefine) and the trap exits without
-		// touching the versioned wrapper.
-		const rejected = Reflect.defineProperty(api.auth, "SEALED_PROP", {
-			value: 2,
-			configurable: false,
-			writable: false,
-			enumerable: true
-		});
-		expect(rejected).toBe(false);
-		// Versioned wrapper must not have been mutated — value stays 1.
-		expect(api.auth.SEALED_PROP).toBe(1);
+		expect(() =>
+			Reflect.defineProperty(api.auth, "SEALED_PROP", { value: 1, configurable: false, writable: false, enumerable: true })
+		).toThrow(REFUSED);
+		expect(() =>
+			Reflect.defineProperty(api.auth, "SEALED_PROP", { value: 2, configurable: false, writable: false, enumerable: true })
+		).toThrow(REFUSED);
+		expect("SEALED_PROP" in api.auth).toBe(false);
 	});
 
-	it("when vw already has a non-configurable property and the dispatcher receives an incompatible redefinition, the raw dispatcher target t is not polluted", async () => {
+	// api.auth is a versioned namespace: a non-configurable definition on it is refused as closing api structure.
+	it("a non-configurable definition on the dispatcher leaves the raw dispatcher target t and the versioned wrapper as they were", async () => {
 		api = await makeApi(config);
-		// The dispatcher resolves to the DEFAULT version (v1) when there is no caller context.
-		// Seal a property directly on the v1 per-versioned wrapper so that the dispatcher's
-		// resolved vw already holds it as non-configurable. Then attempt to redefine it via
-		// the logical dispatcher path with an incompatible value.
-		// With the old code (mirror t first): t would be left with an orphaned non-configurable
-		// property when vw then rejects, violating the §10.5.8 get-trap invariant (GOPD reports
-		// the t descriptor while the get trap returns the differing vw value → V8 TypeError).
-		// With the fix (vw-first ordering): vw is written first; if vw rejects, t is untouched.
-		const directSucceeded = Reflect.defineProperty(api.v1.auth, "VERSIONED_SEALED", {
-			value: "v1-original",
-			configurable: false,
-			writable: false,
-			enumerable: true
-		});
-		expect(directSucceeded).toBe(true);
-		// The dispatcher resolves to v1 (default) at call time; vw already holds an incompatible
-		// non-configurable descriptor → vw rejects → trap must return false without mutating t.
-		const rejected = Reflect.defineProperty(api.auth, "VERSIONED_SEALED", {
-			value: "dispatcher-val",
-			configurable: false,
-			writable: false,
-			enumerable: true
-		});
-		expect(rejected).toBe(false);
-		// t must not have been polluted. GOPD on the dispatcher proxy must NOT return a
-		// non-configurable descriptor for VERSIONED_SEALED (that would indicate t was written
-		// before vw rejected), and reading the property must not trigger a §10.5.8 TypeError.
-		const desc = Object.getOwnPropertyDescriptor(api.auth, "VERSIONED_SEALED");
-		expect(desc?.configurable).not.toBe(false);
-		expect(() => api.auth.VERSIONED_SEALED).not.toThrow();
+		const before = Object.keys(api.auth);
+		expect(() => Object.defineProperty(api.auth, "GUARDED", { value: 1, configurable: false, writable: false })).toThrow(REFUSED);
+		expect(() => Object.defineProperty(api.auth, "GUARDED", { value: 2, configurable: false, writable: false })).toThrow(REFUSED);
+		expect(Object.keys(api.auth)).toEqual(before);
+		expect("GUARDED" in api.auth).toBe(false);
 	});
 
-	it("Object.getOwnPropertyDescriptor on a non-configurable dispatcher property returns the actual stored descriptor", async () => {
+	// api.auth is a versioned namespace: a non-configurable definition on it is refused as closing api structure.
+	it("a member the dispatcher refused to fix is not there", async () => {
 		api = await makeApi(config);
-		// This exercises the getOwnPropertyDescriptor trap's non-configurable branch (branch 44).
-		// After defineProperty with configurable:false the raw target holds a non-configurable stub,
-		// so GOPD must return that exact descriptor — not a coerced configurable:true wrapper —
-		// to satisfy V8 §10.5.5 (trap must report non-configurable when target property is non-configurable).
-		Object.defineProperty(api.auth, "IS_TEST_MODE", {
-			value: true,
-			configurable: false,
-			writable: false,
-			enumerable: true
-		});
-		const desc = Object.getOwnPropertyDescriptor(api.auth, "IS_TEST_MODE");
-		expect(desc).toBeDefined();
-		expect(desc.configurable).toBe(false);
-		expect(desc.value).toBe(true);
+		expect(() => Object.defineProperty(api.auth, "STORED", { value: 7, configurable: false, writable: false, enumerable: true })).toThrow(
+			REFUSED
+		);
+		expect("STORED" in api.auth).toBe(false);
+		expect(Object.keys(api.auth)).not.toContain("STORED");
 	});
 
 	it("Object.defineProperty with configurable:true on the dispatcher does not mirror a stub on the raw target", async () => {

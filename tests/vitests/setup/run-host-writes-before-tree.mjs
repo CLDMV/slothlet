@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T11:11:29-08:00 (1796152289)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -91,7 +91,7 @@ const WRITES = {
 	protoModule: ["Object.setPrototypeOf(self.data, { inherited: 1 })", "self.data.inherited"],
 	protoObject: ["Object.setPrototypeOf(self.data.cfg, { inherited: 1 })", "self.data.cfg.inherited"],
 	protoArray: ["Object.setPrototypeOf(self.data.list, { inherited: 1 })", "self.data.list.inherited"],
-	closeModule: ["Object.preventExtensions(self.data)", "Object.isExtensible(self.data)"],
+	// closeModule (Object.preventExtensions(self.data)) closes a module's namespace, refused now.
 	closeObject: ["Object.preventExtensions(self.data.cfg.nested)", "Object.isExtensible(self.data.cfg.nested)"],
 	sealObject: ["Object.seal(self.data.cfg.nested)", "[Object.isSealed(self.data.cfg.nested), Object.isFrozen(self.data.cfg.nested)]"],
 	freezeObject: ["Object.freeze(self.data.cfg.nested)", "Object.isFrozen(self.data.cfg.nested)"],

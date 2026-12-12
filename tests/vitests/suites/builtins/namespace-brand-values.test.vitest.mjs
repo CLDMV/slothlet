@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:32:01-08:00 (1796142721)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -40,7 +40,8 @@ const BASE = path.resolve("api_tests/api_test_namespace_brand_values/api");
 /** The same probes on plain values. */
 const TWIN = probe(makeValues());
 
-const REFUSED = { error: "PERMISSION_DENIED" };
+// A change under api.slothlet is refused as a namespace write, whichever route reached it.
+const REFUSED = { error: "SLOTHLET_NAMESPACE_READ_ONLY" };
 
 /** The probes whose answers match the plain values'. */
 const SAME_AS_PLAIN = [
