@@ -1096,6 +1096,21 @@ export function WaitingLayer(Base) {
 					}
 					return true;
 				};
+				/**
+				 * Take the members the reader deleted off a stand-in's target, the configurable ones its own `length` and `name`
+				 * are among.
+				 * @param {object} target - The stand-in's target.
+				 * @returns {void}
+				 */
+				const dropDeletedMembers = (target) => {
+					const keys = Reflect.ownKeys(target);
+					for (let ofIndex = 0; ofIndex < keys.length; ofIndex++) {
+						const key = keys[ofIndex];
+						if (Reflect.getOwnPropertyDescriptor(target, key)?.configurable === true && queuedMember(key)?.deleted === true) {
+							Reflect.deleteProperty(target, key);
+						}
+					}
+				};
 				const waitingHandler = {
 					set(target, prop, value) {
 						// A stand-in frozen (below) takes no write, as a frozen object takes none: the node will be frozen too.
@@ -1178,7 +1193,10 @@ export function WaitingLayer(Base) {
 							assertChange(prop);
 							return false;
 						}
-						return changeThroughStandIn("deleteProperty", prop);
+						const deleted = changeThroughStandIn("deleteProperty", prop);
+						// A closed target keeps no member the reader deleted: it must list what it holds, and the listing leaves it out.
+						if (deleted && !Reflect.isExtensible(target)) dropDeletedMembers(target);
+						return deleted;
 					},
 					setPrototypeOf(target, proto) {
 						// A stand-in closed to extension keeps the prototype it reports, as a closed object does.
@@ -1199,6 +1217,9 @@ export function WaitingLayer(Base) {
 								queueMicrotask(pinToCurrentCaller(() => wrapper.___makeQueuedChange(queued, generation)));
 							} else wrapper.___queueStandInChange(change);
 						}
+						// A closed target must list every own member it holds (proxy invariant), so the ones the reader deleted — its own
+						// `length` and `name` among them — leave it before it closes, as they leave the listing and the descriptions.
+						dropDeletedMembers(target);
 						// The stand-in reports no prototype; closed, its target must hold the one it reports (proxy invariant).
 						Reflect.setPrototypeOf(target, null);
 						return Reflect.preventExtensions(target);
@@ -1270,9 +1291,11 @@ export function WaitingLayer(Base) {
 						const entry = extensible ? standInEntry() : null;
 						// What is the target's own (`length`, `name`) is not listed once the reader deleted it (#1260); one
 						// the target holds fixed stays, as the invariants require.
+						// A closed target lists all it holds, whoever deleted what: the reader's own deletions leave the list only while the
+						// target is open, and the closer's left the target before it closed.
 						const uw_targetKeys = filterList(
 							Reflect.ownKeys(target),
-							(key) => !Reflect.getOwnPropertyDescriptor(target, key).configurable || queuedMember(key)?.deleted !== true
+							(key) => !extensible || !Reflect.getOwnPropertyDescriptor(target, key).configurable || queuedMember(key)?.deleted !== true
 						);
 						if (entry === null || entry.names == null) return uw_targetKeys;
 						// The scan's names come first, in the scan's order, as the loaded folder lists them; the
