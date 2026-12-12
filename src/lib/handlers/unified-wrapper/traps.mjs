@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
+ *	@Last modified time: 2026-12-12T03:47:49-08:00 (1797076069)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5171,7 +5171,11 @@ export function TrapsLayer(Base) {
 							const bindsTarget = definitionBindsTarget(target, wrapper, prop, descriptor);
 							// A partial definition binding the shell (`{ configurable: false }`) keeps the member as it is: the shell
 							// takes the rest of its descriptor from the member, its value as the node holds it (#603 review).
-							let shellDescriptor = descriptor;
+							// An accessor binds the shell with the descriptor the caller asked for, not the one the node adopted:
+							// the engine compares the definition it was given against the target after the trap ran, and a
+							// non-configurable accessor whose target holds another getter is refused as incompatible — where the
+							// plain object takes the definition (#1266). The wrapper still holds the adopted accessor.
+							let shellDescriptor = "get" in descriptor || "set" in descriptor ? { __proto__: null, ...raw } : descriptor;
 							if (bindsTarget && !hasOwn(target, prop) && !("get" in descriptor) && !("set" in descriptor)) {
 								const member = getOwnPropertyDescriptorTrap(target, prop, false);
 								if (member && "value" in member) {
