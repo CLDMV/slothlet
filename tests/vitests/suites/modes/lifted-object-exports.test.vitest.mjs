@@ -638,3 +638,113 @@ describe.each(setups)("a method reports its own path and runs with its own right
 		});
 	});
 });
+
+// A module and a node that are written with one helper file: a module that imports the file the shapes are written in cannot be
+// told from them by where the code is, so a method of a class instance, a getter object, a private-field class or a module's own
+// Proxy, called from that module, reports the module and runs with its rights. The ordinary default-export file does the same, so
+// this is how a shared helper behaves, not a part of lifting; the rows keep it written down. A plain object's methods are nodes of
+// their own and are told apart.
+describe.each(setups)("a module and a node sharing a helper file > $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+	beforeAll(async () => {
+		api = await slothlet({
+			base: join(FIX, "layouts", "overlap"),
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: WHO_RULES }
+		});
+		await api.ns;
+		await api.vaultA;
+		await api.vaultB;
+	});
+	afterAll(async () => {
+		await api?.shutdown?.();
+	});
+
+	it.each([
+		["lifted", "plain", "plain"],
+		["lifted", "inst", "inst"],
+		["lifted", "getterObj", "getterObj"],
+		["ordinary", "plain", "s_plain"],
+		["ordinary", "inst", "s_inst"],
+		["ordinary", "getterObj", "s_getterObj"]
+	])("%s %s: the host gets its own path and rights; the module that imports the helper file does not", async (_kind, shape, key) => {
+		const node = await api.ns[key];
+		const host = await node.who();
+		expect(host).toBe(`ns.${key}.who`);
+		const read = await node.reads();
+		expect([read.a, read.b]).toEqual(["ERR PERMISSION_DENIED", "vaultB"]);
+		const viaModule = await api.friend.invokeAll("ns", key);
+		if (shape === "plain") {
+			expect(viaModule.who).toBe(`ns.${key}.who`);
+			expect(viaModule.reads).toBe("a=ERR PERMISSION_DENIED b=vaultB");
+		} else {
+			expect(viaModule.who).toBe("friend.invokeAll");
+			expect(viaModule.reads).toBe("a=ERR PERMISSION_DENIED b=ERR PERMISSION_DENIED");
+		}
+	});
+});
+
+describe.each(setups)(
+	"a lifted object with a `then` member stops the build, as a default export does > $mode / $runtime",
+	({ mode, runtime }) => {
+		it("the ordinary default export is refused as MODULE_THENABLE_EXPORT", async () => {
+			const outcome = await slothlet({ base: join(FIX, "layouts", "thenable-ordinary"), mode, runtime, silent: true }).then(
+				async (api) => {
+					try {
+						await api.ns;
+						await api.ns.box;
+						return "built";
+					} catch (error) {
+						return error?.code ?? error?.name;
+					} finally {
+						await api.shutdown();
+					}
+				},
+				(error) => error?.code ?? error?.name
+			);
+			expect(outcome).toBe("MODULE_THENABLE_EXPORT");
+		});
+
+		it("the lifted one is refused as MODULE_THENABLE_EXPORT as well", async () => {
+			const outcome = await slothlet({ base: join(FIX, "layouts", "thenable"), mode, runtime, silent: true }).then(
+				async (api) => {
+					try {
+						await api.ns;
+						await api.ns.box;
+						return "built";
+					} catch (error) {
+						return error?.code ?? error?.name;
+					} finally {
+						await api.shutdown();
+					}
+				},
+				(error) => error?.code ?? error?.name
+			);
+			expect(outcome).toBe("MODULE_THENABLE_EXPORT");
+		});
+	}
+);
+
+describe.each(setups)(
+	"a lifted object is not the module's own object, as a default export is not > $mode / $runtime",
+	({ mode, runtime }) => {
+		it("`api.ns.plain === the exported object` is false for the lifted one and for the ordinary default export", async () => {
+			const mod = await import(pathToFileURL(join(FIX, "main", "ns", "one.mjs")).href);
+			const ordinaryMod = await import(pathToFileURL(join(FIX, "layouts", "ref", "ns", "s_plain.mjs")).href);
+			const lifted = await slothlet({ base: join(FIX, "main"), mode, runtime, silent: true });
+			const ordinary = await slothlet({ base: join(FIX, "layouts", "ref"), mode, runtime, silent: true });
+			try {
+				await lifted.ns.plain;
+				await ordinary.ns.s_plain;
+				// An eager build gives the node of the export, never the export itself; lazy answers as eager does here.
+				expect(lifted.ns.plain === mod.plain).toBe(false);
+				expect(ordinary.ns.s_plain === ordinaryMod.default).toBe(false);
+			} finally {
+				await lifted.shutdown();
+				await ordinary.shutdown();
+			}
+		});
+	}
+);
