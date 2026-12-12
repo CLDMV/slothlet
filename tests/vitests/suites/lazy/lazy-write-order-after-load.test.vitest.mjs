@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:00:00-08:00 (1796889600)
+ *	@Last modified time: 2026-12-11T18:04:02-08:00 (1797041042)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -130,5 +130,68 @@ describe.each(matrix)("the loaded folder lists pre-load writes where plain JS pu
 		expect(api.ns.alpha).toBe(9);
 		await api.shutdown();
 		api = null;
+	});
+
+	/**
+	 * Builds an api, runs the steps on it, loads the node, reloads, and answers the node's listing after the
+	 * reload, as eager keeps the writes where they stood (#707).
+	 * @param {object} options - The build and the steps.
+	 * @param {string} options.mode - The mode to build in.
+	 * @param {(api: object) => void|Promise<void>} options.steps - The writes and removals to make.
+	 * @param {string} options.path - The dotted path whose listing is answered.
+	 * @returns {Promise<string[]>} The listing after the reload.
+	 */
+	async function listingAfterReload({ mode: buildMode, steps, path }) {
+		api = await slothlet({ base: FIXTURE, mode: buildMode, runtime, silent: true });
+		await steps(api);
+		const nodeAt = async () => {
+			let node = api;
+			for (const key of path.split(".")) {
+				node = node[key];
+				await node;
+			}
+			return node;
+		};
+		await nodeAt();
+		await api.slothlet.api.reload();
+		const keys = Object.keys(await nodeAt());
+		await api.shutdown();
+		api = null;
+		return keys;
+	}
+
+	it("a member deleted and written again before the load keeps its place across a reload", async () => {
+		const steps = (fresh) => {
+			delete fresh.ns.alpha;
+			fresh.ns.alpha = 5;
+		};
+		const lazyKeys = await listingAfterReload({ mode, steps, path: "ns" });
+		const eagerKeys = await listingAfterReload({ mode: "eager", steps, path: "ns" });
+		expect(lazyKeys).toEqual(eagerKeys);
+		expect(lazyKeys[lazyKeys.length - 1]).toBe("alpha");
+	});
+
+	it("a member deleted and written again after the load keeps its place across a reload", async () => {
+		const steps = async (fresh) => {
+			await fresh.ns;
+			delete fresh.ns.alpha;
+			fresh.ns.alpha = 5;
+			fresh.ns.bravo = 1;
+		};
+		const lazyKeys = await listingAfterReload({ mode, steps, path: "ns" });
+		const eagerKeys = await listingAfterReload({ mode: "eager", steps, path: "ns" });
+		expect(lazyKeys).toEqual(eagerKeys);
+		expect(lazyKeys.slice(-2)).toEqual(["alpha", "bravo"]);
+	});
+
+	it("a nested folder's writes keep their place across a reload", async () => {
+		const steps = (fresh) => {
+			delete fresh.ns.sub.a;
+			fresh.ns.sub.a = 3;
+		};
+		const lazyKeys = await listingAfterReload({ mode, steps, path: "ns.sub" });
+		const eagerKeys = await listingAfterReload({ mode: "eager", steps, path: "ns.sub" });
+		expect(lazyKeys).toEqual(eagerKeys);
+		expect(lazyKeys[lazyKeys.length - 1]).toBe("a");
 	});
 });

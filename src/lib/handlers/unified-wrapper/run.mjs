@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
+ *	@Last modified time: 2026-12-11T19:30:54-08:00 (1797046254)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,7 +37,6 @@ import {
 	ArrayBuffer,
 	ArrayMethods,
 	Arrays,
-	Error,
 	DataView,
 	Date,
 	RegExp,
@@ -524,6 +523,102 @@ function ambientRecord(slothlet) {
 		record = active?.slothlet === slothlet ? (active[RUN_COPY] ?? null) : null;
 	}
 	return record === null || record.torn ? null : record;
+}
+
+/**
+ * The view of the run's `self` at an api path, for the code running now in a full-isolation run: what the module's
+ * `self` resolves to there, reached through a view of the instance's tree the code holds from before the run (#1271).
+ * The view reads and changes as the run's `self` does — a write made through the captured view stays in the run, and a
+ * read answers the instance as of the run's start — so the access answers as one through `self` in the run does,
+ * whichever path reached it. Null when the code running is not a module's own inside such a run: the host's accesses
+ * are its own (a change through `api` there reaches the instance, #1111), the code the host's change on the instance
+ * runs acts on the instance as the change does, a partial run keeps no snapshot, and the framework's own work and a
+ * build read and write what they work on, never for a run.
+ * A view that stands for a value rather than a node (a member view: what a method returned, a value a built-in's
+ * method handed out, a member under a symbol key) carries the path it was reached through, which need not be where the
+ * value sits: it names `standsFor`, and the delegation holds only where the run's `self` at that path reads that very
+ * value, so an access is never answered off another value at the same path.
+ * @param {object} slothlet - The instance.
+ * @param {string[]} parts - The api path the view stands at.
+ * @param {*} [standsFor] - The value the view stands for, when the path alone does not name it.
+ * @returns {object|null} The run's `self` view at the path, or null.
+ * @internal
+ */
+function runSelfAt(slothlet, parts, standsFor = undefined) {
+	// A view the run's `self` itself reads through answers as it reads: its own access decides for its run, and an
+	// access one of these delegations is making answers plainly, as the run's views answer for their run (see
+	// {@link runSelfDelegated}).
+	if (RUN_SELF_DELEGATION !== 0) return null;
+	// A view of a run that is answering answers for the run it belongs to, whoever's code uses it, with the caller
+	// evidence the view's own access carries (#1277, #1284): its access is never the running code's to answer as the
+	// run's `self` would.
+	if (viewRunRecord(slothlet) !== null) return null;
+	const record = runningRecord(slothlet);
+	if (record === null || record.frameworkOps > 0 || slothlet.____buildDepth > 0 || HOST_CHANGE_DEPTH !== 0 || HOST_INSTANCE_CHANGE !== 0)
+		return null;
+	// A run that has a tree of its own answers its readers through that tree and the borrowed keys it holds (#936): a
+	// captured reference there is routed by that machinery. A run opened in another is a run like any: the code in it
+	// reaches the nested run's `self`, so its write stays in the nested run and the run outside does not read it.
+	const run = record[RUN_SELF];
+	if (run === undefined || run === null || run.forked) return null;
+	const snap = record.snap ?? null;
+	if (snap === null || snap.closed) return null;
+	// Only module code a call accounts for: the host's own code that reaches a module's code directly (a trap of a
+	// module's Proxy the host was handed, a setter it assigns to) runs no call, and acts on the instance as the host's
+	// change does (#1111).
+	const contextManager = slothlet.contextManager;
+	if (!contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper) return null;
+	// The run's own `self`, as the flow's store holds it: the root view `makeRunSelf` made when the run opened (a call's
+	// store, a copy of the run's, carries it too). The walk reads through the run's views, which read through the very
+	// views that delegate to them, so it is guarded the same way (see {@link runSelfDelegated}).
+	const store = contextManager?.tryGetContext?.(slothlet.instanceID) ?? contextManager?.tryGetContext?.() ?? null;
+	let at = store === null ? undefined : store.self;
+	if (at === undefined || at === null) return null;
+	RUN_SELF_DELEGATION++;
+	try {
+		for (let index = 0; index < parts.length; index++) {
+			if (at === null || at === undefined) return null;
+			at = at[parts[index]];
+		}
+	} finally {
+		RUN_SELF_DELEGATION--;
+	}
+	if (at === null || (typeof at !== "object" && typeof at !== "function")) return null;
+	if (standsFor !== undefined) {
+		// What the run's view at the path reads through, down to the instance's own value (a nested run's view reads
+		// through its parent's).
+		let real = unwrapSelfView(at);
+		while (real !== null && (typeof real === "object" || typeof real === "function") && WeakMapMethods.has(RUN_VIEW_REALS, real))
+			real = unwrapSelfView(WeakMapMethods.get(RUN_VIEW_REALS, real));
+		if (real !== standsFor) return null;
+	}
+	return at;
+}
+
+/**
+ * How deep the accesses delegated to a run's `self` through captured views are (see {@link runSelfAt} and
+ * {@link runSelfDelegated}).
+ * @type {number}
+ * @private
+ */
+let RUN_SELF_DELEGATION = 0;
+
+/**
+ * Make the access a view of the instance's tree delegates to the run's `self` at its path (see {@link runSelfAt}):
+ * while it runs, a view of the instance's tree the code touches answers plainly, as the run's views answer for their
+ * run themselves and read through the views that delegate (#936, #1277).
+ * @template T
+ * @param {function(): T} access - The access.
+ * @returns {T} What it answered.
+ * @internal
+ */
+function runSelfDelegated(access) {
+	RUN_SELF_DELEGATION++;
+	try {
+		return access();
+	} finally {
+		RUN_SELF_DELEGATION--;
+	}
 }
 
 /**
@@ -1223,6 +1318,40 @@ function hostOnInstance(slothlet, gate) {
  * @private
  */
 let HOST_CHANGE_DEPTH = 0;
+
+/**
+ * How deep in one of the host's changes through `api` on the instance's tree the code running is, while a run with no
+ * tree of its own is open (see {@link asHostInstanceChange}).
+ * @type {number}
+ * @private
+ */
+let HOST_INSTANCE_CHANGE = 0;
+
+/**
+ * Make a change to a node of the instance's tree, or to its root, marking it as the host's while a run is open and the
+ * change is the host's through `api` in a run that has no tree of its own: code the change runs (a setter, a trap of a
+ * module's Proxy) acts on the instance as the change does (#1111), so a node that code captured before the run is not
+ * answered as the run's `self` there (see {@link runSelfAt}). A change that goes through {@link hostChange} is marked
+ * there already; module code's, a build's and the framework's own changes are left as they are.
+ * @template T
+ * @param {object} slothlet - The instance.
+ * @param {object} gate - The node's wrapper, or the root's gate, whose caller is resolved.
+ * @param {function(): T} change - The change.
+ * @returns {T} What the change answered.
+ * @internal
+ */
+function asHostInstanceChange(slothlet, gate, change) {
+	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return change();
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return change();
+	const record = runningRecord(slothlet);
+	if (record === null || record.frameworkOps > 0 || !isHostRead(gate)) return change();
+	HOST_INSTANCE_CHANGE++;
+	try {
+		return change();
+	} finally {
+		HOST_INSTANCE_CHANGE--;
+	}
+}
 
 /**
  * The clock that orders the changes a run makes before it has a tree of its own: those a full-isolation run's `self`
@@ -4098,6 +4227,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		}
 		return view;
 	};
+	/**
+	 * The run's view a node already has at a path or at one above it, when the reader came through it (#1304): a member
+	 * holding the node itself (a file's default exported beside a named alias of it) or a node above it (a back-reference
+	 * to its parent) answers the view the reader came through, as plain JS answers the same object both ways, so a write
+	 * through the member lands on that node. Undefined when no view on the path stands for the node: a node held at
+	 * another path keeps its own view there.
+	 * @param {string[]} parts - The path the member is read at, without the member.
+	 * @param {*} node - The node the member holds.
+	 * @param {boolean} host - Whether the host reads through the views (see {@link viewAt}).
+	 * @returns {object|Function|undefined} The view.
+	 */
+	const viewOnPath = (parts, node, host) => {
+		const views = host ? run.hostViews : run.views;
+		const keys = [""];
+		for (let index = 0; index < parts.length; index++)
+			listPush(keys, index === 0 ? String(parts[0]) : `${keys[index]}${RUN_PATH_SEPARATOR}${String(parts[index])}`);
+		for (let length = parts.length; length >= 0; length--) {
+			const byReal = MapMethods.get(views, keys[length]);
+			if (byReal !== undefined && WeakMapMethods.has(byReal, node)) return viewAt(copyList(parts, 0, length), node, false, host);
+		}
+		return undefined;
+	};
 
 	/**
 	 * Make a view (see {@link viewAt}).
@@ -4561,6 +4712,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				isApiNode(value) ||
 				(snap !== null && !childLocal && isLazyStandIn(unwrapSelfView(value)))
 			) {
+				// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
+				const onPath = viewOnPath(parts, value, host);
+				if (onPath !== undefined) return onPath;
 				return viewAt(concatLists(parts, [prop]), value, childLocal || WeakSetMethods.has(run.local, value), host);
 			}
 
@@ -5326,8 +5480,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (typeof prop === "symbol" && typeof value === "function" && !host && !runsNoModuleCode(value))
 				return actingFunction(record, value);
 			if (typeof prop === "string" && value !== null && (typeof value === "function" || typeof value === "object")) {
-				if (!(atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) && isApiNode(value) && !frontsSharedLive(value))
+				if (!(atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) && isApiNode(value) && !frontsSharedLive(value)) {
+					// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
+					const onPath = viewOnPath(parts, value, host);
+					if (onPath !== undefined) return onPath;
 					return viewAt(concatLists(parts, [prop]), value, local || WeakSetMethods.has(run.local, value), host);
+				}
 				// A stand-in, or a crossing view, of an ordinary object of a module's, as before the run had a tree of its own.
 				if (snap !== null && !local && typeof value === "object" && util.types.isProxy(value)) {
 					const viewed = runProxyView(snap, value);
@@ -6527,15 +6685,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * see `borrowKeys` in `helpers/tree-borrow`). The run must have a tree of its own already.
 	 * @param {string[]} keys - The top-level keys.
 	 * @returns {{borrowed: Array<[string, number]>}} The keys borrowed, each with the epoch of its node.
+	 * @throws {SlothletError} INTERNAL_RUN_TREE_NOT_OWN when the run has no tree of its own; INVALID_ARGUMENT when a key
+	 *   holds no api node.
 	 */
 	run.borrow = (keys) => {
-		if (!run.forked) throw new Error("the run has no tree of its own");
+		if (!run.forked) throw new slothlet.SlothletError("INTERNAL_RUN_TREE_NOT_OWN");
 		const instanceApi = slothlet[INSTANCE_FIELD]("api");
 		const entries = [];
 		for (let index = 0; index < keys.length; index++) {
 			const described = Reflect.getOwnPropertyDescriptor(instanceApi, keys[index]);
 			const wrapper = described === undefined ? undefined : nodeWrapperOf(described.value);
-			if (wrapper === undefined || wrapper === null) throw new Error(`no node at "${keys[index]}" to borrow`);
+			if (wrapper === undefined || wrapper === null)
+				throw new slothlet.SlothletError("INVALID_ARGUMENT", {
+					argument: "keys",
+					expected: "top-level keys that each hold an api node",
+					received: `"${keys[index]}"`
+				});
 			const epoch = wrapper.____slothletInternal.epoch;
 			// A run opened under one that owns the key (a tree of its own that holds a copy there, as after a restart in it) copies
 			// that tree's node, not the instance's: only a key every run above reads or borrows as the instance's is borrowed.
@@ -6593,6 +6758,8 @@ export function RunLayer(Base) {
 					takeRunWrite,
 					snapshotPrototype,
 					runningRecord,
+					runSelfAt,
+					runSelfDelegated,
 					getterCopy: runGetterCopy,
 					snapshotBarrier,
 					fillPrototype,
@@ -6609,6 +6776,7 @@ export function RunLayer(Base) {
 					hostOnInstance,
 					hostChange,
 					hostFront,
+					asHostInstanceChange,
 					noteInstanceChange,
 					carryRunChanges,
 					nodeAtPath,

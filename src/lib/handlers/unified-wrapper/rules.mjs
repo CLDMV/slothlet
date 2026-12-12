@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:31:51-08:00 (1796866311)
+ *	@Last modified time: 2026-12-11T19:09:36-08:00 (1797044976)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -145,6 +145,7 @@ let trustedRootOwn,
 	isPrivateFunctionMember,
 	hostOnInstance,
 	hostChange,
+	asHostInstanceChange,
 	noteInstanceChange,
 	runNodeAtPath,
 	heldMemberDescriptor,
@@ -193,6 +194,25 @@ function symbolSegments(parts) {
 		listPush(segments, part);
 	}
 	return segments;
+}
+
+/**
+ * A node's expression from the api root, as the engine names it in a TypeError for the node (#1303): `api.ns` for
+ * the node at `ns`, `api.ns.deep` for a member below it, `api[Symbol(…)]` for a symbol-keyed segment.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {Array<PropertyKey>} propChain - The member chain below the node (a waiting proxy's), or none.
+ * @returns {string} The expression.
+ * @private
+ */
+function nodeExpression(wrapper, propChain) {
+	const apiPath = wrapper.____slothletInternal.apiPath;
+	const segments = concatLists(apiPath ? symbolSegments(splitText(String(apiPath), ".")) : [], propChain);
+	let text = "api";
+	for (let index = 0; index < segments.length; index++) {
+		const segment = segments[index];
+		text += typeof segment === "symbol" ? "[" + String(segment) + "]" : "." + segment;
+	}
+	return text;
 }
 
 /**
@@ -2166,6 +2186,43 @@ function noteNodeChange(wrapper, trap, propChain, b, c) {
 }
 
 /**
+ * What a stale waiting stand-in answers through when the live tree does not hold its chain (#1308): a stand-in for
+ * the same chain made on the live node at the stand-in's own path, so the read is the live tree's and answers as a
+ * member read of a node that does not hold the member does. A chain the replaced tree held a node at is a reference
+ * to that node, which a loaded stand-in is as much as eager's held node: its path is gone, and the read is refused
+ * with RESTART_REFERENCE_UNRESOLVED, as eager's is. The replaced tree is read off the wrappers' own data members, as
+ * `standInKind` reads it: no trap runs, so nothing of that tree answers.
+ * @param {UnifiedWrapper} wrapper - The stale stand-in's wrapper.
+ * @param {Array<string|symbol>} propChain - The chain below it.
+ * @returns {object} The live stand-in.
+ * @throws {SlothletError} RESTART_REFERENCE_UNRESOLVED when the chain ended on a node, or the stand-in's own path is gone.
+ * @private
+ */
+function restartMissingChain(wrapper, propChain) {
+	let current = wrapper;
+	let heldNode = true;
+	for (let index = 0; index < propChain.length; index++) {
+		let descriptor;
+		try {
+			descriptor = Reflect.getOwnPropertyDescriptor(current, propChain[index]);
+		} catch {
+			descriptor = undefined;
+		}
+		const child = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+		if (child === null) {
+			heldNode = false;
+			break;
+		}
+		current = child;
+	}
+	// The full walk fails with the chain's path, as the forwarding of a held node does.
+	if (heldNode) wrapper.___resolveRestartTarget(propChain);
+	const base = registeredWrapper(wrapper.___resolveRestartTarget());
+	if (base === undefined || isRestartStale(base)) wrapper.___resolveRestartTarget(propChain);
+	return base.___createWaitingProxy(propChain);
+}
+
+/**
  * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
  * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
  * original traps run unchanged; the check is one epoch comparison per trap.
@@ -2219,6 +2276,8 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 		// what they forward to before answering: a node of a torn tree answers the instance's object at its path as far
 		// as the proxy invariants allow (#1141); a node a restart replaced keeps the shape it was left with (#504).
 		const resyncs = trap === "ownKeys" || trap === "getOwnPropertyDescriptor";
+		// A call or a construction of a node that is not callable is answered with the node's name (#1303).
+		const nameOf = trap === "apply" || trap === "construct" ? () => nodeExpression(wrapper, propChain) : null;
 		// Fixed arity (no rest/spread): these traps sit on every property access and call, so the
 		// common, non-stale path must not allocate. No trap takes more than four arguments.
 		const answer = function slothlet_restartForwardingAnswer(a, b, c, d) {
@@ -2236,7 +2295,23 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 					(trap === "preventExtensions" || trap === "defineProperty") &&
 					treeBorrow.borrowedByReader(wrapper);
 				if (lent) treeBorrow.barrier(wrapper);
-				const live = wrapper.___resolveRestartTarget(propChain);
+				// A read or a call through a waiting stand-in whose chain the live node does not hold (#1308) answers as
+				// the same stand-in made on the live node does: a member the node does not hold reads as undefined (and a
+				// call on it is the loaded stand-in's CHAIN_NOT_CALLABLE). The stale stand-in's own traps are never run
+				// for it: they read the tree the restart replaced. A chain that ended on a node of that tree is a held
+				// node whose path is gone, refused as eager's held node is (see `restartMissingChain`). Writes stay
+				// forwarded: the walk still fails for them, so a write through a reference whose path is gone is
+				// refused as gone.
+				const reads =
+					propChain.length !== 0 &&
+					(trap === "get" ||
+						trap === "has" ||
+						trap === "getOwnPropertyDescriptor" ||
+						trap === "ownKeys" ||
+						trap === "apply" ||
+						trap === "construct");
+				let live = wrapper.___resolveRestartTarget(propChain, reads);
+				if (reads && live === undefined) live = restartMissingChain(wrapper, propChain);
 				if (lent && trap === "defineProperty" && c !== null && typeof c === "object" && c.configurable === false) {
 					if (!Reflect.defineProperty(a, b, c)) return false;
 					try {
@@ -2249,12 +2324,12 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				if (resyncs) {
 					setResyncStaleTargets(tearingTree(wrapper));
 					try {
-						return forward(live, a, b, c, d);
+						return forward(live, a, b, c, nameOf ?? d);
 					} finally {
 						setResyncStaleTargets(false);
 					}
 				}
-				return forward(live, a, b, c, d);
+				return forward(live, a, b, c, nameOf ?? d);
 			}
 			return FunctionMethods.call(original, handler, a, b, c, d);
 		};
@@ -2265,8 +2340,10 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 		}
 		// A change made in a run that has no tree of its own yet is kept for the tree it gets later (see noteNodeChange).
 		const changed = (a, b, c, d) => {
-			const done = answer(a, b, c, d);
-			if (done && anyRunOpen()) noteNodeChange(wrapper, trap, propChain, b, c);
+			if (!anyRunOpen()) return answer(a, b, c, d);
+			// The host's change, made on the instance: code it runs acts on the instance as the change does (#1271).
+			const done = asHostInstanceChange(wrapper.____slothlet, wrapper, () => answer(a, b, c, d));
+			if (done) noteNodeChange(wrapper, trap, propChain, b, c);
 			return done;
 		};
 		wrapped[trap] = function slothlet_restartForwardingTrap(a, b, c, d) {
@@ -2325,29 +2402,34 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
  * on a function target, and the old proxy forwards to the new one. A Proxy looks its traps up on the
  * handler object at each operation, so overwriting them here changes the old proxy's behaviour without
  * adding anything to the traps the new proxy runs. The `RESTART_FORWARD_TRAPS` keep the old target's
- * proxy invariants (a non-configurable property of the target, a non-extensible target). `apply` and
- * `construct` are re-pointed too but never fire: a proxy built on a non-callable target has no
- * [[Call]], so a held reference to it stays non-callable.
+ * proxy invariants (a non-configurable property of the target, a non-extensible target). A loaded lazy
+ * node rebuilt on eager's target (#811) re-points its lazy proxy the same way: that proxy is built on a
+ * function target, so a reference taken before the load is still called and constructed, and `apply` and
+ * `construct` answer what eager's node answers (#1303). On a proxy built on a non-callable target they
+ * never fire: it has no [[Call]].
  *
  * @param {object} trapHandler - The handler object the old proxy was created with.
  * @param {Function} resolveLive - Returns the node to forward to (re-read on every operation).
+ * @param {UnifiedWrapper} wrapper - The wrapper whose proxy was replaced: it names the node for a refused call.
  * @returns {void}
  * @private
  *
  * @example
- * forwardHandlerTo(internal.proxyTraps, => internal.proxy);
+ * forwardHandlerTo(internal.proxyTraps, () => internal.proxy, wrapper);
  */
-function forwardHandlerTo(trapHandler, resolveLive) {
+function forwardHandlerTo(trapHandler, resolveLive, wrapper) {
 	for (let ofIndex = 0, ofList = Objects.entries(RESTART_FORWARD_TRAPS); ofIndex < ofList.length; ofIndex++) {
 		const ofEntry = ofList[ofIndex],
 			trap = ofEntry[0],
 			forward = ofEntry[1];
+		// A call or a construction of a node that is not callable is answered with the node's name (#1303).
+		const nameOf = trap === "apply" || trap === "construct" ? () => nodeExpression(wrapper, []) : null;
 		trapHandler[trap] = function slothlet_replacedProxyForwardingTrap(a, b, c, d) {
 			// An access or a caller identity handed to the replaced proxy is not handed on to the node it forwards to.
 			handedAccessKey = null;
 			handedAccess = null;
 			rulesShared.handedEntry = null;
-			return forward(resolveLive(), a, b, c, d);
+			return forward(resolveLive(), a, b, c, nameOf ?? d);
 		};
 	}
 }
@@ -2457,6 +2539,7 @@ export function RulesLayer(Base) {
 					runAsMaker = methods.run.asMaker;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
+					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					runNodeAtPath = methods.run.nodeAtPath;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
@@ -2949,14 +3032,16 @@ export function RulesLayer(Base) {
 			 *
 			 * @param {UnifiedWrapper} wrapper - The stale wrapper.
 			 * @param {string[]} [propChain=[]] - Property chain below the wrapper (waiting proxies).
-			 * @returns {unknown} The live node.
+			 * @param {boolean} [memberEnd=false] - Whether the chain's members are member reads, not nodes of the
+			 *   path: a missing one below the wrapper's own path is then answered as undefined rather than gone (#1308).
+			 * @returns {unknown} The live node, or undefined when `memberEnd` is set and a member of the chain is missing.
 			 * @throws {SlothletError} RESTART_REFERENCE_UNRESOLVED when the path is gone after the restart.
 			 * @private
 			 *
 			 * @example
 			 * const live = resolveRestartTarget(wrapper, ["handlers"]);
 			 */
-			___resolveRestartTarget(propChain = []) {
+			___resolveRestartTarget(propChain = [], memberEnd = false) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const apiPath = wrapper.____slothletInternal.apiPath;
@@ -2982,12 +3067,23 @@ export function RulesLayer(Base) {
 						from = 1;
 					}
 				}
+				// A member missing along a waiting stand-in's chain is not a gone reference (#1308): the node at the
+				// stand-in's own path resolved and only a member read below it came up empty, which a stand-in made on
+				// the live node answers (see `restartMissingChain`). With `memberEnd` unset the chain's end IS the
+				// reference's own node, and its absence is the gone path the error is reserved for.
+				const own = segments.length - propChain.length;
 				for (let ofIndex = from, ofList = segments; ofIndex < ofList.length; ofIndex++) {
 					const segment = ofList[ofIndex];
-					if (node === null || node === undefined) fail();
+					if (node === null || node === undefined) {
+						if (memberEnd && ofIndex > own) return undefined;
+						fail();
+					}
 					node = node[segment];
 				}
-				if (node === null || node === undefined) fail();
+				if (node === null || node === undefined) {
+					if (memberEnd && propChain.length !== 0) return undefined;
+					fail();
+				}
 				// What the reader's tree holds at the path is a node of yet another tree (an alias stored across trees): it has no
 				// node of its own there to forward to.
 				const found = registeredWrapper(node);
