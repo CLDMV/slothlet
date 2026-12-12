@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
+ *	@Last modified time: 2026-12-12T09:53:05-08:00 (1797097985)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5181,6 +5181,16 @@ export function TrapsLayer(Base) {
 										writable: true,
 										enumerable: member.enumerable,
 										configurable: member.configurable,
+										...descriptor
+									};
+								} else if (member && ("get" in member || "set" in member)) {
+									// An accessor as the node holds it keeps its halves and its enumerability as the caller fixes
+									// it: the definition names none of them, so they come from the member (#1379).
+									shellDescriptor = {
+										__proto__: null,
+										get: member.get,
+										set: member.set,
+										enumerable: member.enumerable,
 										...descriptor
 									};
 								}
