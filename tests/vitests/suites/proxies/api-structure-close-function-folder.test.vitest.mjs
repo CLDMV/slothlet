@@ -44,6 +44,21 @@ const answer = async (change) => {
 	}
 };
 
+/*
+ * What each closing answers (freeze, seal and preventExtensions answer alike, in async and live runtime):
+ *
+ * | node                              | when                | who    | at the call                  | what the load does             | after                                   |
+ * | --------------------------------- | ------------------- | ------ | ---------------------------- | ------------------------------ | --------------------------------------- |
+ * | w, plug, wsub (api structure)     | eager; lazy, loaded | host   | API_STRUCTURE_CLOSE_REFUSED  | nothing to load                | open, callable                          |
+ * | w, plug, wsub (api structure)     | eager; lazy, loaded | module | API_STRUCTURE_CLOSE_REFUSED  | nothing to load                | open, callable                          |
+ * | w, plug, wsub (api structure)     | lazy, not loaded    | host   | LAZY_WRITE_REFUSED           | loads                          | open, callable                          |
+ * | w, plug, wsub (api structure)     | lazy, not loaded    | module | true (queued)                | rejects with LAZY_WRITE_REFUSED| open, callable                          |
+ * | late (mounted under, then closed) | any                 | any    | API_STRUCTURE_CLOSE_REFUSED  | nothing to load                | open, callable, `ext` listed            |
+ * | solo (one function)               | eager; lazy, loaded | any    | closed (node / true)         | nothing to load                | closed: a new member refused, callable  |
+ * | solo (one function)               | lazy, not loaded    | host   | the function (queued)        | applies it                     | closed: a new member refused, callable  |
+ * | solo (one function)               | lazy, not loaded    | module | true (queued)                | applies it                     | closed: a new member refused, callable  |
+ */
+
 describe.each(CONFIGS)("a folder that is a function ($mode, $runtime)", ({ mode, runtime }) => {
 	let api;
 
@@ -66,14 +81,15 @@ describe.each(CONFIGS)("a folder that is a function ($mode, $runtime)", ({ mode,
 
 			it.each(["w", "plug", "wsub"].flatMap((name) => who.map(([label, close]) => [name, label, close])))(
 				"folder %s, closed by %s: a function folder with another file, an addapi file or a subfolder is api structure, and the closing is refused",
-				async (name, _label, close) => {
+				async (name, who, close) => {
 					await load();
 					if (loaded) await api.ns[name]();
 					const seen = await close(`ns.${name}`);
 					if (!loaded && mode === "lazy") {
-						// Below a folder that has not loaded the closing is queued, or refused at the call; the load refuses it.
-						expect([REFUSED, "LAZY_WRITE_REFUSED", true]).toContain(seen);
-						if (seen === true) await expect(Promise.resolve(api.ns[name])).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
+						// Before the load (the one row of the table below that differs): the host's closing is refused at the call with
+						// LAZY_WRITE_REFUSED; a module's is accepted as queued (it answers true) and the load rejects with LAZY_WRITE_REFUSED.
+						expect(seen).toBe(who === "the host" ? "LAZY_WRITE_REFUSED" : true);
+						if (who === "a module") await expect(Promise.resolve(api.ns[name])).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
 					} else expect(seen).toBe(REFUSED);
 					expect(Object.isExtensible(api.ns[name])).toBe(true);
 					expect(await api.ns[name]()).toBe(name);
@@ -94,20 +110,20 @@ describe.each(CONFIGS)("a folder that is a function ($mode, $runtime)", ({ mode,
 				}
 			);
 
-			it.each(who)("%s: a folder holding only solo.mjs is that function, which closes once it has loaded", async (_name, close) => {
+			it.each(who)("%s: a folder holding only solo.mjs is that function, which closes", async (who, close) => {
 				await load();
 				if (loaded) await api.ns.solo();
 				const seen = await close("ns.solo");
 				if (!loaded && mode === "lazy") {
-					// A node that has not loaded is not known to be data: the closing is queued (or refused at the call), and the
-					// load applies it to the function it turns out to be.
-					expect([REFUSED, "LAZY_WRITE_REFUSED", true]).toContain(seen);
-					await Promise.resolve(api.ns.solo).catch(() => {});
-					expect(Object.isExtensible(api.ns.solo)).toBe(seen === true ? false : true);
-				} else {
-					expect(seen).not.toBe(REFUSED);
-					expect(Object.isExtensible(api.ns.solo)).toBe(false);
-				}
+					// Before the load the node is not known to be data: the closing is accepted as queued (the host gets the function
+					// back, a module true), and the load applies it to the function it turns out to be.
+					expect(who === "the host" ? typeof seen : seen).toBe(who === "the host" ? "function" : true);
+					await api.ns.solo;
+				} else expect(seen).not.toBe(REFUSED);
+				// The function is closed as a plain function is: a new member is refused and the call works.
+				expect(Object.isExtensible(api.ns.solo)).toBe(false);
+				expect(Reflect.set(api.ns.solo, "extra", 1)).toBe(false);
+				expect(Object.keys(api.ns.solo)).not.toContain("extra");
 				expect(await api.ns.solo()).toBe("solo");
 			});
 		});
