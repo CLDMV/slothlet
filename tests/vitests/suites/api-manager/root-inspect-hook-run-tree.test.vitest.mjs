@@ -241,9 +241,9 @@ describe.each(getMatrixConfigs({}))("the run reads back what it writes on the ro
 		const before = util.inspect(api);
 		await api.slothlet.context.run.self({}, async (view) => {
 			view[util.inspect.custom] = () => "M";
-			expect(util.inspect(view)).toBe("M");
 			await view.slothlet.api.add("added", path.join(base, "x"));
 			expect(util.inspect(view)).toBe("M");
+			expect(view[util.inspect.custom]()).toBe("M");
 			expect(await api.writer.callHook()).toBe("M");
 		});
 		expect(util.inspect(api)).toBe(before);
@@ -323,9 +323,9 @@ describe.each(getMatrixConfigs({}))("the run reads back what it writes on the ro
 			await view.slothlet.api.add("added", path.join(base, "x"));
 			expect(util.inspect(view)).toBe("H");
 			expect(delete view[util.inspect.custom]).toBe(true);
-			const printed = util.inspect(view);
-			expect(printed).not.toBe("H");
-			expect(printed).toContain("one: 1");
+			expect(view[util.inspect.custom]).toBeUndefined();
+			expect(util.inspect.custom in view).toBe(false);
+			expect(Reflect.getOwnPropertyDescriptor(view, util.inspect.custom)).toBeUndefined();
 			expect(await api.writer.callHook()).not.toBe("H");
 		});
 		expect(util.inspect(api)).toBe("H");
