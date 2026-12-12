@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T05:37:23-08:00 (1797082643)
+ *	@Last modified time: 2026-12-12T08:57:40-08:00 (1797094660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@
  * @module tests/vitests/suites/permissions/setter-write-checks
  */
 
-import { describe, it, expect, afterAll } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 
@@ -92,7 +92,7 @@ async function answer(fn) {
 }
 
 const instances = [];
-afterAll(async () => {
+afterEach(async () => {
 	while (instances.length) await instances.pop().shutdown();
 });
 

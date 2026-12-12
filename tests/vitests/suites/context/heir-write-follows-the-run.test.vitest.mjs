@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T03:20:00-08:00 (1797074400)
+ *	@Last modified time: 2026-12-12T08:57:40-08:00 (1797094660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,7 +32,16 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
-import { held, heirWrite, makeGate, Box, makeProto, SYMBOL } from "../../../../api_tests/api_test_heir_fixup/lib/ops.mjs";
+import {
+	held,
+	heirWrite,
+	makeGate,
+	Box,
+	makeProto,
+	SYMBOL,
+	RECEIVER_SYMBOL,
+	writeOn
+} from "../../../../api_tests/api_test_heir_fixup/lib/ops.mjs";
 
 const BASE = resolve("api_tests/api_test_heir_fixup/api");
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
@@ -90,6 +99,18 @@ describe.each(CONFIGS)("a write through an object inheriting from a node ($mode,
 			heir.x = 2;
 			expect([Object.hasOwn(heir, "x"), heir.x]).toEqual([true, 2]);
 			expect((await api.data.gate).x).toBe(7);
+		});
+
+		it.each([
+			["a string-keyed setter", "rs"],
+			["a symbol-keyed setter", RECEIVER_SYMBOL],
+			["a getter-only accessor", "gonly"],
+			["a data member", "x"]
+		])("written before the node has loaded again: %s answers as on a plain object", async (_, key) => {
+			const api = await boot(config, { rules: perm === "on" ? [] : null });
+			const heir = Object.create(api.data.gate);
+			await api.slothlet.restart();
+			expect(writeOn(heir, key)).toEqual(writeOn(Object.create(makeGate()), key));
 		});
 
 		it("does the same in a run", async () => {

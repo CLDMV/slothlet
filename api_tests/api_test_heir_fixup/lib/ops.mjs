@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T03:20:00-08:00 (1797074400)
+ *	@Last modified time: 2026-12-12T08:57:40-08:00 (1797094660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,7 @@
  */
 
 export const SYMBOL = Symbol.for("slothlet.test.heir.fixup.sy");
+export const RECEIVER_SYMBOL = Symbol.for("slothlet.test.heir.fixup.rs");
 
 /** The state the setters change. */
 export const held = { state: "untouched" };
@@ -43,6 +44,12 @@ export function makeGate() {
 		},
 		set [SYMBOL](value) {
 			held.state = value;
+		},
+		set rs(value) {
+			this.viaRs = value;
+		},
+		set [RECEIVER_SYMBOL](value) {
+			this.viaRs = value;
 		},
 		get gonly() {
 			return 1;
@@ -87,5 +94,26 @@ export function heirWrite(o, key) {
 		value: Object.hasOwn(heir, key) ? heir[key] : null,
 		via: heir.viaNew ?? null,
 		state: held.state
+	};
+}
+
+/**
+ * Write a member through an object that already inherits from a node (or from a plain object, for the expected answer).
+ * @param {object} heir - The object.
+ * @param {string|symbol} key - The member.
+ * @returns {object} What the write threw or that it took it, what the heir holds as its own, and what a setter stored on it.
+ */
+export function writeOn(heir, key) {
+	let outcome = "taken";
+	try {
+		heir[key] = 2;
+	} catch (error) {
+		outcome = error.code ?? error.constructor.name;
+	}
+	return {
+		outcome,
+		own: Object.hasOwn(heir, key),
+		value: Object.hasOwn(heir, key) ? heir[key] : null,
+		via: Object.hasOwn(heir, "viaRs") ? heir.viaRs : null
 	};
 }
