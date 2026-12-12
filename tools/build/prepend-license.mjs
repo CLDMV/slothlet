@@ -1,13 +1,13 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tools/build/prepend-license.mjs
+ *	@Filename: tools/build/prepend-license.mjs
  *	@Date: 2025-09-09T08:06:19-07:00 (1757430379)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:28-07:00 (1791090928)
+ *	@Last modified time: 2026-12-06T00:34:38-08:00 (1796546078)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,7 @@
  *
  * Key features:
  * - Auto-detects owner from package.json author/contributors fields
+ * - Stamps a one-line version watermark (`/*!` + `<pkg> v<version> | Apache-2.0`) above the Apache header on JavaScript-family files, re-stamped on every run
  * - Supports multiple file types with appropriate comment syntax (.js, .css, .html, .json, etc.)
  * - Preserves shebang lines when present
  * - Skips files that already have Apache license headers
@@ -63,6 +64,62 @@ const TEXT_EXTS = new Set([".js", ".mjs", ".cjs", ".css", ".scss", ".less", ".ht
 const APACHE_MARKER = "Licensed under the Apache License, Version 2.0";
 const root = path.join(__dirname, "../..");
 const licensePath = path.join(root, ".configs", "license-header.txt");
+
+/**
+ * Escape a string for literal use inside a regular expression.
+ * @internal
+ * @private
+ * @param {string} s - String to escape.
+ * @returns {string} Regex-safe string.
+ */
+function escapeRegExp(s) {
+	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Load the package name and version from the root package.json.
+ * The watermark carries the publish-time version: the release machinery bumps
+ * package.json before the publish build runs, so a build-time read is the
+ * publish-time version.
+ * @internal
+ * @private
+ * @async
+ * @returns {Promise<{name: string, version: string}>} Package name and version ("unknown" when unreadable).
+ */
+async function loadPackageInfo() {
+	try {
+		const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
+		return { name: pkg.name ?? "unknown", version: pkg.version ?? "unknown" };
+	} catch {
+		return { name: "unknown", version: "unknown" };
+	}
+}
+
+/**
+ * Build the one-line version watermark prepended above the Apache header on
+ * every JavaScript-family dist file.
+ * @internal
+ * @private
+ * @param {{name: string, version: string}} pkg - Package name and version.
+ * @returns {string} The one-line watermark comment: `/*!` + ` ` + package name + ` v` + version + ` | Apache-2.0 ` + the comment close.
+ */
+function makeWatermark(pkg) {
+	return `/*! ${pkg.name} v${pkg.version} | Apache-2.0 */`;
+}
+
+/**
+ * Pattern matching a previously stamped watermark of this package (any
+ * version), so a re-run re-stamps instead of stacking watermarks.
+ * @internal
+ * @private
+ * @param {string} pkgName - Package name.
+ * @returns {RegExp} Anchored pattern for a leading watermark comment.
+ */
+function makeWatermarkPattern(pkgName) {
+	// Any version text up to the `|` delimiter — a prerelease (e.g. `v4.1.0-rc.1`) must
+	// re-stamp too, not only strict `x.y.z` versions.
+	return new RegExp(`^/\\*! ${escapeRegExp(pkgName)} v[^*\\n]* \\| Apache-2\\.0 \\*/\\s*`);
+}
 
 /**
  * Parse command line arguments for owner, year, and target directory.
@@ -264,23 +321,25 @@ function looksTextFile(file) {
  * @private
  * @param {string} file - File path to process
  * @param {string} banner - License banner content
+ * @param {string} watermark - One-line version watermark comment (`/*! <pkg> v<version> | Apache-2.0` + comment close).
+ * @param {RegExp} watermarkPattern - Anchored pattern matching a previously stamped watermark.
  * @returns {Promise<void>}
  */
-async function prependLicenseToFile(file, banner) {
+async function prependLicenseToFile(file, banner, watermark, watermarkPattern) {
 	if (!looksTextFile(file)) return;
 	let content = await fs.readFile(file, "utf8");
 
-	// Strip the leading file-header block comment as a fallback for when build:minify skipped
-	// (esbuild absent). When esbuild ran this is a no-op — nothing remains to strip. Without
-	// esbuild, the original /* @Project: @cldmv/slothlet ... @Copyright ... */ file-header block
-	// comment is still present in dist/. The APACHE_MARKER check below cannot detect it (it
-	// contains no Apache text), so without this stripping the Apache banner would be prepended on
-	// top of the existing header, producing duplicate headers in the published package.
-	// Anchored to position 0 so only the leading header is removed — string/template literals and
-	// JSDoc comments elsewhere in the file are never touched.
 	const fileExt = path.extname(file).toLowerCase();
 	if (fileExt === ".js" || fileExt === ".mjs" || fileExt === ".cjs") {
-		content = content.replace(/^\/\*[\s\S]*?\*\/\s*/, "");
+		// Strip a previously stamped version watermark first (any version, so a re-run
+		// re-stamps the current one instead of stacking a second line), then the leading
+		// file-header block comment as a fallback for when build:minify skipped (esbuild
+		// absent). When esbuild ran, nothing remains to strip — both replaces are no-ops
+		// and the header plus watermark are prepended fresh below, which also makes the
+		// step idempotent on an already-stamped dist.
+		// Anchored to position 0 so only the leading comments are removed — string/template
+		// literals and comments elsewhere in the file are never touched.
+		content = content.replace(watermarkPattern, "").replace(/^\/\*[\s\S]*?\*\/\s*/, "");
 	}
 
 	if (content.includes(APACHE_MARKER)) return;
@@ -344,7 +403,10 @@ async function prependLicenseToFile(file, banner) {
 
 	const ext = path.extname(file).toLowerCase();
 	const header = wrapBanner(content, ext);
-	const out = shebang + header + content;
+	// The version watermark goes above the Apache header on JavaScript-family files only —
+	// it is a `/*! ... */` comment, which JSON (the i18n language packs in dist/) cannot carry.
+	const stamped = fileExt === ".js" || fileExt === ".mjs" || fileExt === ".cjs" ? watermark + "\n\n" : "";
+	const out = shebang + stamped + header + content;
 	await fs.writeFile(file, out, "utf8");
 	process.stdout.write(`prepended: ${file}\n`);
 }
@@ -382,8 +444,12 @@ async function main() {
 	const year = getYear(yearArg);
 	const banner = await loadTemplate(owner, year);
 
+	const pkg = await loadPackageInfo();
+	const watermark = makeWatermark(pkg);
+	const watermarkPattern = makeWatermarkPattern(pkg.name);
+
 	for await (const file of walk(targetDir)) {
-		await prependLicenseToFile(file, banner).catch((err) => {
+		await prependLicenseToFile(file, banner, watermark, watermarkPattern).catch((err) => {
 			console.error(`failed: ${file}\n${err.stack || err}`);
 		});
 	}

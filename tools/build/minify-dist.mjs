@@ -1,31 +1,34 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tools/build/minify-dist.mjs
+ *	@Filename: tools/build/minify-dist.mjs
  *	@Date: 2026-04-26T00:00:00-07:00 (1777186800)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:28-07:00 (1791090928)
+ *	@Last modified time: 2026-12-06T17:18:47-08:00 (1796606327)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview Minifies all `.mjs` files in `dist/` using esbuild.
+ * @fileoverview Fully minifies all `.mjs` files in `dist/` using esbuild.
  *
  * @description
  * Runs after `build:dist` (which copies src/ → dist/) and before
- * `build:prepend-license` (which prepends the Apache copyright header).
- * That ordering is intentional: esbuild strips all comments during
- * processing, so the license header must be added after, not before.
+ * `build:prepend-license` (which prepends the Apache copyright header plus
+ * the version watermark). That ordering is intentional: esbuild strips all
+ * comments during processing, so the license header must be added after,
+ * not before.
  *
  * Each file is transformed individually (not bundled) so the existing
  * self-referencing import graph (`@cldmv/slothlet/...`) is preserved
- * unchanged — only whitespace and comments are removed; identifiers and
- * syntax structure are left as-is.
+ * unchanged — one file per module, no merging, splitting or moving of code
+ * between files. Identifiers and syntax are minified; `keepNames` keeps
+ * every function's and class's original `name`, so introspection and stack
+ * traces stay meaningful.
  *
  * The `.mjs` extension is kept on every output file to maintain ESM
  * semantics and stay compatible with the package exports map.
@@ -41,6 +44,7 @@
  *
  * @example
  * node tools/build/minify-dist.mjs
+ * node tools/build/minify-dist.mjs --out=tmp/i18n-pack-build/dist
  */
 
 import { readFile, writeFile } from "node:fs/promises";
@@ -51,6 +55,19 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "../..");
 const distDir = path.join(projectRoot, "dist");
+
+/**
+ * The directory to minify: the repo's own `dist/` unless `--out=<dir>` says otherwise — the scratch
+ * build the i18n pack staging makes when the repo has no dist is minified where it stands, never in
+ * the repo's `dist/` (#1174).
+ * @returns {string} Absolute path of the directory to minify in place.
+ */
+function targetDir() {
+	for (const arg of process.argv.slice(2)) {
+		if (arg.startsWith("--out=")) return path.resolve(arg.slice(6));
+	}
+	return distDir;
+}
 
 /**
  * Recursively collect all `.mjs` file paths under a directory.
@@ -77,9 +94,11 @@ async function collectMjs(dir) {
 }
 
 /**
- * Strip comments and whitespace from all `.mjs` files in `dist/` in-place
- * using esbuild's transform API. Identifiers and syntax are left untouched.
- * The `.mjs` extension is preserved on every output file.
+ * Minify all `.mjs` files in `dist/` in-place using esbuild's transform API:
+ * whitespace, comments, identifiers and syntax are all minified, with
+ * `keepNames` preserving every function's and class's original `name`.
+ * Each file is transformed individually (never bundled). The `.mjs`
+ * extension is preserved on every output file.
  *
  * @returns {Promise<void>}
  * @throws {Error} When dist/ does not exist or esbuild transform fails for a file.
@@ -87,9 +106,10 @@ async function collectMjs(dir) {
  * node tools/build/minify-dist.mjs
  */
 async function minifyDist() {
-	// Guard: dist/ must exist (build:dist runs before this step).
-	if (!existsSync(distDir)) {
-		console.error("❌  dist/ not found — run build:dist first.");
+	const target = targetDir();
+	// Guard: the target must exist (build:dist runs before this step).
+	if (!existsSync(target)) {
+		console.error(`❌  ${target} not found — run build:dist first.`);
 		process.exit(1);
 	}
 
@@ -104,14 +124,14 @@ async function minifyDist() {
 		process.exit(0);
 	}
 
-	const files = await collectMjs(distDir);
+	const files = await collectMjs(target);
 
 	if (files.length === 0) {
 		console.warn("⚠️  No .mjs files found in dist/ — nothing to minify.");
 		process.exit(0);
 	}
 
-	console.log(`🗜️  Stripping comments and whitespace from ${files.length} files in dist/…`);
+	console.log(`🗜️  Minifying ${files.length} files…`);
 
 	let minified = 0;
 	let failed = 0;
@@ -131,14 +151,17 @@ async function minifyDist() {
 				// fields) which breaks TypeScript's ability to generate declarations.
 				target: "esnext",
 				format: "esm",
-				// Strip whitespace and comments only — identifiers and syntax
-				// are intentionally left unchanged so the output stays readable
-				// and debuggable while still being compact.
+				// Full minification: whitespace, identifiers and syntax — while
+				// keepNames keeps every function's and class's original `name`,
+				// so runtime introspection (fn.name, constructor.name) and stack
+				// traces stay meaningful.
 				minifyWhitespace: true,
-				minifyIdentifiers: false,
-				minifySyntax: false,
-				// Drop all comments including legal ones — the Apache header is
-				// prepended as the single canonical notice by build:prepend-license.
+				minifyIdentifiers: true,
+				minifySyntax: true,
+				keepNames: true,
+				// Drop all comments including legal ones — the Apache header and
+				// the version watermark are prepended as the single canonical
+				// notice by build:prepend-license.
 				legalComments: "none"
 			});
 		} catch (err) {
@@ -157,7 +180,7 @@ async function minifyDist() {
 	}
 
 	const savedKb = (savedBytes / 1024).toFixed(1);
-	console.log(`✅  Stripped ${minified}/${files.length} files — saved ${savedKb} KB`);
+	console.log(`✅  Minified ${minified}/${files.length} files — saved ${savedKb} KB`);
 
 	if (failed > 0) {
 		console.error(`❌  ${failed} file(s) failed — see errors above.`);

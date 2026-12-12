@@ -1,6 +1,8 @@
 /**
  * Compile a glob pattern into a matcher function.
- * Supports: * (any chars except .), ** (any chars including .), ? (single char),
+ * Supports: * (any chars except .), ** (any number of segments, none included, when it is a whole segment: `payments.**`
+ * matches `payments` itself, `**.charge` matches `charge`, `a.**.b` matches `a.b`; any chars including . inside a segment),
+ * ? (single char),
  * {a,b} brace expansion, !pattern whole-pattern negation, and !(a|b) scoped exclusion —
  * a per-segment complement matching any single segment except the listed literal alternatives
  * (e.g. `admin.!(initialize)` matches `admin.start` but not `admin.initialize`).
@@ -14,10 +16,29 @@
  * const matcher = compilePattern("payments.**");
  * matcher("payments.charge"); // true
  * matcher("admin.users");     // false
+ *
+ * @example
+ * compilePattern("payments.**")("payments"); // true
  */
 export function compilePattern(pattern: string, options?: {
     onMaxDepth?: Function | undefined;
 }): Function;
+/**
+ * The first segment of a path pattern that no api path can hold (`__proto__`, `constructor`, `prototype`), if any.
+ * Braces are expanded and a leading whole-pattern `!` is read past, so `{a,constructor}.x` and `!*.prototype` are
+ * found; globs (`*`, `**`, `?`) and the exclusion form `!(a|b)` never name one. `toString`, `valueOf` and the like are
+ * ordinary api names and pass.
+ * @param {string} pattern - Glob path pattern.
+ * @returns {{ segment: string, index: number }|null} The offending segment and its index, or null when the pattern names none.
+ * @example
+ * unsafeSegmentOf("db.constructor"); // { segment: "constructor", index: 1 }
+ * unsafeSegmentOf("db.toString"); // null
+ * @package
+ */
+export function unsafeSegmentOf(pattern: string): {
+    segment: string;
+    index: number;
+} | null;
 /**
  * Expand brace patterns {a,b,c} into multiple patterns.
  * Supports nested braces with configurable depth limit.

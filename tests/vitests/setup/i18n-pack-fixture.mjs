@@ -1,13 +1,13 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/setup/i18n-pack-fixture.mjs
+ *	@Filename: tests/vitests/setup/i18n-pack-fixture.mjs
  *	@Date: 2026-06-23T20:55:34-07:00 (1782273334)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:55-07:00 (1791090895)
+ *	@Last modified time: 2026-12-06T17:15:36-08:00 (1796606136)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,8 @@
  * copied into `node_modules` so the suite exercises the actual published artifact — plus one sentinel locale
  * that exists ONLY in the pack, so the resolution test can prove a locale was served from the pack rather
  * than the internal fallback (in dev mode core still ships the same locales, so identical content can't
- * distinguish the source).
+ * distinguish the source). Staging never builds into or otherwise touches an existing `dist/`: it carves
+ * from the dist the repo already has, and builds a scratch dist elsewhere only when there is none (#1174).
  *
  * To avoid (a) clobbering a developer's real install and (b) the cross-worker race that per-test-file
  * `beforeAll`/`afterAll` staging caused under `pool: "forks"`, the pack is staged ONCE by the runner
@@ -69,24 +70,58 @@ function isFixture(p) {
 }
 
 /**
- * Ensure the carved pack exists, building it via the npm scripts if needed.
+ * Carve the satellite packages from the dist at `distDir` into `dist-packages/`, via build-subpackages.
+ * The types-satellite carve needs built types and may fail — that's fine here; the i18n pack is
+ * produced first, so only its output has to exist afterward.
+ * @param {string} root - Repo root.
+ * @param {string} distDir - Absolute path of the dist the carve reads.
+ * @returns {void}
+ */
+function carveFrom(root, distDir) {
+	try {
+		execFileSync("node", [join(root, "tools", "build", "build-subpackages.mjs")], {
+			cwd: root,
+			stdio: "ignore",
+			env: { ...process.env, SUBPACKAGES_DIST: distDir }
+		});
+	} catch {
+		/* types-satellite carve may fail without built types; the i18n carve runs first — verified below. */
+	}
+}
+
+/**
+ * Ensure the carved pack exists, carving it from a dist — never building into or otherwise touching
+ * the repo's `dist/` (#1174).
  * @param {string} root - Repo root.
  * @returns {string} Absolute path to `dist-packages/slothlet-i18n`.
  */
 function ensureCarvedPack(root) {
 	const carved = join(root, "dist-packages", "slothlet-i18n");
 	if (existsSync(join(carved, "package.json"))) return carved;
-	// Build via the npm scripts (the carve reads dist/, so build:dist first). build:subpackages also
-	// carves the types satellite, which needs built types and may fail — that's fine here; the i18n pack
-	// is produced first, so we only require its output to exist afterward.
-	execFileSync("npm", ["run", "build:dist"], { cwd: root, stdio: "ignore" });
-	try {
-		execFileSync("node", [join(root, "tools", "build", "build-subpackages.mjs")], { cwd: root, stdio: "ignore" });
-	} catch {
-		/* types-satellite carve may fail without built types; the i18n carve runs first — verified below. */
+	if (existsSync(join(root, "dist"))) {
+		// The repo already has a dist/ — the ship-ready build (what build:ci leaves: minified and
+		// license-stamped) or whatever a prior step built. Carve from it as it stands; staging never
+		// builds into or modifies an existing dist.
+		carveFrom(root, join(root, "dist"));
+	} else {
+		// No dist/: build one into the repo's scratch area — the same output build:ci ships
+		// (build:dist + build:minify + build:prepend-license, never a bare copy) — carve from it, then
+		// take the scratch build back down. The repo's dist/ is never created or touched.
+		const scratch = join(root, "tmp", "i18n-pack-build");
+		const scratchDist = join(scratch, "dist");
+		try {
+			execFileSync("node", [join(root, "tools", "build", "build-dist.mjs"), `--out=${scratchDist}`], { cwd: root, stdio: "ignore" });
+			execFileSync("node", [join(root, "tools", "build", "minify-dist.mjs"), `--out=${scratchDist}`], { cwd: root, stdio: "ignore" });
+			execFileSync("node", [join(root, "tools", "build", "prepend-license.mjs"), scratchDist], { cwd: root, stdio: "ignore" });
+			carveFrom(root, scratchDist);
+		} finally {
+			rmSync(scratch, { recursive: true, force: true });
+		}
 	}
 	if (!existsSync(join(carved, "package.json"))) {
-		throw new Error(`could not build dist-packages/slothlet-i18n — run "npm run build:dist && npm run build:subpackages" first`);
+		throw new Error(
+			`could not build dist-packages/slothlet-i18n — run "npm run build:dist && npm run build:minify && npm run build:prepend-license && npm run build:subpackages" first, or stage with a dist/ present`
+		);
 	}
 	return carved;
 }
