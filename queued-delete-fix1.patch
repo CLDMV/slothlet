@@ -1,0 +1,66 @@
+diff --git a/src/lib/handlers/unified-wrapper/run.mjs b/src/lib/handlers/unified-wrapper/run.mjs
+index 1961b30bf..18895bf0b 100644
+--- a/src/lib/handlers/unified-wrapper/run.mjs
++++ b/src/lib/handlers/unified-wrapper/run.mjs
+@@ -5280,7 +5280,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
+ 				if (forked()) {
+ 					const node = treeNode();
+ 					if (node === null || Reflect.isExtensible(node)) return apply(shell);
+-					const done = apply(node);
++					// The run's own tree node: made as the framework's own operation, so the node's traps keep it in the
++					// run's tree instead of treating it as the host's change through `api`.
++					const nodeWrapper = nodeWrapperOf(node);
++					const done = nodeWrapper !== null && inRunTree(nodeWrapper) ? asFrameworkOp(slothlet, () => apply(node)) : apply(node);
+ 					closed();
+ 					return done;
+ 				}
+@@ -5330,7 +5333,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
+ 					: op === "define"
+ 						? Reflect.defineProperty(target, prop, payload)
+ 						: Reflect.deleteProperty(target, prop);
+-			if (forked()) return apply(current());
++			if (forked()) {
++				const node = current();
++				// A change the run's view makes on the run's own tree node is the run's own: made as the framework's own
++				// operation, so the node's traps keep it in the run's tree.
++				const nodeWrapper = nodeWrapperOf(node);
++				if (nodeWrapper !== null && inRunTree(nodeWrapper)) return asFrameworkOp(slothlet, () => apply(node));
++				return apply(node);
++			}
+ 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
+ 			if (local && real !== undefined) return apply(real);
+ 			// A setter the module's object holds runs with the view as `this`, so what it writes stays in the run.
+diff --git a/src/lib/handlers/unified-wrapper/waiting.mjs b/src/lib/handlers/unified-wrapper/waiting.mjs
+index 417791468..b9d473345 100644
+--- a/src/lib/handlers/unified-wrapper/waiting.mjs
++++ b/src/lib/handlers/unified-wrapper/waiting.mjs
+@@ -92,6 +92,8 @@ let trustedRootOwn,
+ 	assertOwnedWriteAt,
+ 	takeRunWrite,
+ 	runningRecord,
++	asFrameworkOp,
++	inRunTree,
+ 	checkpointHandout,
+ 	STAND_INS,
+ 	viewsShared,
+@@ -754,6 +756,8 @@ export function WaitingLayer(Base) {
+ 					withRestartForwarding = methods.rules.withRestartForwarding;
+ 					checkpointHandout = methods.checkpoint.handout;
+ 					runningRecord = methods.run.runningRecord;
++					asFrameworkOp = methods.run.asFrameworkOp;
++					inRunTree = methods.run.inRunTree;
+ 					takeRunWrite = methods.run.takeRunWrite;
+ 					hasOwn = methods.has.own;
+ 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
+@@ -2669,7 +2673,10 @@ export function WaitingLayer(Base) {
+ 				const make = () =>
+ 					contextManager.runInContext(
+ 						instanceID,
+-						() => wrapper.___applyStandInChange(change, true, holders),
++						// A change a node of a run's tree queued is the run's own: made as the framework's own operation.
++						inRunTree(wrapper)
++							? () => asFrameworkOp(wrapper.____slothlet, () => wrapper.___applyStandInChange(change, true, holders))
++							: () => wrapper.___applyStandInChange(change, true, holders),
+ 						null,
+ 						[],
+ 						change.writer,
