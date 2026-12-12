@@ -118,10 +118,10 @@ describe.each(ROOTS)("util.inspect of the api root > %s", (root) => {
 			expect(shown.startsWith(LABEL[root] ? `${LABEL[root]} {` : "{")).toBe(true);
 		});
 
-		// Inspect of a frozen root; the root can no longer be closed.
-		it.skip("shows a frozen root's members", async () => {
+		// The root cannot be frozen, so it prints as it did, after the refused attempt.
+		it("shows the root's members after a refused freeze", async () => {
 			await build();
-			Object.freeze(api);
+			expect(() => Object.freeze(api)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
 			expect(util.inspect(api, { depth: 0 })).toBe(expected(api, LABEL[root]));
 		});
 	});

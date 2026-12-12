@@ -29,6 +29,7 @@ const FIXTURE = resolve("api_tests/api_test_structure_close_fnfolder");
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 const KINDS = ["freeze", "seal", "preventExtensions"];
 const REFUSED = "API_STRUCTURE_CLOSE_REFUSED";
+const EXTRA = resolve("api_tests/api_test_structure_close_mount/extra");
 
 /**
  * The code of what a change throws, or what it returns.
@@ -63,14 +64,30 @@ describe.each(CONFIGS)("a folder that is a function ($mode, $runtime)", ({ mode,
 				["a module", (path) => answer(() => api.leaves.closer.close(path, kind))]
 			];
 
-			it.each(who)("%s: a folder holding w.mjs and another file is api structure, and the closing is refused", async (_name, close) => {
-				await load();
-				if (loaded) await api.ns.w();
-				expect(await close("ns.w")).toBe(REFUSED);
-				expect(Object.isExtensible(api.ns.w)).toBe(true);
-				expect(await api.ns.w()).toBe("w");
-				expect(await api.ns.w.other.other()).toBe("other");
-			});
+			it.each(["w", "plug", "wsub"].flatMap((name) => who.map(([label, close]) => [name, label, close])))(
+				"folder %s, closed by %s: a function folder with another file, an addapi file or a subfolder is api structure, and the closing is refused",
+				async (name, _label, close) => {
+					await load();
+					if (loaded) await api.ns[name]();
+					expect(await close(`ns.${name}`)).toBe(REFUSED);
+					expect(Object.isExtensible(api.ns[name])).toBe(true);
+					expect(await api.ns[name]()).toBe(name);
+				}
+			);
+
+			it.each(who)(
+				"%s: a folder holding only a function that something was mounted under is api structure, and the closing is refused",
+				async (_name, close) => {
+					await load();
+					if (loaded) await api.ns.late();
+					await api.slothlet.api.add("ns.late.ext", EXTRA);
+					if (loaded) await api.ns.late();
+					expect(await close("ns.late")).toBe(REFUSED);
+					expect(Object.isExtensible(api.ns.late)).toBe(true);
+					expect(await api.ns.late()).toBe("late");
+					expect(Object.keys(api.ns.late)).toContain("ext");
+				}
+			);
 
 			it.each(who)("%s: a folder holding only solo.mjs is that function, which closes once it has loaded", async (_name, close) => {
 				await load();
