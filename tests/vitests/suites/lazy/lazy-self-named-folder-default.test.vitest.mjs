@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/lazy/lazy-self-named-folder-default.test.vitest.mjs
- *	@Date: 2026-12-10T05:13:04-08:00 (1796908384)
+ *	@Date: 2026-12-10T01:15:20-08:00 (1796894120)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T05:21:14-08:00 (1796908874)
+ *	@Last modified time: 2026-12-11T00:43:11-08:00 (1796978591)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
