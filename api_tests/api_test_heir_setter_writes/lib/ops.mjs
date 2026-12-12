@@ -69,7 +69,10 @@ export const KINDS = {
 	"a symbol-keyed setter": { from: (o) => o.a, key: "n", set: (heir) => (heir[SYMBOL] = 2) },
 	"a class's string-keyed setter": { from: (o) => o.c, key: "n", set: (heir) => (heir.cx = 2) },
 	"a class's symbol-keyed setter": { from: (o) => o.c, key: "n", set: (heir) => (heir[CLASS_SYMBOL] = 2) },
-	"a Proxy's set trap": { from: (o) => o.prox, key: "q", set: (heir) => (heir.q = 2) }
+	// A write reaching a module's own Proxy through an object inheriting from its node does not run the Proxy's traps: the heir takes
+	// the member as a data member of its own (see `writeOnReceiver`, #1278). Plain JS would run the `set` trap, so the object the
+	// Proxy's trap writes to is expected untouched.
+	"a module's own Proxy, the documented exception (#1278)": { from: (o) => o.prox, key: "q", set: (heir) => (heir.q = 2), trapRuns: false }
 };
 
 /**
