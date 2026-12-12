@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:09:39-08:00 (1797044979)
+ *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3856,6 +3856,7 @@ export function TrapsLayer(Base) {
 						wrapper.____slothletInternal.memberNames
 							? wrapper.____slothletInternal.memberNames
 							: null;
+					let uw_scanHoldsMember = false;
 					if (uw_memberNames !== null) {
 						for (const name of setValues(uw_memberNames)) {
 							// A member whose last queued change removes it is gone from the listing the same way
@@ -3864,6 +3865,7 @@ export function TrapsLayer(Base) {
 							// (#1249 review). Any other member the wrapper holds lists here, where the scan put it:
 							// a write or definition to a member the folder already has moves nothing, as on the
 							// loaded folder — only a deletion moves a member.
+							if (name !== wrapper.____slothletInternal.soleEntry) uw_scanHoldsMember = true;
 							if (hasOwn(wrapper, name)) {
 								if (unlistedByQueue(name) || movedByQueue(name)) continue;
 								SetMethods.add(keys, name);
@@ -3876,8 +3878,17 @@ export function TrapsLayer(Base) {
 					// A function target's own `length` / `name` come first, as on any function — after the entries
 					// above, so a scanned member by either name keeps the scan's order (#1248). A lazy folder that
 					// loaded as a namespace lists none, as the eager node does: its function target only stood in
-					// while it loaded.
-					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace();
+					// while it loaded. A folder the scan knows a member of, and that holds no file it composes as
+					// itself, lists none either (#1293): its loaded form is the namespace of those members, never a
+					// function, so the stand-in's own `length` and `name` are keys the loaded node never lists —
+					// eager and the loaded folder answer the members alone. The stand-in target is a bound function,
+					// whose `length` and `name` are configurable, so the listing may leave them out without breaking
+					// an invariant. A folder that holds a self-named or `addapi` file, a folder whose every scanned
+					// name is the file it composes as its own module (Rule 8) or that has none, and a leaf keep the
+					// function form: what they load as is not known until they load, and the loaded node may list
+					// them (a function's own keys, #1230).
+					const uw_loadsAsNamespace = uw_scanHoldsMember && !wrapper.____slothletInternal.selfFile;
+					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace() && !uw_loadsAsNamespace;
 					if (uw_listsAsFunction) {
 						SetMethods.add(keys, "length");
 						SetMethods.add(keys, "name");
@@ -4286,7 +4297,17 @@ export function TrapsLayer(Base) {
 						if (fixedHere !== undefined && !fixedHere.configurable) {
 							if (!("value" in fixedHere) || !fixedHere.writable) return false;
 							if (!Reflect.defineProperty(wrapper, prop, { __proto__: null, value: stored })) return false;
-						} else
+						} else if (fixedHere !== undefined && "value" in fixedHere)
+							// An assignment to a member the node already holds changes only its value, as [[Set]] does on an
+							// object: every attribute the member has stays, enumerable included (#1287).
+							Objects.defineProperty(wrapper, prop, {
+								__proto__: null,
+								value: stored,
+								writable: fixedHere.writable,
+								enumerable: fixedHere.enumerable,
+								configurable: true
+							});
+						else
 							Objects.defineProperty(wrapper, prop, {
 								__proto__: null,
 								value: stored,
