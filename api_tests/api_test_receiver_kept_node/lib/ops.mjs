@@ -44,7 +44,7 @@ export function make() {
 	return { a, b: { y: 1 }, c: new Box() };
 }
 
-/** What each write does: `Reflect.set(obj, key, 2, receiver)`, and the object a Proxy receiver's trap writes. */
+/** What each write does: `Reflect.set(obj, key, 2, receiver)`, and the object a Proxy receiver's `defineProperty`, `getOwnPropertyDescriptor` or `setPrototypeOf` trap writes. */
 export const KINDS = {
 	data: (o) => Reflect.set(o.a, "n", 2, o.b),
 	setter: (o) => Reflect.set(o.a, "sx", 2, o.b),
@@ -61,6 +61,30 @@ export const KINDS = {
 			}
 		);
 		return Reflect.set(o.a, "n", 2, receiver);
+	},
+	proxyDescriptor: (o) => {
+		const receiver = new Proxy(
+			{},
+			{
+				getOwnPropertyDescriptor(target, key) {
+					o.b.n = 5;
+					return Reflect.getOwnPropertyDescriptor(target, key);
+				}
+			}
+		);
+		return Reflect.set(o.a, "n", 2, receiver);
+	},
+	proxyPrototype: (o) => {
+		const receiver = new Proxy(
+			{},
+			{
+				setPrototypeOf(target, prototype) {
+					o.b.n = 6;
+					return Reflect.setPrototypeOf(target, prototype);
+				}
+			}
+		);
+		return Reflect.set(o.a, "__proto__", {}, receiver);
 	}
 };
 
