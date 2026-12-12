@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T23:09:04-08:00 (1797059344)
+ *	@Last modified time: 2026-12-11T23:40:55-08:00 (1797061255)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -97,6 +97,37 @@ describe.each(matrix)(
 			const control = util.inspect(holder, { depth: null });
 			expect((control.match(/\[Function: renamed\]/g) ?? []).length).toBe(1);
 			expect(control).toContain("[Circular *1]");
+		});
+
+		it("members that are objects, functions and the node itself print as plain JS prints them", async () => {
+			api = await slothlet({ base: resolve("api_tests/api_test_inspect_callable_members"), mode, runtime, silent: true });
+			await api.sf;
+			const helper = function helper() {};
+			Object.defineProperty(api.sf, "length", { value: { a: 1 }, enumerable: true, configurable: true, writable: true });
+			Object.defineProperty(api.sf, "name", { value: helper, enumerable: true, configurable: true, writable: true });
+			const cf = plainCf();
+			Object.defineProperty(cf, "length", { value: { a: 1 }, enumerable: true, configurable: true, writable: true });
+			Object.defineProperty(cf, "name", { value: helper, enumerable: true, configurable: true, writable: true });
+			// The member values are an object and a function: the label reads the member the way plain JS's label reads
+			// its own name, and the members carry the caller's depth, nested or not (#1346).
+			expect(util.inspect({ f: api.sf }, { depth: 0 })).toBe(util.inspect({ f: cf }, { depth: 0 }));
+			expect(util.inspect({ f: api.sf }, { depth: 1 })).toBe(util.inspect({ f: cf }, { depth: 1 }));
+			expect(util.inspect({ f: api.sf }, { depth: 2 })).toBe(util.inspect({ f: cf }, { depth: 2 }));
+			expect(util.inspect(api.sf, { depth: 1 })).toBe(util.inspect(cf, { depth: 1 }));
+			// The node itself as a member: the cycle is marked where plain JS marks it (#1275).
+			Object.defineProperty(api.sf, "length", { value: api.sf, enumerable: true, configurable: true, writable: true });
+			const selfRef = plainCf();
+			Object.defineProperty(selfRef, "length", { value: selfRef, enumerable: true, configurable: true, writable: true });
+			expect(util.inspect(api.sf, { depth: null })).toBe(util.inspect(selfRef, { depth: null }));
+		});
+
+		it("a node with a prototype member as well as a name composes as base did", async () => {
+			api = await slothlet({ base: resolve("api_tests/api_test_inspect_callable_members"), mode, runtime, silent: true });
+			await api.pt;
+			const text = util.inspect(api.pt, { depth: null });
+			// A member named `prototype` cannot go onto the form (#1275): the label and members compose as base did,
+			// and the members' text stands beside the label, the member's name among them (#1346).
+			expect(text).toBe("[Function: pt] {\n  prototype: { p: 1 },\n  name: 'renamed'\n}");
 		});
 	}
 );
