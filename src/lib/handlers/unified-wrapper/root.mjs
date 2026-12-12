@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T04:33:34-08:00 (1797078814)
+ *	@Last modified time: 2026-12-12T04:18:12-08:00 (1797077892)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -902,8 +902,14 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	const absorbed = absorbsFrameworkName(target, prop, descriptor);
 	if (absorbed !== undefined) return absorbed;
 	if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
-	// A key only the target holds (its inspect hook) is the target's own.
-	if (!hasOwn(api, prop) && hasOwn(target, prop)) return Reflect.defineProperty(target, prop, descriptor);
+	// A key only the target holds (its inspect hook) is the target's own — but a full run defines into its own record
+	// first, so a hook the run defines stays in the run, as a written one and every other name do, and is gone after
+	// it; a delete in the run takes it away again (#1380).
+	if (!hasOwn(api, prop) && hasOwn(target, prop)) {
+		const runSink = takeRunWrite(slothlet.boundApi, prop);
+		if (runSink !== null) return runSink({ op: "define", descriptor });
+		return Reflect.defineProperty(target, prop, descriptor);
+	}
 	if (!rootTakesKey(target, prop)) return false;
 	// An object or function defined on the root is held as a node, as one assigned to it is, unless the definition fixes
 	// it (read-only and non-configurable): the language requires the root to hand that value out as it was defined.
