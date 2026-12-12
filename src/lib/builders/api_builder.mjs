@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:43:47-08:00 (1796877827)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,6 +30,7 @@
 // Node-only AsyncResource resolved in the platform module so node:async_hooks stays out of the
 // browser graph (#123). AsyncResource.bind only captures ALS context under Node — in a browser
 // (live context) bind is identity. loadJson reads package.json for the version (Node only).
+import { refuseStructureClose, refuseNamespaceChange, isFixedDefinition } from "#helpers/structure-close";
 import { segmentsOf } from "#helpers/segments";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, AsyncResource, loadJson, util } from "#helpers/platform";
@@ -1054,6 +1055,8 @@ export class ApiBuilder extends ComponentBase {
 			// constructed without one, and an arrow otherwise.
 			// Decided on the function the route proxy is over: asking the route proxy would run its permission checks.
 			const underlying = WeakMapMethods.get(routeProxyTargets, value) ?? value;
+			// A function of the namespace refuses every change, before anything the shell holds answers.
+			const namespaceRoute = WeakMapMethods.has(routeProxyTargets, value);
 			const shell = runtime_captureShell(underlying);
 			// The shell inherits what the function does (an async function's `AsyncFunction.prototype`), so a Proxy over it
 			// reports the function's prototype even once the shell is fixed.
@@ -1189,6 +1192,7 @@ export class ApiBuilder extends ComponentBase {
 					return Reflect.set(value, prop, newValue);
 				},
 				deleteProperty(target, prop) {
+					if (namespaceRoute) return Reflect.deleteProperty(value, prop);
 					if (fixedOnShell(prop) && Reflect.getOwnPropertyDescriptor(target, prop).configurable === false) return false;
 					if (!Reflect.deleteProperty(value, prop)) return false;
 					return Reflect.deleteProperty(target, prop);
@@ -1316,6 +1320,18 @@ export class ApiBuilder extends ComponentBase {
 					const result = Reflect.get(target, prop, receiver);
 
 					if (isMetaProperty(prop)) {
+						// A member of slothlet's own that happens to carry such a name (`pin.caller`, `metadata.caller`, a
+						// function's writable `prototype`) is handed out through the namespace as every other member is, so it is
+						// read-only and unfreezable as they are. One the invariants pin (fixed and read-only) is not.
+						const metaOwn = Objects.getOwnPropertyDescriptor(target, prop);
+						if (
+							metaOwn &&
+							"value" in metaOwn &&
+							(metaOwn.configurable || metaOwn.writable) &&
+							result !== null &&
+							(typeof result === "object" || typeof result === "function")
+						)
+							return createInternalRouteProxy(result, childRoutePath, seen);
 						return result;
 					}
 
@@ -1354,6 +1370,14 @@ export class ApiBuilder extends ComponentBase {
 								throw error;
 							return { __proto__: null, ...descriptor, value: undefined };
 						}
+						// Handed out through the namespace, as the get trap hands it out.
+						if (
+							"value" in descriptor &&
+							(descriptor.configurable || descriptor.writable) &&
+							descriptor.value !== null &&
+							(typeof descriptor.value === "object" || typeof descriptor.value === "function")
+						)
+							return { __proto__: null, ...descriptor, value: createInternalRouteProxy(descriptor.value, childRoutePath, seen) };
 						return descriptor;
 					}
 
@@ -1438,13 +1462,23 @@ export class ApiBuilder extends ComponentBase {
 					return { __proto__: null, ...descriptor, value: createInternalRouteProxy(descriptorValue, childRoutePath, seen) };
 				},
 
-				// A change under a symbol meets the rules of the member it is made on; one under a string, those of its path.
+				// `api.slothlet` and everything under it is read-only and unfreezable, for the host and for module code, in
+				// every permission mode: a fixed rule of the namespace, not one of the permission system, so no
+				// rule is looked up and no mode lifts it. Closings (preventExtensions, seal, freeze, a fixed definition) are
+				// refused as closing api structure; any other change as a write to the namespace.
 				set(target, prop, newValue, receiver) {
+					// What an object inheriting from the namespace assigns lands on that object, as in plain JS: nothing of the
+					// namespace changes. An accessor of the namespace's own would run here, so it is refused.
+					if (receiver !== proxy) {
+						const own = Reflect.getOwnPropertyDescriptor(target, prop);
+						if (own === undefined || "value" in own) return Reflect.set(target, prop, newValue, receiver);
+					}
+					refuseNamespaceChange("assign", typeof prop === "string" ? `${routePath}.${prop}` : routePath);
+					// Kept as it was: the refusal above comes first, so what follows is not reached.
 					if (typeof prop !== "string") {
 						assertNamespaceChange(routePath);
 						return Reflect.set(target, prop, newValue, receiver);
 					}
-
 					const childRoutePath = `${routePath}.${prop}`;
 					enforceInternalPermission(childRoutePath);
 					assertNamespaceChange(childRoutePath);
@@ -1452,23 +1486,27 @@ export class ApiBuilder extends ComponentBase {
 				},
 
 				defineProperty(target, prop, descriptor) {
+					const changedPath = typeof prop === "string" ? `${routePath}.${prop}` : routePath;
+					if (isFixedDefinition(target, prop, descriptor))
+						refuseStructureClose("A non-configurable definition on the framework namespace", changedPath);
+					refuseNamespaceChange("define", changedPath);
+					// Kept as it was: the refusal above comes first, so what follows is not reached.
 					if (typeof prop !== "string") {
 						assertNamespaceChange(routePath);
 						return Reflect.defineProperty(target, prop, descriptor);
 					}
-
-					const childRoutePath = `${routePath}.${prop}`;
-					enforceInternalPermission(childRoutePath);
-					assertNamespaceChange(childRoutePath);
+					enforceInternalPermission(changedPath);
+					assertNamespaceChange(changedPath);
 					return Reflect.defineProperty(target, prop, descriptor);
 				},
 
 				deleteProperty(target, prop) {
+					refuseNamespaceChange("delete", typeof prop === "string" ? `${routePath}.${prop}` : routePath);
+					// Kept as it was: the refusal above comes first, so what follows is not reached.
 					if (typeof prop !== "string") {
 						assertNamespaceChange(routePath);
 						return Reflect.deleteProperty(target, prop);
 					}
-
 					const childRoutePath = `${routePath}.${prop}`;
 					enforceInternalPermission(childRoutePath);
 					assertNamespaceChange(childRoutePath);
@@ -1476,11 +1514,15 @@ export class ApiBuilder extends ComponentBase {
 				},
 
 				setPrototypeOf(target, prototype) {
+					refuseNamespaceChange("setPrototypeOf", routePath);
+					// Kept as it was: the refusal above comes first, so what follows is not reached.
 					assertNamespaceChange(routePath);
 					return Reflect.setPrototypeOf(target, prototype);
 				},
 
 				preventExtensions(target) {
+					refuseStructureClose("Closing the framework namespace", routePath);
+					// Kept as it was: the refusal above comes first, so what follows is not reached.
 					assertNamespaceChange(routePath);
 					return Reflect.preventExtensions(target);
 				},
@@ -1544,7 +1586,7 @@ export class ApiBuilder extends ComponentBase {
 							raw: () => value,
 							gate: (_prop, access) => {
 								enforceInternalPermission(routePath);
-								if (access !== "read" && access !== "arg0-read") assertNamespaceChange(routePath);
+								if (access !== "read" && access !== "arg0-read") refuseNamespaceChange("change", routePath);
 							},
 							crossIn: (args) =>
 								mapList(args, (arg) =>
@@ -4861,6 +4903,17 @@ export class ApiBuilder extends ComponentBase {
 			writable: false,
 			configurable: true
 		});
+
+		// The runtime-aware metadata readers are members of the namespace as built: `api.slothlet` is read-only once it
+		// is handed out, for slothlet as for everyone else, so they are set on the raw namespace here.
+		if (namespace.metadata) {
+			namespace.metadata.self = function slothlet_metadata_self_runtime() {
+				return slothlet.handlers.metadata.self();
+			};
+			namespace.metadata.caller = function slothlet_metadata_caller_runtime() {
+				return slothlet.handlers.metadata.caller();
+			};
+		}
 
 		hookNamespace(namespace, "slothlet");
 		namespaceRoutes = createInternalRouteProxy(namespace, "slothlet");
