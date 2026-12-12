@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T23:26:48-08:00 (1796801208)
+ *	@Last modified time: 2026-12-11T20:32:24-08:00 (1797049944)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2108,7 +2108,7 @@ export class LiveContextManager {
 						chain = false;
 						break;
 					}
-				if (chain && !this.#namesExecutingCall(running)) {
+				if (chain && !this.#namesExecutingCall(running) && this.#runsOnLoadFlow(running)) {
 					const apart = this.#loadApartEntry(chainFlow);
 					if (apart) return apart;
 				}
@@ -2304,6 +2304,24 @@ export class LiveContextManager {
 		if (own === undefined || own.parentInstanceID) return false;
 		const owner = own.slothlet;
 		return owner !== null && typeof owner === "object" && store.slothlet === owner;
+	}
+
+	/**
+	 * The instance a call into `instanceID` is entered on: the flow that is active when it belongs to the instance, and
+	 * the instance's own store when that flow is a load apart's. A call is never entered on a load's flow: in a browser
+	 * the active field keeps naming that flow until the load settles, so a call a waiting proxy deferred and applies
+	 * meanwhile would otherwise run on it, and its code resumed later would read as the load's definer.
+	 *
+	 * @param {string|null} currentID - The globally-active instance id.
+	 * @param {string} instanceID - The instance the call is into.
+	 * @returns {string} The instance id the call is entered on.
+	 * @private
+	 */
+	#entryInstanceID(currentID, instanceID) {
+		if (!this.#flowBelongsToInstance(currentID, instanceID)) return instanceID;
+		const flow = MapMethods.get(this.instances, currentID);
+		if (flow !== undefined && WeakMapMethods.has(this.#loadAparts, flow)) return instanceID;
+		return currentID;
 	}
 
 	/**
@@ -3214,6 +3232,24 @@ export class LiveContextManager {
 	}
 
 	/**
+	 * Whether a call the outermost placed frame of the job names was entered on a load apart's own flow: the chain a
+	 * load was triggered on is the calls that waited for it there. A call entered on the instance's own store is not that
+	 * chain's: its code is told by the stack as any call's is (see {@link LiveContextManager#runInContext}).
+	 * @param {Array<{frame: object, matches: Array<object>, byFile: boolean}>} running - Placed frames of the
+	 *   synchronous part, innermost first.
+	 * @returns {boolean} True when one of the calls the outermost placement names runs on a load's flow.
+	 * @private
+	 */
+	#runsOnLoadFlow(running) {
+		const outermost = running[running.length - 1];
+		const matches = outermost?.matches;
+		if (!matches) return false;
+		for (let index = 0; index < matches.length; index++)
+			if (WeakMapMethods.has(this.#loadAparts, matches[index].store)) return true;
+		return false;
+	}
+
+	/**
 	 * Whether the call the outermost placed frame of the job's synchronous part names is executing now: the record it
 	 * runs under is on its store's entered stack (see #enteredFor). The outermost placed frame is the job's own — the
 	 * callback or resumed function the job started in — so it is what answers for the code running, and its record is
@@ -3569,7 +3605,7 @@ export class LiveContextManager {
 	 */
 	runUnattributed(instanceID, fn, building = {}) {
 		const currentID = this.currentInstanceID;
-		const targetInstanceID = this.#flowBelongsToInstance(currentID, instanceID) ? currentID : instanceID;
+		const targetInstanceID = this.#entryInstanceID(currentID, instanceID);
 		const store = MapMethods.get(this.instances, targetInstanceID);
 		if (!store) return fn();
 		const identity = this.#identityFor(store);
@@ -3772,10 +3808,9 @@ export class LiveContextManager {
 		reinstateSchedulerPatching();
 		// CHILD INSTANCE APPROACH: Check if current is this instance OR a child of this instance
 		const currentID = this.currentInstanceID;
-		const isAlreadyInContext = this.#flowBelongsToInstance(currentID, instanceID);
-
-		// If already in correct context (base or child), just use current
-		const targetInstanceID = isAlreadyInContext ? currentID : instanceID;
+		// If already in correct context (base or child), just use current — except a load's own flow, which a call is
+		// never entered on (see #entryInstanceID).
+		const targetInstanceID = this.#entryInstanceID(currentID, instanceID);
 
 		const store = MapMethods.get(this.instances, targetInstanceID);
 		if (!store) {

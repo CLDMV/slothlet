@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T23:01:07-08:00 (1796799667)
+ *	@Last modified time: 2026-12-11T20:32:24-08:00 (1797049944)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,6 +48,8 @@ const SELF_OBJ_REL = "api_tests/api_test_self_parity_objroot/api";
 const LEAF_COPY_REL = "api_tests/api_test_leaf_file_import_browser";
 // A resumed call's own attribution while a load runs apart from it.
 const APART_REL = "api_tests/api_test_load_apart_browser/api";
+// The same, with the module `x` still loading when the host calls it.
+const APART_SLOW_X_REL = "api_tests/api_test_load_apart_slow_x_browser/api";
 // A module turning strings into code by every route a browser offers (built-in capabilities).
 const CODE_STRINGS_REL = "api_tests/api_test_code_strings_browser/api";
 // Rejected promises a file hands back, handled or not (#745).
@@ -73,6 +75,7 @@ export default defineConfig(async () => {
 	const selfObjManifest = await generateManifest(resolve(REPO, SELF_OBJ_REL));
 	const leafCopyManifest = await generateManifest(resolve(REPO, LEAF_COPY_REL));
 	const apartManifest = await generateManifest(resolve(REPO, APART_REL));
+	const apartSlowXManifest = await generateManifest(resolve(REPO, APART_SLOW_X_REL));
 	const codeStringsManifest = await generateManifest(resolve(REPO, CODE_STRINGS_REL));
 	const handledPromiseManifest = await generateManifest(resolve(REPO, HANDLED_PROMISE_REL));
 	const plainCopyWaitManifest = await generateManifest(resolve(REPO, PLAIN_COPY_WAIT_REL));
@@ -117,6 +120,7 @@ export default defineConfig(async () => {
 					`export const selfObjManifest = ${JSON.stringify(selfObjManifest)};\nexport const selfObjRel = ${JSON.stringify(SELF_OBJ_REL)};\n` +
 					`export const leafCopyManifest = ${JSON.stringify(leafCopyManifest)};\nexport const leafCopyRel = ${JSON.stringify(LEAF_COPY_REL)};\n` +
 					`export const apartManifest = ${JSON.stringify(apartManifest)};\nexport const apartRel = ${JSON.stringify(APART_REL)};\n` +
+					`export const apartSlowXManifest = ${JSON.stringify(apartSlowXManifest)};\nexport const apartSlowXRel = ${JSON.stringify(APART_SLOW_X_REL)};\n` +
 					`export const codeStringsManifest = ${JSON.stringify(codeStringsManifest)};\nexport const codeStringsRel = ${JSON.stringify(CODE_STRINGS_REL)};\n` +
 					`export const handledPromiseManifest = ${JSON.stringify(handledPromiseManifest)};\n` +
 					`export const handledPromiseRel = ${JSON.stringify(HANDLED_PROMISE_REL)};\n` +
