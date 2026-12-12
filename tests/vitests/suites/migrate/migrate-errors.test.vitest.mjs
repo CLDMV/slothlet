@@ -66,6 +66,17 @@ describe("slothlet-migrate: error codes", () => {
 		expect(r.ids("manual")).toEqual(["code|INVALID_CONFIG_DIR_MISSING", "code|V3_CONFIG_DEPRECATED"]);
 	});
 
+	it("a removed code that carries a note says what replaced the condition; the others keep the fixed text", () => {
+		const r = run(`if (e.code === "CHAIN_NOT_CALLABLE") x();\nif (e.code === "V3_CONFIG_DEPRECATED") y();`);
+		expect(r.ids("manual")).toEqual(["code|CHAIN_NOT_CALLABLE", "code|V3_CONFIG_DEPRECATED"]);
+		const chain = r.findings.find((f) => f.entry === "code|CHAIN_NOT_CALLABLE");
+		expect(chain.message).toBe(
+			'"CHAIN_NOT_CALLABLE" no longer exists in v4. No longer thrown: a call on a member that is not callable, taken through an unloaded folder, now answers the language\'s TypeError, as eager does (no code).'
+		);
+		const deprecated = r.findings.find((f) => f.entry === "code|V3_CONFIG_DEPRECATED");
+		expect(deprecated.message).toBe('"V3_CONFIG_DEPRECATED" no longer exists in v4; update or remove the check.');
+	});
+
 	it("leaves codes that kept their name alone", () => {
 		expect(run(`if (e.code === "MODULE_LOAD_FAILED") x();`).findings).toEqual([]);
 	});

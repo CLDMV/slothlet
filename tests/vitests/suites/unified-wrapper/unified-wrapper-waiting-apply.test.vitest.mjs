@@ -29,9 +29,9 @@
  *    Every APPLY test that materializes and walks a propChain exercises these lines.
  *    Includes both: walking through wrapper children and through impl properties.
  *
- *  GROUP D — Waiting proxy APPLY trap — tail: function call, CHAIN_NOT_CALLABLE (lines 1800-1835):
+ *  GROUP D — Waiting proxy APPLY trap — tail: function call, engine TypeError (lines 1800-1835):
  *    Happy path: resolves to a real callable → Reflect.apply call.
- *    Error path: resolves to a non-callable → CHAIN_NOT_CALLABLE thrown.
+ *    Error path: resolves to a non-callable → the engine's TypeError thrown (#1333).
  *
  *  GROUP E — Waiting proxy GET trap — materialization trigger (line 1424):
  *    Fires inside the waiting proxy's own GET trap when `!inFlight && !materialized`.
@@ -171,10 +171,10 @@ describe("waiting proxy APPLY trap — !materialized, !inFlight branch (lines 17
 		expect(result).toBe("testAutoIP");
 	});
 
-	it("calling a waiting proxy for a non-callable propChain (after manual creation) throws CHAIN_NOT_CALLABLE", async () => {
+	it("calling a waiting proxy for a non-callable propChain (after manual creation) throws the engine's TypeError", async () => {
 		// Creates a waiting proxy for a prop that doesn't exist in the task module.
 		// The APPLY trap materializes task, walks propChain=["nonExistentFn"], finds undefined,
-		// and throws CHAIN_NOT_CALLABLE (covers the error path in lines 1800-1835).
+		// and throws the engine's TypeError (covers the error path in lines 1800-1835).
 		const api = await makeLazy();
 		const taskW = resolveWrapper(api.task);
 		const wp = taskW.___createWaitingProxy(["nonExistentFn"]);
@@ -208,7 +208,7 @@ describe("waiting proxy APPLY trap — inFlight branch (line 1732)", () => {
 
 		// Calling the waiting proxy → APPLY trap: `!materialized && inFlight` → line 1732.
 		// After materialization finishes (it's the advanced folder with no real functions for this prop),
-		// propChain=["nonExistentFn"] will not resolve → CHAIN_NOT_CALLABLE thrown.
+		// propChain=["nonExistentFn"] will not resolve → the engine's TypeError thrown.
 		await expect(wp()).rejects.toThrow();
 		// Await the original materialize promise to clean up properly
 		await materializePromise.catch(() => {});
@@ -266,17 +266,17 @@ describe("waiting proxy APPLY trap — propChain walking and function invocation
 		}
 	});
 
-	it("APPLY trap throws when propChain resolves to null/undefined (CHAIN_NOT_CALLABLE, lines 1862-1880)", async () => {
+	it("APPLY trap throws when propChain resolves to null/undefined (engine TypeError, lines 1862-1880)", async () => {
 		// After materializing `task`, propChain=["doesNotExist"] points to undefined.
 		// The APPLY trap checks `typeof current === "function"` → false.
-		// current is undefined → CHAIN_NOT_CALLABLE error is thrown.
+		// current is undefined → the engine's TypeError is thrown.
 		const api = await makeLazy();
 		const taskW = resolveWrapper(api.task);
 		const wp = taskW.___createWaitingProxy(["doesNotExist"]);
 		await expect(wp()).rejects.toThrow();
 	});
 
-	it("APPLY trap throws when propChain resolves to a truthy non-function (second CHAIN_NOT_CALLABLE path, line 1903)", async () => {
+	it("APPLY trap throws when propChain resolves to a truthy non-function (second engine TypeError path, line 1903)", async () => {
 		// After materializing `config`, the impl is a plain object (not a function).
 		// propChain=[] leaves current = impl (an object): not null/undefined, not a function.
 		// The first throw (null/undefined guard) is skipped; the second throw at the end fires.
@@ -329,7 +329,7 @@ describe("waiting proxy APPLY trap — propChain walking and function invocation
 		const api = await makeLazy();
 		const taskW = resolveWrapper(api.task);
 		const wp = taskW.___createWaitingProxy(["nonExistentProp2"]);
-		await expect(wp()).rejects.toThrow(); // CHAIN_NOT_CALLABLE
+		await expect(wp()).rejects.toThrow(); // the engine's TypeError
 	});
 
 	it("APPLY trap walks through a non-wrapper intermediate and covers the false branch of if(currentWrapper) (line 1814)", async () => {
@@ -338,7 +338,7 @@ describe("waiting proxy APPLY trap — propChain walking and function invocation
 		// config object (not a wrapper proxy).  Second iteration: resolveWrapper({host:...}) → null,
 		// so the `if (currentWrapper)` block is SKIPPED (B294 false branch, line 1814).
 		// The fallthrough path sets `current = current["host"]` = "https://slothlet" (a string).
-		// The string is truthy but not a function → CHAIN_NOT_CALLABLE is thrown.
+		// The string is truthy but not a function → the engine's TypeError is thrown.
 		const api = await makeLazy();
 		const configW = resolveWrapper(api.config);
 		expect(configW).not.toBeNull();
