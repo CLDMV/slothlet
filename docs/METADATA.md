@@ -215,7 +215,7 @@ export async function sensitiveOperation() {
 }
 ```
 
-Returns `null` only when there is no module caller in the active context — a host-initiated call, or code invoked directly from outside the API. `caller()` resolves the caller from the active **context-manager store** (not a stack walk), so it carries across `await`, timers, and callbacks; see [Handle null caller gracefully](#handle-null-caller-gracefully). Under the async runtime, a module's code that runs itself in another call's flow through an async resource of that flow gets `null` here and its own leaf from `self()`, not that call's (see [CONTEXT-PROPAGATION.md](CONTEXT-PROPAGATION.md#code-that-enters-another-flow-by-itself-async-runtime)).
+Returns `null` only when there is no module caller in the active context — a host-initiated call, or code invoked directly from outside the API. `caller()` resolves the caller from the active **context-manager store** (under the live runtime the stack decides which waiting call's store that is, see below), so it carries across `await`, timers, and callbacks; see [Handle null caller gracefully](#handle-null-caller-gracefully). Under the async runtime, a module's code that runs itself in another call's flow through an async resource of that flow gets `null` here and its own leaf from `self()`, not that call's (see [CONTEXT-PROPAGATION.md](CONTEXT-PROPAGATION.md#code-that-enters-another-flow-by-itself-async-runtime)).
 
 ### self.slothlet.metadata.get(target)
 
@@ -414,7 +414,9 @@ It does **not** return `null` merely because the call crossed a `setTimeout` / `
 
 ### How `caller()` resolves the caller
 
-`caller()` reads the caller from the active **context-manager store** (`callerWrapper`) — the same caller identity the permission system enforces against — **not** a stack walk, and it does **not** use `Error.prepareStackTrace()`. Because identity lives in the context (carried by `AsyncLocalStorage` under the async runtime, or reconstructed by boundary patching under the live runtime), `caller()` is robust across `await` chains, timers, and event/callback boundaries. It returns `null` only when there is genuinely no module caller in context — a host-initiated call, or code invoked directly from outside the API.
+`caller()` reads the caller from the active **context-manager store** (`callerWrapper`) — the caller recorded for the call that is running. Under the async runtime the store is carried by `AsyncLocalStorage`, so this is the identity the permission system checks, across `await` chains, timers, and event/callback boundaries. It returns `null` only when there is genuinely no module caller in context — a host-initiated call, or code invoked directly from outside the API.
+
+Under the live runtime several calls can be waiting at once, and the stack decides whose caller is read. Where the stack names one call, `caller()` reports that call's caller. Where it only names a set of waiting calls, `caller()` reports the caller of the one that started waiting first, which may not be the call that is running. A permission check doesn't pick there: it holds the access to every call of the set, or refuses it (see "Overlapping calls in the live runtime" in [CONTEXT-PROPAGATION.md](CONTEXT-PROPAGATION.md#concurrent-run-and-scope-flows-in-the-live-runtime)). Don't base an access decision of your own on `caller()` under the live runtime; write a permission rule, or use the async runtime.
 
 ---
 
