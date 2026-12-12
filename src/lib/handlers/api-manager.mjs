@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:59:46-08:00 (1797044386)
+ *	@Last modified time: 2026-12-11T21:47:44-08:00 (1797054464)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1035,9 +1035,6 @@ export class ApiManager extends ComponentBase {
 		const callerPath = String(internal?.apiPath ?? "");
 		const targetPath = ArrayMethods.join(parts, ".");
 		const { exists, accessor, filePath, value, inherited, holder } = this.#memberAt(parts, inFlight);
-		// A member held as an accessor is read by running its getter, which no read gate checks: the write is held to the
-		// ownership and write rules alone, as reading it is to none.
-		if (accessor) return;
 		const runtimeContext = this.slothlet.contextManager?.tryGetContext?.(this.slothlet.instanceID)?.context ?? null;
 		const callerFilePath = internal?.filePath ?? null;
 		// A deny naming an object member of a module's data exactly covers what the member holds, for reads (see
@@ -1059,6 +1056,9 @@ export class ApiManager extends ComponentBase {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(path) });
 			}
 		};
+		// A member held as an accessor takes a write under the rules of its own path, as a data member does: a deny that takes
+		// the member's access away (no suffix, `:read`, `:access`, `:full`) refuses it, and a `:call` deny does not.
+		if (accessor) return check(targetPath, filePath, false, true);
 		// A member the value inherits, or one the language reads off it by itself, changes how the value behaves: shadowing
 		// it is a write to the value, held to the access of the node that holds it.
 		if (inherited) return check(ArrayMethods.join(copyList(parts, 0, parts.length - 1), "."), filePath);
