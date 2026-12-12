@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
+ *	@Last modified time: 2026-12-12T01:58:45-08:00 (1797069525)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1062,9 +1062,12 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	const own = Objects.getOwnPropertyDescriptor(wrapper, prop);
 	if (own !== undefined && !("value" in own)) {
 		if (typeof own.set !== "function") return false;
+		assertOwnedWrite(wrapper, prop);
 		FunctionMethods.call(own.set, receiver, value);
 		return true;
 	}
+	// The node's own store is no measure of a data member it holds: what the node reports decides whether it takes a write.
+	if (own !== undefined && !reportsWritable(wrapper, prop)) return false;
 	const impl = internal.impl;
 	// A run's view of the object the node holds (a node of a run's own tree) is the framework's: the write goes through
 	// it to the object it reads, which lands it on the receiver.
@@ -1072,6 +1075,7 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	const accessor = own === undefined ? wrapper.___implAccessor(prop) : null;
 	if (accessor && accessor.proxy !== true) {
 		if (typeof accessor.descriptor.set !== "function") return false;
+		assertOwnedWrite(wrapper, prop);
 		wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
 		return true;
 	}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:25:45-08:00 (1797045945)
+ *	@Last modified time: 2026-12-12T08:57:40-08:00 (1797094660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -49,6 +49,7 @@ import {
 	Map,
 	mapList,
 	MapMethods,
+	NativeObject,
 	NativeProxy,
 	Number,
 	Objects,
@@ -682,6 +683,31 @@ function assertOwnedWrite(wrapper, prop) {
 	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
 	if (typeof prop === "string") listPush(parts, prop);
 	assertOwnedWriteAt(wrapper, parts);
+}
+
+/**
+ * Refuse a call of the node at `targetPath` to the module executing now, as a call through `self` is checked, with the path
+ * the caller names: a view that stands at a path whose node has not loaded holds its parent's wrapper, whose own path is another
+ * member's. Nothing is checked while the permission system is off or when the executing code cannot be told.
+ *
+ * @param {object} wrapper - A wrapper of the instance.
+ * @param {string} targetPath - The node's api path.
+ * @param {Array<*>} args - The call's arguments.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when a caller may not call it.
+ * @private
+ */
+function enforceCallAtPath(wrapper, targetPath, args) {
+	const slothlet = wrapper.____slothlet;
+	const permissionManager = slothlet.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled()) return;
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	if (!identity || identity.unresolved) return;
+	for (let ofIndex = 0, ofList = concatLists([identity.currentWrapper], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
+		const caller = ofList[ofIndex];
+		if (caller)
+			enforceCallAs(wrapper, permissionManager, caller, targetPath, identity.context ?? null, { args, target: targetPath }, false);
+	}
 }
 
 /**
@@ -2375,8 +2401,30 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			// original trap decides where the write lands. The node's own trap only (an empty chain): a waiting
 			// stand-in's write is a change on the node queued for its load, whichever receiver the language names,
 			// and keeps the mirror and the queue as they are.
-			if (propChain.length === 0 && trap === "set" && receiverIsForeign(wrapper, d))
+			if (propChain.length === 0 && trap === "set" && receiverIsForeign(wrapper, d)) {
+				// Where a run has a tree of its own, the node it holds at this path answers for this one, as it answers a read
+				// through the same reference (see `answer`): it decides the write on the receiver, with what the run defined.
+				if (isRestartStale(wrapper)) {
+					handedAccessKey = null;
+					handedAccess = null;
+					rulesShared.handedEntry = null;
+					// A reference the run's tree holds no node for (an object stored under a symbol key, or one the run removed) has nothing
+					// there to decide the write: it lands on the receiver as before, as a write on any object does.
+					let live;
+					try {
+						live = NativeObject(wrapper.___resolveRestartTarget(propChain, false));
+					} catch (error) {
+						if (error?.code !== "RESTART_REFERENCE_UNRESOLVED") throw error;
+						return FunctionMethods.call(original, handler, a, b, c, d);
+					}
+					// A node that has not loaded in the run's tree answers by a stand-in, whose write is queued on the node whatever the
+					// receiver: the node's own trap decides this write, as it does for a reference no node of the run's tree answers.
+					const held = resolveWrapper(live);
+					if (held !== null && held.____slothletInternal.proxy !== live) return FunctionMethods.call(original, handler, a, b, c, d);
+					return Reflect.set(live, b, c, d);
+				}
 				return FunctionMethods.call(original, handler, a, b, c, d);
+			}
 			// The host's change through `api` in a run that has a tree of its own reaches the instance and is made in the
 			// run's tree too, at the node's path (see hostChange): the host reads what it changed in the run as well.
 			const slothlet = wrapper.____slothlet;
@@ -2494,6 +2542,7 @@ export function RulesLayer(Base) {
 					placingTrap,
 					assertOwnedWrite,
 					assertOwnedWriteAt,
+					enforceCallAtPath,
 					rulesShared,
 					takeCapturedAccess,
 					withKeptAccessorRead,
