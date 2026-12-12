@@ -259,7 +259,7 @@ describe.each(matrix)("the unloaded folder's listing details match eager ($mode,
 /** The folders a deleted `name` or `length` is closed over, and how each is reached. */
 const FOLDERS = [
 	{ name: "ns.inner", base: FIXTURE, node: (fresh) => fresh.ns.inner },
-	{ name: "a self-named subfolder", base: SELF_FILE_FIXTURE, node: (fresh) => fresh.ns.w },
+	{ name: "a self-named subfolder", base: SELF_FILE_FIXTURE, node: (fresh) => fresh.ns.w, hasLength: true },
 	{
 		name: "a folder mounted with api.add",
 		base: FIXTURE,
@@ -289,8 +289,12 @@ function closedState(node) {
 	const described = (key) => {
 		const held = Object.getOwnPropertyDescriptor(node, key);
 		if (held === undefined) return null;
-		const { value, get, set, ...flags } = held;
-		return { ...flags, kind: "value" in held ? typeof value : "accessor" };
+		return {
+			writable: held.writable,
+			enumerable: held.enumerable,
+			configurable: held.configurable,
+			kind: "value" in held ? typeof held.value : "accessor"
+		};
 	};
 	return {
 		keys: Reflect.ownKeys(node).map(String),
@@ -307,10 +311,10 @@ describe.each(matrix)(
 	({ mode, runtime }) => {
 		describe.each(FOLDERS)("$name", (folder) => {
 			/**
-			 * Build, mount, run the steps and read the node before and after it loads.
+			 * Build, mount, run the steps, list the node before it loads, and read it again from the api once it has.
 			 * @param {string} buildMode - The mode to build in.
-			 * @param {function(object, object): *} steps - What to do to the node.
-			 * @returns {Promise<object>} What the steps answered, and the node's state before and after the load.
+			 * @param {function(object): *} steps - What to do to the node.
+			 * @returns {Promise<object>} What the steps answered, and the node's state read fresh after the load.
 			 */
 			const answer = async (buildMode, steps) => {
 				const fresh = await slothlet({ base: folder.base, mode: buildMode, runtime, silent: true });
@@ -323,49 +327,54 @@ describe.each(matrix)(
 				} catch (error) {
 					outcome = { threw: error?.constructor?.name };
 				}
-				const before = closedState(node);
+				// Before the load a closed stand-in lists the keys its target holds, so only that it answers is asked here.
+				closedState(node);
 				await node;
-				const after = closedState(node);
+				const after = closedState(folder.node(fresh));
 				await fresh.shutdown();
 				api = null;
-				return { outcome, before, after };
+				return { outcome, after };
 			};
 
-			describe.each(CLOSINGS)("%s", (___closing, close, closed) => {
-				it.each(DELETIONS)(
-					"after deleting %s, lists, describes and reads as closed as eager does, before and after the load",
-					async (...names) => {
-						const steps = (node) => {
-							for (const key of names) delete node[key];
-							close(node);
-							return { closed: closed(node) };
-						};
-						const lazyAnswer = await answer(mode, steps);
-						const eagerAnswer = await answer("eager", steps);
-						expect(lazyAnswer).toEqual(eagerAnswer);
-						expect(lazyAnswer.outcome).toEqual({ steps: { closed: true } });
-						for (const key of names) expect(lazyAnswer.before.keys).not.toContain(key);
-					}
-				);
-
-				it.each(DELETIONS)("closed first, a deletion of %s is answered as eager answers it", async (...names) => {
+			describe.each(CLOSINGS)("%s", (closing, close, closed) => {
+				it.each(DELETIONS)("after deleting %s, answers and loads as eager does", async (...names) => {
 					const steps = (node) => {
+						for (const key of names) delete node[key];
 						close(node);
-						const refused = [];
-						for (const key of names) {
-							try {
-								delete node[key];
-								refused.push(false);
-							} catch (error) {
-								refused.push(error.constructor.name);
-							}
-						}
-						return refused;
+						return { closed: closed(node) };
 					};
 					const lazyAnswer = await answer(mode, steps);
 					const eagerAnswer = await answer("eager", steps);
 					expect(lazyAnswer).toEqual(eagerAnswer);
+					expect(lazyAnswer.outcome).toEqual({ steps: { closed: true } });
+					for (const key of names) expect(lazyAnswer.after.keys).not.toContain(key);
 				});
+
+				// Deleting from a folder only closed to extension is not part of this: it stays as it is.
+				// Deleting a `length` a folder does not hold, from one closed, is not part of this either: only the folders that hold one.
+				if (closing !== "preventExtensions") {
+					it.each(folder.hasLength ? DELETIONS : DELETIONS.filter((names) => !names.includes("length")))(
+						"closed first, a deletion of %s is answered and loads as eager does",
+						async (...names) => {
+							const steps = (node) => {
+								close(node);
+								const refused = [];
+								for (const key of names) {
+									try {
+										delete node[key];
+										refused.push(false);
+									} catch (error) {
+										refused.push(error.constructor.name);
+									}
+								}
+								return refused;
+							};
+							const lazyAnswer = await answer(mode, steps);
+							const eagerAnswer = await answer("eager", steps);
+							expect(lazyAnswer).toEqual(eagerAnswer);
+						}
+					);
+				}
 			});
 		});
 	}

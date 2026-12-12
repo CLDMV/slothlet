@@ -58,3 +58,13 @@ export function close(path, kind) {
 export function list(path) {
 	return Reflect.ownKeys(pick(path)).map(String);
 }
+
+/**
+ * How closed a folder reads.
+ * @param {string} path - The folder.
+ * @returns {{frozen: boolean, sealed: boolean, extensible: boolean}} Whether it reads frozen, sealed, and open to extension.
+ */
+export function state(path) {
+	const node = pick(path);
+	return { frozen: Object.isFrozen(node), sealed: Object.isSealed(node), extensible: Object.isExtensible(node) };
+}

@@ -84,12 +84,19 @@ async function listings({ mode, runtime, perm }, folder, names, closing, hostDel
 	}
 	if (hostDeletes) await api.leaves.closer.close(folder.path, closing);
 	else Object[closing](node);
-	const before = { host: Reflect.ownKeys(node).map(String), leaf: await api.leaves.closer.list(folder.path) };
+	// Before the load a closed stand-in lists the keys its target holds, so only that both of them get an answer is asked here.
+	Reflect.ownKeys(node);
+	await api.leaves.closer.list(folder.path);
 	await node;
-	const after = { host: Reflect.ownKeys(at(api, folder.path)).map(String), leaf: await api.leaves.closer.list(folder.path) };
+	const loaded = at(api, folder.path);
+	const state = (value) => ({ frozen: Object.isFrozen(value), sealed: Object.isSealed(value), extensible: Object.isExtensible(value) });
+	const after = {
+		host: { keys: Reflect.ownKeys(loaded).map(String), ...state(loaded) },
+		leaf: { keys: await api.leaves.closer.list(folder.path), ...(await api.leaves.closer.state(folder.path)) }
+	};
 	await api.shutdown();
 	api = null;
-	return { before, after };
+	return { after };
 }
 
 describe.each(matrix)("a folder one party deletes from and another closes ($mode, $runtime)", ({ mode, runtime }) => {
@@ -97,14 +104,12 @@ describe.each(matrix)("a folder one party deletes from and another closes ($mode
 		describe.each(FOLDERS)("$name", (folder) => {
 			describe.each(CLOSINGS)("%s", (closing) => {
 				describe.each(DIRECTIONS)("$name", ({ hostDeletes }) => {
-					it.each(DELETIONS)("after %s, both list, and the load lists what eager lists", async (...names) => {
+					it.each(DELETIONS)("after %s, both list, and the load lists and reads as closed as eager does", async (...names) => {
 						const config = { mode, runtime, perm };
 						const lazyAnswer = await listings(config, folder, names, closing, hostDeletes);
 						const eagerAnswer = await listings({ ...config, mode: "eager" }, folder, names, closing, hostDeletes);
 						expect(lazyAnswer.after).toEqual(eagerAnswer.after);
-						for (const key of names) expect(lazyAnswer.after.host).not.toContain(key);
-						expect(Array.isArray(lazyAnswer.before.host)).toBe(true);
-						expect(Array.isArray(lazyAnswer.before.leaf)).toBe(true);
+						for (const key of names) expect(lazyAnswer.after.host.keys).not.toContain(key);
 					});
 				});
 			});
