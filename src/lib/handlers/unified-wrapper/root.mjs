@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:11:50-08:00 (1797045110)
+ *	@Last modified time: 2026-12-12T04:33:34-08:00 (1797078814)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,6 +112,7 @@ let trustedRootOwn,
 	resolveWrapper,
 	behindGivenView,
 	registerInspectHook,
+	INSPECT_HOOKS,
 	isWrapper;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
@@ -1250,6 +1251,30 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					const held = Objects.hasOwn(slothlet.api, prop);
 					if (!Reflect.deleteProperty(slothlet.api, prop)) return false;
 					noteRootWrite(slothlet, slothlet.api, prop, false);
+					if (prop === util.inspect.custom) {
+						// A closed target keeps the hook that decides how it prints: the answer is what deleting from the
+						// target gives, never one the target contradicts. preventExtensions leaves the hook configurable,
+						// so the delete answers true and the hook goes with it; seal and freeze pin the hook, so the
+						// delete is refused and the print keeps it — a false where a plain object, which holds no hook,
+						// answers true (#1342).
+						if (!Reflect.isExtensible(target)) return Reflect.deleteProperty(target, prop);
+						const own = Reflect.getOwnPropertyDescriptor(target, prop);
+						// One the target holds fixed — a hook defined on it with configurable: false — refuses the delete,
+						// as the plain object does; the display hook of the framework's own among them is kept.
+						if (own !== undefined && !own.configurable) {
+							return WeakSetMethods.has(INSPECT_HOOKS, own.value) ? true : Reflect.deleteProperty(target, prop);
+						}
+						// The root's display hook `util.inspect` reads stands on the target (see defineRootInspect), so the
+						// removal below would take it off with the member. A hook of the framework's own is kept: the root
+						// goes on printing through it, as it did while the member was there. A hook code defined over it —
+						// the define path plants one only the target holds on the target (see rootDefine) — is removed, and
+						// the framework's hook is planted again, so the root prints as it did before the define (#1342).
+						if (own !== undefined && !WeakSetMethods.has(INSPECT_HOOKS, own.value)) Reflect.deleteProperty(target, prop);
+						if (own === undefined || !WeakSetMethods.has(INSPECT_HOOKS, own.value)) {
+							if (Reflect.isExtensible(target)) defineRootInspect(slothlet, target);
+						}
+						return true;
+					}
 					if (!held && Reflect.isExtensible(target)) return true;
 					return Reflect.deleteProperty(target, prop);
 				},
@@ -1413,6 +1438,7 @@ export function RootLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					behindGivenView = methods.membrane.behindGivenView;
 					registerInspectHook = methods.values.registerInspectHook;
+					INSPECT_HOOKS = methods.values.INSPECT_HOOKS;
 					isWrapper = methods.brand.isWrapper;
 				});
 			}
