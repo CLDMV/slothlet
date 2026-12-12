@@ -146,6 +146,7 @@ let runtime_unwrapClassInstance,
 	describeWithAccess,
 	readGateDecision,
 	GETTER_RESULTS,
+	GETTER_RUN_COPIES,
 	enforceRead,
 	isTerminalData,
 	readOnBehalf,
@@ -1368,9 +1369,14 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 		WeakMapMethods.set(byReader, reader, byPath);
 	}
 	// A prototype's handle with no path of its own (see prototypeHandleFor) is kept apart from every path.
-	const pathKey = parts === null ? "\u0000every site" : ArrayMethods.join(parts, ".");
+	const pathKey = (parts === null ? "\u0000every site" : ArrayMethods.join(parts, ".")) + (holder ? "\u0000getter" : "");
+	// A getter's answer is held to the node it was read off: a view made for another node's getter at the same path (the
+	// node a reload or a re-mount replaced), or for the run's copy of the answer, is no view of this read.
 	const cached = MapMethods.get(byPath, pathKey);
-	if (cached) return cached;
+	if (cached) {
+		const made = WeakMapMethods.get(SELF_MEMBER_VIEWS, cached);
+		if (made === undefined || (made.holder === (holder?.node ?? null) && made.ofRun === (holder?.ofRun === true))) return cached;
+	}
 
 	const raw = value;
 	// A prototype's handle is no one's in particular: each access through it is decided for whoever makes it.
@@ -1399,7 +1405,9 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 		// what the reader may do with it, the answer's members included. A holder handed in is one a getter-born parent
 		// passes down (see `member` below); one read off a node is kept only when the value itself is a getter's answer.
 		// Null for every other member view, which its own path's rules answer.
-		holder: holder !== undefined && holder !== null ? holder : null
+		holder: holder?.node ?? null,
+		dataPaths: holder === undefined || holder === null ? null : typeof value === "function" ? holder.dataPaths : concatLists(holder.dataPaths, [ArrayMethods.join(parts ?? [], ".")]),
+		ofRun: holder?.ofRun === true
 	};
 	// The view's own record, reachable where the handler's local `record` names the receiver's instead (see the `apply`
 	// trap's listener-table answer, #700).
@@ -1417,7 +1425,7 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 		const childParts = typeof prop === "string" ? concatLists(baseParts(), [prop]) : baseParts();
 		// A member of a getter's answer carries the answer's holder down: what the reader may do with it is held to the
 		// rules at the getter's own member, at the member's own path under it (see selfMemberView).
-		if (!handle) return selfMemberOf(child, reader, slothlet, childParts, prop, record, record.holder ?? undefined);
+		if (!handle) return selfMemberOf(child, reader, slothlet, childParts, prop, record, record.holder === null ? undefined : { node: record.holder, dataPaths: record.dataPaths, ofRun: record.ofRun });
 		const accessor = who();
 		// The prototype's `constructor` is the class's node at the path the handle is reached at (`Alias.prototype` hands
 		// back `Alias`), and the host reads any other function an api node stands for as that node, as it reads the node.
@@ -1593,6 +1601,7 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 		return !descriptor || (descriptor.configurable && Reflect.isExtensible(raw));
 	};
 	const assertWrite = (prop) => {
+		if (record.ofRun) return;
 		const accessor = who();
 		for (let ofIndex = 0, ofList = siteParts(); ofIndex < ofList.length; ofIndex++) {
 			const target = typeof prop === "string" ? concatLists(ofList[ofIndex], [prop]) : ofList[ofIndex];
@@ -1614,25 +1623,74 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 	// A getter's answer is held to the rules at the getter's own member: what the reader may do with it — read a member
 	// of it, list or describe it, call or construct it — is what the read gate at that path answers (see GETTER_RESULTS
 	// in `rules`). Null for every other member view, whose own path's rules answer.
-	const getterGate = (prop, operation = "read") => {
-		// Held when the permission system is on, as every read gate is (one disabled answers nothing to refuse).
-		if (record.holder === null || !slothlet.handlers?.permissionManager?.isEnabled()) return null;
-		const path = typeof prop === "string" ? `${ArrayMethods.join(baseParts(), ".")}.${prop}` : ArrayMethods.join(baseParts(), ".");
-		return readGateDecision(record.holder, path, undefined, null, null, null, operation);
+	const getterOn = () => record.holder !== null && slothlet.handlers?.permissionManager?.isEnabled() === true;
+	const readsGated = () => getterOn() && slothlet.handlers.permissionManager.isReadGatingEnabled();
+	const pathAt = (prop) => (typeof prop === "string" ? `${ArrayMethods.join(baseParts(), ".")}.${prop}` : ArrayMethods.join(baseParts(), "."));
+	const getterGate = (path, operation) => {
+		const manager = slothlet.handlers.permissionManager;
+		const context = slothlet.contextManager;
+		// Whoever is running is asked first. The module holding the view is asked as well, unless it is the one running:
+		// a view handed on stays the holder's to read through.
+		const decision = readGateDecision(record.holder, path, undefined, { wrapper: record.holder, reader }, null, null, operation, record.dataPaths);
+		if (!decision.allowed || !reader.____slothletInternal || manager.isCaptureEnabled?.() === false) return decision;
+		if (decision.caller === String(reader.____slothletInternal.apiPath ?? "")) return decision;
+		return readGateDecision(record.holder, path, { currentWrapper: reader, context: context?.tryGetContext?.(slothlet.instanceID)?.context ?? null }, null, null, null, operation, record.dataPaths);
 	};
-	const refuseGetterAccess = (prop, operation = "read") => {
-		const decision = getterGate(prop, operation);
-		if (decision !== null && !decision.allowed)
-			throw new slothlet.SlothletError("PERMISSION_DENIED", {
-				caller: decision.caller,
-				target: segmentsOf(
-					typeof prop === "string" ? `${ArrayMethods.join(baseParts(), ".")}.${prop}` : ArrayMethods.join(baseParts(), ".")
-				)
-			});
+	const refuseGetter = (decision, path) => {
+		throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(path) });
 	};
-	const getterReadAllowed = (prop) => {
-		const decision = getterGate(prop);
-		return decision === null || decision.allowed;
+	const refuseGetterCall = () => {
+		if (!getterOn()) return;
+		const path = pathAt(null);
+		const decision = getterGate(path, "call");
+		if (!decision.allowed) refuseGetter(decision, path);
+	};
+	const ownName = (prop, descriptor) => typeof raw === "function" && (prop === "name" || prop === "length") && descriptor !== undefined && !descriptor.enumerable && "value" in descriptor;
+	// The member's descriptor, its own or inherited from a class of the module's; never the engine's own members.
+	const memberAccessor = (prop) => {
+		for (let at = raw; at !== null && !util.types.isProxy(at) && !isIntrinsic(at); at = Reflect.getPrototypeOf(at)) {
+			const descriptor = Reflect.getOwnPropertyDescriptor(at, prop);
+			if (descriptor !== undefined) return "value" in descriptor ? null : descriptor;
+		}
+		return null;
+	};
+	const refuseGetterRead = (prop, value) => {
+		if (!isTerminalData(value) || !Reflect.has(raw, prop) || ownName(prop, Reflect.getOwnPropertyDescriptor(raw, prop))) return;
+		const path = pathAt(prop);
+		const decision = getterGate(path, "read");
+		if (!decision.allowed) refuseGetter(decision, path);
+	};
+	const refuseGetterRun = (prop) => {
+		if (memberAccessor(prop) === null) return;
+		const path = pathAt(prop);
+		const decision = getterGate(path, "read");
+		if (!decision.allowed && !getterGate(path, "call").allowed) refuseGetter(decision, path);
+	};
+	const withheld = (prop, descriptor, listing) => {
+		if (!readsGated() || descriptor === undefined || ownName(prop, descriptor)) return null;
+		const path = pathAt(prop);
+		if (!("value" in descriptor)) {
+			if (!listing || typeof descriptor.get !== "function") return null;
+			const decision = getterGate(path, "read");
+			if (!decision.allowed) return decision;
+			const call = getterGate(path, "call");
+			return call.allowed ? null : call;
+		}
+		const value = descriptor.value;
+		if (isTerminalData(value)) {
+			const decision = getterGate(path, "read");
+			return decision.allowed ? null : decision;
+		}
+		if (!listing || typeof value !== "object" || typeof prop !== "string") return null;
+		const at = getterGate(path, "read");
+		if (at.allowed) return null;
+		record.dataPaths.push(path);
+		try {
+			const beneath = getterGate(`${path}.\u0000member`, "read");
+			return beneath.allowed || slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, path, `${path}.\u0000member`) ? null : beneath;
+		} finally {
+			record.dataPaths.pop();
+		}
 	};
 	// The value's prototype as the reader is handed it, by `Object.getPrototypeOf` and through `__proto__` alike (#667):
 	// a class's prototype a node of the instance fronts the class of is read through that node, as reading its
@@ -1684,7 +1742,7 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 	// built-in handed out does not sit at, so only where the run's `self` there reads this very value (see runSelfAt).
 	// Null for every other access, which keeps the view's own answer; null for a handle's, which decides each access for
 	// whoever makes it at the time.
-	const runServed = () => (handle || parts === null ? null : runSelfAt(slothlet, parts, raw));
+	const runServed = () => (handle || parts === null || record.ofRun ? null : runSelfAt(slothlet, parts, raw));
 	const viewHandler = {
 		__proto__: null,
 		get(_, prop, receiver) {
@@ -1693,8 +1751,12 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 			// An object's `__proto__` is its prototype, the same view `Object.getPrototypeOf` reports (#667).
 			const engineProto = prop === "__proto__" && receiver === view && typeof raw !== "function" && readsEngineProto(raw);
 			if (!engineProto) refusePrivate(prop);
+			const gated = !engineProto && readsGated();
 			const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
-			if (held && !held.configurable && "value" in held && !held.writable) return held.value;
+			if (held && !held.configurable && "value" in held && !held.writable) {
+				if (gated) refuseGetterRead(prop, held.value);
+				return held.value;
+			}
 			if (engineProto) {
 				if (Reflect.isExtensible(shadow)) return prototypeOf();
 				prototypeOf();
@@ -1706,15 +1768,23 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 				const at = runServed();
 				if (at !== null) return runSelfDelegated(() => Reflect.get(at, prop, at));
 			}
-			refuseGetterAccess(prop);
-			return member(prop, Reflect.get(raw, prop, receiver === view ? raw : receiver));
+			if (gated) refuseGetterRun(prop);
+			const value = Reflect.get(raw, prop, receiver === view ? raw : receiver);
+			if (gated) refuseGetterRead(prop, value);
+			return member(prop, value);
 		},
 		getOwnPropertyDescriptor(_, prop) {
 			refuseEnded();
 			mirrorClosed();
 			if (privateHidden(prop)) return undefined;
 			// A member of a getter's answer the reader may not read is not described, as a member of the api is not.
-			if (!getterReadAllowed(prop)) return undefined;
+			const own = record.holder === null ? undefined : Reflect.getOwnPropertyDescriptor(raw, prop);
+			const refused = own === undefined ? null : withheld(prop, own, false);
+			if (refused !== null) {
+				if (own.configurable && Reflect.isExtensible(raw)) return undefined;
+				if (!own.writable) refuseGetter(refused, pathAt(prop));
+				return { __proto__: null, ...own, value: undefined };
+			}
 			const described = mirror(prop);
 			// A fixed private member whose value no stand-in can hold (a primitive while data reads are gated) is described
 			// as it is held, so describing it is refused as reading it is.
@@ -1725,8 +1795,6 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 			refuseEnded();
 			mirrorClosed();
 			if (privateHidden(prop)) return false;
-			// A member of a getter's answer the reader may not read is reported not held, as a member of the api is not.
-			if (!getterReadAllowed(prop)) return false;
 			return Reflect.has(raw, prop);
 		},
 		ownKeys() {
@@ -1735,7 +1803,11 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 			if (!handle) {
 				// A member of a getter's answer the reader may not read is not listed, as a member of the api is not.
 				if (record.holder === null) return Reflect.ownKeys(raw);
-				return filterList(Reflect.ownKeys(raw), (key) => getterReadAllowed(key));
+				if (!Reflect.isExtensible(raw)) return Reflect.ownKeys(raw);
+				return filterList(Reflect.ownKeys(raw), (key) => {
+					const own = Reflect.getOwnPropertyDescriptor(raw, key);
+					return own === undefined || !own.configurable || withheld(key, own, true) === null;
+				});
 			}
 			return filterList(Reflect.ownKeys(raw), (key) => !privateHidden(key));
 		},
@@ -1755,7 +1827,7 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 		apply(_, thisArg, args) {
 			refuseEnded();
 			// A call of a getter's answer is a call at the getter's own member, as a call through `self` is.
-			refuseGetterAccess(null, "call");
+			refuseGetterCall();
 			// The call runs on the value it was read from: a view of that value as `this` is the value, and a view of any
 			// other value stays the view (#625), so a method cannot be pointed at another value to run on it as is.
 			const record = WeakMapMethods.get(SELF_MEMBER_VIEWS, thisArg);
@@ -1788,7 +1860,7 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 		construct(_, args, newTarget) {
 			refuseEnded();
 			// Constructing a getter's answer is a call at the getter's own member, as a call through `self` is.
-			refuseGetterAccess(null, "call");
+			refuseGetterCall();
 			return Reflect.construct(raw, args, newTarget === view ? raw : newTarget);
 		},
 		set(_, prop, written, receiver) {
@@ -1935,7 +2007,7 @@ function selfView(node, reader, from = null, access = null) {
 	// A member view handed to another reader is that reader's view of the same value at the same path.
 	if (memberRecord) {
 		if (reader === undefined || reader === memberRecord.reader) return node;
-		return selfMemberView(memberRecord.value, reader, memberRecord.slothlet, memberRecord.parts);
+		return selfMemberView(memberRecord.value, reader, memberRecord.slothlet, memberRecord.parts, undefined, memberRecord.holder ? { node: memberRecord.holder, dataPaths: filterList(memberRecord.dataPaths, (path) => path !== ArrayMethods.join(memberRecord.parts, ".")), ofRun: memberRecord.ofRun } : undefined);
 	}
 	// A view already keeps its reader. Handed to another reader, it is that reader's view of the same node.
 	if (WeakMapMethods.has(SELF_VIEW_NODES, node)) {
@@ -2040,7 +2112,9 @@ function selfView(node, reader, from = null, access = null) {
 			memberParts(prop),
 			prop,
 			undefined,
-			WeakSetMethods.has(GETTER_RESULTS, value) ? (dispatch ? resolveWrapper(dispatch.resolve()) : inner) : undefined
+			WeakSetMethods.has(GETTER_RESULTS, value)
+				? { node: dispatch ? resolveWrapper(dispatch.resolve()) : inner, dataPaths: [], ofRun: WeakSetMethods.has(GETTER_RUN_COPIES, value) }
+				: undefined
 		);
 	};
 	// `instanceof` against the view reads its `prototype`, which is handed out as a member view: it tests the
@@ -4169,6 +4243,7 @@ export function ViewsLayer(Base) {
 					readOnBehalf = methods.read.onBehalf;
 					readGateDecision = methods.read.gateDecision;
 					GETTER_RESULTS = methods.read.getterResults;
+					GETTER_RUN_COPIES = methods.read.getterRunCopies;
 					readWithAccess = methods.read.withAccess;
 					refuseEndedAccess = methods.rules.refuseEndedAccess;
 					refuseWriteWithoutStanding = methods.rules.refuseWriteWithoutStanding;

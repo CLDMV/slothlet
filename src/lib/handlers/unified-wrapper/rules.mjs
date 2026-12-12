@@ -1183,7 +1183,7 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
  * @returns {{allowed: boolean, caller: string|null}} Verdict and the resolved caller path.
  * @private
  */
-function readGateDecision(wrapper, targetPath, callerOverride, kept = null, access = null, pinned = null, operation = "read") {
+function readGateDecision(wrapper, targetPath, callerOverride, kept = null, access = null, pinned = null, operation = "read", dataPaths = null) {
 	// #283: slothlet's OWN reserved marker keys (____isVersionDispatcher/____logicalPath) are framework
 	// machinery, not a consumer's module-private member. When they are carried by a branded
 	// framework-internal wrapper (a version dispatcher, or a wrapper it merged into), exempt reads of
@@ -1220,12 +1220,12 @@ function readGateDecision(wrapper, targetPath, callerOverride, kept = null, acce
 	if (wrapper.____slothlet.handlers.apiManager.isRemovedCaller(callerWrapper)) {
 		return { allowed: false, caller: String(callerWrapper.____slothletInternal.apiPath ?? "") };
 	}
-	let verdict = readGateFor(wrapper, targetPath, callerWrapper, ctx, operation);
+	let verdict = readGateFor(wrapper, targetPath, callerWrapper, ctx, operation, dataPaths);
 	// Both the supplier of the code reading and every call of its ceiling have to be allowed (#597).
 	for (let i = 0; i < ceilings.length; i++) {
 		const ceiling = ceilings[i];
 		if (!verdict.allowed) return verdict;
-		verdict = readGateFor(wrapper, targetPath, ceiling, ctx, operation);
+		verdict = readGateFor(wrapper, targetPath, ceiling, ctx, operation, dataPaths);
 	}
 	return verdict;
 }
@@ -1240,7 +1240,7 @@ function readGateDecision(wrapper, targetPath, callerOverride, kept = null, acce
  * @returns {{allowed: boolean, caller: string|null}} Verdict and the caller's path.
  * @private
  */
-function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read") {
+function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read", dataPaths = null) {
 	// The ?./?? fallbacks are defensive — apiPath/filePath are always set on live wrappers.
 	/* v8 ignore start */
 	const callerPath = callerWrapper.____slothletInternal?.apiPath ?? "";
@@ -1259,7 +1259,7 @@ function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read"
 		/* v8 ignore next */
 		ctx.context ?? null,
 		null,
-		operation === "read" ? dataReadOptions(wrapper.____slothlet) : null
+		operation === "read" ? (dataPaths === null ? dataReadOptions(wrapper.____slothlet) : { operation: "read", dataMember: (apiPath) => ArrayMethods.includes(dataPaths, apiPath) || isDataMemberNode(nodeAtPath(wrapper.____slothlet, apiPath)) }) : null
 	);
 	return { allowed, caller: callerPath };
 }
@@ -1352,6 +1352,14 @@ const DATA_NODE_IMPLS = new WeakMap();
 const GETTER_RESULTS = new WeakSet();
 
 /**
+ * The run's own copies of what a getter returned (see `runGetterCopy` in `run`): they are getter answers too, held to
+ * the rules at the getter's own member, and a write into one changes the run's copy alone.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const GETTER_RUN_COPIES = new WeakSet();
+
+/**
  * Mark what a getter returned, when the answer is an object or a function: a view of it holds its reader to the rules
  * at the getter's own member (see {@link selfMemberView}), as the read of the getter's answer through `self` is.
  * @param {string|symbol|undefined} key - The member's key the getter ran for; undefined for a setter's run and every
@@ -1364,6 +1372,21 @@ function markGetterResult(key, made) {
 	if (key === undefined || made === null || (typeof made !== "object" && typeof made !== "function")) return made;
 	WeakSetMethods.add(GETTER_RESULTS, made);
 	return made;
+}
+
+/**
+ * Mark a run's own copy of what a getter returned: it is held to the rules at the getter's own member as the original is,
+ * and a write into it stays in the run.
+ * @param {object} original - What the getter returned.
+ * @param {object} copy - The run's copy of it.
+ * @returns {object} The copy.
+ * @private
+ */
+function markGetterCopy(original, copy) {
+	if (copy === original) return copy;
+	WeakSetMethods.add(GETTER_RESULTS, copy);
+	WeakSetMethods.add(GETTER_RUN_COPIES, copy);
+	return copy;
 }
 
 /**
@@ -2611,7 +2634,9 @@ export function RulesLayer(Base) {
 					gateFor: readGateFor,
 					onBehalf: readOnBehalf,
 					asReader: readAsReader,
-					getterResults: GETTER_RESULTS
+					getterResults: GETTER_RESULTS,
+					getterRunCopies: GETTER_RUN_COPIES,
+					markGetterCopy
 				});
 				Base.define("impl", { default: implDefault });
 				Base.define("has", { ownMember: hasOwnMember });
@@ -2771,20 +2796,13 @@ export function RulesLayer(Base) {
 				// A rule on the getter's own member protects what it returns: the read at the member's own path is answered as
 				// the read gate answers it, before the module's code runs, so nothing the getter would return is reached.
 				// Held when the permission system is on, as every read gate is (one disabled answers nothing to refuse).
-				if (key !== undefined && wrapper.____slothlet.handlers?.permissionManager?.isEnabled()) {
+				const gatePm = key === undefined ? null : wrapper.____slothlet.handlers?.permissionManager;
+				if (gatePm?.isEnabled() && gatePm.isReadGatingEnabled()) {
 					const memberPath = memberPathOf(wrapper, key);
-					const decision = accessorReader?.currentWrapper
-						? readGateDecision(wrapper, memberPath, accessorReader, kept)
-						: readGateDecision(wrapper, memberPath, undefined, kept);
-					if (!decision.allowed)
+					const who = accessorReader?.currentWrapper ? accessorReader : undefined;
+					const decision = readGateDecision(wrapper, memberPath, who, kept);
+					if (!decision.allowed && !readGateDecision(wrapper, memberPath, who, kept, null, null, "call").allowed)
 						throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(memberPath) });
-					// A `:call` rule on the getter's own member refuses the run as well: running the getter is calling the
-					// member's code, as a call through `self` is, so a call the rules deny means the getter does not run.
-					const callDecision = accessorReader?.currentWrapper
-						? readGateDecision(wrapper, memberPath, accessorReader, kept, null, null, "call")
-						: readGateDecision(wrapper, memberPath, undefined, kept, null, null, "call");
-					if (!callDecision.allowed)
-						throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: callDecision.caller, target: segmentsOf(memberPath) });
 				}
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0)

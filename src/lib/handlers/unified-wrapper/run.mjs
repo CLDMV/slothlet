@@ -165,6 +165,7 @@ let trustedRootOwn,
 	selfView,
 	builtinBehind,
 	selfDataView,
+	markGetterCopy,
 	standsForSameValue,
 	isApiNode,
 	inheritedAtStart,
@@ -303,14 +304,14 @@ function takeRunWrite(node, prop) {
  * @returns {*} What it returned.
  * @internal
  */
-function runViewAccessor(accessor, half, receiver, args, attribute = true) {
+function runViewAccessor(accessor, half, receiver, args, attribute = true, key = undefined) {
 	const slothlet = accessor.wrapper.____slothlet;
 	// An accessor is code of its own, not the view reading through a node (#936), and the code in it makes its own decision on
 	// any view it touches (#1277).
 	return asUserCode(slothlet, () =>
 		slothlet._borrowers !== 0
-			? treeBorrow.outside(() => accessor.wrapper.___runAccessor(half, receiver, args, attribute))
-			: accessor.wrapper.___runAccessor(half, receiver, args, attribute)
+			? treeBorrow.outside(() => accessor.wrapper.___runAccessor(half, receiver, args, attribute, key))
+			: accessor.wrapper.___runAccessor(half, receiver, args, attribute, key)
 	);
 }
 
@@ -809,7 +810,7 @@ function runGetterCopy(slothlet, prop, value) {
 	if (snap === null || snap === undefined || snap.closed) return value;
 	if (WeakSetMethods.has(runSelf.local, value)) return value;
 	const prototype = Reflect.getPrototypeOf(value);
-	return prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null ? ownCopy(snap, value) : value;
+	return prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null ? markGetterCopy(value, ownCopy(snap, value)) : value;
 }
 
 /**
@@ -4834,7 +4835,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return holder !== undefined && holder !== run ? runGetterCopy(slothlet, prop, value) : value;
 			}
 			const prototype = Reflect.getPrototypeOf(value);
-			return prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null ? ownCopy(snap, value) : value;
+			return prototype === Objects.prototype || prototype === Arrays.prototype || prototype === null ? markGetterCopy(value, ownCopy(snap, value)) : value;
 		};
 		/**
 		 * A generator object a call returned, as the run is handed it (#936): a generator of the same kind and prototype whose
@@ -5084,10 +5085,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// it answers is the run's own copy of it (#1143), so a write made through it stays in the run.
 			const accessor = atInstanceRoot ? null : viewAccessor(real, prop);
 			if (accessor !== null) {
-				const gate = nodeWrapperOf(real);
-				if (gate) enforceRead(gate, prop, undefined);
 				return typeof accessor.get === "function"
-					? handOut(prop, getterCopy(prop, runViewAccessor(accessor, accessor.get, receiver, [])), local)
+					? handOut(prop, getterCopy(prop, runViewAccessor(accessor, accessor.get, receiver, [], true, prop)), local)
 					: undefined;
 			}
 			// What the instance changed since the run started reads as it was then. The read is made through the node all the
@@ -7074,6 +7073,7 @@ export function RunLayer(Base) {
 					selfView = methods.self.view;
 					builtinBehind = methods.views.builtinBehind;
 					selfDataView = methods.views.dataView;
+					markGetterCopy = methods.read.markGetterCopy;
 					standsForSameValue = methods.views.sameStandingValue;
 					isApiNode = methods.is.apiNode;
 					inheritedAtStart = methods.inherited.atStart;
