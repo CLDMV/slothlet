@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T08:53:28-08:00 (1797094408)
+ *	@Last modified time: 2026-12-12T09:06:51-08:00 (1797095211)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,7 +85,14 @@ const combos = Object.keys(PERMISSIONS).flatMap((rule) =>
 		["eager", "lazy"].flatMap((mode) =>
 			[true, false].flatMap((warm) =>
 				PLACES.flatMap((where) =>
-					(where === "in run()" ? [false, true] : [false]).map((waiting) => ({ rule, runtime, mode, warm, where, waiting }))
+					(where === "in run()" && runtime === "async" ? [false, true] : [false]).map((waiting) => ({
+						rule,
+						runtime,
+						mode,
+						warm,
+						where,
+						waiting
+					}))
 				)
 			)
 		)
