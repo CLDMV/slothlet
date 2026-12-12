@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T01:58:45-08:00 (1797069525)
+ *	@Last modified time: 2026-12-12T05:37:23-08:00 (1797082643)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -148,6 +148,8 @@ let trustedRootOwn,
 	FRAMEWORK_WRITES,
 	holdsDataKind,
 	assertOwnedWrite,
+	assertOwnedWriteAt,
+	enforceCallAtPath,
 	nodeWrapperOf,
 	nodeOpen,
 	readOnBehalf,
@@ -5102,7 +5104,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						gateShadow(prop, undefined);
 						return undefined;
 					}
-				} else if (held.accessor !== undefined && !holdsOwnMember(real, prop)) {
+				} else if (startAccessor(prop) !== undefined) {
 					// An accessor the node held then and the instance deleted since runs as it was then. A plain object it
 					// answers is the run's own copy of it (#1143), as one a getter still held answers.
 					const gate = nodeWrapperOf(real);
@@ -5344,7 +5346,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const accessor = viewAccessor(real, prop);
 				if (accessor !== null) {
 					if (typeof accessor.set !== "function") return false;
-					mayWriteSetter(prop);
+					mayWriteSetter(prop, payload);
 					runViewAccessor(accessor, accessor.set, view, [payload]);
 					return true;
 				}
@@ -5763,17 +5765,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * Whether the module running may write `prop` here, as a write to it is checked outside the run: a setter about to run
 		 * for a write on a receiver is a write to the member it belongs to.
 		 * @param {string|symbol} prop - The member.
+		 * @param {*} value - The value written.
 		 * @returns {void}
-		 * @throws {SlothletError} When the writer may not write it.
+		 * @throws {SlothletError} When the writer may not write it or call the node.
 		 */
-		const mayWriteSetter = (prop) => {
-			const node = real === undefined || atInstanceRoot ? null : nodeWrapperOf(instanceNodeOf(real));
-			if (node !== null) return assertOwnedWrite(node, prop);
-			const apiManager = slothlet.handlers.apiManager;
-			const at = typeof prop === "string" ? concatLists(parts, [prop]) : parts;
-			if (!apiManager.writeChecked(at)) return;
-			const writing = trustedRootOwn.writersOf(runningStore() ?? {});
-			for (let index = 0; index < writing.length; index++) if (writing[index]) apiManager.assertOwnedWrite(at, writing[index]);
+		const mayWriteSetter = (prop, value) => {
+			const gate = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+			const anchor = gate ?? rootGate(slothlet);
+			// The path is this view's own: a node not loaded yet is held by its parent's wrapper, whose path is another member's.
+			assertOwnedWriteAt(anchor, typeof prop === "string" ? concatLists(parts, [prop]) : parts);
+			if (parts.length !== 0) enforceCallAtPath(anchor, ArrayMethods.join(parts, "."), [value]);
 		};
 		/**
 		 * Run a setter on a receiver as a node's accessor runs: as the module it belongs to, with the call check the node makes.
@@ -5800,6 +5801,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (found !== undefined) return "value" in found ? undefined : { set: found.set };
 			}
 			return undefined;
+		};
+		/**
+		 * The accessor the node held when the run started and the instance has taken off it since: the view still reports it, and a
+		 * read of it runs its getter as it was then (see readMember).
+		 * @param {string|symbol} prop - The member.
+		 * @returns {{get: (Function|undefined), set: (Function|undefined)}|undefined} The accessor, or undefined.
+		 */
+		const startAccessor = (prop) => {
+			if (real === undefined || real === null) return undefined;
+			const version = snapshotOf();
+			const held = version === null ? undefined : MapMethods.get(version.members, prop);
+			return held !== undefined && held.accessor !== undefined && !holdsOwnMember(real, prop) ? held.accessor : undefined;
 		};
 		/**
 		 * What the node holds or inherits for `prop` as its module's own: the accessor found among the object's descriptors (a
@@ -5831,23 +5844,35 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// Only what the view answers from is the run's `self` delegating: the write on the receiver, and any code it runs (a
 			// setter, a trap of the receiver), is the receiver's own business and meets the views it touches for itself.
 			const held = Reflect.getOwnPropertyDescriptor(view, prop);
-			// A member this run neither defined nor deleted is the outer run's to answer, as the outer view answers its own write on
-			// a receiver: the setter it finds runs there as for this run, which the outer view's call check and write check meet.
-			if (real !== undefined && WeakMapMethods.has(RUN_OF_VIEW, real) && own(prop) === undefined)
+			// What this run sees at the member is what a plain read of it uses: what the run defined or deleted there (`own`), and the
+			// prototype it gave the node (`given`), which a member the node does not hold itself is read from.
+			const entry = own(prop);
+			const gave = given();
+			// A member this run neither defined nor deleted, under a prototype it did not give, is the outer run's to answer, as the
+			// outer view answers its own write on a receiver: the setter it finds runs there as for this run, which the outer view's
+			// call check and write check meet. A node this run closed is this run's to answer.
+			if (real !== undefined && WeakMapMethods.has(RUN_OF_VIEW, real) && entry === undefined && gave === null && !closed())
 				return asUserCode(slothlet, () => forwardedTo(real, () => Reflect.set(real, prop, value, receiver)));
 			if (held === undefined) {
-				const node = nodeHolds(prop);
+				// The run deleted the member, or gave the node a prototype the member is read from: what the node holds at it is not
+				// what the run sees, so the language looks it up along the prototype the view reports.
+				const apart =
+					entry?.op === "delete" ||
+					(gave !== null && (real === undefined || real === null || Reflect.getOwnPropertyDescriptor(real, prop) === undefined));
+				const from = Reflect.getPrototypeOf(view);
+				if (apart && gave !== null)
+					return asUserCode(slothlet, () => Reflect.set(from === null ? NO_MEMBER_HOLDER : from, prop, value, receiver));
+				const node = apart ? null : nodeHolds(prop);
 				if (node !== null) {
 					if (typeof node.set !== "function") return false;
-					mayWriteSetter(prop);
+					mayWriteSetter(prop, value);
 					runViewAccessor(node, node.set, receiver, [value]);
 					return true;
 				}
-				const from = Reflect.getPrototypeOf(view);
 				const inherited = from === null ? undefined : inheritedAccessor(from, prop);
 				if (inherited !== undefined) {
 					if (typeof inherited.set !== "function") return false;
-					mayWriteSetter(prop);
+					mayWriteSetter(prop, value);
 					runSetter(inherited.set, receiver, value);
 					return true;
 				}
@@ -5858,20 +5883,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (typeof held.set !== "function") return false;
 			if (forked()) return asUserCode(slothlet, () => Reflect.set(current(), prop, value, receiver));
 			// An accessor the run defined is the run's own, which the node holds nothing of: its setter runs on the receiver.
-			const mine = own(prop);
-			if (mine !== undefined && mine.op === "define" && !("value" in mine.descriptor)) {
-				mayWriteSetter(prop);
+			if (entry !== undefined && entry.op === "define" && !("value" in entry.descriptor)) {
+				mayWriteSetter(prop, value);
 				runSetter(held.set, receiver, value);
+				return true;
+			}
+			// An accessor the node held when the run started and the instance has taken off since is still what the view reports: its
+			// setter runs, as it was then.
+			const started = atInstanceRoot ? undefined : startAccessor(prop);
+			if (started !== undefined) {
+				if (typeof started.set !== "function") return false;
+				mayWriteSetter(prop, value);
+				runSetter(started.set, receiver, value);
 				return true;
 			}
 			const accessor = real === undefined || atInstanceRoot ? null : (viewAccessor(real, prop) ?? nodeHolds(prop));
 			if (accessor !== null && typeof accessor.set === "function") {
-				mayWriteSetter(prop);
+				mayWriteSetter(prop, value);
 				runViewAccessor(accessor, accessor.set, receiver, [value]);
 				return true;
 			}
 			if (real !== undefined) return asUserCode(slothlet, () => forwardedTo(real, () => Reflect.set(real, prop, value, receiver)));
-			mayWriteSetter(prop);
+			mayWriteSetter(prop, value);
 			runSetter(held.set, receiver, value);
 			return true;
 		};
@@ -6141,7 +6174,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									const held = MapMethods.get(version.members, prop);
 									if (held === undefined) {
 										if (holdsOwnMember(real, prop)) return undefined;
-									} else if (held.accessor !== undefined && !holdsOwnMember(real, prop)) {
+									} else if (startAccessor(prop) !== undefined) {
 										const { get, set, enumerable } = held.accessor;
 										return { __proto__: null, get, set, enumerable, configurable: true };
 									} else if (!held.live) {
@@ -7024,6 +7057,8 @@ export function RunLayer(Base) {
 					nodeWrapperOf = methods.node.wrapperOf;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
+					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
+					enforceCallAtPath = methods.rules.enforceCallAtPath;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
 					hasOwn = methods.has.own;
