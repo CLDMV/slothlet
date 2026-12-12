@@ -251,7 +251,11 @@ function mayWritePath(slothlet, writer, parts) {
  */
 const runShared = {
 	__proto__: null,
-	RUN_WRITE: null
+	RUN_WRITE: null,
+	// Whether a run's kept changes are being carried into the tree built for it (see carryRunChanges and
+	// `run.adopted`): the carry is the tree's own write, so nothing of it is made on the root proxy's target, which
+	// the instance's print and members answer by.
+	CARRYING: false
 };
 
 /**
@@ -1524,7 +1528,16 @@ function carryRunChanges(slothlet, record, kind, asBuild, fromStart) {
 	if (carried === null || carried.length === 0) return;
 	let merged = carried;
 	for (let index = 0; index < outer.length; index++) merged = mergeChanges(merged, outer[index]);
-	asBuild(() => asRunView(() => slothlet.handlers.apiManager.carryRunWrites(merged)));
+	asBuild(() =>
+		asRunView(() => {
+			runShared.CARRYING = true;
+			try {
+				slothlet.handlers.apiManager.carryRunWrites(merged);
+			} finally {
+				runShared.CARRYING = false;
+			}
+		})
+	);
 }
 
 /**
@@ -6774,8 +6787,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// What the run kept is the run's: written through the root as the run's views write, never as the host's.
 			asBuild(() =>
 				asRunView(() => {
-					if (merged.length !== 0) slothlet.handlers.apiManager.carryRunWrites(merged);
-					for (let index = 0; index < nsLogs.length; index++) carryFrameworkWrites(nsLogs[index]);
+					runShared.CARRYING = true;
+					try {
+						if (merged.length !== 0) slothlet.handlers.apiManager.carryRunWrites(merged);
+						for (let index = 0; index < nsLogs.length; index++) carryFrameworkWrites(nsLogs[index]);
+					} finally {
+						runShared.CARRYING = false;
+					}
 				})
 			);
 		}

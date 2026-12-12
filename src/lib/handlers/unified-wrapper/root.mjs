@@ -79,6 +79,7 @@ let trustedRootOwn,
 	selfRootView,
 	takeRunWrite,
 	runningRecord,
+	runShared,
 	hostOnInstance,
 	hostChange,
 	hostFront,
@@ -929,7 +930,7 @@ function rootDefine(slothlet, target, prop, descriptor) {
 		// api, the print keeps its members and lists it with its value, and the framework's own hook stays for the print.
 		// A definition one of a run's views is making goes into the run's record (see below) — never onto the target,
 		// which the instance's print answers by.
-		if (viewRunRecord(slothlet) === null && (!("value" in descriptor) || typeof descriptor.value === "function"))
+		if (!runShared.CARRYING && viewRunRecord(slothlet) === null && (!("value" in descriptor) || typeof descriptor.value === "function"))
 			return Reflect.defineProperty(target, prop, descriptor);
 	}
 	if (!rootTakesKey(target, prop)) return false;
@@ -957,7 +958,7 @@ function rootDefine(slothlet, target, prop, descriptor) {
 		// answer with: it is an ordinary symbol member, and the print keeps its members and lists it.
 		// A definition one of a run's views is making is kept by the run's record alone: the target, which the
 		// instance's print answers by, takes nothing of the run's (#1380).
-		if (viewRunRecord(slothlet) === null && prop === util.inspect.custom && inspectHookIsFunction(held))
+		if (!runShared.CARRYING && viewRunRecord(slothlet) === null && prop === util.inspect.custom && inspectHookIsFunction(held))
 			Reflect.defineProperty(target, prop, { __proto__: null, ...held });
 		return true;
 	}
@@ -996,7 +997,13 @@ function rootAssign(slothlet, target, prop, value) {
 	// a function is no hook for Node to answer with: it is an ordinary symbol member, and the print keeps its members
 	// and lists it. A write one of a run's views is making is kept by the run's record alone: the target, which the
 	// instance's print answers by, takes nothing of the run's (#1380).
-	if (viewRunRecord(slothlet) === null && prop === util.inspect.custom && Reflect.isExtensible(target) && typeof stored === "function") {
+	if (
+		!runShared.CARRYING &&
+		viewRunRecord(slothlet) === null &&
+		prop === util.inspect.custom &&
+		Reflect.isExtensible(target) &&
+		typeof stored === "function"
+	) {
 		Reflect.defineProperty(target, prop, { __proto__: null, ...Reflect.getOwnPropertyDescriptor(api, prop) });
 	}
 	return true;
@@ -1337,7 +1344,7 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					noteRootWrite(slothlet, slothlet.api, prop, false);
 					// A removal one of a run's views is making takes the member off the run's record only: the target, which
 					// the instance's print and members answer by, keeps what it holds (#1380).
-					if (viewRunRecord(slothlet) !== null) return true;
+					if (viewRunRecord(slothlet) !== null || runShared.CARRYING) return true;
 					if (prop === util.inspect.custom) {
 						// A closed target keeps the hook that decides how it prints: the answer is what deleting from the
 						// target gives, never one the target contradicts. preventExtensions leaves the hook configurable,
@@ -1504,6 +1511,7 @@ export function RootLayer(Base) {
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
 					runningRecord = methods.run.runningRecord;
+					runShared = methods.run.shared;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					hostFront = methods.run.hostFront;
