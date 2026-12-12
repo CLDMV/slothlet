@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T13:01:14-08:00 (1796072474)
+ *	@Last modified time: 2026-12-10T23:36:22-08:00 (1796974582)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -139,6 +139,18 @@ describe.each(configs)("a reload keeps runtime writes > $name", ({ mode, runtime
 			expect(api.holder.deep.inner.planted).toBe(1);
 			expect(api.holder.planted).toBe("on-holder");
 		});
+	});
+
+	it("keeps a member defined at runtime across both reloads (#1291)", async () => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		await api.holder.deep.inner;
+		Object.defineProperty(api.holder.deep.inner, "defined", { value: 1, writable: true, enumerable: true, configurable: true });
+		await api.slothlet.api.reload("holder");
+		await api.holder.deep.inner;
+		expect("defined" in api.holder.deep.inner).toBe(true);
+		await api.slothlet.reload();
+		await api.holder.deep.inner;
+		expect("defined" in api.holder.deep.inner).toBe(true);
 	});
 
 	it("drops them on restart()", async () => {
