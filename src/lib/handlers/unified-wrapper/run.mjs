@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:30:54-08:00 (1797046254)
+ *	@Last modified time: 2026-12-11T21:15:42-08:00 (1797052542)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -321,13 +321,18 @@ function runViewAccessor(accessor, half, receiver, args, attribute = true) {
  * @private
  */
 function asUserCode(slothlet, fn) {
-	if (slothlet === null || slothlet === undefined || slothlet._viewRun === null) return fn();
+	if (slothlet === null || slothlet === undefined || (slothlet._viewRun === null && RUN_SELF_DELEGATION === 0)) return fn();
 	const previous = slothlet._viewRun;
+	// An access delegated to the run's `self` answers plainly for the views it reads through, not for the code it runs: a
+	// captured node that code touches is the run's again (see {@link runSelfAt}).
+	const delegation = RUN_SELF_DELEGATION;
 	slothlet._viewRun = null;
+	RUN_SELF_DELEGATION = 0;
 	try {
 		return fn();
 	} finally {
 		slothlet._viewRun = previous;
+		RUN_SELF_DELEGATION = delegation;
 	}
 }
 
@@ -5773,6 +5778,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if ("value" in held) return held.writable === true && Reflect.set(NO_MEMBER_HOLDER, prop, value, receiver);
 			if (typeof held.set !== "function") return false;
 			if (forked()) return Reflect.set(current(), prop, value, receiver);
+			// An accessor the run defined is the run's own, which the node holds nothing of: its setter runs on the receiver.
+			const mine = own(prop);
+			if (mine !== undefined && mine.op === "define" && !("value" in mine.descriptor)) {
+				asUserCode(slothlet, () => Reflect.apply(held.set, receiver, [value]));
+				return true;
+			}
 			const accessor = real === undefined || atInstanceRoot ? null : viewAccessor(real, prop);
 			if (accessor !== null && typeof accessor.set === "function") {
 				runViewAccessor(accessor, accessor.set, receiver, [value]);
