@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:24:36-08:00 (1796984676)
+ *	@Last modified time: 2026-12-11T18:46:05-08:00 (1797043565)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -122,5 +122,36 @@ describe.each(matrix)("a callable node's members print as plain JS prints them â
 		expect(util.inspect({ genf: api.genf }, { depth: 2 })).toBe(util.inspect({ genf }, { depth: 2 }));
 		// And at depth 0 the twin shows the bare label, so the api node does too.
 		expect(util.inspect({ af: api.af }, { depth: 0 })).toBe(util.inspect({ af }, { depth: 0 }));
+	});
+});
+
+/**
+ * The plain-JS reference for a function api root: a function of the root's kind, named as it is, carrying the root's
+ * listed members as its own. The members are the very values the root holds, so only the root's own render is compared.
+ * @param {object} root - The api root.
+ * @param {boolean} isAsync - Whether the root's function is async.
+ * @returns {Function} The plain function.
+ */
+function plainRoot(root, isAsync) {
+	const fn = isAsync ? async function root() {} : function root() {};
+	for (const key of Object.keys(root)) fn[key] = root[key];
+	return fn;
+}
+
+const ROOT_OPTIONS = [{}, { depth: 0 }, { depth: 1 }, { breakLength: 40 }, { compact: false }, { showHidden: true }, { colors: true }];
+
+describe.each(matrix)("a function api root prints as the same function does in plain JS â€” $mode, $runtime", ({ mode, runtime }) => {
+	it.each([
+		["fnroot", false],
+		["asyncroot", true]
+	])("the %s root renders on its own and nested as its plain twin does", async (fixture, isAsync) => {
+		api = await slothlet({ base: resolve("api_tests/api_test_api_root_integrity", fixture), mode, runtime, silent: true });
+		for (const member of ["data", "pnum", "tool"]) await api[member];
+		const twin = plainRoot(api, isAsync);
+		for (const options of ROOT_OPTIONS) {
+			expect(util.inspect(api, options)).toBe(util.inspect(twin, options));
+			// Nested one level down, the caller's depth carries into the root's members as it does into the twin's.
+			expect(util.inspect({ root: api }, options)).toBe(util.inspect({ root: twin }, options));
+		}
 	});
 });
