@@ -228,11 +228,12 @@ describe.each(matrix)("a function node whose members name a function's own keys 
 		expect(util.inspect(api.mark, { depth: null })).toBe("[Function: mark] { length: 9, name: 'mark.name', prototype: 'mark.prototype' }");
 	});
 
-	it("composes them as base did when only the label's own name is taken", async () => {
+	it("carries the member's name onto the label, as plain JS does", async () => {
 		api = await slothlet({ base: resolve("api_tests/api_test_function_name_member"), mode, runtime, silent: true });
 		await api.onlyname;
-		// A member named `name` shows as a member, and the label stays the function's own name (#1275).
-		expect(util.inspect(api.onlyname, { depth: null })).toBe("[Function: onlyname] { name: 'renamed' }");
+		// A member named `name` rides the form as plain JS carries it (#1346): the label follows the member,
+		// and the member shows beside it, where the composed render spent the caller's depth again.
+		expect(util.inspect(api.onlyname, { depth: null })).toBe("[Function: renamed] { name: 'renamed' }");
 	});
 });
 
