@@ -701,7 +701,15 @@ api.zz.count === 7; // true
 
 ## Changes Before a Node Loads
 
-In lazy mode, reading a member of a node that has not loaded yet hands back a stand-in for it until it loads. A change made through the stand-in is made on the node:
+In lazy mode, reading a member of a node that has not loaded yet hands back a stand-in for it until it loads. Reading the folder itself (`api.data`) or its `typeof` doesn't load it. Reading a member starts the load but doesn't wait for it, so that read still hands back the stand-in. Awaiting the node or calling into it waits for the load. The stand-in is a value, so `??`, `||` and `if` treat it as one, even when the loaded node has no such member. Await the node first when the code needs the real value:
+
+```javascript
+// api/data/obj2.mjs has no member `rg`
+api.data.obj2.rg ?? null; // the stand-in, not null: `data` hasn't finished loading
+(await api.data.obj2).rg ?? null; // null, as in eager mode
+```
+
+A change made through the stand-in is made on the node:
 
 - **Assigning, defining, or deleting a member, or setting the prototype**, is checked at once, by the same write rules and ownership checks a loaded node applies (see [PERMISSIONS.md](PERMISSIONS.md#write-permissions)), and refused there exactly as it would be in eager mode. A change that passes is made on the node when it loads, in the order the changes were made, as the code that made it and in the context it was made in (the `context.run()` data a setter reads), whoever's access loads the node. Any `await` of the node, or call through it, sees the change. A stand-in kept after its node has loaded makes the change at once.
 - **Freezing, sealing, or closing the node to extension** closes the stand-in at once, so a later change through it fails as it would on the closed object: an assignment to a frozen stand-in, or a new member defined on a closed one, is refused there and then. When the node loads it is closed the same way, after the changes made before the close, as the code that closed it and in the context it was closed in; if several stand-ins for the node were closed, the node ends up in the strongest state any of them reached.
