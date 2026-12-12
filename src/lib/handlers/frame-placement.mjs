@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T00:40:01-08:00 (1796805601)
+ *	@Last modified time: 2026-12-12T02:39:55-08:00 (1797071995)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5357,7 +5357,18 @@ function runningOutsideFlow(instanceID, owners, making = false) {
 	if (answer.own === undefined) answer = decide(runtime_captureFrames(FAR_FRAMES));
 	if (answer.own === true) return { outside: false, clean: answer.clean, found: answer.found };
 	// The leaf the code running is, read as code run while no call runs is read.
-	const definer = runtime_definerAt(runtime_captureFrames(24), instanceID);
+	const trace = { ranOut: false };
+	const near = runtime_captureFrames(24);
+	let definer = runtime_definerAt(near, instanceID, trace, false);
+	// A capture that ended before the walk could say (the module's frame lies past the frames of slothlet's own, or what
+	// places it does) is read further, as the frames above are: a stack read to the end says who the code is, and one
+	// that is cut off again stays as read.
+	if (near.truncated && trace.ranOut) {
+		const farTrace = { ranOut: false };
+		const far = runtime_captureFrames(FAR_FRAMES);
+		const further = runtime_definerAt(far, instanceID, farTrace, false);
+		if (!far.truncated || !farTrace.ranOut) definer = further;
+	}
 	return { outside: true, reader: definer?.wrapper?.____slothlet === slothlet ? definer.wrapper : null, begun: answer.begun === true };
 }
 
@@ -5415,10 +5426,14 @@ function runtime_siteCount(_error, callSites) {
  * {@link frameDefiner}).
  * @param {Iterable<object> & {truncated: boolean}} frames - The frames.
  * @param {string|null} running - The instance whose flow is running, when something names one.
+ * @param {{ranOut: boolean}|null} [trace=null] - Told `ranOut` when the capture ended before the walk could say: it went
+ *   past the last frame with nothing decided, or placing the code on its leaf needed frames past the last one.
+ * @param {boolean} [withCallers=true] - Whether to work out the definer's `callers`, which a caller that reads only the definer's
+ *   own leaf leaves out (the walk over the frames further out is the costly part).
  * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true}|null} The definer.
  * @private
  */
-function runtime_definerAt(frames, running) {
+function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 	let index = -1;
 	// The helper file of an instance the innermost code runs in, while the walk looks for the leaf that called it.
 	let helper = null;
@@ -5460,15 +5475,46 @@ function runtime_definerAt(frames, running) {
 			const imports = runtime_importsHelper(helper, leaves);
 			if (!imports) return runtime_checksPermissions(helper.slothlet) ? { unplaced: true } : { wrapper: leaves[0], callers: [] };
 		}
-		const narrowed = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, index));
+		const narrowed = runtime_narrowToLeaf(
+			leaves,
+			frame,
+			trace === null ? runtime_framesAfter(frames, index) : runtime_watchEnd(runtime_framesAfter(frames, index), trace)
+		);
 		// The leaves whose code is further out on the stack ran this code: with no call to say who the caller is,
 		// they are its callers, so a module running another's code from a timer of its own does not count as the host.
-		const callers = runtime_anyInstanceChecks()
-			? filterList(runtime_outerCallers(frames, index), (caller) => !ArrayMethods.includes(narrowed, caller))
-			: [];
+		const callers =
+			withCallers && runtime_anyInstanceChecks()
+				? filterList(runtime_outerCallers(frames, index), (caller) => !ArrayMethods.includes(narrowed, caller))
+				: [];
 		return narrowed.length === 1 ? { wrapper: narrowed[0], callers } : { leaves: narrowed, callers };
 	}
+	// The walk went past the last frame with nothing decided: a capture that ended says nothing of who the code is.
+	if (trace !== null) trace.ranOut = true;
 	return helper ? (runtime_leafOfHelper(helper) ?? null) : null;
+}
+
+/**
+ * Frames as they are, told when a walk reads past the last of them (see {@link runtime_definerAt}): the frames of a walk
+ * stepped with the functions taken at load, as {@link runtime_framesAfter} steps its own.
+ * @param {Iterable<object>} frames - The frames.
+ * @param {{ranOut: boolean}} trace - Set `ranOut` when the walk reaches the end.
+ * @returns {Iterable<object>} The same frames.
+ * @private
+ */
+function runtime_watchEnd(frames, trace) {
+	return generatorSteps(runtime_framesWatched(frames, trace));
+}
+
+/**
+ * The frames of a walk, then the mark that the walk reached their end (see {@link runtime_watchEnd}).
+ * @param {Iterable<object>} frames - The frames.
+ * @param {{ranOut: boolean}} trace - Set `ranOut` when the walk reaches the end.
+ * @returns {Generator<object>} The frames.
+ * @private
+ */
+function* runtime_framesWatched(frames, trace) {
+	for (const frame of framesOf(frames)) yield frame;
+	trace.ranOut = true;
 }
 
 /**
