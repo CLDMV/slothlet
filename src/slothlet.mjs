@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T01:32:26-08:00 (1796895146)
+ *	@Last modified time: 2026-12-11T18:09:14-08:00 (1797041354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3357,8 +3357,15 @@ class Slothlet {
 			// What the run changed before it had a tree is written into the new one, as that tree's build: what a
 			// full-isolation run's `self` kept so far (it reads and writes that tree from now on, see `makeRunSelf` in
 			// handlers/unified-wrapper/run), and, for a tree copied as of the run's start, what the run's changes made on
-			// the instance since (#1129).
-			carryRunChanges(this, holder, kind, (write) => runInReloadBuild(this, { copyOf: this, next }, write), asOf !== null);
+			// the instance since (#1129) — or on the tree another run owns, for a copy carried as of the nested run's start
+			// on it, which leaves them out as well (#1281).
+			carryRunChanges(
+				this,
+				holder,
+				kind,
+				(write) => runInReloadBuild(this, { copyOf: this, next }, write),
+				asOf !== null || outer !== null
+			);
 			if (kept !== null && holder.replaced !== kept) {
 				if (holder.replaced) {
 					const left = holder.replaced;
