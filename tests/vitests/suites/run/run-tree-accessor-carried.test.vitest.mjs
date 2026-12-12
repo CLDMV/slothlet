@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:42:16-08:00 (1797043336)
+ *	@Last modified time: 2026-12-11T19:07:41-08:00 (1797044861)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -104,9 +104,10 @@ describe.each(CONFIGS)("a run's tree holds an accessor a node held as the run st
 	 * `changed` is set, so the fork carries `data` from the run-start version of it.
 	 * @param {boolean} changed - Whether the instance changes `data` after the run started.
 	 * @param {Function} fn - Called with the run's view once its tree is forked.
+	 * @param {Function} [touch] - The instance's change, made after the run started when `changed` is set.
 	 * @returns {Promise<*>} What `fn` returns.
 	 */
-	async function forked(changed, fn) {
+	async function forked(changed, fn, touch = () => (api.data.later = 1)) {
 		let started;
 		const startedP = new Promise((resolve) => (started = resolve));
 		let release;
@@ -118,7 +119,7 @@ describe.each(CONFIGS)("a run's tree holds an accessor a node held as the run st
 			return fn(view);
 		});
 		await startedP;
-		if (changed) api.data.later = 1;
+		if (changed) touch();
 		release();
 		return runP;
 	}
@@ -137,6 +138,30 @@ describe.each(CONFIGS)("a run's tree holds an accessor a node held as the run st
 				return [first, view.data.hg, typeof descriptor?.get, "hg" in view.data];
 			});
 			expect(seen).toEqual([1, 2, "function", true]);
+		});
+
+		it(`a getter the host defined reads the run's node as \`this\` in a run's tree (instance changed the node after the start: ${changed})`, async () => {
+			await load();
+			await api.data;
+			// Plain JS: a getter runs with the object it is read from as `this`, so in the run it reads the run's `n`.
+			Object.defineProperty(api.data.cfg, "twice", {
+				get() {
+					return this.n * 2;
+				},
+				configurable: true,
+				enumerable: true
+			});
+			const seen = await forked(
+				changed,
+				(view) => {
+					view.data.cfg.n = 5;
+					return view.data.cfg.twice;
+				},
+				() => (api.data.cfg.later = 1)
+			);
+			expect(seen).toBe(10);
+			// The run's write stays in it: the instance's node, read once the run is over, holds its own `n`.
+			expect([api.data.cfg.n, api.data.cfg.twice]).toEqual([1, 2]);
 		});
 
 		it(`a getter on a node the host gave the api reads live in a run's tree (instance changed the node after the start: ${changed})`, async () => {
