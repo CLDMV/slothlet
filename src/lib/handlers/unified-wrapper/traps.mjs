@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:22:34-08:00 (1796984554)
+ *	@Last modified time: 2026-12-11T18:37:28-08:00 (1797043048)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1850,9 +1850,17 @@ export function TrapsLayer(Base) {
 						// An unmaterialized lazy wrapper is thenable the same way its waiting proxies are: `await`
 						// means "load now". Resolving with the proxy itself keeps the awaited value identical to
 						// every later access, so enumeration cannot race a fire-and-forget materialization and
-						// answer with a partial surface. A materialized wrapper stays non-thenable, so awaits on
-						// settled values remain pass-throughs rather than re-entrant loads.
-						if (wrapperInternal.mode === "lazy" && !wrapperInternal.state.materialized) {
+						// answer with a partial surface. A loaded wrapper that holds a primitive, or the file's
+						// `null` or `undefined`, stays thenable the same way (#797, #1059): a reference kept before
+						// the folder loads awaits the value its folder holds, not the node (#1247), as eager does,
+						// where the reference is the value from the start. A loaded wrapper holding anything else
+						// stays non-thenable, so awaits on settled values remain pass-throughs rather than
+						// re-entrant loads.
+						if (
+							wrapperInternal.mode === "lazy" &&
+							(!wrapperInternal.state.materialized ||
+								((nodePrimitive(wrapper) !== NO_NODE_PRIMITIVE || wrapper.___holdsNullish()) && !hasOwn(wrapper, "then")))
+						) {
 							// A node that loads as a primitive, or as a file's `null` or `undefined`, resolves with the value, as an
 							// `await` of the value does, and is a read of the node for whoever awaits it (#797, #1059).
 							const pinned = pinReader(wrapper, access);
