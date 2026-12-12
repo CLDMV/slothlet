@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:46-08:00 (1795869166)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -62,7 +62,14 @@ describe.each(CONFIGS)("writing is never easier than accessing — $mode / $runt
 	 * @returns {Promise<object>} The composed api.
 	 */
 	async function load(permissions) {
-		api = await slothlet({ base: BASE, mode, runtime, silent: true, ...(permissions === undefined ? {} : { permissions }) });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			...(permissions === undefined ? {} : { permissions })
+		});
 		await api.slothlet.api.add("p", path.join(FIXTURE, "a"), { id: "A" });
 		await api.slothlet.api.add("p", path.join(FIXTURE, "b"), { id: "B" });
 		return api;
