@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
+ *	@Last modified time: 2026-12-11T21:15:42-08:00 (1797052542)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1065,6 +1065,8 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 		FunctionMethods.call(own.set, receiver, value);
 		return true;
 	}
+	// The node's own store is no measure of a data member it holds: what the node reports decides whether it takes a write.
+	if (own !== undefined && !reportsWritable(wrapper, prop)) return false;
 	const impl = internal.impl;
 	// A run's view of the object the node holds (a node of a run's own tree) is the framework's: the write goes through
 	// it to the object it reads, which lands it on the receiver.
