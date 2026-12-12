@@ -6145,6 +6145,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								if (copyAnswers(copy, prop)) {
 									const held = Reflect.getOwnPropertyDescriptor(copy, prop);
 									if (held === undefined) return undefined;
+									// An accessor on the copy is described as it is defined: a descriptor has no `value` beside a getter.
+									if (!("value" in held)) return { __proto__: null, ...held, configurable: true };
 									return { __proto__: null, ...held, value: readMember(prop, view), configurable: true };
 								}
 								const entry = own(prop);
