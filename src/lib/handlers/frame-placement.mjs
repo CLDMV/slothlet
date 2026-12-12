@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T02:39:55-08:00 (1797071995)
+ *	@Last modified time: 2026-12-12T08:53:28-08:00 (1797094408)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5204,8 +5204,18 @@ function runtime_leavesAtLocation(path, line, running = null, location = null, f
  * @internal
  */
 function frameDefiner(running = null) {
-	const frames = runtime_captureFrames(24);
-	return runtime_holdDetachedJob(runtime_definerAt(frames, running), frames);
+	const trace = { ranOut: false };
+	const near = runtime_captureFrames(24);
+	const definer = runtime_holdDetachedJob(runtime_definerAt(near, running, trace), near);
+	// A capture that ended before the walk could say (the module's frame lies past the frames of slothlet's own, as it does
+	// under the run of a run) is read further: a stack read to the end says who the code is, and one cut off again stays as read.
+	if (near.truncated && trace.ranOut) {
+		const farTrace = { ranOut: false };
+		const far = runtime_captureFrames(FAR_FRAMES);
+		const further = runtime_holdDetachedJob(runtime_definerAt(far, running, farTrace), far);
+		if (!far.truncated || !farTrace.ranOut) return further;
+	}
+	return definer;
 }
 
 /**
