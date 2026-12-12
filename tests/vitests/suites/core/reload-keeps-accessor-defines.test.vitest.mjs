@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T08:53:40-08:00 (1797094420)
+ *	@Last modified time: 2026-12-12T09:05:27-08:00 (1797095127)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -248,7 +248,10 @@ describe.each(configs)("a runtime accessor definition is kept across reloads —
 		expect(afterPath._v).toBe(9);
 		await api.slothlet.reload();
 		const afterFull = await api.holder.deep;
-		expectKeptAs(afterFull, "ro", heldRo, undefined);
+		// The set-only accessor's write is a runtime write the reload keeps, so the get-only accessor answers what
+		// `_v` holds now, as plain JS's would.
+		expect(afterFull._v).toBe(9);
+		expectKeptAs(afterFull, "ro", heldRo, 9);
 		afterFull.wo = 11;
 		expect(afterFull._v).toBe(11);
 		expectKeptAs(afterFull, "wo", heldWo, undefined);
