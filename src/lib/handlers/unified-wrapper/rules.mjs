@@ -2721,7 +2721,8 @@ export function RulesLayer(Base) {
 				else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				// A rule on the getter's own member protects what it returns: the read at the member's own path is answered as
 				// the read gate answers it, before the module's code runs, so nothing the getter would return is reached.
-				if (key !== undefined) {
+				// Held when the permission system is on, as every read gate is (one disabled answers nothing to refuse).
+				if (key !== undefined && wrapper.____slothlet.handlers?.permissionManager?.isEnabled()) {
 					const memberPath = memberPathOf(wrapper, key);
 					const decision = accessorReader?.currentWrapper
 						? readGateDecision(wrapper, memberPath, accessorReader, kept)

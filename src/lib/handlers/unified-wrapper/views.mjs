@@ -1615,7 +1615,8 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 	// of it, list or describe it, call or construct it — is what the read gate at that path answers (see GETTER_RESULTS
 	// in `rules`). Null for every other member view, whose own path's rules answer.
 	const getterGate = (prop, operation = "read") => {
-		if (record.holder === null) return null;
+		// Held when the permission system is on, as every read gate is (one disabled answers nothing to refuse).
+		if (record.holder === null || !slothlet.handlers?.permissionManager?.isEnabled()) return null;
 		const path = typeof prop === "string" ? `${ArrayMethods.join(baseParts(), ".")}.${prop}` : ArrayMethods.join(baseParts(), ".");
 		return readGateDecision(record.holder, path, undefined, null, null, null, operation);
 	};
