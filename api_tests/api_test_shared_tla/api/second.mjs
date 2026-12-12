@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T07:12:52-08:00 (1796569972)
+ *	@Last modified time: 2026-12-11T21:28:16-08:00 (1797053296)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  * bodies too, the plain one in its callback's synchronous run.
  * @module api_test_shared_tla.api.second
  */
+import "../lib/arrived.mjs";
 import "../lib/shared.mjs";
 import { self } from "@cldmv/slothlet/runtime";
 
