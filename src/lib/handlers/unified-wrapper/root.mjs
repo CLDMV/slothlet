@@ -798,16 +798,30 @@ function rootInspectShown(slothlet, args) {
 	const reader = selfModuleReader(slothlet);
 	const root = reader ? selfRootView(slothlet, reader) : slothlet.boundApi;
 	const shown = {};
+	const shownMember = (key, member) => {
+		// A member that is the root itself (`tool.me = tool`, #1060) is shown as the root it is: the render has it in
+		// its seen-set already, so it marks the repeat, as plain JS shows it, and an ask of the root again is answered
+		// from the cache (#1275) — where the members object itself would be held by the form that carries it, and no
+		// ask would ever compare equal to the last.
+		const isRoot = member === root || member === slothlet.boundApi;
+		return isRoot ? root : reader ? rootMemberShown(member, args, slothlet) : member;
+	};
 	for (let ofIndex = 0, ofList = Objects.keys(root); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		try {
-			const member = root[key];
-			// A member that is the root itself (`tool.me = tool`, #1060) is shown as the root it is: the render has it in
-			// its seen-set already, so it marks the repeat, as plain JS shows it, and an ask of the root again is answered
-			// from the cache (#1275) — where the members object itself would be held by the form that carries it, and no
-			// ask would ever compare equal to the last.
-			const isRoot = member === root || member === slothlet.boundApi;
-			shown[key] = isRoot ? root : reader ? rootMemberShown(member, args, slothlet) : member;
+			shown[key] = shownMember(key, root[key]);
+		} catch (error) {
+			if (error?.code !== "PERMISSION_DENIED") throw error;
+		}
+	}
+	// A symbol member the root holds that a plain object would print — an own enumerable one, a value that is not a
+	// function for the display hook among them — is shown beside the members, as plain JS prints it.
+	for (let ofIndex = 0, ofList = Objects.getOwnPropertySymbols(root); ofIndex < ofList.length; ofIndex++) {
+		const key = ofList[ofIndex];
+		const held = Reflect.getOwnPropertyDescriptor(root, key);
+		if (!held?.enumerable) continue;
+		try {
+			shown[key] = shownMember(key, root[key]);
 		} catch (error) {
 			if (error?.code !== "PERMISSION_DENIED") throw error;
 		}
@@ -909,7 +923,9 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	if (!hasOwn(api, prop) && hasOwn(target, prop)) {
 		const runSink = takeRunWrite(slothlet.boundApi, prop);
 		if (runSink !== null) return runSink({ op: "define", descriptor });
-		return Reflect.defineProperty(target, prop, descriptor);
+		// A value that is not a function is an ordinary symbol member, as a plain object holds one: it is defined on the
+		// api, the print keeps its members and lists it with its value, and the framework's own hook stays for the print.
+		if (!("value" in descriptor) || typeof descriptor.value === "function") return Reflect.defineProperty(target, prop, descriptor);
 	}
 	if (!rootTakesKey(target, prop)) return false;
 	// An object or function defined on the root is held as a node, as one assigned to it is, unless the definition fixes
@@ -932,8 +948,9 @@ function rootDefine(slothlet, target, prop, descriptor) {
 		// The display hook the api holds is planted on the target too, so `util.inspect` answers with it (#1381):
 		// the definition on the api alone left the framework's own hook standing on the target, which Node reads
 		// first — and, after a hook was written, the defined one was ignored as well. The delete plants the
-		// framework's hook again when the api's goes (#1342).
-		if (prop === util.inspect.custom) Reflect.defineProperty(target, prop, { __proto__: null, ...held });
+		// framework's hook again when the api's goes (#1342). A value that is not a function is no hook for Node to
+		// answer with: it is an ordinary symbol member, and the print keeps its members and lists it.
+		if (prop === util.inspect.custom && inspectHookIsFunction(held)) Reflect.defineProperty(target, prop, { __proto__: null, ...held });
 		return true;
 	}
 	return Reflect.defineProperty(target, prop, rootShellDescriptor(held, slothlet, prop));
@@ -967,11 +984,24 @@ function rootAssign(slothlet, target, prop, value) {
 	noteRootWrite(slothlet, api, prop, true);
 	// A hook written on the root is planted on the target too, so `util.inspect` answers with it (#1381): the write
 	// on the api alone left the framework's own hook standing on the target, which Node reads first, and the written
-	// hook was ignored. The delete plants the framework's hook again when the api's goes (#1342).
-	if (prop === util.inspect.custom && Reflect.isExtensible(target)) {
+	// hook was ignored. The delete plants the framework's hook again when the api's goes (#1342). A value that is not
+	// a function is no hook for Node to answer with: it is an ordinary symbol member, and the print keeps its members
+	// and lists it.
+	if (prop === util.inspect.custom && Reflect.isExtensible(target) && typeof stored === "function") {
 		Reflect.defineProperty(target, prop, { __proto__: null, ...Reflect.getOwnPropertyDescriptor(api, prop) });
 	}
 	return true;
+}
+
+/**
+ * Whether what Node's `util.inspect` would read for the display hook is a function: a value that is not one is an
+ * ordinary symbol member the print lists, not the hook it answers with.
+ * @param {PropertyDescriptor} held - The descriptor the api holds.
+ * @returns {boolean} Whether the hook is a function.
+ * @private
+ */
+function inspectHookIsFunction(held) {
+	return "value" in held ? typeof held.value === "function" : typeof held.get === "function";
 }
 
 /**

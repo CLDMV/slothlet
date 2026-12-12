@@ -5330,7 +5330,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: op === "define"
 						? Reflect.defineProperty(target, prop, payload)
 						: Reflect.deleteProperty(target, prop);
-			if (forked()) return apply(current());
+			if (forked()) {
+				// The root the run's tree reads is the instance's own — its target is shared — so a change to the root is
+				// checked by the root as any change is, and kept by the run, never made on the instance.
+				if (atInstanceRoot)
+					return runWrite(
+						slothlet.boundApi,
+						prop,
+						(made) => keep(parts, prop, made),
+						() => apply(current())
+					);
+				return apply(current());
+			}
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) return apply(real);
 			// A setter the module's object holds runs with the view as `this`, so what it writes stays in the run.
