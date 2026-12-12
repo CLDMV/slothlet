@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
+ *	@Last modified time: 2026-12-11T17:51:18-08:00 (1797040278)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -971,7 +971,7 @@ export function MaterializeLayer(Base) {
 
 				// The old proxy stays registered for this wrapper (resolveWrapper keeps working on a held
 				// reference) and forwards everything to whichever proxy is current.
-				forwardHandlerTo(oldTraps, () => internal.proxy);
+				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
 				wrapper.___replaceInParent(oldProxy, newProxy);
 			}
 
@@ -1023,7 +1023,7 @@ export function MaterializeLayer(Base) {
 					internal.proxyTraps = traps;
 				}
 				internal.settledFrom = { ...lazy, settledProxy: newProxy, settledTraps: traps };
-				forwardHandlerTo(oldTraps, () => internal.proxy);
+				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
 				wrapper.___replaceInParent(oldProxy, newProxy);
 			}
 
@@ -1051,7 +1051,7 @@ export function MaterializeLayer(Base) {
 				internal.settledFrom = null;
 				if (settled === null) return;
 				Objects.assign(settled.traps, settled.ownTraps);
-				forwardHandlerTo(settled.settledTraps, () => internal.proxy);
+				forwardHandlerTo(settled.settledTraps, () => internal.proxy, wrapper);
 				internal.proxy = settled.proxy;
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;

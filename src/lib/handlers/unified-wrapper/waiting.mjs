@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T05:19:18-08:00 (1796908758)
+ *	@Last modified time: 2026-12-11T17:51:18-08:00 (1797040278)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -411,21 +411,19 @@ function resyncStaleTarget(live, target) {
 }
 
 /**
- * The documented not-callable refusal a forwarded call or construction answers when the node it reaches is not
- * callable (#1303): a reference that keeps the stand-in's callable form was told the path is callable, and learns
- * through the documented error that it is not — the same answer the node's own call and construction give — instead
- * of the language's raw one from applying a non-function.
- * @param {object|Function} live - The node the operation forwards to.
+ * What a forwarded call or construction answers when the node it reaches is not callable (#1303): the engine's
+ * TypeError eager's node answers for the same operation (`api.ns()`, `new api.ns()`), with eager's message for the
+ * node's path and no code. Lazy answers what eager answers once loaded; the reference keeps the stand-in's callable
+ * form only because a proxy's target cannot change, so the language's raw message from applying a non-function
+ * (`Function.prototype.apply was called on #<Object>`) never leaks out of the forwarding.
+ * @param {Function} nameOf - Returns the node's expression from the api root (`"api.ns"`).
+ * @param {boolean} construct - Whether the operation is a construction.
  * @returns {never} Nothing: it always throws.
- * @throws {SlothletError} `API_PATH_NOT_CALLABLE`.
+ * @throws {TypeError} `<expression> is not a function` or `<expression> is not a constructor`.
  * @private
  */
-function throwForwardNotCallable(live) {
-	const wrapper = resolveWrapper(live);
-	throw new (wrapper !== null ? wrapper.____slothlet.SlothletError : TypeError)("API_PATH_NOT_CALLABLE", {
-		path: segmentsOf(wrapper !== null ? wrapper.____slothletInternal.apiPath : ""),
-		received: typeof live
-	});
+function throwForwardNotCallable(nameOf, construct) {
+	throw new TypeError(nameOf() + (construct ? " is not a constructor" : " is not a function"));
 }
 
 /**
@@ -483,14 +481,13 @@ const RESTART_FORWARD_TRAPS = {
 		const descriptor = Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
 		return descriptor ? { __proto__: null, ...descriptor, configurable: true } : undefined;
 	},
-	// A call or a construction the reference makes of a node that is not callable (#1303) is the documented
-	// not-callable refusal, as the node's own call and construction answer it: the reference keeps the stand-in's
-	// callable form, so the caller was told the path is callable and learns through the documented error that it is
-	// not, instead of the language's raw one from applying a non-function.
-	apply: (live, target, thisArg, args) =>
-		typeof live === "function" ? Reflect.apply(live, liveThis(thisArg), args) : throwForwardNotCallable(live),
-	construct: (live, target, args, newTarget) =>
-		typeof live === "function" ? Reflect.construct(live, args, liveThis(newTarget)) : throwForwardNotCallable(live),
+	// A call or a construction the reference makes of a node that is not callable (#1303) answers what eager's node
+	// answers for it: the engine's TypeError, named for the node's path. The caller hands the node's name in where the
+	// proxy passes nothing (`apply` and `construct` take three arguments).
+	apply: (live, target, thisArg, args, nameOf) =>
+		typeof live === "function" ? Reflect.apply(live, liveThis(thisArg), args) : throwForwardNotCallable(nameOf, false),
+	construct: (live, target, args, newTarget, nameOf) =>
+		typeof live === "function" ? Reflect.construct(live, args, liveThis(newTarget)) : throwForwardNotCallable(nameOf, true),
 	getPrototypeOf: (live, target) =>
 		Reflect.isExtensible(target) ? Reflect.getPrototypeOf(NativeObject(live)) : Reflect.getPrototypeOf(target),
 	// A sealed stale target keeps the prototype it reports (proxy invariant); otherwise the live node takes it.
