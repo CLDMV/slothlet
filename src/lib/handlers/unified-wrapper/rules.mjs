@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T01:58:45-08:00 (1797069525)
+ *	@Last modified time: 2026-12-12T05:37:23-08:00 (1797082643)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -683,6 +683,31 @@ function assertOwnedWrite(wrapper, prop) {
 	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
 	if (typeof prop === "string") listPush(parts, prop);
 	assertOwnedWriteAt(wrapper, parts);
+}
+
+/**
+ * Refuse a call of the node at `targetPath` to the module executing now, as a call through `self` is checked, with the path
+ * the caller names: a view that stands at a path whose node has not loaded holds its parent's wrapper, whose own path is another
+ * member's. Nothing is checked while the permission system is off or when the executing code cannot be told.
+ *
+ * @param {object} wrapper - A wrapper of the instance.
+ * @param {string} targetPath - The node's api path.
+ * @param {Array<*>} args - The call's arguments.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when a caller may not call it.
+ * @private
+ */
+function enforceCallAtPath(wrapper, targetPath, args) {
+	const slothlet = wrapper.____slothlet;
+	const permissionManager = slothlet.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled()) return;
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	if (!identity || identity.unresolved) return;
+	for (let ofIndex = 0, ofList = concatLists([identity.currentWrapper], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
+		const caller = ofList[ofIndex];
+		if (caller)
+			enforceCallAs(wrapper, permissionManager, caller, targetPath, identity.context ?? null, { args, target: targetPath }, false);
+	}
 }
 
 /**
@@ -2275,6 +2300,9 @@ function receiverIsForeign(wrapper, receiver) {
 	);
 }
 
+/** The holder a write on a receiver is handed when nothing the node holds can answer it: it holds no member and inherits none. @type {object} @private */
+const NO_RECEIVER_HOLDER = Objects.freeze(Objects.create(null));
+
 /**
  * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
  * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
@@ -2383,7 +2411,20 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 					handedAccessKey = null;
 					handedAccess = null;
 					rulesShared.handedEntry = null;
-					return Reflect.set(NativeObject(wrapper.___resolveRestartTarget(propChain, false)), b, c, d);
+					// A reference the run's tree holds no node for (an object stored under a symbol key, or one the run removed) has nothing
+					// there to decide the write: it lands on the receiver as before, as a write on any object does.
+					let live;
+					try {
+						live = NativeObject(wrapper.___resolveRestartTarget(propChain, false));
+					} catch (error) {
+						if (error?.code !== "RESTART_REFERENCE_UNRESOLVED") throw error;
+						return FunctionMethods.call(original, handler, a, b, c, d);
+					}
+					// A node that has not loaded in the run's tree answers by a stand-in, whose write is queued on the node whatever
+					// the receiver: the object takes the member as a data member of its own, and the node is left as it is.
+					const held = resolveWrapper(live);
+					if (held !== null && held.____slothletInternal.proxy !== live) return Reflect.set(NO_RECEIVER_HOLDER, b, c, d);
+					return Reflect.set(live, b, c, d);
 				}
 				return FunctionMethods.call(original, handler, a, b, c, d);
 			}
@@ -2504,6 +2545,7 @@ export function RulesLayer(Base) {
 					placingTrap,
 					assertOwnedWrite,
 					assertOwnedWriteAt,
+					enforceCallAtPath,
 					rulesShared,
 					takeCapturedAccess,
 					withKeptAccessorRead,
