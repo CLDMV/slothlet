@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T19:00:00-08:00 (1796958000)
+ *	@Last modified time: 2026-12-11T19:28:45-08:00 (1797046125)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,7 +42,6 @@ import {
 	concatLists,
 	FunctionMethods,
 	listPush,
-	Objects,
 	Processes,
 	PrototypeFunctions,
 	Reflect,
@@ -423,7 +422,15 @@ function enableAsyncResourcePatching() {
 		const belowRun = Below === Original && NODE_RUN_IN_ASYNC_SCOPE ? NODE_RUN_IN_ASYNC_SCOPE : Below.prototype.runInAsyncScope;
 		// The slots Node's methods read, from a resource made now, before any code of a module's can touch the class.
 		try {
-			const probe = new Below("slothlet-slots");
+			// Made through the innermost class of the chain that carries the scope runner (Node's own, when something has
+			// extended it), so that a subclass's constructor, which may count or log its resources, is not run for it.
+			let innermost = Below;
+			for (let depth = 0; depth < 64; depth++) {
+				const parent = Reflect.getPrototypeOf(innermost);
+				if (typeof parent !== "function" || typeof parent.prototype?.runInAsyncScope !== "function") break;
+				innermost = parent;
+			}
+			const probe = new innermost("slothlet-slots");
 			const keys = [];
 			const own = Reflect.ownKeys(probe);
 			for (let i = 0; i < own.length; i++) if (typeof own[i] === "symbol") listPush(keys, own[i]);
@@ -486,9 +493,9 @@ function enableAsyncResourcePatching() {
 		}
 		// This class's own scope runner, whatever the prototype holds later.
 		const runScope = AsyncResource.prototype.runInAsyncScope;
-		WeakSetMethods.add(GENUINE_METHODS, runScope);
+		if (typeof runScope === "function") WeakSetMethods.add(GENUINE_METHODS, runScope);
 		// `bind` is Node's own (read from the prototype chain): it reads `runInAsyncScope` from the resource, as Node's does.
-		WeakSetMethods.add(GENUINE_METHODS, AsyncResource.prototype.bind);
+		if (typeof AsyncResource.prototype.bind === "function") WeakSetMethods.add(GENUINE_METHODS, AsyncResource.prototype.bind);
 		return AsyncResource;
 	});
 	// ES modules read a builtin's exports through bindings Node refreshes on request.
