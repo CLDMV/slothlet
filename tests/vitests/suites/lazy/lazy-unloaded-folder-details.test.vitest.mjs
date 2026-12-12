@@ -265,6 +265,12 @@ const FOLDERS = [
 		base: FIXTURE,
 		mount: (fresh) => fresh.slothlet.api.add("plug", resolve(FIXTURE, "ns/inner")),
 		node: (fresh) => fresh.plug
+	},
+	{
+		name: "a subfolder of a folder mounted with api.add",
+		base: FIXTURE,
+		mount: (fresh) => fresh.slothlet.api.add("plug", resolve(FIXTURE, "ns")),
+		node: (fresh) => fresh.plug.inner
 	}
 ];
 const DELETIONS = [["name"], ["length"], ["name", "length"]];
