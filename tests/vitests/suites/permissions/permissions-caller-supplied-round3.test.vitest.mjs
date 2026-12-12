@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-11-28T04:32:21-08:00 (1795869141)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -177,10 +177,7 @@ describe.each(getMatrixConfigs())(
 				api = await slothlet({ ...config, base: path.join(DIR, "base"), permissions: { mode: "disabled" } });
 				const plain = shapeOf(name.split(".").reduce((node, key) => node[key], api.slothlet));
 				expect(read).toEqual(plain);
-				// api.slothlet is read-only and unfreezable for host and modules in every mode: the freeze
-				// and the prototype delete are refused for both alike; every read answers as before.
-				expect([read.deletePrototype, read.freeze]).toEqual([{ threw: "SlothletError" }, { threw: "SlothletError" }]);
-				expect(JSON.stringify({ ...read, deletePrototype: null, freeze: null })).not.toContain("threw");
+				expect(JSON.stringify(read)).not.toContain("threw");
 			}
 		);
 	}

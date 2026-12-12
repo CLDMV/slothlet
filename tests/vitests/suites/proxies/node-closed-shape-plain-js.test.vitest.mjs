@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-11-28T04:32:55-08:00 (1795869175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,7 +53,10 @@ const twin = (file) => import(`${pathToFileURL(join(FIXTURE, file)).href}?plain-
 
 /** Each node checked: how to reach it on the api, and the same value in plain JavaScript. */
 const NODES = {
-	// A folder node is api structure; closing it is refused, so it is not listed here.
+	folder: {
+		node: (api) => api.folder,
+		plain: async () => ({ alpha: (await twin("folder/alpha.mjs")).alpha, beta: (await twin("folder/beta.mjs")).beta })
+	},
 	member: { node: (api) => api.folder.alpha, plain: async () => (await twin("folder/alpha.mjs")).alpha },
 	valued: { node: (api) => api.valued, plain: async () => (await twin("valued/valued.mjs")).default },
 	inst: { node: (api) => api.inst, plain: async () => (await twin("inst.mjs")).default },

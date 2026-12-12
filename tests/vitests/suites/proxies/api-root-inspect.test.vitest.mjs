@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-12-11T02:24:36-08:00 (1796984676)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -118,10 +118,9 @@ describe.each(ROOTS)("util.inspect of the api root > %s", (root) => {
 			expect(shown.startsWith(LABEL[root] ? `${LABEL[root]} {` : "{")).toBe(true);
 		});
 
-		// The root cannot be frozen, so it prints as it did, after the refused attempt.
-		it("shows the root's members after a refused freeze", async () => {
+		it("shows a frozen root's members", async () => {
 			await build();
-			expect(() => Object.freeze(api)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
+			Object.freeze(api);
 			expect(util.inspect(api, { depth: 0 })).toBe(expected(api, LABEL[root]));
 		});
 	});

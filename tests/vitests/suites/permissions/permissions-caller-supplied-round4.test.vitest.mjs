@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-11-28T04:32:21-08:00 (1795869141)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -230,20 +230,16 @@ describe.each(getMatrixConfigs())(
 
 		it("a prototype set by the module is the function's", async () => {
 			await build();
-			// api.slothlet is read-only in every mode, "disabled" included.
-			await expect((async () => api.callee.shapes.reparent("context.scope"))()).rejects.toMatchObject({
-				code: "SLOTHLET_NAMESPACE_READ_ONLY"
-			});
-			expect((await api.callee.shapes.report("context.scope")).prototype).toBe("AsyncFunction");
+			expect(await api.callee.shapes.reparent("context.scope")).toBe(true);
+			expect(Object.getPrototypeOf(api.slothlet.context.scope)).toBe(Function.prototype);
+			expect((await api.callee.shapes.report("context.scope")).prototype).toBe("Function");
 		});
 
 		it("a member defined naming only its value is reported fixed, as on the function", async () => {
 			await build();
-			// A definition with `configurable` left out would be fixed on api.slothlet: refused as a closing.
-			await expect((async () => api.callee.shapes.define("context.scope", "extra"))()).rejects.toMatchObject({
-				code: "API_STRUCTURE_CLOSE_REFUSED"
-			});
-			expect(Object.hasOwn(api.slothlet.context.scope, "extra")).toBe(false);
+			const reported = await api.callee.shapes.define("context.scope", "extra");
+			expect(reported.member).toEqual({ configurable: false, writable: false, enumerable: false });
+			expect(reported).toEqual(describeFunction(api.slothlet.context.scope, "extra"));
 		});
 
 		it("a member the function holds fixed is reported fixed", async () => {
@@ -258,8 +254,7 @@ describe.each(getMatrixConfigs())(
 		])("%s by the host after the module read it, it reports as the host's", async (_label, fix) => {
 			await build();
 			await api.callee.shapes.keep("pin");
-			// The namespace cannot be closed, by the host either.
-			expect(() => fix(api.slothlet.pin)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
+			fix(api.slothlet.pin);
 			expect(await api.callee.shapes.report("pin")).toEqual(describeFunction(api.slothlet.pin));
 		});
 	}

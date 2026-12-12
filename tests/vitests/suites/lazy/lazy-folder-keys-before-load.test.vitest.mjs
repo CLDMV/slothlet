@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-12-11T18:58:32-08:00 (1797044312)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -898,29 +898,6 @@ describe.each(configs)(
 			expect(Object.getOwnPropertyDescriptor(api.ns.inner, "name")?.value).toBe(5);
 		});
 
-		/**
-		 * A definition that fixes a member of a folder is refused as closing api structure: at once for a loaded folder, and for
-		 * a folder under one that has not loaded by the load, which rejects with LAZY_WRITE_REFUSED and leaves the folder open.
-		 * @param {{pre?: Function, steps: Array<[string, object]>}} change - Writes made first, and the definitions made in order.
-		 * @returns {Promise<void>}
-		 */
-		const expectFixedDefinitionRefused = async ({ pre, steps }) => {
-			api = await slothlet({ base: ORDER_FIXTURE, runtime, silent: true, mode });
-			const sub = api.ns.sub;
-			pre?.(sub);
-			let answered = "queued";
-			try {
-				for (const [key, descriptor] of steps) Reflect.defineProperty(sub, key, descriptor);
-			} catch (error) {
-				answered = error.code;
-			}
-			if (mode === "lazy" && answered === "queued") {
-				await expect(Promise.resolve(sub)).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
-			} else expect(answered).toBe("API_STRUCTURE_CLOSE_REFUSED");
-			expect(Object.isExtensible(api.ns.sub)).toBe(true);
-			expect(Object.isFrozen(api.ns.sub)).toBe(false);
-		};
-
 		it("a member written and deleted before the load reads as nothing, as eager's does", async () => {
 			const options = { base: ORDER_FIXTURE, runtime, silent: true };
 			api = await slothlet({ ...options, mode });
@@ -965,17 +942,60 @@ describe.each(configs)(
 			expect(subListThrows).toBe(eagerSubListThrows);
 		});
 
-		it("a member a stand-in's reader wrote and defined fixed is described as the node will hold it (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({
-				pre: (sub) => {
-					sub.length = 6;
-				},
-				steps: [["length", { configurable: false }]]
-			});
+		it("a member a stand-in's reader wrote and defined fixed is described as the node will hold it", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			standIn.length = 6;
+			Reflect.defineProperty(standIn, "length", { configurable: false });
+			if (mode === "lazy") {
+				expect(api.slothlet.node(api.ns.sub).materialized).toBe(false);
+			}
+			// The definition fixed the member: the description carries the member's own attributes with the
+			// fix, as the loaded folder's does, and the engine throws nothing describing it.
+			const descriptor = Object.getOwnPropertyDescriptor(standIn, "length");
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerDescriptor;
+			try {
+				eagerApi.ns.sub.length = 6;
+				Reflect.defineProperty(eagerApi.ns.sub, "length", { configurable: false });
+				eagerDescriptor = Object.getOwnPropertyDescriptor(eagerApi.ns.sub, "length");
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(descriptor).toEqual(eagerDescriptor);
 		});
 
-		it("a member a stand-in's reader defined fixed takes no write after it and reads as the defined one (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({ steps: [["name", { value: "x", configurable: false, writable: true }]] });
+		it("a member a stand-in's reader defined fixed takes no write after it and reads as the defined one", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			Reflect.defineProperty(standIn, "name", { value: "x", configurable: false, writable: true });
+			let writeThrew = false;
+			try {
+				standIn.name = 8;
+			} catch {
+				writeThrew = true;
+			}
+			// The write is refused as the loaded folder's is, and the member reads as the defined one —
+			// described as the target holds it, which the proxy invariants require.
+			const descriptor = Object.getOwnPropertyDescriptor(standIn, "name");
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerWriteThrew = false;
+			let eagerDescriptor;
+			try {
+				Reflect.defineProperty(eagerApi.ns.sub, "name", { value: "x", configurable: false, writable: true });
+				try {
+					eagerApi.ns.sub.name = 8;
+				} catch {
+					eagerWriteThrew = true;
+				}
+				eagerDescriptor = Object.getOwnPropertyDescriptor(eagerApi.ns.sub, "name");
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(writeThrew).toBe(eagerWriteThrew);
+			expect(descriptor).toEqual(eagerDescriptor);
 		});
 
 		it("a member deleted whose name the wrapper answers for itself reads as the wrapper's own", async () => {
@@ -1010,64 +1030,384 @@ describe.each(configs)(
 			expect("length" in api.ns).toBe(eagerLengthIn);
 		});
 
-		it("a definition with data fields over an accessor member takes the definition's kind (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({
-				steps: [
-					["neu", { get: () => 1, configurable: true }],
-					["neu", { value: 2, configurable: false }]
-				]
-			});
+		it("a definition with data fields over an accessor member takes the definition's kind", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			Reflect.defineProperty(standIn, "neu", { get: () => 1, configurable: true });
+			let defined;
+			try {
+				Reflect.defineProperty(standIn, "neu", { value: 2, configurable: false });
+				defined = "ok";
+			} catch (error) {
+				defined = `THROWS ${error.message}`;
+			}
+			// The definition's kind decides: an accessor member redefined with data fields becomes the data
+			// member the definition names, completed the way defineProperty completes one — never a mix of
+			// accessor and data fields (#1249 review).
+			const descriptor = Object.getOwnPropertyDescriptor(standIn, "neu");
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerDefined;
+			let eagerDescriptor;
+			try {
+				const eagerStandIn = eagerApi.ns.sub;
+				Reflect.defineProperty(eagerStandIn, "neu", { get: () => 1, configurable: true });
+				try {
+					Reflect.defineProperty(eagerStandIn, "neu", { value: 2, configurable: false });
+					eagerDefined = "ok";
+				} catch (error) {
+					eagerDefined = `THROWS ${error.message}`;
+				}
+				eagerDescriptor = Object.getOwnPropertyDescriptor(eagerStandIn, "neu");
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(defined).toBe(eagerDefined);
+			expect(descriptor).toEqual(eagerDescriptor);
 		});
 
-		it("a definition over a name the wrapper answers for itself completes from the member as the reader sees it (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({
-				steps: [
-					["length", { configurable: false }],
-					["prototype", { configurable: false }],
-					["name", { configurable: false }]
-				]
-			});
+		it("a definition over a name the wrapper answers for itself completes from the member as the reader sees it", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			// The definition's base is the member as the reader sees it — the scanned one, or the queued
+			// one — never the stand-in function's own `length`, `name` or `prototype` (#1249 review). With
+			// no member under the name, the definition completes a new one: value undefined. The defined
+			// member is what the definition leaves under the name, beside the keys the listing reports.
+			const norm = (descriptor) => descriptor && { ...descriptor, value: typeof descriptor.value === "function" ? "fn" : descriptor.value };
+			const described = (node, prop) => ({ descriptor: norm(Object.getOwnPropertyDescriptor(node, prop)), keys: Object.keys(node) });
+			const act = (root) => {
+				const sub = root.ns.sub;
+				Reflect.defineProperty(sub, "length", { configurable: false });
+				const subLength = described(sub, "length");
+				Reflect.defineProperty(sub, "prototype", { configurable: false });
+				const subPrototype = described(sub, "prototype");
+				Reflect.defineProperty(sub, "name", { configurable: false });
+				const subName = described(sub, "name");
+				const inner = root.ns.inner;
+				Reflect.defineProperty(inner, "name", { configurable: false });
+				const innerName = described(inner, "name");
+				delete inner.length;
+				Reflect.defineProperty(inner, "length", { configurable: false });
+				const innerLengthAfterRemoval = described(inner, "length");
+				return { subLength, subPrototype, subName, innerName, innerLengthAfterRemoval };
+			};
+			api = await slothlet({ ...options, mode });
+			const results = act(api);
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerResults;
+			try {
+				eagerResults = act(eagerApi);
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(results).toEqual(eagerResults);
 		});
 
-		it("a compatible redefinition of a member defined fixed succeeds and updates the member (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({
-				pre: (sub) => {
-					sub.length = 6;
-				},
-				steps: [
-					["length", { configurable: false }],
-					["length", { writable: false }]
-				]
-			});
+		it("a compatible redefinition of a member defined fixed succeeds and updates the member", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			// A compatible redefinition of a member defined fixed succeeds, as the loaded folder's does,
+			// and the member stands as the redefinition leaves it (#1249 review).
+			const norm = (descriptor) => descriptor && { ...descriptor, value: typeof descriptor.value === "function" ? "fn" : descriptor.value };
+			const act = (root) => {
+				const sub = root.ns.sub;
+				sub.length = 6;
+				Reflect.defineProperty(sub, "length", { configurable: false });
+				let lengthRedefined;
+				try {
+					Reflect.defineProperty(sub, "length", { writable: false });
+					lengthRedefined = "ok";
+				} catch (error) {
+					lengthRedefined = `THROWS ${error.message}`;
+				}
+				const length = norm(Object.getOwnPropertyDescriptor(sub, "length"));
+				Reflect.defineProperty(sub, "prototype", { value: 1, writable: false, enumerable: false, configurable: false });
+				let prototypeRedefined;
+				try {
+					Reflect.defineProperty(sub, "prototype", { writable: false });
+					prototypeRedefined = "ok";
+				} catch (error) {
+					prototypeRedefined = `THROWS ${error.message}`;
+				}
+				const prototype = norm(Object.getOwnPropertyDescriptor(sub, "prototype"));
+				const inner = root.ns.inner;
+				Reflect.defineProperty(inner, "name", { configurable: false });
+				let nameRedefined;
+				try {
+					Reflect.defineProperty(inner, "name", { writable: false });
+					nameRedefined = "ok";
+				} catch (error) {
+					nameRedefined = `THROWS ${error.message}`;
+				}
+				return {
+					lengthRedefined,
+					length,
+					prototypeRedefined,
+					prototype,
+					nameRedefined,
+					name: norm(Object.getOwnPropertyDescriptor(inner, "name")),
+					keys: Object.keys(inner)
+				};
+			};
+			api = await slothlet({ ...options, mode });
+			const results = act(api);
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerResults;
+			try {
+				eagerResults = act(eagerApi);
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(results).toEqual(eagerResults);
 		});
 
-		it("a member whose name the reader defined fixed reads as the defined one after a refused removal (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({ steps: [["name", { value: "x", configurable: false, writable: true }]] });
+		it("a member whose name the reader defined fixed reads as the defined one after a refused removal", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			Reflect.defineProperty(standIn, "name", { value: "x", configurable: false, writable: true });
+			let removed;
+			try {
+				delete standIn.name;
+				removed = "ok";
+			} catch (error) {
+				removed = `THROWS ${error.message}`;
+			}
+			// The removal is refused as the loaded folder's is, and the read answers the defined value —
+			// the member stands, so the wrapper does not answer its own name over it (#1249 review).
+			const read = standIn.name;
+			const descriptor = Object.getOwnPropertyDescriptor(standIn, "name");
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerRemoved;
+			let eagerRead;
+			let eagerDescriptor;
+			try {
+				Reflect.defineProperty(eagerApi.ns.sub, "name", { value: "x", configurable: false, writable: true });
+				try {
+					delete eagerApi.ns.sub.name;
+					eagerRemoved = "ok";
+				} catch (error) {
+					eagerRemoved = `THROWS ${error.message}`;
+				}
+				eagerRead = eagerApi.ns.sub.name;
+				eagerDescriptor = Object.getOwnPropertyDescriptor(eagerApi.ns.sub, "name");
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(removed).toBe(eagerRemoved);
+			expect(read).toBe(eagerRead);
+			expect(descriptor).toEqual(eagerDescriptor);
 		});
 
-		it("a member the reader wrote and defined fixed reads as the written one (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({
-				pre: (sub) => {
-					sub.length = 6;
-				},
-				steps: [["length", { configurable: false }]]
-			});
+		it("a member the reader wrote and defined fixed reads as the written one", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			standIn.length = 6;
+			Reflect.defineProperty(standIn, "length", { configurable: false });
+			// The write is the member's state: the read answers it, before the load as after it (#1249
+			// review).
+			const read = standIn.length;
+			const descriptor = Object.getOwnPropertyDescriptor(standIn, "length");
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerRead;
+			let eagerDescriptor;
+			try {
+				eagerApi.ns.sub.length = 6;
+				Reflect.defineProperty(eagerApi.ns.sub, "length", { configurable: false });
+				eagerRead = eagerApi.ns.sub.length;
+				eagerDescriptor = Object.getOwnPropertyDescriptor(eagerApi.ns.sub, "length");
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(read).toBe(eagerRead);
+			expect(descriptor).toEqual(eagerDescriptor);
 		});
 
-		it("a definition that would change a member the reader's queue leaves fixed is refused (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({ steps: [["neu", { writable: false }]] });
+		it("a definition that would change a member the reader's queue leaves fixed is refused", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			// A definition that fixes nothing on the target still fixes the member to its reader: `neu`
+			// is created fixed (value undefined, writable false, configurable false), and a definition
+			// that would change its value or take an accessor is refused, as the loaded folder's fixed
+			// member refuses it (#1249 review).
+			Object.defineProperty(standIn, "neu", { writable: false });
+			let redefined;
+			try {
+				Object.defineProperty(standIn, "neu", { value: 7, writable: true, configurable: false });
+				redefined = "ok";
+			} catch (error) {
+				redefined = `THROWS ${error.message}`;
+			}
+			let accessor;
+			try {
+				Object.defineProperty(standIn, "neu", { get: () => 1, configurable: false });
+				accessor = "ok";
+			} catch (error) {
+				accessor = `THROWS ${error.message}`;
+			}
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerRedefined;
+			let eagerAccessor;
+			try {
+				const eagerStandIn = eagerApi.ns.sub;
+				Object.defineProperty(eagerStandIn, "neu", { writable: false });
+				try {
+					Object.defineProperty(eagerStandIn, "neu", { value: 7, writable: true, configurable: false });
+					eagerRedefined = "ok";
+				} catch (error) {
+					eagerRedefined = `THROWS ${error.message}`;
+				}
+				try {
+					Object.defineProperty(eagerStandIn, "neu", { get: () => 1, configurable: false });
+					eagerAccessor = "ok";
+				} catch (error) {
+					eagerAccessor = `THROWS ${error.message}`;
+				}
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(redefined).toBe(eagerRedefined);
+			expect(accessor).toBe(eagerAccessor);
 		});
 
-		it("a definition whose value reads through the queue is judged against the queue's member (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({ steps: [["neu2", { value: 0 }]] });
+		it("a definition whose value reads through the queue is judged against the queue's member", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			// The first definition creates the member (value 0, writable false, configurable false) in the
+			// reader's queue without landing it, so the second definition's value — read through the
+			// stand-in first — is 0, and SameValue holds: the definition is accepted, as eager's is
+			// (#1249 review).
+			Object.defineProperty(standIn, "neu2", { value: 0 });
+			const read = standIn.neu2;
+			let second;
+			try {
+				Object.defineProperty(standIn, "neu2", { value: standIn.neu2 });
+				second = "ok";
+			} catch (error) {
+				second = `THROWS ${error.message}`;
+			}
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerRead;
+			let eagerSecond;
+			try {
+				const eagerStandIn = eagerApi.ns.sub;
+				Object.defineProperty(eagerStandIn, "neu2", { value: 0 });
+				eagerRead = eagerStandIn.neu2;
+				try {
+					Object.defineProperty(eagerStandIn, "neu2", { value: eagerStandIn.neu2 });
+					eagerSecond = "ok";
+				} catch (error) {
+					eagerSecond = `THROWS ${error.message}`;
+				}
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(read).toBe(eagerRead);
+			expect(second).toBe(eagerSecond);
 		});
 
-		it("a write to a member the reader's queue leaves not writable is refused (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({ steps: [["neu", { value: 0 }]] });
+		it("a write to a member the reader's queue leaves not writable is refused", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			// The definition queues the member fixed (value 0, writable false) without landing it, so the
+			// write is refused and nothing is queued — and the member the queue leaves takes no definition
+			// that would make it configurable again, as eager's fixed member refuses both (#1249 review).
+			Object.defineProperty(standIn, "neu", { value: 0 });
+			let write;
+			try {
+				standIn.neu = 1;
+				write = "ok";
+			} catch (error) {
+				write = `THROWS ${error.message}`;
+			}
+			let redefined;
+			try {
+				Object.defineProperty(standIn, "neu", { value: 7, configurable: true });
+				redefined = "ok";
+			} catch (error) {
+				redefined = `THROWS ${error.message}`;
+			}
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerWrite;
+			let eagerRedefined;
+			try {
+				const eagerStandIn = eagerApi.ns.sub;
+				Object.defineProperty(eagerStandIn, "neu", { value: 0 });
+				try {
+					eagerStandIn.neu = 1;
+					eagerWrite = "ok";
+				} catch (error) {
+					eagerWrite = `THROWS ${error.message}`;
+				}
+				try {
+					Object.defineProperty(eagerStandIn, "neu", { value: 7, configurable: true });
+					eagerRedefined = "ok";
+				} catch (error) {
+					eagerRedefined = `THROWS ${error.message}`;
+				}
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(write).toBe(eagerWrite);
+			expect(redefined).toBe(eagerRedefined);
 		});
 
-		it("a fixed accessor answers through its getter, or as undefined with none (a fixed definition on a folder is refused)", async () => {
-			await expectFixedDefinitionRefused({ steps: [["a", { get: () => "got", configurable: false }]] });
+		it("a fixed accessor answers through its getter, or as undefined with none", async () => {
+			const options = { base: ORDER_FIXTURE, runtime, silent: true };
+			api = await slothlet({ ...options, mode });
+			const standIn = api.ns.sub;
+			const getter = () => "got";
+			// A member the queue leaves a fixed accessor reads through its getter with the read's
+			// receiver, and one with no getter reads as undefined — the target holds the accessor where
+			// the definition landed, and the read answers through it (#1249 review). A spread reads the
+			// same way and does not throw. The definition itself is not asserted: eager's node refuses it
+			// where the stand-in takes it, and the reads are what the review pins.
+			try {
+				Object.defineProperty(standIn, "a", { get: getter, configurable: false });
+			} catch {
+				// Eager's node may refuse the definition; the read below is what the review pins.
+			}
+			const got = standIn.a;
+			try {
+				Object.defineProperty(standIn, "b", { set: getter, configurable: false });
+			} catch {
+				// Same: the definition is not the row's assertion, the read is.
+			}
+			const none = standIn.b;
+			let spreadKeys;
+			try {
+				spreadKeys = Object.keys({ ...standIn }).length >= 0;
+			} catch {
+				spreadKeys = "THROWS";
+			}
+			const eagerApi = await slothlet({ ...options, mode: "eager" });
+			let eagerGot;
+			let eagerNone;
+			try {
+				const eagerStandIn = eagerApi.ns.sub;
+				try {
+					Object.defineProperty(eagerStandIn, "a", { get: getter, configurable: false });
+				} catch {
+					// Eager's node may refuse the definition; its read is still what the row compares to.
+				}
+				eagerGot = eagerStandIn.a;
+				try {
+					Object.defineProperty(eagerStandIn, "b", { set: getter, configurable: false });
+				} catch {
+					// Same: the read after it is the row's assertion.
+				}
+				eagerNone = eagerStandIn.b;
+			} finally {
+				await eagerApi.shutdown();
+			}
+			expect(got).toBe(eagerGot);
+			// A getter-less accessor reads as undefined — the plain object's answer, and eager's where its
+			// own definition lands.
+			expect(none).toBe(eagerNone);
+			expect(none).toBe(undefined);
+			expect(spreadKeys).toBe(true);
 		});
 	}
 );

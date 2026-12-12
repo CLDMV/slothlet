@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-12-11T17:52:24-08:00 (1797040344)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -195,28 +195,19 @@ describe.each(configs)("an unloaded lazy folder lists its members alone > $runti
 		}
 	});
 
-	it("a reader's definition that fixes length on a folder that loads as a namespace is refused, as eager refuses it", async () => {
+	it("a reader's definition that fixes length on a folder that loads as a namespace lists it, as eager does", async () => {
 		const definition = { value: 3, writable: false, enumerable: false, configurable: false };
-		const refused = expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" });
 		const eager = await slothlet({ base: SELF_FILE_FIXTURE, mode: "eager", runtime, silent: true });
-		const before = Object.getOwnPropertyNames(eager.ns.plain).sort();
-		expect(() => Object.defineProperty(eager.ns.plain, "length", definition)).toThrow(refused);
-		expect(Object.getOwnPropertyNames(eager.ns.plain).sort()).toEqual(before);
+		Object.defineProperty(eager.ns.plain, "length", definition);
+		const expected = Object.getOwnPropertyNames(eager.ns.plain).sort();
 		await eager.slothlet.shutdown();
 		for (const parentLoaded of [false, true]) {
 			api = await slothlet({ base: SELF_FILE_FIXTURE, mode: "lazy", runtime, silent: true });
 			if (parentLoaded) await api.ns;
 			const node = api.ns.plain;
-			let answered = "queued";
-			try {
-				Object.defineProperty(node, "length", definition);
-			} catch (error) {
-				answered = error.code;
-			}
-			// Under a folder that has not loaded the definition is queued, and the load refuses it.
-			if (answered === "queued") await expect(Promise.resolve(node)).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
-			else expect(answered).toBe("API_STRUCTURE_CLOSE_REFUSED");
-			expect(Object.getOwnPropertyNames(api.ns.plain).sort()).toEqual(before);
+			Object.defineProperty(node, "length", definition);
+			expect(api.slothlet.node(api.ns.plain).materialized).toBe(false);
+			expect(Object.getOwnPropertyNames(node).sort()).toEqual(expected);
 			await api.slothlet.shutdown();
 			api = null;
 		}

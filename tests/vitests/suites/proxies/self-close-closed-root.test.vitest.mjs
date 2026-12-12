@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-11-30T09:01:48-08:00 (1796058108)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,15 +44,13 @@ afterEach(async () => {
 });
 
 describe.each(matrix)("closing self on a closed root ($mode, $runtime, $name)", ({ mode, runtime, permissions }) => {
-	// #828: the root cannot be closed, by the host or through `self`; both refuse, and the root stays open and as it was.
-	it.each(["preventExtensions", "seal", "freeze"])("Object.%s of self and of api is refused, and nothing closes", async (method) => {
+	it.each(["preventExtensions", "seal", "freeze"])("Object.%s(self) after the host did the same to api", async (method) => {
 		api = await slothlet({ base: API, mode, runtime, silent: true, ...(permissions ? { permissions } : {}) });
 		await api.closer;
+		expect(Object[method](api)).toBe(api);
 		const before = await api.closer.state();
-		expect(() => Object[method](api)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
-		expect(await api.closer.close(method)).toEqual({ error: "SlothletError" });
-		expect(() => Object[method](api)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
+		expect(await api.closer.close(method)).toEqual({ same: true });
+		expect(Object[method](api)).toBe(api);
 		expect(await api.closer.state()).toEqual(before);
-		expect(before).toEqual({ extensible: true, sealed: false, frozen: false });
 	});
 });

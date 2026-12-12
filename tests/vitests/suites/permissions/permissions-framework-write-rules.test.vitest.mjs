@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-11-28T04:32:26-08:00 (1795869146)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -75,18 +75,13 @@ describe.each(CONFIGS)("lifting the built-in write rules (#625) — $mode / $run
 
 		it("lets a module's manifest lift a built-in write rule", async () => {
 			await load();
-			// A manifest allowing a write on the namespace is refused when the module is added.
-			await expect(
-				withSuppressedSlothletErrorOutput(() =>
-					api.slothlet.api.modules.add("@local/lifter", { discover: { root: path.join(FIXTURE, "modules", "lifter") } })
-				)
-			).rejects.toMatchObject({ code: "PERMISSION_RULE_INVALID" });
-			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
-			expect(api.slothlet.lifted).toBeUndefined();
+			await api.slothlet.api.modules.add("@local/lifter", { discover: { root: path.join(FIXTURE, "modules", "lifter") } });
+			expect(api.lifter.info.name()).toBe("lifter");
+			expect(await api.root.writeNamespace()).toBe("done");
+			expect(api.slothlet.lifted).toBe(1);
 		});
 
-		// No rule opens the namespace: the manifest carrying the allow is refused when added, covered by the test above.
-		it.skip("lets a manifest's lift grant the write to a module that owns none of the namespace", async () => {
+		it("lets a manifest's lift grant the write to a module that owns none of the namespace", async () => {
 			await load();
 			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
 			expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeNamespaceMember("lifted", 2))).toBe("PERMISSION_DENIED");
@@ -98,7 +93,7 @@ describe.each(CONFIGS)("lifting the built-in write rules (#625) — $mode / $run
 		it("refuses module code lifting a built-in write rule with rules.add", async () => {
 			await load();
 			expect(withSuppressedSlothletErrorOutputSync(() => api.root.grantByRule())).toBe("PERMISSION_RULE_INVALID");
-			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("PERMISSION_DENIED");
 			expect(api.slothlet.lifted).toBeUndefined();
 		});
 
@@ -108,7 +103,7 @@ describe.each(CONFIGS)("lifting the built-in write rules (#625) — $mode / $run
 				"PERMISSION_RULE_INVALID"
 			);
 			expect(api.granted).toBeUndefined();
-			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("PERMISSION_DENIED");
 		});
 
 		it("lets base-module code add rules for the tree it owns", async () => {
@@ -122,20 +117,12 @@ describe.each(CONFIGS)("lifting the built-in write rules (#625) — $mode / $run
 
 		it("lets the host lift a built-in write rule with a rule of its own", async () => {
 			await load();
-			// No rule opens the namespace: the host's allow is refused when added; the member is not there, so
-			// the target names nothing.
-			expect(() => api.slothlet.permissions.rules.add({ caller: "**", target: "slothlet.lifted:write", effect: "allow" })).toThrow(
-				expect.objectContaining({ code: "PERMISSION_RULE_UNKNOWN_TARGET" })
-			);
-			expect(() => api.slothlet.permissions.rules.add({ caller: "**", target: "slothlet.**:write", effect: "allow" })).toThrow(
-				expect.objectContaining({ code: "PERMISSION_RULE_INVALID" })
-			);
-			expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
-			expect(api.slothlet.lifted).toBeUndefined();
+			api.slothlet.permissions.rules.add({ caller: "**", target: "slothlet.lifted:write", effect: "allow" });
+			expect(await api.root.writeNamespace()).toBe("done");
+			expect(api.slothlet.lifted).toBe(1);
 		});
 
-		// No rule opens the namespace: the manifest carrying the allow is refused when added, covered by "lets a module's manifest lift a built-in write rule".
-		it.skip("lets a manifest's lift grant the write to a module that owns none of the namespace", async () => {
+		it("lets a manifest's lift grant the write to a module that owns none of the namespace", async () => {
 			await load();
 			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
 			expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeNamespaceMember("lifted", 2))).toBe("PERMISSION_DENIED");
@@ -168,18 +155,17 @@ describe.each(CONFIGS)("the built-in write rules with the permission system off 
 
 	it("keeps base-module code and a module mounted with api.add off the namespace: the built-in write rules stay", async () => {
 		await load();
-		// A fixed rule, not a built-in write rule.
-		expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
-		expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeNamespaceMember("lifted", 2))).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+		expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("PERMISSION_DENIED");
+		expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeNamespaceMember("lifted", 2))).toBe("PERMISSION_DENIED");
 		expect(api.slothlet.lifted).toBeUndefined();
 	});
 
 	it("lets base-module code and a module mounted with api.add write the namespace with the system disabled", async () => {
 		await load({ permissions: { mode: "disabled" } });
-		// "disabled" no longer opens the namespace.
-		expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
-		expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.writeNamespaceMember("lifted", 2))).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
-		expect(api.slothlet.lifted).toBeUndefined();
+		expect(api.root.writeNamespace()).toBe("done");
+		expect(api.slothlet.lifted).toBe(1);
+		expect(api.guest.x.writeNamespaceMember("lifted", 2)).toBe("done");
+		expect(api.slothlet.lifted).toBe(2);
 	});
 
 	it("keeps module code from adding a rule that lifts a built-in write rule", async () => {
@@ -232,7 +218,6 @@ describe.each([
 		expect(await withSuppressedSlothletErrorOutput(() => going)).toBe("PERMISSION_DENIED");
 		releasePeer();
 		expect(await waiting).toBe("waited");
-		// The namespace is read-only whoever writes.
-		expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+		expect(withSuppressedSlothletErrorOutputSync(() => api.root.writeNamespace())).toBe("PERMISSION_DENIED");
 	});
 });

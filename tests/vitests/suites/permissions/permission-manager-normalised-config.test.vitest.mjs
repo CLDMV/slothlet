@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-11-28T04:32:17-08:00 (1795869137)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -93,15 +93,14 @@ describe.each(CONFIGS)("The permission manager reads the normalised permissions 
 			expect(rawMode).toBe(modeName);
 			expect(api.slothlet.permissions.control.mode()).toBe(modeName);
 			expect(rawWrite).toBe(writeNamespace());
-			// api.slothlet is read-only in every mode, "disabled" included.
-			expect(rawWrite).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			expect(rawWrite).toBe(modeName === "disabled" ? "done" : "PERMISSION_DENIED");
 		});
 
 		it("keeps the normalised section across a reload", async () => {
 			await load({ audit: true, mode: "on" }, attribution);
 			await api.slothlet.reload();
 			expect(api.slothlet.permissions.control.mode()).toBe("on");
-			expect(writeNamespace()).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			expect(writeNamespace()).toBe("PERMISSION_DENIED");
 		});
 	});
 

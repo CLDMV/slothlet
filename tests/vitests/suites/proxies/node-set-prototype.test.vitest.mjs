@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-11-28T04:32:55-08:00 (1795869175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -310,31 +310,23 @@ describe.each(matrix)("setPrototypeOf on an api node > $mode / $runtime / $name"
 		expect(await api.sub.lay.untouched()).toBe(true);
 	});
 
-	// A file's or folder's namespace can no longer be closed; the function rows stay.
-	it.each(NODES.filter(({ label }) => !label.endsWith("namespace")))(
-		"$label reports the prototype it was given once it is closed, and then takes no other",
-		async ({ node, plain }) => {
-			for (const how of ["seal", "freeze", "preventExtensions"]) {
-				await build();
-				expect(observeClosed(node(api), how), how).toEqual(observeClosed(plain(), how));
-				await api.shutdown();
-			}
-			api = null;
+	it.each(NODES)("$label reports the prototype it was given once it is closed, and then takes no other", async ({ node, plain }) => {
+		for (const how of ["seal", "freeze", "preventExtensions"]) {
+			await build();
+			expect(observeClosed(node(api), how), how).toEqual(observeClosed(plain(), how));
+			await api.shutdown();
 		}
-	);
+		api = null;
+	});
 
-	// A file's or folder's namespace can no longer be closed; the function rows stay.
-	it.each(NODES.filter(({ label }) => !label.endsWith("namespace")))(
-		"$label closed with the prototype it was built with takes no other",
-		async ({ node, plain }) => {
-			for (const how of ["seal", "freeze", "preventExtensions"]) {
-				await build();
-				expect(observeClosedFirst(node(api), how), how).toEqual(observeClosedFirst(plain(), how));
-				await api.shutdown();
-			}
-			api = null;
+	it.each(NODES)("$label closed with the prototype it was built with takes no other", async ({ node, plain }) => {
+		for (const how of ["seal", "freeze", "preventExtensions"]) {
+			await build();
+			expect(observeClosedFirst(node(api), how), how).toEqual(observeClosedFirst(plain(), how));
+			await api.shutdown();
 		}
-	);
+		api = null;
+	});
 
 	it("a prototype goes with the value a reload or a later add gives the node, and stays through a reload elsewhere", async () => {
 		await build();
@@ -620,8 +612,7 @@ describe.each(matrix)("setPrototypeOf on an api node > $mode / $runtime / $name"
 			expect(prototype.written).toBe(1);
 		});
 
-		// `ev` is a file namespace, which can no longer be closed; the function rows stay.
-		it.each(PATHS.filter((path) => path !== "ev"))("%s: a closed node holds the checked prototype for every holder", async (path) => {
+		it.each(PATHS)("%s: a closed node holds the checked prototype for every holder", async (path) => {
 			await build({ policy: "deny", rules });
 			const prototype = { inherited: 5, unruled: 6 };
 			const node = at(path);

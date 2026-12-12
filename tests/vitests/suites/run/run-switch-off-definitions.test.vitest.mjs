@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-12-09T20:19:31-08:00 (1796876371)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -47,7 +47,7 @@ describe("a member fixed writable on the instance describes the value a write le
 	}
 });
 
-describe("a member defined fixed and writable takes a write on a plain object, and is refused on a folder, in eager mode at once and in lazy mode by the load (#936)", () => {
+describe("a member defined fixed and writable takes a write, on a lazy stand-in as on the loaded folder and a plain object (#936)", () => {
 	const ORDER = path.resolve("api_tests", "api_test_lazy_folder_order");
 	const answer = (target) => {
 		Object.defineProperty(target, "name", { value: "x", configurable: false, writable: true });
@@ -61,7 +61,7 @@ describe("a member defined fixed and writable takes a write on a plain object, a
 	};
 	for (const runtime of ["async", "live"]) {
 		for (const mode of ["eager", "lazy"]) {
-			it(`${mode}/${runtime}: a plain object takes it and reads 8; a folder refuses the definition`, async () => {
+			it(`${mode}/${runtime}: no throw, reads 8, described as a plain object describes it`, async () => {
 				const api = await slothlet({ base: ORDER, mode, runtime, silent: true });
 				try {
 					const plain = answer({});
@@ -70,16 +70,7 @@ describe("a member defined fixed and writable takes a write on a plain object, a
 						value: 8,
 						descriptor: { value: 8, writable: true, enumerable: false, configurable: false }
 					});
-					// A folder is api structure: a definition that fixes a member of it is refused, and the folder stays open.
-					let seen = "queued";
-					try {
-						Object.defineProperty(api.ns.sub, "name", { value: "x", configurable: false, writable: true });
-					} catch (error) {
-						seen = error.code;
-					}
-					if (seen === "queued") await expect(Promise.resolve(api.ns.sub)).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
-					else expect(seen).toBe("API_STRUCTURE_CLOSE_REFUSED");
-					expect(Object.isExtensible(api.ns.sub)).toBe(true);
+					expect(answer(api.ns.sub)).toEqual(plain);
 				} finally {
 					await api.shutdown();
 				}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-11-28T04:32:18-08:00 (1795869138)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -190,8 +190,7 @@ describe("Permissions > rule access levels > the rule manager", () => {
 		expect(manager.writeRulesFor("other.x")).toBe(before);
 	});
 
-	// No rule opens the namespace: slothlet.featureFlags:full names nothing now, covered by the test below.
-	it.skip("lets a :full allow lift a built-in write rule as a :write allow does", () => {
+	it("lets a :full allow lift a built-in write rule as a :write allow does", () => {
 		const manager = build([{ caller: "config.**", target: "slothlet.featureFlags:full", effect: "allow" }]);
 		expect(manager.decideWrite("config.x", "slothlet.featureFlags")).toBe("grant");
 		expect(manager.decideWrite("other.x", "slothlet.featureFlags")).toBe("deny");
@@ -206,21 +205,15 @@ describe("Permissions > rule access levels > the rule manager", () => {
 	});
 
 	it("accepts every level in slothlet's space where the path names a member, and :full where :write is", () => {
-		// No level lets a target name a namespace member that is not there, and a :write allow on the
-		// namespace is refused; a :full allow on a member that is there is kept for its calls and reads.
 		for (const level of ["call", "read", "access", "write", "full"]) {
 			expect(namesSlothletMember(`slothlet.hook.on:${level}`)).toBe(true);
-			expect(namesSlothletMember(`slothlet.nope.**:${level}`)).toBe(false);
+			expect(namesSlothletMember(`slothlet.nope.**:${level}`)).toBe(level === "write" || level === "full");
 		}
 		const manager = build([]);
-		for (const level of ["full", "write", "read"])
-			expect(() => manager.addRule({ caller: "**", target: `slothlet.featureFlags:${level}`, effect: "allow" })).toThrow(
-				expect.objectContaining({ code: "PERMISSION_RULE_UNKNOWN_TARGET" })
-			);
-		expect(() => manager.addRule({ caller: "**", target: "slothlet.hook.on:write", effect: "allow" })).toThrow(
-			expect.objectContaining({ code: "PERMISSION_RULE_INVALID" })
+		expect(() => manager.addRule({ caller: "**", target: "slothlet.featureFlags:full", effect: "allow" })).not.toThrow();
+		expect(() => manager.addRule({ caller: "**", target: "slothlet.featureFlags:read", effect: "allow" })).toThrow(
+			expect.objectContaining({ code: "PERMISSION_RULE_UNKNOWN_TARGET" })
 		);
-		expect(() => manager.addRule({ caller: "**", target: "slothlet.hook.on:full", effect: "allow" })).not.toThrow();
 	});
 
 	it("refuses a level on a capability", () => {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-11-28T04:33:00-08:00 (1795869180)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -307,15 +307,14 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 			const other = await load();
 			const report = await withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeSelf());
 			if (off) {
-				// As base-module code may: the root of self still refuses changes to its prototype; closing it and a fixed
-				// definition on it are refused as closings.
+				// As base-module code may: the root of self still refuses a fixed definition and changes to itself.
 				expect(report).toEqual({
-					defineFixed: "API_STRUCTURE_CLOSE_REFUSED",
+					defineFixed: "TypeError",
 					define: "done",
 					remove: "done",
 					setPrototypeOf: "TypeError",
-					preventExtensions: "API_STRUCTURE_CLOSE_REFUSED",
-					freeze: "API_STRUCTURE_CLOSE_REFUSED",
+					preventExtensions: "TypeError",
+					freeze: "TypeError",
 					symbol: "done"
 				});
 				expect(api.zz).toBe(1);
@@ -341,13 +340,12 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 				read: 7,
 				remove: "done",
 				gone: true,
-				// A fixed definition on self and closing self are refused as closings.
-				defineFixed: "API_STRUCTURE_CLOSE_REFUSED",
+				defineFixed: "TypeError",
 				fixedGone: true,
 				accessor: "done",
 				accessorRead: 8,
 				setPrototypeOf: "TypeError",
-				preventExtensions: "API_STRUCTURE_CLOSE_REFUSED"
+				preventExtensions: "TypeError"
 			});
 			expect(api.baseDefined).toBeUndefined();
 			for (const instance of [api, other]) {
@@ -393,23 +391,22 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 			const api = await load();
 			api.victim.v.Account.prototype.namespace = api.slothlet;
 			try {
-				// api.slothlet is read-only for module code in every mode.
-				expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeStoredNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+				// The built-in write rules keep the namespace from module code with the permission system on or off.
+				expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeStoredNamespace())).toBe("PERMISSION_DENIED");
 				expect(api.slothlet.planted).toBeUndefined();
 			} finally {
 				delete api.victim.v.Account.prototype.namespace;
 			}
 		});
 
-		// The namespace is read-only with the system disabled too.
-		it.runIf(off)("refuses the framework namespace stored on another module's class to a module with the system disabled too", async () => {
+		it.runIf(off)("leaves the framework namespace stored on another module's class to a module with the system disabled", async () => {
 			const api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, permissions: { mode: "disabled" } });
 			instances.push(api);
 			await api.slothlet.api.add("victim", apiPart(FIXTURE, "victim"), { id: "victim" });
 			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
 			api.victim.v.Account.prototype.namespace = api.slothlet;
-			expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeStoredNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
-			expect(api.slothlet.planted).toBeUndefined();
+			expect(api.guest.x.changeStoredNamespace()).toBe("done");
+			expect(api.slothlet.planted).toBe(1);
 		});
 
 		it("hands the host, inside a run() it opened, the run's own copy of a module's class prototype", async () => {
@@ -450,8 +447,7 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 				remove: "CONTEXT_NOT_ACTIVE_SELF",
 				define: "CONTEXT_NOT_ACTIVE_SELF",
 				setPrototypeOf: "TypeError",
-				// Closing a kept `self` outside any call throws the code a definition there throws.
-				preventExtensions: "CONTEXT_NOT_ACTIVE_SELF"
+				preventExtensions: "TypeError"
 			});
 		});
 	});
