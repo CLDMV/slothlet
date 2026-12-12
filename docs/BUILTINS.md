@@ -86,7 +86,7 @@ await api.cache.entries;
 Map.prototype.get.call(api.cache.entries, "k"); // 1
 ```
 
-Plain JavaScript has no unloaded state, so this is the one place a lazy node answers differently from an eager one. A classifier never loads anything: on an unloaded node `ArrayBuffer.isView(node)` is `false`, and once the node has loaded it answers as for the value. See [LIFECYCLE.md](./LIFECYCLE.md#built-in-methods-called-on-a-stand-in).
+Plain JavaScript has no unloaded state, so a brand call on an unloaded lazy node answers differently from an eager one — one of the places a lazy node does, while it or its folder is still loading (see [LIFECYCLE.md](./LIFECYCLE.md#changes-before-a-node-loads)). A classifier never loads anything: on an unloaded node `ArrayBuffer.isView(node)` is `false`, and once the node has loaded it answers as for the value.
 
 ## Constructors over api values
 

@@ -55,14 +55,20 @@ export const ENTRIES = [...mapping.entries, ...extras.entries].map((e) => ({ ...
 for (const [old, nw] of Object.entries(codes.renamed)) {
 	ENTRIES.push({ id: `code|${old}`, kind: "code", old, new: nw, action: "rename", note: "Error / warning code renamed." });
 }
-for (const old of codes.removed) {
+// A removed row is the code's name, or an object carrying the name and a note of its own (what the
+// tool tells a migration whose source still throws the code).
+const removedCodes = codes.removed.map((row) => (typeof row === "string" ? row : row.code));
+for (const row of codes.removed) {
+	const code = typeof row === "string" ? row : row.code;
 	ENTRIES.push({
-		id: `code|${old}`,
+		id: `code|${code}`,
 		kind: "code",
-		old,
+		old: code,
 		new: null,
 		action: "remove",
-		note: "This code no longer exists in v4; the condition it reported was removed or folded into another check."
+		note:
+			(typeof row === "object" && row.note) ||
+			"This code no longer exists in v4; the condition it reported was removed or folded into another check."
 	});
 }
 
@@ -83,9 +89,13 @@ export function entry(id) {
 /** Renamed error / warning codes: old → new. */
 export const CODE_RENAMES = new Map(Object.entries(codes.renamed));
 /** Codes that no longer exist. */
-export const CODE_REMOVED = new Set(codes.removed);
+export const CODE_REMOVED = new Set(removedCodes);
+/** A note of its own that a removed code carries — the tool tells a migration what replaced the condition. */
+export const CODE_REMOVED_NOTES = new Map(
+	codes.removed.filter((row) => typeof row === "object" && row.note).map((row) => [row.code, row.note])
+);
 /** Every code string that is slothlet's, in either version (used to prove a value is a slothlet error). */
-export const KNOWN_CODES = new Set([...Object.keys(codes.renamed), ...Object.values(codes.renamed), ...codes.removed, ...codes.kept]);
+export const KNOWN_CODES = new Set([...Object.keys(codes.renamed), ...Object.values(codes.renamed), ...removedCodes, ...codes.kept]);
 
 /**
  * Method rows keyed by their path below `api.slothlet.` (rule targets drop the `api.` prefix).

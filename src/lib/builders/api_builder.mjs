@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:43:47-08:00 (1796877827)
+ *	@Last modified time: 2026-12-12T04:22:08-08:00 (1797078128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1926,11 +1926,12 @@ export class ApiBuilder extends ComponentBase {
 						throw new slothlet.SlothletError("API_MUTATION_DISABLED", { operation: ["slothlet", "api", "remove"] });
 					}
 					if (typeof target !== "string") {
-						throw new slothlet.SlothletError("INVALID_ARGUMENT", {
-							argument: "target",
-							expected: "string",
-							received: typeof target
-						});
+						// A path or a module id — the caller meant an address into the api either way (#1358).
+						throw new slothlet.SlothletError(
+							"INVALID_ARGUMENT",
+							{ argument: "target", expected: "string", received: typeof target },
+							{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+						);
 					}
 					// The optional scoping module id, when supplied, must be a string.
 					if (id !== undefined && typeof id !== "string") {
@@ -2007,11 +2008,12 @@ export class ApiBuilder extends ComponentBase {
 				leaves: async function slothlet_api_leaves(key, options = {}) {
 					enforceInternalPermission("slothlet.api.leaves");
 					if (typeof key !== "string") {
-						throw new slothlet.SlothletError("INVALID_ARGUMENT", {
-							argument: "key",
-							expected: "string",
-							received: typeof key
-						});
+						// A moduleID or a mount endpoint — an address into the api either way (#1358).
+						throw new slothlet.SlothletError(
+							"INVALID_ARGUMENT",
+							{ argument: "key", expected: "string", received: typeof key },
+							{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+						);
 					}
 					// Same option-bag normalization the other public entry points use (see
 					// PermissionManager.checkAccess): null and undefined both mean "no options", and a
@@ -2340,11 +2342,12 @@ export class ApiBuilder extends ComponentBase {
 					}
 
 					if (typeof pathOrModuleId !== "string") {
-						throw new slothlet.SlothletError("INVALID_ARGUMENT", {
-							argument: "pathOrModuleId",
-							expected: "string, null, undefined, or '.'",
-							received: typeof pathOrModuleId
-						});
+						// A path or a module id — the caller meant an address into the api either way (#1358).
+						throw new slothlet.SlothletError(
+							"INVALID_ARGUMENT",
+							{ argument: "pathOrModuleId", expected: "string, null, undefined, or '.'", received: typeof pathOrModuleId },
+							{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+						);
 					}
 
 					// Check if string matches a loaded moduleID
@@ -4834,11 +4837,15 @@ export class ApiBuilder extends ComponentBase {
 					: null;
 			const wrapper = found && String(found.____slothletInternal.apiPath) === path ? found : null;
 			if (!wrapper) {
-				throw new slothlet.SlothletError("INVALID_ARGUMENT", {
-					argument: "path",
-					expected: "the api path of a node in a module's tree (a lazy node that has not loaded: await it first)",
-					received: typeof path === "string" ? path : typeof path
-				});
+				throw new slothlet.SlothletError(
+					"INVALID_ARGUMENT",
+					{
+						argument: "path",
+						expected: "the api path of a node in a module's tree (a lazy node that has not loaded: await it first)",
+						received: typeof path === "string" ? path : typeof path
+					},
+					{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+				);
 			}
 			const pinner = function slothlet_pinner(fn) {
 				if (typeof fn !== "function") {
@@ -5067,11 +5074,16 @@ export class ApiBuilder extends ComponentBase {
 							key = ofEntry[0],
 							owner = ofEntry[1];
 						if (typeof owner !== "string" || owner.length === 0) {
-							throw new slothlet.SlothletError("INVALID_ARGUMENT", {
-								argument: `owners.${key}`,
-								expected: "non-empty string",
-								received: typeof owner === "string" ? "empty string" : typeof owner
-							});
+							// The owner value is an api path, prefix-matched against the caller's path below (#1358).
+							throw new slothlet.SlothletError(
+								"INVALID_ARGUMENT",
+								{
+									argument: `owners.${key}`,
+									expected: "non-empty string",
+									received: typeof owner === "string" ? "empty string" : typeof owner
+								},
+								{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+							);
 						}
 					}
 				}

@@ -5453,11 +5453,12 @@ export class ApiManager extends ComponentBase {
 	async #removeApiComponentNow(pathOrModuleId, options = {}) {
 		const recordHistory = options.recordHistory !== false;
 		if (typeof pathOrModuleId !== "string" || !pathOrModuleId) {
-			throw new this.SlothletError("INVALID_ARGUMENT", {
-				argument: "pathOrModuleId",
-				expected: "non-empty string",
-				received: typeof pathOrModuleId
-			});
+			// A path or a module id — the caller meant an address into the api either way (#1358).
+			throw new this.SlothletError(
+				"INVALID_ARGUMENT",
+				{ argument: "pathOrModuleId", expected: "non-empty string", received: typeof pathOrModuleId },
+				{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+			);
 		}
 
 		// Refused before the lookup: a shut-down instance has no ownership records left, so the lookup would answer "not

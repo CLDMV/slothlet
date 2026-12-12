@@ -924,8 +924,11 @@ Codes that no longer exist:
 | `CONFIG_SCAN_HIDDEN_FOLDERS_DEPRECATED` |
 | `WARN_SUPPRESS_FIX_ACTIVE`              |
 | `MODULE_MANIFEST_NOT_FOUND`             |
+| `CHAIN_NOT_CALLABLE`                    |
 
 <!-- migration-table:codes:end -->
+
+`CHAIN_NOT_CALLABLE` is gone: a call on a member that is not callable, taken through an unloaded folder, now throws the language's `TypeError` — the same answer eager gives — instead of the code.
 
 ### Data keys
 

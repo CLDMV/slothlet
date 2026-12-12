@@ -56,7 +56,7 @@
  *   1756-1780  apply trap propChain walking loop
  *   1800-1828  apply trap currentWrapper.materialized check + waiting loop
  *   1833-1840  apply trap child prop walking
- *   1862-1880  apply trap: CHAIN_NOT_CALLABLE throws
+ *   1862-1880  apply trap: engine TypeError throws
  *   2366       lazy getTrap: DEBUG_MODE_LAZY_GET_CREATE_WAITING_PROXY
  *   2386       lazy getTrap: return wrapper.___createWaitingProxy([prop])
  *
@@ -429,10 +429,10 @@ describe("waiting proxy — post-impl resolution and chaining (lines 1573-1695)"
 // 6. WAITING PROXY apply TRAP (lines 1700-1880)
 // ─────────────────────────────────────────────────────────────────────────────
 describe("waiting proxy — apply trap (lines 1700-1880)", () => {
-	it("calling waiting proxy as function triggers materialization then throws CHAIN_NOT_CALLABLE (lines 1716-1740, 1756-1875)", async () => {
+	it("calling waiting proxy as function triggers materialization then throws the engine's TypeError (lines 1716-1740, 1756-1875)", async () => {
 		// Accessing api.advanced.nonExistentFn creates a waiting proxy.
 		// Calling it as a function triggers the apply trap.
-		// After materialization, propChain=["nonExistentFn"] doesn't resolve to a callable → CHAIN_NOT_CALLABLE.
+		// After materialization, propChain=["nonExistentFn"] doesn't resolve to a callable → the engine's TypeError.
 		const api2 = await slothlet({ base: TEST_DIRS.API_TEST, mode: "lazy", silent: true });
 		try {
 			const waiting = api2.advanced.nonExistentFn;
@@ -458,15 +458,15 @@ describe("waiting proxy — apply trap (lines 1700-1880)", () => {
 		}
 	});
 
-	it("calling waiting proxy with non-callable propChain throws CHAIN_NOT_CALLABLE (lines 1756-1862)", async () => {
+	it("calling waiting proxy with non-callable propChain throws the engine's TypeError (lines 1756-1862)", async () => {
 		// Calling a waiting proxy triggers the apply trap (lines 1700+).
-		// After materialization, propChain that resolves to undefined throws CHAIN_NOT_CALLABLE.
+		// After materialization, propChain that resolves to undefined throws the engine's TypeError.
 		const { api, teardown } = await makeLazy();
 		try {
 			// api.advanced.nonExistentFn: captures the waiting proxy for advanced with propChain=["nonExistentFn"]
 			const waitingFn = api.advanced.nonExistentFn;
 			// Calling the waiting proxy: triggers apply trap → materializes advanced → walks ["nonExistentFn"]
-			// nonExistentFn not found → CHAIN_NOT_CALLABLE error
+			// nonExistentFn not found → the engine's TypeError
 			await expect(waitingFn()).rejects.toThrow();
 		} finally {
 			await teardown();

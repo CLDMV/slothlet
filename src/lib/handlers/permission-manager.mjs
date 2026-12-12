@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T06:17:28-08:00 (1796825848)
+ *	@Last modified time: 2026-12-12T04:22:10-08:00 (1797078130)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2929,18 +2929,18 @@ export class PermissionManager extends ComponentBase {
 	 */
 	checkCall(callerPath, targetPath, args = [], runtimeContext = null) {
 		if (typeof callerPath !== "string" || callerPath.length === 0) {
-			throw new this.SlothletError("INVALID_ARGUMENT", {
-				argument: "callerPath",
-				expected: "a non-empty string",
-				received: typeof callerPath
-			});
+			throw new this.SlothletError(
+				"INVALID_ARGUMENT",
+				{ argument: "callerPath", expected: "a non-empty string", received: typeof callerPath },
+				{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+			);
 		}
 		if (typeof targetPath !== "string" || targetPath.length === 0) {
-			throw new this.SlothletError("INVALID_ARGUMENT", {
-				argument: "targetPath",
-				expected: "a non-empty string",
-				received: typeof targetPath
-			});
+			throw new this.SlothletError(
+				"INVALID_ARGUMENT",
+				{ argument: "targetPath", expected: "a non-empty string", received: typeof targetPath },
+				{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+			);
 		}
 		// `null`/`undefined` both mean "no arguments", as on every other optional bag in the api.
 		const callArgs = args == null ? [] : args;
