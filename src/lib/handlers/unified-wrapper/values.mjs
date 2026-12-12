@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:24:36-08:00 (1796984676)
+ *	@Last modified time: 2026-12-11T19:09:39-08:00 (1797044979)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2897,6 +2897,14 @@ function inspectLabel(text) {
  */
 function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModule()) {
 	const internal = wrapper.____slothletInternal;
+	// A hook the node's value holds under the symbol is the value's own (#1285): the host's ask of the value
+	// runs it, as plain JS answers it — Node reads the hook off a proxy's target, so the target's display hook
+	// hands the ask to it. A module is shown the node as before: what a module is shown never runs the value's
+	// code (#632), and a reader that cannot be told counts as one.
+	if (!forModule) {
+		const own = wrapper.___valueInspectHook();
+		if (own !== null) return Reflect.apply(own, internal.proxy, args);
+	}
 	const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
 	// A class instance the node holds as it is holds every member written or defined through the node (see
 	// definesOnInstance): it is shown as the instance, below, as it was before anything was written (#971).

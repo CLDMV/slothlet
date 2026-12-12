@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:09:36-08:00 (1797044976)
+ *	@Last modified time: 2026-12-11T19:30:54-08:00 (1797046254)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,7 +37,6 @@ import {
 	ArrayBuffer,
 	ArrayMethods,
 	Arrays,
-	Error,
 	DataView,
 	Date,
 	RegExp,
@@ -6686,15 +6685,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * see `borrowKeys` in `helpers/tree-borrow`). The run must have a tree of its own already.
 	 * @param {string[]} keys - The top-level keys.
 	 * @returns {{borrowed: Array<[string, number]>}} The keys borrowed, each with the epoch of its node.
+	 * @throws {SlothletError} INTERNAL_RUN_TREE_NOT_OWN when the run has no tree of its own; INVALID_ARGUMENT when a key
+	 *   holds no api node.
 	 */
 	run.borrow = (keys) => {
-		if (!run.forked) throw new Error("the run has no tree of its own");
+		if (!run.forked) throw new slothlet.SlothletError("INTERNAL_RUN_TREE_NOT_OWN");
 		const instanceApi = slothlet[INSTANCE_FIELD]("api");
 		const entries = [];
 		for (let index = 0; index < keys.length; index++) {
 			const described = Reflect.getOwnPropertyDescriptor(instanceApi, keys[index]);
 			const wrapper = described === undefined ? undefined : nodeWrapperOf(described.value);
-			if (wrapper === undefined || wrapper === null) throw new Error(`no node at "${keys[index]}" to borrow`);
+			if (wrapper === undefined || wrapper === null)
+				throw new slothlet.SlothletError("INVALID_ARGUMENT", {
+					argument: "keys",
+					expected: "top-level keys that each hold an api node",
+					received: `"${keys[index]}"`
+				});
 			const epoch = wrapper.____slothletInternal.epoch;
 			// A run opened under one that owns the key (a tree of its own that holds a copy there, as after a restart in it) copies
 			// that tree's node, not the instance's: only a key every run above reads or borrows as the instance's is borrowed.
