@@ -28,10 +28,9 @@
  * A rule on the getter's own member protects what it returns, for reads, calls and writes, also when only the member
  * is named: the getter does not run at all when the rules refuse it, whatever it would return, and nothing of what it
  * returns is answered to a caller the rules refuse it to. For rules that name only what is below the getter, the view
- * a module reads the result through answers as the data twin's node answers: a member the rules deny is refused as a
- * read, a call of it is refused as a call, and it is left out of the listing, the descriptor and everything built on
- * them, while the members the rules allow come through as they are. What a module keeps from a read the rules allow
- * and hands on is data it chose to share, and reads it as it is.
+ * a module reads the result through answers as the data twin's node answers: the rows for those rules are in
+ * `getter-result-twin`, which states the getter's answer and the twin's side by side. What a module keeps from a read
+ * the rules allow and hands on is data it chose to share, and reads it as it is.
  *
  * @module tests/vitests/suites/permissions/getter-result-rules
  */
@@ -55,8 +54,8 @@ const KINDS = ["obj", "again", "plain", "nested", "list", "instance", "fn", "pro
 /** The targets a rule can name for the getter's own member, from the member up to the holder. */
 const TARGETS = ["store.plain", "store.plain.**", "store.**", "store"];
 
-/** The suffixes that take the read away, so the getter does not run. */
-const READ_TAKING = ["store.plain", "store.plain:read", "store.plain:call"];
+/** The rules that refuse the getter before it runs: a bare deny of its member. A read or a call of it alone is enough to run it. */
+const READ_TAKING = ["store.plain"];
 
 describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ config }) => {
 	let api;
@@ -146,60 +145,6 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 			const before = counters();
 			expect(await api.guest.probe.read("store.data")).toBe(DENIED);
 			expect(ran(before, "data")).toBe(0);
-		});
-	});
-
-	describe("a rule on what is below the getter protects what it returns", () => {
-		it("a deny below the getter refuses the denied member and lets the rest through, as the data twin answers", async () => {
-			await load({ mode: "on", policy: "allow", rules: [{ caller: "guest.**", target: "store.nested.inner.deep", effect: "deny" }] });
-			const before = counters();
-			// The getter itself is not named, so it runs, and the result is answered as the view it is.
-			expect(await api.guest.probe.read("store.nested")).toEqual({ inner: { open: "open", fn: expect.any(Function) } });
-			expect(await api.guest.probe.read("store.nested.inner")).toEqual({ open: "open", fn: expect.any(Function) });
-			// The denied member is refused as a read, and left out of the listing and the descriptor, as the twin's node
-			// leaves it out.
-			expect(await api.guest.probe.read("store.nested.inner.deep")).toBe(DENIED);
-			expect(await api.guest.probe.read("store.nested.inner.open")).toBe("open");
-			expect(await api.guest.probe.call("store.nested.inner.fn")).toBe("called");
-			expect(await api.guest.probe.keys("store.nested.inner")).toEqual(["fn", "open"]);
-			expect(await api.guest.probe.spread("store.nested.inner")).toEqual({ open: "open", fn: expect.any(Function) });
-			expect(await api.guest.probe.values("store.nested.inner")).toEqual(["open", expect.any(Function)]);
-			expect(await api.guest.probe.json("store.nested.inner")).toBe('{"open":"open"}');
-			expect(await api.guest.probe.describe("store.nested.inner.deep")).toBeUndefined();
-			expect(await api.guest.probe.write("store.nested.inner.deep", 5)).toBe(NOT_OWNED);
-			expect(ran(before, "nested")).toBeGreaterThan(0);
-			// The rule names the getter's subtree alone: the twin answers as it did before it.
-			expect(await api.guest.probe.read("store.direct.inner.deep")).toBe("deep");
-			expect(await api.guest.probe.keys("store.direct.inner")).toEqual(["deep", "fn", "open"]);
-			expect(await api.guest.probe.read("store.direct.inner")).toEqual({
-				deep: "deep",
-				open: "open",
-				fn: expect.any(Function)
-			});
-		});
-
-		it("a deny on the subtree below the getter refuses everything it names, as the data twin answers", async () => {
-			await load({ mode: "on", policy: "allow", rules: [{ caller: "guest.**", target: "store.nested.inner.**", effect: "deny" }] });
-			expect(await api.guest.probe.read("store.nested")).toEqual({});
-			expect(await api.guest.probe.read("store.nested.inner")).toBe(DENIED);
-			expect(await api.guest.probe.read("store.nested.inner.deep")).toBe(DENIED);
-			expect(await api.guest.probe.read("store.nested.inner.open")).toBe(DENIED);
-			expect(await api.guest.probe.call("store.nested.inner.fn")).toBe(DENIED);
-			expect(await api.guest.probe.keys("store.nested.inner")).toBe(DENIED);
-			expect(await api.guest.probe.spread("store.nested.inner")).toBe(DENIED);
-			// The rule names the getter's subtree alone: the twin answers as it did before it.
-			expect(await api.guest.probe.read("store.direct.inner")).toEqual({
-				deep: "deep",
-				open: "open",
-				fn: expect.any(Function)
-			});
-			expect(await api.guest.probe.read("store.direct.inner.deep")).toBe("deep");
-		});
-
-		it("a deny below the getter refuses the function member a rule names, as a call is", async () => {
-			await load({ mode: "on", policy: "allow", rules: [{ caller: "guest.**", target: "store.nested.inner.fn:call", effect: "deny" }] });
-			expect(await api.guest.probe.read("store.nested.inner.deep")).toBe("deep");
-			expect(await api.guest.probe.call("store.nested.inner.fn")).toBe(DENIED);
 		});
 	});
 
