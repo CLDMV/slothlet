@@ -615,7 +615,10 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 					await wrapper.___materialize();
 				}
 				const raw = invokeTarget(coreArgs);
-				settled = raw && typeof raw === "object" && typeof raw.then === "function" ? await ownAwaitable(raw, () => cell.outer) : raw;
+				// One read of `then` decides the settle (#1341): the function read here is the one the settle goes
+				// through, so a returned thenable's `then` getter runs once per call, as plain JS's await runs it.
+				const rawThen = raw && typeof raw === "object" ? raw.then : undefined;
+				settled = typeof rawThen === "function" ? await ownAwaitable(raw, () => cell.outer, rawThen) : raw;
 			} catch (error) {
 				errorSink(error, functionSource(error));
 				rejectsWith(cell.outer, error);
@@ -647,8 +650,10 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 			throw error;
 		}
 		// A plain (not `async`-declared) target returning a Promise: after hooks attach to it, exactly
-		// as on the pipeline without around hooks.
-		if (result && typeof result === "object" && typeof result.then === "function") {
+		// as on the pipeline without around hooks. One read of `then` decides the settle (#1341): the function
+		// read here is the one the settle goes through.
+		const resultThen = result && typeof result === "object" ? result.then : undefined;
+		if (typeof resultThen === "function") {
 			const afterReaction = (resolved) => {
 				const afterResult = hookManager.executeAfterHooks(path, resolved, coreArgs, api, ctx, errorSink);
 				return afterResult.modified ? afterResult.result : resolved;
@@ -669,8 +674,12 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 			}
 			// A hand-written thenable is reacted to as `await` would, its rejections recorded as the target's however
 			// its `then` delivers them (see HookManager#observeThenable).
-			return hookManager.observeThenable(result, afterReaction, recordAsTarget, () =>
-				onUnobserved({ type: "function", timestamp: wrapper.____clock.now() })
+			return hookManager.observeThenable(
+				result,
+				afterReaction,
+				recordAsTarget,
+				() => onUnobserved({ type: "function", timestamp: wrapper.____clock.now() }),
+				resultThen
 			);
 		}
 		const afterResult = hookManager.executeAfterHooks(path, result, coreArgs, api, ctx, errorSink);
@@ -2926,8 +2935,10 @@ export function TrapsLayer(Base) {
 									} else {
 										throw new wrapper.____SlothletError("API_PATH_NOT_CALLABLE", { path: segmentsOf(___path), received: typeof impl });
 									}
-									settled =
-										raw && typeof raw === "object" && typeof raw.then === "function" ? await ownAwaitable(raw, ___promotedCell.outer) : raw;
+									// One read of `then` decides the settle (#1341), as on the async pipeline: the function read
+									// here is the one the settle goes through.
+									const rawThen = raw && typeof raw === "object" ? raw.then : undefined;
+									settled = typeof rawThen === "function" ? await ownAwaitable(raw, ___promotedCell.outer, rawThen) : raw;
 									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 								} catch (error) {
 									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
@@ -3212,7 +3223,12 @@ export function TrapsLayer(Base) {
 						// Check if result is a Promise (async function). A promise of the engine's own is reacted to with the language's
 						// `then`, as `await` reacts to it, so a `then` module code put on `Promise.prototype` never sees it.
 						const enginePromise = isEnginePromise(result);
-						if (enginePromise || (result && typeof result === "object" && typeof result.then === "function")) {
+						// One read of `then` decides the call's thenability (#1341): the function read here is the one the
+						// settle below calls, so a returned thenable's `then` getter runs once per await, as plain JS's
+						// `await` runs it. An engine promise is reacted to through its own `then` instead, and never reads
+						// the result's.
+						const resultThen = enginePromise || !result || typeof result !== "object" ? undefined : result.then;
+						if (enginePromise || typeof resultThen === "function") {
 							// Mark as async so finally block skips always hooks (we handle them in the promise chain)
 							isAsync = true;
 							// With no hook to run and no error to suppress, a reaction would hand on what the call settles with as it is.
@@ -3250,7 +3266,7 @@ export function TrapsLayer(Base) {
 									? (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, pinnedResultThen)
 									: inherits(result, Promise) || util.types.isPromise(result)
 										? subclassDerive(result)
-										: FunctionMethods.bind(settleThenable, null, result)
+										: (onFulfilled, onRejected) => settleThenable(result, onFulfilled, onRejected, resultThen)
 							)(
 								___settleThrough((resolvedResult) => {
 									try {
