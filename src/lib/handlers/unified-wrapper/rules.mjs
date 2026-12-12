@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T23:21:48-08:00 (1796973708)
+ *	@Last modified time: 2026-12-11T02:10:00-08:00 (1796983800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -67,7 +67,7 @@ import {
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { INSTANCE_FIELD } from "#helpers/flow-stores";
-import { anyRunOpen } from "#helpers/run-snapshot";
+import { anyRunOpen, isRawRunView } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 
@@ -2198,20 +2198,6 @@ function tearingTree(wrapper) {
 }
 
 /**
- * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
- * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
- * original traps run unchanged; the check is one epoch comparison per trap.
- *
- * @param {object} handler - The proxy handler (as passed to `new Proxy`).
- * @param {UnifiedWrapper} wrapper - The wrapper whose epoch decides staleness.
- * @param {string[]} [propChain=[]] - Property chain below the wrapper (waiting proxies).
- * @returns {object} The wrapped handler.
- * @private
- *
- * @example
- * new Proxy(target, withRestartForwarding({ get, apply }, wrapper));
- */
-/**
  * Whether a write's receiver is one the language handed the write that is not the node itself: an object that
  * inherits from the node writing a member, or `Reflect.set` given a receiver (#1278). Such a write lands on the
  * receiver, never on the node, so the node's own accounting — its notes, its ownership, its run mirrors — sees
@@ -2736,6 +2722,9 @@ export function RulesLayer(Base) {
 							// read hands one out, never attributed to the node as a call's result is.
 							wrapper.___runAccessor(accessor.descriptor.get, outer ?? accessor.receiver, [], false)
 						: undefined;
+				// A run's view of the object the node holds (a node of a run's own tree) is the framework's, not the module's:
+				// the receiver rides through it as through the object itself.
+				if (outer !== null && isRawRunView(impl)) return Reflect.get(impl, prop, outer);
 				return impl[prop];
 			}
 

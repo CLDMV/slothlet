@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T23:21:48-08:00 (1796973708)
+ *	@Last modified time: 2026-12-11T02:10:00-08:00 (1796983800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -66,7 +66,7 @@ import {
 	WeakRef,
 	Map
 } from "#helpers/intrinsics";
-import { anyRunOpen, runsOpen, domainOf } from "#helpers/run-snapshot";
+import { anyRunOpen, runsOpen, domainOf, isRawRunView } from "#helpers/run-snapshot";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -1017,6 +1017,66 @@ function receiverIsForeign(wrapper, receiver) {
 		receiver !== wrapper.____slothletInternal.proxy &&
 		(typeof receiver === "object" || typeof receiver === "function")
 	);
+}
+
+/**
+ * The holder {@link writeOnReceiver} hands the language's own assignment: it holds no member and inherits none, so the
+ * assignment is the one a writable data member makes on a receiver, and the holder itself is never written.
+ * @type {object}
+ * @private
+ */
+const NO_MEMBER_HOLDER = Objects.freeze(Objects.create(null));
+
+/**
+ * A write the language hands a receiver that is not the node itself (#1278): an object that inherits from the node
+ * writing a member, or `Reflect.set` given a receiver. It lands on the receiver as the same write on a plain object
+ * does: a setter the node holds runs with the receiver as `this` (one the module's object holds runs as that module,
+ * as its reads do), a member the node holds fixed or read-only takes no write, and any other member is written on the
+ * receiver as a writable data member's assignment writes it, the receiver's own member of that name deciding. The node
+ * is not written: its notes, its ownership rules, its queued changes and what it marks as handed to it see none of it,
+ * and the value is stored as it was written. The module's own Proxy among the holders is not written through: its
+ * traps are the module's code, and running them with a stranger's receiver is not the write the read of the member is.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {object} target - The proxy's target.
+ * @param {PropertyKey} prop - The member written.
+ * @param {*} value - The value written.
+ * @param {object|function} receiver - The receiver the write was made on.
+ * @returns {boolean} Whether the write was made.
+ * @private
+ */
+function writeOnReceiver(wrapper, target, prop, value, receiver) {
+	const internal = wrapper.____slothletInternal;
+	// The members the write meets are the loaded node's, as a read through the receiver meets them.
+	if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
+	if (!Arrays.isArray(target) && isFixedReadOnly(target, prop)) return false;
+	const own = Objects.getOwnPropertyDescriptor(wrapper, prop);
+	if (own !== undefined && !("value" in own)) {
+		if (typeof own.set !== "function") return false;
+		FunctionMethods.call(own.set, receiver, value);
+		return true;
+	}
+	const impl = internal.impl;
+	// A run's view of the object the node holds (a node of a run's own tree) is the framework's: the write goes through
+	// it to the object it reads, which lands it on the receiver.
+	if (own === undefined && isRawRunView(impl)) return Reflect.set(impl, prop, value, receiver);
+	const accessor = own === undefined ? wrapper.___implAccessor(prop) : null;
+	if (accessor && accessor.proxy !== true) {
+		if (typeof accessor.descriptor.set !== "function") return false;
+		wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
+		return true;
+	}
+	const held =
+		own === undefined && impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl)
+			? Objects.getOwnPropertyDescriptor(impl, prop)
+			: undefined;
+	if (held !== undefined && "value" in held && held.writable === false) return false;
+	// A member neither the node nor its object holds is the one the node inherits: the prototype it reports decides,
+	// as the language's own write decides it (`Object.prototype`'s `__proto__` setter sets the receiver's prototype).
+	if (own === undefined && held === undefined && accessor === null) {
+		const prototype = Reflect.getPrototypeOf(internal.proxy ?? wrapper);
+		if (prototype !== null) return Reflect.set(prototype, prop, value, receiver);
+	}
+	return Reflect.set(NO_MEMBER_HOLDER, prop, value, receiver);
 }
 
 /**
@@ -3946,6 +4006,9 @@ export function TrapsLayer(Base) {
 				 * Allows attaching properties directly to callable proxies.
 				 */
 				const setTrap = (target, prop, value, receiver) => {
+					// A write the language hands a receiver of its own lands on that receiver (#1278): nothing of the node's
+					// changes, so none of the node's write handling below runs for it (see writeOnReceiver).
+					if (receiverIsForeign(wrapper, receiver)) return writeOnReceiver(wrapper, target, prop, value, receiver);
 					// A member written can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 					wrapper.____slothlet._bumpFrontEpoch();
 					// A view `self` handed out stands for its node: the node is what is stored (#625).
@@ -4004,44 +4067,6 @@ export function TrapsLayer(Base) {
 					// holding data is an ordinary member and reads back.
 					if (prop === "then" && isAwaitableThen({ value })) {
 						throw new wrapper.____SlothletError("API_MEMBER_THEN_RESERVED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
-					}
-					// A write the language hands a receiver of its own — an object that inherits from the node writing a
-					// member, or `Reflect.set` given a receiver — lands on that receiver, as the same write on a plain
-					// object does (#1278): a setter the node holds runs with the receiver as `this`, and a member it holds
-					// is defined on the receiver with the shape the language gives a member a write creates. The node is
-					// not touched, so the write rules below — the subtree's ownership, the node's shape — do not apply. A
-					// member the node holds fixed takes no write, as on the object it was read from (checked above). The
-					// module's own Proxy among the holders is not written through: its traps are the module's code, and
-					// running them with a stranger's receiver is not the write the read of the member is.
-					const nodeProxy = wrapper.____slothletInternal.proxy;
-					if (
-						receiver !== undefined &&
-						receiver !== null &&
-						receiver !== wrapper &&
-						receiver !== nodeProxy &&
-						(typeof receiver === "object" || typeof receiver === "function")
-					) {
-						// The accessor the node holds for the member: its own on the wrapper first, one the impl holds or
-						// inherits beside it.
-						const accessorDescriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
-						const accessor = accessorDescriptor && !("value" in accessorDescriptor) ? accessorDescriptor : wrapper.___implAccessor(prop);
-						if (accessor && accessor.proxy !== true) {
-							const descriptor = accessor.descriptor ?? accessor;
-							if (typeof descriptor.set !== "function") return false;
-							FunctionMethods.call(descriptor.set, receiver, value);
-							return true;
-						}
-						// The member the node reports (see the descriptor trap) decides: a member it holds as its own is
-						// defined on the receiver with the shape the language gives a member a write creates. A member the
-						// node holds fixed takes no write, as on the object it was read from (checked above).
-						Reflect.defineProperty(receiver, prop, {
-							__proto__: null,
-							value,
-							writable: true,
-							enumerable: true,
-							configurable: true
-						});
-						return true;
 					}
 					// A module writes only under the subtree it owns, below the top level of `self` as at it (#625). A
 					// framework-reserved key is the framework's own state: the built-in write rules keep modules off it.

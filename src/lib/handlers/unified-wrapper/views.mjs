@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T23:21:49-08:00 (1796973709)
+ *	@Last modified time: 2026-12-11T02:10:00-08:00 (1796983800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1992,8 +1992,12 @@ function selfView(node, reader, from = null, access = null) {
 		return prototype;
 	};
 	// What a read of a member hands out, the read and the description that follows it made as one access.
-	const readMember = (prop, access) => {
-		const value = readWithAccess(access, node, node, prop, node);
+	// A read handed a receiver of its own (#1278), an object that inherits from the view, reads the member as the
+	// language reads it from a prototype: a getter runs with that object as `this`. What the getter answers with is
+	// handed out as any member read is, except the receiver itself, which is the reader's own object.
+	const readMember = (prop, access, receiver = node) => {
+		const value = readWithAccess(access, node, node, prop, receiver);
+		if (receiver !== node && (value === receiver || prop === "__proto__")) return value;
 		// `__proto__` answering the prototype the node reports is handed out as `Object.getPrototypeOf` hands it out (see the
 		// getPrototypeOf trap below), whatever kind of object the prototype is (#1125). One the node holds as a member of
 		// its own is read as any member.
@@ -2094,12 +2098,12 @@ function selfView(node, reader, from = null, access = null) {
 	const view = enrollFront(
 		WeakMapMethods.get(capturedViewShadows, node) ?? node,
 		{
-			get(_, prop) {
+			get(_, prop, receiver) {
 				refuseEnded();
 				// The read, and the description of the member that follows it, are one access by the same code.
 				const access = WeakMapMethods.has(capturedViewShadows, node) ? beginAccess() : null;
 				try {
-					return readMember(prop, access);
+					return readMember(prop, access, receiver === view ? node : receiver);
 				} finally {
 					endAccess(access);
 				}
@@ -2157,8 +2161,12 @@ function selfView(node, reader, from = null, access = null) {
 				}
 				return crossTo(made, reader, slothlet, inner);
 			},
-			set(_, prop, value) {
+			set(_, prop, value, receiver) {
 				refuseEnded();
+				// A write reaching the view from an object that inherits from it lands on that object, as plain JS has it
+				// (#1278): the node is not what is written, so the reader needs no standing on it, and what is written is
+				// stored as it was written. The node decides where the write lands (a setter it holds runs on the object).
+				if (receiver !== view) return Reflect.set(node, prop, value, receiver);
 				refuseWithoutStanding(prop);
 				return vouched(() => Reflect.set(node, prop, unwrapSelfView(value)));
 			},
@@ -2420,7 +2428,12 @@ function selfRootView(slothlet, reader) {
 	const view = delegateFront(
 		root,
 		{
-			get(target, prop) {
+			get(target, prop, receiver) {
+				// A read made on an object that inherits from the root view runs a getter with that object as `this` (#1278).
+				if (receiver !== view) {
+					const value = Reflect.get(target, prop, receiver);
+					return value === receiver ? value : member(prop, value);
+				}
 				return member(prop, Reflect.get(target, prop));
 			},
 			getOwnPropertyDescriptor(target, prop) {
@@ -2429,6 +2442,9 @@ function selfRootView(slothlet, reader) {
 				return { __proto__: null, ...descriptor, value: member(prop, descriptor.value) };
 			},
 			set(target, prop, value, receiver) {
+				// A write reaching the root view from an object that inherits from it lands on that object (#1278): the
+				// root is not what is written.
+				if (receiver !== view) return Reflect.set(target, prop, value, receiver);
 				value = unwrapSelfView(value);
 				if (typeof prop === "symbol") {
 					assertChange(prop);
