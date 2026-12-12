@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
+ *	@Last modified time: 2026-12-12T01:45:49-08:00 (1797068749)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4653,6 +4653,13 @@ export function TrapsLayer(Base) {
 					// Remove from proxy target. An array-backed wrapper's target is the array it was built over; the
 					// current array (deleted from above) is the one that counts, and a replaced one is left alone.
 					if (!Arrays.isArray(wrapper.____slothletInternal.impl)) delete target[prop];
+					// The framework's own hook `util.inspect` reads off the target went with the delete when the member
+					// deleted was the inspect symbol — Node, finding no hook there, prints the bare proxy over the empty
+					// target instead of asking the node. Planted again, so an inspect after the delete shows the node, as
+					// the plain object answers (#1342). A target that cannot take a new property (a node closed by
+					// preventExtensions or freeze) keeps printing its members without the hook — as the plain object
+					// closed the same way answers, and defining there would throw.
+					if (prop === util.inspect.custom && Reflect.isExtensible(target)) defineProxyInspect(wrapper, target);
 
 					return true;
 				};
