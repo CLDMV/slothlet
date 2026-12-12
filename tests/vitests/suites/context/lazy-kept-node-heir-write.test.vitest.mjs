@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T03:00:00-08:00 (1797073200)
+ *	@Last modified time: 2026-12-12T05:37:23-08:00 (1797082643)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,7 +55,7 @@ const boot = (mode, runtime, perm) =>
  * @param {function(): Promise<object>} write - Makes the write inside the nested run and answers its result.
  * @returns {Promise<{result: object, instance: Array<*>, outer: Array<*>, sibling: Array<*>}>} The outcome.
  */
-async function writeInRun(api, write, nested = true) {
+async function writeInRun(api, write, nested = false) {
 	const reads = async () => [
 		await api.keeper.held("n"),
 		await api.keeper.held("sv"),
