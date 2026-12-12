@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: api_tests/api_test_self_in_host_run_inner/act.mjs
- *	@Date: 2026-12-12T09:00:00-08:00 (1797094800)
+ *	@Date: 2026-12-12T05:00:00-08:00 (1797080400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T09:00:00-08:00 (1797094800)
+ *	@Last modified time: 2026-12-12T08:53:28-08:00 (1797094408)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,8 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 
-const note = (tag, route, text) => globalThis.__h.push(`ei:${tag}:${route}:${text}`);
+const me = "ei";
+const note = (tag, route, text) => globalThis.__h.push(`${me}:${tag}:${route}:${text}`);
 const code = (error) => error?.code ?? error?.name ?? "threw";
 
 const hit = (tag, route, read) => {
@@ -65,20 +66,28 @@ const collect = (tag) => {
 	hit(tag, "descriptors", () => Object.getOwnPropertyDescriptors(self).v.value.vault.secret);
 	hit(tag, "entries", () => Object.entries(self).find(([key]) => key === "v")[1].vault.secret);
 	hit(tag, "inherit", () => Object.create(self).v.vault.secret);
+	// Each change has a target of its own per module (`w_<module>_set`, `_define`, `_delete`, `_nested`), and a module's own member is
+	// written under a name of its own per tag, so what one change did can never be seen by the next route, use or module.
 	write(tag, "set", () => {
-		self.v = 1;
+		self[`w_${me}_set`] = 1;
 	});
 	write(tag, "setNested", () => {
-		self.v.marker = 1;
+		self[`w_${me}_nested`].marker = 1;
 	});
 	write(tag, "define", () => {
-		Object.defineProperty(self, "v", { value: 1, configurable: true });
+		Object.defineProperty(self, `w_${me}_define`, { value: 1, configurable: true });
+	});
+	write(tag, "defineNested", () => {
+		Object.defineProperty(self[`w_${me}_nested`], "marker2", { value: 1, configurable: true });
 	});
 	write(tag, "delete", () => {
-		delete self.v;
+		delete self[`w_${me}_delete`];
+	});
+	write(tag, "deleteNested", () => {
+		delete self[`w_${me}_nested`].items;
 	});
 	write(tag, "own", () => {
-		self.c.inner.marker = 1;
+		self.c.inner[`marker_${tag}`] = 1;
 	});
 	write(tag, "namespace", () => {
 		self.slothlet.planted = 1;
@@ -87,7 +96,7 @@ const collect = (tag) => {
 		Object.getOwnPropertyDescriptor(self, "slothlet").value.planted = 1;
 	});
 	write(tag, "memberByDescription", () => {
-		Object.getOwnPropertyDescriptor(self, "v").value.marker = 1;
+		Object.getOwnPropertyDescriptor(self, `w_${me}_nested`).value.marker3 = 1;
 	});
 	write(tag, "has", () => {
 		if (!("v" in self)) throw new Error("missing");
@@ -143,37 +152,4 @@ export function makeKinds() {
  */
 export function direct() {
 	collect("direct");
-}
-
-/**
- * What this module sees of `self` and what a few changes through it do, as text, for a repro.
- * @returns {Record<string, string>} One entry per check.
- */
-export function probe() {
-	const out = {};
-	const check = (name, fn) => {
-		try {
-			out[name] = String(fn());
-		} catch (error) {
-			out[name] = `THROWS ${error?.code ?? error?.name}: ${String(error?.message).slice(0, 90)}`;
-		}
-	};
-	check("inV", () => "v" in self);
-	check("typeofV", () => typeof self.v);
-	check("keysHaveV", () => Object.keys(self).includes("v"));
-	check("descV", () => typeof Object.getOwnPropertyDescriptor(self, "v"));
-	check("readSecret", () => typeof self.v.vault.secret);
-	check("setNested", () => {
-		self.v.marker = 1;
-		return "accepted";
-	});
-	check("deleteNested", () => {
-		delete self.v.vault;
-		return "accepted";
-	});
-	check("defineNested", () => {
-		Object.defineProperty(self.v, "marker2", { value: 1, configurable: true });
-		return "accepted";
-	});
-	return out;
 }
