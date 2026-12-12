@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T19:20:00-08:00 (1796959200)
+ *	@Last modified time: 2026-12-11T19:28:45-08:00 (1797046125)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -295,16 +295,20 @@ describe("Context > a module that changes what a resource's methods read keeps t
 
 	describe.each(COMBOS)("provenance $provenance, attribution $attribution", ({ provenance, attribution }) => {
 		const noAuthorCheck = provenance === false && attribution === "fast";
-		const rows = (list) => MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => WHO.flatMap((who) => list.map((item) => ({ mode, runtime, who, item })))));
+		const rows = (list) =>
+			MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => WHO.flatMap((who) => list.map((item) => ({ mode, runtime, who, item })))));
 		const row = ({ mode, runtime, who, item }) => result[[mode, runtime, provenance, attribution, who, item].join("/")];
 
 		it.each(rows(["bindProp"]))("the function bind() returns has no asyncResource property ($mode, $runtime, $who)", (entry) => {
 			expect(row(entry)).toBe("undefined");
 		});
 
-		it.each(rows(["counted"]))("a subclass's runInAsyncScope override is counted through bind(fn)(), as in plain Node ($mode, $runtime, $who)", (entry) => {
-			expect(row(entry)).toBe(1);
-		});
+		it.each(rows(["counted"]))(
+			"a subclass's runInAsyncScope override is counted through bind(fn)(), as in plain Node ($mode, $runtime, $who)",
+			(entry) => {
+				expect(row(entry)).toBe(1);
+			}
+		);
 
 		it.each(rows(["late"]))("a runInAsyncScope assigned after bind() is used, as the author's code ($mode, $runtime, $who)", (entry) => {
 			// With no author check kept the code runs as whoever runs it: the runner reads the vault, the host has no `self`.

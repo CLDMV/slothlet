@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T15:03:00-08:00 (1796943780)
+ *	@Last modified time: 2026-12-11T19:28:45-08:00 (1797046125)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2164,15 +2164,21 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 							let bound;
 							if (thisArg === undefined) {
 								bound = function (...args) {
-									return Reflect.apply(standIn.runInAsyncScope, standIn, [fn, this, ...args]);
+									return Reflect.apply(standIn.runInAsyncScope, standIn, concatLists([fn, this], args));
 								};
 							} else {
 								const scope = standIn.runInAsyncScope;
 								bound = function (...args) {
-									return Reflect.apply(scope, standIn, [fn, thisArg, ...args]);
+									return Reflect.apply(scope, standIn, concatLists([fn, thisArg], args));
 								};
 							}
-							Reflect.defineProperty(bound, "length", { __proto__: null, configurable: true, enumerable: false, value: fn.length, writable: false });
+							Reflect.defineProperty(bound, "length", {
+								__proto__: null,
+								configurable: true,
+								enumerable: false,
+								value: fn.length,
+								writable: false
+							});
 							return bound;
 						}
 					}.bind;
