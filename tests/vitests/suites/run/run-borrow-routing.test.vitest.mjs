@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:07:41-08:00 (1797044861)
+ *	@Last modified time: 2026-12-11T22:04:25-08:00 (1797055465)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -758,6 +758,8 @@ Object.assign(SCENARIOS, {
 		after: (api) => [api.data.obj.x, api.data.cfg.n]
 	},
 	"R4-1d three runs deep, a write through a node a getter returns": {
+		// Guard, lazy mode only: marks the scenario so expectedFor reports a throwing outer read of the lent node (see the branch in expectedFor).
+		lazyOuterLent: true,
 		inRun: async ({ api, view, variant }) => {
 			const deep = await nested(api, async (inner2) => {
 				await withExtra(api, inner2, variant);
@@ -828,6 +830,19 @@ const answers = new Map();
 const knownRows = new Set();
 async function expectedFor(cfg, name, sc) {
 	const owned = await scenario(cfg, "owned", sc);
+	// This branch is a guard, for lazy mode only. A lazy owned run's read of a node a getter returns, through the outer view after
+	// three runs deep, threw (the node answered undefined) until #1311 fixed #1273; the borrowed run answered as an eager one does.
+	// If that read throws again, the row lands on knownRows, and afterAll then fails because the row is not on its list.
+	// Without the guard, a throw in both the owned and the borrowed run would compare equal and pass.
+	// Only that read is checked here: the nested values are still compared against the lazy owned run's.
+	if (cfg.mode === "lazy" && sc.lazyOuterLent === true && Array.isArray(owned.out) && String(owned.out[2]).startsWith("THROW:")) {
+		const key = `eager/${cfg.runtime}/${name}`;
+		if (!answers.has(key)) answers.set(key, await scenario({ ...cfg, mode: "eager" }, "owned", sc));
+		knownRows.add(`${cfg.mode}/${cfg.runtime} ${name}`);
+		const out = [...owned.out];
+		out[2] = answers.get(key).out[2];
+		return { ...owned, out };
+	}
 	if (cfg.mode === "lazy" && sc.lazyFreeze === true && typeof owned.out === "string" && owned.out.startsWith("THROW:")) {
 		// Known difference: today's stale forward of a lazy node cannot answer a freeze; the borrowed run answers as eager does.
 		const key = `eager/${cfg.runtime}/${name}`;
