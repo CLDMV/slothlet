@@ -709,6 +709,8 @@ api.data.obj2.rg ?? null; // the stand-in, not null: `data` hasn't finished load
 (await api.data.obj2).rg ?? null; // null, as in eager mode
 ```
 
+Calling something that isn't a function throws at once in eager mode. In lazy mode, if its folder hasn't loaded yet, the call is queued and its promise rejects with the same `TypeError`.
+
 A change made through the stand-in is made on the node:
 
 - **Assigning, defining, or deleting a member, or setting the prototype**, is checked at once, by the same write rules and ownership checks a loaded node applies (see [PERMISSIONS.md](PERMISSIONS.md#write-permissions)), and refused there exactly as it would be in eager mode. A change that passes is made on the node when it loads, in the order the changes were made, as the code that made it and in the context it was made in (the `context.run()` data a setter reads), whoever's access loads the node. Any `await` of the node, or call through it, sees the change. A stand-in kept after its node has loaded makes the change at once.

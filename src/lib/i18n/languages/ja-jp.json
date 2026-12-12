@@ -363,8 +363,6 @@
 		"HINT_CHAIN_ACCESS_UNDEFINED": "メソッドチェーン内のプロパティが、ターゲットに到達する前に undefined に解決されました。チェーン内のすべての中間プロパティが有効な API パスであることを確認してください。",
 		"CHAIN_MATERIALIZE_FAILED": "'{path}.{chain}' の探索中、 '{prop}' の実体化に失敗しました。",
 		"HINT_CHAIN_MATERIALIZE_FAILED": "このパスの遅延 API モジュールの読み込みに失敗しました。モジュールファイルが存在し、有効な値をエクスポートしていることを確認してください。",
-		"CHAIN_NOT_CALLABLE": "'{path}.{chain}' は呼び出し可能ではないか、存在しません。",
-		"HINT_CHAIN_NOT_CALLABLE": "チェーンされたプロパティが関数でない値に解決されました。 API パスが関数を参照していることを確認するか、モジュールが期待される関数をエクスポートしているか確認してください。",
 		"LAZY_SUBCLASS_BEFORE_LOAD": "'{path}' は読み込まれる前に継承できません。",
 		"HINT_LAZY_SUBCLASS_BEFORE_LOAD": "先にノードを待機し (await api.{path})、その結果を継承するか、eager モードで読み込んでください。",
 		"LAZY_WRITE_REFUSED": "'{path}' の読み込み前に行った変更 ({operation}) は読み込み後に拒否されました: {error}",

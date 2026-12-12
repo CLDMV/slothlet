@@ -363,8 +363,6 @@
 		"HINT_CHAIN_ACCESS_UNDEFINED": "Eine Eigenschaft in der Methoden-Kette wurde als undefined aufgelöst, bevor das Ziel erreicht wurde. Prüfen Sie, ob jede Zwischeneigenschaft der Kette ein gültiger API-Pfad ist.",
 		"CHAIN_MATERIALIZE_FAILED": "Fehler beim Materialisieren von '{prop}' beim Durchlaufen von '{path}.{chain}'.",
 		"HINT_CHAIN_MATERIALIZE_FAILED": "Das Lazy-API-Modul unter diesem Pfad konnte nicht geladen werden. Prüfen Sie, ob die Moduldatei existiert und gültige Werte exportiert.",
-		"CHAIN_NOT_CALLABLE": "'{path}.{chain}' ist nicht aufrufbar oder existiert nicht.",
-		"HINT_CHAIN_NOT_CALLABLE": "Die verkettete Eigenschaft wurde als Nicht-Funktions-Wert aufgelöst. Stellen Sie sicher, dass der API-Pfad auf eine Funktion verweist oder dass das Modul die erwartete Funktion exportiert.",
 		"LAZY_SUBCLASS_BEFORE_LOAD": "'{path}' kann nicht abgeleitet werden, bevor es geladen ist.",
 		"HINT_LAZY_SUBCLASS_BEFORE_LOAD": "Warten Sie zuerst auf den Knoten (await api.{path}) und leiten Sie von dem ab, was er liefert, oder laden Sie ihn im eager-Modus.",
 		"LAZY_WRITE_REFUSED": "Eine Änderung ({operation}) an '{path}' vor dem Laden wurde nach dem Laden abgelehnt: {error}",
