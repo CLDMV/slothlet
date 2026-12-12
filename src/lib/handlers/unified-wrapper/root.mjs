@@ -1296,10 +1296,12 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 						// answers true (#1342).
 						if (!Reflect.isExtensible(target)) return Reflect.deleteProperty(target, prop);
 						const own = Reflect.getOwnPropertyDescriptor(target, prop);
-						// One the target holds fixed — a hook defined on it with configurable: false — refuses the delete,
-						// as the plain object does; the display hook of the framework's own among them is kept.
+						// One the target holds fixed — a hook defined on it with configurable: false — refuses the delete, as
+						// the plain object does: the delete answers what the target gives, and a strict `delete` of the
+						// pinned hook throws the language's own refusal. Keeping a hook of the framework's own here
+						// answered true for a property the target pins, which the language refuses with a TypeError.
 						if (own !== undefined && !own.configurable) {
-							return WeakSetMethods.has(INSPECT_HOOKS, own.value) ? true : Reflect.deleteProperty(target, prop);
+							return Reflect.deleteProperty(target, prop);
 						}
 						// The root's display hook `util.inspect` reads stands on the target (see defineRootInspect), so the
 						// removal below would take it off with the member. A hook of the framework's own is kept: the root
