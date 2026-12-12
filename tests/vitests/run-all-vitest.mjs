@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:45:01-08:00 (1797104701)
+ *	@Last modified time: 2026-11-28T04:31:03-08:00 (1795869063)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -195,11 +195,7 @@ const SOLO_RUN_PATTERNS = [
 	// alone on 4 CPUs, past the 300s test timeout under the full run (the combined file before the split hit
 	// the same in 16e97ee16). They run solo like the files above.
 	"tests/vitests/suites/lifecycle/reload-keeps-later-changes-eager-async-full.test.vitest.mjs",
-	"tests/vitests/suites/lifecycle/reload-keeps-later-changes-eager-async-partial.test.vitest.mjs",
-	// run-copy-cost compares how long two adds take in the same file. Next to other workers one of the two can be
-	// slowed and not the other (1.76x and 1.86x on the Node 24 leg, limit 1.5x); measured alone it stays at or
-	// below 1.29x. It runs solo so the rows compare the adds, not the load.
-	"tests/vitests/suites/core/run-copy-cost.test.vitest.mjs"
+	"tests/vitests/suites/lifecycle/reload-keeps-later-changes-eager-async-partial.test.vitest.mjs"
 ];
 const PER_FILE_HEAP_OVERRIDES = [
 	{ pattern: "listener-cleanup/", heapMb: 6144 },
