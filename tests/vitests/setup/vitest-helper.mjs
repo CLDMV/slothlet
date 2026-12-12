@@ -149,6 +149,8 @@ export const TEST_DIRS = {
 	API_TEST_NESTED_SELF_ASSIGN: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_nested_self_assign/api`),
 	// #625 — a module cannot change the framework namespace `self.slothlet`.
 	API_TEST_FRAMEWORK_NAMESPACE_GUARD: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_framework_namespace_guard`),
+	// `api.slothlet` is read-only for everyone (`_guest` is mounted beside it, `_late` loads slowly).
+	API_TEST_NAMESPACE_READ_ONLY: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_namespace_read_only`),
 	// #625 — what a module reaches through another module's node, symbol keys, and `self` itself.
 	API_TEST_SELF_WRITE_REACH: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_self_write_reach`),
 	API_TEST_WRITE_NOT_EASIER: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_write_not_easier`),
