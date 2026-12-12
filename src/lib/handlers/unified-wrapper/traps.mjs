@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
+ *	@Last modified time: 2026-12-11T19:09:39-08:00 (1797044979)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2006,7 +2006,13 @@ export function TrapsLayer(Base) {
 					}
 					if (prop === util.inspect.custom) {
 						// What the node shows to `util.inspect` (see inspectShown): the same as its target's own hook.
-						return (...args) => inspectShown(wrapper, args);
+						// A hook the node's value holds under the symbol — its own, or one a prototype set on it
+						// supplies — is the value's own (#1285): it decides how the value prints, as plain JS answers
+						// it, so the read goes on to the member path below, gated and wrapped as any member read is.
+						// The framework's hook answers only where the value holds none.
+						if (!wrapper.___hasOwnSymbolMember(prop) && !inheritsSymbol(wrapper, prop)) {
+							return (...args) => inspectShown(wrapper, args);
+						}
 					}
 					if (prop === Symbol.toStringTag) {
 						// Return "Object" for object exports, "Function" for function exports
@@ -3462,8 +3468,16 @@ export function TrapsLayer(Base) {
 					// The hook that shows the node to `util.inspect` is described to a module as a function that completes what it
 					// shows under that module's identity, so a copy it keeps and calls later, with no caller of its own, still reads as it.
 					if (prop === util.inspect.custom) {
+						// A hook the node's value holds under the symbol is the value's own (#1285): the member is
+						// described as any member is, so the description agrees with what a read hands out (#667).
+						// The framework's own hook is described only where the value holds none.
 						const hookDescriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-						if (hookDescriptor && WeakSetMethods.has(INSPECT_HOOKS, hookDescriptor.value)) {
+						if (
+							hookDescriptor &&
+							WeakSetMethods.has(INSPECT_HOOKS, hookDescriptor.value) &&
+							!wrapper.___hasOwnSymbolMember(prop) &&
+							!inheritsSymbol(wrapper, prop)
+						) {
 							const reader = capturedReader(wrapper);
 							// A sealed node's hook is fixed on its shell, which the invariants require the node to report as is.
 							if (!reader || !hookDescriptor.configurable) return hookDescriptor;
@@ -3571,8 +3585,13 @@ export function TrapsLayer(Base) {
 					}
 
 					// The function target's own `name` / `length` are configurable, so a member by that name
-					// (`tool/name/`) is described as the member, as the get trap reads it (#571).
-					if (ownDesc && !(ownDesc.configurable && hasOwnMember(wrapper, prop))) {
+					// (`tool/name/`) is described as the member, as the get trap reads it (#571). A symbol member
+					// the node holds is the same: its target's own is the framework's inspect hook (#1285), which
+					// the member's description replaces whenever the value holds a hook of its own.
+					if (
+						ownDesc &&
+						!(ownDesc.configurable && (hasOwnMember(wrapper, prop) || (typeof prop === "symbol" && wrapper.___hasOwnSymbolMember(prop))))
+					) {
 						// The function's own `length` is described as a read answers it, from the function (the target is a stand-in
 						// whose own `length` is not the function's); it is configurable on the target, so the invariants allow it.
 						const fn = functionOf(wrapper.____slothletInternal.impl);
@@ -4770,9 +4789,11 @@ export function TrapsLayer(Base) {
 							// The framework's own inspect hook is no member of the value's, and it is never an own key of a
 							// closed surface: a closed node lists, describes and renders exactly what the value does (#1166).
 							// A hook the module defined itself is the value's own, and stays, fixed as a member is.
+							// A hook the node's value holds under the symbol is that member (#1285): it takes the framework's place
+							// on the shell, fixed as any member is, so the closed node still prints as the value's hook answers.
 							if (key === util.inspect.custom && WeakSetMethods.has(INSPECT_HOOKS, Reflect.getOwnPropertyDescriptor(target, key)?.value)) {
 								Reflect.deleteProperty(target, key);
-								continue;
+								if (!wrapper.___hasOwnSymbolMember(key)) continue;
 							}
 							const descriptor = getOwnPropertyDescriptorTrap(target, key, false) ?? Reflect.getOwnPropertyDescriptor(target, key);
 							if (!descriptor) continue;
