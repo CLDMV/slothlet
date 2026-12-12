@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T20:11:06-08:00 (1796962266)
+ *	@Last modified time: 2026-12-11T18:28:12-08:00 (1797042492)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,9 @@ import { self } from "@cldmv/slothlet/runtime";
 
 /** The node the module captured. */
 let held = null;
+
+/** A member of the `data` node the module captured on its own, before anything read the node. */
+let heldMember = null;
 
 /**
  * Capture the module's own `data` node, before any run.
@@ -46,3 +49,32 @@ export function writeRoot() {
 export function heldReadA() {
 	return held.obj2.a;
 }
+
+/**
+ * Capture the module's own `data.obj2` member, before any run and before anything read `data` (in lazy mode, the
+ * stand-in for it).
+ * @returns {boolean} Whether the member was captured.
+ */
+export function captureMember() {
+	heldMember = self.data.obj2;
+	return heldMember !== null && heldMember !== undefined;
+}
+
+/**
+ * Write a member through the captured `data.obj2` member, and read it back through it.
+ * @returns {*} What the member reads back.
+ */
+export function writeMember() {
+	heldMember.rg = "written";
+	return heldMember.rg;
+}
+
+/**
+ * A setter that writes through the captured node: the host's assignment to it runs the module's code.
+ * @type {{put: *}}
+ */
+export const acc = {
+	set put(value) {
+		held.obj2.hs = value;
+	}
+};
