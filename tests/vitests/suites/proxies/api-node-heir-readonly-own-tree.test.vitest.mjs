@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T01:00:00-08:00 (1797066000)
+ *	@Last modified time: 2026-12-12T05:37:23-08:00 (1797082643)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -74,26 +74,29 @@ const ACCESS = {
 	"a node kept from before": (api) => api.captured.fromKept()
 };
 
-describe.each(matrix)("Proxies > a write through an object inheriting from a node, in a run with a tree of its own ($mode/$runtime)", (options) => {
-	describe.each(["partial", "full"])("%s isolation", (isolation) => {
-		it.each(Object.keys(ACCESS))("through %s", async (access) => {
-			const api = await build(options);
-			const got = await inRun(api, isolation, async () => {
-				await ownTree(api);
-				return ACCESS[access](api);
+describe.each(matrix)(
+	"Proxies > a write through an object inheriting from a node, in a run with a tree of its own ($mode/$runtime)",
+	(options) => {
+		describe.each(["partial", "full"])("%s isolation", (isolation) => {
+			it.each(Object.keys(ACCESS))("through %s", async (access) => {
+				const api = await build(options);
+				const got = await inRun(api, isolation, async () => {
+					await ownTree(api);
+					return ACCESS[access](api);
+				});
+				expect(got).toEqual(expected);
+				if (isolation === "full") expect(["ro" in api.data.obj, api.data.obj.x]).toEqual([false, 7]);
 			});
-			expect(got).toEqual(expected);
-			if (isolation === "full") expect(["ro" in api.data.obj, api.data.obj.x]).toEqual([false, 7]);
-		});
 
-		it("through the run's view", async () => {
-			const api = await build(options);
-			const got = await inRun(api, isolation, async (view) => {
-				await ownTree(api);
-				return report(view.data.obj);
+			it("through the run's view", async () => {
+				const api = await build(options);
+				const got = await inRun(api, isolation, async (view) => {
+					await ownTree(api);
+					return report(view.data.obj);
+				});
+				expect(got).toEqual(expected);
+				if (isolation === "full") expect(["ro" in api.data.obj, api.data.obj.x]).toEqual([false, 7]);
 			});
-			expect(got).toEqual(expected);
-			if (isolation === "full") expect(["ro" in api.data.obj, api.data.obj.x]).toEqual([false, 7]);
 		});
-	});
-});
+	}
+);

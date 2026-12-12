@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T00:30:00-08:00 (1797064200)
+ *	@Last modified time: 2026-12-12T05:37:23-08:00 (1797082643)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,7 +57,11 @@ const PLACES = [
 	{
 		name: "a nested full run",
 		run: (api, fn) =>
-			api.slothlet.context.scope({ context: {}, isolation: "full", fn: () => api.slothlet.context.scope({ context: {}, isolation: "full", fn }) })
+			api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: () => api.slothlet.context.scope({ context: {}, isolation: "full", fn })
+			})
 	},
 	{
 		name: "a full run with a tree of its own",
@@ -141,9 +145,9 @@ describe.each(CONFIGS)("a setter's write check ($mode, $runtime)", (config) => {
 		it("a plain data member written through an object inheriting from the node is left alone by the rule", async () => {
 			const api = await boot(config, deny("data.**:write"));
 			expect(await answer(() => api.user.go("heir", "plain", false))).toBe("accepted");
-			expect(await answer(() => api.slothlet.context.scope({ context: {}, isolation: "full", fn: () => api.user.go("heir", "plain", true) }))).toBe(
-				"accepted"
-			);
+			expect(
+				await answer(() => api.slothlet.context.scope({ context: {}, isolation: "full", fn: () => api.user.go("heir", "plain", true) }))
+			).toBe("accepted");
 		});
 	});
 

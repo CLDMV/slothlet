@@ -159,6 +159,21 @@ describe.each(CONFIGS)("a write through an object inheriting from a node, in a r
 		expect(got.write).toEqual(["TypeError", false]);
 	});
 
+	describe("an object stored under a symbol key, kept before the run, in a run with a tree of its own", () => {
+		it.each([
+			["a data member", "x", [true, 1, "untouched"]],
+			["a setter", "sx", [false, undefined, 1]]
+		])("takes %s on the heir, as a plain object does", async (_, key, expected) => {
+			const api = await boot(config);
+			await api.edge.keepSymbol();
+			const got = await full(api, async () => {
+				await ownTree(api);
+				return api.edge.writeSymbol(key);
+			});
+			expect(got).toEqual(expected);
+		});
+	});
+
 	describe("a run nested in one", () => {
 		it("with a tree of its own, the run inside has none: the kept node answers as the outer run defined it", async () => {
 			const api = await boot(config);
@@ -212,7 +227,7 @@ describe.each(CONFIGS)("a write through an object inheriting from a node, in a r
 				}
 			});
 			expect(got).toEqual({ code: "PERMISSION_DENIED", caller: true });
-			expect(await api.data.check.state()).toBe("untouched");
+			expect(await api.edge.state()).toBe("untouched");
 		});
 	});
 });

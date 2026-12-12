@@ -14,7 +14,7 @@
  */
 
 /**
- * @fileoverview The object the rows write through: a data member and a setter that changes the state `check` reports.
+ * @fileoverview The object the rows write through: a data member and a setter that changes the state `edge` reports.
  * @module api_test_heir_edges.api.data.obj
  */
 
