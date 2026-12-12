@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
+ *	@Last modified time: 2026-12-12T03:07:16-08:00 (1797073636)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1886,6 +1886,25 @@ export class ModesProcessor extends ComponentBase {
 										collisionModeOverride: modes_effectiveCollisionMode
 									});
 								}
+								// An object or instance a file with no default exports is a node of the folder, as the same value
+								// behind a default export of its own is (a value that stays a value, as a `Map` or a string, does not).
+								if (shouldWrap && !unifiedWrapperOwn.UnifiedWrapper._staysValue(value)) {
+									const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
+										mode: effectiveMode,
+										apiPath: modes_hoistedApiPath,
+										initialImpl: this.slothlet.helpers.modesUtils.cloneWrapperImpl(value, mode),
+										filePath: file.path,
+										moduleID: modes_hoistedModuleID,
+										sourceFolder
+									});
+									registerWrapper(wrapper);
+									return this.slothlet.builders.apiAssignment.assignToApiPath(targetApi, key, wrapper.___createProxy(), {
+										useCollisionDetection: true,
+										config: this.slothlet.config,
+										collisionContext,
+										collisionModeOverride: modes_effectiveCollisionMode
+									});
+								}
 								return this.slothlet.builders.apiAssignment.assignToApiPath(targetApi, key, value, {
 									useCollisionDetection: true,
 									config: this.slothlet.config,
@@ -1963,6 +1982,24 @@ export class ModesProcessor extends ComponentBase {
 											mode: effectiveMode,
 											apiPath: modes_addapiApiPath,
 											initialImpl: value,
+											filePath: file.path,
+											moduleID: modes_addapiModuleID,
+											sourceFolder
+										});
+										registerWrapper(wrapper);
+										return this.slothlet.builders.apiAssignment.assignToApiPath(targetApi, key, wrapper.___createProxy(), {
+											useCollisionDetection: true,
+											config: this.slothlet.config,
+											collisionContext,
+											collisionModeOverride: modes_effectiveCollisionMode
+										});
+									}
+									// An object or instance among the members is a node, as in the loop above.
+									if (shouldWrap && !unifiedWrapperOwn.UnifiedWrapper._staysValue(value)) {
+										const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
+											mode: effectiveMode,
+											apiPath: modes_addapiApiPath,
+											initialImpl: this.slothlet.helpers.modesUtils.cloneWrapperImpl(value, mode),
 											filePath: file.path,
 											moduleID: modes_addapiModuleID,
 											sourceFolder
