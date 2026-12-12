@@ -87,6 +87,7 @@ let trustedRootOwn,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
+	recordObjectCycleNode,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
 	registerModuleObject,
@@ -436,6 +437,7 @@ export function MaterializeLayer(Base) {
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
 					moduleObjectFor = methods.module.objectFor;
+					recordObjectCycleNode = methods.module.recordCycleNode;
 					releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
 					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 					registerModuleObject = methods.module.registerModuleObject;
@@ -664,7 +666,14 @@ export function MaterializeLayer(Base) {
 				});
 				node.____slothletInternal.sourceValue = value;
 				node.____slothletInternal.instanceSource = false;
-				node.____slothletInternal.moduleObject = impl !== value ? moduleObjectFor(node, value, true) : null;
+				if (impl !== value) {
+					node.____slothletInternal.moduleObject = moduleObjectFor(node, value, true);
+				} else {
+					// The node fronts the value itself (a class instance among others, #746): no module object, but the
+					// object is still recorded for the cycle checks (#1375), which an instance's self-reference needs.
+					recordObjectCycleNode(node, value);
+					node.____slothletInternal.moduleObject = null;
+				}
 				return node.___createProxy();
 			}
 
@@ -3125,7 +3134,14 @@ export function MaterializeLayer(Base) {
 				// What an object assigned to the api after it was built holds is data, as the object is (#826).
 				if (WeakSetMethods.has(ASSIGNED_DATA, value) || holdsAssignedData(this)) nestedWrapper.____slothletInternal.assignedData = true;
 				// The module's own object, when the child is built from a copy of it: writes through the node reach it (#746).
-				nestedWrapper.____slothletInternal.moduleObject = childImpl !== value ? moduleObjectFor(nestedWrapper, value, true) : null;
+				if (childImpl !== value) {
+					nestedWrapper.____slothletInternal.moduleObject = moduleObjectFor(nestedWrapper, value, true);
+				} else {
+					// The child fronts the value itself (a class instance among others, #746): no module object, but the
+					// object is still recorded for the cycle checks (#1375), which an instance's self-reference needs.
+					recordObjectCycleNode(nestedWrapper, value);
+					nestedWrapper.____slothletInternal.moduleObject = null;
+				}
 				// Return proxy to maintain consistency with external assignments
 				// Children are stored as proxies on wrapper, getTrap returns them as-is
 				return nestedWrapper.___createProxy();

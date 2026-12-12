@@ -470,6 +470,41 @@ const RECONSTRUCTED_FROM = new WeakMap();
 const MODULE_OBJECT_NODES = new WeakMap();
 
 /**
+ * The node each object a node fronts was last built into (#1375), module object or not — a class instance included,
+ * whose node {@link moduleObjectFor} never recorded, so a member of the instance cycling back to it found no owner
+ * and the build made a new node for the instance at every level, never finishing. Kept per instance, like
+ * {@link MODULE_OBJECT_NODES}; a record is given up where the module-object records are (see
+ * {@link releaseModuleObjectNodes}), and holds the node only while the object lives.
+ * @type {WeakMap<object, WeakMap<object, object>>}
+ * @private
+ */
+const OBJECT_CYCLE_NODES = new WeakMap();
+
+/**
+ * The object whose cycle record a wrapper filled, so the record can be given up when the wrapper fronts something
+ * else or is replaced (see {@link releaseModuleObjectNodes}).
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const CYCLE_OBJECT_OF = new WeakMap();
+
+/**
+ * The map of objects fronted by nodes to nodes for one instance, made on first use when `create` is set.
+ * @param {object} instance - The instance the nodes belong to.
+ * @param {boolean} create - Make the map when the instance has none.
+ * @returns {WeakMap<object, object>|undefined} The instance's map, or undefined.
+ * @private
+ */
+function objectCycleNodesOf(instance, create) {
+	let nodes = WeakMapMethods.get(OBJECT_CYCLE_NODES, instance);
+	if (nodes === undefined && create) {
+		nodes = new WeakMap();
+		WeakMapMethods.set(OBJECT_CYCLE_NODES, instance, nodes);
+	}
+	return nodes;
+}
+
+/**
  * The map of module objects to nodes for one instance, made on first use when `create` is set.
  * @param {object} instance - The instance the nodes belong to.
  * @param {boolean} create - Make the map when the instance has none.
@@ -503,14 +538,8 @@ function moduleObjectFor(wrapper, value, asMember, filePath = wrapper.____slothl
 	// gives the node a new value does not leave its record under the old module's object — which the ESM loader keeps
 	// for as long as the process runs — holding the node, and the tree it holds, reachable (#1041).
 	releaseModuleObjectNodes(wrapper);
-	let root = value;
-	for (let depth = 0; depth < 8; depth++) {
-		const source =
-			root !== null && typeof root === "object" ? (WeakMapMethods.get(RECONSTRUCTED_FROM, root) ?? copySourceOf(root)) : undefined;
-		if (source === undefined) break;
-		root = source;
-	}
-	if (root === null || typeof root !== "object" || Arrays.isArray(root) || util.types.isProxy(root)) return null;
+	const root = recordObjectCycleNode(wrapper, value);
+	if (root === null) return null;
 	const prototype = Reflect.getPrototypeOf(root);
 	if (prototype !== null && prototype !== Objects.prototype) return null;
 	const ownership = wrapper.____slothlet?.handlers?.ownership;
@@ -520,6 +549,60 @@ function moduleObjectFor(wrapper, value, asMember, filePath = wrapper.____slothl
 		return root;
 	}
 	return null;
+}
+
+/**
+ * Let go of the cycle record `wrapper` filled (#1375): only the wrapper the object's entry still holds gives it up,
+ * so a node that stopped fronting the object — a new value, a reload, a remove, a shutdown — leaves the object's
+ * answer to whichever node fronts it now. The record is keyed by the object, which the ESM loader keeps for as long
+ * as the process runs, so a record left behind holds the node — and the tree it still holds — reachable.
+ * @param {UnifiedWrapper} wrapper - The wrapper whose record goes.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * releaseCycleNodeRecord(wrapper);
+ */
+function releaseCycleNodeRecord(wrapper) {
+	const cycleNodes = objectCycleNodesOf(wrapper.____slothlet, false);
+	const cycleObject = WeakMapMethods.get(CYCLE_OBJECT_OF, wrapper);
+	if (cycleNodes !== undefined && cycleObject !== undefined && WeakMapMethods.get(cycleNodes, cycleObject) === wrapper) {
+		WeakMapMethods.delete(cycleNodes, cycleObject);
+	}
+	WeakMapMethods.delete(CYCLE_OBJECT_OF, wrapper);
+}
+
+/**
+ * Record the object `value` is — or the one a copy of it was made from (see `copySourceOf`) — as an object `wrapper`
+ * fronts, for the cycle checks (#1375): a node built from a class instance is no module's object (#746), so without
+ * this record a member of the instance cycling back to it found no owner and the build made a new node for the
+ * instance at every level, never finishing. Answered by {@link objectNodeInCycle} under the same guards the
+ * module-object records answer under. The object is recorded whether or not it is a module's own object: the record
+ * feeds the cycle checks only, and says nothing about writes (#746).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {*} value - The value the node is built from.
+ * @returns {object|null} The object recorded, or null when `value` is no object a node can front.
+ * @private
+ *
+ * @example
+ * const root = recordObjectCycleNode(wrapper, value);
+ */
+function recordObjectCycleNode(wrapper, value) {
+	// The node fronts one object at a time: whatever it recorded before goes here, so a reload that gives the node a
+	// new value does not leave its record under the old object — which the ESM loader keeps for as long as the
+	// process runs — holding the node (#1375, the way {@link moduleObjectFor} releases #1041's records).
+	releaseCycleNodeRecord(wrapper);
+	let root = value;
+	for (let depth = 0; depth < 8; depth++) {
+		const source =
+			root !== null && typeof root === "object" ? (WeakMapMethods.get(RECONSTRUCTED_FROM, root) ?? copySourceOf(root)) : undefined;
+		if (source === undefined) break;
+		root = source;
+	}
+	if (root === null || typeof root !== "object" || Arrays.isArray(root) || util.types.isProxy(root)) return null;
+	WeakMapMethods.set(objectCycleNodesOf(wrapper.____slothlet, true), root, wrapper);
+	WeakMapMethods.set(CYCLE_OBJECT_OF, wrapper, root);
+	return root;
 }
 
 /**
@@ -558,6 +641,8 @@ function releaseModuleObjectNodes(wrapper) {
 	if (nodes !== undefined && moduleObject !== null && moduleObject !== undefined && WeakMapMethods.get(nodes, moduleObject) === wrapper) {
 		WeakMapMethods.delete(nodes, moduleObject);
 	}
+	// The cycle record goes with them, the same way (#1375).
+	releaseCycleNodeRecord(wrapper);
 	// The seen-members record goes with it unconditionally. A member the module changes on its object between this
 	// release and the record's next read is then not followed as a change (the retained record would have compared it
 	// against what the node last saw): a node a reload replaced answers nothing of its own, and where the node keeps
@@ -1500,9 +1585,27 @@ function* prototypeChain(start) {
  */
 function objectNodeInCycle(wrapper, member, walkUp) {
 	if (wrapper.____slothletInternal.moduleObject === member) return wrapper;
+	// The node's own value, or what a copy or layer of it stands for (#1375): an instance's node fronts the instance
+	// itself — in plain JS `box.parent === box`, so `api.box.parent` is the node — and a copy or layer a reload or a
+	// run hands out stands for the same object. Answered before the records: a wrapper the reload released loses
+	// nothing it still answers (#1041).
+	const internal = wrapper.____slothletInternal;
+	if (member === internal.impl || member === layerUnderlying(internal.impl)) return wrapper;
+	let key = member;
+	for (let depth = 0; depth < 8; depth++) {
+		const source = key !== null && typeof key === "object" ? (WeakMapMethods.get(RECONSTRUCTED_FROM, key) ?? copySourceOf(key)) : undefined;
+		if (source === undefined) break;
+		key = source;
+	}
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
 	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
-	const owner = nodes === undefined ? undefined : WeakMapMethods.get(nodes, member);
+	let owner = nodes === undefined ? undefined : WeakMapMethods.get(nodes, key);
+	if (owner === undefined) {
+		// The object no module owns — a class instance included (#1375): the node it fronts is the one the cycle
+		// record holds, found the same way and answered under the same guards.
+		const cycleNodes = objectCycleNodesOf(wrapper.____slothlet, false);
+		owner = cycleNodes === undefined ? undefined : WeakMapMethods.get(cycleNodes, key);
+	}
 	if (owner !== undefined && owner.____slothlet === wrapper.____slothlet && !owner.____slothletInternal.invalid) {
 		const at = String(owner.____slothletInternal.apiPath ?? "");
 		if (at === path) return wrapper;
@@ -1512,7 +1615,12 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	const segments = splitText(path, ".");
 	for (let depth = segments.length - 1; depth > 0; depth--) {
 		const node = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segments, 0, depth), "."));
-		if (node !== null && node.____slothletInternal.moduleObject === member) return node;
+		if (node === null) continue;
+		// The node an ancestor path holds fronts the member's value itself: an instance's node has no module object
+		// for the walk to find it by (#1375), so the same own-answer the top of the check gives is what the walk
+		// asks of each ancestor — in plain JS the member's value is that node's value, so the member is the node.
+		if (node.____slothletInternal.moduleObject === member) return node;
+		if (member === node.____slothletInternal.impl || member === layerUnderlying(node.____slothletInternal.impl)) return node;
 	}
 	return null;
 }
@@ -1834,6 +1942,7 @@ export function NodesLayer(Base) {
 				Base.define("module", {
 					objectOf: moduleObjectOf,
 					objectFor: moduleObjectFor,
+					recordCycleNode: recordObjectCycleNode,
 					objectKeys: moduleObjectKeys,
 					key: moduleKey,
 					releaseModuleObjectNodes,

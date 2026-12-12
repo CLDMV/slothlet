@@ -31,25 +31,49 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 if (process.argv[2] === "--child") {
-	/** @param {{ base?: string, mode: string, runtime?: string, addName?: string, addPath?: string, member: string, chain: Array<string>, leaf: string, leafValue: string, writeKey: string, writeValue: number }} spec What to load and ask. */
+	/** @param {{ base?: string, mode: string, runtime?: string, permissions?: object, adds?: Array<{name: string, path: string}>, member?: string, chain?: Array<string>, target?: Array<string>, leaf?: string, leafValue?: string, writeKey?: string, writeValue?: number, invoke?: {member: string, method: string, withMember: string}, run?: {member: Array<string>, chain: Array<string>, target?: Array<string>, leaf: string, leafValue: string, writeKey: string, writeValue: number} }} spec What to load and ask. */
 	const spec = JSON.parse(process.argv[3]);
 	const { default: slothlet } = await import("@cldmv/slothlet");
 	const config = { mode: spec.mode, silent: true };
 	if (spec.base) config.base = spec.base;
 	if (spec.runtime) config.runtime = spec.runtime;
+	if (spec.permissions) config.permissions = spec.permissions;
 	const api = await slothlet(config);
-	if (spec.addPath) await api.slothlet.api.add(spec.addName, spec.addPath);
-	const follow = (chain) => {
-		let value = api[spec.member];
+	for (const { name, path } of spec.adds ?? []) await api.slothlet.api.add(name, path);
+	const followFrom = (start, chain) => {
+		let value = start;
 		for (const key of chain) value = value[key];
 		return value;
 	};
-	const answers = {
-		identity: follow(spec.chain) === api[spec.member],
-		read: follow(spec.chain)[spec.leaf] === spec.leafValue
-	};
-	follow(spec.chain)[spec.writeKey] = spec.writeValue;
-	answers.write = api[spec.member][spec.writeKey] === spec.writeValue;
+	const answers = {};
+	if (spec.member) {
+		const targetValue = followFrom(api, spec.target ?? [spec.member]);
+		answers.identity = followFrom(api[spec.member], spec.chain) === targetValue;
+		answers.read = followFrom(api[spec.member], spec.chain)[spec.leaf] === spec.leafValue;
+		followFrom(api[spec.member], spec.chain)[spec.writeKey] = spec.writeValue;
+		answers.write = targetValue[spec.writeKey] === spec.writeValue;
+	}
+	if (spec.invoke) {
+		const reader = api[spec.invoke.member];
+		answers.invoked = await (typeof reader === "function"
+			? reader(api[spec.invoke.withMember])
+			: reader[spec.invoke.method](api[spec.invoke.withMember]));
+	}
+	if (spec.run) {
+		answers.run = await api.slothlet.context.run({}, async () => {
+			const member = followFrom(api, spec.run.member);
+			const target = followFrom(api, spec.run.target ?? spec.run.member);
+			const through = followFrom(member, spec.run.chain);
+			// The read is answered before the write lands, so a write to the read leaf is still the write's answer.
+			const read = through[spec.run.leaf] === spec.run.leafValue;
+			through[spec.run.writeKey] = spec.run.writeValue;
+			return {
+				identity: through === member,
+				read,
+				write: target[spec.run.writeKey] === spec.run.writeValue
+			};
+		});
+	}
 	console.log(`PROBE_RESULT ${JSON.stringify(answers)}`);
 	if (typeof api.shutdown === "function") await api.shutdown();
 	process.exit(0);
@@ -57,7 +81,7 @@ if (process.argv[2] === "--child") {
 
 /**
  * Run the load probe for one spec, in a child process that cannot outlive `timeoutMs`.
- * @param {{ base?: string, mode: string, runtime?: string, addName?: string, addPath?: string, member: string, chain: Array<string>, leaf: string, leafValue: string, writeKey: string, writeValue: number }} spec What to load and ask.
+ * @param {{ base?: string, mode: string, runtime?: string, permissions?: object, adds?: Array<{name: string, path: string}>, member?: string, chain?: Array<string>, target?: Array<string>, leaf?: string, leafValue?: string, writeKey?: string, writeValue?: number, invoke?: {member: string, method: string, withMember: string}, run?: {member: Array<string>, chain: Array<string>, target?: Array<string>, leaf: string, leafValue: string, writeKey: string, writeValue: number} }} spec What to load and ask.
  * @param {number} [timeoutMs] The kill deadline, default 5s.
  * @returns {Promise<{timedOut: boolean, code: number|null, answer: object|null, stderr: string}>} What the child answered.
  */
@@ -83,7 +107,7 @@ export function runLoadProbe(spec, timeoutMs = 5000) {
 				timedOut: signal === "SIGKILL",
 				code,
 				answer: line ? JSON.parse(line.slice("PROBE_RESULT ".length)) : null,
-				stderr: err.slice(-400)
+				stderr: err.slice(-2000)
 			});
 		});
 	});
