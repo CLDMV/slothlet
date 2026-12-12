@@ -1,0 +1,4 @@
+import { readFileSync } from "node:fs"; const N = JSON.parse(readFileSync("/tmp/nc.json")), B = JSON.parse(readFileSync("/tmp/bc.json")); const g = new Map();
+let shown = 0, tot = 0; for (const k of new Set([...Object.keys(N), ...Object.keys(B)])) { tot++; const full = k.startsWith("full"); const late = !/\.x /.test(k); const leak = (s) => !s || !(late ? s.startsWith("run: undefined in=false keys=false desc=-") : /^run: (7|3|1) in=true keys=true desc=value/.test(s));
+	if (full && !leak(N[k]) && !leak(B[k])) continue; if (!full && N[k] === B[k]) continue; const [row, c] = k.split(" | "); const s = `${row} :: next=${N[k]}${N[k] === B[k] ? " (same on base)" : `  BASE=${B[k]}`}`; (g.get(s) ?? g.set(s, []).get(s)).push(c); shown++; }
+console.log("c total", tot, "flagged", shown); for (const [s, c] of [...g].sort()) console.log(s, "<" + c.join(" ") + ">");
