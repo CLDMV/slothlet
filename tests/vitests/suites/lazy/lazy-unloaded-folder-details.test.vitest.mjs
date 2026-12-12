@@ -255,3 +255,106 @@ describe.each(matrix)("the unloaded folder's listing details match eager ($mode,
 		expect(lazyAnswer).toEqual({ type: "function", called: 1 });
 	});
 });
+
+/** The folders a deleted `name` or `length` is closed over, and how each is reached. */
+const FOLDERS = [
+	{ name: "ns.inner", base: FIXTURE, node: (fresh) => fresh.ns.inner },
+	{ name: "a self-named subfolder", base: SELF_FILE_FIXTURE, node: (fresh) => fresh.ns.w },
+	{
+		name: "a folder mounted with api.add",
+		base: FIXTURE,
+		mount: (fresh) => fresh.slothlet.api.add("plug", resolve(FIXTURE, "ns/inner")),
+		node: (fresh) => fresh.plug
+	}
+];
+const DELETIONS = [["name"], ["length"], ["name", "length"]];
+const CLOSINGS = [
+	["freeze", Object.freeze, (node) => Object.isFrozen(node)],
+	["seal", Object.seal, (node) => Object.isSealed(node)],
+	["preventExtensions", Object.preventExtensions, (node) => !Object.isExtensible(node)]
+];
+
+/**
+ * What a reader sees of a node's listing and closing.
+ * @param {object} node - The node.
+ * @returns {object} The keys it lists, how it describes `name` and `length`, and whether it reads as closed.
+ */
+function closedState(node) {
+	const described = (key) => {
+		const held = Object.getOwnPropertyDescriptor(node, key);
+		if (held === undefined) return null;
+		const { value, get, set, ...flags } = held;
+		return { ...flags, kind: "value" in held ? typeof value : "accessor" };
+	};
+	return {
+		keys: Reflect.ownKeys(node).map(String),
+		name: described("name"),
+		length: described("length"),
+		frozen: Object.isFrozen(node),
+		sealed: Object.isSealed(node),
+		extensible: Object.isExtensible(node)
+	};
+}
+
+describe.each(matrix)("a folder closed after a name or length was deleted, or deleted from one closed ($mode, $runtime)", ({ mode, runtime }) => {
+	describe.each(FOLDERS)("$name", (folder) => {
+		/**
+		 * Build, mount, run the steps and read the node before and after it loads.
+		 * @param {string} buildMode - The mode to build in.
+		 * @param {function(object, object): *} steps - What to do to the node.
+		 * @returns {Promise<object>} What the steps answered, and the node's state before and after the load.
+		 */
+		const answer = async (buildMode, steps) => {
+			const fresh = await slothlet({ base: folder.base, mode: buildMode, runtime, silent: true });
+			api = fresh;
+			if (folder.mount) await folder.mount(fresh);
+			const node = folder.node(fresh);
+			let outcome;
+			try {
+				outcome = { steps: await steps(node) };
+			} catch (error) {
+				outcome = { threw: error?.constructor?.name };
+			}
+			const before = closedState(node);
+			await node;
+			const after = closedState(node);
+			await fresh.shutdown();
+			api = null;
+			return { outcome, before, after };
+		};
+
+		describe.each(CLOSINGS)("%s", (___closing, close, closed) => {
+			it.each(DELETIONS)("after deleting %s, lists, describes and reads as closed as eager does, before and after the load", async (...names) => {
+				const steps = (node) => {
+					for (const key of names) delete node[key];
+					close(node);
+					return { closed: closed(node) };
+				};
+				const lazyAnswer = await answer(mode, steps);
+				const eagerAnswer = await answer("eager", steps);
+				expect(lazyAnswer).toEqual(eagerAnswer);
+				expect(lazyAnswer.outcome).toEqual({ steps: { closed: true } });
+				for (const key of names) expect(lazyAnswer.before.keys).not.toContain(key);
+			});
+
+			it.each(DELETIONS)("closed first, a deletion of %s is answered as eager answers it", async (...names) => {
+				const steps = (node) => {
+					close(node);
+					const refused = [];
+					for (const key of names) {
+						try {
+							delete node[key];
+							refused.push(false);
+						} catch (error) {
+							refused.push(error.constructor.name);
+						}
+					}
+					return refused;
+				};
+				const lazyAnswer = await answer(mode, steps);
+				const eagerAnswer = await answer("eager", steps);
+				expect(lazyAnswer).toEqual(eagerAnswer);
+			});
+		});
+	});
+});
