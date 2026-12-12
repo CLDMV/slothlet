@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T17:52:24-08:00 (1797040344)
+ *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,7 +28,17 @@ import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
-import { handOn, ownThen, ownAwaitable, ownDerive, ownReaction, pinnedResultThen, pinnedThen, rejectsWith } from "#helpers/promise-context";
+import {
+	handOn,
+	ownThen,
+	ownAwaitable,
+	ownDerive,
+	ownReaction,
+	pinnedResultThen,
+	pinnedThen,
+	rejectsWith,
+	SINK_SETTLED
+} from "#helpers/promise-context";
 import {
 	ArrayMethods,
 	Arrays,
@@ -2578,6 +2588,11 @@ export function TrapsLayer(Base) {
 				 * Follows V2 pattern: hooks execute synchronously, async handling via Promise.then().
 				 */
 				const applyTrap = (target, thisArg, args, ___gatePassed = false, ___gateEntry = null) => {
+					// A deferred call's settlement, handed its chain end's own trap through the invocation (see
+					// `___takeResultSink`): taken once, at entry, before hooks and before the leaf runs, so a nested call of
+					// the same node made from either cannot take it; the first apply trap the invocation reaches clears the
+					// hand whether or not it is this node's, and a construct's invocation never made one.
+					const ___sink = wrapper.___takeResultSink(wrapper);
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
 					const wrapperInternal = wrapper.____slothletInternal;
 					// Whether the call may leave a module's own exported object changed (#757): the structure version the
@@ -2684,6 +2699,20 @@ export function TrapsLayer(Base) {
 					const hookManager = wrapper.____slothlet.handlers?.hookManager;
 					// Early exit if hooks disabled globally or this is a hook API function
 					const hasHooks = hookManager && hookManager.enabled && !StringMethods.startsWith(wrapperInternal.apiPath, "slothlet.hook");
+					// A deferred call's settlement the trap took at entry: when the trap has no derive of its own to settle it
+					// (no hooks, no fronts bump, no suppression — the early-exit shape), it threads the hand to the call's
+					// own derive through `runInContext`, which settles the queued promise and fulfils with a symbol
+					// (#1254). With hooks the trap's own derive settles it, as the pinned job the caller's read sees.
+					const ___threadSink =
+						___sink !== null &&
+						!hasHooks &&
+						!frontsBump &&
+						wrapper.____slothlet.config?.hook?.errors !== "suppress" &&
+						// The live runtime's brand: its derive is the one the early exit leaves the hand for. The async
+						// runtime's derive resolves the call's promise with the value as eager's does, and the trap's own
+						// derive settles the queued promise there — taking the hand in the derive would read once less
+						// than eager (#1254).
+						typeof wrapper.____slothlet.contextManager?.ownsResult === "function";
 
 					// Get api (bound API) and ctx (user context) for hooks
 					const api = wrapper.____slothlet.boundApi;
@@ -2929,7 +2958,12 @@ export function TrapsLayer(Base) {
 														false,
 														null,
 														___entryIdentity,
-														true
+														true,
+														undefined,
+														undefined,
+														undefined,
+														undefined,
+														___threadSink ? ___sink : null
 													);
 													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 													settle(answered);
@@ -2951,7 +2985,12 @@ export function TrapsLayer(Base) {
 														false,
 														null,
 														___entryIdentity,
-														true
+														true,
+														undefined,
+														undefined,
+														undefined,
+														undefined,
+														___threadSink ? ___sink : null
 													);
 													if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 													settle(answered);
@@ -3014,7 +3053,12 @@ export function TrapsLayer(Base) {
 									false,
 									null,
 									___entryIdentity,
-									true
+									true,
+									undefined,
+									undefined,
+									undefined,
+									undefined,
+									___threadSink ? ___sink : null
 								);
 							} else {
 								result = FunctionMethods.apply(impl, effectiveThisArg, args);
@@ -3032,7 +3076,12 @@ export function TrapsLayer(Base) {
 									false,
 									null,
 									___entryIdentity,
-									true
+									true,
+									undefined,
+									undefined,
+									undefined,
+									undefined,
+									___threadSink ? ___sink : null
 								);
 							} else {
 								result = FunctionMethods.apply(impl.default, impl, args);
@@ -3064,13 +3113,26 @@ export function TrapsLayer(Base) {
 								!frontsBump &&
 								wrapper.____slothlet.config?.hook?.errors !== "suppress" &&
 								wrapper.____slothlet.contextManager?.ownsResult?.(result)
-							)
+							) {
+								// No derive of the trap's own: the runtime's own derive for the call settles the deferred call's
+								// queued promise, through the hand `___threadSink` threaded to it (#1254).
 								return result;
+							}
 							// Async result - attach hooks to Promise chain. A hand-written thenable is reacted to as `await`
 							// would, so a reaction that throws never surfaces at its own `then`'s call site.
 							// The reactions run as the call's caller, which the runtime resolved when the call was entered.
 							// A promise's reactions are slothlet's own, and what they hand on counts as handled whenever the file's
 							// promise does (#745): one of a module's class is reacted to through its own `then`, still as slothlet's.
+							// A deferred call's settlement: the derive settles the queued promise with the value itself and fulfils with a
+							// symbol, which the engine resolves without a read (#1254). The read the settlement makes runs in this job,
+							// pinned to the call's caller, as eager's last read does. It runs once the after and always hooks are done,
+							// outside their failure handling, so a settlement's own failure is never reported as a hook's.
+							const ___settleThrough = (onFulfilled) => (value) => {
+								const fulfilled = onFulfilled(value);
+								if (___sink === null || !enginePromise) return fulfilled;
+								___sink(fulfilled);
+								return SINK_SETTLED;
+							};
 							return (
 								enginePromise
 									? (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, pinnedResultThen)
@@ -3078,7 +3140,7 @@ export function TrapsLayer(Base) {
 										? subclassDerive(result)
 										: FunctionMethods.bind(settleThenable, null, result)
 							)(
-								(resolvedResult) => {
+								___settleThrough((resolvedResult) => {
 									try {
 										if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 										// Execute after hooks synchronously with resolved value
@@ -3118,7 +3180,7 @@ export function TrapsLayer(Base) {
 
 										throw error;
 									}
-								},
+								}),
 								(error) => {
 									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 									// Async function error, classified as the target before anything reads it (#599)
