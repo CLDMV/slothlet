@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T21:56:31-08:00 (1796968591)
+ *	@Last modified time: 2026-12-11T18:04:02-08:00 (1797041042)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1733,10 +1733,13 @@ export function MaterializeLayer(Base) {
 			 * assigned member's descriptor by key, and the same for each node below by its key. A lazy node that has not
 			 * loaded since the last reload still holds what that reload kept for it, which is included. Each other member
 			 * code changed at runtime (#1132) is in `changed`, as the node holds it now: its descriptor, or null for one it
-			 * no longer holds (a deletion). An array node's elements and `length` are read off its array.
+			 * no longer holds (a deletion). An array node's elements and `length` are read off its array. The assigned
+			 * members that stand after every member of the module's are in `after` (#1257): a write made after a deletion,
+			 * or one beside the module's members, lists last, and the reload puts it back there, not at the place the
+			 * module gives a member by its name.
 			 * @param {Set<object>} [seen] - Wrappers already walked.
 			 * @returns {{own: Map<string|symbol, PropertyDescriptor>, changed: Map<string|symbol, PropertyDescriptor|null>,
-			 *   children: Map<string|symbol, object>}|null} The members, or null when there are none.
+			 *   children: Map<string|symbol, object>, after: Set<string|symbol>}|null} The members, or null when there are none.
 			 * @private
 			 */
 			___runtimeWrites(seen = new Set()) {
@@ -1746,6 +1749,7 @@ export function MaterializeLayer(Base) {
 				const own = new Map();
 				const changed = new Map();
 				const children = new Map();
+				const after = kept !== null ? setFrom(setToArray(kept.after)) : new Set();
 				if (kept !== null) {
 					for (let index = 0, list = mapEntriesToArray(kept.own); index < list.length; index++)
 						MapMethods.set(own, list[index][0], list[index][1]);
@@ -1778,6 +1782,22 @@ export function MaterializeLayer(Base) {
 					const below = child.___runtimeWrites(seen);
 					if (below !== null) MapMethods.set(children, key, below);
 				}
+				// The assigned members standing after every member of the module's (#1257). A loaded node holds them as the
+				// run of assigned members its listing ends with — strings and symbols each, as the language lists them —
+				// where a write after a deletion, or beside the module's members, put them. A node that has not loaded holds
+				// none of the module's members yet: its writes made after a deletion are the noted ones, and one beside the
+				// module's members is put after them by the load, which defines it last.
+				if (this.____slothletInternal.mode !== "lazy" || this.____slothletInternal.state.materialized) {
+					const ownKeys = filterList(Reflect.ownKeys(this), (key) => !isFrameworkReservedKey(key));
+					const runs = [filterList(ownKeys, (key) => typeof key === "string"), filterList(ownKeys, (key) => typeof key === "symbol")];
+					for (let runIndex = 0; runIndex < runs.length; runIndex++) {
+						const keys = runs[runIndex];
+						for (let index = keys.length - 1; index >= 0 && MapMethods.has(own, keys[index]); index--) SetMethods.add(after, keys[index]);
+					}
+				} else if (this.____slothletInternal.writtenAfterDelete != null) {
+					for (let index = 0, keys = setToArray(this.____slothletInternal.writtenAfterDelete); index < keys.length; index++)
+						if (MapMethods.has(own, keys[index])) SetMethods.add(after, keys[index]);
+				}
 				const runtimeKeys = this.____slothletInternal.runtimeKeys;
 				const runtimeBuilt = this.____slothletInternal.runtimeBuilt;
 				for (let index = 0, keys = runtimeKeys ? setToArray(runtimeKeys) : []; index < keys.length; index++) {
@@ -1799,7 +1819,7 @@ export function MaterializeLayer(Base) {
 					if (member === undefined) MapMethods.delete(changed, key);
 					else MapMethods.set(changed, key, member);
 				}
-				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children };
+				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, after };
 			}
 
 			/**
@@ -1858,6 +1878,7 @@ export function MaterializeLayer(Base) {
 						for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
 							if (MapMethods.has(kept.own, list[index][0]) || MapMethods.has(kept.changed, list[index][0])) continue;
 							MapMethods.set(kept.own, list[index][0], list[index][1]);
+							if (SetMethods.has(writes.after, list[index][0])) SetMethods.add(kept.after, list[index][0]);
 							MapMethods.delete(kept.changed, list[index][0]);
 							MapMethods.delete(kept.children, list[index][0]);
 						}
@@ -1870,14 +1891,25 @@ export function MaterializeLayer(Base) {
 					} else this.____slothletInternal.keptWrites = writes;
 					return;
 				}
+				// The members to put back after every member of the module's, in the order they stood (#1257): the ones that
+				// stood there before the reload, and the ones the module no longer has, which the define below appends. A
+				// member defined fixed stays where the define left it.
+				const placeLast = new Set();
 				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
 					const entry = list[index];
 					const key = entry[0];
 					const current = Reflect.getOwnPropertyDescriptor(this, key);
 					if (current !== undefined && !current.configurable) continue;
+					if (entry[1].configurable && (current === undefined || SetMethods.has(writes.after, key))) SetMethods.add(placeLast, key);
 					Reflect.defineProperty(this, key, entry[1]);
 					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
 						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
+				}
+				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
+					const key = list[index][0];
+					if (!SetMethods.has(placeLast, key)) continue;
+					Reflect.deleteProperty(this, key);
+					Reflect.defineProperty(this, key, list[index][1]);
 				}
 				this.___keepRuntimeMembers(writes.changed);
 				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
