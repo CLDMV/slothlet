@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T08:40:18-08:00 (1796920818)
+ *	@Last modified time: 2026-12-10T20:13:25-08:00 (1796962405)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -155,6 +155,8 @@ export const TEST_DIRS = {
 	API_TEST_WRITE_CREATED: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_write_created`),
 	// #653 — writes through a lazy node that has not loaded yet.
 	API_TEST_LAZY_UNLOADED_WRITE: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_lazy_unloaded_write`),
+	// #1271 — a node a module captured before a run, read and written through inside one.
+	API_TEST_RUN_CAPTURED_NODE: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_run_captured_node`),
 	// A module file compiling code under its own name as vitest's module runner compiles it.
 	API_TEST_VITEST_RUNNER_COMPILE: path.resolve(__dirname, `../../../${API_TEST_BASE}/api_test_vitest_runner_compile`),
 	// #631 — code compiled under a file name that is not on disk in a module's folder, run while a call of that module

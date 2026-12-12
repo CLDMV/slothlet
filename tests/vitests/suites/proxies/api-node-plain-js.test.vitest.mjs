@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:28:53-08:00 (1796113733)
+ *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -173,6 +173,17 @@ const WRITES = {
 			}),
 			m.readPartly()
 		];
+	},
+	"an assignment to a member the object defines non-enumerable (#1287)": (m) => {
+		Object.defineProperty(m.config, "hid", { value: 1, writable: true, enumerable: false, configurable: true });
+		m.config.hid = 2;
+		return [described(m.config, "hid"), m.read("hid"), Object.keys(m.config), JSON.stringify({ ...m.config })];
+	},
+	"an assignment to a symbol member the object defines non-enumerable (#1287)": (m) => {
+		const KEY = Symbol("hid");
+		Object.defineProperty(m.config, KEY, { value: 1, writable: true, enumerable: false, configurable: true });
+		m.config[KEY] = 2;
+		return [described(m.config, KEY), m.config[KEY]];
 	}
 };
 
