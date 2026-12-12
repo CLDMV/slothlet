@@ -284,7 +284,7 @@
 		"format": "prettier --write . --config .configs/.prettierrc",
 		"format:check": "prettier --check . --config .configs/.prettierrc",
 		"build": "npm run build:dev",
-		"build:ci": "npm run docs:migration:check && npm run patches:index:check && npm run build:cleanup && npm run build:dist && npm run build:minify && npm run types:build && npm run build:exports && npm run build:typestubs && npm run test:types && npm run test:typestubs && npm run build:prepend-license && npm run ci:cleanup-src",
+		"build:ci": "npm run analyze && npm run docs:migration:check && npm run patches:index:check && npm run build:cleanup && npm run build:dist && npm run build:minify && npm run types:build && npm run build:exports && npm run build:typestubs && npm run test:types && npm run test:typestubs && npm run build:prepend-license && npm run ci:cleanup-src",
 		"build:dev": "npm run build:cleanup && npm run build:dist && npm run build:minify && npm run types:build && npm run build:exports && npm run build:typestubs && npm run test:types && npm run test:typestubs && npm run build:prepend-license",
 		"build:dev:test": "npm run build:cleanup && npm run build:dist && npm run build:minify && npm run types:build && npm run build:exports && npm run build:typestubs && npm run test:types && npm run test:typestubs && npm run build:prepend-license && npm run build:cleanup",
 		"build:unsafe": "npm run build:cleanup && npm run build:dist && npm run build:minify && npm run types:build && npm run build:exports && npm run build:typestubs && npm run test:types && npm run test:typestubs && npm run build:prepend-license",
