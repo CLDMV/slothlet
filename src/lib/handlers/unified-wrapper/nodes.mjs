@@ -115,7 +115,8 @@ let trustedRootOwn,
 	resolveWrapper,
 	registeredWrapper,
 	isWrapper,
-	inRunTree;
+	inRunTree,
+	keepsInstance;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -150,12 +151,22 @@ const NODE_VALUE_OF_BY_NODE = new WeakMap();
  * @returns {{wrapper: object, get: (Function|undefined), set: (Function|undefined)}|null} The accessor.
  * @internal
  */
-function viewAccessor(node, prop) {
+function viewAccessor(node, prop, writing = false) {
 	if (typeof prop !== "string") return null;
 	const wrapper = nodeWrapperOf(node);
 	if (wrapper === null || isFrameworkReservedKey(prop)) return null;
 	const held = Reflect.getOwnPropertyDescriptor(wrapper, prop);
-	if (held === undefined || "value" in held) return null;
+	if (held === undefined) {
+		// A class instance keeps its members, and its class's accessors, on itself: they are found there.
+		const internal = wrapper.____slothletInternal;
+		const impl = internal.impl;
+		if (impl === null || typeof impl !== "object") return null;
+		const found = wrapper.___implAccessor(prop);
+		if (found === null || found.proxy === true) return null;
+		if (keepsInstance(impl)) return writing && !util.types.isProxy(impl) ? { wrapper, get: undefined, set: found.descriptor.set, on: impl } : null;
+		return { wrapper, get: found.descriptor.get, set: found.descriptor.set };
+	}
+	if ("value" in held) return null;
 	const original = originalAccessor(held);
 	if (original.get === held.get && original.set === held.set) return null;
 	return { wrapper, get: original.get, set: original.set };
@@ -1859,6 +1870,7 @@ export function NodesLayer(Base) {
 				Base.define("captured", { viewNodes: capturedViewNodes });
 				Base.linkLayer(this, (methods, registered) => {
 					inRunTree = methods.run.inRunTree;
+					keepsInstance = methods.run.keepsInstance;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
 					NODE_VALUE_OFS = methods.values.NODE_VALUE_OFS;

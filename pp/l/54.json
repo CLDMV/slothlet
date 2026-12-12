@@ -1,0 +1,1 @@
+["tests/vitests/suites/runtime/lock-caller.test.vitest.mjs","tests/vitests/suites/runtime/self-assign-nested-ownership.test.vitest.mjs","tests/vitests/suites/runtime/self-assign-reach.test.vitest.mjs","tests/vitests/suites/unified-wrapper/unified-wrapper-coverage-a-context-values.test.vitest.mjs"]

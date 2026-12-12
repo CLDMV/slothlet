@@ -156,6 +156,7 @@ let reservedKeysOwn,
 	behindGivenView,
 	prototypeGiven,
 	inRunTree,
+	runReceiver,
 	hostFront,
 	ownRunTreeArray,
 	markRunTreeHeld,
@@ -1581,6 +1582,7 @@ export function TrapsLayer(Base) {
 					checkpointHandout = methods.checkpoint.handout;
 					guardPromotedResult = methods.run.guardPromotedResult;
 					inRunTree = methods.run.inRunTree;
+					runReceiver = methods.run.runReceiver;
 					hostFront = methods.run.hostFront;
 					markRunTreeHeld = methods.run.markRunTreeHeld;
 					ownRunTreeArray = methods.run.ownRunTreeArray;
@@ -2779,12 +2781,14 @@ export function TrapsLayer(Base) {
 						thisArgWrapper.____slothletInternal.runHeldKeys === undefined &&
 						thisArgWrapper.____slothletInternal.runHiddenKeys === undefined &&
 						(!WeakMapMethods.has(SELF_VIEW_NODES, thisArg) || selfIsMethodNode(thisArg, wrapper));
-					const effectiveThisArg = thisArgIsOwnIdentity ? thisArgImpl : thisArg;
+					// In a full run the instance's code runs on the run's view of it, so what it changes stays in the run.
+					const ___runThis = thisArgIsOwnIdentity && anyRunOpen() ? runReceiver(thisArgWrapper, thisArgImpl, thisArg) : null;
+					const effectiveThisArg = thisArgIsOwnIdentity ? (___runThis ?? thisArgImpl) : thisArg;
 					// A method running on the value itself changes it where no trap sees it: the node is saved first for the runs
 					// open (see helpers/run-snapshot).
-					if (thisArgIsOwnIdentity && anyRunOpen()) snapshotBarrier(thisArgWrapper);
+					if (thisArgIsOwnIdentity && ___runThis === null && anyRunOpen()) snapshotBarrier(thisArgWrapper);
 					// The value stands for its node when it comes back through `self` (#625).
-					if (thisArgIsOwnIdentity) WeakMapMethods.set(SELF_INSTANCE_NODES, thisArgImpl, unwrapSelfView(thisArg));
+					if (thisArgIsOwnIdentity && ___runThis === null) WeakMapMethods.set(SELF_INSTANCE_NODES, thisArgImpl, unwrapSelfView(thisArg));
 
 					// Permission enforcement: check before hooks or function execution.
 					// Only applies to inter-module calls (caller context exists); external calls

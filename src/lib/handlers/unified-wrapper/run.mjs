@@ -553,7 +553,7 @@ function ambientRecord(slothlet) {
  * @returns {object|null} The run's `self` view at the path, or null.
  * @internal
  */
-function runSelfAt(slothlet, parts, standsFor = undefined) {
+function runSelfAt(slothlet, parts, standsFor = undefined, ownTree = false) {
 	// A view the run's `self` itself reads through answers as it reads: its own access decides for its run, and an
 	// access one of these delegations is making answers plainly, as the run's views answer for their run (see
 	// {@link runSelfDelegated}).
@@ -569,7 +569,7 @@ function runSelfAt(slothlet, parts, standsFor = undefined) {
 	// captured reference there is routed by that machinery. A run opened in another is a run like any: the code in it
 	// reaches the nested run's `self`, so its write stays in the nested run and the run outside does not read it.
 	const run = record[RUN_SELF];
-	if (run === undefined || run === null || run.forked) return null;
+	if (run === undefined || run === null || (run.forked && !ownTree)) return null;
 	const snap = record.snap ?? null;
 	if (snap === null || snap.closed) return null;
 	// Only module code a call accounts for: the host's own code that reaches a module's code directly (a trap of a
@@ -602,6 +602,31 @@ function runSelfAt(slothlet, parts, standsFor = undefined) {
 		if (real !== standsFor) return null;
 	}
 	return at;
+}
+
+/**
+ * Whether an object's own code has to run on the object itself: a module's Proxy, a class with `#private` names, a
+ * built-in (or a class extending one), an emitter or another live object a run shares.
+ * @param {*} impl - The object.
+ * @returns {boolean} True when a run's view can't stand in for it.
+ */
+function keepsInstance(impl) {
+	return util.types.isProxy(impl) || declaresPrivate(impl) || builtinKind(impl) !== null || isSharedLive(impl);
+}
+
+/**
+ * What a method called on a node of the instance (or of a run's tree) runs on in a full-isolation run: the run's view at the
+ * node's path, for module code in the run, and the node itself on a run's own tree. Null when it runs as outside a run.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {*} impl - The value the node fronts.
+ * @param {*} node - The node.
+ * @returns {object|null} The receiver.
+ */
+function runReceiver(wrapper, impl, node) {
+	if (impl === null || typeof impl !== "object" || keepsInstance(impl)) return null;
+	const path = wrapper.____slothletInternal.apiPath;
+	if (typeof path !== "string" || path === "") return null;
+	return runSelfAt(wrapper.____slothlet, splitText(path, "."), undefined, true) ?? (inRunTree(wrapper) ? node : null);
 }
 
 /**
@@ -5136,9 +5161,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const inherited = inheritedAtStart(real, null, snap, prop, false);
 				if (inherited !== undefined && !inherited.same) return inheritedRead(prop, inherited.from, receiver);
 			}
+			// Read through an outer run's view, a getter runs with this view as `this`, so it reads what this run wrote.
 			let value = WeakMapMethods.has(RUN_OF_VIEW, real)
-				? readThroughOuter(() => Reflect.get(real, prop))
-				: throughRunView(() => Reflect.get(real, prop));
+				? readThroughOuter(() => Reflect.get(real, prop, receiver))
+				: throughRunView(() => (receiver === view ? Reflect.get(real, prop) : Reflect.get(real, prop, receiver)));
+			if (receiver !== view && value === receiver) return value;
 			// A member of the instance's root is handed to a reader as `self` hands it: a view keeping who read it.
 			if (atInstanceRoot && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) value = selfView(value);
 			if (value === undefined && below(prop)) return viewAt(concatLists(parts, [prop]), undefined, true, host);
@@ -5341,14 +5368,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (forked()) return apply(current());
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) return apply(real);
+			// An accessor the run defined itself: its setter runs, and the member stays an accessor (#1354).
+			const ___mine = op === "set" && !atInstanceRoot && delegatedRunSink === null && !instanceMade ? own(prop) : undefined;
+			if (___mine !== undefined && ___mine.op === "define" && !("value" in ___mine.descriptor)) return receiverSet(prop, payload, view);
 			// A setter the module's object holds runs with the view as `this`, so what it writes stays in the run.
 			if (op === "set" && !atInstanceRoot && delegatedRunSink === null && !instanceMade) {
-				const accessor = viewAccessor(real, prop);
+				const accessor = viewAccessor(real, prop, true);
 				if (accessor !== null) {
 					if (typeof accessor.set !== "function") return false;
+					if (accessor.on !== undefined) {
+						// A class with `#private` names: the setter needs the instance, where they are.
+						mayWriteSetter(prop, payload);
+						runViewAccessor(accessor, accessor.set, accessor.on, [payload]);
+						return true;
+					}
 					mayWriteSetter(prop, payload);
 					runViewAccessor(accessor, accessor.set, view, [payload]);
 					return true;
+				}
+				// The same setter, held by the node an outer run's view reads through: it runs with this view as `this`.
+				if (WeakMapMethods.has(RUN_OF_VIEW, real) && own(prop) === undefined) {
+					const held = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(real, prop));
+					if (held !== undefined && !("value" in held)) return receiverSet(prop, payload, view);
 				}
 			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
@@ -5693,8 +5734,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								const instance = privateCallReceiverOf(thisArg);
 								if (instance !== null) return privateCallResult(Reflect.apply(current(), instance, args), instance, thisArg);
 								// A view of another run reaches the method as given: it stands for that run's world, not this run's node.
-								const receiver =
-									WeakMapMethods.get(RUN_OF_VIEW, thisArg) === run ? (WeakMapMethods.get(RUN_VIEW_REALS, thisArg) ?? thisArg) : thisArg;
+								// The method runs on the view itself, so what it hands back or a generator's later steps stay the run's.
+								const receiver = thisArg;
 								// What the call hands back is held as a call through the view holds it (runResult): an object the
 								// module returned as itself is the run's view of it, read as of the run's start, also once the run
 								// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
@@ -6999,6 +7040,8 @@ export function RunLayer(Base) {
 					snapshotPrototype,
 					runningRecord,
 					runSelfAt,
+					runReceiver,
+					keepsInstance,
 					runSelfDelegated,
 					getterCopy: runGetterCopy,
 					snapshotBarrier,
