@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:38-08:00 (1795869038)
+ *	@Last modified time: 2026-12-12T04:22:10-08:00 (1797078130)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -819,11 +819,12 @@ export class Metadata extends ComponentBase {
 	 */
 	registerUserMetadata(identifier, metadata) {
 		if (!identifier || typeof identifier !== "string") {
-			throw new this.SlothletError("INVALID_ARGUMENT", {
-				argument: "identifier",
-				expected: "non-empty string",
-				received: typeof identifier
-			});
+			// A module ID or a dot-notation api path — an address into the api either way (#1358).
+			throw new this.SlothletError(
+				"INVALID_ARGUMENT",
+				{ argument: "identifier", expected: "non-empty string", received: typeof identifier },
+				{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+			);
 		}
 
 		let entry = MapMethods.get(this.#userMetadataStore, identifier);
@@ -879,7 +880,11 @@ export class Metadata extends ComponentBase {
 		const written = writeTarget(this);
 		if (written !== this) return written.setPathMetadata(apiPath, keyOrObj, value);
 		if (typeof apiPath !== "string" || !apiPath) {
-			throw new this.SlothletError("INVALID_ARGUMENT", { argument: "apiPath", expected: "non-empty string", received: typeof apiPath });
+			throw new this.SlothletError(
+				"INVALID_ARGUMENT",
+				{ argument: "apiPath", expected: "non-empty string", received: typeof apiPath },
+				{ hint: "HINT_INVALID_ARGUMENT_PATH" }
+			);
 		}
 
 		const metadataObj = typeof keyOrObj === "string" ? { [keyOrObj]: value } : keyOrObj;

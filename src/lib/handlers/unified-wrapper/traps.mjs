@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
+ *	@Last modified time: 2026-12-12T01:58:45-08:00 (1797069525)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -615,7 +615,10 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 					await wrapper.___materialize();
 				}
 				const raw = invokeTarget(coreArgs);
-				settled = raw && typeof raw === "object" && typeof raw.then === "function" ? await ownAwaitable(raw, () => cell.outer) : raw;
+				// One read of `then` decides the settle (#1341): the function read here is the one the settle goes
+				// through, so a returned thenable's `then` getter runs once per call, as plain JS's await runs it.
+				const rawThen = raw && typeof raw === "object" ? raw.then : undefined;
+				settled = typeof rawThen === "function" ? await ownAwaitable(raw, () => cell.outer, rawThen) : raw;
 			} catch (error) {
 				errorSink(error, functionSource(error));
 				rejectsWith(cell.outer, error);
@@ -647,8 +650,10 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 			throw error;
 		}
 		// A plain (not `async`-declared) target returning a Promise: after hooks attach to it, exactly
-		// as on the pipeline without around hooks.
-		if (result && typeof result === "object" && typeof result.then === "function") {
+		// as on the pipeline without around hooks. One read of `then` decides the settle (#1341): the function
+		// read here is the one the settle goes through.
+		const resultThen = result && typeof result === "object" ? result.then : undefined;
+		if (typeof resultThen === "function") {
 			const afterReaction = (resolved) => {
 				const afterResult = hookManager.executeAfterHooks(path, resolved, coreArgs, api, ctx, errorSink);
 				return afterResult.modified ? afterResult.result : resolved;
@@ -669,8 +674,12 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 			}
 			// A hand-written thenable is reacted to as `await` would, its rejections recorded as the target's however
 			// its `then` delivers them (see HookManager#observeThenable).
-			return hookManager.observeThenable(result, afterReaction, recordAsTarget, () =>
-				onUnobserved({ type: "function", timestamp: wrapper.____clock.now() })
+			return hookManager.observeThenable(
+				result,
+				afterReaction,
+				recordAsTarget,
+				() => onUnobserved({ type: "function", timestamp: wrapper.____clock.now() }),
+				resultThen
 			);
 		}
 		const afterResult = hookManager.executeAfterHooks(path, result, coreArgs, api, ctx, errorSink);
@@ -1064,9 +1073,12 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	const own = Objects.getOwnPropertyDescriptor(wrapper, prop);
 	if (own !== undefined && !("value" in own)) {
 		if (typeof own.set !== "function") return false;
+		assertOwnedWrite(wrapper, prop);
 		FunctionMethods.call(own.set, receiver, value);
 		return true;
 	}
+	// The node's own store is no measure of a data member it holds: what the node reports decides whether it takes a write.
+	if (own !== undefined && !reportsWritable(wrapper, prop)) return false;
 	const impl = internal.impl;
 	// A run's view of the object the node holds (a node of a run's own tree) is the framework's: the write goes through
 	// it to the object it reads, which lands it on the receiver.
@@ -1074,6 +1086,7 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	const accessor = own === undefined ? wrapper.___implAccessor(prop) : null;
 	if (accessor && accessor.proxy !== true) {
 		if (typeof accessor.descriptor.set !== "function") return false;
+		assertOwnedWrite(wrapper, prop);
 		wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
 		return true;
 	}
@@ -1956,6 +1969,7 @@ export function TrapsLayer(Base) {
 						// stays non-thenable, so awaits on settled values remain pass-throughs rather than
 						// re-entrant loads.
 						if (
+							!holdsWrittenThen() &&
 							wrapperInternal.mode === "lazy" &&
 							(!wrapperInternal.state.materialized ||
 								((nodePrimitive(wrapper) !== NO_NODE_PRIMITIVE || wrapper.___holdsNullish()) && !hasOwn(wrapper, "then")))
@@ -2925,8 +2939,10 @@ export function TrapsLayer(Base) {
 									} else {
 										throw new wrapper.____SlothletError("API_PATH_NOT_CALLABLE", { path: segmentsOf(___path), received: typeof impl });
 									}
-									settled =
-										raw && typeof raw === "object" && typeof raw.then === "function" ? await ownAwaitable(raw, ___promotedCell.outer) : raw;
+									// One read of `then` decides the settle (#1341), as on the async pipeline: the function read
+									// here is the one the settle goes through.
+									const rawThen = raw && typeof raw === "object" ? raw.then : undefined;
+									settled = typeof rawThen === "function" ? await ownAwaitable(raw, ___promotedCell.outer, rawThen) : raw;
 									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 								} catch (error) {
 									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
@@ -3211,7 +3227,12 @@ export function TrapsLayer(Base) {
 						// Check if result is a Promise (async function). A promise of the engine's own is reacted to with the language's
 						// `then`, as `await` reacts to it, so a `then` module code put on `Promise.prototype` never sees it.
 						const enginePromise = isEnginePromise(result);
-						if (enginePromise || (result && typeof result === "object" && typeof result.then === "function")) {
+						// One read of `then` decides the call's thenability (#1341): the function read here is the one the
+						// settle below calls, so a returned thenable's `then` getter runs once per await, as plain JS's
+						// `await` runs it. An engine promise is reacted to through its own `then` instead, and never reads
+						// the result's.
+						const resultThen = enginePromise || !result || typeof result !== "object" ? undefined : result.then;
+						if (enginePromise || typeof resultThen === "function") {
 							// Mark as async so finally block skips always hooks (we handle them in the promise chain)
 							isAsync = true;
 							// With no hook to run and no error to suppress, a reaction would hand on what the call settles with as it is.
@@ -3249,7 +3270,7 @@ export function TrapsLayer(Base) {
 									? (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, pinnedResultThen)
 									: inherits(result, Promise) || util.types.isPromise(result)
 										? subclassDerive(result)
-										: FunctionMethods.bind(settleThenable, null, result)
+										: (onFulfilled, onRejected) => settleThenable(result, onFulfilled, onRejected, resultThen)
 							)(
 								___settleThrough((resolvedResult) => {
 									try {
@@ -3403,6 +3424,18 @@ export function TrapsLayer(Base) {
 				 * @private
 				 */
 				const unlistedByQueue = (prop) => lastQueuedChange(prop)?.op === "deleteProperty";
+
+				/**
+				 * Whether a node still to load holds a `then` written onto it that is no function (#1260). It reads as
+				 * written, as on the loaded node and any object, so the node is not awaitable until the member is removed.
+				 * @returns {boolean} True when the node answers `then` with the member.
+				 * @private
+				 */
+				const holdsWrittenThen = () => {
+					if (wrapper.____slothletInternal.state.materialized || unlistedByQueue("then")) return false;
+					const held = Objects.getOwnPropertyDescriptor(wrapper, "then");
+					return held !== undefined && typeof held.value !== "function";
+				};
 
 				/**
 				 * Whether a removal of the member is queued for the load at all, last or not (#1249 review): a
@@ -3683,8 +3716,14 @@ export function TrapsLayer(Base) {
 					// own keys of the target are exempt (proxy invariant) — see ownKeysTrap.
 					let ownDesc = Objects.getOwnPropertyDescriptor(target, prop);
 					// A lazy folder that loaded as a namespace has no `length` or `name` of a function, as the eager node has none:
-					// its function target's own only stood in while it loaded.
-					if (ownDesc?.configurable && (prop === "length" || prop === "name") && wrapper.___loadedAsNamespace()) ownDesc = undefined;
+					// its function target's own only stood in while it loaded. Nor has a folder still to load one whose removal is queued
+					// (#1260), as ownKeys lists neither; the engine's check of a definition still sees what the target holds.
+					if (
+						ownDesc?.configurable &&
+						(prop === "length" || prop === "name") &&
+						(wrapper.___loadedAsNamespace() || (!engineCheck && unlistedByQueue(prop)))
+					)
+						ownDesc = undefined;
 					if (redact && (!ownDesc || ownDesc.configurable) && isReadRedacted(wrapper, prop, kept, access)) {
 						return undefined;
 					}
@@ -3991,12 +4030,12 @@ export function TrapsLayer(Base) {
 					// an invariant. A folder that holds a self-named or `addapi` file, a folder whose every scanned
 					// name is the file it composes as its own module (Rule 8) or that has none, and a leaf keep the
 					// function form: what they load as is not known until they load, and the loaded node may list
-					// them (a function's own keys, #1230).
+					// them (a function's own keys, #1230), but for one whose removal is queued for the load (#1260).
 					const uw_loadsAsNamespace = uw_scanHoldsMember && !wrapper.____slothletInternal.selfFile;
 					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace() && !uw_loadsAsNamespace;
 					if (uw_listsAsFunction) {
-						SetMethods.add(keys, "length");
-						SetMethods.add(keys, "name");
+						if (!unlistedByQueue("length")) SetMethods.add(keys, "length");
+						if (!unlistedByQueue("name")) SetMethods.add(keys, "name");
 					}
 
 					// Add all target keys (wrapper or function), checking configurability: non-configurable properties (required by

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
+ *	@Last modified time: 2026-12-12T00:13:48-08:00 (1797063228)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -719,13 +719,25 @@ export function handBack(source, outerOf) {
  * @param {Promise<*>|undefined|function(): (Promise<*>|undefined)} outer - The promise the `async` code makes, or a
  *   function giving it once it is known (the `async` code awaits before its caller has its promise); joined as soon as
  *   it is known, and at the latest when `source` rejects.
+ * @param {function(*): *} [then] - The source's `then`, read where the call's result was checked (#1341). For a
+ *   thenable that is not a promise, the settle goes through it here instead of the `await` reading it again; when
+ *   omitted, a non-promise source is handed back to be awaited as before.
  * @returns {*} What to await.
  * @internal
  * @example
  * settled = await ownAwaitable(raw, () => cell.outer);
  */
-export function ownAwaitable(source, outer) {
-	if (runtime_classOf(source) === null) return source;
+export function ownAwaitable(source, outer, then) {
+	if (runtime_classOf(source) === null) {
+		if (typeof then !== "function") return source;
+		// The `then` read where the call's result was checked (#1341): the settle goes through a wrapper whose
+		// `then` is a plain function over the one already read, with the source as its receiver. The engine's
+		// `await` reads the wrapper's own `then` — no getter, so no second read — and still calls it in a job of
+		// its own, so the order plain JS keeps (read, then the microtasks, then the call) holds. A double settle
+		// and a throw after resolving are the engine's business again, and a `then` that throws when it is called
+		// rejects the await with that throw.
+		return { then: (resolve, reject) => FunctionMethods.call(then, source, resolve, reject) };
+	}
 	const join = () => {
 		const promise = typeof outer === "function" ? outer() : outer;
 		return promise === undefined ? undefined : runtime_join(source, promise);

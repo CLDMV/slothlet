@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:18-08:00 (1795869198)
+ *	@Last modified time: 2026-12-12T04:26:16-08:00 (1797078376)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -664,9 +664,10 @@ function hasProperFileHeader(content, ____filePath) {
 	// (.jsonc/.jsonv) — the `\*?` makes the second asterisk optional.
 	// fix-headers 2.1+ frames the fields with empty ` *` lines (its `spacing` option), so any
 	// number of empty comment lines is accepted just inside the opener and before the closer.
-	// The @Filename can be /src/, /tools/, /tests/, /api_tests/, /.configs/, or root (/)
+	// The @Filename is the path as fix-headers writes it, without a leading slash — `src/lib/errors.mjs` — so the
+	// check accepts any non-empty filename text; a file that names no file at all still fails the check (#1359).
 	const headerPattern =
-		/^\/\*\*?(?:[ \t]*\n[ \t]*\*[ \t]*(?=\n))*\s*\n\s*\*\s*@Project:\s*@cldmv\/slothlet\s*\n\s*\*\s*@Filename:\s*\/.+\n\s*\*\s*@Date:\s*.+\n\s*\*\s*@Author:\s*.+<CLDMV>\s*\n\s*\*\s*@Email:\s*<Shinrai@users\.noreply\.github\.com>\s*\n\s*\*\s*-----\s*\n\s*\*\s*@Last modified by:\s*.+<CLDMV>\s*\(.+\)\s*\n\s*\*\s*@Last modified time:\s*.+\n\s*\*\s*-----\s*\n\s*\*\s*@Copyright:\s*Copyright\s*\(c\)\s*2013-2026\s*Catalyzed Motivation Inc\.\s*All rights reserved\.\s*\n(?:[ \t]*\*[ \t]*\n)*\s*\*\//;
+		/^\/\*\*?(?:[ \t]*\n[ \t]*\*[ \t]*(?=\n))*\s*\n\s*\*\s*@Project:\s*@cldmv\/slothlet\s*\n\s*\*\s*@Filename:\s*\S.*\n\s*\*\s*@Date:\s*.+\n\s*\*\s*@Author:\s*.+<CLDMV>\s*\n\s*\*\s*@Email:\s*<Shinrai@users\.noreply\.github\.com>\s*\n\s*\*\s*-----\s*\n\s*\*\s*@Last modified by:\s*.+<CLDMV>\s*\(.+\)\s*\n\s*\*\s*@Last modified time:\s*.+\n\s*\*\s*-----\s*\n\s*\*\s*@Copyright:\s*Copyright\s*\(c\)\s*2013-2026\s*Catalyzed Motivation Inc\.\s*All rights reserved\.\s*\n(?:[ \t]*\*[ \t]*\n)*\s*\*\//;
 
 	// Strip shebang line (and any blank lines after it) so the header pattern can anchor to ^ correctly
 	const normalizedContent = content.startsWith("#!") ? content.replace(/^#![^\n]*\n\s*/, "") : content;
@@ -773,16 +774,24 @@ function parseErrorThrows(content, filePath) {
 		const lineNumber = beforeMatch.split("\n").length;
 
 		// The construction flags v3 took (`validationError` / `stub`) are gone in v4: the hint is the cause's detected
-		// hint, else HINT_<code>, else none. A flag or a `hint` in the details is now a mistake.
+		// hint, else HINT_<code>, else none. A flag or a `hint` in the details is now a mistake; a `hint` in the
+		// options is not (#1358) — the third argument may name a literal HINT_<KEY> beside `cause`, and only that.
 		const removedFlags = [...new Set([...fullMatch.matchAll(/\b(validationError|stub)\s*:/g)].map((m) => m[1]))];
-		const hasHardcodedHint = /\bhint\s*:/.test(fullMatch);
 
-		// The third parameter is the options object; a cause is passed as `{ cause }`.
 		// Counted on the top-level arguments: the comma count above also counts commas inside an object literal.
 		const topParams = getTopLevelParams(fullMatch);
+		const secondParam = (topParams[1] ?? "").trim();
+		const hasHardcodedHint = /\bhint\s*:/.test(secondParam);
+
+		// The third parameter is the options object: `{ cause }`, and since #1358 a literal `hint` key beside it.
 		const thirdParam = (topParams[2] ?? "").trim();
 		const hasCause = /^\{\s*cause\b/.test(thirdParam);
-		const badSignature = topParams.length > 3 || (topParams.length === 3 && !hasCause);
+		const hintOptionMatch = thirdParam.match(/\bhint\s*:\s*"(HINT_[A-Z0-9_]+)"/);
+		const hintOptionKey = /\bhint\s*:/.test(thirdParam) ? (hintOptionMatch ? hintOptionMatch[1] : null) : undefined;
+		const badSignature =
+			topParams.length > 3 ||
+			(topParams.length === 3 && !hasCause && hintOptionKey === undefined) ||
+			(topParams.length === 3 && hintOptionKey === null);
 
 		// SlothletWarning takes its message from `context.key` when one is given (a message variant
 		// under the same warning code), so that key is the translation the context must match.
@@ -799,6 +808,7 @@ function parseErrorThrows(content, filePath) {
 			fullMatch,
 			removedFlags,
 			hasHardcodedHint,
+			hintOptionKey,
 			hasCause,
 			badSignature
 		});
@@ -1079,15 +1089,25 @@ function analyzeError(error) {
 		return { status: "❌ DEPRECATED PATTERN", issues };
 	}
 
-	// v4 signature: (code, details, { cause }); the v3 flags and a `hint` detail are gone.
+	// v4 signature: (code, details, { cause }) — with a literal `hint` key beside `cause` since #1358; the v3 flags
+	// and a `hint` detail are gone.
 	if (error.badSignature) {
-		issues.push("❌ Takes (code, details, { cause }): the third argument must be `{ cause }` and there is no fourth");
+		issues.push(
+			'❌ Takes (code, details, { cause }): the third argument must be `{ cause }` — with an optional literal `hint: "HINT_<KEY>"` beside it (#1358) — and there is no fourth'
+		);
 	}
 	if (error.removedFlags.length > 0) {
 		issues.push(`❌ Removed construction flag(s) in the details: ${error.removedFlags.join(", ")}`);
 	}
 	if (error.hasHardcodedHint) {
-		issues.push("❌ `hint` is not a detail: the hint is the cause's detected hint, else HINT_<code>, else none");
+		issues.push(
+			'❌ `hint` is not a detail: name the key in the options (`{ hint: "HINT_<KEY>" }`, #1358), else the cause\'s detected hint or HINT_<code> answers'
+		);
+	}
+	if (error.hintOptionKey === null) {
+		issues.push('❌ hint takes a literal HINT_<KEY> the locales carry, e.g. hint: "HINT_INVALID_ARGUMENT_PATH" (#1358)');
+	} else if (typeof error.hintOptionKey === "string" && !hintKeys.includes(error.hintOptionKey)) {
+		issues.push(`❌ hint key ${error.hintOptionKey} has no sentence in the translations`);
 	}
 
 	// Warnings are informational, not wrapping errors
@@ -2086,9 +2106,10 @@ if (allFragileEscapeChecks.length > 0) {
 }
 
 // ===== v3 CONSTRUCTION FORM DETECTION (SRC FOLDER) =====
-// v4 constructs SlothletError / SlothletWarning as (code, details, { cause }). The v3 forms are gone: a positional
-// original error, a fourth options argument, the `validationError` / `stub` flags, and a `hint` detail (the hint is the
-// cause's detected hint, else HINT_<code>, else none). Any of them left in src is a MUST-FIX.
+// v4 constructs SlothletError / SlothletWarning as (code, details, { cause }), with an optional literal `hint`
+// key beside `cause` since #1358. The v3 forms are gone: a positional original error, a fourth options argument,
+// the `validationError` / `stub` flags, and a `hint` detail (the hint is the options' key, the cause's detected
+// hint, else HINT_<code>, else none). Any of them left in src is a MUST-FIX.
 console.log("\n" + "=".repeat(80));
 console.log("=== v3 Construction Form Detection - src folder ===");
 console.log("=".repeat(80) + "\n");
@@ -2180,7 +2201,7 @@ if (filesWithoutHeaders.length > 0) {
 	console.log(`   See src/slothlet.mjs for the correct header format.\n`);
 	console.log(`   Required fields:`);
 	console.log(`   - @Project: @cldmv/slothlet`);
-	console.log(`   - @Filename: /[relative-path-from-root]`);
+	console.log(`   - @Filename: [relative-path-from-root]`);
 	console.log(`   - @Date: [First commit date of file from git history] (use: git log --follow --format=%aI --reverse [file] | head -1)`);
 	console.log(`   - @Author: Nate Hyson <CLDMV>`);
 	console.log(`   - @Email: <Shinrai@users.noreply.github.com>`);
