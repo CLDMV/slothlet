@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T09:58:46-08:00 (1797098326)
+ *	@Last modified time: 2026-12-12T11:00:30-08:00 (1797102030)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3241,8 +3241,13 @@ export class LiveContextManager {
 			return result;
 		}
 		// With each flow carried across its promise jobs, the field is put back once the synchronous part returns; without
-		// (a browser) it names the flow until its promise settles, as a `run()`'s does (see runFlowBody).
-		const carried = this.#carriesAwaits;
+		// (a browser) it names the flow until its promise settles, as a `run()`'s does (see runFlowBody). A load apart
+		// that carries no mark puts it back at once either way: nothing reads a mark off the field during the load's own
+		// `await`s, and a field left naming the load's store would show the instance's other code — the module that
+		// asked for the load, the host, every call of the instance — a store with no call and no run on it for as long
+		// as the load lasts, so a module would lose what its rules allow it and a run its context (#1393). A flow with a
+		// mark keeps the field, for `markOf` reads it during the flow's own `await`s.
+		const carried = this.#carriesAwaits || (held && !this.#carriesMark(store));
 		if (carried) this.#activeID = previous;
 		const done = () => {
 			if (!carried && this.#activeID === id) this.#activeID = previous;
@@ -3250,6 +3255,17 @@ export class LiveContextManager {
 		};
 		nativeThen(result, done, done);
 		return result;
+	}
+
+	/**
+	 * Whether a flow's store carries any mark (see {@link LiveContextManager#runMarked}).
+	 * @param {object} store - The flow's store.
+	 * @returns {boolean} True when the store holds a mark's key.
+	 * @private
+	 */
+	#carriesMark(store) {
+		for (const key of setValues(this.#markKeys)) if (Objects.hasOwn(store, key)) return true;
+		return false;
 	}
 
 	/**
