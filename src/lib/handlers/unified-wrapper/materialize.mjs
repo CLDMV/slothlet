@@ -154,6 +154,27 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
 }
 
 /**
+ * Who a module's adopted half runs as (#1278): the api node, unless the read or write that reached it was made on a
+ * receiver of its own — an object that inherits from the node running the half with itself as `this`, as the language
+ * answers the same read of a plain object.
+ * @param {object} wrapper - The wrapper the half was adopted for.
+ * @param {*} receiver - The `this` the half was invoked with.
+ * @param {Function} nodeOf - The wrapper's node reader (see {@link adoptAccessor}).
+ * @returns {*} The `this` to run the half with.
+ * @private
+ */
+function runAsReceiver(wrapper, receiver, nodeOf) {
+	const node = nodeOf();
+	return receiver !== undefined &&
+		receiver !== null &&
+		receiver !== wrapper &&
+		receiver !== node &&
+		(typeof receiver === "object" || typeof receiver === "function")
+		? receiver
+		: node;
+}
+
+/**
  * The getter and setter an adoption puts on a wrapper for a module's own: each runs the module's half with the api
  * node as `this`, as the module the node belongs to (see {@link runAccessor}). A half that is already an
  * adoption's is kept, and a half that is not a function is left out.
@@ -183,9 +204,27 @@ function adoptAccessor(wrapper, { get, set }) {
 	};
 	return {
 		// What the getter answers is the member the node holds, as a data member is: handed out as the member read hands
-		// one out, never attributed to the node as a call's result is.
-		get: adopt(get, "get", (original) => () => wrapper.___runAccessor(original, node(), [], false)),
-		set: adopt(set, "set", (original) => (value) => wrapper.___runAccessor(original, node(), [value]))
+		// one out, never attributed to the node as a call's result is. A read handed a receiver of its own (#1278) runs
+		// the module's half with that receiver as `this`, as the language answers the same read of a plain object: the
+		// half lives on the node, the read was made on the receiver.
+		get: adopt(
+			get,
+			"get",
+			(original) =>
+				function () {
+					const receiver = this;
+					return wrapper.___runAccessor(original, runAsReceiver(wrapper, receiver, node), [], false);
+				}
+		),
+		set: adopt(
+			set,
+			"set",
+			(original) =>
+				function (value) {
+					const receiver = this;
+					return wrapper.___runAccessor(original, runAsReceiver(wrapper, receiver, node), [value]);
+				}
+		)
 	};
 }
 
@@ -1311,16 +1350,19 @@ export function MaterializeLayer(Base) {
 			 * @param {Iterable<string>|null} [memberNames=null] - The rebuilt folder's entry names, replacing the
 			 *   ones this wrapper was built with (#571): until the next load they decide which names are members,
 			 *   and what the folder lists before it loads (#1248).
-			 * @param {Map<string, {names: Set<string>, sole: string|null, folders: Map<string, object>}>|null} [entryFolders=null] -
+			 * @param {Map<string, {names: Set<string>, sole: string|null, self: boolean, folders: Map<string, object>}>|null} [entryFolders=null] -
 			 *   The rebuilt folder's scanned folder entries, replacing the ones this wrapper was built with
 			 *   (#1248): what a stand-in for a member of this folder lists while it has not loaded.
 			 * @param {string|null} [soleEntry=null] - The file the rebuilt folder composes as its own module
 			 *   (Rule 8, F05), replacing the one this wrapper was built with (#1248): the name the folder
 			 *   does not list before it loads.
+			 * @param {boolean} [selfFile=false] - Whether the rebuilt folder holds a self-named or `addapi` file,
+			 *   replacing what this wrapper was built with (#1293): such a folder lists the function form it
+			 *   stands in as before it loads.
 			 * @returns {void}
 			 * @private
 			 */
-			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null) {
+			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null, selfFile = false) {
 				// The node is about to be another; the refusals of changes made on the old one are not its own (#653).
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);
@@ -1380,6 +1422,7 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
 				this.____slothletInternal.entryFolders = entryFolders ?? null;
 				this.____slothletInternal.soleEntry = soleEntry ?? null;
+				this.____slothletInternal.selfFile = selfFile === true;
 				this.____slothletInternal.userAssignedKeys = null;
 				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
 				this.____slothletInternal.writtenAfterDelete = null;
@@ -2754,7 +2797,8 @@ export function MaterializeLayer(Base) {
 										newWrapper.____slothletInternal.materializeFunc,
 										newWrapper.____slothletInternal.memberNames,
 										newWrapper.____slothletInternal.entryFolders,
-										newWrapper.____slothletInternal.soleEntry
+										newWrapper.____slothletInternal.soleEntry,
+										newWrapper.____slothletInternal.selfFile
 									);
 								}
 							}

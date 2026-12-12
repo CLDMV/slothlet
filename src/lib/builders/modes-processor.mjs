@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T05:10:00-08:00 (1797081000)
+ *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -656,13 +656,34 @@ export class ModesProcessor extends ComponentBase {
 	}
 
 	/**
+	 * Whether a folder holds a file it composes as itself beside whatever else it holds: a file named
+	 * after the folder, or an `addapi` file (Rule 11 with F01). Such a file decides what the folder loads
+	 * as (a function when its default export is one), known only once it loads, so a folder that holds
+	 * one lists the function form it stands in as before the load even when the scan knows other members
+	 * of it (#1293). A generic-named sole file and a sole other file are the folder's `soleEntry`.
+	 * @param {{name: string, children: {files: Array<{name: string}>}}} directory - The folder's scan node.
+	 * @returns {boolean} True when the folder holds a self-named or `addapi` file.
+	 * @private
+	 */
+	#folderSelfFile(directory) {
+		const sanitize = this.slothlet.helpers.sanitize;
+		const ownName = sanitize.sanitizePropertyName(directory.name);
+		const files = directory.children.files;
+		for (let index = 0; index < files.length; index++) {
+			const name = sanitize.sanitizePropertyName(files[index].name);
+			if (name === ownName || name === "addapi") return true;
+		}
+		return false;
+	}
+
+	/**
 	 * The folder entries a folder's scan gives it, for listing a member of a folder that has not loaded
 	 * yet (#1248): each subdirectory's member names, and its own subdirectory entries the same way, so a
 	 * member of a folder nothing has loaded lists what eager lists of it. A file's exports are its
 	 * module's, known only once the module loads, so files record nothing.
 	 * @param {{children: {files: Array<{name: string}>, directories: Array<{name: string, children: object}>}}} directory -
 	 *   The folder's scan node.
-	 * @returns {Map<string, {names: Set<string>, sole: string|null, folders: Map<string, object>}>} Each
+	 * @returns {Map<string, {names: Set<string>, sole: string|null, self: boolean, folders: Map<string, object>}>} Each
 	 *   subdirectory's entry record, by its sanitized name.
 	 * @private
 	 */
@@ -675,6 +696,7 @@ export class ModesProcessor extends ComponentBase {
 			MapMethods.set(folders, sanitize.sanitizePropertyName(sub.name), {
 				names: setFrom(this.#folderMemberNames(sub)),
 				sole: this.#folderSoleEntry(sub),
+				self: this.#folderSelfFile(sub),
 				folders: this.#folderEntryScan(sub)
 			});
 		}
@@ -3424,7 +3446,8 @@ export class ModesProcessor extends ComponentBase {
 			sourceFolder,
 			memberNames: this.#folderMemberNames(dir),
 			entryFolders: this.#folderEntryScan(dir),
-			soleEntry: this.#folderSoleEntry(dir)
+			soleEntry: this.#folderSoleEntry(dir),
+			selfFile: this.#folderSelfFile(dir)
 		});
 
 		// Set collision mode from parent (api.add config or parent wrapper's collision mode)

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T04:08:07-08:00 (1796818087)
+ *	@Last modified time: 2026-12-11T18:58:32-08:00 (1797044312)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,8 +28,8 @@
  * compared unsorted where the order is the point. A member removed or written before the load is
  * hidden or sorted as it is on the loaded folder, through the node or through a stand-in for one of
  * its members, and a reload keeps the listing on the nodes it resets. `Reflect.ownKeys` of an
- * unloaded folder answers the function form it stands in as until it loads (LIFECYCLE.md, "Module
- * Type Inspection"): the function's own `length` and `name` beside the members.
+ * unloaded folder answers the members the scan knows alone, as the loaded folder does (#1293):
+ * the stand-in function's own `length` and `name` are keys the loaded folder never lists.
  * @module tests/vitests/suites/lazy/lazy-folder-keys-before-load
  */
 
@@ -228,20 +228,14 @@ describe.each(configs)("a lazy folder not loaded yet is listed as eager lists it
 		}
 	});
 
-	it("Reflect.ownKeys answers the members, and for a folder not loaded yet the function form it stands in as", async () => {
+	it("Reflect.ownKeys answers the members, eager or not yet loaded (#1293)", async () => {
 		const options = { base: FIXTURE, runtime, silent: true };
 		api = await slothlet({ ...options, mode });
 		let node = api;
 		for (const key of "ns".split(".")) node = node[key];
-		const ownKeys = Reflect.ownKeys(node).map(String);
-		if (mode === "lazy") {
-			// A folder that has not loaded yet stands in as a function (LIFECYCLE.md, "Module Type
-			// Inspection": a node that has not loaded yet is always a function): its own `length` and
-			// `name` are listed beside the members, which are all there.
-			expect(ownKeys.sort()).toEqual([...NS_MEMBERS, "length", "name"].sort());
-		} else {
-			expect(ownKeys.sort()).toEqual(NS_MEMBERS);
-		}
+		// A folder that has not loaded yet lists the members the scan knows, and nothing of the
+		// function form it stands in as (#1293): eager and lazy answer the same list.
+		expect(Reflect.ownKeys(node).map(String).sort()).toEqual(NS_MEMBERS);
 	});
 
 	it("a member removed before the load is gone from the listing, and one written again sorts as eager writes it", async () => {

@@ -607,8 +607,15 @@ function standInKind(wrapper, propChain) {
  * @returns {*} The member.
  * @private
  */
-function standInMember(node, prop) {
-	const value = node[prop];
+function standInMember(node, prop, receiver) {
+	// The receiver the read was made on rides along (#1278): an object that inherits from a stand-in reading a
+	// member of it runs the accessor with itself as `this`, as plain JS does. The node's own read keeps the
+	// receiver it would have had. A primitive node answers as it answers itself: a read of its member is its own,
+	// and the stand-in it is called on cannot be one (see the method below).
+	const value =
+		(typeof node !== "object" && typeof node !== "function") || receiver === undefined || receiver === node
+			? node[prop]
+			: Reflect.get(node, prop, receiver);
 	if (typeof value !== "function" || node === null || typeof node === "object" || typeof node === "function") return value;
 	return function standIn_primitiveMethod(...args) {
 		return Reflect.apply(value, node, args);
@@ -1064,7 +1071,7 @@ export function WaitingLayer(Base) {
 						if (!entry) return null;
 						folders = entry.folders;
 					}
-					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, folders };
+					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, self: internal.selfFile, folders };
 					return MapMethods.get(folders, propChain[propChain.length - 1]) ?? null;
 				};
 				// A definition completed the way defineProperty completes one (#1249 review): the fields it
@@ -1352,10 +1359,37 @@ export function WaitingLayer(Base) {
 						// only a deletion moves a member (#1249 review); one a deletion came before the latest
 						// write of lists where the write put it — after the scan's names — and so does one beside
 						// the scan's names (#653, #1248). Nor is the file the stood-for folder composes as its own
-						// module (Rule 8, F05), whose exports are known only once it loads.
+						// module (Rule 8, F05), whose exports are known only once it loads. When the scan knows a
+						// member of the stood-for folder — a name of its own that is not the file it composes as
+						// its module — and the folder holds no self-named or `addapi` file, the folder's loaded
+						// form is the namespace of its members, never a function, so the target's own `length`
+						// and `name` — the bound function's own, which the loaded folder never lists — leave the
+						// listing (#1293). The target is open here (a closed one listed exactly above), and a
+						// change made through an open stand-in is queued, never landed on its target, but for a
+						// definition that fixes the member: the target holds a configurable `length` or `name`
+						// only as the stand-in's own, which may be left out without breaking an invariant. The
+						// reader's own member under either name lists from its queue as any written member does,
+						// and one it deleted is gone, as on the loaded folder; a fixed one stays, as the
+						// invariants require.
+						const uw_names = setToArray(entry.names);
+						let uw_scanHoldsMember = false;
+						for (let ofIndex = 0; ofIndex < uw_names.length; ofIndex++) {
+							if (uw_names[ofIndex] !== entry.sole) {
+								uw_scanHoldsMember = true;
+								break;
+							}
+						}
+						const uw_targetKeys = Reflect.ownKeys(target);
+						const uw_targetListed =
+							!uw_scanHoldsMember || entry.self === true
+								? uw_targetKeys
+								: filterList(
+										uw_targetKeys,
+										(key) => (key !== "length" && key !== "name") || !Reflect.getOwnPropertyDescriptor(target, key).configurable
+									);
 						const keys = setFrom(
 							concatLists(
-								filterList(setToArray(entry.names), (name) => {
+								filterList(uw_names, (name) => {
 									const queued = queuedMember(name);
 									return (queued === null || (!queued.deleted && !(queued.written && queued.moved))) && entry.sole !== name;
 								}),
@@ -1364,7 +1398,7 @@ export function WaitingLayer(Base) {
 								// came before lists where the write put it, and one the folder composes as its own
 								// module (the sole entry) lists because the reader made it theirs (#1256 round 7).
 								queuedWrittenNames(),
-								Reflect.ownKeys(target)
+								uw_targetListed
 							)
 						);
 						return setToArray(keys);
@@ -1650,10 +1684,10 @@ export function WaitingLayer(Base) {
 							const node = standInNode(wrapper, propChain);
 							if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) {
 								const end = kept ? resolveWrapper(node) : null;
-								if (!end) return standInMember(node, prop);
+								if (!end) return standInMember(node, prop, receiver);
 								// A kept stand-in reads for the module that kept it: the read of the node says so to the node's own
 								// check, as a kept node's read does, so code the read runs (a getter) cannot make it anyone else's (#661).
-								return end.___accessAsKept(kept.reader, () => standInMember(node, prop));
+								return end.___accessAsKept(kept.reader, () => standInMember(node, prop, receiver));
 							}
 						}
 
