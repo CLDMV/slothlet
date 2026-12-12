@@ -116,15 +116,8 @@ describe.each(CONFIGS)("closing a folder that has not loaded ($mode, $runtime)",
 							// refused at the call.
 							const queued = mode === "lazy" && folder.below && !hostDeletes && refused === undefined;
 							if (queued) {
-								// The refusal is never silent: the load rejects with LAZY_WRITE_REFUSED, or at least warns.
-								let loadCode;
-								try {
-									await node;
-								} catch (error) {
-									loadCode = error.code;
-								}
-								const warned = api.slothlet.warnings.get().some((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED");
-								expect(loadCode === "LAZY_WRITE_REFUSED" || warned).toBe(true);
+								await expect(Promise.resolve(node)).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
+								expect(api.slothlet.warnings.get().some((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED")).toBe(true);
 							} else {
 								expect(refused).toBe("API_STRUCTURE_CLOSE_REFUSED");
 								expect(stateOf(node)).toEqual(OPEN);
