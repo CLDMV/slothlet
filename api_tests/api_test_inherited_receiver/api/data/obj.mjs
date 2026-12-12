@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T23:18:32-08:00 (1796973512)
+ *	@Last modified time: 2026-12-11T02:10:00-08:00 (1796983800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,12 +20,15 @@
  */
 
 /**
- * An object with a data member and a getter that reads the receiver's member.
+ * An object with a data member, a getter that reads the receiver's member and a setter that writes it.
  */
 const obj = {
 	x: 7,
 	get gx() {
 		return this.x;
+	},
+	set sx(value) {
+		this.x = value;
 	}
 };
 

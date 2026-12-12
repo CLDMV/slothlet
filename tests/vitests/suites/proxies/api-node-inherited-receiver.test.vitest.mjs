@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T23:24:42-08:00 (1796973882)
+ *	@Last modified time: 2026-12-11T02:10:00-08:00 (1796983800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,6 +50,39 @@ async function build(mode, runtime) {
 	const api = await slothlet({ base: BASE, mode, runtime, silent: true });
 	instances.push(api);
 	return api;
+}
+
+/**
+ * The plain-JS twin of the fixture's node: the answers every row expects come from it.
+ * @returns {object} A plain object with the node's members.
+ */
+function plainObj() {
+	return {
+		x: 7,
+		get gx() {
+			return this.x;
+		},
+		set sx(value) {
+			this.x = value;
+		}
+	};
+}
+
+/**
+ * What plain JS answers for a write, a setter run and a getter read made through an object inheriting from `obj`.
+ * @param {object} obj - The object the heir inherits from.
+ * @returns {{ write: Array<*>, setter: Array<*>, getter: * }} The answers.
+ */
+function heirAnswers(obj) {
+	const written = Object.create(obj);
+	written.x = 5;
+	const write = [Object.hasOwn(written, "x"), written.x, obj.x];
+	const set = Object.create(obj);
+	set.sx = 3;
+	const setter = [Object.hasOwn(set, "x"), set.x, obj.x];
+	const read = Object.create(obj);
+	Object.defineProperty(read, "x", { __proto__: null, value: 71, writable: true, enumerable: true, configurable: true });
+	return { write, setter, getter: read.gx };
 }
 
 describe("Proxies > an object that inherits from a node reads and writes with its receiver (#1278)", () => {
@@ -111,6 +144,119 @@ describe("Proxies > an object that inherits from a node reads and writes with it
 			});
 			expect(inside).toBe(71);
 			expect(api.data.obj.x).toBe(7);
+		}
+	);
+
+	it("the plain twin answers the rows below expect", () => {
+		expect(heirAnswers(plainObj())).toEqual({ write: [true, 5, 7], setter: [true, 3, 7], getter: 71 });
+	});
+
+	it.each(matrix)(
+		"a setter run through an object inheriting from the node runs with that object as this ($mode/$runtime)",
+		async ({ mode, runtime }) => {
+			const api = await build(mode, runtime);
+			expect(await api.data.obj.x).toBe(7);
+			expect(heirAnswers(api.data.obj)).toEqual(heirAnswers(plainObj()));
+			expect(api.data.obj.x).toBe(7);
+		}
+	);
+
+	it.each(matrix)(
+		"inside a run, an object inheriting from a view reads and writes with itself as this ($mode/$runtime)",
+		async ({ mode, runtime }) => {
+			const api = await build(mode, runtime);
+			const inside = await api.slothlet.context.run.self({}, async (view) => {
+				expect(await view.data.obj.x).toBe(7);
+				return [heirAnswers(view.data.obj), view.data.obj.x];
+			});
+			expect(inside).toEqual([heirAnswers(plainObj()), 7]);
+			expect(api.data.obj.x).toBe(7);
+		}
+	);
+
+	it.each(matrix)(
+		"module code's object inheriting from a node it reads through self uses itself as this ($mode/$runtime)",
+		async ({ mode, runtime }) => {
+			const api = await build(mode, runtime);
+			expect(await api.data.obj.x).toBe(7);
+			const plain = heirAnswers(plainObj());
+			expect([await api.heir.write(5), await api.heir.setter(3), await api.heir.getter(71)]).toEqual([
+				plain.write,
+				plain.setter,
+				plain.getter
+			]);
+			expect(api.data.obj.x).toBe(7);
+		}
+	);
+
+	it.each(matrix)(
+		"inside a run, module code's object inheriting from a node of self uses itself as this ($mode/$runtime)",
+		async ({ mode, runtime }) => {
+			const api = await build(mode, runtime);
+			expect(await api.data.obj.x).toBe(7);
+			const plain = heirAnswers(plainObj());
+			const inside = await api.slothlet.context.run({}, async () => [
+				await api.heir.write(5),
+				await api.heir.setter(3),
+				await api.heir.getter(71)
+			]);
+			expect(inside).toEqual([plain.write, plain.setter, plain.getter]);
+			expect(api.data.obj.x).toBe(7);
+		}
+	);
+
+	it.each(matrix)("an object inheriting from the root view writes onto itself ($mode/$runtime)", async ({ mode, runtime }) => {
+		const api = await build(mode, runtime);
+		const plainRoot = {};
+		const plainHeir = Object.create(plainRoot);
+		plainHeir.added = 1;
+		const expected = [Object.hasOwn(plainHeir, "added"), "added" in plainRoot];
+		const inside = await api.slothlet.context.run.self({}, async (view) => {
+			const heir = Object.create(view);
+			heir.added = 1;
+			return [Object.hasOwn(heir, "added"), "added" in view];
+		});
+		expect(inside).toEqual(expected);
+		expect("added" in api).toBe(false);
+	});
+
+	it.each(matrix)(
+		"inside a run with a tree of its own, an object inheriting from a view or self uses itself as this ($mode/$runtime)",
+		async ({ mode, runtime }) => {
+			const api = await build(mode, runtime);
+			expect(await api.data.obj.x).toBe(7);
+			const plain = heirAnswers(plainObj());
+			const inside = await api.slothlet.context.run.self({}, async (view) => {
+				// A module the run mounts gives the run a tree of its own.
+				await api.slothlet.api.add("extra", resolve(BASE, "data"));
+				expect(await view.data.obj.x).toBe(7);
+				return [
+					heirAnswers(view.data.obj),
+					view.data.obj.x,
+					[await api.heir.write(5), await api.heir.setter(3), await api.heir.getter(71)]
+				];
+			});
+			expect(inside).toEqual([plain, 7, [plain.write, plain.setter, plain.getter]]);
+			expect(api.data.obj.x).toBe(7);
+		}
+	);
+
+	it.each(matrix)(
+		"an object inheriting from the node sets its own prototype through __proto__ ($mode/$runtime)",
+		async ({ mode, runtime }) => {
+			const api = await build(mode, runtime);
+			expect(await api.data.obj.x).toBe(7);
+			const answer = (obj) => {
+				const heir = Object.create(obj);
+				const prototype = { q: 1 };
+				heir.__proto__ = prototype;
+				return [
+					Object.getPrototypeOf(heir) === prototype,
+					Object.hasOwn(heir, "__proto__"),
+					Object.getPrototypeOf(obj) === Object.prototype
+				];
+			};
+			expect(answer(api.data.obj)).toEqual(answer(plainObj()));
 		}
 	);
 });
