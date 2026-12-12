@@ -2945,8 +2945,10 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	if (Objects.keys(members).length === 0) return codeLabel(shownImpl);
 	// A function or class shows its members on a form of its own kind: `util.inspect` renders the form the way it
 	// renders the same function with the same members in plain JS — the members' expansion at the caller's depth,
-	// its line breaking, its colors and its cycle markers all carried (#971, #1286). A member named as one of the
-	// function's own keys cannot go onto the form at all (#1275): there the label and members are composed as base
+	// its line breaking, its colors and its cycle markers all carried (#971, #1286). A member named `name` or
+	// `length` goes onto the form as plain JS carries it, the member standing for the function's own (#1346): a
+	// form cannot take `prototype` (its own is non-configurable), nor `arguments` or `caller` (a function made in
+	// strict mode holds them poisoned, non-configurable, #1275) — there the label and members are composed as base
 	// did. A member reaching the node again while that composition runs answers with the very members object the
 	// composition is walking: the ask is in the render's seen-set already, so the engine marks the repeat, where a
 	// form built again would print the whole node a second time and rename the label with the member (#1306).
@@ -3040,7 +3042,7 @@ function formCollides(members) {
 }
 
 /** The keys a function carries of its own, which a form carrying members cannot take (see {@link formCollides}). @type {Array<string>} */
-const INSPECT_FORM_KEYS = ["prototype", "name", "length", "arguments", "caller"];
+const INSPECT_FORM_KEYS = ["prototype", "arguments", "caller"];
 
 /**
  * A function of `impl`'s own kind — plain, async, generator, async generator or class, named as it is —
