@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:09:57-08:00 (1797052197)
+ *	@Last modified time: 2026-12-11T21:16:52-08:00 (1797052612)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -56,6 +56,23 @@ async function readAfter({ mode, runtime, base = FIXTURE, steps, read }) {
 	await api.shutdown();
 	api = null;
 	return answer;
+}
+
+/** What {@link nameAndLength} answers for a node that holds neither. */
+const GONE = { name: null, length: null, own: [], listed: [] };
+
+/**
+ * What a node answers about its `name` and `length`.
+ * @param {object} node - The node.
+ * @returns {object} Each one's description, and which are its own and which it lists.
+ */
+function nameAndLength(node) {
+	return {
+		name: Object.getOwnPropertyDescriptor(node, "name") ?? null,
+		length: Object.getOwnPropertyDescriptor(node, "length") ?? null,
+		own: ["name", "length"].filter((key) => Object.hasOwn(node, key)),
+		listed: Reflect.ownKeys(node).filter((key) => key === "name" || key === "length")
+	};
 }
 
 describe.each(matrix)("the unloaded folder's listing details match eager ($mode, $runtime)", ({ mode, runtime }) => {
@@ -124,29 +141,34 @@ describe.each(matrix)("the unloaded folder's listing details match eager ($mode,
 	});
 
 	it("a name or length the folder only stands in with is gone once deleted, listed and described", async () => {
-		// `ns.inner` scans a `name` but no `length`; `ns.ad` is a file, whose exports are not known yet; `ns.w`
-		// holds a self-named function, so it lists as one. A node of its own answers as a stand-in for it does.
-		const expected = { name: null, length: null, own: [], listed: [] };
-		for (const [base, key] of [
-			[FIXTURE, "inner"],
-			[FIXTURE, "ad"],
-			[SELF_FILE_FIXTURE, "w"]
-		]) {
-			for (const parentLoaded of [false, true]) {
-				const steps = async (fresh) => {
-					if (parentLoaded) await fresh.ns;
-					delete fresh.ns[key].name;
-					delete fresh.ns[key].length;
-				};
-				const read = (fresh) => ({
-					name: Object.getOwnPropertyDescriptor(fresh.ns[key], "name") ?? null,
-					length: Object.getOwnPropertyDescriptor(fresh.ns[key], "length") ?? null,
-					own: ["name", "length"].filter((name) => Object.hasOwn(fresh.ns[key], name)),
-					listed: Reflect.ownKeys(fresh.ns[key]).filter((name) => name === "name" || name === "length")
-				});
-				expect(await readAfter({ mode, runtime, base, steps, read }), `${key}, parent loaded: ${parentLoaded}`).toEqual(expected);
-			}
+		// `ns.inner` scans a `name` but no `length`, and loads as the namespace of its files.
+		for (const parentLoaded of [false, true]) {
+			const steps = async (fresh) => {
+				if (parentLoaded) await fresh.ns;
+				delete fresh.ns.inner.name;
+				delete fresh.ns.inner.length;
+			};
+			const read = (fresh) => nameAndLength(fresh.ns.inner);
+			const lazyAnswer = await readAfter({ mode, runtime, steps, read });
+			const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
+			expect(lazyAnswer).toEqual(eagerAnswer);
+			expect(lazyAnswer).toEqual(GONE);
 		}
+	});
+
+	// A node that lists as a function until it loads: the plain-JS answer for a function whose own were deleted.
+	it.runIf(mode === "lazy").each([
+		["a file", FIXTURE, "ad", false],
+		["a folder with a self-named file", SELF_FILE_FIXTURE, "w", false],
+		["a loaded folder's own subfolder", SELF_FILE_FIXTURE, "w", true]
+	])("a name or length deleted from %s still to load is gone, listed and described", async (___name, base, key, parentLoaded) => {
+		const steps = async (fresh) => {
+			if (parentLoaded) await fresh.ns;
+			delete fresh.ns[key].name;
+			delete fresh.ns[key].length;
+			expect(fresh.slothlet.node(fresh.ns[key]).materialized).toBe(false);
+		};
+		expect(await readAfter({ mode, runtime, base, steps, read: (fresh) => nameAndLength(fresh.ns[key]) })).toEqual(GONE);
 	});
 
 	it.each([
