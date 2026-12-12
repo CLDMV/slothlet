@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:41:19-08:00 (1796629279)
+ *	@Last modified time: 2026-12-11T19:09:39-08:00 (1797044979)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -513,6 +513,24 @@ function selfViewResult(result, reader, slothlet = null, from = null) {
 		const derive = util.types.isPromise(result)
 			? pinnedThen
 			: (source, onFulfilled, onRejected) => FunctionMethods.call(readThen, source, onFulfilled, onRejected);
+		// A stand-in's queued promise for this reader's own call is settled with the viewed value by the stand-in
+		// itself: no promise of the view's own stands between the call and the reader. The view claims its mapping
+		// onto the settlement, and the mappings compose in the order the views claimed — the inner view over the
+		// stand-in first, the view of `self` second, the same values eager hands the reader (#1254). Only the call
+		// the view itself just made through the stand-in may claim: the stand-in recorded the view call's reader
+		// (the `standInViewCall` token its application took), and a reader the stand-in did not record — the host
+		// holding the promise, or another module passing it on — claims nothing, as does a call already settling.
+		const cell = util.types.isPromise(result) ? WeakMapMethods.get(viewsShared.queuedCells, result) : undefined;
+		if (cell !== undefined && cell.settling !== true && cell.caller != null && cell.caller === reader) {
+			const innerValue = cell.mapValue;
+			const innerReason = cell.mapReason;
+			cell.mapValue = innerValue ? (value) => selfView(innerValue(value), reader, from) : (value) => selfView(value, reader, from);
+			if (slothlet !== null)
+				cell.mapReason = innerReason
+					? (error) => crossTo(innerReason(error), reader, slothlet, from)
+					: (error) => crossTo(error, reader, slothlet, from);
+			return result;
+		}
 		const then = (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, derive);
 		if (slothlet === null) return then((value) => selfView(value, reader, from));
 		// What it rejects with reaches the reader as values crossing between modules do (#667).
@@ -2662,6 +2680,10 @@ const viewsShared = {
 	// that has loaded, as eager mode checks the same call (#1006). Checked before the load, the member has no owner yet,
 	// so the owner grant could not apply to it.
 	standInViewCall: null,
+	// A stand-in's queued promise, with the settlement its call's views map their value onto: the stand-in settles it
+	// itself, with the mappings the views handed it composed in the order they claimed, so no promise of a view's own
+	// stands between the call and the reader (#1254). promise -> cell.
+	queuedCells: new WeakMap(),
 	// The objects of the instance's the host's fronts over a run's copies stand for, while the host's change stores them
 	// on the instance (see `hostChange` in the run layer): each front is stored as the instance's object, never as the
 	// run's copy.
@@ -4095,6 +4117,43 @@ export function ViewsLayer(Base) {
 					(typeof impl === "object" || typeof impl === "function") &&
 					Reflect.getOwnPropertyDescriptor(impl, prop) !== undefined
 				);
+			}
+
+			/**
+			 * The inspect hook the node's value holds itself, under `util.inspect.custom`: its own member, or one a
+			 * prototype set on it supplies — the function plain JavaScript answers `value[sym]` with, or null when the
+			 * value holds none (#1285).
+			 * @param {object} wrapper - The node's wrapper.
+			 * @returns {Function|null} The value's own hook, or null.
+			 * @private
+			 *
+			 * @example
+			 * const hook = wrapper.___valueInspectHook();
+			 * if (hook !== null) return Reflect.apply(hook, wrapper.____slothletInternal.proxy, args);
+			 */
+			___valueInspectHook() {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/views", import.meta.url);
+				const wrapper = this;
+				// Adoption moves the value's members, the hook included, onto the wrapper: its own member is a
+				// child wrapper of the hook (see ___hasOwnSymbolMember).
+				if (hasOwn(wrapper, util.inspect.custom)) {
+					const held = wrapper[util.inspect.custom];
+					const hook = resolveWrapper(held)?.____slothletInternal?.impl ?? held;
+					if (typeof hook === "function") return hook;
+				}
+				const impl = wrapper.____slothletInternal.impl;
+				// A user proxy answers through its own trap, as a read of the member does (see ___hasOwnSymbolMember).
+				if (impl !== null && (typeof impl === "object" || typeof impl === "function")) {
+					const own = impl[util.inspect.custom];
+					if (typeof own === "function") return own;
+				}
+				// A prototype set on the node supplies it too, as the member read answers it.
+				const from = wrapper.___nodeInherits(util.inspect.custom);
+				if (from !== undefined && from !== null) {
+					const inherited = Reflect.get(from, util.inspect.custom);
+					if (typeof inherited === "function") return inherited;
+				}
+				return null;
 			}
 
 			/**

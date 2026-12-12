@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:29:54-08:00 (1795868994)
+ *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -337,6 +337,112 @@ export function proxy(target = "secret") {
 			}
 		}
 	);
+}
+
+/**
+ * The same Proxy from an `async` leaf (#1254): the language resolves the leaf's own promise in this module's
+ * flow, and the proxy reaches the caller through one more promise than `proxy`'s result does.
+ * @param {"secret"|"whoami"} [target="secret"] - Which vault leaf the trap calls.
+ * @returns {Promise<object>} The Proxy.
+ * @public
+ * @example
+ * await api.b.give.proxyAsync("whoami"); // the trap's calls are recorded
+ */
+export async function proxyAsync(target = "secret") {
+	await null;
+	return proxy(target);
+}
+
+/**
+ * A thenable the module handles itself: its rejection has a reaction on it before it leaves, so dropping the
+ * call's result reports nothing (#745).
+ * @returns {{then: function}} A thenable that rejects, already handled.
+ * @public
+ * @example
+ * api.b.give.selfHandled(); // dropping it reports no unhandled rejection
+ */
+export function selfHandled() {
+	const handled = Promise.reject(new Error("b.give.selfHandled"));
+	handled.catch(() => {});
+	return handled;
+}
+
+/**
+ * Record that this leaf's body ran, in the order it ran, for the call-order rows (#1132). One vault attempt per
+ * call, as every `b.give` leaf makes.
+ * @param {number} n - Which call of the row's this is.
+ * @param {"secret"|"whoami"} [target="whoami"] - Which vault leaf the attempt calls.
+ * @returns {Promise<*>} The vault's answer.
+ * @public
+ * @example
+ * await api.b.give.mark(1); // pushes "apply1" on the order log
+ */
+export function mark(n, target = "whoami") {
+	(globalThis[Symbol.for("slothlet.test.1254.order")] ??= []).push(`apply${n}`);
+	return attempt(target);
+}
+
+/**
+ * An `async` leaf that never settles once applied: awaiting it suspends the chain end, for the shutdown rows
+ * (#1132).
+ * @returns {Promise<never>} Never settles.
+ * @public
+ * @example
+ * await api.b.give.hang(); // never settles
+ */
+export async function hang() {
+	(globalThis[Symbol.for("slothlet.test.1254.order")] ??= []).push("hang-applied");
+	await never();
+	return 1;
+}
+
+/**
+ * A leaf the construct-then-self-call row constructs: its constructor calls its own node again (#1254).
+ * @returns {object} `{ v: 2 }` when the constructor's inner call lands as eager's.
+ * @public
+ * @example
+ * const made = new api.b.give.Gived(); // { v: 2 }
+ */
+export class Gived {
+	constructor() {
+		this.v = self.b.give.value(2);
+	}
+}
+
+/**
+ * An object whose `thenable` property is a thenable, for the property-read row (#1254).
+ * @returns {object} The holder.
+ * @public
+ * @example
+ * await (await api.b.give.holder()).thenable; // the vault's outcome
+ */
+export function holder() {
+	return {
+		thenable: {
+			then(resolve) {
+				resolve(attempt("whoami"));
+			}
+		}
+	};
+}
+
+/**
+ * A thenable reached through a getter, for the getter row (#1254).
+ * @returns {object} An object whose `then` is a getter.
+ * @public
+ * @example
+ * await api.b.give.getted(); // the vault's outcome, through the getter's thenable
+ */
+export function getted() {
+	return {
+		get then() {
+			return {
+				then(resolve) {
+					resolve(attempt("whoami"));
+				}
+			};
+		}
+	};
 }
 
 /**

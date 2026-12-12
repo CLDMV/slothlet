@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:31:59-08:00 (1796866319)
+ *	@Last modified time: 2026-12-11T18:20:07-08:00 (1797042007)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@
  * key, so every check behind the hooks is skipped. Only the stage's tests turn it on, through {@link setTreeBorrow}.
  */
 
-import { Error } from "#helpers/intrinsics";
+import { SlothletError } from "#errors";
 
 /**
  * The state: the switch and the hooks `unified-wrapper/run` installs when it loads.
@@ -68,7 +68,8 @@ export function setTreeBorrow(on) {
  * @param {object} view - The run's `self` view (what `context.run.self` hands to its callback).
  * @param {string[]} keys - The top-level keys to borrow.
  * @returns {{borrowed: Array<[string, number]>}} The keys borrowed with the epoch of the node held at each.
- * @throws {Error} When the switch is off, or the run has no tree of its own.
+ * @throws {SlothletError} INTERNAL_TREE_BORROW_OFF when the switch is off; INTERNAL_RUN_TREE_NOT_OWN when the run has no
+ *   tree of its own; INVALID_ARGUMENT when a key holds no api node.
  * @internal
  *
  * @example
@@ -78,6 +79,6 @@ export function setTreeBorrow(on) {
  * });
  */
 export function borrowKeys(view, keys) {
-	if (!treeBorrow.on) throw new Error("tree borrowing is off");
+	if (!treeBorrow.on) throw new SlothletError("INTERNAL_TREE_BORROW_OFF");
 	return treeBorrow.borrow(view, keys);
 }
