@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
+ *	@Last modified time: 2026-12-11T21:09:57-08:00 (1797052197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1229,12 +1229,13 @@ export function WaitingLayer(Base) {
 						const queued = extensible ? queuedMember(prop) : null;
 						// A member the reader deleted through the stand-in is described as gone, scanned name or
 						// not (#1248): the removal is queued for the load, and the descriptor answers as the
-						// loaded folder's will. A member the stand-in's own target holds (`length`, `name`) is
-						// answered with what the target holds: what remains under that name is the stand-in's
-						// own — the stand-in's `length` and `name` (LIFECYCLE.md) — not the member's, so a gone
-						// member hands the member's stand-in out to no one.
+						// loaded folder's will — the stand-in's own `length` and `name` included (#1260), as `in` and
+						// the listing answer them. One the target holds fixed is described, as the invariants require.
 						if (queued !== null) {
-							if (queued.deleted) return hasOwn(target, prop) ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
+							if (queued.deleted) {
+								const own = Reflect.getOwnPropertyDescriptor(target, prop);
+								return own !== undefined && !own.configurable ? own : undefined;
+							}
 							if (!hasOwn(target, prop)) return queued.member;
 							// A member the reader wrote or defined stands over the stand-in's own (`length`, `name`):
 							// what they wrote is described, as the loaded folder's member is (#1249 review). A member
@@ -1267,7 +1268,13 @@ export function WaitingLayer(Base) {
 						if (node !== STAND_IN_UNLOADED && node !== null && node !== undefined) return RESTART_FORWARD_TRAPS.ownKeys(node, target);
 						// A closed stand-in lists exactly what its target holds (proxy invariant), as it did.
 						const entry = extensible ? standInEntry() : null;
-						if (entry === null || entry.names == null) return Reflect.ownKeys(target);
+						// What is the target's own (`length`, `name`) is not listed once the reader deleted it (#1260); one
+						// the target holds fixed stays, as the invariants require.
+						const uw_targetKeys = filterList(
+							Reflect.ownKeys(target),
+							(key) => !Reflect.getOwnPropertyDescriptor(target, key).configurable || queuedMember(key)?.deleted !== true
+						);
+						if (entry === null || entry.names == null) return uw_targetKeys;
 						// The scan's names come first, in the scan's order, as the loaded folder lists them; the
 						// target's own keys — a function's `length` and `name`, and anything held on it — come
 						// after, in their place when the scan names them too (#1248). A member the reader deleted
@@ -1297,7 +1304,6 @@ export function WaitingLayer(Base) {
 								break;
 							}
 						}
-						const uw_targetKeys = Reflect.ownKeys(target);
 						const uw_targetListed =
 							!uw_scanHoldsMember || entry.self === true
 								? uw_targetKeys
@@ -1344,6 +1350,10 @@ export function WaitingLayer(Base) {
 							if ("get" in seen || "set" in seen) return seen.get ? FunctionMethods.call(seen.get, receiver) : undefined;
 							return seen.value;
 						}
+						// A `then` the reader wrote that is no function reads as written (#1260), as on the loaded node and any
+						// object: the stand-in is not awaitable until the member is removed. One the scan names reads as the
+						// member's stand-in, which is a function, so the await below answers it.
+						if (prop === "then" && seen !== undefined && typeof seen.value !== "function") return seen.value;
 						if (prop === "then") {
 							// Make waiting proxies thenable so `await lg[0]` resolves after materialization
 							// This enables seamless consumer access to custom proxy properties (e.g., array indices)
