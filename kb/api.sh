@@ -1,0 +1,2 @@
+cd /work; node kb/k-api.mjs next=kb/plain before1313=kb/pre > /tmp/api1.txt 2>&1; SLOTHLET_K=strict node kb/k-api.mjs kept=kb/kept > /tmp/api2.txt 2>&1; SLOTHLET_K=strict SLOTHLET_K_ASK=1 node kb/k-api.mjs ask=kb/kept > /tmp/api3.txt 2>&1
+for i in 1 2 3; do echo "##### api $i"; cat /tmp/api$i.txt; done; echo "=== API DONE"; node kb/bench-ask.mjs; echo "=== ASK DONE"; node kb/bench-live3.mjs; echo "=== LIVE3 DONE"; node kb/bench-first3.mjs; echo "=== FIRST3 DONE"

@@ -112,6 +112,7 @@ import {
 } from "#helpers/run-snapshot";
 import { IN_BUILD, INSTANCE_FIELD, RUN_COPY, RUN_SELF, viewRunRecord } from "#helpers/flow-stores";
 import { segmentsOf } from "#helpers/segments";
+import { K, kRunArgs, kRunResult } from "#handlers/unified-wrapper/k-proto";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { identityCeilings } from "#handlers/trusted-root";
@@ -4868,6 +4869,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {*} result - What the call returned.
 		 * @returns {*} What the run is handed.
 		 */
+		const kView = (value) => handOutRaw(snap, value, true);
 		const runResult = (result) => {
 			if (snap === null || result === null || typeof result !== "object") return result;
 			// An outer run's view of an object it returned is read as this run reads that object.
@@ -5676,7 +5678,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					apply: (_t, thisArg, args) =>
 						callInRunOf(record, !host, () => {
 							// What the caller hands the call it holds as itself: kept or returned, it comes back as it was given.
-							noteHandedIn(snap, args);
+							const kc = K.mode !== 0 ? kRunArgs(slothlet, snap, real, args, callTraps.apply) : noteHandedIn(snap, args);
 							// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
 							// the run's views is the node that view reads through.
 							if (forked()) {
@@ -5689,11 +5691,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// What the call hands back is held as a call through the view holds it (runResult): an object the
 								// module returned as itself is the run's view of it, read as of the run's start, also once the run
 								// has a tree of its own (#1269) — as the call's own route holds it (see runRoute).
+								if (K.mode !== 0) {
+									K.pass = true;
+									return kRunResult(kc, Reflect.apply(current(), receiver, args), runResult, kView);
+								}
 								return runResult(Reflect.apply(current(), receiver, args));
 							}
 							let instance = null;
 							const result = throughRunView(() => {
 								instance = privateCallReceiverOf(thisArg);
+								K.pass = K.mode !== 0;
 								// With no run borrowing there is no pass to set.
 								if (slothlet._borrowers === 0) return forwardedTo(real, () => Reflect.apply(real, instance ?? thisArg, args));
 								// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
@@ -5706,7 +5713,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								}
 							});
 							// Run on the instance, what it returns reaches the caller as outside a run (see callOnRunView).
-							return instance === null ? runResult(result) : privateCallResult(result, instance, thisArg);
+							return instance === null ? (K.mode !== 0 ? kRunResult(kc, result, runResult, kView) : runResult(result)) : privateCallResult(result, instance, thisArg);
 						}),
 					// `new` on the view makes a real instance of the class (the class's own prototype) and hands out the run's view
 					// of it, which reads what the run wrote to the prototype (see constructedView). A subclass's own constructor
@@ -5742,9 +5749,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				answer: (key, args) => {
 					const node = to();
 					if (recordOf(node) === undefined) return UNHANDLED;
-					noteHandedIn(snap, args);
+					const kc = K.mode !== 0 ? kRunArgs(slothlet, snap, real, args, undefined) : noteHandedIn(snap, args);
 					const answered = through(() => forwardCall(node, view, key, args));
-					return answered === UNHANDLED ? answered : runResult(answered);
+					return answered === UNHANDLED ? answered : K.mode !== 0 ? kRunResult(kc, answered, runResult, kView) : runResult(answered);
 				},
 				construct: (name, args, newTarget) => {
 					const node = to();
@@ -6929,6 +6936,9 @@ export function RunLayer(Base) {
 					moduleObjectOf = methods.module.objectOf;
 					nodeOpen = methods.node.open;
 					nodeWrapperOf = methods.node.wrapperOf;
+					K.nodeWrapperOf = nodeWrapperOf;
+					K.ambient = ambientRecord;
+					K.frameDefiner = methods.uw.frameDefiner;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					readOnBehalf = methods.read.onBehalf;

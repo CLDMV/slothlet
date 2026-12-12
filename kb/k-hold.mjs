@@ -1,0 +1,16 @@
+// An object inside a holder that is passed on, by the size of the holder.
+import { repro } from "./_harness.mjs";
+const S = `import { self } from "@cldmv/slothlet/runtime";\n`;
+const files = { "api/b/b.mjs": `let c = null, r = null; export function keep(v) { c = v; } export function unpack(v) { r = Array.isArray(v) ? v[0] : v.req; } export function ctx() { return c; } export function req() { return r; }\n`,
+	"api/a/a.mjs": S + `const fill = (n, o) => { for (let i = 0; i < n; i++) o["k" + i] = i; return o; }; export async function pass(req, n) { await self.b.keep(fill(n, { req })); } export async function unpack(req, n) { await self.b.unpack(fill(n, { req })); } export async function list(req, n) { const l = [req]; for (let i = 0; i < n; i++) l.push(i); await self.b.keep(l); } export async function deep(req, n) { await self.b.keep(fill(n, { in: { req } })); }\n`,
+	"api/c/c.mjs": S + `export async function ctx() { const h = await self.b.ctx(); (Array.isArray(h) ? h[0] : (h.in ?? h).req).n = 5; } export async function req() { (await self.b.req()).n = 5; }\n`, "api/users/users.mjs": `const u = { n: 1 }; export function get() { return u; } export function n() { return u.n; }\n` };
+const sizes = [10, 63, 64, 100000], expected = {};
+const rows = { pass: ["a passes { req } on, c reads b.ctx().req", "ctx"], list: ["the same with a list", "ctx"], deep: ["the same, one level further in", "ctx"], unpack: ["b unpacks { req } and returns req", "req"] };
+for (const n of sizes) { for (const [t] of Object.values(rows)) expected[`${t}, ${n + 1} members`] = "app reads 5"; Object.assign(expected, { [`app passes { req } to b, c reads b.ctx().req, ${n + 1} members`]: "app reads 5", [`app passes { req } to b, b unpacks it, ${n + 1} members`]: "app reads 5", [`app passes { user } from api, c changes b.ctx().user, ${n + 1} members`]: "instance 1", [`app passes { user } from the run's self, ${n + 1} members`]: "instance 1" }); }
+await repro(import.meta.url, { files, expected, async probe({ load, row }) {
+	const ready = async () => { const api = await load(); for (const m of ["a", "b", "c", "users"]) await api[m]; await api.b.ctx(); await api.users.n(); return api; }; const V = (api, fn) => api.slothlet.context.run.self({}, fn), fill = (n, o) => { for (let i = 0; i < n; i++) o["k" + i] = i; return o; };
+	for (const n of sizes) { const own = (name, f) => row(`${name}, ${n + 1} members`, async () => { const api = await ready(), o = { n: 1 }; await V(api, (v) => f(v, o, api)); return `app reads ${o.n}`; });
+		for (const [f, [t, get]] of Object.entries(rows)) await own(t, async (v, o) => { await v.a[f](o, n); await v.c[get](); });
+		await own("app passes { req } to b, c reads b.ctx().req", async (v, req) => { await v.b.keep(fill(n, { req })); await v.c.ctx(); }); await own("app passes { req } to b, b unpacks it", async (v, req) => { await v.b.unpack(fill(n, { req })); await v.c.req(); });
+		for (const [t, from] of [["app passes { user } from api, c changes b.ctx().user", "api"], ["app passes { user } from the run's self", "view"]]) await row(`${t}, ${n + 1} members`, async () => { const api = await ready(); await V(api, async (v) => { const user = await (from === "api" ? api : v).users.get(); await v.b.keep(fill(n, { req: user })); await v.c.ctx(); }); return `instance ${await api.users.n()}`; }); }
+} });
