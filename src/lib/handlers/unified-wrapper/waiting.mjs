@@ -1270,9 +1270,11 @@ export function WaitingLayer(Base) {
 						const entry = extensible ? standInEntry() : null;
 						// What is the target's own (`length`, `name`) is not listed once the reader deleted it (#1260); one
 						// the target holds fixed stays, as the invariants require.
+						// A closed target lists every own member it holds (proxy invariant): the deletions of the code listing leave the
+						// list only while the target is open.
 						const uw_targetKeys = filterList(
 							Reflect.ownKeys(target),
-							(key) => !Reflect.getOwnPropertyDescriptor(target, key).configurable || queuedMember(key)?.deleted !== true
+							(key) => !extensible || !Reflect.getOwnPropertyDescriptor(target, key).configurable || queuedMember(key)?.deleted !== true
 						);
 						if (entry === null || entry.names == null) return uw_targetKeys;
 						// The scan's names come first, in the scan's order, as the loaded folder lists them; the
