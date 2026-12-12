@@ -78,7 +78,12 @@ async function inRun(api, kind, nested) {
 		return { result, outer: await api.cap.held() };
 	});
 	release();
-	return { result: outer.result, outer: outer.outer, sibling: await sibling, instance: [api.data.obj.n, api.data.other.n, api.data.inst.n] };
+	return {
+		result: outer.result,
+		outer: outer.outer,
+		sibling: await sibling,
+		instance: [api.data.obj.n, api.data.other.n, api.data.inst.n]
+	};
 }
 
 const NOTHING = { viaSelf: [undefined, undefined, undefined], viaKept: [undefined, undefined, undefined] };

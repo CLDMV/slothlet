@@ -19,7 +19,8 @@
  *
  * @description
  * Fixture `api_test_heir_setter_writes`: `data` holds an object with a string-keyed and a symbol-keyed setter, an instance of a
- * class with the same two, and a Proxy whose `set` trap writes; each writes `9` to `z` of another object `data` kept a node of.
+ * class with the same two, and a Proxy whose `set` trap writes (a write through an object inheriting from its node does not run the
+ * trap, as `writeOnReceiver` has it); each writes `9` to `z` of another object `data` kept a node of.
  * `user` writes through `Object.create(<node>)`, through `self` or through a node it kept before the run. In a full run, one
  * nested in another, one beside a run with a tree of its own and one with a tree of its own, the heir takes the member and the
  * run reads `z` as `9`; the instance, the outer run and a sibling run read `1`. A rule denying `user` writes to `data` refuses
@@ -146,7 +147,7 @@ describe.each(CONFIGS)("a write through an object inheriting from a node, setter
 					const answer = write(kind, expected.o);
 					const out = await inPlace(api, place, () => api.user.go(kind, access.kept));
 					expect(out.result).toEqual(answer);
-					expect(out.run).toEqual(expected.held());
+					expect(out.run).toEqual(KINDS[kind].trapRuns === false ? UNTOUCHED : expected.held());
 					expect(out.sibling).toEqual(UNTOUCHED);
 					expect(out.instance).toEqual(UNTOUCHED);
 					if (place.nested) expect(out.outer).toEqual(UNTOUCHED);
