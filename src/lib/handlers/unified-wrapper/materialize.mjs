@@ -971,7 +971,7 @@ export function MaterializeLayer(Base) {
 
 				// The old proxy stays registered for this wrapper (resolveWrapper keeps working on a held
 				// reference) and forwards everything to whichever proxy is current.
-				forwardHandlerTo(oldTraps, () => internal.proxy);
+				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
 				wrapper.___replaceInParent(oldProxy, newProxy);
 			}
 
@@ -1023,7 +1023,7 @@ export function MaterializeLayer(Base) {
 					internal.proxyTraps = traps;
 				}
 				internal.settledFrom = { ...lazy, settledProxy: newProxy, settledTraps: traps };
-				forwardHandlerTo(oldTraps, () => internal.proxy);
+				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
 				wrapper.___replaceInParent(oldProxy, newProxy);
 			}
 
@@ -1051,7 +1051,7 @@ export function MaterializeLayer(Base) {
 				internal.settledFrom = null;
 				if (settled === null) return;
 				Objects.assign(settled.traps, settled.ownTraps);
-				forwardHandlerTo(settled.settledTraps, () => internal.proxy);
+				forwardHandlerTo(settled.settledTraps, () => internal.proxy, wrapper);
 				internal.proxy = settled.proxy;
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
@@ -1914,7 +1914,20 @@ export function MaterializeLayer(Base) {
 					const member = list[index][1];
 					// The member's state as the node was built with, read before the kept one goes over it (#1132): a later
 					// write that leaves it there again takes the note off, and the file's new value wins at the next reload.
-					noteRuntimeChange(this, key, heldMemberDescriptor(this, key));
+					// On a node a reload reused (eager), a member the file does not hold is still there as it was kept, so the
+					// node's state reads as the kept member itself: noting that would record the kept member as the built state,
+					// and the next capture would drop it as back at its built state (#1291). The node still holds the note it
+					// had before the reload there, which is the state it was built with, so that one stays. A member the
+					// rebuild put back (the file holds it) reads as the file has it, which is noted, as on a node built fresh.
+					const held = heldMemberDescriptor(this, key);
+					const noted = internal.runtimeBuilt;
+					noteRuntimeChange(
+						this,
+						key,
+						member !== null && noted != null && MapMethods.has(noted, key) && memberUnchanged(held, member)
+							? MapMethods.get(noted, key)
+							: held
+					);
 					if (array !== null && key === "length") {
 						length = member;
 						continue;
