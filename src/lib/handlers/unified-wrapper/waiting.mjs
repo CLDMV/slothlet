@@ -68,6 +68,7 @@ import {
 	String,
 	StringMethods,
 	Symbol,
+	TypeError,
 	WeakMap,
 	WeakMapMethods,
 	WeakSetMethods
@@ -435,7 +436,24 @@ function resyncStaleTarget(live, target) {
 }
 
 /**
- * Proxy traps used once a wrapper's tree has been replaced by restart() (#504): each forwards the
+ * What a forwarded call or construction answers when the node it reaches is not callable (#1303): the engine's
+ * TypeError eager's node answers for the same operation (`api.ns()`, `new api.ns()`), with eager's message for the
+ * node's path and no code. Lazy answers what eager answers once loaded; the reference keeps the stand-in's callable
+ * form only because a proxy's target cannot change, so the language's raw message from applying a non-function
+ * (`Function.prototype.apply was called on #<Object>`) never leaks out of the forwarding.
+ * @param {Function} nameOf - Returns the node's expression from the api root (`"api.ns"`).
+ * @param {boolean} construct - Whether the operation is a construction.
+ * @returns {never} Nothing: it always throws.
+ * @throws {TypeError} `<expression> is not a function` or `<expression> is not a constructor`.
+ * @private
+ */
+function throwForwardNotCallable(nameOf, construct) {
+	throw new TypeError(nameOf() + (construct ? " is not a constructor" : " is not a function"));
+}
+
+/**
+ * Proxy traps used once a wrapper's tree has been replaced by restart() (#504), and the ones an old proxy's handler
+ * is re-pointed with when a lazy node settles or a namespace is upgraded to callable (#533): each forwards the
  * operation to the node at the same path in the live tree, staying within the proxy invariants of the
  * original target (a function target's non-configurable `prototype`, a non-extensible target).
  * @type {Record<string, Function>}
@@ -488,8 +506,13 @@ const RESTART_FORWARD_TRAPS = {
 		const descriptor = Reflect.getOwnPropertyDescriptor(NativeObject(live), prop);
 		return descriptor ? { __proto__: null, ...descriptor, configurable: true } : undefined;
 	},
-	apply: (live, target, thisArg, args) => Reflect.apply(live, liveThis(thisArg), args),
-	construct: (live, target, args, newTarget) => Reflect.construct(live, args, liveThis(newTarget)),
+	// A call or a construction the reference makes of a node that is not callable (#1303) answers what eager's node
+	// answers for it: the engine's TypeError, named for the node's path. The caller hands the node's name in where the
+	// proxy passes nothing (`apply` and `construct` take three arguments).
+	apply: (live, target, thisArg, args, nameOf) =>
+		typeof live === "function" ? Reflect.apply(live, liveThis(thisArg), args) : throwForwardNotCallable(nameOf, false),
+	construct: (live, target, args, newTarget, nameOf) =>
+		typeof live === "function" ? Reflect.construct(live, args, liveThis(newTarget)) : throwForwardNotCallable(nameOf, true),
 	getPrototypeOf: (live, target) =>
 		Reflect.isExtensible(target) ? Reflect.getPrototypeOf(NativeObject(live)) : Reflect.getPrototypeOf(target),
 	// A sealed stale target keeps the prototype it reports (proxy invariant); otherwise the live node takes it.
