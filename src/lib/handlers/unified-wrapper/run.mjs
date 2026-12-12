@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
+ *	@Last modified time: 2026-12-11T18:20:07-08:00 (1797042007)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,7 +37,6 @@ import {
 	ArrayBuffer,
 	ArrayMethods,
 	Arrays,
-	Error,
 	DataView,
 	Date,
 	RegExp,
@@ -4098,6 +4097,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		}
 		return view;
 	};
+	/**
+	 * The run's view a node already has at a path or at one above it, when the reader came through it (#1304): a member
+	 * holding the node itself (a file's default exported beside a named alias of it) or a node above it (a back-reference
+	 * to its parent) answers the view the reader came through, as plain JS answers the same object both ways, so a write
+	 * through the member lands on that node. Undefined when no view on the path stands for the node: a node held at
+	 * another path keeps its own view there.
+	 * @param {string[]} parts - The path the member is read at, without the member.
+	 * @param {*} node - The node the member holds.
+	 * @param {boolean} host - Whether the host reads through the views (see {@link viewAt}).
+	 * @returns {object|Function|undefined} The view.
+	 */
+	const viewOnPath = (parts, node, host) => {
+		const views = host ? run.hostViews : run.views;
+		const keys = [""];
+		for (let index = 0; index < parts.length; index++)
+			listPush(keys, index === 0 ? String(parts[0]) : `${keys[index]}${RUN_PATH_SEPARATOR}${String(parts[index])}`);
+		for (let length = parts.length; length >= 0; length--) {
+			const byReal = MapMethods.get(views, keys[length]);
+			if (byReal !== undefined && WeakMapMethods.has(byReal, node)) return viewAt(copyList(parts, 0, length), node, false, host);
+		}
+		return undefined;
+	};
 
 	/**
 	 * Make a view (see {@link viewAt}).
@@ -4561,6 +4582,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				isApiNode(value) ||
 				(snap !== null && !childLocal && isLazyStandIn(unwrapSelfView(value)))
 			) {
+				// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
+				const onPath = viewOnPath(parts, value, host);
+				if (onPath !== undefined) return onPath;
 				return viewAt(concatLists(parts, [prop]), value, childLocal || WeakSetMethods.has(run.local, value), host);
 			}
 
@@ -5326,8 +5350,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (typeof prop === "symbol" && typeof value === "function" && !host && !runsNoModuleCode(value))
 				return actingFunction(record, value);
 			if (typeof prop === "string" && value !== null && (typeof value === "function" || typeof value === "object")) {
-				if (!(atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) && isApiNode(value) && !frontsSharedLive(value))
+				if (!(atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) && isApiNode(value) && !frontsSharedLive(value)) {
+					// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
+					const onPath = viewOnPath(parts, value, host);
+					if (onPath !== undefined) return onPath;
 					return viewAt(concatLists(parts, [prop]), value, local || WeakSetMethods.has(run.local, value), host);
+				}
 				// A stand-in, or a crossing view, of an ordinary object of a module's, as before the run had a tree of its own.
 				if (snap !== null && !local && typeof value === "object" && util.types.isProxy(value)) {
 					const viewed = runProxyView(snap, value);
@@ -6527,15 +6555,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * see `borrowKeys` in `helpers/tree-borrow`). The run must have a tree of its own already.
 	 * @param {string[]} keys - The top-level keys.
 	 * @returns {{borrowed: Array<[string, number]>}} The keys borrowed, each with the epoch of its node.
+	 * @throws {SlothletError} INTERNAL_RUN_TREE_NOT_OWN when the run has no tree of its own; INVALID_ARGUMENT when a key
+	 *   holds no api node.
 	 */
 	run.borrow = (keys) => {
-		if (!run.forked) throw new Error("the run has no tree of its own");
+		if (!run.forked) throw new slothlet.SlothletError("INTERNAL_RUN_TREE_NOT_OWN");
 		const instanceApi = slothlet[INSTANCE_FIELD]("api");
 		const entries = [];
 		for (let index = 0; index < keys.length; index++) {
 			const described = Reflect.getOwnPropertyDescriptor(instanceApi, keys[index]);
 			const wrapper = described === undefined ? undefined : nodeWrapperOf(described.value);
-			if (wrapper === undefined || wrapper === null) throw new Error(`no node at "${keys[index]}" to borrow`);
+			if (wrapper === undefined || wrapper === null)
+				throw new slothlet.SlothletError("INVALID_ARGUMENT", {
+					argument: "keys",
+					expected: "top-level keys that each hold an api node",
+					received: `"${keys[index]}"`
+				});
 			const epoch = wrapper.____slothletInternal.epoch;
 			// A run opened under one that owns the key (a tree of its own that holds a copy there, as after a restart in it) copies
 			// that tree's node, not the instance's: only a key every run above reads or borrows as the instance's is borrowed.

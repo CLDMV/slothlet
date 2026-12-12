@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T01:32:26-08:00 (1796895146)
+ *	@Last modified time: 2026-12-11T18:20:07-08:00 (1797042007)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -148,7 +148,6 @@ import {
 	listPush,
 	listSplice,
 	Map,
-	Error,
 	mapEntries,
 	mapList,
 	MapMethods,
@@ -2653,15 +2652,17 @@ class Slothlet {
 	 * @param {Array<{key: string, descriptor: object, epoch: number}>} entries - Each key, the root's descriptor for it and
 	 *   the epoch of the node it holds.
 	 * @returns {Array<[string, number]>} Each key borrowed with the epoch of its node.
+	 * @throws {SlothletError} INTERNAL_TREE_BORROW_OFF when the switch is off; INTERNAL_RUN_TREE_NOT_OWN when the run has
+	 *   no tree of its own.
 	 * @internal
 	 *
 	 * @example
 	 * slothlet._treeBorrow(record, [{ key: "data", descriptor, epoch: 0 }]);
 	 */
 	_treeBorrow(holder, entries) {
-		if (!treeBorrow.on) throw new Error("tree borrowing is off");
+		if (!treeBorrow.on) throw new this.SlothletError("INTERNAL_TREE_BORROW_OFF");
 		const values = holder.values;
-		if (values === null || values === undefined) throw new Error("the run has no tree of its own");
+		if (values === null || values === undefined) throw new this.SlothletError("INTERNAL_RUN_TREE_NOT_OWN");
 		// Lets the suite's counters (see treeBorrowCounts) find the instance from its api.
 		countTreeCopy(this, 0);
 		if (values._borrowedEpochs === null || values._borrowedEpochs === undefined) {
