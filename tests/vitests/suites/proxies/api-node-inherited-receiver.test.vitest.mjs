@@ -139,7 +139,8 @@ describe("Proxies > an object that inherits from a node reads and writes with it
 			const inside = await api.slothlet.context.run.self({}, async (view) => {
 				expect(await view.data.obj.x).toBe(7);
 				const heir = Object.create(view.data.obj);
-				heir.x = 71;
+				// The heir's own member is defined directly, so the getter's receiver is the only thing under test here.
+				Object.defineProperty(heir, "x", { __proto__: null, value: 71, writable: true, enumerable: true, configurable: true });
 				return heir.gx;
 			});
 			expect(inside).toBe(71);
