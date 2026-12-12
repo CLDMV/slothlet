@@ -58,7 +58,7 @@ await api.slothlet.api.add(apiPath, folderPath, options);
 | `options.id`          | `string?`                                                   | Stable module id. Used for targeted `reload()` and `remove()`. Generated if omitted (including for synthetic leaves).                                                                                                                                                                                                                                                                                                                                                                     |
 | `options.collision`   | `string \| { mode?, force?, mutate? }?`                     | What happens when the mount meets an existing path. `force: true` replaces whatever is there regardless of the collision mode. `mode` and `mutate` (and a bare mode string) are locked unless config `api.collision.override` is true. `mode` takes the same modes as the config, in any case; an unknown mode is refused with `INVALID_ARGUMENT`.                                                                                                                                        |
 | `options.metadata`    | `object?`                                                   | Metadata to apply to loaded API paths after mount.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `options.replay`      | `boolean?`                                                  | Whether a full `reload()` replays this add (default `true`). Locked like `collision.mode`.                                                                                                                                                                                                                                                                                                                                                                                                |
+| `options.replay`      | `boolean?`                                                  | Whether `api.slothlet.reload()` replays this add (default `true`). Locked like `collision.mode`.                                                                                                                                                                                                                                                                                                                                                                                          |
 | `options.permissions` | `{ allow?, deny? }?`                                        | Rules the module mounts with.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `options.version`     | `{ tag, default?, metadata? }?`                             | Mount as one version of the path; see [VERSIONING.md](VERSIONING.md).                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `options.hidden`      | `string \| string[]?`                                       | Glob(s) hiding files/folders from this mount, matched against each entry's path relative to the **added** folder (files match extension-stripped). Same syntax and semantics as the init-time [`hidden`](./CONFIGURATION.md#hidden) option, `!` globs over the built-in `.`/`__` rule included. Persisted, so `reload()` re-applies it.                                                                                                                                                   |
@@ -363,13 +363,13 @@ Slothlet forces fresh module loading on every rebuild rather than serving cached
 
 **Adding a removed module again** works the same way. An `add()` under a moduleID that was added before and has since been removed (no mount of it is left) imports its files with a reload stamp, so it runs the code on disk now and each file's top level runs again; without it Node's cache would serve the import of the removed module. A first `add()` is a plain import, and an `add()` under a moduleID that still has a live mount (the same module mounted at a second path) is not imported again, so a live module never gets a second copy. The same rules as a partial reload apply to helpers: the instance's helper copy is kept. A path added again under a new moduleID is imported under that moduleID's own URL, so it is fresh as well.
 
-This means `reload()` is suitable as a real hot-reload trigger in development workflows - simply editing a source file and calling `reload()` is sufficient.
+So a reload works as a hot-reload trigger: after editing a file of the base modules call `api.slothlet.api.reload()`, after editing an added module's file reload it by path or moduleID, and after editing a helper call `api.slothlet.reload()`.
 
 ---
 
 ## Operation History and Replay
 
-Every `api.slothlet.api.add()` and `api.slothlet.api.remove()` call is recorded in the instance's operation history in chronological order. A full base module reload (`reload()` / `reload(".")`) rebuilds the core API from disk and then **replays the operation history** in order, restoring all runtime additions:
+Every `api.slothlet.api.add()` and `api.slothlet.api.remove()` call is recorded in the instance's operation history in chronological order. The instance reload, `api.slothlet.reload()`, rebuilds the instance from disk — every file is read again — and then replays that history in order. With `{ instance: "keep" }` the reload keeps the instance ID instead of rotating it. ES module files and helpers that were already imported are not read again: an edit to a loaded file keeps its old answer and a file that no longer loads is not reported (in lazy mode this is the files that were loaded; a file never loaded is read fresh at its first access). A CommonJS file is read again by this reload too, so its edit shows, and it is reported when it no longer loads while its old copy keeps answering.
 
 ```javascript
 const api = await slothlet({ base: "./api" });
@@ -377,16 +377,18 @@ const api = await slothlet({ base: "./api" });
 await api.slothlet.api.add("plugins", "./plugins", { id: "core-plugins" });
 await api.slothlet.api.add("tools", "./tools");
 
-// Reload base module - replays both add() calls automatically
-await api.slothlet.api.reload();
+// Rebuilds the instance and replays both add() calls
+await api.slothlet.reload();
 
 // api.plugins and api.tools are still present after reload
 ```
 
-Replay faithfully reproduces the full runtime state, including operations that are not plain path adds:
+A base reload — `api.slothlet.api.reload()` with no argument or `"."` — is different: it rebuilds the initially-loaded base modules only, and a module added at runtime stays mounted as it is; the base reload does not read the added module's files again. Because of that, `api.plugins` keeps answering with what it answered before the reload, and an edit to a file **already loaded** shows up only in a reload that reads them again: a reload by the module's path (`api.slothlet.api.reload("plugins")`), a reload by its moduleID (`api.slothlet.api.reload("core-plugins")`), or the instance reload `api.slothlet.reload()`. Each of those re-imports the added module's files, and a file that no longer loads is reported with the load failure's coded error (`MODULE_IMPORT_FAILED`, or `MODULE_THENABLE_EXPORT` for a callable `then` export) instead of being kept in silence. In eager mode the reload itself rejects with that error and the added module keeps its old copy, so `api.plugins` still answers as before. In lazy mode the module's top-level files are re-read by the reload the same way, but a file in a subfolder is only read when it is first needed: the reload resolves, and the failure reports at the first access into that file instead, with the old copy gone — the next call into it rejects with the same coded error.
 
-- **Scoped removals** (`remove(apiPath, id)`) are recorded with their module id and replayed as the two-argument form, so a scoped removal stays applied after a reload instead of the module reappearing. A module's id survives a reload — the `add` op records `options.id` and it is reused on re-add — which is what lets the scoped remove resolve the same module on replay.
-- **Synthetic / in-memory adds** (an inline function, an export map, or the `{ exports, … }` shorthand) record their original inline value as the replay source, so `reload()` re-runs the identical synthetic add; the mount is not lost on a base reload and stays removable by its `moduleID` afterward.
+The replay reproduces the full runtime state, including operations that are not plain path adds:
+
+- **Scoped removals** (`remove(apiPath, id)`) are recorded with their module id and replayed as the two-argument form, so a scoped removal stays applied after `api.slothlet.reload()` instead of the module reappearing. A module's id survives an instance reload — the `add` op records `options.id` and it is reused on re-add — which is what lets the scoped remove resolve the same module on replay.
+- **Synthetic / in-memory adds** (an inline function, an export map, or the `{ exports, … }` shorthand) record their original inline value as the replay source, so `api.slothlet.reload()` re-runs the identical synthetic add; the mount is not lost on a base reload and stays removable by its `moduleID` afterward.
 
 Targeted reloads (by path or moduleID) rebuild only the affected cache entries and do not replay operation history - they operate on the existing namespace tree in-place.
 
@@ -457,7 +459,7 @@ A full reload that fails leaves the instance as it was. Whether it fails before 
 
 ## `api.slothlet.restart()`
 
-`reload()` is deliberately **not** a clean slate: it keeps references, replays the runtime `add()` / `remove()` history, and keeps hooks, runtime permission rules, metadata and runtime assignments. `restart()` is the opposite — it behaves exactly as if the instance were created again from the `slothlet({...})` call that made it, but behind the same `api` reference.
+`api.slothlet.reload()` is deliberately **not** a clean slate: it keeps references, replays the runtime `add()` / `remove()` history, and keeps hooks, runtime permission rules, metadata and runtime assignments. `restart()` is the opposite — it behaves exactly as if the instance were created again from the `slothlet({...})` call that made it, but behind the same `api` reference.
 
 ```javascript
 const api = await slothlet({ base: "./api" });
@@ -465,7 +467,7 @@ const api = await slothlet({ base: "./api" });
 api.conn.handlers = { onSend }; // runtime assignment
 await api.slothlet.api.add("plugins", "./plugins");
 
-await api.slothlet.api.reload(); // api.conn.handlers and api.plugins are still there
+await api.slothlet.reload(); // api.conn.handlers and api.plugins are still there
 await api.slothlet.restart(); // both gone — the instance is back to its original config
 ```
 
