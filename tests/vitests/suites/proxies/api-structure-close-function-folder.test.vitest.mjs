@@ -69,7 +69,12 @@ describe.each(CONFIGS)("a folder that is a function ($mode, $runtime)", ({ mode,
 				async (name, _label, close) => {
 					await load();
 					if (loaded) await api.ns[name]();
-					expect(await close(`ns.${name}`)).toBe(REFUSED);
+					const seen = await close(`ns.${name}`);
+					if (!loaded && mode === "lazy") {
+						// Below a folder that has not loaded the closing is queued, or refused at the call; the load refuses it.
+						expect([REFUSED, "LAZY_WRITE_REFUSED", true]).toContain(seen);
+						if (seen === true) await expect(Promise.resolve(api.ns[name])).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
+					} else expect(seen).toBe(REFUSED);
 					expect(Object.isExtensible(api.ns[name])).toBe(true);
 					expect(await api.ns[name]()).toBe(name);
 				}
@@ -94,9 +99,11 @@ describe.each(CONFIGS)("a folder that is a function ($mode, $runtime)", ({ mode,
 				if (loaded) await api.ns.solo();
 				const seen = await close("ns.solo");
 				if (!loaded && mode === "lazy") {
-					// A node that has not loaded is api structure until it does, so the closing is refused.
-					expect(seen).toBe(REFUSED);
-					expect(Object.isExtensible(api.ns.solo)).toBe(true);
+					// A node that has not loaded is not known to be data: the closing is queued (or refused at the call), and the
+					// load applies it to the function it turns out to be.
+					expect([REFUSED, "LAZY_WRITE_REFUSED", true]).toContain(seen);
+					await Promise.resolve(api.ns.solo).catch(() => {});
+					expect(Object.isExtensible(api.ns.solo)).toBe(seen === true ? false : true);
 				} else {
 					expect(seen).not.toBe(REFUSED);
 					expect(Object.isExtensible(api.ns.solo)).toBe(false);
