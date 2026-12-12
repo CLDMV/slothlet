@@ -927,7 +927,14 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	if (!Reflect.defineProperty(api, prop, descriptor)) return false;
 	noteRootWrite(slothlet, api, prop, true);
 	const held = Reflect.getOwnPropertyDescriptor(api, prop);
-	if (held.configurable && Reflect.isExtensible(target)) return true;
+	if (held.configurable && Reflect.isExtensible(target)) {
+		// The display hook the api holds is planted on the target too, so `util.inspect` answers with it (#1381):
+		// the definition on the api alone left the framework's own hook standing on the target, which Node reads
+		// first — and, after a hook was written, the defined one was ignored as well. The delete plants the
+		// framework's hook again when the api's goes (#1342).
+		if (prop === util.inspect.custom) Reflect.defineProperty(target, prop, { __proto__: null, ...held });
+		return true;
+	}
 	return Reflect.defineProperty(target, prop, rootShellDescriptor(held, slothlet, prop));
 }
 
@@ -957,6 +964,12 @@ function rootAssign(slothlet, target, prop, value) {
 	const api = slothlet.api;
 	if (!Reflect.set(api, prop, stored)) return false;
 	noteRootWrite(slothlet, api, prop, true);
+	// A hook written on the root is planted on the target too, so `util.inspect` answers with it (#1381): the write
+	// on the api alone left the framework's own hook standing on the target, which Node reads first, and the written
+	// hook was ignored. The delete plants the framework's hook again when the api's goes (#1342).
+	if (prop === util.inspect.custom && Reflect.isExtensible(target)) {
+		Reflect.defineProperty(target, prop, { __proto__: null, ...Reflect.getOwnPropertyDescriptor(api, prop) });
+	}
 	return true;
 }
 
