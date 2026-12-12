@@ -909,6 +909,24 @@ function heldMemberDescriptor(wrapper, prop) {
 }
 
 /**
+ * Whether a node holds a member as an accessor of the module's own: one adopted onto the node, or one the value behind
+ * the node holds. Found by descriptors alone, so nothing of the module's runs. A member the node's own children are
+ * reached through is no such accessor.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {boolean} True when the member is a getter or setter of the module's.
+ * @private
+ */
+function holdsModuleAccessor(wrapper, prop) {
+	const own = Reflect.getOwnPropertyDescriptor(wrapper, prop);
+	if (own !== undefined && (WeakMapMethods.has(ADOPTED_ACCESSORS, own.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, own.set))) return true;
+	const impl = wrapper.____slothletInternal.impl;
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
+	const held = Reflect.getOwnPropertyDescriptor(impl, prop);
+	return held !== undefined && (typeof held.get === "function" || typeof held.set === "function");
+}
+
+/**
  * What a member's stored value stands for, to compare two of them as a read of the member gives them: a child node
  * stands for the value it fronts (see `sameSnapshotMember` in `unified-wrapper/run`), and any other value is itself.
  * @param {*} value - The value as the node holds it.
@@ -4525,6 +4543,11 @@ export function TrapsLayer(Base) {
 					// Removing a member is a write to its path: a module removes only under the subtree it owns (#625),
 					// and never a framework-reserved key (the built-in write rules).
 					assertOwnedWrite(wrapper, prop);
+					// A getter or setter of the module's is removed only by whoever may call the node that holds it, as running
+					// either half is checked. The check comes before anything changes, so a refused removal leaves the member where
+					// it was, on the node and in a run, and no getter of the module's runs for the removal.
+					const accessorHeld = !isFrameworkReservedKey(prop) && holdsModuleAccessor(wrapper, prop);
+					if (accessorHeld) wrapper.___enforceAccessorUse([]);
 					// A full-isolation run's `self` removing a member of a node of the tree the run does not own yet (see
 					// runWrite): the removal is kept in the run's own record, and the node keeps the member. A member the node
 					// holds fixed refuses it first, as it refuses the removal itself.
@@ -4626,7 +4649,8 @@ export function TrapsLayer(Base) {
 					if (wrapper.____slothletInternal.readOnlyKeys) SetMethods.delete(wrapper.____slothletInternal.readOnlyKeys, prop);
 					const isOwnMember = !isInternal && hasOwn(wrapper, prop);
 					if (isOwnMember) {
-						const childWrapper = wrapper[prop];
+						// A getter of the module's is not run for a removal: what it gives is no child of this node.
+						const childWrapper = accessorHeld ? undefined : wrapper[prop];
 						const childWrapperRaw = resolveWrapper(childWrapper);
 						// An array's element wrapper is only a cache of the element (#602): an array method deleting
 						// an index (`pop`, `shift`, `splice`) may have moved that element to another index, so the

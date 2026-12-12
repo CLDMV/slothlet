@@ -989,7 +989,13 @@ export class ApiManager extends ComponentBase {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
 			const targetPath = ArrayMethods.join(parts, ".");
 			const runtimeContext = this.slothlet.contextManager?.tryGetContext?.(this.slothlet.instanceID)?.context ?? null;
-			const decision = this.slothlet.handlers.permissionManager.decideWrite(callerPath, targetPath, runtimeContext);
+			// A `:write` deny naming an object member of a module's data covers the writes beneath it, as it covers its reads.
+			const decision = this.slothlet.handlers.permissionManager.decideWrite(
+				callerPath,
+				targetPath,
+				runtimeContext,
+				dataReadOptions(this.slothlet).dataMember
+			);
 			if (decision === "deny") {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(`${targetPath}:write`) });
 			}
@@ -1081,8 +1087,10 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * Hold a write over a node to the access of every member the node holds, at any depth: each to the read gate, as
 	 * reading it would be decided (a function's too, which the read rules decide whether or not reads of data are gated). Namespaces and object members of data
-	 * are walked, not checked, as reading one is traversal. A member held as an accessor is not followed, as no read gate
-	 * runs its getter. What the walk cannot see (a lazy node not loaded yet) is taken from the ownership registry: every
+	 * are walked, not checked, as reading one is traversal. A member held as an accessor is checked at its own path as a data
+	 * member is, and never followed: no getter runs here, and what one would give is as unknown as what a module's own Proxy holds.
+	 * An instance of a class is walked for its own data members and the accessors its class holds.
+	 * What the walk cannot see (a lazy node not loaded yet) is taken from the ownership registry: every
 	 * recorded function or data value beneath the path. Costs nothing for a leaf.
 	 *
 	 * @param {string} targetPath - The node's api path.
@@ -1100,9 +1108,15 @@ export class ApiManager extends ComponentBase {
 		if (node === null || (typeof node !== "object" && typeof node !== "function")) return;
 		// A data value (a Buffer, a typed array, a Date, a Map, an instance) is read whole, as the read gate reads it: what
 		// it holds (a typed array's indices) is no member of the api, and the check of the value itself covered it.
+		// An instance of a class is the exception: its own data members and the accessors its class holds are members of the
+		// api, each held to the access of its own path as a plain object's are.
 		if (typeof node !== "function") {
 			const nodeWrapper = resolveWrapper(node);
-			if (nodeWrapper !== null ? this.#holdsDataValue(nodeWrapper) : !Arrays.isArray(node) && !this.#isPlainObject(node)) return;
+			if (
+				(nodeWrapper !== null ? this.#holdsDataValue(nodeWrapper) : !Arrays.isArray(node) && !this.#isPlainObject(node)) &&
+				!this.#isClassInstance(nodeWrapper !== null ? nodeWrapper.____slothletInternal.impl : node)
+			)
+				return;
 		}
 		const seen = new Set();
 		const visited = new WeakSet();
@@ -1130,9 +1144,17 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 			for (const key of setValues(keys)) {
-				const { found, value } = this.#rawMember(current, key);
-				if (!found) continue;
+				const { found, value, accessor, proxy } = this.#rawMember(current, key);
 				const childPath = `${path}.${key}`;
+				if (!found) {
+					// A member the value holds as an accessor is held to the access of its own path, as a data member is. Its getter is
+					// never run, and what the getter would give is not followed: it is as unknown here as what a module's own Proxy holds.
+					if (accessor && proxy !== true && this.#holdsAccessor(raw ? raw.____slothletInternal.impl : current, key)) {
+						SetMethods.add(seen, childPath);
+						check(childPath, currentFile, false, true);
+					}
+					continue;
+				}
 				SetMethods.add(seen, childPath);
 				let child = value;
 				const dispatch = versionDispatcherRecord(child);
@@ -1145,12 +1167,33 @@ export class ApiManager extends ComponentBase {
 				} else if (child === null || typeof child !== "object") {
 					check(childPath, childFile, false, true);
 				} else if (childWrapper !== null && this.#holdsDataValue(childWrapper)) {
-					// A node holding a data value (a primitive, a Date, a Map, an instance) is read, not traversed.
+					// A node holding a data value (a primitive, a Date, a Map, an instance) is read, not traversed; an instance of a
+					// class holds members of its own too.
 					check(childPath, childFile, false, true);
+					if (this.#isClassInstance(childWrapper.____slothletInternal.impl)) walk(childPath, child, childFile);
 				} else if (childWrapper !== null || Arrays.isArray(child) || this.#isPlainObject(child)) {
 					walk(childPath, child, childFile);
 				} else {
 					check(childPath, childFile, false, true);
+					if (this.#isClassInstance(child)) walk(childPath, child, childFile);
+				}
+			}
+			// The accessors an instance's class holds are members of it: read off the prototypes by descriptors alone, so no
+			// getter runs, and held to the access of their own paths.
+			const behind = raw ? raw.____slothletInternal.impl : current;
+			if (!this.#isClassInstance(behind)) return;
+			for (
+				let proto = Reflect.getPrototypeOf(behind);
+				proto !== null && proto !== Objects.prototype;
+				proto = Reflect.getPrototypeOf(proto)
+			) {
+				for (let ofIndex = 0, ofList = Reflect.ownKeys(proto); ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					if (typeof key !== "string" || key === "constructor" || isFrameworkReservedKey(key) || SetMethods.has(keys, key)) continue;
+					const childPath = `${path}.${key}`;
+					if (SetMethods.has(seen, childPath) || !this.#holdsAccessor(proto, key)) continue;
+					SetMethods.add(seen, childPath);
+					check(childPath, currentFile, false, true);
 				}
 			}
 		};
@@ -1171,6 +1214,46 @@ export class ApiManager extends ComponentBase {
 			)
 				check(path, wrapper?.____slothletInternal.filePath ?? entry.filePath ?? null, false, !wrapper?.____slothletInternal.isCallable);
 		}
+	}
+
+	/**
+	 * Whether a value holds an own accessor for a key, found by its descriptor alone so no getter runs. A module's own Proxy
+	 * answers from its traps and is not looked into.
+	 * @param {*} holder - The value.
+	 * @param {string} key - The member.
+	 * @returns {boolean} True when the holder holds a getter or a setter for the key.
+	 * @private
+	 */
+	#holdsAccessor(holder, key) {
+		if (holder === null || (typeof holder !== "object" && typeof holder !== "function") || util.types.isProxy(holder)) return false;
+		const descriptor = Reflect.getOwnPropertyDescriptor(holder, key);
+		return descriptor !== undefined && (typeof descriptor.get === "function" || typeof descriptor.set === "function");
+	}
+
+	/**
+	 * Whether a value is an instance of a class: an object that is neither plain, an array, a module's own Proxy, nor one of
+	 * the language's own data values (a Date, a Map, a typed array, …). Its own data members and the accessors its class
+	 * holds on the prototypes are members of it.
+	 * @param {*} value - The value.
+	 * @returns {boolean} True for an instance of a class.
+	 * @private
+	 */
+	#isClassInstance(value) {
+		if (value === null || typeof value !== "object" || Arrays.isArray(value) || util.types.isProxy(value)) return false;
+		if (this.#isPlainObject(value)) return false;
+		return !(
+			util.types.isDate(value) ||
+			util.types.isRegExp(value) ||
+			util.types.isMap(value) ||
+			util.types.isSet(value) ||
+			util.types.isWeakMap(value) ||
+			util.types.isWeakSet(value) ||
+			util.types.isPromise(value) ||
+			util.types.isNativeError(value) ||
+			util.types.isAnyArrayBuffer(value) ||
+			util.types.isArrayBufferView(value) ||
+			util.types.isBoxedPrimitive(value)
+		);
 	}
 
 	/**
@@ -1676,7 +1759,7 @@ export class ApiManager extends ComponentBase {
 			!isFrameworkInternal(node) &&
 			util.types.isProxy(node)
 		) {
-			return { found: false, value: undefined, accessor: true };
+			return { found: false, value: undefined, accessor: true, proxy: true };
 		}
 		const holders = raw ? [raw, raw.____slothletInternal.impl] : [node];
 		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {

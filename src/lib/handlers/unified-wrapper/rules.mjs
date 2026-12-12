@@ -2670,6 +2670,27 @@ export function RulesLayer(Base) {
 						? treeBorrow.outside(Reflect.apply, accessor, thisArg, args)
 						: Reflect.apply(accessor, thisArg, args);
 				}
+				wrapper.___enforceAccessorUse(args);
+				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
+				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
+				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+			}
+
+			/**
+			 * Check that whoever is acting may call the node holding a getter or setter, as running one checks it, without
+			 * running anything: the decision {@link UnifiedWrapper#___runAccessor} makes before it runs the module's code. A change
+			 * made to the accessor itself (a deletion) takes the same check ahead of the change, so a refused one changes nothing.
+			 *
+			 * @param {Array<*>} args - The arguments the accessor would take.
+			 * @returns {void}
+			 * @throws {SlothletError} PERMISSION_DENIED when who is acting cannot be told, or may not call the node.
+			 * @private
+			 */
+			___enforceAccessorUse(args) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
+				const wrapper = this;
+				const contextManager = wrapper.____slothlet.contextManager;
+				if (!contextManager?.runInContext || !wrapper.____slothlet.instanceID) return;
 				const reader = accessorReader !== undefined ? accessorReader : contextManager.getCallerIdentity?.(wrapper.____slothlet.instanceID);
 				// Code no call accounts for reads only through a node a module kept, as that module (#661).
 				let kept = null;
@@ -2689,9 +2710,6 @@ export function RulesLayer(Base) {
 				// `self` is checked (a reader completed on behalf of is checked as that reader).
 				if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
 				else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
-				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
-				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
-				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
 			}
 
 			/**

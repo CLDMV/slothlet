@@ -773,6 +773,22 @@ export class PermissionManager extends ComponentBase {
 	#exactDenyPrefixes = new Map();
 
 	/**
+	 * The paths a deny write rule that takes the write alone away (`:write`) names exactly (no glob), kept for the rule
+	 * epoch: such a deny on an object member a module's data holds covers the writes beneath it, as an exact deny covers
+	 * the reads beneath it ({@link #exactDenyTargets}). Null until asked for in the current epoch.
+	 * @type {Set<string>|null}
+	 * @private
+	 */
+	#exactWriteDenyTargets = null;
+
+	/**
+	 * The paths above an api path that a `:write` deny names exactly, by the path, for the rule epoch.
+	 * @type {Map<string, string[]>}
+	 * @private
+	 */
+	#exactWriteDenyPrefixes = new Map();
+
+	/**
 	 * Whether an allow call rule for a caller can name something beneath a path, by `caller::path`, for the rule epoch.
 	 * @type {Map<string, boolean>}
 	 * @private
@@ -2713,26 +2729,79 @@ export class PermissionManager extends ComponentBase {
 	 * @param {string} callerPath - Api path of the module writing.
 	 * @param {string} targetPath - Api path written.
 	 * @param {object|null} runtimeContext - Per-request context for condition evaluation.
+	 * @param {function(string): boolean|null} [dataMember=null] - Whether a path above the target is an object member of a
+	 *   module's data, whose exact `:write` deny then covers what it holds (see {@link PermissionManager#decideWrite}).
 	 * @returns {object|null} The deciding rule; null when no write rule matches.
 	 * @private
 	 */
-	#decideWrite(callerPath, targetPath, runtimeContext) {
-		const cacheKey = `${callerPath}\u0000${targetPath}${WRITE_TARGET_SUFFIX}`;
+	#decideWrite(callerPath, targetPath, runtimeContext, dataMember = null) {
+		// The object members above the target whose exact `:write` deny covers it, as for a read.
+		let inherited = NO_PREFIXES;
+		if (dataMember !== null) {
+			const prefixes = this.#exactWriteDenyPrefixesOf(targetPath);
+			if (prefixes.length !== 0) inherited = filterList(prefixes, (prefix) => dataMember(prefix));
+		}
+		const pairKey = `${callerPath}\u0000${targetPath}${WRITE_TARGET_SUFFIX}`;
+		const cacheKey = inherited.length === 0 ? pairKey : `${pairKey}\u0000${ArrayMethods.join(inherited, "\u0000")}`;
 		if (MapMethods.has(this.#writeCache, cacheKey)) return MapMethods.get(this.#writeCache, cacheKey);
 		let conditioned = [];
 		let builtinDenied = false;
 		let conditional = false;
 		for (const entry of mapValues(this.#writeRules)) {
-			if (!this.#getCompiledPattern(entry.caller)(callerPath) || !this.#getCompiledPattern(entry.writePathPattern)(targetPath)) continue;
+			if (!this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			let candidate = entry;
+			if (!this.#getCompiledPattern(entry.writePathPattern)(targetPath)) {
+				if (
+					inherited.length === 0 ||
+					entry.effect !== "deny" ||
+					entry.level !== "write" ||
+					!ArrayMethods.includes(inherited, entry.writePathPattern)
+				)
+					continue;
+				// A `:write` deny naming an object member exactly covers what the member holds, ranked as a rule on `member.**`.
+				candidate = { ...entry, writePathPattern: `${entry.writePathPattern}.**`, coveredBy: entry };
+			}
 			if (entry.condition != null || entry.requires != null) conditional = true;
 			// A write has no call arguments — function conditions receive null callMeta.
 			if (!this.#conditionMatches(entry, runtimeContext, null)) continue;
-			listPush(conditioned, entry);
+			listPush(conditioned, candidate);
 			if (entry.layer === "builtin" && entry.effect === "deny") builtinDenied = true;
 		}
 		const winner = conditioned.length === 0 ? null : this.#pickWrite(conditioned, builtinDenied, callerPath, targetPath);
 		if (!conditional) MapMethods.set(this.#writeCache, cacheKey, winner);
 		return winner;
+	}
+
+	/**
+	 * The paths above `targetPath` that a `:write` deny names exactly, deepest first, for the rule epoch.
+	 * @param {string} targetPath - The api path.
+	 * @returns {string[]} The paths.
+	 * @private
+	 */
+	#exactWriteDenyPrefixesOf(targetPath) {
+		let targets = this.#exactWriteDenyTargets;
+		if (targets === null) {
+			targets = new Set();
+			for (const entry of mapValues(this.#writeRules)) {
+				// Only a host's or a manifest's deny that takes the write alone away: the built-in ones guard the framework's own keys,
+				// and a deny that takes the read away too covers what a data member holds through the read gate.
+				if (entry.effect !== "deny" || entry.level !== "write" || entry.layer === "builtin") continue;
+				if (RegExpMethods.exec(/[*?{!]/, entry.writePathPattern) === null) SetMethods.add(targets, entry.writePathPattern);
+			}
+			this.#exactWriteDenyTargets = targets;
+		}
+		if (SetMethods.size(targets) === 0) return NO_PREFIXES;
+		let prefixes = MapMethods.get(this.#exactWriteDenyPrefixes, targetPath);
+		if (prefixes !== undefined) return prefixes;
+		prefixes = [];
+		for (let end = StringMethods.lastIndexOf(targetPath, "."); end > 0; end = StringMethods.lastIndexOf(targetPath, ".", end - 1)) {
+			const prefix = StringMethods.slice(targetPath, 0, end);
+			if (SetMethods.has(targets, prefix)) listPush(prefixes, prefix);
+		}
+		if (prefixes.length === 0) prefixes = NO_PREFIXES;
+		if (MapMethods.size(this.#exactWriteDenyPrefixes) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#exactWriteDenyPrefixes);
+		MapMethods.set(this.#exactWriteDenyPrefixes, targetPath, prefixes);
+		return prefixes;
 	}
 
 	/**
@@ -2769,20 +2838,27 @@ export class PermissionManager extends ComponentBase {
 	 *
 	 * @param {string} callerPath - Api path of the module writing.
 	 * @param {string} targetPath - Api path written.
+	 * A `:write` deny naming an object member of a module's data exactly covers the writes beneath it, as an exact deny
+	 * covers the reads beneath it: `dataMember` tells which paths above the target are such members.
+	 *
+	 * @param {string} callerPath - Api path of the module writing.
+	 * @param {string} targetPath - Api path written.
 	 * @param {object|null} [runtimeContext=null] - Per-request context for condition evaluation.
+	 * @param {function(string): boolean|null} [dataMember=null] - Whether a path above the target is an object member of a
+	 *   module's data; null to take no such member into account.
 	 * @returns {"deny"|"grant"|null} The decision; null when no write rule matches or the system is off.
 	 * @example
 	 * pm.decideWrite("payments.charge", "slothlet.pin"); // "deny" — the built-in rule denies it
 	 */
-	decideWrite(callerPath, targetPath, runtimeContext = null) {
+	decideWrite(callerPath, targetPath, runtimeContext = null, dataMember = null) {
 		if (!this.#enabled && !this.coversWrite(targetPath)) return null;
-		const winner = this.#decideWrite(callerPath, targetPath, runtimeContext);
+		const winner = this.#decideWrite(callerPath, targetPath, runtimeContext, dataMember);
 		if (winner === null) return null;
 		if (winner.effect === "allow") return "grant";
 		this.#emitAuditEvent("permission:denied", {
 			caller: callerPath,
 			target: `${targetPath}${WRITE_TARGET_SUFFIX}`,
-			rule: this.#serializeRule(winner),
+			rule: this.#serializeRule(winner.coveredBy ?? winner),
 			conditionMatched: winner.condition != null
 		});
 		return "deny";
@@ -4578,6 +4654,8 @@ export class PermissionManager extends ComponentBase {
 		MapMethods.clear(this.#resolvedCache);
 		this.#exactDenyTargets = null;
 		MapMethods.clear(this.#exactDenyPrefixes);
+		this.#exactWriteDenyTargets = null;
+		MapMethods.clear(this.#exactWriteDenyPrefixes);
 		MapMethods.clear(this.#allowsBeneath);
 		MapMethods.clear(this.#writeCache);
 		MapMethods.clear(this.#subtreeCache);
