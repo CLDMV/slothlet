@@ -3250,9 +3250,9 @@ function runtime_outerHelperModules(frames, index, slothlet) {
  *   null when it is the recorded one, or undefined when the stack cannot tell.
  * @private
  */
-function runtime_madeCodeDefiner(record) {
+function runtime_madeCodeDefiner(record, limit = 24) {
 	const recorded = record.wrapper;
-	const frames = runtime_captureFrames(24);
+	const frames = runtime_captureFrames(limit);
 	let index = -1;
 	// Slothlet's own frames are passed over by their path and what they enter alone, so they are read no further.
 	for (const frame of framesOf(!Arrays.isArray(frames) && typeof frames.lean === "function" ? frames.lean() : frames)) {
@@ -3271,9 +3271,10 @@ function runtime_madeCodeDefiner(record) {
 		if (ArrayMethods.includes(definers, recorded)) return null;
 		return {
 			wrapper: definers[0],
-			ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null], copyList(definers, 1)))
+			ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null, record.rv && definers[0].____slothletInternal.filePath !== recorded.____slothletInternal.filePath ? recorded : null], copyList(definers, 1)))
 		};
 	}
+	if (record.rv?.acc && limit === 24 && frames.truncated) return runtime_madeCodeDefiner(record, FAR_FRAMES);
 	return undefined;
 }
 

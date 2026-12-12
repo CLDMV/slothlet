@@ -3739,6 +3739,12 @@ export class LiveContextManager {
 		loading = null,
 		resultSink = null
 	) {
+		const rvNode = globalThis.__rvNode ?? null;
+		globalThis.__rvNode = null;
+		if (globalThis.__rvHost?.has(fn) && currentWrapper && !asHost) {
+			asHost = true;
+			currentWrapper = undefined;
+		}
 		// A host that wrote back a scheduler it read before the patch (vitest's `process.nextTick`) took the patch out.
 		reinstateSchedulerPatching();
 		// CHILD INSTANCE APPROACH: Check if current is this instance OR a child of this instance
@@ -3781,7 +3787,8 @@ export class LiveContextManager {
 					parent:
 						entryIdentity.record ??
 						(entryCaller ? { wrapper: entryCaller, parent: null, flagged: false, ceiling: entryIdentity.ceiling ?? null } : null),
-					flagged: madeCode || carriesCallerCode(thisArg, args, currentWrapper.____slothlet),
+					rv: rvNode,
+ flagged: rvNode?.acc ? carriesCallerCode(rvNode.own ? undefined : thisArg, args, currentWrapper.____slothlet) : madeCode || carriesCallerCode(thisArg, args, currentWrapper.____slothlet),
 					// Handed a function to run, which may pick up after an `await` with nothing of the call on the stack (#917).
 					handed: Arrays.isArray(args) && ArrayMethods.some(args, (arg) => typeof arg === "function"),
 					ceiling,

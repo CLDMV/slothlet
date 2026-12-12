@@ -3488,9 +3488,11 @@ function runAsMakerRaw(owner, fn, thisArg = undefined, args = [], attribute = tr
 	// access has to be allowed for both (#726). A node's own code (an accessor or a Proxy export of an api object, `new`
 	// on an exported class) is checked as a call of its node, and runs as that call does, under no ceiling of its caller.
 	const ceiling = asNode ? null : outerCallerCeiling(contextManager, instanceID, owner.____slothlet, origin);
-	return readOnBehalf(undefined, () =>
+	const rvOwn = asNode === "accessor" && ((thisArg !== null && (typeof thisArg === "object" || typeof thisArg === "function") && resolveWrapper(thisArg) !== null) || thisArg === owner.____slothletInternal.impl);
+	return readOnBehalf(undefined, () => (
+		(globalThis.__rvNode = asNode && process.env.RV_ACC ? { acc: asNode === "accessor", own: rvOwn } : null),
 		contextManager.runInContext(instanceID, fn, thisArg, args, owner, true, false, ceiling, null, attribute, true)
-	);
+	));
 }
 
 /**

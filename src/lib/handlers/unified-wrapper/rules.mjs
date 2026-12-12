@@ -677,6 +677,25 @@ function placingTrap(wrapper, trap, valueOf) {
  *   `LOOSE_SET_UNATTRIBUTED` when the live runtime cannot tell which call is executing.
  * @private
  */
+function rvMark(wrapper, value, depth = 4) {
+	if (process.env.RV_HOST !== "free" || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
+	const slothlet = wrapper.____slothlet;
+	const who = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	if (!who || who.currentWrapper || who.unresolved) return;
+	const set = (globalThis.__rvHost ??= new WeakSet());
+	const visit = (v, d) => {
+		if (typeof v === "function") {
+			if (!resolveWrapper(v) && !trustedRootOwn.implWrapperOf(v)) set.add(v);
+		} else if (d > 0 && v && typeof v === "object" && !resolveWrapper(v))
+			for (const k of Reflect.ownKeys(v)) {
+				const x = Reflect.getOwnPropertyDescriptor(v, k);
+				if (x) for (const h of ["value", "get", "set"]) if (x[h]) visit(x[h], d - 1);
+			}
+	};
+	visit(value, depth);
+}
+globalThis.__rvMark = rvMark;
+
 function assertOwnedWrite(wrapper, prop) {
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
@@ -1328,7 +1347,7 @@ const DATA_NODE_IMPLS = new WeakMap();
  */
 function onImpl(wrapper, operation) {
 	const impl = wrapper.____slothletInternal.impl;
-	return isModuleProxy(impl) ? wrapper.___runAccessor(() => operation(impl), undefined, [], true) : operation(impl);
+	return isModuleProxy(impl) ? wrapper.___runAccessor(() => operation(impl), undefined, [], true, true) : operation(impl);
 }
 
 /**
@@ -2661,7 +2680,7 @@ export function RulesLayer(Base) {
 			 * @throws {SlothletError} PERMISSION_DENIED when who is reading cannot be told.
 			 * @private
 			 */
-			___runAccessor(accessor, thisArg, args, attribute = true) {
+			___runAccessor(accessor, thisArg, args, attribute = true, kind = "accessor") {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const contextManager = wrapper.____slothlet.contextManager;
@@ -2690,8 +2709,8 @@ export function RulesLayer(Base) {
 				if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
 				else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
-				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
-				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, kind);
+				return runAsMaker(wrapper, accessor, thisArg, args, attribute, kind);
 			}
 
 			/**
@@ -2799,7 +2818,7 @@ export function RulesLayer(Base) {
 					return prototype === null ? undefined : Reflect.get(prototype, prop, outer ?? own);
 				}
 				const accessor = wrapper.___implAccessor(prop);
-				if (accessor?.proxy) return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+				if (accessor?.proxy) return wrapper.___runAccessor(() => impl[prop], undefined, [], true, true);
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
@@ -2827,7 +2846,7 @@ export function RulesLayer(Base) {
 				const wrapper = this;
 				const impl = wrapper.____slothletInternal.impl;
 				const accessor = wrapper.___implAccessor(prop);
-				if (accessor?.proxy) return wrapper.___runAccessor(() => Reflect.set(impl, prop, value), undefined, []);
+				if (accessor?.proxy) return wrapper.___runAccessor(() => Reflect.set(impl, prop, value), undefined, [], true, true);
 				if (!accessor) return Reflect.set(impl, prop, value);
 				if (typeof accessor.descriptor.set !== "function") return false;
 				wrapper.___runAccessor(accessor.descriptor.set, accessor.receiver, [value]);
