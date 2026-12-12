@@ -816,11 +816,11 @@ function rootInspectShown(slothlet, args) {
 	const label = codeLabel(shownImpl);
 	if (Objects.keys(shown).length === 0) return label;
 	// A function root shows its members on its form, as a node does (see values' inspect shown): `util.inspect`
-	// renders the form the way it renders the same function with the same members in plain JS (#1286), with the
-	// caller's depth, line breaking, colors and hidden keys carried. The form is the one object the root shows for
-	// as long as its members stand, so a member holding the root, or an ask of the root again while the render walks
-	// it, is answered with what the render already holds, and Node's own cycle detection marks the repeat where plain
-	// JS opens with `<ref *1>` (#1275).
+	// renders the form the way it renders the same function with the same members in plain JS (#1286), and a member
+	// reaching the root again — one of its own or one a member of a member holds — is answered with the same form,
+	// which the render walking it holds in its seen-set, so the engine marks the repeat where plain JS marks it
+	// (#1306). Composed, the label and members printed the whole root a second time under the member that reaches
+	// it, where plain JS opens with `<ref *1>` and marks each repeat (#1275).
 	return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
 }
 
