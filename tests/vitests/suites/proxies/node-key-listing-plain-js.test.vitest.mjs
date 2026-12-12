@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:55-08:00 (1795869175)
+ *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,6 +112,30 @@ function madeInOrder(value) {
 	return { open, frozen: { ...listings(value), json: JSON.stringify(value) } };
 }
 
+/**
+ * Define a non-enumerable data member under a string and a symbol key, write each, and describe and list the value (#1287).
+ * @param {object} value - The value.
+ * @returns {object} What it answered.
+ */
+function writtenHidden(value) {
+	const key = Symbol.for("slothlet.test.written-hidden");
+	Object.defineProperty(value, "writtenHidden", { value: 1, writable: true, enumerable: false, configurable: true });
+	Object.defineProperty(value, key, { value: 1, writable: true, enumerable: false, configurable: true });
+	value.writtenHidden = 2;
+	value[key] = { z: 1 };
+	value.writtenHidden = 3;
+	const data = Object.getOwnPropertyDescriptor(value, "writtenHidden");
+	const symbol = Object.getOwnPropertyDescriptor(value, key);
+	return {
+		data: data && { value: data.value, writable: data.writable, enumerable: data.enumerable, configurable: data.configurable },
+		symbol: symbol && { z: symbol.value?.z, writable: symbol.writable, enumerable: symbol.enumerable, configurable: symbol.configurable },
+		keys: Object.keys(value),
+		symbols: Object.getOwnPropertySymbols(value).length,
+		spread: Object.keys({ ...value }),
+		json: JSON.stringify(value)
+	};
+}
+
 describe("node key listings answer as plain JavaScript (#971)", () => {
 	let api;
 	afterEach(async () => {
@@ -126,6 +150,13 @@ describe("node key listings answer as plain JavaScript (#971)", () => {
 			for (const [name, { node, plain }] of Object.entries(NODES)) {
 				const expected = hiddenMembers(await plain());
 				expect({ name, ...hiddenMembers(node(api)) }).toEqual({ name, ...expected });
+			}
+		});
+		it(`a write to a member defined non-enumerable keeps it non-enumerable (#1287) (${label})`, async () => {
+			api = await build(options);
+			for (const [name, { node, plain }] of Object.entries(NODES)) {
+				const expected = writtenHidden(await plain());
+				expect({ name, ...writtenHidden(node(api)) }).toEqual({ name, ...expected });
 			}
 		});
 		it(`members are listed and serialized in the order they were made (${label})`, async () => {
