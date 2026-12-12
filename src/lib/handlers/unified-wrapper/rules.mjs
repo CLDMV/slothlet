@@ -2728,6 +2728,13 @@ export function RulesLayer(Base) {
 						: readGateDecision(wrapper, memberPath, undefined, kept);
 					if (!decision.allowed)
 						throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(memberPath) });
+					// A `:call` rule on the getter's own member refuses the run as well: running the getter is calling the
+					// member's code, as a call through `self` is, so a call the rules deny means the getter does not run.
+					const callDecision = accessorReader?.currentWrapper
+						? readGateDecision(wrapper, memberPath, accessorReader, kept, null, null, "call")
+						: readGateDecision(wrapper, memberPath, undefined, kept, null, null, "call");
+					if (!callDecision.allowed)
+						throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: callDecision.caller, target: segmentsOf(memberPath) });
 				}
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0)

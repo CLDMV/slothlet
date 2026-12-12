@@ -55,7 +55,15 @@ export default {
 	},
 	get nested() {
 		this.runs.nested += 1;
-		return { inner: { deep: "deep", open: "open" } };
+		return {
+			inner: {
+				deep: "deep",
+				open: "open",
+				fn() {
+					return "called";
+				}
+			}
+		};
 	},
 	get list() {
 		this.runs.list += 1;

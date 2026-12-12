@@ -1396,8 +1396,10 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 		view: null,
 		parent: through === undefined ? null : new WeakRef(through),
 		// The node whose member this value is, when it is a getter's answer: the rules at the getter's own member hold
-		// what the reader may do with it. Null for every other member view, which its own path's rules answer.
-		holder: holder !== undefined && holder !== null && WeakSetMethods.has(GETTER_RESULTS, raw) ? holder : null
+		// what the reader may do with it, the answer's members included. A holder handed in is one a getter-born parent
+		// passes down (see `member` below); one read off a node is kept only when the value itself is a getter's answer.
+		// Null for every other member view, which its own path's rules answer.
+		holder: holder !== undefined && holder !== null ? holder : null
 	};
 	// The view's own record, reachable where the handler's local `record` names the receiver's instead (see the `apply`
 	// trap's listener-table answer, #700).
@@ -1413,7 +1415,9 @@ function selfMemberView(value, reader, slothlet, parts, through, holder) {
 
 	const member = (prop, child) => {
 		const childParts = typeof prop === "string" ? concatLists(baseParts(), [prop]) : baseParts();
-		if (!handle) return selfMemberOf(child, reader, slothlet, childParts, prop, record);
+		// A member of a getter's answer carries the answer's holder down: what the reader may do with it is held to the
+		// rules at the getter's own member, at the member's own path under it (see selfMemberView).
+		if (!handle) return selfMemberOf(child, reader, slothlet, childParts, prop, record, record.holder ?? undefined);
 		const accessor = who();
 		// The prototype's `constructor` is the class's node at the path the handle is reached at (`Alias.prototype` hands
 		// back `Alias`), and the host reads any other function an api node stands for as that node, as it reads the node.
@@ -2027,8 +2031,16 @@ function selfView(node, reader, from = null, access = null) {
 			return prototypeForHolder(slothlet, reader, prototypeHandleOf(slothlet, prototype));
 		// A plain value the node holds (a class's prototype, a method of it) is held to the node's path (#625). A getter's
 		// answer is held to the rules at the getter's own member besides (see selfMemberView): the node it was read off is
-		// the holder.
-		return selfMemberOf(value, reader, slothlet, memberParts(prop), prop, undefined, dispatch ? resolveWrapper(dispatch.resolve()) : inner);
+		// the holder, and only a getter's answer is handed one.
+		return selfMemberOf(
+			value,
+			reader,
+			slothlet,
+			memberParts(prop),
+			prop,
+			undefined,
+			WeakSetMethods.has(GETTER_RESULTS, value) ? (dispatch ? resolveWrapper(dispatch.resolve()) : inner) : undefined
+		);
 	};
 	// `instanceof` against the view reads its `prototype`, which is handed out as a member view: it tests the
 	// node's own prototype, as `instanceof` against the node does.
