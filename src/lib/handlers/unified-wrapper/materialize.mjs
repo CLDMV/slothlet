@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T21:51:48-08:00 (1796968308)
+ *	@Last modified time: 2026-12-11T17:50:24-08:00 (1797040224)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2051,6 +2051,15 @@ export function MaterializeLayer(Base) {
 					} else this.____slothletInternal.keptWrites = writes;
 					return;
 				}
+				// The members the node holds before the kept ones go back on: each keeps its place, as a write to a member
+				// an object holds moves nothing — eager's reused node, and a co-mounted module's member another module's
+				// reload left in place (#525). Only a member a removal came before its write moves (#1249 review).
+				const heldBefore = new Set();
+				{
+					const movedBefore = this.____slothletInternal.writtenAfterDelete;
+					for (let index = 0, keys = Reflect.ownKeys(this); index < keys.length; index++)
+						if (movedBefore == null || !SetMethods.has(movedBefore, keys[index])) SetMethods.add(heldBefore, keys[index]);
+				}
 				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
 					const entry = list[index];
 					const key = entry[0];
@@ -2110,6 +2119,8 @@ export function MaterializeLayer(Base) {
 							continue;
 						}
 						if (provided != null && SetMethods.has(provided, key)) continue;
+						// A member the node held before the kept ones went back on keeps its place (#525).
+						if (SetMethods.has(heldBefore, key)) continue;
 						const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
 						if (descriptor === undefined || !descriptor.configurable) continue;
 						Reflect.deleteProperty(this, key);
