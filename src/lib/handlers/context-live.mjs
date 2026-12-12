@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T23:26:48-08:00 (1796801208)
+ *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,7 +37,7 @@ import {
 	trackFlowStore,
 	watchRuns
 } from "#helpers/flow-stores";
-import { nativeThen, ownDerive } from "#helpers/promise-context";
+import { nativeThen, ownDerive, SINK_SETTLED } from "#helpers/promise-context";
 import { util, inheritsFrom } from "#helpers/platform";
 import { runtime_isClassInstance, internals as classInstanceWrapperInternals } from "#helpers/class-instance-wrapper";
 import {
@@ -3736,7 +3736,8 @@ export class LiveContextManager {
 		madeCode = false,
 		follow = true,
 		load = null,
-		loading = null
+		loading = null,
+		resultSink = null
 	) {
 		// A host that wrote back a scheduler it read before the patch (vitest's `process.nextTick`) took the patch out.
 		reinstateSchedulerPatching();
@@ -3954,11 +3955,21 @@ export class LiveContextManager {
 				if (!follow && runtime_followSettled(result, settle, store.parentInstanceID ?? store.instanceID)) return result;
 				// Unpinned: settling restores the shared fields, which a pinned reaction would put back.
 				try {
+					const sink = resultSink;
+					// A deferred call's settlement rides this derive when the call ran under this context: the chain end's
+					// trap took the hand at entry and threads it through `runInContext` (no hooks of the call's own to
+					// react through), and the derive settles the queued promise with the value itself, fulfilling with a
+					// symbol the engine resolves without a read (#1254). Threading beats a slot: the trap takes the hand
+					// before this derive runs, so a slot read here would always be empty.
 					// The promise handed on counts as handled whenever the file's own does (#745, see ownDerive).
 					const settled = ownDerive(
 						result,
 						(value) => {
 							settle();
+							if (sink !== null) {
+								sink(attributed(value));
+								return SINK_SETTLED;
+							}
 							return attributed(value);
 						},
 						(error) => {
