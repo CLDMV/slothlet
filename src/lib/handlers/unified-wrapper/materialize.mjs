@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
+ *	@Last modified time: 2026-12-11T17:47:08-08:00 (1797040028)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1910,7 +1910,20 @@ export function MaterializeLayer(Base) {
 					const member = list[index][1];
 					// The member's state as the node was built with, read before the kept one goes over it (#1132): a later
 					// write that leaves it there again takes the note off, and the file's new value wins at the next reload.
-					noteRuntimeChange(this, key, heldMemberDescriptor(this, key));
+					// On a node a reload reused (eager), a member the file does not hold is still there as it was kept, so the
+					// node's state reads as the kept member itself: noting that would record the kept member as the built state,
+					// and the next capture would drop it as back at its built state (#1291). The node still holds the note it
+					// had before the reload there, which is the state it was built with, so that one stays. A member the
+					// rebuild put back (the file holds it) reads as the file has it, which is noted, as on a node built fresh.
+					const held = heldMemberDescriptor(this, key);
+					const noted = internal.runtimeBuilt;
+					noteRuntimeChange(
+						this,
+						key,
+						member !== null && noted != null && MapMethods.has(noted, key) && memberUnchanged(held, member)
+							? MapMethods.get(noted, key)
+							: held
+					);
 					if (array !== null && key === "length") {
 						length = member;
 						continue;
