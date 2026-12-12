@@ -1350,10 +1350,6 @@ export function WaitingLayer(Base) {
 							if ("get" in seen || "set" in seen) return seen.get ? FunctionMethods.call(seen.get, receiver) : undefined;
 							return seen.value;
 						}
-						// A `then` the reader wrote that is no function reads as written (#1260), as on the loaded node and any
-						// object: the stand-in is not awaitable until the member is removed. One the scan names reads as the
-						// member's stand-in, which is a function, so the await below answers it.
-						if (prop === "then" && seen !== undefined && typeof seen.value !== "function") return seen.value;
 						if (prop === "then") {
 							// Make waiting proxies thenable so `await lg[0]` resolves after materialization
 							// This enables seamless consumer access to custom proxy properties (e.g., array indices)
