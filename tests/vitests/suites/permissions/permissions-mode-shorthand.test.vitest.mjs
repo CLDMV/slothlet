@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:33-08:00 (1795869153)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -78,7 +78,8 @@ describe.each(CONFIGS)("permissions as a bare mode string (#765) — $mode / $ru
 		expect(shorthandMode).toBe(modeName);
 		expect(api.slothlet.permissions.control.mode()).toBe(modeName);
 		expect(shorthandWrite).toBe(writeNamespace());
-		expect(shorthandWrite).toBe(modeName === "disabled" ? "done" : "PERMISSION_DENIED");
+		// api.slothlet is read-only in every mode, "disabled" included.
+		expect(shorthandWrite).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 	});
 
 	it.each(["unknown", "ON", 1])("%j is not a mode and is rejected", async (bad) => {

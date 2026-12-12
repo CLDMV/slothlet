@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:25:45-08:00 (1797045945)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,6 +35,7 @@ import { internals as brandRecordInternals } from "#handlers/unified-wrapper/bra
 import { isNode, util, EventEmitter } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
+import { refuseStructureClose, refuseNamespaceChange, isFixedDefinition } from "#helpers/structure-close";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import { absorbsFrameworkName, isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
@@ -451,6 +452,19 @@ function frameworkViewOf(member, slothlet, reader, path) {
 	// Once the instance has shut down, the view reads, lists, describes, calls and changes nothing: it is only ever handed
 	// to module code.
 	const refuseEnded = () => refuseEndedAccess(slothlet, reader);
+	// `api.slothlet` and everything under it is read-only and unfreezable for everyone, in every mode: a
+	// view of a member of it refuses every change before any rule is looked up. `shutdown` and `destroy` keep the
+	// built-in write rules (refuseChange).
+	const inNamespace = path === "slothlet" || StringMethods.startsWith(path, "slothlet.");
+	const namespaceChange = (operation, prop) => {
+		if (inNamespace) refuseNamespaceChange(operation, prop === null || typeof prop !== "string" ? path : childPath(prop));
+	};
+	const namespaceClose = (prop, descriptor, target) => {
+		if (!inNamespace) return;
+		if (prop === null) refuseStructureClose("Closing the framework namespace", path);
+		if (isFixedDefinition(target, prop, descriptor))
+			refuseStructureClose("A non-configurable definition on the framework namespace", typeof prop === "string" ? childPath(prop) : path);
+	};
 	// A brand call on a view of a namespace member that is a built-in data object runs the language's member on it as
 	// the reader, as a use of the view does; a member that changes it is a change to the namespace at its path. What it
 	// hands back (a result, an iterator's steps, what a callback is handed) is a view at the member's path, as the view's
@@ -461,7 +475,10 @@ function frameworkViewOf(member, slothlet, reader, path) {
 			raw: () => member,
 			gate: (_prop, access) => {
 				refuseEnded();
-				if (access !== "read" && access !== "arg0-read") refuseChange(null);
+				if (access !== "read" && access !== "arg0-read") {
+					namespaceChange("change", null);
+					refuseChange(null);
+				}
 			},
 			crossIn: (args) => mapList(args, unwrap),
 			held: (value) => frameworkViewOf(value, slothlet, reader, path),
@@ -512,11 +529,14 @@ function frameworkViewOf(member, slothlet, reader, path) {
 		},
 		set(target, prop, value) {
 			refuseEnded();
+			namespaceChange("assign", prop);
 			refuseChange(prop);
 			return asReader(() => Reflect.set(target, prop, unwrap(value)));
 		},
 		defineProperty(target, prop, descriptor) {
 			refuseEnded();
+			namespaceClose(prop, descriptor, target);
+			namespaceChange("define", prop);
 			refuseChange(prop);
 			// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
 			const absorbed = absorbsFrameworkName(target, prop, descriptor);
@@ -525,16 +545,19 @@ function frameworkViewOf(member, slothlet, reader, path) {
 		},
 		deleteProperty(target, prop) {
 			refuseEnded();
+			namespaceChange("delete", prop);
 			refuseChange(prop);
 			return asReader(() => Reflect.deleteProperty(target, prop));
 		},
 		setPrototypeOf(target, proto) {
 			refuseEnded();
+			namespaceChange("setPrototypeOf", null);
 			refuseChange(null);
 			return asReader(() => Reflect.setPrototypeOf(target, proto));
 		},
 		preventExtensions(target) {
 			refuseEnded();
+			namespaceClose(null);
 			refuseChange(null);
 			return asReader(() => Reflect.preventExtensions(target));
 		},

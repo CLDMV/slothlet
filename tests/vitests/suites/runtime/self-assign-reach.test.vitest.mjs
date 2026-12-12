@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:00-08:00 (1795869180)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -307,14 +307,15 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 			const other = await load();
 			const report = await withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeSelf());
 			if (off) {
-				// As base-module code may: the root of self still refuses a fixed definition and changes to itself.
+				// As base-module code may: the root of self still refuses changes to its prototype; closing it and a fixed
+				// definition on it are refused as closings.
 				expect(report).toEqual({
-					defineFixed: "TypeError",
+					defineFixed: "API_STRUCTURE_CLOSE_REFUSED",
 					define: "done",
 					remove: "done",
 					setPrototypeOf: "TypeError",
-					preventExtensions: "TypeError",
-					freeze: "TypeError",
+					preventExtensions: "API_STRUCTURE_CLOSE_REFUSED",
+					freeze: "API_STRUCTURE_CLOSE_REFUSED",
 					symbol: "done"
 				});
 				expect(api.zz).toBe(1);
@@ -340,12 +341,13 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 				read: 7,
 				remove: "done",
 				gone: true,
-				defineFixed: "TypeError",
+				// A fixed definition on self and closing self are refused as closings.
+				defineFixed: "API_STRUCTURE_CLOSE_REFUSED",
 				fixedGone: true,
 				accessor: "done",
 				accessorRead: 8,
 				setPrototypeOf: "TypeError",
-				preventExtensions: "TypeError"
+				preventExtensions: "API_STRUCTURE_CLOSE_REFUSED"
 			});
 			expect(api.baseDefined).toBeUndefined();
 			for (const instance of [api, other]) {
@@ -391,22 +393,23 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 			const api = await load();
 			api.victim.v.Account.prototype.namespace = api.slothlet;
 			try {
-				// The built-in write rules keep the namespace from module code with the permission system on or off.
-				expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeStoredNamespace())).toBe("PERMISSION_DENIED");
+				// api.slothlet is read-only for module code in every mode.
+				expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeStoredNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 				expect(api.slothlet.planted).toBeUndefined();
 			} finally {
 				delete api.victim.v.Account.prototype.namespace;
 			}
 		});
 
-		it.runIf(off)("leaves the framework namespace stored on another module's class to a module with the system disabled", async () => {
+		// The namespace is read-only with the system disabled too.
+		it.runIf(off)("refuses the framework namespace stored on another module's class to a module with the system disabled too", async () => {
 			const api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, permissions: { mode: "disabled" } });
 			instances.push(api);
 			await api.slothlet.api.add("victim", apiPart(FIXTURE, "victim"), { id: "victim" });
 			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
 			api.victim.v.Account.prototype.namespace = api.slothlet;
-			expect(api.guest.x.changeStoredNamespace()).toBe("done");
-			expect(api.slothlet.planted).toBe(1);
+			expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeStoredNamespace())).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			expect(api.slothlet.planted).toBeUndefined();
 		});
 
 		it("hands the host, inside a run() it opened, the run's own copy of a module's class prototype", async () => {

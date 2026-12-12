@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T06:17:28-08:00 (1796825848)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3681,6 +3681,21 @@ export class PermissionManager extends ComponentBase {
 				target: rule.target,
 				capabilities: ArrayMethods.join(CAPABILITIES, ", ")
 			});
+		}
+		// `api.slothlet` is read-only for everyone in every mode, a fixed rule no permission rule reaches: a
+		// `:write` allow there could grant nothing, so it is refused when added rather than kept as a rule that silently
+		// never applies. A `:full` allow is kept for the calls and reads it grants; the write it names is
+		// inert. A deny there is kept: it agrees with the rule.
+		if (rule.effect === "allow" && StringMethods.startsWith(rule.target, "slothlet")) {
+			const levelColon = StringMethods.lastIndexOf(rule.target, ":");
+			const level = levelColon === -1 ? "" : StringMethods.slice(rule.target, levelColon + 1);
+			const targetPath = levelColon === -1 ? rule.target : StringMethods.slice(rule.target, 0, levelColon);
+			if (level === "write" && (targetPath === "slothlet" || StringMethods.startsWith(targetPath, "slothlet."))) {
+				throw new this.SlothletError("PERMISSION_RULE_INVALID", {
+					reason: translate("PERMISSION_RULE_REASON_TARGET_NAMESPACE_READ_ONLY"),
+					received: rule.target
+				});
+			}
 		}
 		if (rule.condition !== undefined && rule.condition !== null) {
 			this.#assertValidConditionPayload(rule.condition, "PERMISSION_RULE_INVALID");

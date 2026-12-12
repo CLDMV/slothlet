@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:20:48-08:00 (1796113248)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -137,6 +137,8 @@ async function run(rules) {
 }
 
 const REFUSED = { error: "PERMISSION_DENIED" };
+// A change under api.slothlet is refused as a namespace write, whichever route reached it.
+const READ_ONLY = { error: "SLOTHLET_NAMESPACE_READ_ONLY" };
 
 describe("builtins > namespace brand routes", () => {
 	it("a module that may read the path reads through brand calls and changes nothing", async () => {
@@ -147,14 +149,14 @@ describe("builtins > namespace brand routes", () => {
 		]) {
 			expect(out.get, `${route}: get`).toEqual({ value: "v" });
 			expect(out.size, `${route}: size`).toEqual({ value: 2 });
-			expect(out.set, `${route}: set`).toEqual(REFUSED);
-			expect(out.delete, `${route}: delete`).toEqual(REFUSED);
-			expect(out.clear, `${route}: clear`).toEqual(REFUSED);
-			expect(out.heldChange, `${route}: a change to what get handed out`).toEqual(REFUSED);
+			expect(out.set, `${route}: set`).toEqual(READ_ONLY);
+			expect(out.delete, `${route}: delete`).toEqual(READ_ONLY);
+			expect(out.clear, `${route}: clear`).toEqual(READ_ONLY);
+			expect(out.heldChange, `${route}: a change to what get handed out`).toEqual(READ_ONLY);
 			expect(out.forEach, `${route}: forEach`).toEqual({ value: undefined });
 			expect(out.forEachMap, `${route}: the map a callback is handed is what the module holds`).toBe(true);
-			expect(out.forEachChange, `${route}: a change to what a callback was handed`).toEqual(REFUSED);
-			expect(out.entriesChange, `${route}: a change to what an iterator yields`).toEqual(REFUSED);
+			expect(out.forEachChange, `${route}: a change to what a callback was handed`).toEqual(READ_ONLY);
+			expect(out.entriesChange, `${route}: a change to what an iterator yields`).toEqual(READ_ONLY);
 		}
 		expect([...store.keys()]).toEqual(["k", "obj"]);
 		expect(store.get("obj").n).toBe(1);

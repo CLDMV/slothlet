@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:58-08:00 (1795869178)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -346,14 +346,15 @@ describe.each(MATRIX)("returned data, $label, $mode/$runtime (#726)", ({ config,
 
 	it("keeps a returned closure of the module's off the framework namespace", async () => {
 		const writer = await api.bag.makeWriter();
-		expect(() => writer()).toThrow(expect.objectContaining({ code: "PERMISSION_DENIED" }));
+		// api.slothlet is read-only for everyone.
+		expect(() => writer()).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 		expect(api.slothlet.planted).toBeUndefined();
 	});
 
 	it("keeps code nested in returned data off the framework namespace", async () => {
 		const out = await api.bag.deepClient(messages(), 4);
 		expect(types.isProxy(out)).toBe(false);
-		expect(() => out.deep[0].inner[0].inner.write()).toThrow(expect.objectContaining({ code: "PERMISSION_DENIED" }));
+		expect(() => out.deep[0].inner[0].inner.write()).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 		expect(api.slothlet.planted).toBeUndefined();
 	});
 

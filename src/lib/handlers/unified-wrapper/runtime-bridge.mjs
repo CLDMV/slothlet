@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,7 @@
  * @module @cldmv/slothlet/handlers/unified-wrapper/runtime-bridge
  * @internal
  */
+import { refuseStructureClose } from "#helpers/structure-close";
 import { SlothletError } from "#errors";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
@@ -377,7 +378,10 @@ function runtimeTraps(contextManager, runtime) {
 			}
 			const target = selfChangeTarget(ctx, prop);
 			// A member `self` reported fixed would have to be fixed on that shared object: such a definition is refused.
-			if (descriptor.configurable === false) return false;
+			if (descriptor.configurable === false) {
+				refuseStructureClose("A non-configurable definition on self", prop);
+				return false;
+			}
 			if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 			return Reflect.defineProperty(target, prop, descriptor);
 		},
@@ -391,6 +395,7 @@ function runtimeTraps(contextManager, runtime) {
 		preventExtensions() {
 			const ctx = current(null);
 			if (ctx) selfChangeTarget(ctx, null);
+			if (ctx && Reflect.isExtensible(ctx.self)) refuseStructureClose("Closing self", "");
 			return false;
 		},
 		set(_, prop, value) {

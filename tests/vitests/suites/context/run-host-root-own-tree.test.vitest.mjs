@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:06:19-08:00 (1796101579)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,11 +85,8 @@ describe.each(CONFIGS)("the host's changes to the root in a run with a tree of i
 
 		it("closing the root closes the instance's root", async () => {
 			await load();
-			const seen = await inOwnTree(() => [Reflect.preventExtensions(api), Object.isExtensible(api)]);
-			expect(seen).toEqual([true, false]);
-			expect(Object.isExtensible(api)).toBe(false);
-			expect(Reflect.set(api, "hostMember", 1)).toBe(false);
-			expect("hostMember" in api).toBe(false);
+			await expect(inOwnTree(() => Reflect.preventExtensions(api))).rejects.toMatchObject({ code: "API_STRUCTURE_CLOSE_REFUSED" });
+			expect(Object.isExtensible(api)).toBe(true);
 		});
 
 		it("reading a member the root inherits leaves the instance's root's prototype as it was", async () => {

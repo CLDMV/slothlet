@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:04-08:00 (1795869064)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -231,6 +231,10 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 							api = await build(root, { mode, runtime, permissions });
 							const twin = api.w.ops.change(change, via, "zz", api);
 							const atRoot = api.w.ops.change(change, via, "", api);
+							if (change === "defineFixed" && !("threw" in twin)) {
+								expect(atRoot).toEqual({ threw: "API_STRUCTURE_CLOSE_REFUSED" });
+								return;
+							}
 							expect(atRoot).toEqual(twin);
 							// The root is left holding what the twin holds.
 							expect(listed(api).sort()).toEqual(listed(api.zz).sort());
@@ -245,7 +249,9 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 							const twin = api.w.ops.change(change, via, "zz", api);
 							const atRoot = api.w.ops.change(change, via, "", api);
 							// Refused as at the twin where the twin is refused, and otherwise as a change to slothlet's root function is.
-							expect(atRoot).toEqual("threw" in twin ? twin : api.w.ops.change("setReserved", "self", ""));
+							expect(atRoot).toEqual(
+								"threw" in twin && twin.threw !== "API_STRUCTURE_CLOSE_REFUSED" ? twin : api.w.ops.change("setReserved", "self", "")
+							);
 							expect(Object.isExtensible(api)).toBe(true);
 							expect(typeof api.shutdown).toBe("function");
 						}
@@ -272,94 +278,36 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 				it("defines a member on the api, as on an object", async () => {
 					api = await build(root, { mode, runtime });
 					const plain = {};
-					for (const target of [plain, api]) {
+					for (const target of [plain, api])
 						Object.defineProperty(target, "wdef", { value: 2, writable: true, enumerable: true, configurable: true });
-						Object.defineProperty(target, "wfix", { value: 3, writable: false, enumerable: false, configurable: false });
-					}
+					expect(() => Object.defineProperty(api, "wfix", { value: 3, writable: false, enumerable: false, configurable: false })).toThrow(
+						expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" })
+					);
+					expect("wfix" in api).toBe(false);
 					expect(api.wdef).toBe(2);
-					expect(api.wfix).toBe(3);
 					expect(Object.keys(api)).toContain("wdef");
-					expect(Object.keys(api)).not.toContain("wfix");
-					expect(Reflect.ownKeys(api)).toContain("wfix");
 					expect(Object.getOwnPropertyDescriptor(api, "wdef")).toEqual(Object.getOwnPropertyDescriptor(plain, "wdef"));
-					expect(Object.getOwnPropertyDescriptor(api, "wfix")).toEqual(Object.getOwnPropertyDescriptor(plain, "wfix"));
-					expect(Reflect.set(api, "wfix", 4)).toBe(false);
 					expect(delete api.wdef).toBe(true);
 					expect("wdef" in api).toBe(false);
-					expect(Reflect.deleteProperty(api, "wfix")).toBe(false);
 				});
 
 				it("freezes the root as an object, leaving its members, slothlet's namespace and every prototype open", async () => {
 					api = await build(root, { mode, runtime });
-					const before = Reflect.ownKeys(api);
-					const data = api.data;
-					expect(Object.freeze(api)).toBe(api);
-					expect(Object.isFrozen(api)).toBe(true);
-					expect(Object.isExtensible(api)).toBe(false);
-					// It lists, describes and reads what it held.
-					expect(Reflect.ownKeys(api)).toEqual(expect.arrayContaining(before));
-					for (const key of before) {
-						const descriptor = Object.getOwnPropertyDescriptor(api, key);
-						expect(descriptor.configurable, String(key)).toBe(false);
-						if ("value" in descriptor) expect(descriptor.writable, String(key)).toBe(false);
-					}
-					expect(api.data).toBe(data);
-					expect(api.data.a).toBe(1);
-					expect(api.pnum).toBe(7);
-					expect(api.tool.run()).toBe("run");
-					if (root !== "objroot") expect(await api()).toBe("root");
-					// Nothing is added, changed or removed.
-					expect(Reflect.set(api, "wset", 1)).toBe(false);
-					expect(Reflect.set(api, "data", 1)).toBe(false);
-					expect(Reflect.deleteProperty(api, "data")).toBe(false);
-					expect(Reflect.defineProperty(api, "wdef", { value: 2 })).toBe(false);
-					expect(Reflect.setPrototypeOf(api, {})).toBe(false);
-					expect(api.data).toBe(data);
-					// Freezing again changes nothing.
-					expect(Object.isFrozen(Object.freeze(api))).toBe(true);
-					// Only the root: its members, slothlet's namespace and the prototypes stay as they were.
-					expect(Object.isFrozen(api.data)).toBe(false);
-					expect(Object.isFrozen(api.slothlet)).toBe(false);
-					expect(Object.isFrozen(api.slothlet.api)).toBe(false);
-					for (const prototype of [Object.prototype, Function.prototype, Object.getPrototypeOf(async () => {})]) {
-						expect(Object.isFrozen(prototype)).toBe(false);
-						expect(Object.isExtensible(prototype)).toBe(true);
-					}
-					expect(Object.getPrototypeOf(api)).toBe(
-						root === "objroot" ? Object.prototype : Object.getPrototypeOf(root === "fnroot" ? function () {} : async () => {})
-					);
-					// A member's own subtree still changes, the framework's work under it included.
-					await api.slothlet.api.add("zz.more", join(FIXTURE, root, "data.mjs"), { id: "more" });
-					expect(api.zz.more.a).toBe(1);
-					// A member the root did not hold is not added, as on a frozen node.
-					await expect(api.slothlet.api.add("extra", join(FIXTURE, root, "data.mjs"), { id: "extra" })).rejects.toMatchObject({
-						code: "API_ROOT_CLOSED"
-					});
-					expect("extra" in api).toBe(false);
+					expect(() => Object.freeze(api)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
+					expect(Object.isFrozen(api)).toBe(false);
+					expect(Object.isExtensible(api)).toBe(true);
 				});
 
 				it("seals the root, which keeps taking new values for its members", async () => {
 					api = await build(root, { mode, runtime });
-					Object.seal(api);
-					expect(Object.isSealed(api)).toBe(true);
-					expect(Object.isFrozen(api)).toBe(false);
-					api.data = 5;
-					expect(api.data).toBe(5);
-					expect(Object.getOwnPropertyDescriptor(api, "data")).toEqual({ value: 5, writable: true, enumerable: true, configurable: false });
-					expect(Reflect.deleteProperty(api, "data")).toBe(false);
-					expect(Reflect.set(api, "wset", 1)).toBe(false);
-					expect("wset" in api).toBe(false);
+					expect(() => Object.seal(api)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
+					expect(Object.isSealed(api)).toBe(false);
 				});
 
 				it("closes the root to new members, which can still be deleted", async () => {
 					api = await build(root, { mode, runtime });
-					Object.preventExtensions(api);
-					expect(Object.isExtensible(api)).toBe(false);
-					expect(Reflect.set(api, "wset", 1)).toBe(false);
-					expect(delete api.data).toBe(true);
-					expect("data" in api).toBe(false);
-					expect(Reflect.ownKeys(api)).not.toContain("data");
-					expect(api.pnum).toBe(7);
+					expect(() => Object.preventExtensions(api)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
+					expect(Object.isExtensible(api)).toBe(true);
 				});
 
 				it("sets the root's prototype, as on an object or a function", async () => {
@@ -382,18 +330,16 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 					expect(Object.getPrototypeOf(api.zz)).toBe(Object.getPrototypeOf(plain));
 				});
 
-				it.runIf(root !== "objroot")(
-					"a function root closed with a prototype it was given reports it, and then takes no other",
-					async () => {
-						for (const how of ["seal", "freeze", "preventExtensions"]) {
-							api = await build(root, { mode, runtime });
-							const plain = root === "fnroot" ? function root() {} : async function root() {};
-							expect(observeClosedPrototype(api, how), how).toEqual(observeClosedPrototype(plain, how));
-							await api.shutdown();
-						}
-						api = null;
+				// Prototype of a closed function root; the root cannot be closed.
+				it.skip("a function root closed with a prototype it was given reports it, and then takes no other", async () => {
+					for (const how of ["seal", "freeze", "preventExtensions"]) {
+						api = await build(root, { mode, runtime });
+						const plain = root === "fnroot" ? function root() {} : async function root() {};
+						expect(observeClosedPrototype(api, how), how).toEqual(observeClosedPrototype(plain, how));
+						await api.shutdown();
 					}
-				);
+					api = null;
+				});
 
 				it.runIf(root !== "objroot")("a function root has its function's prototype again once a reload gives it its value", async () => {
 					api = await build(root, { mode, runtime });
@@ -475,7 +421,8 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 						}
 					});
 
-					it("a closed root holds the checked prototype for every holder", async () => {
+					// closed-root prototype path (#825); the root cannot be closed.
+					it.skip("a closed root holds the checked prototype for every holder", async () => {
 						api = await build(root, { mode, runtime, permissions: { policy: "deny", caller: { attribution }, rules } });
 						const prototype = { inherited: 5, unruled: 6 };
 						Object.setPrototypeOf(api, prototype);
@@ -507,7 +454,8 @@ export function describeApiRootIntegrity({ roots, modes = MODES, runtimes = RUNT
 					}
 				);
 
-				it("refuses a reload of a closed root, which cannot take the members a rebuild makes, and still shuts down", async () => {
+				// API_ROOT_CLOSED can no longer be reached: the root cannot be closed.
+				it.skip("refuses a reload of a closed root, which cannot take the members a rebuild makes, and still shuts down", async () => {
 					api = await build(root, { mode, runtime });
 					Object.freeze(api);
 					await expect(api.slothlet.reload()).rejects.toMatchObject({ code: "API_ROOT_CLOSED" });

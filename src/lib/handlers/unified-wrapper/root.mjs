@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:11:50-08:00 (1797045110)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { refuseStructureClose, refuseNamespaceChange, isFixedDefinition } from "#helpers/structure-close";
 import { util } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
@@ -865,6 +866,7 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
 	// The root holds slothlet's namespace and root functions, which closing it would pin with it: module code may not
 	// change them (the built-in write rules), so it may not close the root. Refused before anything closes.
 	for (const name of setValues(SELF_FRAMEWORK_ROOTS)) if (hasOwn(api, name)) assertRootChange(slothlet, name);
+	refuseStructureClose("Closing the api root", "");
 	// A function root's api is a layer over its module's function, kept open so the function is not changed: the target
 	// alone closes then, and from then on holds the keys the root has (see rootTakesKey).
 	if (!Reflect.preventExtensions(api) && !isCompositionLayer(api)) return false;
@@ -896,10 +898,19 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	const api = slothlet.api;
 	// A definition that changes nothing (freezing a root already frozen) is no write, as on a node (#667).
 	if (!Reflect.isExtensible(target) && isUnchangingDefinition(target, prop, descriptor)) return true;
+	// `api.slothlet` is read-only for everyone, in every mode: no rule is looked up for it.
+	if (prop === "slothlet" && hasOwn(api, prop)) {
+		if (isFixedDefinition(api, prop, descriptor)) refuseStructureClose("A non-configurable definition on the api root", prop);
+		refuseNamespaceChange("define", prop);
+	}
 	assertRootChange(slothlet, prop);
-	// A name with the framework's prefix is absorbed as a node's definition absorbs it (see absorbsFrameworkName).
+	// A name with the framework's prefix is absorbed as a node's definition absorbs it (see absorbsFrameworkName): it
+	// never becomes a member, so it closes nothing.
 	const absorbed = absorbsFrameworkName(target, prop, descriptor);
 	if (absorbed !== undefined) return absorbed;
+	// A definition that fixes a member (non-configurable, or a new member with `configurable` left out) closes api
+	// structure: refused, once the caller is one that may write the member.
+	if (isFixedDefinition(api, prop, descriptor)) refuseStructureClose("A non-configurable definition on the api root", prop);
 	if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 	// A key only the target holds (its inspect hook) is the target's own.
 	if (!hasOwn(api, prop) && hasOwn(target, prop)) return Reflect.defineProperty(target, prop, descriptor);
@@ -938,6 +949,7 @@ function rootDefine(slothlet, target, prop, descriptor) {
 function rootAssign(slothlet, target, prop, value) {
 	// A member assigned can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 	slothlet._bumpFrontEpoch();
+	if (prop === "slothlet" && hasOwn(slothlet.api, prop)) refuseNamespaceChange("assign", prop);
 	assertRootChange(slothlet, prop);
 	// A name with the framework's prefix is absorbed as a node's assignment absorbs it.
 	if (isFrameworkMemberName(prop)) return true;
@@ -1243,6 +1255,7 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					rootBarrier();
 					// A member deleted can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 					slothlet._bumpFrontEpoch();
+					if (prop === "slothlet" && Objects.hasOwn(slothlet.api, prop)) refuseNamespaceChange("delete", prop);
 					assertRootChange(slothlet, prop);
 					// A full-isolation run's `self` keeps a removal on the root in its own record (see runWrite).
 					const runSink = takeRunWrite(slothlet.boundApi, prop);

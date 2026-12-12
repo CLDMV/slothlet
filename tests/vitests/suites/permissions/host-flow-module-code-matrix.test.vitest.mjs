@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:15-08:00 (1795869135)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -225,7 +225,9 @@ describe.each(CONFIGS)("Permissions > module code in a host flow ($runtime, $mod
 			for (const flowName of ["partial"]) {
 				const mark = `host:${flowName}`;
 				const outcome = await FLOWS[flowName](api, () => hostWrite(mark));
-				expect({ flowName, outcome, landed: landed(api, target) }).toEqual({ flowName, outcome: "ok", landed: mark });
+				// api.slothlet is read-only for the host too: the host's write to it is refused, nothing lands.
+				const expected = target === "ns" ? { outcome: "SLOTHLET_NAMESPACE_READ_ONLY", landed: undefined } : { outcome: "ok", landed: mark };
+				expect({ flowName, outcome, landed: landed(api, target) }).toEqual({ flowName, ...expected });
 			}
 		});
 
@@ -234,7 +236,12 @@ describe.each(CONFIGS)("Permissions > module code in a host flow ($runtime, $mod
 			for (const flowName of ["full", "run"]) {
 				const before = landed(api, target);
 				const inside = await FLOWS[flowName](api, () => hostWrite(`host:${flowName}`));
-				expect({ flowName, inside, landed: landed(api, target) }).toEqual({ flowName, inside: "ok", landed: before });
+				// api.slothlet is read-only for the host too.
+				expect({ flowName, inside, landed: landed(api, target) }).toEqual({
+					flowName,
+					inside: target === "ns" ? "SLOTHLET_NAMESPACE_READ_ONLY" : "ok",
+					landed: before
+				});
 			}
 		});
 	});

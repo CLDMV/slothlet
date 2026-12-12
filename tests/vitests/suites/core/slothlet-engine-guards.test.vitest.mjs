@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:43-08:00 (1795869103)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -223,7 +223,8 @@ describe("slothlet._clearModuleCaches — CJS require.cache cleanup (line 592)",
 //            the metadata key (i.e., metadata is not enabled in the build)
 // ---------------------------------------------------------------------------
 
-describe("slothlet.injectRuntimeMetadataFunctions — early return guard (line 608)", () => {
+// injectRuntimeMetadataFunctions is removed; metadata.self and metadata.caller are set on the raw namespace.
+describe.skip("slothlet.injectRuntimeMetadataFunctions — early return guard (line 608)", () => {
 	it("returns without error when api object has no slothlet.metadata key", () => {
 		// Passing an empty object means api.slothlet is undefined → early return
 		expect(() => engine.injectRuntimeMetadataFunctions({})).not.toThrow();

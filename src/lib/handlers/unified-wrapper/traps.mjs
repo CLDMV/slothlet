@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { refuseStructureClose, isStructureWrapper } from "#helpers/structure-close";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
@@ -109,6 +110,7 @@ const enforceReadGate = (wrapper, prop, resolvedValue, kept, access) => enforceR
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let reservedKeysOwn,
+	isDataMemberNode,
 	trustedRootOwn,
 	registerLeafFile,
 	hasOwn,
@@ -1541,6 +1543,7 @@ export function TrapsLayer(Base) {
 					instanceClassNode = methods.instance.classNode;
 					moduleObjectKeys = methods.module.objectKeys;
 					moduleObjectOf = methods.module.objectOf;
+					isDataMemberNode = methods.is.dataMemberNode;
 					nodePrimitive = methods.node.primitive;
 					originalAccessor = methods.nodes.originalAccessor;
 					prototypeForHolder = methods.prototype.forHolder;
@@ -5097,14 +5100,29 @@ export function TrapsLayer(Base) {
 							// Defining a member is a write to its path: a module defines only under the subtree it owns (#625),
 							// and never a framework-reserved key (the built-in write rules).
 							assertOwnedWrite(wrapper, prop);
+							// A definition that fixes a member (non-configurable, or a new member with `configurable` left out) closes
+							// the node it is made on: refused on api structure, allowed on data and functions.
+							const fixes =
+								descriptor.configurable === false ||
+								(!("configurable" in descriptor) &&
+									Reflect.getOwnPropertyDescriptor(target, prop) === undefined &&
+									(target === wrapper || Reflect.getOwnPropertyDescriptor(wrapper, prop) === undefined));
 							// A view `self` handed out stands for its node: the node is what is defined (#625).
 							if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 							// An object defined after the api was built is data, as one assigned is (#826).
 							if ("value" in descriptor) wrapper.___markAssignedData(descriptor.value);
 							// A name with the framework's prefix is never a member: a definition is absorbed as an assignment is, so nothing
 							// is stored and nothing reads back (the framework's own `___materialize`, metadata and branded markers excepted).
+							// Absorbed before the structure check: a name that never becomes a member closes nothing.
 							const absorbed = absorbsFrameworkName(target, prop, descriptor, wrapper);
 							if (absorbed !== undefined) return absorbed;
+							if (fixes && !(wrapper.____slothlet.____buildDepth > 0) && !MapMethods.has(FRAMEWORK_WRITES, wrapper)) {
+								if (isStructureWrapper(wrapper, moduleObjectOf, isDataMemberNode))
+									refuseStructureClose(
+										"A non-configurable definition on an api node",
+										`${wrapper.____slothletInternal.apiPath}.${String(prop)}`
+									);
+							}
 							// A framework-reserved key never reads through the node, so it stays off the wrapper's own state.
 							if (isFrameworkReservedKey(prop)) return Reflect.defineProperty(target, prop, descriptor);
 							// A member fixed in one step holding an object would be handed out as it is: refused while permissions are on.
@@ -5266,6 +5284,12 @@ export function TrapsLayer(Base) {
 						// Sealing or freezing a node changes what its owner may write to it, so a module may do it only to a
 						// node it owns (#625). Checked before anything is sealed: a refused freeze leaves the node as it was.
 						assertOwnedWrite(wrapper, null);
+						if (
+							!(wrapper.____slothlet.____buildDepth > 0) &&
+							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+							isStructureWrapper(wrapper, moduleObjectOf, isDataMemberNode)
+						)
+							refuseStructureClose("Closing an api node", wrapper.____slothletInternal.apiPath);
 						// A full-isolation run's `self` closes its own view of the node once the change is allowed (see runWrite).
 						const runSink = takeRunWrite(wrapper, null);
 						if (runSink !== null) return runSink({ op: "close" });
