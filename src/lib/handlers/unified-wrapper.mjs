@@ -892,6 +892,16 @@ function sameSnapshotMember(live, held) {
 }
 
 /**
+ * Forwards to the Nodes layer's `reportsWritable`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function reportsWritable(wrapper, prop) {
+	return M.nodes.reportsWritable(wrapper, prop);
+}
+
+/**
  * Forwards to the Run layer's `takeHandedBuiltins`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2202,7 +2212,8 @@ export function internals(consumer) {
 				keepTreeWrites,
 				nodeVersion,
 				sameSnapshotMember,
-				builtinBehind
+				builtinBehind,
+				reportsWritable
 			};
 		case "lib/handlers/event-manager":
 			return {
