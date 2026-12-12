@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:15:42-08:00 (1797052542)
+ *	@Last modified time: 2026-12-12T01:58:45-08:00 (1797069525)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1062,6 +1062,7 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	const own = Objects.getOwnPropertyDescriptor(wrapper, prop);
 	if (own !== undefined && !("value" in own)) {
 		if (typeof own.set !== "function") return false;
+		assertOwnedWrite(wrapper, prop);
 		FunctionMethods.call(own.set, receiver, value);
 		return true;
 	}
@@ -1074,6 +1075,7 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	const accessor = own === undefined ? wrapper.___implAccessor(prop) : null;
 	if (accessor && accessor.proxy !== true) {
 		if (typeof accessor.descriptor.set !== "function") return false;
+		assertOwnedWrite(wrapper, prop);
 		wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
 		return true;
 	}

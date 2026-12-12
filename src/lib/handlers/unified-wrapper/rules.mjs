@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:25:45-08:00 (1797045945)
+ *	@Last modified time: 2026-12-12T01:58:45-08:00 (1797069525)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -49,6 +49,7 @@ import {
 	Map,
 	mapList,
 	MapMethods,
+	NativeObject,
 	NativeProxy,
 	Number,
 	Objects,
@@ -2375,8 +2376,17 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			// original trap decides where the write lands. The node's own trap only (an empty chain): a waiting
 			// stand-in's write is a change on the node queued for its load, whichever receiver the language names,
 			// and keeps the mirror and the queue as they are.
-			if (propChain.length === 0 && trap === "set" && receiverIsForeign(wrapper, d))
+			if (propChain.length === 0 && trap === "set" && receiverIsForeign(wrapper, d)) {
+				// Where a run has a tree of its own, the node it holds at this path answers for this one, as it answers a read
+				// through the same reference (see `answer`): it decides the write on the receiver, with what the run defined.
+				if (isRestartStale(wrapper)) {
+					handedAccessKey = null;
+					handedAccess = null;
+					rulesShared.handedEntry = null;
+					return Reflect.set(NativeObject(wrapper.___resolveRestartTarget(propChain, false)), b, c, d);
+				}
 				return FunctionMethods.call(original, handler, a, b, c, d);
+			}
 			// The host's change through `api` in a run that has a tree of its own reaches the instance and is made in the
 			// run's tree too, at the node's path (see hostChange): the host reads what it changed in the run as well.
 			const slothlet = wrapper.____slothlet;
