@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:41:19-08:00 (1796629279)
+ *	@Last modified time: 2026-12-11T19:30:54-08:00 (1797046254)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -133,6 +133,8 @@ let runtime_unwrapClassInstance,
 	engineSubarray,
 	holdsDataKind,
 	snapshotBarrier,
+	runSelfAt,
+	runSelfDelegated,
 	FRAMEWORK_MEMBER_NAMES,
 	frameworkViewOf,
 	nodeWrapperOf,
@@ -242,7 +244,7 @@ let PENDING_INVARIANT_READ = null;
  * @returns {ProxyHandler<object>} The traps.
  * @private
  */
-function selfViewWriteTraps(raw, shadow, assertWrite, mirror, mirrorClosed) {
+function selfViewWriteTraps(raw, shadow, assertWrite, mirror, mirrorClosed, runServed = null, runSelfDelegated = null) {
 	return {
 		defineProperty(_, prop, descriptor) {
 			mirrorClosed();
@@ -252,6 +254,11 @@ function selfViewWriteTraps(raw, shadow, assertWrite, mirror, mirrorClosed) {
 			const absorbed = absorbsFrameworkName(shadow, prop, descriptor);
 			if (absorbed !== undefined) return absorbed;
 			const stored = "value" in descriptor ? { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) } : descriptor;
+			// A view of the instance's tree the reader held from before the run is changed, while a full-isolation run is
+			// open and the code making the change is a module's own running in it, as the run's `self` at the view's path
+			// changes it (#1271): the run checks the change and keeps it, and the instance is left as it was.
+			const at = runServed?.() ?? null;
+			if (at !== null) return runSelfDelegated(() => Reflect.defineProperty(at, prop, stored));
 			if (!Reflect.defineProperty(raw, prop, stored)) return false;
 			// A member defined fixed is fixed on the shadow as defined, which is what the engine checks it against.
 			if (descriptor.configurable === false) Reflect.defineProperty(shadow, prop, descriptor);
@@ -260,12 +267,18 @@ function selfViewWriteTraps(raw, shadow, assertWrite, mirror, mirrorClosed) {
 		},
 		deleteProperty(_, prop) {
 			assertWrite(prop);
+			const at = runServed?.() ?? null;
+			if (at !== null) return runSelfDelegated(() => Reflect.deleteProperty(at, prop));
 			if (!Reflect.deleteProperty(raw, prop)) return false;
 			mirror(prop);
 			return true;
 		},
 		setPrototypeOf(_, proto) {
 			assertWrite(null);
+			const at = runServed?.() ?? null;
+			// A closed target's prototype is reported as its own (proxy invariant), so only an open one answers as the run
+			// reads it.
+			if (at !== null && Reflect.isExtensible(shadow)) return runSelfDelegated(() => Reflect.setPrototypeOf(at, unwrapSelfView(proto)));
 			if (!Reflect.setPrototypeOf(raw, unwrapSelfView(proto))) return false;
 			return Reflect.isExtensible(shadow) || Reflect.getPrototypeOf(shadow) === proto;
 		},
@@ -513,6 +526,24 @@ function selfViewResult(result, reader, slothlet = null, from = null) {
 		const derive = util.types.isPromise(result)
 			? pinnedThen
 			: (source, onFulfilled, onRejected) => FunctionMethods.call(readThen, source, onFulfilled, onRejected);
+		// A stand-in's queued promise for this reader's own call is settled with the viewed value by the stand-in
+		// itself: no promise of the view's own stands between the call and the reader. The view claims its mapping
+		// onto the settlement, and the mappings compose in the order the views claimed — the inner view over the
+		// stand-in first, the view of `self` second, the same values eager hands the reader (#1254). Only the call
+		// the view itself just made through the stand-in may claim: the stand-in recorded the view call's reader
+		// (the `standInViewCall` token its application took), and a reader the stand-in did not record — the host
+		// holding the promise, or another module passing it on — claims nothing, as does a call already settling.
+		const cell = util.types.isPromise(result) ? WeakMapMethods.get(viewsShared.queuedCells, result) : undefined;
+		if (cell !== undefined && cell.settling !== true && cell.caller != null && cell.caller === reader) {
+			const innerValue = cell.mapValue;
+			const innerReason = cell.mapReason;
+			cell.mapValue = innerValue ? (value) => selfView(innerValue(value), reader, from) : (value) => selfView(value, reader, from);
+			if (slothlet !== null)
+				cell.mapReason = innerReason
+					? (error) => crossTo(innerReason(error), reader, slothlet, from)
+					: (error) => crossTo(error, reader, slothlet, from);
+			return result;
+		}
 		const then = (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, derive);
 		if (slothlet === null) return then((value) => selfView(value, reader, from));
 		// What it rejects with reaches the reader as values crossing between modules do (#667).
@@ -1608,6 +1639,14 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 						if (access !== "read" && access !== "arg0-read") assertWrite(null);
 					}
 				});
+	// The view of the run's `self` at the member's path, while a full-isolation run is open and the code making the
+	// access is a module's own running in it (#1271): the access is answered as one through `self` there is, so a write
+	// the run's code makes through a member it captured before the run stays in the run, and a read answers the
+	// instance as of the run's start. The path is the one the value was reached through, which a value a method or a
+	// built-in handed out does not sit at, so only where the run's `self` there reads this very value (see runSelfAt).
+	// Null for every other access, which keeps the view's own answer; null for a handle's, which decides each access for
+	// whoever makes it at the time.
+	const runServed = () => (handle || parts === null ? null : runSelfAt(slothlet, parts, raw));
 	const viewHandler = {
 		__proto__: null,
 		get(_, prop, receiver) {
@@ -1622,6 +1661,12 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 				if (Reflect.isExtensible(shadow)) return prototypeOf();
 				prototypeOf();
 				return Reflect.getPrototypeOf(shadow);
+			}
+			// The run's `self` answers for the code making the read, as one read through it there does (#1271): what it
+			// hands back is handed out as the run reads it, the member's view included.
+			if (receiver === view) {
+				const at = runServed();
+				if (at !== null) return runSelfDelegated(() => Reflect.get(at, prop, at));
 			}
 			return member(prop, Reflect.get(raw, prop, receiver === view ? raw : receiver));
 		},
@@ -1700,11 +1745,15 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 			// A write reaching the view from an object that inherits from it lands on that object, as plain JS has it.
 			if (receiver !== view) return Reflect.set(raw, prop, written, receiver);
 			assertWrite(prop);
+			// The run's `self` at the member's path answers for the code making the write, as one write through it there
+			// does (#1271): the run checks it and keeps it, and the instance is left as it was.
+			const at = runServed();
+			if (at !== null) return runSelfDelegated(() => Reflect.set(at, prop, unwrapSelfView(written), at));
 			const done = Reflect.set(raw, prop, unwrapSelfView(written));
 			if (done) mirror(prop);
 			return done;
 		},
-		...selfViewWriteTraps(raw, shadow, assertLiveWrite, mirror, mirrorClosed)
+		...selfViewWriteTraps(raw, shadow, assertLiveWrite, mirror, mirrorClosed, runServed, runSelfDelegated)
 	};
 	const view = brandRoute === null ? new NativeProxy(shadow, viewHandler) : enrollFront(shadow, viewHandler, brandRoute);
 	record.view = view;
@@ -2091,11 +2140,27 @@ function selfView(node, reader, from = null, access = null) {
 							return Reflect.apply(entry.fn, undefined, withReceiver(args, impl));
 						})
 				};
+	// The view of the run's `self` at the node's path, while a full-isolation run is open and the code making the access
+	// is a module's own running in it (#1271): the access is answered as one through `self` there is, so a write the
+	// run's code makes through a node it captured before the run stays in the run, and a read answers the instance as of
+	// the run's start. Null for every other access, which keeps the view's own answer: for the host's code, whose change
+	// through `api` in a run reaches the instance (#1111), and for a dispatcher's view, which resolves to the node it
+	// answers for on each access.
+	const runServed = () => (inner === null || dispatch !== null || reader === HOST_READER ? null : runSelfAt(slothlet, servedParts()));
+	// The api path the view stands at: the node's own, or for a stand-in kept from before its folder loaded, the wrapper
+	// it waits for and the chain read below it (`data.obj2` for `self.data.obj2` read in lazy mode before `data` loaded),
+	// so the access is answered at the member the stand-in stands for, not at the folder it waits on.
+	const servedParts = () => {
+		const chain = WeakMapMethods.get(WAITING_CHAINS, WeakMapMethods.get(capturedViewTargets, node) ?? node);
+		return chain && chain.length > 0 ? concatLists(apiPathParts(inner), mapList(chain, String)) : apiPathParts(inner);
+	};
 	const view = enrollFront(
 		WeakMapMethods.get(capturedViewShadows, node) ?? node,
 		{
 			get(_, prop) {
 				refuseEnded();
+				const at = runServed();
+				if (at !== null) return runSelfDelegated(() => Reflect.get(at, prop, at));
 				// The read, and the description of the member that follows it, are one access by the same code.
 				const access = WeakMapMethods.has(capturedViewShadows, node) ? beginAccess() : null;
 				try {
@@ -2160,6 +2225,10 @@ function selfView(node, reader, from = null, access = null) {
 			set(_, prop, value) {
 				refuseEnded();
 				refuseWithoutStanding(prop);
+				// The run's `self` at the node's path answers for the code making the write, as one write through it there
+				// does (#1271): the run checks it and keeps it, and the instance is left as it was.
+				const at = runServed();
+				if (at !== null) return runSelfDelegated(() => Reflect.set(at, prop, unwrapSelfView(value), at));
 				return vouched(() => Reflect.set(node, prop, unwrapSelfView(value)));
 			},
 			defineProperty(_, prop, descriptor) {
@@ -2178,6 +2247,10 @@ function selfView(node, reader, from = null, access = null) {
 						descriptor = { __proto__: null, ...descriptor, value: fixed.value };
 					else descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 				}
+				// The run's `self` at the node's path answers for the code making the definition, as one through it there
+				// does (#1271): the run checks it and keeps it, and the instance is left as it was.
+				const at = runServed();
+				if (at !== null) return runSelfDelegated(() => Reflect.defineProperty(at, prop, descriptor));
 				const defined = vouched(() => Reflect.defineProperty(node, prop, descriptor));
 				// The engine now reads the node's descriptor to check the definition (freezing a node through its view
 				// fixes each member): that read is no reader's, so the node answers it ungated.
@@ -2187,11 +2260,19 @@ function selfView(node, reader, from = null, access = null) {
 			deleteProperty(_, prop) {
 				refuseEnded();
 				refuseWithoutStanding(prop);
+				// The run's `self` at the node's path answers for the code making the removal, as one through it there does
+				// (#1271): the run checks it and keeps it, and the instance is left as it was.
+				const at = runServed();
+				if (at !== null) return runSelfDelegated(() => Reflect.deleteProperty(at, prop));
 				return vouched(() => Reflect.deleteProperty(node, prop));
 			},
 			setPrototypeOf(_, proto) {
 				refuseEnded();
 				refuseWithoutStanding(null);
+				// A closed node's prototype is reported as its own (proxy invariant), so only an open one answers as the run
+				// reads it.
+				const at = runServed();
+				if (at !== null && Reflect.isExtensible(node)) return runSelfDelegated(() => Reflect.setPrototypeOf(at, proto));
 				return vouched(() => Reflect.setPrototypeOf(node, proto));
 			},
 			preventExtensions(_) {
@@ -2662,6 +2743,10 @@ const viewsShared = {
 	// that has loaded, as eager mode checks the same call (#1006). Checked before the load, the member has no owner yet,
 	// so the owner grant could not apply to it.
 	standInViewCall: null,
+	// A stand-in's queued promise, with the settlement its call's views map their value onto: the stand-in settles it
+	// itself, with the mappings the views handed it composed in the order they claimed, so no promise of a view's own
+	// stands between the call and the reader (#1254). promise -> cell.
+	queuedCells: new WeakMap(),
 	// The objects of the instance's the host's fronts over a run's copies stand for, while the host's change stores them
 	// on the instance (see `hostChange` in the run layer): each front is stored as the instance's object, never as the
 	// run's copy.
@@ -3954,6 +4039,8 @@ export function ViewsLayer(Base) {
 					hasInternalSlots = methods.has.internalSlots;
 					holdsDataKind = methods.holds.dataKind;
 					snapshotBarrier = methods.run.snapshotBarrier;
+					runSelfAt = methods.run.runSelfAt;
+					runSelfDelegated = methods.run.runSelfDelegated;
 					inherits = methods.values.inherits;
 					isArrayMember = methods.is.arrayMember;
 					isConstructor = methods.is.constructor;
@@ -4095,6 +4182,43 @@ export function ViewsLayer(Base) {
 					(typeof impl === "object" || typeof impl === "function") &&
 					Reflect.getOwnPropertyDescriptor(impl, prop) !== undefined
 				);
+			}
+
+			/**
+			 * The inspect hook the node's value holds itself, under `util.inspect.custom`: its own member, or one a
+			 * prototype set on it supplies — the function plain JavaScript answers `value[sym]` with, or null when the
+			 * value holds none (#1285).
+			 * @param {object} wrapper - The node's wrapper.
+			 * @returns {Function|null} The value's own hook, or null.
+			 * @private
+			 *
+			 * @example
+			 * const hook = wrapper.___valueInspectHook();
+			 * if (hook !== null) return Reflect.apply(hook, wrapper.____slothletInternal.proxy, args);
+			 */
+			___valueInspectHook() {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/views", import.meta.url);
+				const wrapper = this;
+				// Adoption moves the value's members, the hook included, onto the wrapper: its own member is a
+				// child wrapper of the hook (see ___hasOwnSymbolMember).
+				if (hasOwn(wrapper, util.inspect.custom)) {
+					const held = wrapper[util.inspect.custom];
+					const hook = resolveWrapper(held)?.____slothletInternal?.impl ?? held;
+					if (typeof hook === "function") return hook;
+				}
+				const impl = wrapper.____slothletInternal.impl;
+				// A user proxy answers through its own trap, as a read of the member does (see ___hasOwnSymbolMember).
+				if (impl !== null && (typeof impl === "object" || typeof impl === "function")) {
+					const own = impl[util.inspect.custom];
+					if (typeof own === "function") return own;
+				}
+				// A prototype set on the node supplies it too, as the member read answers it.
+				const from = wrapper.___nodeInherits(util.inspect.custom);
+				if (from !== undefined && from !== null) {
+					const inherited = Reflect.get(from, util.inspect.custom);
+					if (typeof inherited === "function") return inherited;
+				}
+				return null;
 			}
 
 			/**

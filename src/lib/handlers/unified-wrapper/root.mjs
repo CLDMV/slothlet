@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T11:23:28-08:00 (1796930608)
+ *	@Last modified time: 2026-12-11T19:11:50-08:00 (1797045110)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,6 +79,7 @@ let trustedRootOwn,
 	hostOnInstance,
 	hostChange,
 	hostFront,
+	asHostInstanceChange,
 	noteInstanceChange,
 	enforceRead,
 	isTerminalData,
@@ -107,7 +108,6 @@ let trustedRootOwn,
 	inspectSafe,
 	inspectStable,
 	inspectForm,
-	inspectComposing,
 	UnifiedWrapper,
 	resolveWrapper,
 	behindGivenView,
@@ -796,7 +796,6 @@ function rootInspectShown(slothlet, args) {
 	const reader = selfModuleReader(slothlet);
 	const root = reader ? selfRootView(slothlet, reader) : slothlet.boundApi;
 	const shown = {};
-	let holdsRoot = false;
 	for (let ofIndex = 0, ofList = Objects.keys(root); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		try {
@@ -806,7 +805,6 @@ function rootInspectShown(slothlet, args) {
 			// from the cache (#1275) — where the members object itself would be held by the form that carries it, and no
 			// ask would ever compare equal to the last.
 			const isRoot = member === root || member === slothlet.boundApi;
-			if (isRoot) holdsRoot = true;
 			shown[key] = isRoot ? root : reader ? rootMemberShown(member, args, slothlet) : member;
 		} catch (error) {
 			if (error?.code !== "PERMISSION_DENIED") throw error;
@@ -817,25 +815,13 @@ function rootInspectShown(slothlet, args) {
 	const shownImpl = isCompositionLayer(api) ? layerUnderlying(api) : api;
 	const label = codeLabel(shownImpl);
 	if (Objects.keys(shown).length === 0) return label;
-	// A sync function root shows its members on its form, as a node does (see values' inspect shown); an async or
-	// generator root's members `util.inspect` renders expanded where a plain object's fit on one line, so its label
-	// and members are composed as base did — unless a member holds the root or the render asks for the root again,
-	// where the form is what lets Node's own cycle detection mark the repeat, as a node does (see values' inspect
-	// shown). Composed, a root that holds itself had the whole tree rendered again under each member reaching it,
-	// where plain JS opens with `<ref *1>` and marks each repeat (#1275).
-	const standsInForm =
-		(!util.types.isAsyncFunction(shownImpl) && !util.types.isGeneratorFunction(shownImpl)) ||
-		holdsRoot ||
-		WeakSetMethods.has(inspectComposing, root);
-	if (standsInForm) return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
-	WeakSetMethods.add(inspectComposing, root);
-	try {
-		const options = args[1],
-			inspect = args[2];
-		return `${label} ${(typeof inspect === "function" ? inspect : util.inspect)(shown, options)}`;
-	} finally {
-		WeakSetMethods.delete(inspectComposing, root);
-	}
+	// A function root shows its members on its form, as a node does (see values' inspect shown): `util.inspect`
+	// renders the form the way it renders the same function with the same members in plain JS (#1286), and a member
+	// reaching the root again — one of its own or one a member of a member holds — is answered with the same form,
+	// which the render walking it holds in its seen-set, so the engine marks the repeat where plain JS marks it
+	// (#1306). Composed, the label and members printed the whole root a second time under the member that reaches
+	// it, where plain JS opens with `<ref *1>` and marks each repeat (#1275).
+	return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
 }
 
 /**
@@ -1079,9 +1065,13 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 			) {
 				const change = () => FunctionMethods.call(trap, handler, a, b, c, d);
 				// The root is one proxy over both trees: the change is made through its own trap on each.
-				return hostChange(slothlet, true, change, change, EMPTY_PATH, name, c);
+				return hostChange(slothlet, true, change, change, EMPTY_PATH, name, c, b);
 			}
-			const done = FunctionMethods.call(trap, handler, a, b, c, d);
+			// The host's change on the instance's root while a run is open: code it runs acts on the instance as the change
+			// does (#1271).
+			const done = anyRunOpen()
+				? asHostInstanceChange(slothlet, gate, () => FunctionMethods.call(trap, handler, a, b, c, d))
+				: FunctionMethods.call(trap, handler, a, b, c, d);
 			// A change to the instance's root made in a run that has no tree of its own yet is kept for the tree the run
 			// gets later, which is copied as of the run's start (see `noteInstanceChange` in the run layer, #1129).
 			if (done && slothlet.api && anyRunOpen() && !inRunTree() && (typeof b !== "string" || !SetMethods.has(SELF_FRAMEWORK_ROOTS, b)))
@@ -1379,7 +1369,6 @@ export function RootLayer(Base) {
 					inspectSafe = methods.inspect.safe;
 					inspectStable = methods.inspect.stable;
 					inspectForm = methods.inspect.form;
-					inspectComposing = methods.inspect.composing;
 					isCodeMemberWithheld = methods.is.codeMemberWithheld;
 					isHeldPrimitive = methods.is.heldPrimitive;
 					isHostRead = methods.is.hostRead;
@@ -1403,6 +1392,7 @@ export function RootLayer(Base) {
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					hostFront = methods.run.hostFront;
+					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					hasOwn = methods.has.own;

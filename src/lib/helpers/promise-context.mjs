@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T02:28:48-08:00 (1796812128)
+ *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -738,6 +738,63 @@ export function ownAwaitable(source, outer) {
 			(value) => {
 				runtime_sourceFulfilled(source);
 				return value;
+			},
+			(reason) => {
+				const state = join();
+				if (state !== undefined && runtime_rejectedFromClass(source, reason)) state.classReason = { reason };
+				throw reason;
+			}
+		);
+	} catch {
+		/* v8 ignore next 2 -- defensive: runtime_classOf found a promise, which the engine's then always takes */
+		return source;
+	}
+}
+
+/**
+ * What a derive fulfils with when its settlement hand settled the call's queued promise instead (see
+ * {@link ownBoxed}): the engine resolves the derive's promise with the symbol, and a symbol is not a thenable, so
+ * resolving it reads no `then` of the call's value (#1254). The waiting layer's boxed reaction sees it and leaves the
+ * queued promise the derive settled.
+ * @type {symbol}
+ */
+export const SINK_SETTLED = Symbol("slothlet.sinkSettled");
+
+/**
+ * Whether a value is a promise of a call's, or one of slothlet's views over one: the class {@link runtime_classOf}
+ * knows marks it, and it is what the boxed reaction to a deferred call's result reacts to (see {@link ownBoxed}).
+ * @param {*} value - The value.
+ * @returns {boolean} Whether it is such a promise.
+ * @internal
+ */
+export function isCallPromise(value) {
+	return runtime_classOf(value) !== null;
+}
+
+/**
+ * {@link ownAwaitable} for code that settles another promise with the value itself: the derived promise fulfils with
+ * the value boxed, so it is resolved with an object of slothlet's own and the value's `then` is not read for it. The
+ * derived promise is not joined to the class, so a reaction to it does not handle the class — the reason
+ * {@link ownAwaitable} exists (#745); the caller rejects its own promise with the error instead (see
+ * {@link rejectsWith}).
+ * @param {*} source - The call's promise (or one of slothlet's views over one): {@link isCallPromise} holds for it.
+ * @param {Promise<*>|undefined|function(): (Promise<*>|undefined)} outer - As for {@link ownAwaitable}.
+ * @returns {Promise<{value: *}>} What to react to.
+ * @internal
+ */
+export function ownBoxed(source, outer) {
+	const join = () => {
+		const promise = typeof outer === "function" ? outer() : outer;
+		return promise === undefined ? undefined : runtime_join(source, promise);
+	};
+	join();
+	try {
+		return runtime_derive(
+			NATIVE_THEN,
+			runtime_adoptable(source),
+			(value) => {
+				runtime_sourceFulfilled(source);
+				return { value };
 			},
 			(reason) => {
 				const state = join();

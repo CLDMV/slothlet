@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T17:51:18-08:00 (1797040278)
+ *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,17 @@
  */
 
 import { segmentsOf } from "#helpers/segments";
-import { handBack, joinClass, joinedRejects, ownReaction, ownThen } from "#helpers/promise-context";
+import {
+	handBack,
+	isCallPromise,
+	joinClass,
+	joinedRejects,
+	ownBoxed,
+	ownReaction,
+	ownThen,
+	rejectsWith,
+	SINK_SETTLED
+} from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerMethodOriginal } from "#helpers/composition";
@@ -118,6 +128,21 @@ let trustedRootOwn,
 	noteRuntimeChange;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
+
+/** Marks the `invoke` a construct's application is made with: its chain end is constructed, and takes no settlement. */
+const AS_CONSTRUCT = Symbol("slothlet.constructInvoke");
+/** The invocation settled the queued promise itself; the body's own settlement is a no-op. */
+const QUEUED_SETTLED = Symbol("slothlet.queuedSettled");
+/**
+ * The settlement a deferred call hands its chain end's own trap, and the node whose trap it is: set inside the
+ * invocation thunk, around the synchronous `Reflect.apply` alone, so the trap entered during it is the only one that
+ * can take it. Taken once, by the first apply trap the invocation reaches, whether or not it is the node's — one a
+ * construct's is never set at all, and a stale one is dropped before any code of the leaf's runs (see
+ * {@link WaitingLayer.___takeResultSink}).
+ * @type {{wrapper: object, settle: function(*): void}|null}
+ * @private
+ */
+let ___resultSink = null;
 
 /**
  * The changes queued through stand-ins that their loaded node refused, per instance (#653): each fails the next await
@@ -976,7 +1001,7 @@ export function WaitingLayer(Base) {
 						if (!entry) return null;
 						folders = entry.folders;
 					}
-					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, folders };
+					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, self: internal.selfFile, folders };
 					return MapMethods.get(folders, propChain[propChain.length - 1]) ?? null;
 				};
 				// A definition completed the way defineProperty completes one (#1249 review): the fields it
@@ -1245,15 +1270,42 @@ export function WaitingLayer(Base) {
 						// only a deletion moves a member (#1249 review); one a deletion came before the latest
 						// write of lists where the write put it — after the scan's names — and so does one beside
 						// the scan's names (#653, #1248). Nor is the file the stood-for folder composes as its own
-						// module (Rule 8, F05), whose exports are known only once it loads.
+						// module (Rule 8, F05), whose exports are known only once it loads. When the scan knows a
+						// member of the stood-for folder — a name of its own that is not the file it composes as
+						// its module — and the folder holds no self-named or `addapi` file, the folder's loaded
+						// form is the namespace of its members, never a function, so the target's own `length`
+						// and `name` — the bound function's own, which the loaded folder never lists — leave the
+						// listing (#1293). The target is open here (a closed one listed exactly above), and a
+						// change made through an open stand-in is queued, never landed on its target, but for a
+						// definition that fixes the member: the target holds a configurable `length` or `name`
+						// only as the stand-in's own, which may be left out without breaking an invariant. The
+						// reader's own member under either name lists from its queue as any written member does,
+						// and one it deleted is gone, as on the loaded folder; a fixed one stays, as the
+						// invariants require.
+						const uw_names = setToArray(entry.names);
+						let uw_scanHoldsMember = false;
+						for (let ofIndex = 0; ofIndex < uw_names.length; ofIndex++) {
+							if (uw_names[ofIndex] !== entry.sole) {
+								uw_scanHoldsMember = true;
+								break;
+							}
+						}
+						const uw_targetKeys = Reflect.ownKeys(target);
+						const uw_targetListed =
+							!uw_scanHoldsMember || entry.self === true
+								? uw_targetKeys
+								: filterList(
+										uw_targetKeys,
+										(key) => (key !== "length" && key !== "name") || !Reflect.getOwnPropertyDescriptor(target, key).configurable
+									);
 						const keys = setFrom(
 							concatLists(
-								filterList(setToArray(entry.names), (name) => {
+								filterList(uw_names, (name) => {
 									const queued = queuedMember(name);
 									return (queued === null || (!queued.deleted && !(queued.written && queued.moved))) && entry.sole !== name;
 								}),
 								filterList(queuedWrittenNames(), (name) => !SetMethods.has(entry.names, name) || queuedMember(name)?.moved),
-								Reflect.ownKeys(target)
+								uw_targetListed
 							)
 						);
 						return setToArray(keys);
@@ -1832,6 +1884,10 @@ export function WaitingLayer(Base) {
 							let ___forwarded = null;
 							const ___queued = new Promise((resolve, reject) => {
 								___queuedReject = reject;
+								// The body settles the queued promise with the call's value itself, under the caller the call was
+								// made by (#1254); this resolve is the hand it takes. The forwarding below still fulfils it the way
+								// it did, and does so as a no-op once the body has settled it.
+								___cell.resolveQueued = resolve;
 								___forwarded = ownReaction(PrototypeFunctions.Promise.then, ___cell.outer, resolve, (reason) => {
 									// The queued promise joins the application's promise's class (see promise-context,
 									// "Handled call promises"): the class's reporter role and the quieting of its members
@@ -1842,11 +1898,52 @@ export function WaitingLayer(Base) {
 									// promise's own `reject` — the engine reads a suspended application's caller along
 									// the resolution, and a wrapper in `resolve`'s place stops that read (#1163).
 									joinedRejects(___cell.outer, ___queued, reason);
-									reject(reason);
+									// What the caller sees crosses between the modules the views mapped (#667), as the view's own
+									// derive crossed it before; run under the call's caller, as the view's pinned reaction did. A
+									// mapping that throws rejects with the thrown error, as the view's derive did before it — the
+									// promise settles either way (#1254).
+									___cell.settling = true;
+									let mapped = reason;
+									if (___cell.mapReason) {
+										// Crossed for a reader: run under the caller the call was made by, as the view's pinned
+										// reaction did (#1254). The body's synchronous part set `underCaller` before this promise
+										// existed, so a refusal or a failed load maps under the same caller.
+										try {
+											mapped = ___cell.underCaller(() => ___cell.mapReason(reason));
+										} catch (crossingError) {
+											/* v8 ignore next -- crossTo views a value it cannot describe instead of throwing; this guards an engine failure (a stack overflow) the suite cannot drive, so the call settles instead of hanging. */
+											mapped = crossingError;
+										}
+									}
+									reject(mapped);
 								});
 							});
 							joinClass(___cell.outer, ___queued);
-							const ___unregister = wrapper.____slothlet.___registerEndedWaiter({ promise: ___queued, reject: ___queuedReject });
+							// The views the call went through map their value onto the settlement itself (#1254): they find the
+							// cell by the promise, claim by the reader the view call recorded, and compose in the order they
+							// claimed, the same values eager hands the reader.
+							WeakMapMethods.set(viewsShared.queuedCells, ___queued, ___cell);
+							const ___unregister = wrapper.____slothlet.___registerEndedWaiter({
+								promise: ___queued,
+								// The shutdown's reason crosses the same way the view's derive crossed it, mapped under the
+								// caller the call was made by (#1254).
+								reject: (error) => {
+									___cell.settling = true;
+									// A mapping that throws rejects with the thrown error, as the view's derive did before it — the
+									// wait settles either way, and the shutdown goes on to the waiters after this one (#1254).
+									let mapped = error;
+									if (___cell.mapReason) {
+										// The crossing runs under the call's caller, as the view's reaction did.
+										try {
+											mapped = ___cell.underCaller(() => ___cell.mapReason(error));
+										} catch (mappingError) {
+											/* v8 ignore next -- crossTo views a value it cannot describe instead of throwing; this guards an engine failure (a stack overflow) the suite cannot drive, so the call settles instead of hanging. */
+											mapped = mappingError;
+										}
+									}
+									___queuedReject(mapped);
+								}
+							});
 							ownReaction(PrototypeFunctions.Promise.then, ___forwarded, ___unregister, ___unregister);
 							return ___queued;
 						}
@@ -1926,10 +2023,83 @@ export function WaitingLayer(Base) {
 								___liveCallerWrapper ??
 								___creationCallerWrapper ??
 								(___capture ? hostRunDefiner(wrapper.____slothlet, true, ___definerRead) : null);
+							// The reader a view of `self` made this call for, when it did (the `standInViewCall` token its
+							// application took, this body's synchronous part): the views handing the result back claim their
+							// mapping onto the queued promise's settlement by it, and only a view whose reader it names may
+							// (#1254). A call the host made on its own has no reader to name, and claims nothing.
+							___cell.caller = ___viewCall !== null ? ___viewCall.reader : ___capturedCallerWrapper;
+							// LAZY_LIVE context restoration: after the async boundary the live
+							// context stack has already unwound (runInContext.finally restored state).
+							// Use the captured caller + runInContext (with the explicit instanceID)
+							// to re-establish context properly. This is multi-instance safe because
+							// runInContext looks up the store by instanceID, not currentInstanceID.
+							// The invocation and the settlement of a queued call's promise both run under the caller the call was made
+							// by, re-established as below (#1254): the settlement is what reads the value's `then`, and the caller it
+							// must see is the invocation's — settling from the body's own frame leaves the read no caller, for the
+							// resolving function's call has cut the engine's walk by then.
+							const ___underCaller = (thunk) => {
+								if (___capturedCallerWrapper && wrapper.____slothlet.contextManager) {
+									const ___instanceStore =
+										wrapper.____slothlet.contextManager.instances instanceof Map
+											? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
+											: undefined;
+									// False path (store missing or currentWrapper already set) only occurs in re-entrant reads.
+									if (___instanceStore && !___instanceStore.currentWrapper) {
+										// rawErrors: a leaf's own throw is application data — it must reach the caller
+										// unchanged (an async leaf's rejection already does; #252).
+										return wrapper.____slothlet.contextManager.runInContext(
+											wrapper.____instanceID,
+											thunk,
+											null,
+											[],
+											___capturedCallerWrapper,
+											true,
+											false,
+											___capturedCeiling
+										);
+									}
+								}
+								// Context could not be re-established (the slot is occupied by another in-flight
+								// call), but the caller captured above was resolved while its own frame was still
+								// on the stack — which it will not be by the time the target's applyTrap runs.
+								// Publish it as authoritative for the duration of that synchronous invocation so
+								// enforcement uses the reliable answer instead of re-deriving a degraded one.
+								// The host made the call (nothing was captured at invocation). Under the live runtime the
+								// deferred invocation runs as the host, rather than leaving the target's apply trap to
+								// guess — with one call suspended meanwhile, it would be attributed to that call (#595).
+								// An identity that was unresolved at invocation is not the host's, and is not handed its standing.
+								if (
+									!___capturedCallerWrapper &&
+									!___liveIdentity?.unresolved &&
+									typeof wrapper.____slothlet.contextManager?.runRegisteredAsHost === "function"
+								) {
+									return wrapper.____slothlet.contextManager.runRegisteredAsHost(___invocationStoreID, thunk, null, []);
+								}
+								const ___identityStore = ___capturedCallerWrapper
+									? wrapper.____slothlet.contextManager?.instances instanceof Map
+										? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
+										: undefined
+									: null;
+								if (!___identityStore) return thunk();
+								const ___previousAuthoritative = ___identityStore.__authoritativeWrapper;
+								const ___previousAuthoritativeCeiling = ___identityStore.__authoritativeCeiling;
+								___identityStore.__authoritativeWrapper = ___capturedCallerWrapper;
+								___identityStore.__authoritativeCeiling = ___capturedCeiling;
+								try {
+									return thunk();
+								} finally {
+									___identityStore.__authoritativeWrapper = ___previousAuthoritative;
+									___identityStore.__authoritativeCeiling = ___previousAuthoritativeCeiling;
+								}
+							};
 							// A node read by such code and called later by it: the code making the call is read now, while its frames are
 							// on the stack, as the gate reads them when the call is made at once (eager mode, or a loaded node). The
 							// modules further out on the stack, and every other module importing a helper whose code it is, are held to
 							// as well; deciding after the load, with those frames gone, would drop them (#691).
+							// The forwarding's and the shutdown's rejections map under the caller the captures above resolved
+							// (#1254). This runs in the body's synchronous part, before `apply` makes the queued promise, so no
+							// rejection can reach the cell before it is set.
+							___cell.underCaller = (thunk) => ___underCaller(thunk);
 							const ___callingCode =
 								!___liveCallerWrapper && ___creationCallerWrapper && ___capture
 									? hostRunDefiner(wrapper.____slothlet, true, ___definerRead)
@@ -2205,12 +2375,40 @@ export function WaitingLayer(Base) {
 								// method of a function's `prototype` — carries no gate of its own: running it is a call of the last node
 								// the walk passed through, checked as the call runs, under the caller the call is made for (#632).
 								const ___memberOf = resolveWrapper(current) === null ? lastWrapper : null;
+								// The settlement a deferred call hands its chain end's own trap (see ___takeResultSink): set around the
+								// synchronous invocation alone, so the trap entered during it is the only one that can take it, and a
+								// construct's chain end takes none — the constructor may call its own node, whose traps find nothing.
+								const ___sinkInvoke =
+									___cell.resolveQueued !== undefined && invoke[AS_CONSTRUCT] !== true
+										? (fn, self) => {
+												const ___sinkNode = resolveWrapper(current);
+												if (___sinkNode !== null) {
+													___resultSink = {
+														wrapper: ___sinkNode,
+														settle: (value) => {
+															// Under the caller, like the body's own settlements: the trap's derive job that hands the
+															// value here is pinned as the host, and a read its settlement makes must not answer as an
+															// unaccounted flow the gate then refuses (#1254, D1(a)).
+															___cell.underCaller(() => {
+																___cell.settling = true;
+																___cell.resolveQueued(___cell.mapValue ? ___cell.mapValue(value) : value);
+															});
+														}
+													};
+												}
+												try {
+													return invoke(fn, self);
+												} finally {
+													___resultSink = null;
+												}
+											}
+										: invoke;
 								const ___invokeChainEnd = ___memberOf
 									? (fn, self) => {
 											enforceCodeMember(___memberOf, fn);
-											return invoke(fn, self);
+											return ___sinkInvoke(fn, self);
 										}
-									: invoke;
+									: ___sinkInvoke;
 								// Both the module that captured this chain and the one invoking it have to pass. The live
 								// caller is enforced by the resolved leaf's own applyTrap below; the capturer is enforced
 								// here, because by then it is no longer anywhere in the flow. Without this a module could
@@ -2246,73 +2444,45 @@ export function WaitingLayer(Base) {
 								// This preserves `this` binding for methods called on objects
 								// Use Reflect.apply to avoid accessing .apply property on proxy (which triggers another trap)
 
-								// LAZY_LIVE context restoration: after the async boundary the live
-								// context stack has already unwound (runInContext.finally restored state).
-								// Use the captured caller + runInContext (with the explicit instanceID)
-								// to re-establish context properly. This is multi-instance safe because
-								// runInContext looks up the store by instanceID, not currentInstanceID.
-								if (___capturedCallerWrapper && wrapper.____slothlet.contextManager) {
-									const ___instanceStore =
-										wrapper.____slothlet.contextManager.instances instanceof Map
-											? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
-											: undefined;
-									// False path (store missing or currentWrapper already set) only occurs in re-entrant reads.
-									if (___instanceStore && !___instanceStore.currentWrapper) {
-										// rawErrors: a leaf's own throw is application data — it must reach the caller
-										// unchanged (an async leaf's rejection already does; #252).
-										return ___handBack(
-											wrapper.____slothlet.contextManager.runInContext(
-												wrapper.____instanceID,
-												() => ___invokeChainEnd(current, ___receiver),
-												null,
-												[],
-												___capturedCallerWrapper,
-												true,
-												false,
-												___capturedCeiling
-											)
-										);
+								// A value that is no call's promise settles the queued promise inside the invocation, under its caller, so the
+								// read resolving it is the read the invocation's own frame answers for. A call that was not queued keeps
+								// handBack exactly as on next: the same job reads `then` and the same rejection path runs (a call through a
+								// waiting proxy that has already materialized).
+								let ___handed = ___underCaller(() => {
+									const ___result = ___invokeChainEnd(current, ___receiver);
+									if (___cell.resolveQueued === undefined || isCallPromise(___result)) return ___result;
+									___cell.settling = true;
+									___cell.resolveQueued(___cell.mapValue ? ___cell.mapValue(___result) : ___result);
+									return QUEUED_SETTLED;
+								});
+								if (___handed === QUEUED_SETTLED) return undefined;
+								if (___cell.resolveQueued === undefined) return ___handBack(___handed);
+								// The queued promise settles once, with the call's value, under the caller: the body fulfils the application's
+								// promise with nothing, which reads nothing, and the forwarding's later resolve on the already-resolved promise
+								// is a no-op.
+								const ___settleQueued = (value) => {
+									___cell.settling = true;
+									___underCaller(() => ___cell.resolveQueued(___cell.mapValue ? ___cell.mapValue(value) : value));
+								};
+								// A call's promise is reacted to boxed, as slothlet's own reaction (#745): the job the engine runs to adopt it
+								// reads as slothlet's, and the value it fulfils with is boxed, so resolving the queued promise with it reads
+								// no `then` of the value's. The apply trap's own derive has usually settled the queued promise already,
+								// through the hand the invocation gave it, and fulfilled with SINK_SETTLED. The reaction is handed back, not
+								// awaited: an `await` here would leave this body suspended on a call's promise, and the live runtime reads
+								// the code running meanwhile as this stand-in's (#1254).
+								// The thunk above settled anything that is no call's promise, so what is left here always is one.
+								return ownReaction(
+									PrototypeFunctions.Promise.then,
+									ownBoxed(___handed, () => ___cell.outer),
+									(box) => {
+										if (box.value !== SINK_SETTLED) ___settleQueued(box.value);
+										return undefined;
+									},
+									(error) => {
+										rejectsWith(___cell.outer, error);
+										throw error;
 									}
-								}
-								// Context could not be re-established (the slot is occupied by another in-flight
-								// call), but the caller captured above was resolved while its own frame was still
-								// on the stack — which it will not be by the time the target's applyTrap runs.
-								// Publish it as authoritative for the duration of that synchronous invocation so
-								// enforcement uses the reliable answer instead of re-deriving a degraded one.
-								// The host made the call (nothing was captured at invocation). Under the live runtime the
-								// deferred invocation runs as the host, rather than leaving the target's apply trap to
-								// guess — with one call suspended meanwhile, it would be attributed to that call (#595).
-								// An identity that was unresolved at invocation is not the host's, and is not handed its standing.
-								if (
-									!___capturedCallerWrapper &&
-									!___liveIdentity?.unresolved &&
-									typeof wrapper.____slothlet.contextManager?.runRegisteredAsHost === "function"
-								) {
-									return ___handBack(
-										wrapper.____slothlet.contextManager.runRegisteredAsHost(
-											___invocationStoreID,
-											() => ___invokeChainEnd(current, ___receiver),
-											null,
-											[]
-										)
-									);
-								}
-								const ___identityStore = ___capturedCallerWrapper
-									? wrapper.____slothlet.contextManager?.instances instanceof Map
-										? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
-										: undefined
-									: null;
-								if (!___identityStore) return ___handBack(___invokeChainEnd(current, ___receiver));
-								const ___previousAuthoritative = ___identityStore.__authoritativeWrapper;
-								const ___previousAuthoritativeCeiling = ___identityStore.__authoritativeCeiling;
-								___identityStore.__authoritativeWrapper = ___capturedCallerWrapper;
-								___identityStore.__authoritativeCeiling = ___capturedCeiling;
-								try {
-									return ___handBack(___invokeChainEnd(current, ___receiver));
-								} finally {
-									___identityStore.__authoritativeWrapper = ___previousAuthoritative;
-									___identityStore.__authoritativeCeiling = ___previousAuthoritativeCeiling;
-								}
+								);
 							}
 
 							// Handle serialization/inspection sentinel properties on non-function chain ends.
@@ -2356,7 +2526,9 @@ export function WaitingLayer(Base) {
 							);
 							throw new wrapper.____SlothletError("LAZY_SUBCLASS_BEFORE_LOAD", { path: segmentsOf(apiPath) });
 						}
-						return waitingHandler.apply(target, undefined, args, (fn) => Reflect.construct(fn, args, fn));
+						const ___asConstruct = (fn) => Reflect.construct(fn, args, fn);
+						___asConstruct[AS_CONSTRUCT] = true;
+						return waitingHandler.apply(target, undefined, args, ___asConstruct);
 					},
 					getPrototypeOf(target) {
 						const node = Reflect.isExtensible(target) ? standInNode(wrapper, propChain) : STAND_IN_UNLOADED;
@@ -2407,6 +2579,21 @@ export function WaitingLayer(Base) {
 				return waitingProxy;
 			}
 
+			/**
+			 * Take the settlement a deferred call's invocation hands its chain end's own trap (see
+			 * `___resultSink`): the settle closure when the invocation's node is this one, else null. The slot
+			 * is cleared either way, so a call's hand is taken once, by the first apply trap its invocation
+			 * reaches — before hooks and before the leaf runs, so a nested call of the same node made from
+			 * either cannot take it — and a hand a construct's invocation never made is not there to take.
+			 * @param {object} forWrapper - The wrapper whose trap is asking.
+			 * @returns {function(*): void|null} The settle closure, or null.
+			 * @internal
+			 */
+			___takeResultSink(forWrapper) {
+				const settle = ___resultSink !== null && ___resultSink.wrapper === forWrapper ? ___resultSink.settle : null;
+				___resultSink = null;
+				return settle;
+			}
 			/**
 			 * Make a change through a stand-in on the node it stands for, through the node's own traps, as the same change made on
 			 * the node itself would be (#653). The chain is read from the wrapper the stand-in waits for, so a node further down

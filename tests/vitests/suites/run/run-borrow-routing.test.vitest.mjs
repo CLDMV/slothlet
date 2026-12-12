@@ -889,10 +889,10 @@ describe("with the internal switch off nothing borrows, and answers are next's (
 					try {
 						borrowKeys(view, BORROW);
 					} catch (error) {
-						refused = error.message;
+						refused = error.code;
 					}
 				});
-				expect(refused).toBe("tree borrowing is off");
+				expect(refused).toBe("INTERNAL_TREE_BORROW_OFF");
 			} finally {
 				await api.shutdown();
 			}

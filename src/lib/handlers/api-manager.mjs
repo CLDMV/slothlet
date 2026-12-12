@@ -6650,23 +6650,55 @@ export class ApiManager extends ComponentBase {
 	 * instance changed since is read from its version for the start, and a member a node of the copy took from a module's
 	 * object that the instance changed since is written back as it was then.
 	 *
+	 * With an `outer` context (a copy built for a run nested in the run that owns the copied tree), what is carried is
+	 * what that tree held as of the nested run's start on the owner's clock (#1281): a node of the tree itself is read
+	 * from the version the owner saved for that start, and a member a node of the copy took from a module's object that
+	 * the owner changed since is written back as it was then. The instance's nodes a borrowed key holds answer `snap` as
+	 * above.
+	 *
 	 * @param {object|Function} fromRoot - The copied tree's root.
 	 * @param {object|Function} toRoot - The copy's root (this api manager's tree).
 	 * @param {object|null} fromOwnership - The copied tree's ownership records.
 	 * @param {object|null} [snap=null] - The snapshot of the run the copy is built for, or null to carry what the tree holds now.
 	 * @param {object|null} [builtinSnap=snap] - The snapshot of the run whose own copies of built-ins the copy holds: a
 	 *   nested run's, or a run's whose copy carries what the tree holds now, so what its code changes in them stays in it.
+	 * @param {{snap: object, owner: object, start: number}|null} [outer=null] - For a copy of a tree a run owns, built
+	 *   for a run nested in it: the nested run's snapshot, the owner's, and the nested run's start on the owner's clock
+	 *   (see `Slothlet#outerStartOf`).
 	 * @returns {Promise<void>}
 	 * @internal
 	 */
-	async carryRuntimeMembers(fromRoot, toRoot, fromOwnership, snap = null, builtinSnap = snap) {
+	async carryRuntimeMembers(fromRoot, toRoot, fromOwnership, snap = null, builtinSnap = snap, outer = null) {
 		const visited = new WeakSet();
+		// What a node of a tree a run owns held as of the run nested in it (#1281): the version the owning run saved for
+		// that run's start on it, read the way the run layer reads one (`outerTreeVersion` in
+		// `handlers/unified-wrapper/run`). CURRENT while the node is as it was then; CURRENT too for a node of the
+		// instance's tree (a borrowed key's, its own epoch), which `snap` answers as of the run's base.
+		const outerVersion = (wrapper) => {
+			if (outer === null) return CURRENT;
+			const epoch = wrapper.____slothletInternal?.epoch;
+			if (typeof epoch !== "number" || epoch >= 0) return CURRENT;
+			const owner = this.slothlet._runTreeSnapshot?.(epoch) ?? null;
+			if (owner === null || owner !== outer.owner) return CURRENT;
+			return versionAt(owner, wrapper, outer.start);
+		};
 		// What a node of the copied tree held as of the run's start: its members then (by key, in their order), or null
 		// while it is as it was then (and without a snapshot). A member saved as a module's object held it is the node
-		// the tree holds for it now when that node fronts the same object, so the copy's node there is walked.
+		// the tree holds for it now when that node fronts the same object, so the copy's node there is walked. A node of
+		// the tree a run owns is answered from the owner's saved versions alone: the instance's do not hold it as the
+		// tree does (a lazy node of a run's tree is checkpointed for the instance's runs when it loads, which holds what
+		// the module held, not what the tree does).
 		const startMembers = (wrapper) => {
 			if (snap === null) return null;
-			const version = nodeVersion(wrapper.____slothletInternal.proxy ?? wrapper, snap);
+			const epoch = wrapper.____slothletInternal?.epoch;
+			let version;
+			if (outer !== null && typeof epoch === "number" && epoch < 0) {
+				const held = outerVersion(wrapper);
+				if (held === CURRENT) return null;
+				version = held;
+			} else {
+				version = nodeVersion(wrapper.____slothletInternal.proxy ?? wrapper, snap);
+			}
 			if (version === null) return null;
 			const members = new Map();
 			for (let index = 0, list = mapEntriesToArray(version.members); index < list.length; index++) {
@@ -6979,8 +7011,15 @@ export class ApiManager extends ComponentBase {
 			}
 		};
 		const toTarget = this.slothlet.boundApi ?? toRoot;
-		// The root as of the run's start: the members it held then, when the instance changed it since.
-		const rootAtStart = snap === null ? CURRENT : versionAt(snap.instance, fromRoot, snap.base);
+		// The root as of the run's start: the members it held then, when the instance changed it since (#1129); for a
+		// tree a run owns, as of the run nested in it (#1281), from the owner's saved versions alone (see
+		// `startMembers`).
+		let rootAtStart = CURRENT;
+		if (snap !== null) {
+			const epoch = fromRoot.____slothletInternal?.epoch;
+			rootAtStart =
+				outer !== null && typeof epoch === "number" && epoch < 0 ? outerVersion(fromRoot) : versionAt(snap.instance, fromRoot, snap.base);
+		}
 		const rootFrom = rootAtStart === CURRENT ? fromRoot : rootAtStart;
 		for (let ofIndex = 0, keys = Reflect.ownKeys(rootFrom); ofIndex < keys.length; ofIndex++) {
 			const key = keys[ofIndex];
@@ -7453,7 +7492,8 @@ export class ApiManager extends ComponentBase {
 						freshWrapper.____slothletInternal.materializeFunc,
 						freshWrapper.____slothletInternal.memberNames,
 						freshWrapper.____slothletInternal.entryFolders,
-						freshWrapper.____slothletInternal.soleEntry
+						freshWrapper.____slothletInternal.soleEntry,
+						freshWrapper.____slothletInternal.selfFile
 					);
 					// The shadowed member now loads through the rebuilt folder's loader, so the rebuilt folder is
 					// dropped. Invalidate it, as the root reload path does: it stops counting toward the
@@ -7784,7 +7824,8 @@ export class ApiManager extends ComponentBase {
 							freshWrapper.____slothletInternal.materializeFunc,
 							freshWrapper.____slothletInternal.memberNames,
 							freshWrapper.____slothletInternal.entryFolders,
-							freshWrapper.____slothletInternal.soleEntry
+							freshWrapper.____slothletInternal.soleEntry,
+							freshWrapper.____slothletInternal.selfFile
 						);
 						// The existing wrapper now loads through the fresh shell's loader, so the fresh shell is
 						// dropped. Invalidate it: a load it already started then never applies, and its result's
