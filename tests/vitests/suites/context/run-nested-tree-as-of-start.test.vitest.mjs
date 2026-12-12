@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T02:28:21-08:00 (1796984901)
+ *	@Last modified time: 2026-12-11T18:09:14-08:00 (1797041354)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -186,6 +186,24 @@ describe.each([
 				return [data.obj.x, data.obj.y];
 			});
 			expect(await inner).toEqual([1, 5]);
+		});
+	});
+
+	it("what the host changed through api in the nested run before its tree built is in it", async () => {
+		await load();
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("extra", EXTRA);
+			view.slothlet.event.on("tick", () => {});
+			await view.zdata;
+			const inner = api.slothlet.context.run.self({}, async (nested) => {
+				await api.zdata;
+				delete api.zdata.obj; // the host's own changes in the nested run, before it has a tree of its own
+				api.zdata.made = 4;
+				api.topMade = 6;
+				await nested.slothlet.api.add("extra2", EXTRA2);
+				return ["obj" in api.zdata, api.zdata.made, api.topMade];
+			});
+			expect(await inner).toEqual([false, 4, 6]);
 		});
 	});
 
