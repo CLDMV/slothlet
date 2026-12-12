@@ -1691,6 +1691,14 @@ function elementDescriptor(array, index) {
 const STAND_IN_UNLOADED = Symbol("slothlet.standInUnloaded");
 
 /**
+ * What a member view answers when the reader queued nothing for it, so the trap answers the member as it
+ * would without a queue (see {@link WaitingLayer.___queuedMemberView}).
+ * @type {symbol}
+ * @private
+ */
+const NOT_QUEUED = Symbol("slothlet.memberNotQueued");
+
+/**
  * The node behind a value read out of the api: a per-reader view a read under a module's identity hands back stands
  * for the node it was built over; anything else is the value itself (#625).
  * @param {*} value - A value read out of the api.
@@ -1812,6 +1820,7 @@ export function NodesLayer(Base) {
 					liveThis,
 					WAITING_CHAINS,
 					STAND_IN_UNLOADED,
+					NOT_QUEUED,
 					constructorReadMayRefuse,
 					CLASS_INSTANCES,
 					FUNCTION_NODE_SETS,

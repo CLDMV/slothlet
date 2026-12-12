@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
+ *	@Last modified time: 2026-12-11T17:50:24-08:00 (1797040224)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,9 +41,11 @@ import {
 	copyList,
 	filterList,
 	listPush,
+	listSplice,
 	Map,
 	MapMethods,
 	mapEntriesToArray,
+	Numbers,
 	Objects,
 	Reflect,
 	Set,
@@ -60,6 +62,7 @@ import {
 import { anyRunOpen, domainOf, runsOpen, beforeChange } from "#helpers/run-snapshot";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
+import { setValues } from "#helpers/intrinsics";
 import { isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
@@ -86,11 +89,14 @@ let trustedRootOwn,
 	ADOPTED_ACCESSORS,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
+	NOT_QUEUED,
 	moduleObjectFor,
+	moduleObjectOf,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
 	registerModuleObject,
 	originalAccessor,
+	reportsWritable,
 	isModuleProxy,
 	makerOf,
 	permissionsOn,
@@ -181,6 +187,29 @@ function adoptAccessor(wrapper, { get, set }) {
 		get: adopt(get, "get", (original) => () => wrapper.___runAccessor(original, node(), [], false)),
 		set: adopt(set, "set", (original) => (value) => wrapper.___runAccessor(original, node(), [value]))
 	};
+}
+
+/**
+ * Note whether a member a reload kept takes a write (#749), as the descriptor kept for it says: a data member a
+ * definition left read-only is read-only through the node's own report across the reload, one left writable takes
+ * writes again. An accessor takes writes as its setter does, and is noted here not at all.
+ * @param {UnifiedWrapper} wrapper - The node the member goes back onto.
+ * @param {string|symbol} key - The member.
+ * @param {PropertyDescriptor|undefined|null} descriptor - The descriptor the reload kept for the member.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * noteKeptWritability(wrapper, "f1", { value: 5, writable: false, enumerable: true, configurable: true });
+ */
+function noteKeptWritability(wrapper, key, descriptor) {
+	if (descriptor === undefined || descriptor === null || !("value" in descriptor)) return;
+	// A definition is a runtime write, and a runtime write is kept across a reload in both modes (#1256 round 6,
+	// docs/RELOAD.md): the member takes its writability from the definition that last left it there, whether the
+	// module provides the member or not.
+	const readOnly = wrapper.____slothletInternal.readOnlyKeys;
+	if (descriptor.writable === false) SetMethods.add((wrapper.____slothletInternal.readOnlyKeys ??= new Set()), key);
+	else if (readOnly != null) SetMethods.delete(readOnly, key);
 }
 
 /**
@@ -295,18 +324,66 @@ let built = false;
  * @private
  */
 function replayStandInChanges(wrapper, generation) {
-	const pending = wrapper.____slothletInternal.pendingChanges;
-	if (!pending) return;
-	const ready = filterList(pending, (change) => change.after == null || change.after.settled);
-	if (ready.length === pending.length) {
-		wrapper.____slothletInternal.pendingChanges = null;
-		WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet) == null
-			? undefined
-			: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
-	} else {
-		wrapper.____slothletInternal.pendingChanges = filterList(pending, (change) => change.after != null && !change.after.settled);
+	const internal = wrapper.____slothletInternal;
+	const pending = internal.pendingChanges;
+	// The order the load leaves (#1256 round 7): the members the module provides keep the places the module gave
+	// them (the adoption keeps a member a landed write changed in its place); the keys the writes and definitions
+	// landed on the wrapper before the load, and the changes the queue holds, follow in the order they were made —
+	// one sequence per node (see ___queueStandInChange and ___noteLandedKey). A key the load provides too is the
+	// member that write or definition changed: it keeps its place, as eager mode's does.
+	const events = [];
+	const keySeq = internal.keySeq;
+	if (keySeq != null) {
+		const provided = internal.memberNames;
+		for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
+			const key = keys[index];
+			if (isFrameworkReservedKey(key)) continue;
+			if (provided != null && SetMethods.has(provided, key)) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+			if (descriptor === undefined || !descriptor.configurable) continue;
+			listPush(events, { seq: MapMethods.get(keySeq, key) ?? -1, landed: true, prop: key, descriptor });
+			Reflect.deleteProperty(wrapper, key);
+		}
 	}
-	for (let i = 0; i < ready.length; i++) wrapper.___makeQueuedChange(ready[i], generation);
+	if (!pending && events.length === 0) {
+		internal.changeSeq = 0;
+		internal.keySeq = null;
+		return;
+	}
+	const ready = pending === null ? [] : filterList(pending, (change) => change.after == null || change.after.settled);
+	if (pending !== null) {
+		if (ready.length === pending.length) {
+			internal.pendingChanges = null;
+			WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet) == null
+				? undefined
+				: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, wrapper.____slothlet), wrapper);
+		} else {
+			internal.pendingChanges = filterList(pending, (change) => change.after != null && !change.after.settled);
+		}
+	}
+	// Both records were made in seq order, so the merge by seq keeps the order they were made in within one.
+	const ordered = [];
+	let landedIndex = 0;
+	let changeIndex = 0;
+	while (landedIndex < events.length || changeIndex < ready.length) {
+		const landed = landedIndex < events.length ? events[landedIndex] : null;
+		const change = changeIndex < ready.length ? ready[changeIndex] : null;
+		if (change === null || (landed !== null && landed.seq <= change.seq)) {
+			listPush(ordered, landed);
+			landedIndex++;
+		} else {
+			listPush(ordered, change);
+			changeIndex++;
+		}
+	}
+	for (let i = 0; i < ordered.length; i++) {
+		const event = ordered[i];
+		if (event.landed) Reflect.defineProperty(wrapper, event.prop, event.descriptor);
+		else wrapper.___makeQueuedChange(event, generation);
+	}
+	// The node has loaded: its keys are in their places, and the sequence starts over for what it takes from here.
+	internal.changeSeq = 0;
+	internal.keySeq = null;
 }
 
 /**
@@ -394,13 +471,16 @@ export function MaterializeLayer(Base) {
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
+					NOT_QUEUED = methods.nodes.NOT_QUEUED;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
 					moduleObjectFor = methods.module.objectFor;
+					moduleObjectOf = methods.module.objectOf;
 					releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
 					releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 					registerModuleObject = methods.module.registerModuleObject;
 					originalAccessor = methods.nodes.originalAccessor;
+					reportsWritable = methods.nodes.reportsWritable;
 					forwardHandlerTo = methods.rules.forwardHandlerTo;
 					frameworkWrite = methods.framework.write;
 					registerLeafFunction = methods.rules.registerLeafFunction;
@@ -1457,12 +1537,16 @@ export function MaterializeLayer(Base) {
 							}
 							throw error;
 						} finally {
-							// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
+							// Changes queued for a node that did not load are dropped with it: what failed the load fails
+							// the awaits (#653). A definition queued among them is not: it waits for the node's next
+							// load, as the record it was held in before it joined the queue did (#1256).
 							if (!this.____slothletInternal.state.materialized) {
-								this.____slothletInternal.pendingChanges = null;
-								WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
-									? undefined
-									: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
+								const kept = filterList(this.____slothletInternal.pendingChanges ?? [], (change) => change.op === "defineProperty");
+								this.____slothletInternal.pendingChanges = kept.length > 0 ? kept : null;
+								if (kept.length === 0)
+									WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
+										? undefined
+										: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
 							}
 							// CRITICAL: Always clear inFlight flag and promise reference
 							this.____slothletInternal.state.inFlight = false;
@@ -1684,8 +1768,11 @@ export function MaterializeLayer(Base) {
 				releaseLeafFileRefs(this);
 				// A discarded wrapper never loads, so it stops counting toward the materialization total (#588).
 				this.___trackLazyLoad("discard");
-				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653).
+				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653). The
+				// order they carried goes with them too (#1256 round 7).
 				this.____slothletInternal.pendingChanges = null;
+				this.____slothletInternal.changeSeq = 0;
+				this.____slothletInternal.keySeq = null;
 				WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
 					? undefined
 					: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
@@ -1769,7 +1856,14 @@ export function MaterializeLayer(Base) {
 						child?.____slothletInternal.userAssigned === true ||
 						(this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key));
 					if (!moduleNode && assigned) {
-						MapMethods.set(own, key, descriptor);
+						// The store holds an adopted member read-only; what the node reports as writable is the note
+						// beside it (#749). The kept member carries the node's view, as `___runtimeMember`'s do, so the
+						// rebuild keeps the assignment's writability, not the store's (#1256 round 6).
+						MapMethods.set(
+							own,
+							key,
+							descriptor.writable === false && reportsWritable(this, key) ? { __proto__: null, ...descriptor, writable: true } : descriptor
+						);
 						MapMethods.delete(changed, key);
 						MapMethods.delete(children, key);
 						continue;
@@ -1780,17 +1874,45 @@ export function MaterializeLayer(Base) {
 				}
 				const runtimeKeys = this.____slothletInternal.runtimeKeys;
 				const runtimeBuilt = this.____slothletInternal.runtimeBuilt;
+				// A closing (`freeze`, `seal`, `preventExtensions`) seals the shell it closed and the array it fronts, so
+				// its attribute work on the members is the closing's and is no change to keep (#1132, #1256 round 6). An
+				// array member's target is an empty shell while its members live on the wrapper, so the array's own
+				// extensibility is closed with the shell's (#609). A node fronting a module's own object closes that
+				// object too, as closing the object does (#757) — the copy of the tree a run reads shares the module's
+				// object, which the closing sealed while the copy's shell stayed open — so the closure the node's
+				// holder reports is the closing's as well: the members' attribute work it left is no change to keep
+				// (#1256 round 7, freezeWrite through self).
+				const implNow = this.____slothletInternal.impl;
+				const arrayNow = Arrays.isArray(implNow) ? (isCompositionLayer(implNow) ? layerUnderlying(implNow) : implNow) : null;
+				const objectNow = Arrays.isArray(implNow) ? null : moduleObjectOf(this);
+				const holderNow =
+					objectNow ??
+					(implNow !== null && (typeof implNow === "object" || typeof implNow === "function") && !util.types.isProxy(implNow)
+						? implNow
+						: null);
+				const closed =
+					!Reflect.isExtensible(this) ||
+					(arrayNow !== null && !Reflect.isExtensible(arrayNow)) ||
+					(holderNow !== null && !Reflect.isExtensible(holderNow));
 				for (let index = 0, keys = runtimeKeys ? setToArray(runtimeKeys) : []; index < keys.length; index++) {
 					const key = keys[index];
 					if (MapMethods.has(own, key)) continue;
 					const member = this.___runtimeMember(key);
 					// A member back at the state the node was built with is no change to keep (#1132): the file's new value
-					// wins. A write that bypassed the noting (the framework's own, a run's) can leave one behind.
+					// wins. A write that bypassed the noting (the framework's own, a run's) can leave one behind. The
+					// note's state is the store's, and the store holds an adopted member read-only; the node reports the
+					// note beside it instead (#749), so the member is judged in the node's view on both sides (#1256
+					// round 6) — a definition that left the member as the node reports it built is no change.
+					const builtNote = runtimeBuilt != null ? MapMethods.get(runtimeBuilt, key) : undefined;
+					const builtView =
+						builtNote !== undefined && "value" in builtNote && builtNote.writable === false && reportsWritable(this, key)
+							? { __proto__: null, ...builtNote, writable: true }
+							: builtNote;
 					if (
 						member !== undefined &&
 						runtimeBuilt != null &&
 						MapMethods.has(runtimeBuilt, key) &&
-						(member === null ? MapMethods.get(runtimeBuilt, key) === undefined : memberUnchanged(MapMethods.get(runtimeBuilt, key), member))
+						(member === null ? builtNote === undefined : memberUnchanged(builtView, member, closed))
 					) {
 						unnoteRuntimeChange(this, key);
 						MapMethods.delete(changed, key);
@@ -1799,14 +1921,64 @@ export function MaterializeLayer(Base) {
 					if (member === undefined) MapMethods.delete(changed, key);
 					else MapMethods.set(changed, key, member);
 				}
-				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children };
+				// The order the members were made in (#1256 round 7): the node's own seq records — a landed key
+				// carries the seq of the op that created it (see `___noteLandedKey`), a queued change the one
+				// taken when it was queued (see `___queueStandInChange`) — so a member still queued for the load
+				// keeps its place among the ones the node holds. Members of an earlier generation, whose sequence
+				// the load reset, keep the order the node lists them in, ahead of the seq'd ones. A lazy rebuild
+				// lands the kept members on a fresh node, and the apply needs it to list them interleaved the way
+				// eager's reused node already lists them.
+				let made = null;
+				if (own.size !== 0 || changed.size !== 0) {
+					const rank = new Map();
+					const keys = Reflect.ownKeys(this);
+					for (let index = 0; index < keys.length; index++) MapMethods.set(rank, keys[index], index);
+					const seqs = [];
+					const keySeq = this.____slothletInternal.keySeq;
+					if (keySeq != null)
+						for (let index = 0, list = mapEntriesToArray(keySeq); index < list.length; index++) listPush(seqs, list[index]);
+					const pending = this.____slothletInternal.pendingChanges;
+					if (pending)
+						for (let index = 0; index < pending.length; index++)
+							if (pending[index].chain.length === 0 && pending[index].prop !== null && pending[index].prop !== undefined)
+								listPush(seqs, [pending[index].prop, pending[index].seq ?? 0]);
+					ArrayMethods.sort(seqs, (first, second) => first[1] - second[1]);
+					for (let index = 0; index < seqs.length; index++) MapMethods.set(rank, seqs[index][0], keys.length + index);
+					const madeKeys = [];
+					const seen = new Set();
+					for (let index = 0, list = mapEntriesToArray(own); index < list.length; index++) {
+						if (SetMethods.has(seen, list[index][0])) continue;
+						SetMethods.add(seen, list[index][0]);
+						listPush(madeKeys, list[index][0]);
+					}
+					for (let index = 0, list = mapEntriesToArray(changed); index < list.length; index++) {
+						if (SetMethods.has(seen, list[index][0])) continue;
+						SetMethods.add(seen, list[index][0]);
+						listPush(madeKeys, list[index][0]);
+					}
+					// A member the queue still holds for the load is one of the made ones too: its op takes the
+					// place its seq gives it among the members the node holds (#1256 round 7).
+					for (let index = 0; index < seqs.length; index++) {
+						if (SetMethods.has(seen, seqs[index][0])) continue;
+						SetMethods.add(seen, seqs[index][0]);
+						listPush(madeKeys, seqs[index][0]);
+					}
+					made = ArrayMethods.sort(
+						madeKeys,
+						(first, second) =>
+							(MapMethods.get(rank, first) ?? Numbers.MAX_SAFE_INTEGER) - (MapMethods.get(rank, second) ?? Numbers.MAX_SAFE_INTEGER)
+					);
+				}
+				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, made };
 			}
 
 			/**
 			 * A member code changed at runtime, as the node holds it now, for a reload to keep (#1132): its descriptor, null
 			 * when the node no longer holds it, or undefined when there is nothing to keep for it here. An array node's
-			 * element or `length` is its array's. A node below (a module's) carries its own writes, and an accessor stays as
-			 * the module's file has it. A member the module's value holds is left to the module.
+			 * element or `length` is its array's. A node below (a module's) carries its own writes. Every other member the
+			 * node holds — a definition's or an accessor's, over a member the module provides or not — is kept as the node
+			 * holds it: a runtime write is kept across a reload in both modes, and the unchanged check in `___runtimeWrites`
+			 * judges it against the one baseline, the state the node was built with (#1256 round 6).
 			 * @param {string|symbol} key - The member.
 			 * @returns {PropertyDescriptor|null|undefined} What to keep.
 			 * @private
@@ -1820,11 +1992,11 @@ export function MaterializeLayer(Base) {
 				if (array !== null && (key === "length" || isPosition(key))) return Reflect.getOwnPropertyDescriptor(array, key) ?? null;
 				const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
 				if (descriptor !== undefined) {
-					if (!("value" in descriptor)) return undefined;
-					const value = descriptor.value;
-					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-					if (child !== null && child.____slothlet === this.____slothlet && child.____slothletInternal.userAssigned !== true)
-						return undefined;
+					if (!("value" in descriptor)) return descriptor;
+					// The store holds an adopted member read-only; what the node reports as writable is the note beside
+					// it (#749). The kept member carries the node's view, so the rebuild keeps the definition's
+					// writability, not the store's (#1256 round 6).
+					if (descriptor.writable === false && reportsWritable(this, key)) return { __proto__: null, ...descriptor, writable: true };
 					return descriptor;
 				}
 				const holdsIt =
@@ -1867,19 +2039,94 @@ export function MaterializeLayer(Base) {
 						}
 						for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++)
 							if (!MapMethods.has(kept.children, list[index][0])) MapMethods.set(kept.children, list[index][0], list[index][1]);
+						if (writes.made != null) {
+							kept.made ??= [];
+							const keptMade = setFrom(kept.made);
+							for (let index = 0; index < writes.made.length; index++)
+								if (!SetMethods.has(keptMade, writes.made[index])) {
+									SetMethods.add(keptMade, writes.made[index]);
+									listPush(kept.made, writes.made[index]);
+								}
+						}
 					} else this.____slothletInternal.keptWrites = writes;
 					return;
+				}
+				// The members the node holds before the kept ones go back on: each keeps its place, as a write to a member
+				// an object holds moves nothing — eager's reused node, and a co-mounted module's member another module's
+				// reload left in place (#525). Only a member a removal came before its write moves (#1249 review).
+				const heldBefore = new Set();
+				{
+					const movedBefore = this.____slothletInternal.writtenAfterDelete;
+					for (let index = 0, keys = Reflect.ownKeys(this); index < keys.length; index++)
+						if (movedBefore == null || !SetMethods.has(movedBefore, keys[index])) SetMethods.add(heldBefore, keys[index]);
 				}
 				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
 					const entry = list[index];
 					const key = entry[0];
 					const current = Reflect.getOwnPropertyDescriptor(this, key);
 					if (current !== undefined && !current.configurable) continue;
+					// A member a removal came before its write lists where the write put it — after the members
+					// the node holds (#1249 review): taken off the rebuilt node first, so the kept write lists it
+					// there again, as the node it was kept from listed it (#1256 round 6).
+					const movedNote = this.____slothletInternal.writtenAfterDelete;
+					if (current !== undefined && movedNote != null && SetMethods.has(movedNote, key)) Reflect.deleteProperty(this, key);
 					Reflect.defineProperty(this, key, entry[1]);
+					// The member takes a write as the kept descriptor says it does (#749): a definition the node
+					// held it read-only with keeps it read-only across the reload, one it held writable does not
+					// (#1256 round 6).
+					noteKeptWritability(this, key, entry[1]);
 					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
 						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
 				}
 				this.___keepRuntimeMembers(writes.changed);
+				// The kept members list in the order they were made (#1256 round 7): a fresh rebuild landed them
+				// writes-then-definitions, and the made order puts each back where the node it was kept from held
+				// it — a member the module provides keeps its place, and one held fixed cannot move.
+				if (writes.made != null) {
+					const provided = this.____slothletInternal.memberNames;
+					for (let index = 0; index < writes.made.length; index++) {
+						const key = writes.made[index];
+						if (!hasOwn(this, key)) {
+							// A member the queue still holds for this load — one queued before the node was
+							// displaced — is made here, at the place its op takes in the made order, on the fresh
+							// node directly, as the kept members are: the load is running, and a change made while
+							// it runs is what waits on the calls the load is for (#1256 round 7). The rest of the
+							// queue replays once the members are on, in the order it was made.
+							const pending = this.____slothletInternal.pendingChanges;
+							if (pending) {
+								const changeIndex = ArrayMethods.findIndex(
+									pending,
+									(change) => change.chain.length === 0 && change.prop === key && (change.op === "set" || change.op === "defineProperty")
+								);
+								if (changeIndex !== -1) {
+									const change = listSplice(pending, changeIndex, 1)[0];
+									if (change.op === "defineProperty") {
+										Reflect.defineProperty(this, key, change.payload);
+										noteKeptWritability(this, key, change.payload);
+									} else
+										Reflect.defineProperty(this, key, {
+											__proto__: null,
+											value: change.payload,
+											writable: true,
+											enumerable: true,
+											configurable: true
+										});
+									const value = change.op === "defineProperty" ? change.payload.value : change.payload;
+									if (resolveWrapper(value)?.____slothletInternal?.userAssigned !== true)
+										SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
+								}
+							}
+							continue;
+						}
+						if (provided != null && SetMethods.has(provided, key)) continue;
+						// A member the node held before the kept ones went back on keeps its place (#525).
+						if (SetMethods.has(heldBefore, key)) continue;
+						const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
+						if (descriptor === undefined || !descriptor.configurable) continue;
+						Reflect.deleteProperty(this, key);
+						Reflect.defineProperty(this, key, descriptor);
+					}
+				}
 				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
 					const entry = list[index];
 					const descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
@@ -1911,6 +2158,10 @@ export function MaterializeLayer(Base) {
 					// The member's state as the node was built with, read before the kept one goes over it (#1132): a later
 					// write that leaves it there again takes the note off, and the file's new value wins at the next reload.
 					noteRuntimeChange(this, key, heldMemberDescriptor(this, key));
+					// The member takes a write as the kept member says it does (#749): a definition that changed only
+					// the member's attributes keeps them across the reload — one that left it read-only keeps it so,
+					// one that left it writable does not (#1256 round 6).
+					noteKeptWritability(this, key, member);
 					if (array !== null && key === "length") {
 						length = member;
 						continue;
@@ -1924,8 +2175,23 @@ export function MaterializeLayer(Base) {
 						continue;
 					}
 					if (current !== undefined && !current.configurable) continue;
+					// A member a removal came before its write lists where the write put it (#1249 review), as
+					// the kept writes beside it do (#1256 round 6).
+					const movedNote = internal.writtenAfterDelete;
+					if (current !== undefined && member !== null && movedNote != null && SetMethods.has(movedNote, key))
+						Reflect.deleteProperty(this, key);
 					if (member !== null) {
-						Reflect.defineProperty(this, key, member);
+						// A member the module's own node holds is kept for its attributes: the value is the rebuilt
+						// node's own member, which the kept one only stood for — the kept descriptor's node was the
+						// rebuilt-away node's (#1256 round 6).
+						const keptChild = "value" in member ? resolveWrapper(member.value) : null;
+						const keptModuleMember =
+							keptChild !== null &&
+							keptChild.____slothlet === this.____slothlet &&
+							keptChild.____slothletInternal.userAssigned !== true &&
+							current !== undefined &&
+							"value" in current;
+						Reflect.defineProperty(this, key, keptModuleMember ? { __proto__: null, ...member, value: current.value } : member);
 						continue;
 					}
 					if (current !== undefined) {
@@ -2438,7 +2704,39 @@ export function MaterializeLayer(Base) {
 						wrapped = this.___createChildWrapper(key, value, adoptVisited, this.____slothletInternal.deferChildAdopt);
 						// What was written onto the node it replaces at runtime goes onto it, as an eager reload keeps it (#707).
 						const replacing = wrapped && displaced && displaced.____slothlet === this.____slothlet ? resolveWrapper(wrapped) : null;
-						if (replacing !== null && replacing !== displaced) replacing.___keepRuntimeWrites(displaced.___runtimeWrites());
+						if (replacing !== null && replacing !== displaced) {
+							replacing.___keepRuntimeWrites(displaced.___runtimeWrites());
+							// A member a removal came before its write or definition lists where the write put it
+							// (#1249 review): the note the node it displaced held goes with the kept writes, so the
+							// rebuilt node lists the member there too once they are back on (#1256 round 6).
+							const movedNote = displaced.____slothletInternal.writtenAfterDelete;
+							if (movedNote != null && movedNote.size > 0) {
+								const kept = replacing.____slothletInternal.writtenAfterDelete ?? new Set();
+								for (const prop of setValues(movedNote)) SetMethods.add(kept, prop);
+								replacing.____slothletInternal.writtenAfterDelete = kept;
+							}
+							// The changes the node it replaces still held for its load go with it (#1256), as the
+							// writes kept beside them are: made on the node built in its place once it has, in the
+							// order they were made. One still to load holds them for its own load. A load the reload
+							// raced leaves its changes behind, as base does (#653): the reload rebuilding the node
+							// while its load ran is what drops them. One displaced idle carries them (#1256).
+							const queued = displaced.____slothletInternal.pendingChanges;
+							if (queued != null && !displaced.____slothletInternal.state.inFlight) {
+								displaced.____slothletInternal.pendingChanges = null;
+								displaced.____slothletInternal.changeSeq = 0;
+								displaced.____slothletInternal.keySeq = null;
+								// The order they were made in was the displaced node's; on the node built in its place
+								// they take the order this one's records leave, stamped fresh (#1256 round 7).
+								for (let ofIndex = 0; ofIndex < queued.length; ofIndex++) {
+									const seq = replacing.____slothletInternal.changeSeq ?? 0;
+									replacing.____slothletInternal.changeSeq = seq + 1;
+									queued[ofIndex].seq = seq;
+								}
+								replacing.____slothletInternal.pendingChanges = queued;
+								if (replacing.____slothletInternal.state.materialized)
+									replayStandInChanges(replacing, replacing.____slothletInternal.changeGeneration);
+							}
+						}
 						// A symbol key has no text for the log line.
 						if (typeof key !== "symbol") {
 							this.____slothlet.debug("wrapper", {
@@ -2996,7 +3294,26 @@ export function MaterializeLayer(Base) {
 				const wrapper = this;
 				const current = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 				const shell = target === wrapper ? undefined : Reflect.getOwnPropertyDescriptor(target, prop);
-				const known = shell ?? current;
+				let known = shell ?? current;
+				// A lazy node that has not loaded yet holds its member where the reader's queue leaves it (#1256):
+				// the definition is judged as the loaded node's is, against the member the scan holds with the
+				// queue folded over it, never against a member that is not there yet.
+				if (known === undefined && wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
+					// The member as the whole queue leaves it is what the load will have made of it when this
+					// definition is replayed, whoever queued the changes (#1256 review).
+					const queued = wrapper.___queuedMemberView(prop, { all: true });
+					if (queued !== NOT_QUEUED && queued !== undefined) known = queued;
+					else if (
+						wrapper.____slothletInternal.memberNames != null &&
+						wrapper.____slothletInternal.soleEntry !== prop &&
+						SetMethods.has(wrapper.____slothletInternal.memberNames, prop)
+					) {
+						// The member the load provides stands as the scan's stand-in for it: the definition
+						// completes from the member the load will have provided, as on the loaded node — open to
+						// change, listed — and not as one over a member that is not there (#1256 review).
+						known = { __proto__: null, writable: true, enumerable: true, configurable: true };
+					}
+				}
 				const configurable = "configurable" in descriptor ? descriptor.configurable : known ? known.configurable : false;
 				const writable =
 					"writable" in descriptor

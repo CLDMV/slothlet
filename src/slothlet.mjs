@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T01:32:26-08:00 (1796895146)
+ *	@Last modified time: 2026-12-10T17:04:46-08:00 (1796951086)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3893,6 +3893,22 @@ class Slothlet {
 	 */
 	_treeTorn(epoch) {
 		return typeof epoch === "number" && epoch < 0 && MapMethods.get(this.#retiredTrees, epoch) === "torn";
+	}
+
+	/**
+	 * How a tree a copy built was let go of, by its epoch (see {@link Slothlet#_treeTorn}): `"torn"` when the copy that
+	 * held it is gone with its run or token, `"replaced"` when the copy went on to a newer tree of its own, and null
+	 * while the copy still holds it. A node of such a tree is never stale because of the instance's epochs (#876): the
+	 * run's own restarts are what replace it.
+	 * @param {number} epoch - The epoch the node's tree was built with.
+	 * @returns {"torn"|"replaced"|null} How the tree was let go of, or null while it stands.
+	 * @internal
+	 *
+	 * @example
+	 * slothlet._treeRetired(wrapper.____slothletInternal.epoch);
+	 */
+	_treeRetired(epoch) {
+		return typeof epoch === "number" && epoch < 0 ? (MapMethods.get(this.#retiredTrees, epoch) ?? null) : null;
 	}
 
 	/**

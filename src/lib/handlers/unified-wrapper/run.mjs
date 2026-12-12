@@ -4551,7 +4551,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// the host's change through api does, and is made on the run's as well.
 					if (host && typeof prop === "string" && !isApiNode(value) && !WeakMapMethods.has(RUN_OF_VIEW, value) && hostOfBorrowed(prop))
 						return borrowedHostProxy(slothlet, value, parts.length === 0 ? prop : parts[0]);
-					if (viewed !== value) return viewed;
+					if (viewed !== value) {
+						return viewed;
+					}
 				}
 			}
 			// A stand-in for a node not loaded yet is the run's view of it too, so what it settles with is read through the
@@ -5065,7 +5067,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (forked()) {
 					const node = treeNode();
 					if (node === null || Reflect.isExtensible(node)) return apply(shell);
-					const done = apply(node);
+					// The run's own tree node: made as the framework's own operation, so the node's traps keep it in
+					// the run's tree — never classed as the host's change through `api` (see hostChange).
+					const nodeWrapper = nodeWrapperOf(node);
+					const done = nodeWrapper !== null && inRunTree(nodeWrapper) ? asFrameworkOp(slothlet, () => apply(node)) : apply(node);
 					closed();
 					return done;
 				}
@@ -5115,7 +5120,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: op === "define"
 						? Reflect.defineProperty(target, prop, payload)
 						: Reflect.deleteProperty(target, prop);
-			if (forked()) return apply(current());
+			if (forked()) {
+				const node = current();
+				// A change the run's view makes on the run's own tree node is the run's own: made as the framework's own
+				// operation, so the node's traps keep it in the run's tree — never classed as the host's change through
+				// `api`, which reaches the instance and is made in the run's tree too (see hostChange).
+				const nodeWrapper = nodeWrapperOf(node);
+				if (nodeWrapper !== null && inRunTree(nodeWrapper)) return asFrameworkOp(slothlet, () => apply(node));
+				return apply(node);
+			}
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) return apply(real);
 			// A setter the module's object holds runs with the view as `this`, so what it writes stays in the run.

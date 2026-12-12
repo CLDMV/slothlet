@@ -206,7 +206,13 @@ export function isLazyStandIn(value) {
  * releaseStandInChanges(slothlet);
  */
 function releaseStandInChanges(slothlet) {
-	for (const holder of setValues(WeakMapMethods.get(PENDING_CHANGES, slothlet))) holder.____slothletInternal.pendingChanges = null;
+	for (const holder of setValues(WeakMapMethods.get(PENDING_CHANGES, slothlet))) {
+		holder.____slothletInternal.pendingChanges = null;
+		// The order the queue held went with it; the keys the writes landed on the wrapper carry none from here on
+		// (#1256 round 7).
+		holder.____slothletInternal.changeSeq = 0;
+		holder.____slothletInternal.keySeq = null;
+	}
 	WeakMapMethods.delete(PENDING_CHANGES, slothlet);
 	WeakMapMethods.delete(REFUSED_CHANGES, slothlet);
 }

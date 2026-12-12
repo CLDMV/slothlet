@@ -117,6 +117,14 @@ let trustedRootOwn,
 let realClass;
 
 /**
+ * The instance set of wrappers holding queued changes, taken from the waiting layer when the chain is registered
+ * (see `WrapperBase.link`), before any wrapper exists.
+ * @type {WeakMap<object, Set<object>>|null}
+ * @private
+ */
+let pendingChangesOwn = null;
+
+/**
  * The value a stand-in {@link pinnedCodeMember} made stands for, or the value itself when it is none.
  * @param {*} value - The value.
  * @returns {*} What is behind it.
@@ -494,8 +502,12 @@ function rootWrites(api) {
  */
 function treeWrites(root) {
 	const nodes = new Map();
-	const writes = { nodes, root: rootWrites(root) };
+	const queues = new Map();
+	const writes = { nodes, root: rootWrites(root), queues };
 	if (root === null || root === undefined) return writes;
+	const rootWrapper = resolveWrapper(root);
+	const rootQueue = rootWrapper?.____slothletInternal?.pendingChanges ?? null;
+	if (rootQueue !== null) MapMethods.set(queues, null, rootQueue);
 	for (let index = 0, keys = Objects.keys(root); index < keys.length; index++) {
 		const key = keys[index];
 		if (key === "slothlet" || key === "shutdown" || key === "destroy") continue;
@@ -509,6 +521,11 @@ function treeWrites(root) {
 		if (wrapper === null || wrapper.____slothletInternal?.userAssigned === true) continue;
 		const below = wrapper.___runtimeWrites?.() ?? null;
 		if (below !== null) MapMethods.set(nodes, key, below);
+		// The changes a lazy node still holds for its load go with it: the reload rebuilds the node, and the
+		// queue is what makes them once it loads again, as the writes kept beside it are (#1256). One whose
+		// load the reload raced leaves them behind, as base does (#653): the reload is what drops them.
+		const queued = wrapper.____slothletInternal?.pendingChanges ?? null;
+		if (queued !== null && !wrapper.____slothletInternal.state.inFlight) MapMethods.set(queues, key, queued);
 	}
 	return writes;
 }
@@ -534,6 +551,29 @@ function keepTreeWrites(root, writes) {
 		}
 		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 		if (wrapper !== null) wrapper.___keepRuntimeWrites?.(list[index][1]);
+	}
+	// The queued changes go back onto the nodes they were made for, in the order they were made, so a node
+	// still to load makes them once it does, as the writes kept beside them are (#1256). A node that holds
+	// none is left as it is; one the reload loaded already has none to hold.
+	const queued = writes.queues;
+	if (queued == null) return;
+	for (let index = 0, list = mapEntriesToArray(queued); index < list.length; index++) {
+		const key = list[index][0];
+		let value;
+		try {
+			value = key === null ? root : root[key];
+		} catch {
+			continue;
+		}
+		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		if (wrapper === null || wrapper.____slothletInternal == null) continue;
+		if (wrapper.____slothletInternal.state.materialized) continue;
+		wrapper.____slothletInternal.pendingChanges = list[index][1];
+		if (pendingChangesOwn != null) {
+			if (!WeakMapMethods.has(pendingChangesOwn, wrapper.____slothlet))
+				WeakMapMethods.set(pendingChangesOwn, wrapper.____slothlet, new Set());
+			SetMethods.add(WeakMapMethods.get(pendingChangesOwn, wrapper.____slothlet), wrapper);
+		}
 	}
 }
 
@@ -1375,6 +1415,7 @@ export function RootLayer(Base) {
 					realClass = registered;
 					UnifiedWrapper = registered;
 					INTRINSICS = methods.values.INTRINSICS;
+					pendingChangesOwn = methods.waiting.PENDING_CHANGES;
 					inspectLabel = methods.inspect.label;
 					inspectSafe = methods.inspect.safe;
 					inspectStable = methods.inspect.stable;
