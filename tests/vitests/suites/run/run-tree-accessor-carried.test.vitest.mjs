@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T21:07:06-08:00 (1796965626)
+ *	@Last modified time: 2026-12-11T18:42:16-08:00 (1797043336)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,11 @@
  * took the accessor for a member the node did not hold then (the run-start version leaves accessors to be read
  * live) and removed it, so the getter answered `undefined` once the copy was built — three runs deep the node
  * a getter returns read `undefined` where eager read the node.
+ *
+ * A getter the host defined (on a module's node, on a node the host gave the api, on the root) is one too: the copy,
+ * built from the modules, holds none of its own there, so it takes the accessor as it was and every read runs it, as
+ * plain JS does. Before, the copy dropped it when the instance had changed the node since the run started, and
+ * otherwise ran it once while being built and kept what it answered then.
  *
  * Fixture: `api_tests/api_test_936_borrow` (`data.lent.node` is the getter; `extra` is mounted in the runs, as
  * `run-borrow-routing` does).
@@ -93,4 +98,92 @@ describe.each(CONFIGS)("a run's tree holds an accessor a node held as the run st
 		});
 		expect(seen).toEqual(["object", "object"]);
 	});
+
+	/**
+	 * Open a run that forks its tree, letting the instance change `data` between the run's start and the fork when
+	 * `changed` is set, so the fork carries `data` from the run-start version of it.
+	 * @param {boolean} changed - Whether the instance changes `data` after the run started.
+	 * @param {Function} fn - Called with the run's view once its tree is forked.
+	 * @returns {Promise<*>} What `fn` returns.
+	 */
+	async function forked(changed, fn) {
+		let started;
+		const startedP = new Promise((resolve) => (started = resolve));
+		let release;
+		const gate = new Promise((resolve) => (release = resolve));
+		const runP = api.slothlet.context.run.self({}, async (view) => {
+			started();
+			await gate;
+			await api.slothlet.api.add("extra", EXTRA);
+			return fn(view);
+		});
+		await startedP;
+		if (changed) api.data.later = 1;
+		release();
+		return runP;
+	}
+
+	for (const changed of [false, true]) {
+		it(`a getter the host defined on a module's node reads live in a run's tree (instance changed the node after the start: ${changed})`, async () => {
+			await load();
+			await api.data;
+			// Plain JS: the getter is the host's, so every read runs it and answers what it reads now.
+			const state = { v: 1 };
+			Object.defineProperty(api.data, "hg", { get: () => state.v, configurable: true, enumerable: true });
+			const seen = await forked(changed, (view) => {
+				const first = view.data.hg;
+				state.v = 2;
+				const descriptor = Object.getOwnPropertyDescriptor(view.data, "hg");
+				return [first, view.data.hg, typeof descriptor?.get, "hg" in view.data];
+			});
+			expect(seen).toEqual([1, 2, "function", true]);
+		});
+
+		it(`a getter on a node the host gave the api reads live in a run's tree (instance changed the node after the start: ${changed})`, async () => {
+			await load();
+			const state = { v: 1 };
+			api.given = {
+				get g() {
+					return state.v;
+				}
+			};
+			let started;
+			const startedP = new Promise((resolve) => (started = resolve));
+			let release;
+			const gate = new Promise((resolve) => (release = resolve));
+			const runP = api.slothlet.context.run.self({}, async (view) => {
+				started();
+				await gate;
+				await api.slothlet.api.add("extra", EXTRA);
+				const first = view.given.g;
+				state.v = 2;
+				return [first, view.given.g];
+			});
+			await startedP;
+			if (changed) api.given.later = 1;
+			release();
+			expect(await runP).toEqual([1, 2]);
+		});
+		it(`a getter the host defined on the api root reads live in a run's tree (instance changed the root after the start: ${changed})`, async () => {
+			await load();
+			const state = { v: 1 };
+			Object.defineProperty(api, "rootGetter", { get: () => state.v, configurable: true, enumerable: true });
+			let started;
+			const startedP = new Promise((resolve) => (started = resolve));
+			let release;
+			const gate = new Promise((resolve) => (release = resolve));
+			const runP = api.slothlet.context.run.self({}, async (view) => {
+				started();
+				await gate;
+				await api.slothlet.api.add("extra", EXTRA);
+				const first = view.rootGetter;
+				state.v = 2;
+				return [first, view.rootGetter];
+			});
+			await startedP;
+			if (changed) api.laterRoot = 1;
+			release();
+			expect(await runP).toEqual([1, 2]);
+		});
+	}
 });
