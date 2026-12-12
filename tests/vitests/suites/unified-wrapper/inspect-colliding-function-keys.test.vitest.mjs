@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T23:40:55-08:00 (1797061255)
+ *	@Last modified time: 2026-12-12T02:35:36-08:00 (1797071736)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -114,20 +114,25 @@ describe.each(matrix)(
 			expect(util.inspect({ f: api.sf }, { depth: 1 })).toBe(util.inspect({ f: cf }, { depth: 1 }));
 			expect(util.inspect({ f: api.sf }, { depth: 2 })).toBe(util.inspect({ f: cf }, { depth: 2 }));
 			expect(util.inspect(api.sf, { depth: 1 })).toBe(util.inspect(cf, { depth: 1 }));
-			// The node itself as a member: the cycle is marked where plain JS marks it (#1275).
+			// The node itself as a member: the cycle is marked where plain JS marks it (#1275). The twin is the same cf —
+			// it already carries the clashing members the node carries, so only `length` moves to the self-reference.
 			Object.defineProperty(api.sf, "length", { value: api.sf, enumerable: true, configurable: true, writable: true });
-			const selfRef = plainCf();
-			Object.defineProperty(selfRef, "length", { value: selfRef, enumerable: true, configurable: true, writable: true });
-			expect(util.inspect(api.sf, { depth: null })).toBe(util.inspect(selfRef, { depth: null }));
+			Object.defineProperty(cf, "length", { value: cf, enumerable: true, configurable: true, writable: true });
+			expect(util.inspect(api.sf, { depth: null })).toBe(util.inspect(cf, { depth: null }));
 		});
 
 		it("a node with a prototype member as well as a name composes as base did", async () => {
 			api = await slothlet({ base: resolve("api_tests/api_test_inspect_callable_members"), mode, runtime, silent: true });
-			await api.pt;
-			const text = util.inspect(api.pt, { depth: null });
-			// A member named `prototype` cannot go onto the form (#1275): the label and members compose as base did,
-			// and the members' text stands beside the label, the member's name among them (#1346).
-			expect(text).toBe("[Function: pt] {\n  prototype: { p: 1 },\n  name: 'renamed'\n}");
+			await api.sf;
+			// `prototype` cannot ride the form — a function's own is non-configurable, so the member stands beside it
+			// (#1275): with it among the members the label and members compose as base did, and the `name` member
+			// stands among them instead of renaming the label (#1346). Plain JS cannot carry an enumerable `prototype`
+			// on a function, so there is no twin and the row reads the composition as the issue fixed it.
+			Object.defineProperty(api.sf, "prototype", { value: { p: 1 }, enumerable: true, configurable: true, writable: true });
+			Object.defineProperty(api.sf, "name", { value: "renamed", enumerable: true, configurable: true, writable: true });
+			expect(util.inspect(api.sf, { depth: null })).toBe(
+				"[Function: sf] {\n  name: 'renamed',\n  prototype: { p: 1 },\n  extra: { a: 1 },\n  conf: { b: 2 },\n  d: { e: [ 1, 2, 3 ] }\n}"
+			);
 		});
 	}
 );
