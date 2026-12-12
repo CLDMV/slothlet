@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T17:54:34-08:00 (1797040474)
+ *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1008,7 +1008,7 @@ export function WaitingLayer(Base) {
 						if (!entry) return null;
 						folders = entry.folders;
 					}
-					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, folders };
+					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, self: internal.selfFile, folders };
 					return MapMethods.get(folders, propChain[propChain.length - 1]) ?? null;
 				};
 				// A definition completed the way defineProperty completes one (#1249 review): the fields it
@@ -1277,15 +1277,42 @@ export function WaitingLayer(Base) {
 						// only a deletion moves a member (#1249 review); one a deletion came before the latest
 						// write of lists where the write put it — after the scan's names — and so does one beside
 						// the scan's names (#653, #1248). Nor is the file the stood-for folder composes as its own
-						// module (Rule 8, F05), whose exports are known only once it loads.
+						// module (Rule 8, F05), whose exports are known only once it loads. When the scan knows a
+						// member of the stood-for folder — a name of its own that is not the file it composes as
+						// its module — and the folder holds no self-named or `addapi` file, the folder's loaded
+						// form is the namespace of its members, never a function, so the target's own `length`
+						// and `name` — the bound function's own, which the loaded folder never lists — leave the
+						// listing (#1293). The target is open here (a closed one listed exactly above), and a
+						// change made through an open stand-in is queued, never landed on its target, but for a
+						// definition that fixes the member: the target holds a configurable `length` or `name`
+						// only as the stand-in's own, which may be left out without breaking an invariant. The
+						// reader's own member under either name lists from its queue as any written member does,
+						// and one it deleted is gone, as on the loaded folder; a fixed one stays, as the
+						// invariants require.
+						const uw_names = setToArray(entry.names);
+						let uw_scanHoldsMember = false;
+						for (let ofIndex = 0; ofIndex < uw_names.length; ofIndex++) {
+							if (uw_names[ofIndex] !== entry.sole) {
+								uw_scanHoldsMember = true;
+								break;
+							}
+						}
+						const uw_targetKeys = Reflect.ownKeys(target);
+						const uw_targetListed =
+							!uw_scanHoldsMember || entry.self === true
+								? uw_targetKeys
+								: filterList(
+										uw_targetKeys,
+										(key) => (key !== "length" && key !== "name") || !Reflect.getOwnPropertyDescriptor(target, key).configurable
+									);
 						const keys = setFrom(
 							concatLists(
-								filterList(setToArray(entry.names), (name) => {
+								filterList(uw_names, (name) => {
 									const queued = queuedMember(name);
 									return (queued === null || (!queued.deleted && !(queued.written && queued.moved))) && entry.sole !== name;
 								}),
 								filterList(queuedWrittenNames(), (name) => !SetMethods.has(entry.names, name) || queuedMember(name)?.moved),
-								Reflect.ownKeys(target)
+								uw_targetListed
 							)
 						);
 						return setToArray(keys);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T01:32:26-08:00 (1796895146)
+ *	@Last modified time: 2026-12-11T19:29:56-08:00 (1797046196)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -148,7 +148,6 @@ import {
 	listPush,
 	listSplice,
 	Map,
-	Error,
 	mapEntries,
 	mapList,
 	MapMethods,
@@ -2653,15 +2652,17 @@ class Slothlet {
 	 * @param {Array<{key: string, descriptor: object, epoch: number}>} entries - Each key, the root's descriptor for it and
 	 *   the epoch of the node it holds.
 	 * @returns {Array<[string, number]>} Each key borrowed with the epoch of its node.
+	 * @throws {SlothletError} INTERNAL_TREE_BORROW_OFF when the switch is off; INTERNAL_RUN_TREE_NOT_OWN when the run has
+	 *   no tree of its own.
 	 * @internal
 	 *
 	 * @example
 	 * slothlet._treeBorrow(record, [{ key: "data", descriptor, epoch: 0 }]);
 	 */
 	_treeBorrow(holder, entries) {
-		if (!treeBorrow.on) throw new Error("tree borrowing is off");
+		if (!treeBorrow.on) throw new this.SlothletError("INTERNAL_TREE_BORROW_OFF");
 		const values = holder.values;
-		if (values === null || values === undefined) throw new Error("the run has no tree of its own");
+		if (values === null || values === undefined) throw new this.SlothletError("INTERNAL_RUN_TREE_NOT_OWN");
 		// Lets the suite's counters (see treeBorrowCounts) find the instance from its api.
 		countTreeCopy(this, 0);
 		if (values._borrowedEpochs === null || values._borrowedEpochs === undefined) {
@@ -3333,7 +3334,19 @@ class Slothlet {
 			// A built-in the run's code was handed as itself is taken into the run's tree as it is now (#1129).
 			if (asOf !== null) takeHandedBuiltins(holder, asOf);
 			else if (holder.handedBuiltins) holder.handedBuiltins = null;
-			const next = await this.#buildCopy(view, history, kind, kept?.instanceID, seal, asOf, this.#builtinsOf(holder, view, kind, asOf));
+			// A run reading a tree another run owns (the run it was opened in): the copy takes that tree as this run read
+			// it, as of its start on it (#1281).
+			const outer = asOf === null ? this.#outerStartOf(holder, view, kind) : null;
+			const next = await this.#buildCopy(
+				view,
+				history,
+				kind,
+				kept?.instanceID,
+				seal,
+				asOf,
+				this.#builtinsOf(holder, view, kind, asOf),
+				outer
+			);
 			if (holder.torn === true) {
 				this.#retireTree(next);
 				return;
@@ -3345,8 +3358,15 @@ class Slothlet {
 			// What the run changed before it had a tree is written into the new one, as that tree's build: what a
 			// full-isolation run's `self` kept so far (it reads and writes that tree from now on, see `makeRunSelf` in
 			// handlers/unified-wrapper/run), and, for a tree copied as of the run's start, what the run's changes made on
-			// the instance since (#1129).
-			carryRunChanges(this, holder, kind, (write) => runInReloadBuild(this, { copyOf: this, next }, write), asOf !== null);
+			// the instance since (#1129) — or on the tree another run owns, for a copy carried as of the nested run's start
+			// on it, which leaves them out as well (#1281).
+			carryRunChanges(
+				this,
+				holder,
+				kind,
+				(write) => runInReloadBuild(this, { copyOf: this, next }, write),
+				asOf !== null || outer !== null
+			);
 			if (kept !== null && holder.replaced !== kept) {
 				if (holder.replaced) {
 					const left = holder.replaced;
@@ -3369,7 +3389,8 @@ class Slothlet {
 	 * The snapshot a run's first copy of its tree is built as of (see {@link Slothlet#buildCopy}): a run that changes
 	 * the tree it started on (the instance's, or a copy kept for it when the instance changed that tree) gets the tree
 	 * as it read it, as of its start, not as the instance holds it now. Null for a kept token, a rebuild, a run that
-	 * owns a tree already, and a run reading another run's tree.
+	 * owns a tree already, and a run reading another run's tree — that copy is carried as of the nested run's start on
+	 * the owner instead (see {@link Slothlet#outerStartOf}).
 	 * @param {object} holder - A run's record or a kept token.
 	 * @param {object} view - The set copied (see {@link Slothlet#viewOf}).
 	 * @param {"copy"|"reload"|"restart"} kind - What the build is.
@@ -3382,6 +3403,34 @@ class Slothlet {
 		if (snap === null || snap.closed || snap.root === null || snap.root === undefined) return null;
 		const owner = WeakMapMethods.get(this.#treeOwners, view.api);
 		return owner === undefined || owner.ns === undefined ? snap : null;
+	}
+
+	/**
+	 * What a copy of a tree another run owns is carried as of (see {@link Slothlet#buildCopy}): the run the copy is built
+	 * for is nested in the run that owns the tree, and the copy takes that tree as the nested run read it, as of its
+	 * start on the owner's clock — the versions the owner saves for the runs it has open (see `Slothlet#_runTreeSnapshot`
+	 * and the barrier in `handlers/unified-wrapper/run`). Null for anything else: a kept token, a rebuild, a run whose
+	 * copy is carried as of its own start (see {@link Slothlet#startOf}), and a run whose chain of snapshots does not
+	 * reach the owner's.
+	 * @param {object} holder - A run's record or a kept token.
+	 * @param {object} view - The set copied (see {@link Slothlet#viewOf}).
+	 * @param {"copy"|"reload"|"restart"} kind - What the build is.
+	 * @returns {{snap: object, owner: object, start: number}|null} The nested run's snapshot, the owner's, and the
+	 *   nested run's start on the owner's clock.
+	 * @private
+	 */
+	#outerStartOf(holder, view, kind) {
+		if (kind !== "copy" || holder.ns === undefined) return null;
+		const snap = holder.snap ?? null;
+		if (snap === null || snap.closed) return null;
+		const owner = WeakMapMethods.get(this.#treeOwners, view.api);
+		if (owner === undefined || owner.ns === undefined || owner.torn === true) return null;
+		const ownerSnap = owner.snap ?? null;
+		if (ownerSnap === null || ownerSnap.closed) return null;
+		for (let at = snap; at.parent !== null; at = at.parent) {
+			if (at.parent === ownerSnap) return { __proto__: null, snap, owner: ownerSnap, start: at.start };
+		}
+		return null;
 	}
 
 	/**
@@ -3550,10 +3599,12 @@ class Slothlet {
 	 *   as the run read it, as of its start (see {@link Slothlet#startOf}).
 	 * @param {object|null} [builtinsOf=asOf] - For a run's copy, the snapshot of the run whose own copies of built-ins the
 	 *   tree holds (see {@link Slothlet#builtinsOf}).
+	 * @param {{snap: object, owner: object, start: number}|null} [outer=null] - For a run's copy of a tree another run
+	 *   owns, what the copy is carried as of (see {@link Slothlet#outerStartOf}).
 	 * @returns {Promise<object>} The new set.
 	 * @private
 	 */
-	async #buildCopy(view, history, kind, loadID, seal = null, asOf = null, builtinsOf = asOf) {
+	async #buildCopy(view, history, kind, loadID, seal = null, asOf = null, builtinsOf = asOf, outer = null) {
 		const next = this.#copyOfFields(view);
 		const epoch = --this.#copyEpochs;
 		next._buildEpoch = epoch;
@@ -3579,7 +3630,8 @@ class Slothlet {
 			silent: kind === "copy",
 			bust: kind === "copy" ? null : this.#clock.now(),
 			asOf,
-			builtinsOf
+			builtinsOf,
+			outer
 		};
 		mark.seal = kind === "restart" ? Objects.freeze({ stamp: `${mark.bust}` }) : kind === "reload" ? seal : null;
 		MapMethods.set(this.#treeSets, epoch, { values: next, bust: mark.bust, seal: mark.seal });
@@ -3795,14 +3847,16 @@ class Slothlet {
 		}
 		if (kind === "copy") {
 			// What code wrote into the copied tree at runtime (`self.x = …`, a member the host set) is in the copy too.
-			// A run's first copy carries it as the run read it, as of its start (see Slothlet#startOf).
+			// A run's first copy carries it as the run read it, as of its start (see Slothlet#startOf); a copy of a tree
+			// another run owns, as of the nested run's start on it (see Slothlet#outerStartOf, #1281).
 			const asOf = mark.asOf ?? null;
 			await handlers.apiManager?.carryRuntimeMembers?.(
 				asOf?.root ?? view.api,
 				apiWithBuiltins,
 				oldHandlers.ownership,
-				asOf,
-				mark.builtinsOf ?? asOf
+				mark.outer?.snap ?? asOf,
+				mark.builtinsOf ?? asOf,
+				mark.outer ?? null
 			);
 			// Which version is the default and each version's metadata are the copied set's too.
 			handlers.versionManager?.carryState?.(oldHandlers.versionManager);

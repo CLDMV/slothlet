@@ -145,6 +145,7 @@ let trustedRootOwn,
 	isPrivateFunctionMember,
 	hostOnInstance,
 	hostChange,
+	asHostInstanceChange,
 	noteInstanceChange,
 	runNodeAtPath,
 	heldMemberDescriptor,
@@ -2362,8 +2363,10 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 		}
 		// A change made in a run that has no tree of its own yet is kept for the tree it gets later (see noteNodeChange).
 		const changed = (a, b, c, d) => {
-			const done = answer(a, b, c, d);
-			if (done && anyRunOpen()) noteNodeChange(wrapper, trap, propChain, b, c);
+			if (!anyRunOpen()) return answer(a, b, c, d);
+			// The host's change, made on the instance: code it runs acts on the instance as the change does (#1271).
+			const done = asHostInstanceChange(wrapper.____slothlet, wrapper, () => answer(a, b, c, d));
+			if (done) noteNodeChange(wrapper, trap, propChain, b, c);
 			return done;
 		};
 		wrapped[trap] = function slothlet_restartForwardingTrap(a, b, c, d) {
@@ -2410,7 +2413,8 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				(node) => Reflect[trap](node, b, c),
 				parts,
 				trap,
-				c
+				c,
+				b
 			);
 			if (noted && done !== false) noteMemberChange(mirrored, b, before, wasNoted, trap === "deleteProperty");
 			return done;
@@ -2566,6 +2570,7 @@ export function RulesLayer(Base) {
 					runAsMaker = methods.run.asMaker;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
+					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					runNodeAtPath = methods.run.nodeAtPath;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
