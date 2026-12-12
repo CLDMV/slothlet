@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:18-08:00 (1795869198)
+ *	@Last modified time: 2026-12-12T02:29:37-08:00 (1797071377)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -664,9 +664,10 @@ function hasProperFileHeader(content, ____filePath) {
 	// (.jsonc/.jsonv) — the `\*?` makes the second asterisk optional.
 	// fix-headers 2.1+ frames the fields with empty ` *` lines (its `spacing` option), so any
 	// number of empty comment lines is accepted just inside the opener and before the closer.
-	// The @Filename can be /src/, /tools/, /tests/, /api_tests/, /.configs/, or root (/)
+	// The @Filename is the path as fix-headers writes it, without a leading slash — `src/lib/errors.mjs` — so the
+	// check accepts any non-empty filename text; a file that names no file at all still fails the check (#1359).
 	const headerPattern =
-		/^\/\*\*?(?:[ \t]*\n[ \t]*\*[ \t]*(?=\n))*\s*\n\s*\*\s*@Project:\s*@cldmv\/slothlet\s*\n\s*\*\s*@Filename:\s*\/.+\n\s*\*\s*@Date:\s*.+\n\s*\*\s*@Author:\s*.+<CLDMV>\s*\n\s*\*\s*@Email:\s*<Shinrai@users\.noreply\.github\.com>\s*\n\s*\*\s*-----\s*\n\s*\*\s*@Last modified by:\s*.+<CLDMV>\s*\(.+\)\s*\n\s*\*\s*@Last modified time:\s*.+\n\s*\*\s*-----\s*\n\s*\*\s*@Copyright:\s*Copyright\s*\(c\)\s*2013-2026\s*Catalyzed Motivation Inc\.\s*All rights reserved\.\s*\n(?:[ \t]*\*[ \t]*\n)*\s*\*\//;
+		/^\/\*\*?(?:[ \t]*\n[ \t]*\*[ \t]*(?=\n))*\s*\n\s*\*\s*@Project:\s*@cldmv\/slothlet\s*\n\s*\*\s*@Filename:\s*\S.*\n\s*\*\s*@Date:\s*.+\n\s*\*\s*@Author:\s*.+<CLDMV>\s*\n\s*\*\s*@Email:\s*<Shinrai@users\.noreply\.github\.com>\s*\n\s*\*\s*-----\s*\n\s*\*\s*@Last modified by:\s*.+<CLDMV>\s*\(.+\)\s*\n\s*\*\s*@Last modified time:\s*.+\n\s*\*\s*-----\s*\n\s*\*\s*@Copyright:\s*Copyright\s*\(c\)\s*2013-2026\s*Catalyzed Motivation Inc\.\s*All rights reserved\.\s*\n(?:[ \t]*\*[ \t]*\n)*\s*\*\//;
 
 	// Strip shebang line (and any blank lines after it) so the header pattern can anchor to ^ correctly
 	const normalizedContent = content.startsWith("#!") ? content.replace(/^#![^\n]*\n\s*/, "") : content;
@@ -2180,7 +2181,7 @@ if (filesWithoutHeaders.length > 0) {
 	console.log(`   See src/slothlet.mjs for the correct header format.\n`);
 	console.log(`   Required fields:`);
 	console.log(`   - @Project: @cldmv/slothlet`);
-	console.log(`   - @Filename: /[relative-path-from-root]`);
+	console.log(`   - @Filename: [relative-path-from-root]`);
 	console.log(`   - @Date: [First commit date of file from git history] (use: git log --follow --format=%aI --reverse [file] | head -1)`);
 	console.log(`   - @Author: Nate Hyson <CLDMV>`);
 	console.log(`   - @Email: <Shinrai@users.noreply.github.com>`);
