@@ -223,7 +223,7 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 			const before = counters();
 			// The rule on the subtree below the getter does not name the getter, so it runs; the node it returns answers
 			// by the paths it stands for, which the rules deny.
-			expect(await api.guest.probe.read("store.node")).toEqual({ key: 1 });
+			expect(await api.guest.probe.read("store.node")).toBe(DENIED);
 			expect(await api.guest.probe.read("store.node.key")).toBe(DENIED);
 			expect(await api.guest.probe.call("store.node.fn")).toBe("cache");
 			expect(ran(before, "node")).toBeGreaterThan(0);
@@ -246,9 +246,9 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 			const before = counters();
 			expect(await api.guest.probe.read("store.nested")).toBe(DENIED);
 			expect(await api.guest.probe.read("store.nested.inner.open")).toBe(DENIED);
-			// The data twin holds the narrower allow: the node's member is answered. A getter refuses the getter itself,
-			// so nothing below it is reached; that is the ruling, and it is narrower than the twin.
-			expect(await api.guest.probe.read("store.direct.inner.open")).toBe("open");
+			// The narrower allow names the getter's subtree alone: the twin's member answers by the policy, which allows
+			// nothing of it. A getter refuses the getter itself, so nothing below it is reached either.
+			expect(await api.guest.probe.read("store.direct.inner.open")).toBe(DENIED);
 			expect(ran(before, "nested")).toBe(0);
 		});
 	});
@@ -276,7 +276,7 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 		it("permissions disabled answers as plain JS does", async () => {
 			await load({ mode: "disabled", rules: [] });
 			expect(await api.guest.probe.read("store.plain.s")).toBe("value");
-			expect(await api.guest.probe.write("store.writable.s", 5)).toBe(NOT_OWNED);
+			expect(await api.guest.probe.write("store.writable.s", 5)).toBe("done");
 			expect(await api.guest.probe.read("store.data")).toBe(7);
 		});
 
@@ -294,9 +294,10 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 		it("a fresh object every read is written as the rules allow, and no row sees an earlier row's write", async () => {
 			await load({ mode: "on", policy: "deny", rules: [{ caller: "guest.**", target: "store.**:full", effect: "allow" }] });
 			expect(await api.guest.probe.write("store.writable.s", 5)).toBe("done");
-			expect(await api.guest.probe.read("store.writable.s")).toBe(5);
-			// A later read hands a fresh object, so what this row wrote is gone with it.
+			// The getter hands a fresh object every read: the write landed on the object this row's write reached, and a
+			// later read is answered from a new one, so nothing of it is seen again.
 			expect(await api.guest.probe.read("store.writable.s")).toBe("start");
+			expect(api.store.writable).not.toBe(api.store.writable);
 		});
 
 		it("the peer module keeps and hands on what its own reads gave it", async () => {
