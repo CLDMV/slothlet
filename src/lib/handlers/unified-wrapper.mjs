@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T12:35:28-08:00 (1796848528)
+ *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -883,12 +883,32 @@ function nodeVersion(node, snap) {
 }
 
 /**
+ * Forwards to the Nodes layer's `originalAccessor`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @param {PropertyDescriptor} descriptor - An accessor descriptor.
+ * @returns {{get: Function|undefined, set: Function|undefined}} The original halves.
+ * @internal
+ */
+function originalAccessorOf(descriptor) {
+	return M.nodes.originalAccessor(descriptor);
+}
+
+/**
  * Forwards to the Run layer's `sameSnapshotMember`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
  */
 function sameSnapshotMember(live, held) {
 	return M.run.sameSnapshotMember(live, held);
+}
+
+/**
+ * Forwards to the Nodes layer's `reportsWritable`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function reportsWritable(wrapper, prop) {
+	return M.nodes.reportsWritable(wrapper, prop);
 }
 
 /**
@@ -1325,7 +1345,7 @@ class UnifiedWrapper extends TrapsLayer(
 	 *   anything the wrapper or its proxy target would answer for it (`session/name/` →
 	 *   `api.session.name`, `session/prototype/` → `api.session.prototype`), including before an
 	 *   unloaded lazy wrapper has loaded (#571), and is what the folder lists before it loads (#1248).
-	 * @param {Map<string, {names: Set<string>, sole: string|null, folders: Map<string, object>}>|null} [options.entryFolders=null] -
+	 * @param {Map<string, {names: Set<string>, sole: string|null, self: boolean, folders: Map<string, object>}>|null} [options.entryFolders=null] -
 	 *   The folder entries of this wrapper's folder, when the build already scanned them (#1248): each
 	 *   subdirectory's member names, the file a subfolder composes as its own module (Rule 8, F05), and
 	 *   its own folder entries the same way. What a stand-in for a member of this folder lists while it
@@ -1336,6 +1356,9 @@ class UnifiedWrapper extends TrapsLayer(
 	 *   nor generically named. Its exports are the folder's members, known only once it loads, so its
 	 *   name is not one the folder lists before the load (#1248) — though it stays in `memberNames`,
 	 *   which decides member reads, not listings (#571).
+	 * @param {boolean} [options.selfFile=false] - Whether this wrapper's folder holds a file it composes as
+	 *   itself beside its other entries: a self-named or `addapi` file. What the folder loads as is then
+	 *   known only once it loads, so it lists the function form it stands in as before the load (#1293).
 	 * @param {WeakSet<object>|null} [options.__adoptVisited=null] - Internal: one-shot cycle-guard set
 	 *   threaded through the eager child-adoption recursion so a self-referential value cannot recurse
 	 *   forever (#330). Set only on nested wrappers built during a single adopt traversal; null for a
@@ -1376,6 +1399,7 @@ class UnifiedWrapper extends TrapsLayer(
 			memberNames = null,
 			entryFolders = null,
 			soleEntry = null,
+			selfFile = false,
 			// One-shot cycle-guard set threaded through the eager child-adoption recursion so a
 			// self-referential value cannot recurse forever (#330). Set only on nested wrappers
 			// built during a single adopt traversal; null for a normal (root / reload) construction.
@@ -1455,6 +1479,8 @@ class UnifiedWrapper extends TrapsLayer(
 		// The file the folder composes as its own module (Rule 8, F05), whose name the folder does not
 		// list before it loads (#1248); null when it composes none this way.
 		internal.soleEntry = soleEntry ?? null;
+		// Whether the folder holds a self-named or `addapi` file (#1293): what it loads as is known only once it loads.
+		internal.selfFile = selfFile === true;
 		// Cycle-guard set for this adopt traversal (see the constructor's __adoptVisited note, #330).
 		internal.adoptVisited = __adoptVisited;
 		// Propagated to getTrap-created descendants so a whole wrap-on-set subtree adopts lazily (#329).
@@ -2165,7 +2191,8 @@ export function internals(consumer) {
 					return UnifiedWrapper;
 				},
 				resolveWrapper,
-				noteRootFile
+				noteRootFile,
+				frameworkWrite
 			};
 		case "lib/handlers/api-manager":
 			return {
@@ -2195,7 +2222,9 @@ export function internals(consumer) {
 				keepTreeWrites,
 				nodeVersion,
 				sameSnapshotMember,
-				builtinBehind
+				builtinBehind,
+				reportsWritable,
+				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/event-manager":
 			return {

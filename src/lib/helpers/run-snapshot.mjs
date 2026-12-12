@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T05:17:20-08:00 (1796476640)
+ *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -480,6 +480,8 @@ class RunSnapshot extends Domain {
 		this.copyList = [];
 		/** Promise a call handed the run → the promise the run is handed (see {@link handOutSettled}). */
 		this.promises = new WeakMap();
+		/** An object the run's code handed a call as itself → true: the run holds it as itself (see {@link noteHandedIn}). */
+		this.handedIn = new WeakMap();
 		this.closed = false;
 		openSnapshots++;
 		// What the run it was opened in holds in its own copies is saved now, as of this run's start: the outer run changes
@@ -525,6 +527,7 @@ export function closeRunSnapshot(snap) {
 	snap.builtins = new WeakMap();
 	snap.copyList = [];
 	snap.promises = new WeakMap();
+	snap.handedIn = new WeakMap();
 	// The tree the run started on is read through no more once it is closed, and its copies and views reach it (a copy
 	// is keyed to the snapshot that made it, a view reads through it): dropped, so a copy or view something kept holds
 	// does not keep the tree — and with it the instance — alive (#981).
@@ -1507,6 +1510,34 @@ export function ownCopy(snap, raw) {
 }
 
 /**
+ * Note the objects the run's code hands a call as themselves (its arguments): what the call keeps or returns of them is
+ * handed back to the run as itself (see {@link handOutRaw}), as plain JavaScript hands back what it was given.
+ * @param {RunSnapshot|null} snap - The run.
+ * @param {ArrayLike<*>|null|undefined} args - The arguments as the run's code handed them.
+ * @returns {void}
+ * @internal
+ */
+export function noteHandedIn(snap, args) {
+	if (snap === null || snap === undefined || snap.closed || args === null || args === undefined) return;
+	for (let index = 0; index < args.length; index++) {
+		const value = args[index];
+		if (value !== null && typeof value === "object" && !isProxy(value)) WeakMapMethods.set(snap.handedIn, value, true);
+	}
+}
+
+/**
+ * Whether the run, or a run it was opened in, handed `value` to a call as itself (see {@link noteHandedIn}).
+ * @param {RunSnapshot} snap - The run.
+ * @param {object} value - The object.
+ * @returns {boolean} True when it did.
+ * @private
+ */
+function handedInBy(snap, value) {
+	for (let run = snap; run !== null; run = run.parent) if (WeakMapMethods.has(run.handedIn, value)) return true;
+	return false;
+}
+
+/**
  * What a run hands out for a raw value it read (not a node of the tree): a shared live object as itself, a built-in as
  * the run's own copy of it, any other object as the run's view of it, read as of the run's start.
  * @param {RunSnapshot|null} snap - The run.
@@ -1516,6 +1547,9 @@ export function ownCopy(snap, raw) {
  */
 export function handOutRaw(snap, value) {
 	if (snap === null || snap.closed || value === null || typeof value !== "object") return value;
+	// An object the run's code handed a call is the run's as itself: a call that keeps or returns it hands it back as it
+	// was given (`echo(x) === x`, `box(x).x === x`), as plain JavaScript does.
+	if (handedInBy(snap, value)) return value;
 	const known = WeakMapMethods.get(RAW_VIEWS, value);
 	if (known !== undefined) {
 		if (known.snap === snap) return value;
@@ -1860,12 +1894,19 @@ export function viewOf(snap, raw) {
 	};
 	view = new NativeProxy(shell, {
 		__proto__: null,
-		get: (_t, prop) => {
-			const value = Reflect.get(rawContent(snap, raw), prop, view);
+		get: (_t, prop, receiver) => {
+			// A read made on an object that inherits from the view runs a getter with that object as `this`, and the
+			// object itself comes back as it is (#1278).
+			const on = receiver === view ? view : receiver;
+			const value = Reflect.get(rawContent(snap, raw), prop, on);
+			if (on !== view && value === receiver) return value;
 			if (hidden && typeof value === "function") return privateMethod(view, raw, value);
 			return handOutRaw(snap, value);
 		},
-		set: (_t, prop, value) => {
+		set: (_t, prop, value, receiver) => {
+			// A write made on an object that inherits from the view lands on that object, as on the object the view reads
+			// (#1278): the run's copy is not written, so none is made.
+			if (receiver !== view) return Reflect.set(rawContent(snap, raw), prop, value, receiver);
 			const copy = ownCopy(snap, raw);
 			const written = Reflect.set(copy, prop, unwrapFor(snap, value));
 			// A closed shell answers the copy's members: the write is brought onto it, so its answers stay in step.
