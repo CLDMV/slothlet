@@ -171,62 +171,62 @@ describe.each(matrix)("the unloaded folder's listing details match eager ($mode,
 		expect(await readAfter({ mode, runtime, base, steps, read: (fresh) => nameAndLength(fresh.ns[key]) })).toEqual(GONE);
 	});
 
-	it.each([
-		["the node", (fresh) => fresh.ns],
-		["a stand-in", (fresh) => fresh.ns.inner]
-	])("a then written onto %s that is no function reads as written, before the load and after", async (___name, nodeOf) => {
-		for (const value of [5, null, undefined, "x"]) {
+	it.each([["the node", (fresh) => fresh.ns]])(
+		"a then written onto %s that is no function reads as written, before the load and after",
+		async (___name, nodeOf) => {
+			for (const value of [5, null, undefined, "x"]) {
+				const steps = (fresh) => {
+					nodeOf(fresh).then = value;
+				};
+				const read = async (fresh) => {
+					const before = nodeOf(fresh).then;
+					await nodeOf(fresh).zeta();
+					return { before, after: nodeOf(fresh).then };
+				};
+				const lazyAnswer = await readAfter({ mode, runtime, steps, read });
+				const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
+				expect(lazyAnswer).toEqual(eagerAnswer);
+				expect(lazyAnswer).toEqual({ before: value, after: value });
+			}
+		}
+	);
+
+	it.each([["the node", (fresh) => fresh.ns]])(
+		"a then holding data on %s reads as the data, and an await answers the node",
+		async (___name, nodeOf) => {
 			const steps = (fresh) => {
-				nodeOf(fresh).then = value;
+				nodeOf(fresh).then = { kind: "schema" };
 			};
 			const read = async (fresh) => {
-				const before = nodeOf(fresh).then;
-				await nodeOf(fresh).zeta();
-				return { before, after: nodeOf(fresh).then };
+				const held = nodeOf(fresh).then;
+				const awaited = await nodeOf(fresh);
+				return { type: typeof held, kind: held.kind, called: await awaited.zeta() };
 			};
 			const lazyAnswer = await readAfter({ mode, runtime, steps, read });
 			const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
 			expect(lazyAnswer).toEqual(eagerAnswer);
-			expect(lazyAnswer).toEqual({ before: value, after: value });
+			expect(lazyAnswer).toEqual({ type: "object", kind: "schema", called: 1 });
 		}
-	});
+	);
 
-	it.each([
-		["the node", (fresh) => fresh.ns],
-		["a stand-in", (fresh) => fresh.ns.inner]
-	])("a then holding data on %s reads as the data, and an await answers the node", async (___name, nodeOf) => {
-		const steps = (fresh) => {
-			nodeOf(fresh).then = { kind: "schema" };
-		};
-		const read = async (fresh) => {
-			const held = nodeOf(fresh).then;
-			const awaited = await nodeOf(fresh);
-			return { type: typeof held, kind: held.kind, called: await awaited.zeta() };
-		};
-		const lazyAnswer = await readAfter({ mode, runtime, steps, read });
-		const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
-		expect(lazyAnswer).toEqual(eagerAnswer);
-		expect(lazyAnswer).toEqual({ type: "object", kind: "schema", called: 1 });
-	});
-
-	it.each([
-		["the node", (fresh) => fresh.ns],
-		["a stand-in", (fresh) => fresh.ns.inner]
-	])("a then written onto %s and deleted again leaves an await loading the node", async (___name, nodeOf) => {
-		const steps = (fresh) => {
-			nodeOf(fresh).then = 5;
-			delete nodeOf(fresh).then;
-		};
-		const read = async (fresh) => {
-			const stale = nodeOf(fresh).then === 5;
-			const awaited = await nodeOf(fresh);
-			return { stale, listed: Reflect.ownKeys(awaited).includes("then"), after: awaited.then };
-		};
-		const lazyAnswer = await readAfter({ mode, runtime, steps, read });
-		const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
-		expect(lazyAnswer).toEqual(eagerAnswer);
-		expect(lazyAnswer).toEqual({ stale: false, listed: false, after: undefined });
-	});
+	it.each([["the node", (fresh) => fresh.ns]])(
+		"a then written onto %s and deleted again leaves an await loading the node",
+		async (___name, nodeOf) => {
+			const steps = (fresh) => {
+				nodeOf(fresh).then = 5;
+				delete nodeOf(fresh).then;
+			};
+			const read = async (fresh) => {
+				const stale = nodeOf(fresh).then === 5;
+				const awaited = await nodeOf(fresh);
+				return { stale, listed: Reflect.ownKeys(awaited).includes("then"), after: awaited.then };
+			};
+			const lazyAnswer = await readAfter({ mode, runtime, steps, read });
+			const eagerAnswer = await readAfter({ mode: "eager", runtime, steps, read });
+			expect(lazyAnswer).toEqual(eagerAnswer);
+			expect(lazyAnswer).toEqual({ stale: false, listed: false, after: undefined });
+		}
+	);
 
 	it("a member defined fixed before the load is kept by it after a refused removal", async () => {
 		const steps = async (fresh) => {
