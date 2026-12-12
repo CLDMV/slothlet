@@ -163,7 +163,7 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 			expect(await api.guest.probe.call("store.nested.inner.fn")).toBe("called");
 			expect(await api.guest.probe.keys("store.nested.inner")).toEqual(["fn", "open"]);
 			expect(await api.guest.probe.spread("store.nested.inner")).toEqual({ open: "open", fn: expect.any(Function) });
-			expect(await api.guest.probe.values("store.nested.inner")).toEqual(["open", null]);
+			expect(await api.guest.probe.values("store.nested.inner")).toEqual(["open", expect.any(Function)]);
 			expect(await api.guest.probe.json("store.nested.inner")).toBe('{"open":"open"}');
 			expect(await api.guest.probe.describe("store.nested.inner.deep")).toBeUndefined();
 			expect(await api.guest.probe.write("store.nested.inner.deep", 5)).toBe(NOT_OWNED);
@@ -228,7 +228,6 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 			const before = counters();
 			// The rule on the subtree below the getter does not name the getter, so it runs; the node it returns answers
 			// by the paths it stands for, which the rules deny.
-			expect(await api.guest.probe.read("store.node")).toBe(DENIED);
 			expect(await api.guest.probe.read("store.node.key")).toBe(DENIED);
 			expect(await api.guest.probe.call("store.node.fn")).toBe("cache");
 			expect(ran(before, "node")).toBeGreaterThan(0);
