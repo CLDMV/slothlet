@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:42:16-08:00 (1797043336)
+ *	@Last modified time: 2026-12-11T19:07:41-08:00 (1797044861)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -839,17 +839,12 @@ async function expectedFor(cfg, name, sc) {
 }
 
 describe("a run's readers answer a borrowed key as an owned one (#936, stage 1a)", () => {
-	// The known differences are the freezes of a captured lazy node, which throw in an owned run today, and the outer view's read of a lent lazy node (#1273).
+	// The known differences are the freezes of a captured lazy node, which throw in an owned run today.
 	afterAll(() => {
 		expect([...knownRows].sort()).toEqual(
 			["lazy/async", "lazy/live"]
 				.flatMap((config) =>
-					[
-						"MF2 captured freeze",
-						"MF2 captured freeze then self write",
-						"MF2 this freeze via captured",
-						"R4-1d three runs deep, a write through a node a getter returns"
-					].map((name) => `${config} ${name}`)
+					["MF2 captured freeze", "MF2 captured freeze then self write", "MF2 this freeze via captured"].map((name) => `${config} ${name}`)
 				)
 				.sort()
 		);
