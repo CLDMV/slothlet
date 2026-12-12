@@ -1956,6 +1956,7 @@ export function TrapsLayer(Base) {
 						// stays non-thenable, so awaits on settled values remain pass-throughs rather than
 						// re-entrant loads.
 						if (
+							!holdsWrittenThen() &&
 							wrapperInternal.mode === "lazy" &&
 							(!wrapperInternal.state.materialized ||
 								((nodePrimitive(wrapper) !== NO_NODE_PRIMITIVE || wrapper.___holdsNullish()) && !hasOwn(wrapper, "then")))
@@ -3405,6 +3406,18 @@ export function TrapsLayer(Base) {
 				const unlistedByQueue = (prop) => lastQueuedChange(prop)?.op === "deleteProperty";
 
 				/**
+				 * Whether a node still to load holds a `then` written onto it that is no function (#1260). It reads as
+				 * written, as on the loaded node and any object, so the node is not awaitable until the member is removed.
+				 * @returns {boolean} True when the node answers `then` with the member.
+				 * @private
+				 */
+				const holdsWrittenThen = () => {
+					if (wrapper.____slothletInternal.state.materialized || unlistedByQueue("then")) return false;
+					const held = Objects.getOwnPropertyDescriptor(wrapper, "then");
+					return held !== undefined && typeof held.value !== "function";
+				};
+
+				/**
 				 * Whether a removal of the member is queued for the load at all, last or not (#1249 review): a
 				 * write or definition that lands while one is does not take it off silently — it notes the
 				 * member as one a deletion came before, so the listing knows the member moved to where the
@@ -3683,8 +3696,14 @@ export function TrapsLayer(Base) {
 					// own keys of the target are exempt (proxy invariant) — see ownKeysTrap.
 					let ownDesc = Objects.getOwnPropertyDescriptor(target, prop);
 					// A lazy folder that loaded as a namespace has no `length` or `name` of a function, as the eager node has none:
-					// its function target's own only stood in while it loaded.
-					if (ownDesc?.configurable && (prop === "length" || prop === "name") && wrapper.___loadedAsNamespace()) ownDesc = undefined;
+					// its function target's own only stood in while it loaded. Nor has a folder still to load one whose removal is queued
+					// (#1260), as ownKeys lists neither; the engine's check of a definition still sees what the target holds.
+					if (
+						ownDesc?.configurable &&
+						(prop === "length" || prop === "name") &&
+						(wrapper.___loadedAsNamespace() || (!engineCheck && unlistedByQueue(prop)))
+					)
+						ownDesc = undefined;
 					if (redact && (!ownDesc || ownDesc.configurable) && isReadRedacted(wrapper, prop, kept, access)) {
 						return undefined;
 					}
@@ -3991,12 +4010,12 @@ export function TrapsLayer(Base) {
 					// an invariant. A folder that holds a self-named or `addapi` file, a folder whose every scanned
 					// name is the file it composes as its own module (Rule 8) or that has none, and a leaf keep the
 					// function form: what they load as is not known until they load, and the loaded node may list
-					// them (a function's own keys, #1230).
+					// them (a function's own keys, #1230), but for one whose removal is queued for the load (#1260).
 					const uw_loadsAsNamespace = uw_scanHoldsMember && !wrapper.____slothletInternal.selfFile;
 					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace() && !uw_loadsAsNamespace;
 					if (uw_listsAsFunction) {
-						SetMethods.add(keys, "length");
-						SetMethods.add(keys, "name");
+						if (!unlistedByQueue("length")) SetMethods.add(keys, "length");
+						if (!unlistedByQueue("name")) SetMethods.add(keys, "name");
 					}
 
 					// Add all target keys (wrapper or function), checking configurability: non-configurable properties (required by
