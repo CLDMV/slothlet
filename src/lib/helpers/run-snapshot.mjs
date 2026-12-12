@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
+ *	@Last modified time: 2026-12-11T21:20:00-08:00 (1797052800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -535,6 +535,57 @@ export function closeRunSnapshot(snap) {
 }
 
 /**
+ * The tick a change is made as of, while one made earlier is put through now (see {@link asOfTick}).
+ * @type {{domain: Domain, tick: number}|null}
+ * @private
+ */
+let dated = null;
+
+/**
+ * The tick a domain's clock is at: what a change queued now is made as of once it is put through (see {@link asOfTick}).
+ * @param {Domain|null} domain - The domain.
+ * @returns {number} The tick (0 while no run was ever opened on it).
+ * @internal
+ */
+export function tickOf(domain) {
+	return domain === null ? 0 : domain.clock;
+}
+
+/**
+ * Put a change made at an earlier tick through now: what it saves is saved for the runs that had started by that tick,
+ * and the runs that started after it read the change, as if it had been put through then.
+ * @template T
+ * @param {Domain|null} domain - The domain the change belongs to.
+ * @param {number} tick - The tick it was made at (see {@link tickOf}).
+ * @param {function(): T} change - Puts it through.
+ * @returns {T} What it returns.
+ * @internal
+ */
+export function asOfTick(domain, tick, change) {
+	if (domain === null) return change();
+	const outer = dated;
+	dated = { __proto__: null, domain, tick };
+	try {
+		return change();
+	} finally {
+		dated = outer;
+	}
+}
+
+/**
+ * The newest open start on a domain that had started by a tick, or 0 for none.
+ * @param {Domain|null} domain - The domain.
+ * @param {number} tick - The tick.
+ * @returns {number} The start.
+ * @internal
+ */
+export function newestStartBy(domain, tick) {
+	if (domain === null || domain.live === 0) return 0;
+	const after = lowerBound(domain.sorted, tick + 1);
+	return after === 0 ? 0 : domain.sorted[after - 1];
+}
+
+/**
  * Save `subject` as it is before its domain changes it, for the runs that started since it last changed (the barrier).
  * Does nothing while no run is open, or when the content it has now is already saved for every open run.
  * @param {Domain|null} domain - The domain that owns it.
@@ -546,17 +597,19 @@ export function closeRunSnapshot(snap) {
 export function beforeChange(domain, subject, capture) {
 	if (domain === null || domain.live === 0) return false;
 	const stamp = WeakMapMethods.get(domain.stamps, subject) ?? 0;
-	if (stamp >= domain.newest) return false;
+	const back = dated !== null && dated.domain === domain;
+	const now = back ? dated.tick : domain.clock;
+	if (stamp >= (back ? newestStartBy(domain, now) : domain.newest)) return false;
 	let list = WeakMapMethods.get(domain.versions, subject);
 	// Its versions hold the ones an open run reads, and ones no open run reads any more until they are cleared out here.
 	if (list === undefined) {
 		list = [];
 		WeakMapMethods.set(domain.versions, subject, list);
 	} else prune(list);
-	const version = { __proto__: null, from: stamp, to: domain.clock, content: capture(subject), group: null };
+	const version = { __proto__: null, from: stamp, to: now, content: capture(subject), group: null };
 	listPush(list, version);
 	keep(domain, version);
-	WeakMapMethods.set(domain.stamps, subject, domain.clock);
+	WeakMapMethods.set(domain.stamps, subject, now);
 	return true;
 }
 

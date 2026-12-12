@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:30:00-08:00 (1797046200)
+ *	@Last modified time: 2026-12-11T21:20:00-08:00 (1797052800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -76,7 +76,7 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { pinToCurrentCaller } from "#helpers/caller-pinning";
-import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-snapshot";
+import { anyRunOpen, builtinCopy, builtinKind, handOutRaw, tickOf } from "#helpers/run-snapshot";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
@@ -96,6 +96,7 @@ let trustedRootOwn,
 	runningRecord,
 	asFrameworkOp,
 	inRunTree,
+	changeDomain,
 	checkpointHandout,
 	STAND_INS,
 	viewsShared,
@@ -121,6 +122,7 @@ let trustedRootOwn,
 	isFixedReadOnly,
 	STAND_IN_UNLOADED,
 	NOT_QUEUED,
+	reportsWritable,
 	STAND_IN_OWN_READS,
 	withRestartForwarding,
 	inspectSafe,
@@ -688,7 +690,7 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 			// The change keeps its place in the order it was made in (#1132): what it waits for goes with it, so a change
 			// that was waiting for a call still does at the node it lands on. One made now, not off the queue, carries no
 			// `after` and is placed by the queue it lands on.
-			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload, after: change.after });
+			nodeWrapper.___queueStandInChange({ chain: [], op, prop, payload, after: change.after, tick: change.tick });
 			// A write or definition a queued removal of the member came before lists the member where it put it —
 			// after the scan's members — as the replay of the queue leaves it on the loaded folder (#1249 review),
 			// where the node's own traps note it for one that lands at once (see the set and define traps).
@@ -797,6 +799,7 @@ export function WaitingLayer(Base) {
 					nodeBehind = methods.node.behind;
 					STAND_IN_UNLOADED = methods.nodes.STAND_IN_UNLOADED;
 					NOT_QUEUED = methods.nodes.NOT_QUEUED;
+					reportsWritable = methods.nodes.reportsWritable;
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
@@ -812,6 +815,7 @@ export function WaitingLayer(Base) {
 					runningRecord = methods.run.runningRecord;
 					asFrameworkOp = methods.run.asFrameworkOp;
 					inRunTree = methods.run.inRunTree;
+					changeDomain = methods.run.changeDomain;
 					takeRunWrite = methods.run.takeRunWrite;
 					hasOwn = methods.has.own;
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
@@ -2893,6 +2897,9 @@ export function WaitingLayer(Base) {
 						if (isFrameworkReservedKey(key)) continue;
 						const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
 						if (descriptor === undefined) continue;
+						// The wrapper's store keeps a member read-only whether or not the node takes a write for it: the shadow
+						// holds it as the node reports it.
+						if ("value" in descriptor && descriptor.configurable) descriptor.writable = reportsWritable(wrapper, key);
 						listPush(events, { seq: MapMethods.get(keySeq, key) ?? -1, landed: true, key, descriptor });
 					}
 				}
@@ -2933,9 +2940,10 @@ export function WaitingLayer(Base) {
 			 * what the load will leave, as eager mode answers at once whatever reader queued the change (#1256
 			 * review).
 			 * @param {string|symbol} prop - The member.
-			 * @param {{all?: boolean, held?: boolean}} [options] - `all` folds every reader's changes, not the calling
-			 *   reader's own; `held` hands an object- or function-valued member out as a node of its own, made once for
-			 *   the change that holds it (#543).
+			 * @param {{all?: boolean, held?: boolean, touched?: boolean}} [options] - `all` folds every reader's changes,
+			 *   not the calling reader's own; `held` hands an object- or function-valued member out as a node of its own,
+			 *   made once for the change that holds it (#543); `touched` answers only a member a change touched, not one
+			 *   the scan alone holds.
 			 * @returns {*} The member's descriptor as the queue leaves it — `undefined` when the queue leaves it gone,
 			 *   and `NOT_QUEUED` when the reader queued nothing for it, so the trap answers as it would without a queue.
 			 * @private
@@ -2956,6 +2964,7 @@ export function WaitingLayer(Base) {
 				// A member the shadow neither holds nor had a change of its reader's touch is none of the queue's,
 				// as before the shadow: the trap answers it below, as it would without a queue (#1256 review).
 				if (!Objects.hasOwn(view.shadow, prop) && !SetMethods.has(view.touched, prop)) return NOT_QUEUED;
+				if (options.touched && !SetMethods.has(view.touched, prop)) return NOT_QUEUED;
 				const seen = Reflect.getOwnPropertyDescriptor(view.shadow, prop);
 				if (seen === undefined) return undefined;
 				if (options.held && MapMethods.get(view.held, prop)) {
@@ -3040,6 +3049,9 @@ export function WaitingLayer(Base) {
 				const seq = wrapper.____slothletInternal.changeSeq ?? 0;
 				wrapper.____slothletInternal.changeSeq = seq + 1;
 				captured.seq = seq;
+				// The runs that start from here on read the change, and the ones started before it do not, whenever the load
+				// makes it: one moving down from another queue keeps the tick it was made at.
+				captured.tick = change.tick ?? tickOf(changeDomain(wrapper));
 				// A replayed change that moves down to a node further down keeps the nodes it was queued on before.
 				if (replayHolders) captured.holders = replayHolders;
 				// A change made while calls through stand-ins of unloaded nodes are still waiting applies once they have
@@ -3081,6 +3093,7 @@ export function WaitingLayer(Base) {
 				internal.changeSeq = seq + 1;
 				if (internal.keySeq === null || internal.keySeq === undefined) internal.keySeq = new Map();
 				MapMethods.set(internal.keySeq, prop, seq);
+				(internal.keyTicks ??= [])[seq] = tickOf(changeDomain(this));
 			}
 
 			/**

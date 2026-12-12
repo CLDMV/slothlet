@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:30:00-08:00 (1797046200)
+ *	@Last modified time: 2026-12-11T21:20:00-08:00 (1797052800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -59,7 +59,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { anyRunOpen, domainOf, runsOpen, beforeChange } from "#helpers/run-snapshot";
+import { anyRunOpen, asOfTick, beforeChange, domainOf, newestStartBy, runsOpen } from "#helpers/run-snapshot";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { setValues } from "#helpers/intrinsics";
@@ -82,6 +82,8 @@ let trustedRootOwn,
 	isErrorValue,
 	dataKind,
 	snapshotBarrier,
+	inRunTree,
+	changeDomain,
 	PENDING_CHANGES,
 	dropRefusedChanges,
 	ASSIGNED_DATA,
@@ -383,7 +385,8 @@ function replayStandInChanges(wrapper, generation) {
 			if (provided != null && SetMethods.has(provided, key) && !moved) continue;
 			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
 			if (descriptor === undefined || !descriptor.configurable) continue;
-			listPush(events, { seq: MapMethods.get(keySeq, key) ?? -1, landed: true, prop: key, descriptor });
+			const seq = MapMethods.get(keySeq, key) ?? -1;
+			listPush(events, { seq, landed: true, prop: key, descriptor, tick: internal.keyTicks?.[seq] ?? 0 });
 			Reflect.deleteProperty(wrapper, key);
 		}
 	}
@@ -418,10 +421,21 @@ function replayStandInChanges(wrapper, generation) {
 			changeIndex++;
 		}
 	}
+	// Each is made as of the tick it was made at: a run that had started by then reads the node without it, and one that
+	// started after reads it, as both read a loaded node's changes.
+	const domain = changeDomain(wrapper);
+	let saved = 0;
 	for (let i = 0; i < ordered.length; i++) {
 		const event = ordered[i];
-		if (event.landed) Reflect.defineProperty(wrapper, event.prop, event.descriptor);
-		else wrapper.___makeQueuedChange(event, generation);
+		asOfTick(domain, event.tick, () => {
+			const readers = newestStartBy(domain, event.tick);
+			if (readers > saved) {
+				saved = readers;
+				checkpointLoaded(wrapper, domain);
+			}
+			if (event.landed) Reflect.defineProperty(wrapper, event.prop, event.descriptor);
+			else wrapper.___makeQueuedChange(event, generation);
+		});
 	}
 	// The node has loaded: its keys are in their places, and the sequence starts over for what it takes from here.
 	internal.changeSeq = 0;
@@ -430,15 +444,15 @@ function replayStandInChanges(wrapper, generation) {
 
 /**
  * Save a lazy node that has just loaded, and every node and built-in below it, for the runs open (see
- * `helpers/run-snapshot`): a change made through a stand-in for it while it loaded, which is made once it has, then
- * does not reach a run that started before the change.
+ * `helpers/run-snapshot`): what the module's code or the instance changes in it from here does not reach them, and a
+ * change made while it had not loaded does not reach a run that started before the change.
  * @param {UnifiedWrapper} wrapper - The node that loaded.
+ * @param {object|null} [domain] - The domain to save it for (the instance's when left out).
  * @returns {void}
  * @private
  */
-function checkpointLoaded(wrapper) {
+function checkpointLoaded(wrapper, domain = domainOf(wrapper.____slothlet)) {
 	const slothlet = wrapper.____slothlet;
-	const domain = domainOf(slothlet);
 	if (!runsOpen(domain)) return;
 	const seen = new Set();
 	const walk = (node) => {
@@ -529,6 +543,8 @@ export function MaterializeLayer(Base) {
 					withRestartForwarding = methods.rules.withRestartForwarding;
 					fillPrototype = methods.run.fillPrototype;
 					snapshotBarrier = methods.run.snapshotBarrier;
+					inRunTree = methods.run.inRunTree;
+					changeDomain = methods.run.changeDomain;
 					hasOwn = methods.has.own;
 					permissionsOn = methods.views.permissionsOn;
 					membrane = methods.membrane.membrane;
@@ -1559,10 +1575,12 @@ export function MaterializeLayer(Base) {
 								this.___keepRuntimeWrites(keptWrites);
 								// Notify Slothlet that this lazy wrapper has materialized (counted once, #588).
 								this.___trackLazyLoad("loaded");
-								// A run open now reads the node as it loaded: saved before the changes made through stand-ins for it are made.
-								if (anyRunOpen()) checkpointLoaded(this);
+								// The instance's runs read a node of a run's own tree as its module left it.
+								if (anyRunOpen() && inRunTree(this)) checkpointLoaded(this);
 								// Changes made through stand-ins for it while it loaded, now that it has (#653).
 								replayStandInChanges(this, changeGeneration);
+								// A run open now reads the node as it loaded, with the changes made before the run started.
+								if (anyRunOpen() && !inRunTree(this)) checkpointLoaded(this);
 
 								if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
 									this.____slothlet.debug("wrapper", {

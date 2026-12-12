@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:57:33-08:00 (1797047853)
+ *	@Last modified time: 2026-12-11T21:20:00-08:00 (1797052800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1084,7 +1084,14 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	// The members the write meets are the loaded node's, as a read through the receiver meets them.
 	if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
 	if (!Arrays.isArray(target) && isFixedReadOnly(target, prop)) return false;
-	const own = Objects.getOwnPropertyDescriptor(wrapper, prop);
+	let own = Objects.getOwnPropertyDescriptor(wrapper, prop);
+	// A definition made before the load waits in the node's queue, not on the wrapper (#1256): the member the write meets
+	// is the one the queue leaves, as the loaded node holds it.
+	const queued = wrapper.___queuedMemberView(prop, { all: true });
+	if (queued !== NOT_QUEUED) {
+		if (queued !== undefined && "value" in queued && queued.writable !== true) return false;
+		own = queued;
+	}
 	if (own !== undefined && !("value" in own)) {
 		if (typeof own.set !== "function") return false;
 		FunctionMethods.call(own.set, receiver, value);
@@ -1931,21 +1938,21 @@ export function TrapsLayer(Base) {
 					// as nothing. An object or function the queue leaves the member holding reads as the loaded node's
 					// member does, a node of its own made once for the change that holds it; the node is not kept
 					// on the wrapper, so a reader that queued nothing still answers the scan's stand-in.
-					if (
-						!isInternalProp &&
-						wrapperInternal.mode === "lazy" &&
-						!wrapperInternal.state.materialized &&
-						prop !== "then" &&
-						!SetMethods.has(WRAPPER_ANSWERED_PROPS, prop)
-					) {
-						const queued = wrapper.___queuedMemberView(prop, { held: true });
-						if (queued !== NOT_QUEUED) {
+					if (!isInternalProp && wrapperInternal.mode === "lazy" && !wrapperInternal.state.materialized && prop !== "then") {
+						// A name the wrapper answers for itself (`length`, `prototype`, …) reads from the queue only while the
+						// queue leaves the node holding a member by it: gone, it is the wrapper's own to answer, as it is on
+						// the loaded node.
+						const answered = SetMethods.has(WRAPPER_ANSWERED_PROPS, prop);
+						const queued = wrapper.___queuedMemberView(prop, { held: true, touched: answered });
+						if (queued !== NOT_QUEUED && !(answered && queued === undefined)) {
 							if (queued === undefined) return undefined;
 							if ("get" in queued || "set" in queued) {
 								// An accessor the queue leaves the member as: the loaded node's read runs its getter, as
 								// a read of the member does (#597). One without a getter reads as nothing, as it does
 								// on the loaded node.
-								const gotten = queued.get !== undefined ? Reflect.apply(queued.get, wrapperInternal.proxy, []) : undefined;
+								// A read handed a receiver of its own (#1278) runs it on that receiver.
+								const on = receiverIsForeign(wrapper, ____receiver) ? ____receiver : wrapperInternal.proxy;
+								const gotten = queued.get !== undefined ? Reflect.apply(queued.get, on, []) : undefined;
 								enforceReadGate(wrapper, prop, gotten, kept, access);
 								return gotten;
 							}
@@ -3798,9 +3805,16 @@ export function TrapsLayer(Base) {
 					// (`tool/name/`) is described as the member, as the get trap reads it (#571). A symbol member
 					// the node holds is the same: its target's own is the framework's inspect hook (#1285), which
 					// the member's description replaces whenever the value holds a hook of its own.
+					// So is one a change queued for the load leaves the node holding, or without: it is described from the queue
+					// below (#1256).
 					if (
 						ownDesc &&
-						!(ownDesc.configurable && (hasOwnMember(wrapper, prop) || (typeof prop === "symbol" && wrapper.___hasOwnSymbolMember(prop))))
+						!(
+							ownDesc.configurable &&
+							(hasOwnMember(wrapper, prop) ||
+								(typeof prop === "symbol" && wrapper.___hasOwnSymbolMember(prop)) ||
+								wrapper.___queuedMemberView(prop, { touched: true }) !== NOT_QUEUED)
+						)
 					) {
 						// The function's own `length` is described as a read answers it, from the function (the target is a stand-in
 						// whose own `length` is not the function's); it is configurable on the target, so the invariants allow it.
@@ -3870,8 +3884,9 @@ export function TrapsLayer(Base) {
 							if (redact && isReadRedacted(wrapper, prop, kept, access)) return undefined;
 							// A member the queue leaves fixed against change is defined on the target as the loaded
 							// path defines it, so the proxy takes the description (#1256 round 6): a trap may not
-							// report a member non-configurable that the target does not hold so.
-							if (queued.configurable === false && Objects.getOwnPropertyDescriptor(target, prop) === undefined) {
+							// report a member non-configurable that the target does not hold so. The target may hold a
+							// member of its own by the name that it can still change (a function's `length`).
+							if (queued.configurable === false && (Objects.getOwnPropertyDescriptor(target, prop)?.configurable ?? true)) {
 								Reflect.defineProperty(target, prop, queued);
 							}
 							return queued;

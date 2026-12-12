@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:30:54-08:00 (1797046254)
+ *	@Last modified time: 2026-12-11T21:20:00-08:00 (1797052800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3295,6 +3295,19 @@ function checkpointNodeBuiltins(domain, node) {
 		if (described !== undefined && "value" in described && builtinKind(described.value) !== null)
 			checkpointBuiltin(domain, described.value);
 	}
+}
+
+/**
+ * The domain a change of a node belongs to (see `helpers/run-snapshot`): the instance's, or, for a node of a run's own
+ * tree, that run's, whose nested runs read the node as of their start on it. Null while no run reads either.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @returns {object|null} The domain.
+ * @private
+ */
+function changeDomain(wrapper) {
+	const slothlet = wrapper.____slothlet;
+	if (inRunTree(wrapper)) return slothlet._runTreeSnapshot?.(wrapper.____slothletInternal.epoch) ?? null;
+	return domainOf(slothlet);
 }
 
 /**
@@ -6889,6 +6902,7 @@ export function RunLayer(Base) {
 					runSelfDelegated,
 					getterCopy: runGetterCopy,
 					snapshotBarrier,
+					changeDomain,
 					fillPrototype,
 					inRunTree,
 					ownRunTreeArray,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:59:46-08:00 (1797044386)
+ *	@Last modified time: 2026-12-11T21:20:00-08:00 (1797052800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6915,6 +6915,11 @@ export class ApiManager extends ComponentBase {
 		const walk = async (fromWrapper, toWrapper, path) => {
 			if (WeakSetMethods.has(visited, fromWrapper)) return;
 			WeakSetMethods.add(visited, fromWrapper);
+			// A node not loaded yet holds what was written to it in its queue: loaded, it holds them as members, each as of
+			// when it was made, so the copy takes the ones made before the run started. One loading already is not waited
+			// for: the load may be the one this copy is made in.
+			const { pendingChanges, state } = fromWrapper.____slothletInternal ?? {};
+			if (pendingChanges && !state.materialized && !state.inFlight) await fromWrapper.___materialize();
 			if (fromWrapper.____slothletInternal?.state?.materialized && !toWrapper.____slothletInternal?.state?.materialized) {
 				await toWrapper.___materialize?.();
 			}
