@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T11:23:28-08:00 (1796930608)
+ *	@Last modified time: 2026-12-11T18:28:12-08:00 (1797042492)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,6 +79,7 @@ let trustedRootOwn,
 	hostOnInstance,
 	hostChange,
 	hostFront,
+	asHostInstanceChange,
 	noteInstanceChange,
 	enforceRead,
 	isTerminalData,
@@ -1081,7 +1082,11 @@ function hostRootTraps(slothlet, inRunTree, handler) {
 				// The root is one proxy over both trees: the change is made through its own trap on each.
 				return hostChange(slothlet, true, change, change, EMPTY_PATH, name, c);
 			}
-			const done = FunctionMethods.call(trap, handler, a, b, c, d);
+			// The host's change on the instance's root while a run is open: code it runs acts on the instance as the change
+			// does (#1271).
+			const done = anyRunOpen()
+				? asHostInstanceChange(slothlet, gate, () => FunctionMethods.call(trap, handler, a, b, c, d))
+				: FunctionMethods.call(trap, handler, a, b, c, d);
 			// A change to the instance's root made in a run that has no tree of its own yet is kept for the tree the run
 			// gets later, which is copied as of the run's start (see `noteInstanceChange` in the run layer, #1129).
 			if (done && slothlet.api && anyRunOpen() && !inRunTree() && (typeof b !== "string" || !SetMethods.has(SELF_FRAMEWORK_ROOTS, b)))
@@ -1403,6 +1408,7 @@ export function RootLayer(Base) {
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					hostFront = methods.run.hostFront;
+					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					hasOwn = methods.has.own;

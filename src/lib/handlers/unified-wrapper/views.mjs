@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T20:12:47-08:00 (1796962367)
+ *	@Last modified time: 2026-12-11T18:28:12-08:00 (1797042492)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1624,9 +1624,11 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 	// The view of the run's `self` at the member's path, while a full-isolation run is open and the code making the
 	// access is a module's own running in it (#1271): the access is answered as one through `self` there is, so a write
 	// the run's code makes through a member it captured before the run stays in the run, and a read answers the
-	// instance as of the run's start. Null for every other access, which keeps the view's own answer; null for a
-	// handle's, which decides each access for whoever makes it at the time.
-	const runServed = () => (handle ? null : runSelfAt(slothlet, parts ?? []));
+	// instance as of the run's start. The path is the one the value was reached through, which a value a method or a
+	// built-in handed out does not sit at, so only where the run's `self` there reads this very value (see runSelfAt).
+	// Null for every other access, which keeps the view's own answer; null for a handle's, which decides each access for
+	// whoever makes it at the time.
+	const runServed = () => (handle || parts === null ? null : runSelfAt(slothlet, parts, raw));
 	const viewHandler = {
 		__proto__: null,
 		get(_, prop, receiver) {
@@ -2126,7 +2128,14 @@ function selfView(node, reader, from = null, access = null) {
 	// the run's start. Null for every other access, which keeps the view's own answer: for the host's code, whose change
 	// through `api` in a run reaches the instance (#1111), and for a dispatcher's view, which resolves to the node it
 	// answers for on each access.
-	const runServed = () => (inner === null || dispatch !== null || reader === HOST_READER ? null : runSelfAt(slothlet, apiPathParts(inner)));
+	const runServed = () => (inner === null || dispatch !== null || reader === HOST_READER ? null : runSelfAt(slothlet, servedParts()));
+	// The api path the view stands at: the node's own, or for a stand-in kept from before its folder loaded, the wrapper
+	// it waits for and the chain read below it (`data.obj2` for `self.data.obj2` read in lazy mode before `data` loaded),
+	// so the access is answered at the member the stand-in stands for, not at the folder it waits on.
+	const servedParts = () => {
+		const chain = WeakMapMethods.get(WAITING_CHAINS, WeakMapMethods.get(capturedViewTargets, node) ?? node);
+		return chain && chain.length > 0 ? concatLists(apiPathParts(inner), mapList(chain, String)) : apiPathParts(inner);
+	};
 	const view = enrollFront(
 		WeakMapMethods.get(capturedViewShadows, node) ?? node,
 		{
