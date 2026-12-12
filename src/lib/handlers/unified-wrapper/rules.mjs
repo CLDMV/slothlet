@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T05:37:23-08:00 (1797082643)
+ *	@Last modified time: 2026-12-12T08:57:40-08:00 (1797094660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2300,9 +2300,6 @@ function receiverIsForeign(wrapper, receiver) {
 	);
 }
 
-/** The holder a write on a receiver is handed when nothing the node holds can answer it: it holds no member and inherits none. @type {object} @private */
-const NO_RECEIVER_HOLDER = Objects.freeze(Objects.create(null));
-
 /**
  * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
  * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
@@ -2420,10 +2417,10 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 						if (error?.code !== "RESTART_REFERENCE_UNRESOLVED") throw error;
 						return FunctionMethods.call(original, handler, a, b, c, d);
 					}
-					// A node that has not loaded in the run's tree answers by a stand-in, whose write is queued on the node whatever
-					// the receiver: the object takes the member as a data member of its own, and the node is left as it is.
+					// A node that has not loaded in the run's tree answers by a stand-in, whose write is queued on the node whatever the
+					// receiver: the node's own trap decides this write, as it does for a reference no node of the run's tree answers.
 					const held = resolveWrapper(live);
-					if (held !== null && held.____slothletInternal.proxy !== live) return Reflect.set(NO_RECEIVER_HOLDER, b, c, d);
+					if (held !== null && held.____slothletInternal.proxy !== live) return FunctionMethods.call(original, handler, a, b, c, d);
 					return Reflect.set(live, b, c, d);
 				}
 				return FunctionMethods.call(original, handler, a, b, c, d);
