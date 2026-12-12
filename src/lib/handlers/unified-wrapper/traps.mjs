@@ -27,7 +27,7 @@ import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
-import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
+import { deferThenable, isCallThenable, laterThen, ownDeferred, isHookProcessed, failureSource } from "#handlers/hook-manager";
 import {
 	handOn,
 	ownThen,
@@ -69,6 +69,7 @@ import {
 	StringMethods,
 	Symbol,
 	TypeError,
+	WeakMap,
 	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods,
@@ -112,6 +113,7 @@ let reservedKeysOwn,
 	trustedRootOwn,
 	registerLeafFile,
 	hasOwn,
+	permissionsOn,
 	FRAMEWORK_WRITES,
 	SELF_VIEW_NODES,
 	isUnchangingDefinition,
@@ -539,6 +541,10 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 	};
 	const functionSource = (error) => failureSource({ type: "function", at: wrapper.____clock.now() }, wrapper.___readTargetFailure(error));
 
+	// Taken as the call is entered, before any hook runs; only a call that returns a thenable asks for it again.
+	let pin = null;
+	const defer = () => ({ owner: wrapper, pin: (pin ??= callPin(wrapper)) });
+
 	const invokeTarget = (targetArgs) => {
 		const impl = internal.impl;
 		// rawErrors: a leaf's throw is application data — never re-typed (#252).
@@ -598,7 +604,7 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 	const leafIsAsync = util.types.isAsyncFunction(internal.impl) || util.types.isAsyncFunction(internal.impl?.default);
 	const lazyPending = internal.mode === "lazy" && !internal.state.materialized;
 	const promoted = strategy.asyncBefore || strategy.asyncAfter || strategy.asyncAround;
-	const options = { caller, entry, errorSink, runInCallerFlow, onUnobserved };
+	const options = { caller, entry, errorSink, runInCallerFlow, onUnobserved, defer };
 
 	if (promoted || leafIsAsync || lazyPending) {
 		// Every stage's promise stands for what it awaits (#745): core's for the call's own promise, a hook's for what the
@@ -679,7 +685,8 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 				afterReaction,
 				recordAsTarget,
 				() => onUnobserved({ type: "function", timestamp: wrapper.____clock.now() }),
-				resultThen
+				resultThen,
+				defer()
 			);
 		}
 		const afterResult = hookManager.executeAfterHooks(path, result, coreArgs, api, ctx, errorSink);
@@ -694,11 +701,83 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 	}
 	// The only thenable an around hook may return on this pipeline is one `next()` returned, passed
 	// through or derived from (`next().then(check)`); observe it when it settles.
-	if (value && typeof value === "object" && typeof value.then === "function") {
+	if (isCallThenable(value)) {
 		if (isEnginePromise(value)) return ownDerive(value, settleValue, settleError, pinnedThen);
-		return inherits(value, Promise) ? subclassDerive(value)(settleValue, settleError) : settleThenable(value, settleValue, settleError);
+		if (inherits(value, Promise)) return subclassDerive(value)(settleValue, settleError);
+		return deferThenable(value, settleValue, settleError, defer());
 	}
 	return settleValue(value);
+}
+
+/**
+ * Who a call is made for, kept for an object it returns that settles later (a query builder): its `then` runs as called
+ * by that caller, whoever awaits it, as it did while the call settled it (#1369). The context is the awaiting code's.
+ * @param {UnifiedWrapper} wrapper - The node called.
+ * @returns {{caller: object|null, run: function(function(): *): *, back: function(): function(function(): *): *}} The pin.
+ * @private
+ */
+function callPin(wrapper) {
+	const slothlet = wrapper.____slothlet;
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	return {
+		caller: identity === undefined || identity.unresolved || identity.ceiling ? undefined : (identity.currentWrapper ?? slothlet),
+		run(fn) {
+			const contextManager = slothlet.contextManager;
+			if (identity === undefined || slothlet.____ended === true || !contextManager?.runInContext) return fn();
+			// Boxed: the managers take up what a callback returns.
+			let output;
+			const body = () => {
+				output = fn();
+			};
+			if (identity.unresolved) contextManager.runUnattributed(slothlet.instanceID, body);
+			else if (identity.currentWrapper) contextManager.runAsIdentity(slothlet.instanceID, identity, body);
+			else contextManager.runInContext(slothlet.instanceID, body, undefined, [], undefined, true, true);
+			return output;
+		},
+		back() {
+			const contextManager = slothlet.contextManager;
+			const flow = slothlet.____ended === true ? null : (contextManager?.captureFlow?.(slothlet.instanceID) ?? null);
+			return flow === null ? (fn) => fn() : (fn) => contextManager.runInFlow(flow, fn);
+		}
+	};
+}
+
+/**
+ * The views {@link pinnedLater} made, by the object and the caller each was made for.
+ * @type {WeakMap<object, WeakMap<object, object>>}
+ * @private
+ */
+const PINNED_LATER = new WeakMap();
+
+/**
+ * What a caller gets, with the permission system on, for an object that settles later: a view whose `then` runs under the
+ * rules of the call that returned it, the same one for the same object and caller.
+ * @param {UnifiedWrapper} wrapper - The node called.
+ * @param {object} result - What it returned.
+ * @returns {object} The view, or the result when it has no `then`.
+ * @private
+ */
+function pinnedLater(wrapper, result) {
+	const later = laterThen(result, false);
+	if (later === null) return result;
+	const pin = callPin(wrapper);
+	let known;
+	if (pin.caller !== undefined) {
+		known = WeakMapMethods.get(PINNED_LATER, result);
+		if (known === undefined) WeakMapMethods.set(PINNED_LATER, result, (known = new WeakMap()));
+		const view = WeakMapMethods.get(known, pin.caller);
+		if (view !== undefined) return view;
+	}
+	const view = deferThenable(
+		result,
+		(value) => value,
+		(error) => {
+			throw error;
+		},
+		{ owner: wrapper, pin }
+	);
+	if (known !== undefined) WeakMapMethods.set(known, pin.caller, view);
+	return view;
 }
 
 /**
@@ -1642,6 +1721,7 @@ export function TrapsLayer(Base) {
 					isSlothletValue = methods.is.slothletValue;
 					INTRINSICS = methods.values.INTRINSICS;
 					makerOf = methods.nodes.makerOf;
+					permissionsOn = methods.views.permissionsOn;
 					LAYER_FRONTS = methods.nodes.LAYER_FRONTS;
 					CLASS_INSTANCES = methods.nodes.CLASS_INSTANCES;
 					FUNCTION_NODE_SETS = methods.nodes.FUNCTION_NODE_SETS;
@@ -2738,6 +2818,7 @@ export function TrapsLayer(Base) {
 					// module stores into it reaches the caller the same way. Done first, on the arguments as the caller holds them.
 					if (!___gatePassed) {
 						const asHanded = args;
+						args = ownDeferred(args, (owner) => owner?.____slothlet === wrapper.____slothlet && makerOf(owner) === makerOf(wrapper));
 						args = crossArguments(wrapper, args);
 						// A function or Proxy this module handed out comes back to it as itself (#597), and so does an instance of its
 						// own class the async runtime wrapped (#328).
@@ -3227,8 +3308,23 @@ export function TrapsLayer(Base) {
 						// settle below calls, so a returned thenable's `then` getter runs once per await, as plain JS's
 						// `await` runs it. An engine promise is reacted to through its own `then` instead, and never reads
 						// the result's.
-						const resultThen = enginePromise || !result || typeof result !== "object" ? undefined : result.then;
-						if (enginePromise || typeof resultThen === "function") {
+						// Any other thenable goes back as the function returned it, its `then` unread, unless a hook or the
+						// suppression of errors wants what it settles with (#1369).
+						const promiseKind =
+							enginePromise || (result !== null && typeof result === "object" && (util.types.isPromise(result) || inherits(result, Promise)));
+						const settlesLater =
+							!promiseKind &&
+							result !== null &&
+							typeof result === "object" &&
+							((hasHooks && hookManager.getDispatchStrategy(wrapperInternal.apiPath).settles) ||
+								wrapper.____slothlet.config?.hook?.errors === "suppress");
+						const later = settlesLater ? laterThen(result, true) : null;
+						// With the permission system on, its `then` keeps running under the rules of this call.
+						if (!promiseKind && !settlesLater && result !== null && typeof result === "object" && permissionsOn(wrapper)) {
+							finalResult = pinnedLater(wrapper, result);
+							return finalResult;
+						}
+						if (promiseKind || later !== null) {
 							// Mark as async so finally block skips always hooks (we handle them in the promise chain)
 							isAsync = true;
 							// With no hook to run and no error to suppress, a reaction would hand on what the call settles with as it is.
@@ -3266,9 +3362,12 @@ export function TrapsLayer(Base) {
 									? (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, pinnedResultThen)
 									: inherits(result, Promise) || util.types.isPromise(result)
 										? subclassDerive(result)
-										: (onFulfilled, onRejected) => settleThenable(result, onFulfilled, onRejected, resultThen)
+										: (onFulfilled, onRejected) =>
+												deferThenable(result, onFulfilled, onRejected, { owner: wrapper, pin: callPin(wrapper), ...later })
 							)(
 								___settleThrough((resolvedResult) => {
+									// One call can settle more than once: each await of a query builder starts its own (#1369).
+									hookReported = false;
 									try {
 										if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
 										// Execute after hooks synchronously with resolved value

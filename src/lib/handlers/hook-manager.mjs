@@ -29,12 +29,13 @@ import { normalizeHookConfig } from "#helpers/config";
 import { FORK, writeTarget } from "#helpers/flow-stores";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import { identityCeilings } from "#handlers/trusted-root";
-import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
+import { internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
 import {
 	appendList,
 	ArrayMethods,
 	Arrays,
 	Boolean,
+	copyList,
 	filterList,
 	FunctionMethods,
 	listPush,
@@ -49,6 +50,7 @@ import {
 	NativeProxy,
 	Objects,
 	Promise,
+	Promises,
 	Reflect,
 	RegExpMethods,
 	Set,
@@ -194,6 +196,223 @@ export function settleThenable(thenable, onFulfilled, onRejected, then) {
 		return adopted;
 	}
 	return isThenable(observed) ? observed : adopted;
+}
+
+/**
+ * The views {@link deferThenable} made, each with what it stands for and the wrapper whose call returned it.
+ * @type {WeakMap<object, {real: object, owner: object|null}>}
+ * @private
+ */
+const DEFERRED = new WeakMap();
+
+/** Whether any view was made yet, so a call's arguments are looked through only then. */
+let deferredMade = false;
+
+/**
+ * Whether a call's result settles later: a view of slothlet's over one is known without reading its `then`.
+ * @param {*} value - The value.
+ * @returns {boolean} True for a thenable object.
+ * @internal
+ */
+export function isCallThenable(value) {
+	return value !== null && typeof value === "object" && (WeakMapMethods.has(DEFERRED, value) || typeof value.then === "function");
+}
+
+/**
+ * How a call's result settles later, told without running its code where that is possible: null when it has no callable
+ * `then`, an empty record when its `then` is a method, and the function read when only a read can tell (a getter, a Proxy).
+ * @param {*} value - The result, not a promise.
+ * @param {boolean} read - Whether a read may be made; without one, a `then` only a read can tell counts as one.
+ * @returns {{then?: function(*): *}|null} The record, or null.
+ * @internal
+ */
+export function laterThen(value, read) {
+	if (value === null || typeof value !== "object") return null;
+	if (WeakMapMethods.has(DEFERRED, value)) return {};
+	if (!util.types.isProxy(value)) {
+		if (!("then" in value)) return null;
+		for (let link = value; link !== null && !util.types.isProxy(link); link = Reflect.getPrototypeOf(link)) {
+			const descriptor = Reflect.getOwnPropertyDescriptor(link, "then");
+			if (descriptor === undefined) continue;
+			if ("value" in descriptor) return typeof descriptor.value === "function" ? {} : null;
+			break;
+		}
+	} else if (!read && !("then" in value)) return null;
+	if (!read) return {};
+	const then = value.then;
+	return typeof then === "function" ? { then } : null;
+}
+
+/**
+ * The arguments of a call into a module, with each view over an object of that module's own handed in as the object.
+ * @param {ArrayLike<*>} args - The arguments.
+ * @param {function(object): boolean} isOwn - Whether the module of the given wrapper is the one called.
+ * @returns {ArrayLike<*>} The arguments, the same list when nothing changed.
+ * @internal
+ */
+export function ownDeferred(args, isOwn) {
+	if (!deferredMade || args === null || args === undefined) return args;
+	let result = args;
+	for (let index = 0, count = args.length ?? 0; index < count; index++) {
+		let value = args[index];
+		let record = value !== null && typeof value === "object" ? WeakMapMethods.get(DEFERRED, value) : undefined;
+		if (record === undefined || !isOwn(record.owner)) continue;
+		while (record !== undefined) {
+			value = record.real;
+			record = WeakMapMethods.get(DEFERRED, value);
+		}
+		if (result === args) result = copyList(args);
+		result[index] = value;
+	}
+	return result;
+}
+
+/**
+ * A view of a hand-written thenable a call returned (a query builder): the object itself in every way but its `then`,
+ * which is read and called only when somebody awaits the view, and then lets `onFulfilled` / `onRejected` react first.
+ * Each call of `then` settles on its own, as each starts the object's work again in plain JavaScript.
+ *
+ * @param {object} real - The thenable.
+ * @param {function(*): *} onFulfilled - Maps the value; a throw rejects.
+ * @param {function(*): *} onRejected - Handles the rejection; returning recovers.
+ * @param {{owner?: object|null, then?: function(*): *, pin?: {run: function(function(): *): *, back: function(): function(function(): *): *}|null}} [options] -
+ *   The wrapper whose call returned it, its `then` when the check already read it (the first read of the view's `then`
+ *   takes that one), and who the call was made for: the object's `then` and the reactions run as that caller, whoever
+ *   awaits the view, and what the awaiting code passes in runs as that code.
+ * @returns {object} The view.
+ * @internal
+ */
+export function deferThenable(real, onFulfilled, onRejected, { owner = null, then: readThen, pin = null } = {}) {
+	const asCall = pin === null ? (fn) => fn() : pin.run;
+	const ownDescriptor = (key) => Reflect.getOwnPropertyDescriptor(real, key);
+	const isFixed = (descriptor) => descriptor !== undefined && !descriptor.configurable && (!("value" in descriptor) || !descriptor.writable);
+	// A Proxy must answer a fixed member with its own value: one whose `then` is fixed (a frozen object) is shown over an
+	// empty object of its kind instead.
+	const shelled = isFixed(ownDescriptor("then"));
+	const methods = new Map();
+	const derived = new WeakMap();
+	let pending = readThen;
+	let view;
+	const settleWith = (then) => (callerFulfilled, callerRejected) => {
+		const asAwaiter = pin === null ? (fn) => fn() : pin.back();
+		const fulfil = (value) => (typeof callerFulfilled === "function" ? asAwaiter(() => callerFulfilled(value)) : value);
+		const reject = (error) => {
+			if (typeof callerRejected === "function") return asAwaiter(() => callerRejected(error));
+			throw error;
+		};
+		let reacted = false;
+		const react = (reaction) => (input) => {
+			reacted = true;
+			let output;
+			try {
+				output = asCall(() => reaction(input));
+			} catch (error) {
+				return reject(error);
+			}
+			return fulfil(output);
+		};
+		const failed = react(onRejected);
+		const observed = asCall(() => settleThenable(real, react(onFulfilled), failed, then));
+		// What its `then` handed back can reject without calling either callback: whoever awaits gets that rejection.
+		const unseen = (error) => {
+			if (reacted) throw error;
+			return failed(error);
+		};
+		if (observed === real) return view;
+		if (util.types.isPromise(observed)) {
+			if (isFrameworkInternal(observed)) return observed;
+			const observedThen = observed.then;
+			return ownDerive(observed, undefined, unseen, (source, fulfilled, rejected) => ownReaction(observedThen, source, fulfilled, rejected));
+		}
+		if (typeof callerRejected === "function") FunctionMethods.call(observed.then, observed, undefined, (error) => (reacted ? undefined : failed(error)));
+		return deferThenable(
+			observed,
+			(value) => value,
+			(error) => {
+				if (reacted) throw error;
+				reacted = true;
+				return onRejected(error);
+			},
+			{ owner, pin }
+		);
+	};
+	const handOn = (result) => {
+		if (result === real) return view;
+		if (result === null || typeof result !== "object" || WeakMapMethods.has(DEFERRED, result) || util.types.isPromise(result)) return result;
+		const known = WeakMapMethods.get(derived, result);
+		if (known !== undefined) return known;
+		const later = laterThen(result, true);
+		if (later === null) return result;
+		const next = deferThenable(result, onFulfilled, onRejected, { owner, pin, ...later });
+		WeakMapMethods.set(derived, result, next);
+		return next;
+	};
+	const memberOf = (key, value) => {
+		if (key === "constructor" || typeof value !== "function") return value === real ? view : value;
+		const known = MapMethods.get(methods, key);
+		if (known !== undefined && known.value === value) return known.shown;
+		let shown;
+		if (key === "then") shown = settleWith(value);
+		else if (key === "catch") shown = (callerRejected) => view.then(undefined, callerRejected);
+		else if (key === "finally")
+			shown = (callback) =>
+				typeof callback !== "function"
+					? view.then(callback, callback)
+					: view.then(
+							(settled) => ownThen(Promises.resolve(callback()), () => settled),
+							(error) =>
+								ownThen(Promises.resolve(callback()), () => {
+									throw error;
+								})
+						);
+		else
+			shown = markSlothletProxy(
+				new NativeProxy(value, {
+					apply: (fn, thisArg, args) =>
+						handOn(
+							Reflect.apply(
+								fn,
+								thisArg === view ? real : thisArg,
+								ownDeferred(args, (other) => other === owner || other?.____slothletInternal?.moduleID === owner?.____slothletInternal?.moduleID)
+							)
+						)
+				})
+			);
+		MapMethods.set(methods, key, { value, shown });
+		return shown;
+	};
+	const get = (target, key) => {
+		if (key === "then" && pending !== undefined) {
+			const then = pending;
+			pending = undefined;
+			return memberOf(key, then);
+		}
+		const value = key === "then" ? asCall(() => real.then) : Reflect.get(real, key, real);
+		return !shelled && isFixed(ownDescriptor(key)) ? value : memberOf(key, value);
+	};
+	const handler = {
+		__proto__: null,
+		get,
+		set: (target, key, value) => Reflect.set(real, key, value, real),
+		getOwnPropertyDescriptor: (target, key) => {
+			const descriptor = ownDescriptor(key);
+			if (descriptor === undefined || (!shelled && isFixed(descriptor))) return descriptor;
+			if (shelled) descriptor.configurable = true;
+			if ("value" in descriptor) descriptor.value = memberOf(key, descriptor.value);
+			return descriptor;
+		}
+	};
+	if (shelled) {
+		handler.has = (target, key) => Reflect.has(real, key);
+		handler.ownKeys = () => Reflect.ownKeys(real);
+		handler.getPrototypeOf = () => Reflect.getPrototypeOf(real);
+		handler.deleteProperty = (target, key) => Reflect.deleteProperty(real, key);
+		handler.defineProperty = (target, key, descriptor) => Reflect.defineProperty(real, key, descriptor);
+	}
+	view = markSlothletProxy(new NativeProxy(shelled ? Objects.create(Reflect.getPrototypeOf(real)) : real, handler));
+	deferredMade = true;
+	WeakMapMethods.set(DEFERRED, view, { real, owner });
+	return view;
 }
 
 /**
@@ -1424,7 +1643,9 @@ export class HookManager extends ComponentBase {
 			// Whether any around hook is registered for the path at all. The wrapper keys its
 			// around-pipeline branch off this one flag, so a path with no around hooks never pays
 			// for the extra fire-time lookup.
-			hasAround: arounds.length > 0
+			hasAround: arounds.length > 0,
+			// Whether any hook wants what the call settles with: without one a thenable goes back as it is (#1369).
+			settles: ArrayMethods.some(["after", "always", "error"], (type) => this.#matchHooksForPath(type, path).length > 0)
 		};
 		MapMethods.set(this.#strategyCache, path, { epoch: this.#registryEpoch, strategy });
 		return strategy;
@@ -1720,7 +1941,7 @@ export class HookManager extends ComponentBase {
 	 * its rejection recorded on the way out, and one of its own kind is handed on as a recording view (see
 	 * {@link HookManager#recordRejections}).
 	 */
-	observeThenable(thenable, onFulfilled, record, onUnviewable, then) {
+	observeThenable(thenable, onFulfilled, record, onUnviewable, then, options = {}) {
 		const fail = (error) => {
 			record(error);
 			throw error;
@@ -1731,11 +1952,8 @@ export class HookManager extends ComponentBase {
 			const then = thenable.then;
 			return ownDerive(thenable, onFulfilled, fail, (source, fulfilled, rejected) => ownReaction(then, source, fulfilled, rejected));
 		}
-		// The handed-in `then` is the one the call's result was checked with (#1341): reacting through it keeps the
-		// read count at one, with the thenable as the receiver, as always.
-		const observed = settleThenable(thenable, onFulfilled, fail, then);
-		if (inheritsFrom(observed, Promise)) return observed.then(undefined, fail);
-		return this.recordRejections(observed, record, onUnviewable);
+		// A hand-written one is handed on as a view: its `then` is called when somebody awaits it, not here (#1369).
+		return deferThenable(thenable, onFulfilled, fail, { ...options, then });
 	}
 
 	/**
@@ -1834,7 +2052,7 @@ export class HookManager extends ComponentBase {
 	 * and suppression are the caller's concern, since they observe only what escapes the whole chain.
 	 */
 	executeAroundChain(hooks, path, args, api, ctx, options) {
-		const { core, isAsync, caller, entry, errorSink, runInCallerFlow, onUnobserved } = options;
+		const { core, isAsync, caller, entry, errorSink, runInCallerFlow, onUnobserved, defer } = options;
 		const count = hooks.length;
 
 		// The stack is read from the failure's record, as the code it belongs to (#599).
@@ -1858,7 +2076,9 @@ export class HookManager extends ComponentBase {
 						hook: hook.id,
 						at: this.clock.now(),
 						stack: undefined
-					})
+					}),
+				undefined,
+				defer()
 			);
 
 		// Builds the single-use `next` for one hook invocation. `state.returned` records what `next`
@@ -1923,14 +2143,14 @@ export class HookManager extends ComponentBase {
 				const result = runtime_callHookHandler(hook, { path, args: currentArgs, next, caller, entry, api, ctx, version: hook.version });
 				// Object-only thenable test, as everywhere else on a value path: a lazy callable wrapper
 				// answers `.then` on purpose (see executeAfterHooks).
-				if (!(result && typeof result === "object" && typeof result.then === "function")) return result;
 				const returned = state.returned;
+				if (state.called && result === returned) return result;
+				if (!isCallThenable(result)) return result;
 				// A thenable is accepted only when next() was called and itself returned one: the caller already
 				// gets a thenable then, so whatever thenable the handler returns adds no asynchrony the target did not.
-				if (!(state.called && returned && typeof returned === "object" && typeof returned.then === "function")) {
+				if (!(state.called && isCallThenable(returned))) {
 					throw new this.SlothletError("HOOK_AROUND_RETURNED_PROMISE", { id: hook.id, path });
 				}
-				if (result === returned) return result;
 				return observeReturnedThenable(hook, result);
 			} catch (error) {
 				sinkAround(hook, error);
