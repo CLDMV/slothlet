@@ -52,6 +52,7 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+import { viewRunRecord } from "#helpers/flow-stores";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/root");
@@ -77,6 +78,7 @@ let trustedRootOwn,
 	SELF_FRAMEWORK_ROOTS,
 	selfRootView,
 	takeRunWrite,
+	runningRecord,
 	hostOnInstance,
 	hostChange,
 	hostFront,
@@ -925,7 +927,10 @@ function rootDefine(slothlet, target, prop, descriptor) {
 		if (runSink !== null) return runSink({ op: "define", descriptor });
 		// A value that is not a function is an ordinary symbol member, as a plain object holds one: it is defined on the
 		// api, the print keeps its members and lists it with its value, and the framework's own hook stays for the print.
-		if (!("value" in descriptor) || typeof descriptor.value === "function") return Reflect.defineProperty(target, prop, descriptor);
+		// A definition one of a run's views is making goes into the run's record (see below) — never onto the target,
+		// which the instance's print answers by.
+		if (viewRunRecord(slothlet) === null && (!("value" in descriptor) || typeof descriptor.value === "function"))
+			return Reflect.defineProperty(target, prop, descriptor);
 	}
 	if (!rootTakesKey(target, prop)) return false;
 	// An object or function defined on the root is held as a node, as one assigned to it is, unless the definition fixes
@@ -950,7 +955,10 @@ function rootDefine(slothlet, target, prop, descriptor) {
 		// first — and, after a hook was written, the defined one was ignored as well. The delete plants the
 		// framework's hook again when the api's goes (#1342). A value that is not a function is no hook for Node to
 		// answer with: it is an ordinary symbol member, and the print keeps its members and lists it.
-		if (prop === util.inspect.custom && inspectHookIsFunction(held)) Reflect.defineProperty(target, prop, { __proto__: null, ...held });
+		// A definition one of a run's views is making is kept by the run's record alone: the target, which the
+		// instance's print answers by, takes nothing of the run's (#1380).
+		if (viewRunRecord(slothlet) === null && prop === util.inspect.custom && inspectHookIsFunction(held))
+			Reflect.defineProperty(target, prop, { __proto__: null, ...held });
 		return true;
 	}
 	return Reflect.defineProperty(target, prop, rootShellDescriptor(held, slothlet, prop));
@@ -986,8 +994,9 @@ function rootAssign(slothlet, target, prop, value) {
 	// on the api alone left the framework's own hook standing on the target, which Node reads first, and the written
 	// hook was ignored. The delete plants the framework's hook again when the api's goes (#1342). A value that is not
 	// a function is no hook for Node to answer with: it is an ordinary symbol member, and the print keeps its members
-	// and lists it.
-	if (prop === util.inspect.custom && Reflect.isExtensible(target) && typeof stored === "function") {
+	// and lists it. A write one of a run's views is making is kept by the run's record alone: the target, which the
+	// instance's print answers by, takes nothing of the run's (#1380).
+	if (viewRunRecord(slothlet) === null && prop === util.inspect.custom && Reflect.isExtensible(target) && typeof stored === "function") {
 		Reflect.defineProperty(target, prop, { __proto__: null, ...Reflect.getOwnPropertyDescriptor(api, prop) });
 	}
 	return true;
@@ -1259,8 +1268,16 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
 					if (fixed && !fixed.configurable) return rootFixedMember(slothlet, prop, fixed, false);
 					// A key only the target holds (its inspect hook, which `util.inspect` reads through the proxy when the root
-					// is the target of another proxy) is the target's.
-					if (fixed && typeof prop === "symbol" && !(prop in slothlet.api)) return fixed.value;
+					// is the target of another proxy) is the target's. A read made while a run's own work is going answers from
+					// the run's record: a hook the run deleted stays deleted for it, whatever the target holds (#1380).
+					if (
+						fixed &&
+						typeof prop === "symbol" &&
+						!(prop in slothlet.api) &&
+						viewRunRecord(slothlet) === null &&
+						runningRecord(slothlet) === null
+					)
+						return fixed.value;
 					// The root's `__proto__` is the prototype it reports, as an object's or a function's is.
 					if (prop === "__proto__" && !Objects.hasOwn(slothlet.api, prop)) {
 						const from = rootHeld();
@@ -1318,6 +1335,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					const held = Objects.hasOwn(slothlet.api, prop);
 					if (!Reflect.deleteProperty(slothlet.api, prop)) return false;
 					noteRootWrite(slothlet, slothlet.api, prop, false);
+					// A removal one of a run's views is making takes the member off the run's record only: the target, which
+					// the instance's print and members answer by, keeps what it holds (#1380).
+					if (viewRunRecord(slothlet) !== null) return true;
 					if (prop === util.inspect.custom) {
 						// A closed target keeps the hook that decides how it prints: the answer is what deleting from the
 						// target gives, never one the target contradicts. preventExtensions leaves the hook configurable,
@@ -1483,6 +1503,7 @@ export function RootLayer(Base) {
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
+					runningRecord = methods.run.runningRecord;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					hostFront = methods.run.hostFront;
