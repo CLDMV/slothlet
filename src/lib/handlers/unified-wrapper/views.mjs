@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:30:54-08:00 (1797046254)
+ *	@Last modified time: 2026-12-11T21:15:42-08:00 (1797052542)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2230,8 +2230,13 @@ function selfView(node, reader, from = null, access = null) {
 				refuseEnded();
 				// A write reaching the view from an object that inherits from it lands on that object, as plain JS has it
 				// (#1278): the node is not what is written, so the reader needs no standing on it, and what is written is
-				// stored as it was written. The node decides where the write lands (a setter it holds runs on the object).
-				if (receiver !== view) return Reflect.set(node, prop, value, receiver);
+				// stored as it was written. The node decides where the write lands (a setter it holds runs on the object): the
+				// run's, where the run's `self` answers for the code making the write (#1271), so what the run defined decides.
+				if (receiver !== view) {
+					const inRun = runServed();
+					if (inRun !== null) return runSelfDelegated(() => Reflect.set(inRun, prop, value, receiver));
+					return Reflect.set(node, prop, value, receiver);
+				}
 				refuseWithoutStanding(prop);
 				// The run's `self` at the node's path answers for the code making the write, as one write through it there
 				// does (#1271): the run checks it and keeps it, and the instance is left as it was.
