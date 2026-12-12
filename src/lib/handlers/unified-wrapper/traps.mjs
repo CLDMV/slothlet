@@ -1065,6 +1065,8 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 		FunctionMethods.call(own.set, receiver, value);
 		return true;
 	}
+	// The node's own store is no measure of a data member it holds: what the node reports decides whether it takes a write.
+	if (own !== undefined && !reportsWritable(wrapper, prop)) return false;
 	const impl = internal.impl;
 	// A run's view of the object the node holds (a node of a run's own tree) is the framework's: the write goes through
 	// it to the object it reads, which lands it on the receiver.

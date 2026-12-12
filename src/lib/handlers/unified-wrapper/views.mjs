@@ -2164,7 +2164,8 @@ function selfView(node, reader, from = null, access = null) {
 			get(_, prop, receiver) {
 				refuseEnded();
 				const at = runServed();
-				if (at !== null) return runSelfDelegated(() => Reflect.get(at, prop, at));
+				// A read made on an object that inherits from the view keeps that object as its receiver there too (#1278).
+				if (at !== null) return runSelfDelegated(() => Reflect.get(at, prop, receiver === view ? at : receiver));
 				// The read, and the description of the member that follows it, are one access by the same code.
 				const access = WeakMapMethods.has(capturedViewShadows, node) ? beginAccess() : null;
 				try {
@@ -2230,8 +2231,13 @@ function selfView(node, reader, from = null, access = null) {
 				refuseEnded();
 				// A write reaching the view from an object that inherits from it lands on that object, as plain JS has it
 				// (#1278): the node is not what is written, so the reader needs no standing on it, and what is written is
-				// stored as it was written. The node decides where the write lands (a setter it holds runs on the object).
-				if (receiver !== view) return Reflect.set(node, prop, value, receiver);
+				// stored as it was written. The node decides where the write lands (a setter it holds runs on the object): the
+				// run's, where the run's `self` answers for the code making the write (#1271), so what the run defined decides.
+				if (receiver !== view) {
+					const inRun = runServed();
+					if (inRun !== null) return runSelfDelegated(() => Reflect.set(inRun, prop, value, receiver));
+					return Reflect.set(node, prop, value, receiver);
+				}
 				refuseWithoutStanding(prop);
 				// The run's `self` at the node's path answers for the code making the write, as one write through it there
 				// does (#1271): the run checks it and keeps it, and the instance is left as it was.

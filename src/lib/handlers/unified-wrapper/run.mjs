@@ -321,13 +321,18 @@ function runViewAccessor(accessor, half, receiver, args, attribute = true) {
  * @private
  */
 function asUserCode(slothlet, fn) {
-	if (slothlet === null || slothlet === undefined || slothlet._viewRun === null) return fn();
+	if (slothlet === null || slothlet === undefined || (slothlet._viewRun === null && RUN_SELF_DELEGATION === 0)) return fn();
 	const previous = slothlet._viewRun;
+	// An access delegated to the run's `self` answers plainly for the views it reads through, not for the code it runs: a
+	// captured node that code touches is the run's again (see {@link runSelfAt}).
+	const delegation = RUN_SELF_DELEGATION;
 	slothlet._viewRun = null;
+	RUN_SELF_DELEGATION = 0;
 	try {
 		return fn();
 	} finally {
 		slothlet._viewRun = previous;
+		RUN_SELF_DELEGATION = delegation;
 	}
 }
 
@@ -4961,6 +4966,31 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return wrapper !== null && wrapper.____slothletInternal.mode === "lazy" && wrapper.____slothletInternal.state?.materialized === false;
 		};
 		/**
+		 * Run a getter the node holds on the receiver of a read, and hand out what it answers: a plain object as the run's
+		 * own copy of it (#1143). One run on an object that inherits from the view and answering that very object hands it
+		 * back as it is, as plain JavaScript does (#1278).
+		 * @param {{wrapper: object}} accessor - The accessor.
+		 * @param {Function} getter - Its getter.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} receiver - The receiver of the read.
+		 * @returns {*} The value.
+		 */
+		const getterOn = (accessor, getter, prop, receiver) => {
+			if (receiver === view) return handOut(prop, getterCopy(prop, runViewAccessor(accessor, getter, receiver, [])), local);
+			let itself = false;
+			const answer = runViewAccessor(
+				accessor,
+				function slothlet_getterOnReceiver() {
+					const gave = Reflect.apply(getter, this, []);
+					itself = gave === receiver;
+					return gave;
+				},
+				receiver,
+				[]
+			);
+			return itself ? receiver : handOut(prop, getterCopy(prop, answer), local);
+		};
+		/**
 		 * Read a member before the run has a tree of its own.
 		 * @param {string|symbol} prop - The member.
 		 * @param {*} receiver - The receiver of the read.
@@ -5078,9 +5108,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (accessor !== null) {
 				const gate = nodeWrapperOf(real);
 				if (gate) enforceRead(gate, prop, undefined);
-				return typeof accessor.get === "function"
-					? handOut(prop, getterCopy(prop, runViewAccessor(accessor, accessor.get, receiver, [])), local)
-					: undefined;
+				return typeof accessor.get === "function" ? getterOn(accessor, accessor.get, prop, receiver) : undefined;
 			}
 			// What the instance changed since the run started reads as it was then. The read is made through the node all the
 			// same, so the node's own read gate decides it for the reader, against the rules the run holds.
@@ -5128,9 +5156,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const inherited = inheritedAtStart(real, null, snap, prop, false);
 				if (inherited !== undefined && !inherited.same) return inheritedRead(prop, inherited.from, receiver);
 			}
+			// A getter the node holds in any other way (under a symbol key) runs on an object that inherits from the view as one
+			// above does: as code of its own, for which a node it touches answers the run (#1278).
+			if (receiver !== view && !WeakMapMethods.has(RUN_OF_VIEW, real)) {
+				const gate = nodeWrapperOf(real);
+				const held = gate === null ? undefined : Reflect.getOwnPropertyDescriptor(gate, prop);
+				if (held !== undefined && typeof held.get === "function") {
+					enforceRead(gate, prop, undefined);
+					return getterOn({ wrapper: gate }, originalAccessor(held).get, prop, receiver);
+				}
+			}
+			// A read made on an object that inherits from the view keeps that object as its receiver (#1278).
 			let value = WeakMapMethods.has(RUN_OF_VIEW, real)
-				? readThroughOuter(() => Reflect.get(real, prop))
-				: throughRunView(() => Reflect.get(real, prop));
+				? readThroughOuter(() => Reflect.get(real, prop, receiver === view ? real : receiver))
+				: throughRunView(() => Reflect.get(real, prop, receiver === view ? real : receiver));
+			if (receiver !== view && value === receiver) return value;
 			// A member of the instance's root is handed to a reader as `self` hands it: a view keeping who read it.
 			if (atInstanceRoot && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) value = selfView(value);
 			if (value === undefined && below(prop)) return viewAt(concatLists(parts, [prop]), undefined, true, host);
@@ -5773,13 +5813,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if ("value" in held) return held.writable === true && Reflect.set(NO_MEMBER_HOLDER, prop, value, receiver);
 			if (typeof held.set !== "function") return false;
 			if (forked()) return Reflect.set(current(), prop, value, receiver);
-			const accessor = real === undefined || atInstanceRoot ? null : viewAccessor(real, prop);
-			if (accessor !== null && typeof accessor.set === "function") {
-				runViewAccessor(accessor, accessor.set, receiver, [value]);
-				return true;
+			// An accessor the run defined is the run's own, which the node holds nothing of: its setter runs as the run's read of
+			// it runs the getter.
+			if (real !== undefined && real !== null && !atInstanceRoot && own(prop) === undefined) {
+				const accessor = viewAccessor(real, prop);
+				if (accessor !== null && typeof accessor.set === "function") {
+					runViewAccessor(accessor, accessor.set, receiver, [value]);
+					return true;
+				}
+				if (WeakMapMethods.has(RUN_OF_VIEW, real)) return readThroughOuter(() => Reflect.set(real, prop, value, receiver));
+				// Any other the node holds, or held when the run started, runs as the node's module too.
+				const gate = nodeWrapperOf(real);
+				if (gate !== null) {
+					runViewAccessor({ wrapper: gate }, originalAccessor(held).set, receiver, [value]);
+					return true;
+				}
 			}
-			if (real !== undefined) return Reflect.set(real, prop, value, receiver);
-			Reflect.apply(held.set, receiver, [value]);
+			asUserCode(slothlet, () => Reflect.apply(held.set, receiver, [value]));
 			return true;
 		};
 		const view = markSlothletProxy(
@@ -6918,7 +6968,6 @@ export function RunLayer(Base) {
 					sameCrossing = methods.membrane.sameCrossing;
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
-					originalAccessor = methods.nodes.originalAccessor;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
 					holdsDataKind = methods.holds.dataKind;
@@ -6939,6 +6988,7 @@ export function RunLayer(Base) {
 					resolveWrapper = methods.uw.resolveWrapper;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
+					originalAccessor = methods.nodes.originalAccessor;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
 					viewsShared = methods.views.viewsShared;

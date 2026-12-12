@@ -29,6 +29,15 @@ const obj = {
 	},
 	set sx(value) {
 		this.x = value;
+	},
+	get me() {
+		return this;
+	},
+	get [Symbol.for("receiver.x")]() {
+		return this.x;
+	},
+	set [Symbol.for("receiver.x")](value) {
+		this.x = value;
 	}
 };
 
