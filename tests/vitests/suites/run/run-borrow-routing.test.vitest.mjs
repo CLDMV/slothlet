@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:35:36-08:00 (1796866536)
+ *	@Last modified time: 2026-12-11T18:51:27-08:00 (1797043887)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -906,10 +906,10 @@ describe("with the internal switch off nothing borrows, and answers are next's (
 					try {
 						borrowKeys(view, BORROW);
 					} catch (error) {
-						refused = error.message;
+						refused = error.code;
 					}
 				});
-				expect(refused).toBe("tree borrowing is off");
+				expect(refused).toBe("INTERNAL_TREE_BORROW_OFF");
 			} finally {
 				await api.shutdown();
 			}

@@ -175,7 +175,9 @@
 			"flatten",
 			"generate",
 			"build",
-			"export"
+			"export",
+			"borrowKeys",
+			"setTreeBorrow"
 		],
 		"manifest_and_browser_keys": ["manifest", "exports", "files", "directories", "reference", "options", "package", "module", "rule"],
 		"js_primitives_and_globals": [
@@ -567,6 +569,8 @@
 		"dispatcher",
 		"AsyncContextFrame",
 		"AsyncLocalStorage",
-		"URL"
+		"URL",
+		"borrowKeys",
+		"setTreeBorrow"
 	]
 }
