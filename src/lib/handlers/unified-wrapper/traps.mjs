@@ -1062,6 +1062,7 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	const own = Objects.getOwnPropertyDescriptor(wrapper, prop);
 	if (own !== undefined && !("value" in own)) {
 		if (typeof own.set !== "function") return false;
+		assertOwnedWrite(wrapper, prop);
 		FunctionMethods.call(own.set, receiver, value);
 		return true;
 	}
@@ -1074,6 +1075,7 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	const accessor = own === undefined ? wrapper.___implAccessor(prop) : null;
 	if (accessor && accessor.proxy !== true) {
 		if (typeof accessor.descriptor.set !== "function") return false;
+		assertOwnedWrite(wrapper, prop);
 		wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
 		return true;
 	}
