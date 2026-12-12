@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T17:51:18-08:00 (1797040278)
+ *	@Last modified time: 2026-12-11T18:24:09-08:00 (1797042249)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2185,6 +2185,43 @@ function noteNodeChange(wrapper, trap, propChain, b, c) {
 }
 
 /**
+ * What a stale waiting stand-in answers through when the live tree does not hold its chain (#1308): a stand-in for
+ * the same chain made on the live node at the stand-in's own path, so the read is the live tree's and answers as a
+ * member read of a node that does not hold the member does. A chain the replaced tree held a node at is a reference
+ * to that node, which a loaded stand-in is as much as eager's held node: its path is gone, and the read is refused
+ * with RESTART_REFERENCE_UNRESOLVED, as eager's is. The replaced tree is read off the wrappers' own data members, as
+ * `standInKind` reads it: no trap runs, so nothing of that tree answers.
+ * @param {UnifiedWrapper} wrapper - The stale stand-in's wrapper.
+ * @param {Array<string|symbol>} propChain - The chain below it.
+ * @returns {object} The live stand-in.
+ * @throws {SlothletError} RESTART_REFERENCE_UNRESOLVED when the chain ended on a node, or the stand-in's own path is gone.
+ * @private
+ */
+function restartMissingChain(wrapper, propChain) {
+	let current = wrapper;
+	let heldNode = true;
+	for (let index = 0; index < propChain.length; index++) {
+		let descriptor;
+		try {
+			descriptor = Reflect.getOwnPropertyDescriptor(current, propChain[index]);
+		} catch {
+			descriptor = undefined;
+		}
+		const child = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+		if (child === null) {
+			heldNode = false;
+			break;
+		}
+		current = child;
+	}
+	// The full walk fails with the chain's path, as the forwarding of a held node does.
+	if (heldNode) wrapper.___resolveRestartTarget(propChain);
+	const base = registeredWrapper(wrapper.___resolveRestartTarget());
+	if (base === undefined || isRestartStale(base)) wrapper.___resolveRestartTarget(propChain);
+	return base.___createWaitingProxy(propChain);
+}
+
+/**
  * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
  * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
  * original traps run unchanged; the check is one epoch comparison per trap.
@@ -2257,7 +2294,23 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 					(trap === "preventExtensions" || trap === "defineProperty") &&
 					treeBorrow.borrowedByReader(wrapper);
 				if (lent) treeBorrow.barrier(wrapper);
-				const live = wrapper.___resolveRestartTarget(propChain);
+				// A read or a call through a waiting stand-in whose chain the live node does not hold (#1308) answers as
+				// the same stand-in made on the live node does: a member the node does not hold reads as undefined (and a
+				// call on it is the loaded stand-in's CHAIN_NOT_CALLABLE). The stale stand-in's own traps are never run
+				// for it: they read the tree the restart replaced. A chain that ended on a node of that tree is a held
+				// node whose path is gone, refused as eager's held node is (see `restartMissingChain`). Writes stay
+				// forwarded: the walk still fails for them, so a write through a reference whose path is gone is
+				// refused as gone.
+				const reads =
+					propChain.length !== 0 &&
+					(trap === "get" ||
+						trap === "has" ||
+						trap === "getOwnPropertyDescriptor" ||
+						trap === "ownKeys" ||
+						trap === "apply" ||
+						trap === "construct");
+				let live = wrapper.___resolveRestartTarget(propChain, reads);
+				if (reads && live === undefined) live = restartMissingChain(wrapper, propChain);
 				if (lent && trap === "defineProperty" && c !== null && typeof c === "object" && c.configurable === false) {
 					if (!Reflect.defineProperty(a, b, c)) return false;
 					try {
@@ -2975,14 +3028,16 @@ export function RulesLayer(Base) {
 			 *
 			 * @param {UnifiedWrapper} wrapper - The stale wrapper.
 			 * @param {string[]} [propChain=[]] - Property chain below the wrapper (waiting proxies).
-			 * @returns {unknown} The live node.
+			 * @param {boolean} [memberEnd=false] - Whether the chain's members are member reads, not nodes of the
+			 *   path: a missing one below the wrapper's own path is then answered as undefined rather than gone (#1308).
+			 * @returns {unknown} The live node, or undefined when `memberEnd` is set and a member of the chain is missing.
 			 * @throws {SlothletError} RESTART_REFERENCE_UNRESOLVED when the path is gone after the restart.
 			 * @private
 			 *
 			 * @example
 			 * const live = resolveRestartTarget(wrapper, ["handlers"]);
 			 */
-			___resolveRestartTarget(propChain = []) {
+			___resolveRestartTarget(propChain = [], memberEnd = false) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const apiPath = wrapper.____slothletInternal.apiPath;
@@ -3008,12 +3063,23 @@ export function RulesLayer(Base) {
 						from = 1;
 					}
 				}
+				// A member missing along a waiting stand-in's chain is not a gone reference (#1308): the node at the
+				// stand-in's own path resolved and only a member read below it came up empty, which a stand-in made on
+				// the live node answers (see `restartMissingChain`). With `memberEnd` unset the chain's end IS the
+				// reference's own node, and its absence is the gone path the error is reserved for.
+				const own = segments.length - propChain.length;
 				for (let ofIndex = from, ofList = segments; ofIndex < ofList.length; ofIndex++) {
 					const segment = ofList[ofIndex];
-					if (node === null || node === undefined) fail();
+					if (node === null || node === undefined) {
+						if (memberEnd && ofIndex > own) return undefined;
+						fail();
+					}
 					node = node[segment];
 				}
-				if (node === null || node === undefined) fail();
+				if (node === null || node === undefined) {
+					if (memberEnd && propChain.length !== 0) return undefined;
+					fail();
+				}
 				// What the reader's tree holds at the path is a node of yet another tree (an alias stored across trees): it has no
 				// node of its own there to forward to.
 				const found = registeredWrapper(node);
