@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
+ *	@Last modified time: 2026-12-11T21:10:43-08:00 (1797052243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1418,7 +1418,9 @@ export class ModesProcessor extends ComponentBase {
 								// Own-member test: `in` walks Function.prototype on this callable slot, so an export named
 								// `call` / `bind` / `toString` would read as already present and never be added.
 								if (!Objects.hasOwn(existingCategory, namedKey)) {
-									existingCategory[namedKey] = mod[namedKey];
+									frameworkWrite(existingCategory, () => {
+										existingCategory[namedKey] = mod[namedKey];
+									});
 								}
 							}
 							// The losing function's own members (`fn.tag = …`, a getter, `fn.me = fn`) merge the same way: they

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:30:54-08:00 (1797046254)
+ *	@Last modified time: 2026-12-11T21:10:43-08:00 (1797052243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1302,7 +1302,7 @@ function hostOnInstance(slothlet, gate) {
 	// operation that asked for it counts as the framework's (see asFrameworkOp), and outside the loader's own depth: its
 	// build mark tells it apart. A nested run's record reads its parent's tree, so without it the build of the nested
 	// run's tree would pass for the host's change, and its writes would reach the instance.
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) || slothlet[IN_BUILD]?.() === true) return false;
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) || slothlet[IN_BUILD]?.() === true) return false;
 	const record = runningRecord(slothlet);
 	if (record === null || record.values === null || record.values === undefined) return false;
 	// The framework's own operations in the run (an add, a remove, a reload) read and change the run's tree through the
@@ -1342,7 +1342,7 @@ let HOST_INSTANCE_CHANGE = 0;
  */
 function asHostInstanceChange(slothlet, gate, change) {
 	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return change();
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return change();
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return change();
 	const record = runningRecord(slothlet);
 	if (record === null || record.frameworkOps > 0 || !isHostRead(gate)) return change();
 	HOST_INSTANCE_CHANGE++;
@@ -1396,7 +1396,7 @@ function noteInstanceChange(slothlet, parts, trap, b, c) {
 	const make = INSTANCE_CHANGES[trap];
 	if (make === undefined) return;
 	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
 	const record = preForkRecord(slothlet);
 	if (record === null) return;
 	if (record.instanceChanges === null || record.instanceChanges === undefined) record.instanceChanges = [];
@@ -2305,7 +2305,7 @@ function isWriteAccess(access) {
  */
 function isHostCode(slothlet, gate) {
 	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return false;
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return false;
 	return isHostRead(gate);
 }
 
@@ -3310,7 +3310,7 @@ function snapshotBarrier(wrapper) {
 	const domain = domainOf(slothlet);
 	if (!runsOpen(domain)) return;
 	if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper) return;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const internal = wrapper.____slothletInternal;
 	if (internal.mode === "lazy" && !internal.state.materialized) return;
 	// A node of a run's own tree is saved for the runs opened in that run, which read it as of their start on it.
@@ -4023,7 +4023,7 @@ function borrowHostWriter(real) {
  */
 function borrowHostGate(slothlet, wrapper, depth = 1) {
 	if (VIEW_TRAP_DEPTH !== depth || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return false;
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return false;
 	const record = runningRecord(slothlet);
 	if (record === null || record.frameworkOps > 0) return false;
 	return isHostRead(wrapper);

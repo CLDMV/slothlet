@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:11:50-08:00 (1797045110)
+ *	@Last modified time: 2026-12-11T21:10:43-08:00 (1797052243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -408,7 +408,7 @@ const ROOT_DELETES = new WeakMap();
  * @private
  */
 function noteRootWrite(slothlet, api, prop, written) {
-	const own = slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
+	const own = MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
 	if (!written) {
 		const keys = WeakMapMethods.get(ROOT_WRITES, api);
 		if (keys !== undefined) SetMethods.delete(keys, prop);
@@ -721,7 +721,7 @@ function rootTakesKey(target, prop) {
  */
 function rootMemberNode(slothlet, prop, value) {
 	if (typeof prop !== "string" || SetMethods.has(SELF_FRAMEWORK_ROOTS, prop) || isFrameworkReservedKey(prop)) return null;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return null;
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return null;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
 	const node = new UnifiedWrapper(slothlet, {

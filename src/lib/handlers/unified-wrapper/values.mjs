@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:09:39-08:00 (1797044979)
+ *	@Last modified time: 2026-12-11T21:10:43-08:00 (1797052243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -137,6 +137,7 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/values"
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	FRAMEWORK_WRITES,
 	hasOwn,
 	SELF_VIEW_NODES,
 	INSPECT_CUSTOM,
@@ -3335,6 +3336,7 @@ export function ValuesLayer(Base) {
 				Base.define("is", { wrapper: (value) => value !== null && typeof value === "object" && #brand in value });
 				Base.linkLayer(this, (methods, registered) => {
 					definesOnInstance = methods.rules.definesOnInstance;
+					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					snapshotBarrier = methods.run.snapshotBarrier;
 					realClass = registered;
 					moduleKey = methods.module.key;
@@ -3477,7 +3479,7 @@ export function ValuesLayer(Base) {
 			___markAssignedData(value) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
-				if (value === null || typeof value !== "object" || wrapper.____slothlet?.____buildDepth > 0) return;
+				if (value === null || typeof value !== "object" || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 				if (util.types.isProxy(value) || resolveWrapper(value) !== null || isTerminalData(value)) return;
 				WeakSetMethods.add(ASSIGNED_DATA, value);
 			}

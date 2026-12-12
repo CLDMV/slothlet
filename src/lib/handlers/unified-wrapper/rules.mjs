@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:11:50-08:00 (1797045110)
+ *	@Last modified time: 2026-12-11T21:10:43-08:00 (1797052243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -616,12 +616,7 @@ function placingTrap(wrapper, trap, valueOf) {
 	return (...args) => {
 		const prop = args[1];
 		const slothlet = wrapper.____slothlet;
-		if (
-			typeof prop !== "string" ||
-			isFrameworkReservedKey(prop) ||
-			MapMethods.has(FRAMEWORK_WRITES, wrapper) ||
-			slothlet.____buildDepth > 0
-		)
+		if (typeof prop !== "string" || isFrameworkReservedKey(prop) || MapMethods.has(FRAMEWORK_WRITES, wrapper))
 			return FunctionMethods.apply(trap, undefined, args);
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
@@ -1646,7 +1641,7 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
  * @internal
  */
 function assertRootChange(slothlet, prop) {
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
 	assertOwnedWriteAt(rootGate(slothlet), typeof prop === "string" ? [prop] : []);
 	if (!SetMethods.has(SELF_FRAMEWORK_ROOTS, prop)) return;
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
@@ -2110,7 +2105,7 @@ function shellValue(wrapper, prop) {
  */
 function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
 	if (resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return;
 	// A definition the object cannot take: thrown as the language's `TypeError`, coded and translated.

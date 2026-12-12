@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
+ *	@Last modified time: 2026-12-11T21:10:43-08:00 (1797052243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1318,7 +1318,7 @@ function givenShellPrototype(wrapper, prototype) {
  * self.secret.holder.late.hidden; // read through the node at secret.holder.late.hidden, gated as any member
  */
 function definedValueNode(wrapper, target, prop, descriptor) {
-	if (!("value" in descriptor) || wrapper.____slothlet.____buildDepth > 0) return null;
+	if (!("value" in descriptor) || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return null;
 	const value = descriptor.value;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	if (util.types.isProxy(value) || resolveWrapper(value) !== null) return null;
@@ -4261,7 +4261,7 @@ export function TrapsLayer(Base) {
 						// (#746). The object refusing the write (a member it holds read-only) refuses it here, before the node
 						// changes. The framework's own writes (the build, a sibling file merged onto the node) change only the node:
 						// composing never changes a module's value.
-						const ownWrite = wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper);
+						const ownWrite = MapMethods.has(FRAMEWORK_WRITES, wrapper);
 						const moduleObject = ownWrite || runTreeNode ? null : moduleObjectOf(wrapper, prop);
 						if (moduleObject !== null && !writeModuleObject(wrapper, moduleObject, prop, value)) return false;
 						// A member defined read-only through the node takes no assignment, as on an object (#749).
@@ -4283,13 +4283,13 @@ export function TrapsLayer(Base) {
 						//
 						// This trap is shared with the framework's own build (modes-processor scaffolds namespace
 						// containers via `api[categoryName] = {}`), so wrap-on-set applies ONLY to genuine user
-						// assignments made OUTSIDE a build: during a build (____buildDepth > 0) the value is stored
+						// assignments made outside the framework's own writes: during the framework's own write (see frameworkWrite) the value is stored
 						// raw, exactly as before, so scaffolding is untouched. A user assignment is additionally
 						// tagged `userAssigned` so a later selective reload preserves it verbatim instead of merging
 						// the reloaded module's content into it. Skipped either way: primitives; opaque built-ins
 						// (___createChildWrapper returns null); native proxies and existing wrappers (never iterate
 						// a version dispatcher's traps — mirrors ___adoptImplChildren's proxy skip).
-						const inBuild = wrapper.____slothlet.____buildDepth > 0;
+						const inBuild = ownWrite;
 						const stored = inBuild ? value : wrapper.___wrapOnSet(prop, value);
 						// A member defined `configurable: false` keeps its attributes: a writable one takes the new value where it
 						// stands, a read-only one refuses the write, as on an object (#936).
@@ -5166,10 +5166,7 @@ export function TrapsLayer(Base) {
 						// A node fronting a module's own object closes that object too, as closing the object does (#757): the
 						// object refusing it refuses it here, before the node changes. Composing never changes a module's value, and
 						// neither does a node of a run's own tree, which shares the module's values with the instance: it closes itself.
-						const moduleObject =
-							wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)
-								? null
-								: moduleObjectOf(wrapper);
+						const moduleObject = MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper);
 						if (moduleObject !== null && !Reflect.preventExtensions(moduleObject)) return false;
 						// So does a node over a module's own Proxy, which answers every operation on the node with its traps, behind the
 						// layer the build put over it or not: one that refuses to be closed leaves the node open, as it stays open
@@ -5177,7 +5174,6 @@ export function TrapsLayer(Base) {
 						const closedProxy = layerUnderlying(wrapper.____slothletInternal.impl);
 						if (
 							moduleObject === null &&
-							!(wrapper.____slothlet.____buildDepth > 0) &&
 							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 							!inRunTree(wrapper) &&
 							util.types.isProxy(closedProxy) &&
