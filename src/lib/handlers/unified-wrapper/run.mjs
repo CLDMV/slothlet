@@ -5247,6 +5247,49 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return "value" in held ? held.writable === true : typeof held.set === "function";
 		};
 		/**
+		 * A definition with what it leaves out filled in from the member as the view reports it, as the language keeps what a
+		 * definition does not name (#1378). A member of the same kind (data or accessor) keeps every field the definition
+		 * leaves out; one that changes kind keeps only `enumerable` and `configurable`. An accessor's halves are the module's own
+		 * functions, not the copies a node hands out. A run with a tree of its own keeps its members itself: only the
+		 * attributes are filled in, never the value, which is the run's view of the member and not the tree's. A member the view
+		 * does not report takes the definition as it is.
+		 * @param {string|symbol} prop - The member.
+		 * @param {object} descriptor - The definition as it was written.
+		 * @returns {object} The definition to make.
+		 */
+		const completeDefinition = (prop, descriptor) => {
+			if (descriptor === null || typeof descriptor !== "object") return descriptor;
+			const named = { __proto__: null };
+			for (let index = 0; index < RUN_DESCRIPTOR_FIELDS.length; index++)
+				if (RUN_DESCRIPTOR_FIELDS[index] in descriptor) named[RUN_DESCRIPTOR_FIELDS[index]] = descriptor[RUN_DESCRIPTOR_FIELDS[index]];
+			const toAccessor = "get" in named || "set" in named;
+			const toData = "value" in named || "writable" in named;
+			// Both is a definition the language refuses: it is made as written, and refused as it is.
+			if (toAccessor && toData) return descriptor;
+			let reported;
+			try {
+				reported = Reflect.getOwnPropertyDescriptor(view, prop);
+			} catch {
+				return descriptor;
+			}
+			if (reported === undefined) return descriptor;
+			const reportedAccessor = !("value" in reported);
+			const sameKind = toAccessor ? reportedAccessor : toData ? !reportedAccessor : true;
+			if (!("enumerable" in named)) named.enumerable = reported.enumerable;
+			if (!("configurable" in named)) named.configurable = reported.configurable;
+			if (!sameKind) return named;
+			if (reportedAccessor) {
+				if (forked()) return named;
+				const original = originalAccessor(reported);
+				if (!("get" in named)) named.get = original.get;
+				if (!("set" in named)) named.set = original.set;
+				return named;
+			}
+			if (!("writable" in named)) named.writable = reported.writable;
+			if (!("value" in named) && !forked()) named.value = reported.value;
+			return named;
+		};
+		/**
 		 * Make a change through the view: on the node, checked by it and kept by the run.
 		 * @param {"set"|"define"|"delete"} op - The change.
 		 * @param {string|symbol} prop - The member.
@@ -6041,7 +6084,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// value that stands for what it holds is answered by the first block above.
 							const fixing = descriptor !== null && typeof descriptor === "object" && descriptor.configurable === false && !closed();
 							const before = fixing ? shownBefore(prop) : undefined;
-							const made = change("define", prop, descriptor);
+							const made = change("define", prop, closed() || arrayView ? descriptor : completeDefinition(prop, descriptor));
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
 							if (made && fixing) fixOnShell(prop, descriptor, before);
