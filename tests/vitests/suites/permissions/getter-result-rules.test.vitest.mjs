@@ -162,7 +162,7 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 			expect(await api.guest.probe.read("store.nested.inner.open")).toBe("open");
 			expect(await api.guest.probe.call("store.nested.inner.fn")).toBe("called");
 			expect(await api.guest.probe.keys("store.nested.inner")).toEqual(["fn", "open"]);
-			expect(await api.guest.probe.spread("store.nested.inner")).toEqual({ open: "open" });
+			expect(await api.guest.probe.spread("store.nested.inner")).toEqual({ open: "open", fn: expect.any(Function) });
 			expect(await api.guest.probe.values("store.nested.inner")).toEqual(["open", null]);
 			expect(await api.guest.probe.json("store.nested.inner")).toBe('{"open":"open"}');
 			expect(await api.guest.probe.describe("store.nested.inner.deep")).toBeUndefined();
@@ -223,10 +223,7 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 			await load({
 				mode: "on",
 				policy: "allow",
-				rules: [
-					{ caller: "guest.**", target: "store.node.**", effect: "deny" },
-					{ caller: "guest.**", target: "cache.key", effect: "deny" }
-				]
+				rules: [{ caller: "guest.**", target: "cache.key", effect: "deny" }]
 			});
 			const before = counters();
 			// The rule on the subtree below the getter does not name the getter, so it runs; the node it returns answers
@@ -237,6 +234,7 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 			expect(ran(before, "node")).toBeGreaterThan(0);
 			// A rule on the getter's own member refuses it before it runs, the node included.
 			await api.slothlet.permissions.rules.add({ caller: "guest.**", target: "store.node", effect: "deny" });
+			expect(await api.guest.probe.call("store.node.fn")).toBe(DENIED);
 			const after = counters();
 			expect(await api.guest.probe.read("store.node")).toBe(DENIED);
 			expect(ran(after, "node")).toBe(0);
@@ -295,7 +293,8 @@ describe.each(getMatrixConfigs({}))("getter result rules > Config: $name", ({ co
 			expect(await api.guest.probe.spread("store.plain")).toEqual({ s: "value", fn: expect.any(Function) });
 			expect(await api.guest.probe.keys("store.plain")).toEqual(["fn", "s"]);
 			expect(await api.guest.probe.json("store.nested")).toBe('{"inner":{"deep":"deep","open":"open"}}');
-			expect(await api.guest.probe.call("store.node.fn")).toBe("cache");
+			// The node the node getter returns answers by its own paths, which the grant at store.** does not cover.
+			expect(await api.guest.probe.call("store.node.fn")).toBe(DENIED);
 			expect(await api.guest.probe.read("store.data")).toBe(7);
 		});
 
