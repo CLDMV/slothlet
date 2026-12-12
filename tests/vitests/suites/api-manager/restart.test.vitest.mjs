@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T00:58:52-08:00 (1796979532)
+ *	@Last modified time: 2026-12-11T09:40:00-08:00 (1797010800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -814,5 +814,52 @@ describe.each(getMatrixConfigs({}))("api.slothlet.restart() (#504) > a held refe
 		await api.slothlet.restart();
 		await api.holder.deep;
 		expect(await r()).toBe("fn");
+	});
+
+	it("refuses a held reference to a member the restart's tree no longer holds, as eager's held node is refused", async () => {
+		await writeFile(
+			path.join(root, "holder", "deep.mjs"),
+			'/**\n * restart() fixture (#1308): `gone` is held only until the file is rewritten before the restart.\n *\n * @param {string} x - Input.\n * @returns {string} Echo.\n */\nexport default Object.assign(function deep(x) {\n\treturn `deep:${x}`;\n}, { fn: () => "fn", gone: () => "old" });\n'
+		);
+		await create();
+		// In lazy the reference is a stand-in kept before the node loads; once loaded it is the node, as eager's is.
+		const held = api.holder.deep;
+		const gone = held.gone;
+		await api.holder.deep;
+		expect(await gone()).toBe("old");
+		await writeFile(
+			path.join(root, "holder", "deep.mjs"),
+			'/**\n * restart() fixture (#1308): the file as the restart reads it, without `gone`.\n *\n * @param {string} x - Input.\n * @returns {string} Echo.\n */\nexport default Object.assign(function deep(x) {\n\treturn `deep:${x}`;\n}, { fn: () => "fn" });\n'
+		);
+		await api.slothlet.restart();
+		await api.holder.deep;
+		expect(api.holder.deep.gone).toBeUndefined();
+		// The path is gone: the node held there is refused, never answered from the tree the restart replaced.
+		const settle = async (read) => {
+			try {
+				return { value: await read() };
+			} catch (error) {
+				return { code: error?.code };
+			}
+		};
+		expect(await settle(async () => await gone)).toEqual({ code: "RESTART_REFERENCE_UNRESOLVED" });
+		expect(await settle(() => gone())).toEqual({ code: "RESTART_REFERENCE_UNRESOLVED" });
+	});
+
+	it("reads a chain below a member the node does not hold as undefined across a restart, as it did before it", async () => {
+		await create();
+		// Eager hands the loaded node out at once: the member reads undefined and a read below it is the plain-JS
+		// TypeError, with nothing kept to hold across the restart. Only a stand-in kept before the load holds the chain.
+		if (config.mode !== "lazy") {
+			expect(() => api.holder.deep.rr.x).toThrow(TypeError);
+			return;
+		}
+		const held = api.holder.deep;
+		const below = held.rr.x;
+		await api.holder.deep;
+		expect(await below).toBeUndefined();
+		await api.slothlet.restart();
+		await api.holder.deep;
+		expect(await below).toBeUndefined();
 	});
 });
