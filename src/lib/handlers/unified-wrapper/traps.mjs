@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T00:41:23-08:00 (1796978483)
+ *	@Last modified time: 2026-12-11T17:52:24-08:00 (1797040344)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3789,15 +3789,17 @@ export function TrapsLayer(Base) {
 					// A function target's own `length` / `name` come first, as on any function — after the entries
 					// above, so a scanned member by either name keeps the scan's order (#1248). A lazy folder that
 					// loaded as a namespace lists none, as the eager node does: its function target only stood in
-					// while it loaded. A folder the scan knows a member of lists none either (#1293): its loaded
-					// form is the namespace of those members, never a function, so the stand-in's own `length` and
-					// `name` are keys the loaded node never lists — eager and the loaded folder answer the members
-					// alone. The stand-in target is a bound function, whose `length` and `name` are configurable,
-					// so the listing may leave them out without breaking an invariant. A folder whose every
-					// scanned name is the file it composes as its own module (Rule 8) or that has none, and a
-					// leaf, keep the function form: what they load as is not known until they load, and the
-					// loaded node may list them (a function's own keys, #1230).
-					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace() && !uw_scanHoldsMember;
+					// while it loaded. A folder the scan knows a member of, and that holds no file it composes as
+					// itself, lists none either (#1293): its loaded form is the namespace of those members, never a
+					// function, so the stand-in's own `length` and `name` are keys the loaded node never lists —
+					// eager and the loaded folder answer the members alone. The stand-in target is a bound function,
+					// whose `length` and `name` are configurable, so the listing may leave them out without breaking
+					// an invariant. A folder that holds a self-named or `addapi` file, a folder whose every scanned
+					// name is the file it composes as its own module (Rule 8) or that has none, and a leaf keep the
+					// function form: what they load as is not known until they load, and the loaded node may list
+					// them (a function's own keys, #1230).
+					const uw_loadsAsNamespace = uw_scanHoldsMember && !wrapper.____slothletInternal.selfFile;
+					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace() && !uw_loadsAsNamespace;
 					if (uw_listsAsFunction) {
 						SetMethods.add(keys, "length");
 						SetMethods.add(keys, "name");

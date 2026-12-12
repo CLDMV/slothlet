@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
+ *	@Last modified time: 2026-12-11T17:52:24-08:00 (1797040344)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1228,16 +1228,19 @@ export function MaterializeLayer(Base) {
 			 * @param {Iterable<string>|null} [memberNames=null] - The rebuilt folder's entry names, replacing the
 			 *   ones this wrapper was built with (#571): until the next load they decide which names are members,
 			 *   and what the folder lists before it loads (#1248).
-			 * @param {Map<string, {names: Set<string>, sole: string|null, folders: Map<string, object>}>|null} [entryFolders=null] -
+			 * @param {Map<string, {names: Set<string>, sole: string|null, self: boolean, folders: Map<string, object>}>|null} [entryFolders=null] -
 			 *   The rebuilt folder's scanned folder entries, replacing the ones this wrapper was built with
 			 *   (#1248): what a stand-in for a member of this folder lists while it has not loaded.
 			 * @param {string|null} [soleEntry=null] - The file the rebuilt folder composes as its own module
 			 *   (Rule 8, F05), replacing the one this wrapper was built with (#1248): the name the folder
 			 *   does not list before it loads.
+			 * @param {boolean} [selfFile=false] - Whether the rebuilt folder holds a self-named or `addapi` file,
+			 *   replacing what this wrapper was built with (#1293): such a folder lists the function form it
+			 *   stands in as before it loads.
 			 * @returns {void}
 			 * @private
 			 */
-			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null) {
+			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null, selfFile = false) {
 				// The node is about to be another; the refusals of changes made on the old one are not its own (#653).
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);
@@ -1297,6 +1300,7 @@ export function MaterializeLayer(Base) {
 				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
 				this.____slothletInternal.entryFolders = entryFolders ?? null;
 				this.____slothletInternal.soleEntry = soleEntry ?? null;
+				this.____slothletInternal.selfFile = selfFile === true;
 				this.____slothletInternal.userAssignedKeys = null;
 				// The notes of members a queued removal came before go with the queue they answered (#1249 review).
 				this.____slothletInternal.writtenAfterDelete = null;
@@ -2382,7 +2386,8 @@ export function MaterializeLayer(Base) {
 										newWrapper.____slothletInternal.materializeFunc,
 										newWrapper.____slothletInternal.memberNames,
 										newWrapper.____slothletInternal.entryFolders,
-										newWrapper.____slothletInternal.soleEntry
+										newWrapper.____slothletInternal.soleEntry,
+										newWrapper.____slothletInternal.selfFile
 									);
 								}
 							}

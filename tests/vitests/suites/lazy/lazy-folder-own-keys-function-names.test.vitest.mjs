@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T00:43:09-08:00 (1796978589)
+ *	@Last modified time: 2026-12-11T17:52:24-08:00 (1797040344)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,7 +31,9 @@
  * Fixtures: `api_tests/api_test_lazy_unloaded_write` (`holder.deep`, a folder of three files), and
  * `api_tests/api_test_lazy_folder_order` (`ns`, a folder whose scan holds files named `length` and `name`;
  * `ns.sub`, a subfolder of two files; `ns.e`, a folder that composes its single file as itself and loads as a
- * function; `ns.zeta`, a leaf file whose export is a function).
+ * function; `ns.zeta`, a leaf file whose export is a function), and `api_tests/api_test_lazy_folder_self_file`
+ * (`ns.w`, a self-named file beside another file; `ns.plug`, an `addapi` file beside another file; both load as
+ * functions; `ns.plain`, two plain files, the namespace control).
  * @module tests/vitests/suites/lazy/lazy-folder-own-keys-function-names
  */
 
@@ -41,6 +43,7 @@ import slothlet from "@cldmv/slothlet";
 
 const WRITE_FIXTURE = path.resolve("api_tests/api_test_lazy_unloaded_write");
 const ORDER_FIXTURE = path.resolve("api_tests/api_test_lazy_folder_order");
+const SELF_FILE_FIXTURE = path.resolve("api_tests/api_test_lazy_folder_self_file");
 
 const configs = ["async", "live"].map((runtime) => ({ runtime }));
 
@@ -119,5 +122,94 @@ describe.each(configs)("an unloaded lazy folder lists its members alone > $runti
 		expect(Object.getOwnPropertyNames(api.ns.zeta).sort()).toEqual(["length", "name"]);
 		await api.ns.zeta;
 		expect(Object.getOwnPropertyNames(api.ns.zeta).sort()).toEqual(["length", "name", "prototype"]);
+	});
+
+	it("a folder whose own file sits beside other members keeps the function form, as its loaded node is a function", async () => {
+		const eager = await slothlet({ base: SELF_FILE_FIXTURE, mode: "eager", runtime, silent: true });
+		const eagerKeys = {};
+		for (const key of ["w", "plug", "plain"]) eagerKeys[key] = Object.getOwnPropertyNames(eager.ns[key]);
+		expect(typeof eager.ns.w).toBe("function");
+		expect(typeof eager.ns.plug).toBe("function");
+		await eager.slothlet.shutdown();
+		// Through a parent that has not loaded (the stand-in's listing), then through the loaded parent (the node's own).
+		for (const parentLoaded of [false, true]) {
+			api = await slothlet({ base: SELF_FILE_FIXTURE, mode: "lazy", runtime, silent: true });
+			if (parentLoaded) await api.ns;
+			for (const [key, member] of [
+				["w", "other"],
+				["plug", "more"]
+			]) {
+				expect(api.slothlet.node(api.ns[key]).materialized).toBe(false);
+				// The self-named or `addapi` file makes the folder what it loads as, known only once it loads; the
+				// listing keeps the function's own keys beside the member the scan knows, every one a key eager lists.
+				const listed = Object.getOwnPropertyNames(api.ns[key]).sort();
+				expect(listed).toEqual(["length", member, "name"].sort());
+				expect(eagerKeys[key]).toEqual(expect.arrayContaining(listed));
+			}
+			expect(Object.getOwnPropertyNames(api.ns.plain).sort()).toEqual([...eagerKeys.plain].sort());
+			await api.slothlet.shutdown();
+			api = null;
+		}
+	});
+
+	it("a reader that deletes name or length on a folder that loads as a namespace lists neither, as eager does", async () => {
+		const eager = await slothlet({ base: SELF_FILE_FIXTURE, mode: "eager", runtime, silent: true });
+		delete eager.ns.plain.name;
+		delete eager.ns.plain.length;
+		const expected = Object.getOwnPropertyNames(eager.ns.plain).sort();
+		await eager.slothlet.shutdown();
+		for (const parentLoaded of [false, true]) {
+			api = await slothlet({ base: SELF_FILE_FIXTURE, mode: "lazy", runtime, silent: true });
+			if (parentLoaded) await api.ns;
+			const node = api.ns.plain;
+			delete node.name;
+			delete node.length;
+			expect(api.slothlet.node(api.ns.plain).materialized).toBe(false);
+			expect(Object.getOwnPropertyNames(node).sort()).toEqual(expected);
+			await api.slothlet.shutdown();
+			api = null;
+		}
+	});
+
+	it("a reader's definition of name with the stand-in's own descriptor lists, as the loaded folder lists it", async () => {
+		for (const parentLoaded of [false, true]) {
+			api = await slothlet({ base: SELF_FILE_FIXTURE, mode: "lazy", runtime, silent: true });
+			if (parentLoaded) await api.ns;
+			const node = api.ns.plain;
+			// The definition takes the stand-in's own value and attributes exactly, and the listing follows it at once.
+			const own = Object.getOwnPropertyDescriptor(node, "name");
+			const definition = { value: own.value, writable: own.writable, enumerable: false, configurable: true };
+			Object.defineProperty(node, "name", definition);
+			expect(api.slothlet.node(api.ns.plain).materialized).toBe(false);
+			const listed = Object.getOwnPropertyNames(node).sort();
+			// Plain JS: the namespace the folder loads as takes the definition as a member of its own.
+			const eager = await slothlet({ base: SELF_FILE_FIXTURE, mode: "eager", runtime, silent: true });
+			Object.defineProperty(eager.ns.plain, "name", definition);
+			const expected = Object.getOwnPropertyNames(eager.ns.plain).sort();
+			await eager.slothlet.shutdown();
+			expect(listed).toEqual(expected);
+			await api.ns.plain;
+			expect(Object.getOwnPropertyNames(api.ns.plain).sort()).toEqual(expected);
+			await api.slothlet.shutdown();
+			api = null;
+		}
+	});
+
+	it("a reader's definition that fixes length on a folder that loads as a namespace lists it, as eager does", async () => {
+		const definition = { value: 3, writable: false, enumerable: false, configurable: false };
+		const eager = await slothlet({ base: SELF_FILE_FIXTURE, mode: "eager", runtime, silent: true });
+		Object.defineProperty(eager.ns.plain, "length", definition);
+		const expected = Object.getOwnPropertyNames(eager.ns.plain).sort();
+		await eager.slothlet.shutdown();
+		for (const parentLoaded of [false, true]) {
+			api = await slothlet({ base: SELF_FILE_FIXTURE, mode: "lazy", runtime, silent: true });
+			if (parentLoaded) await api.ns;
+			const node = api.ns.plain;
+			Object.defineProperty(node, "length", definition);
+			expect(api.slothlet.node(api.ns.plain).materialized).toBe(false);
+			expect(Object.getOwnPropertyNames(node).sort()).toEqual(expected);
+			await api.slothlet.shutdown();
+			api = null;
+		}
 	});
 });
