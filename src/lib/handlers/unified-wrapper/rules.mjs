@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T09:40:00-08:00 (1797010800)
+ *	@Last modified time: 2026-12-11T18:24:09-08:00 (1797042249)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -193,6 +193,25 @@ function symbolSegments(parts) {
 		listPush(segments, part);
 	}
 	return segments;
+}
+
+/**
+ * A node's expression from the api root, as the engine names it in a TypeError for the node (#1303): `api.ns` for
+ * the node at `ns`, `api.ns.deep` for a member below it, `api[Symbol(…)]` for a symbol-keyed segment.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {Array<PropertyKey>} propChain - The member chain below the node (a waiting proxy's), or none.
+ * @returns {string} The expression.
+ * @private
+ */
+function nodeExpression(wrapper, propChain) {
+	const apiPath = wrapper.____slothletInternal.apiPath;
+	const segments = concatLists(apiPath ? symbolSegments(splitText(String(apiPath), ".")) : [], propChain);
+	let text = "api";
+	for (let index = 0; index < segments.length; index++) {
+		const segment = segments[index];
+		text += typeof segment === "symbol" ? "[" + String(segment) + "]" : "." + segment;
+	}
+	return text;
 }
 
 /**
@@ -2256,6 +2275,8 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 		// what they forward to before answering: a node of a torn tree answers the instance's object at its path as far
 		// as the proxy invariants allow (#1141); a node a restart replaced keeps the shape it was left with (#504).
 		const resyncs = trap === "ownKeys" || trap === "getOwnPropertyDescriptor";
+		// A call or a construction of a node that is not callable is answered with the node's name (#1303).
+		const nameOf = trap === "apply" || trap === "construct" ? () => nodeExpression(wrapper, propChain) : null;
 		// Fixed arity (no rest/spread): these traps sit on every property access and call, so the
 		// common, non-stale path must not allocate. No trap takes more than four arguments.
 		const answer = function slothlet_restartForwardingAnswer(a, b, c, d) {
@@ -2302,12 +2323,12 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				if (resyncs) {
 					setResyncStaleTargets(tearingTree(wrapper));
 					try {
-						return forward(live, a, b, c, d);
+						return forward(live, a, b, c, nameOf ?? d);
 					} finally {
 						setResyncStaleTargets(false);
 					}
 				}
-				return forward(live, a, b, c, d);
+				return forward(live, a, b, c, nameOf ?? d);
 			}
 			return FunctionMethods.call(original, handler, a, b, c, d);
 		};
@@ -2378,29 +2399,34 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
  * on a function target, and the old proxy forwards to the new one. A Proxy looks its traps up on the
  * handler object at each operation, so overwriting them here changes the old proxy's behaviour without
  * adding anything to the traps the new proxy runs. The `RESTART_FORWARD_TRAPS` keep the old target's
- * proxy invariants (a non-configurable property of the target, a non-extensible target). `apply` and
- * `construct` are re-pointed too but never fire: a proxy built on a non-callable target has no
- * [[Call]], so a held reference to it stays non-callable.
+ * proxy invariants (a non-configurable property of the target, a non-extensible target). A loaded lazy
+ * node rebuilt on eager's target (#811) re-points its lazy proxy the same way: that proxy is built on a
+ * function target, so a reference taken before the load is still called and constructed, and `apply` and
+ * `construct` answer what eager's node answers (#1303). On a proxy built on a non-callable target they
+ * never fire: it has no [[Call]].
  *
  * @param {object} trapHandler - The handler object the old proxy was created with.
  * @param {Function} resolveLive - Returns the node to forward to (re-read on every operation).
+ * @param {UnifiedWrapper} wrapper - The wrapper whose proxy was replaced: it names the node for a refused call.
  * @returns {void}
  * @private
  *
  * @example
- * forwardHandlerTo(internal.proxyTraps, => internal.proxy);
+ * forwardHandlerTo(internal.proxyTraps, () => internal.proxy, wrapper);
  */
-function forwardHandlerTo(trapHandler, resolveLive) {
+function forwardHandlerTo(trapHandler, resolveLive, wrapper) {
 	for (let ofIndex = 0, ofList = Objects.entries(RESTART_FORWARD_TRAPS); ofIndex < ofList.length; ofIndex++) {
 		const ofEntry = ofList[ofIndex],
 			trap = ofEntry[0],
 			forward = ofEntry[1];
+		// A call or a construction of a node that is not callable is answered with the node's name (#1303).
+		const nameOf = trap === "apply" || trap === "construct" ? () => nodeExpression(wrapper, []) : null;
 		trapHandler[trap] = function slothlet_replacedProxyForwardingTrap(a, b, c, d) {
 			// An access or a caller identity handed to the replaced proxy is not handed on to the node it forwards to.
 			handedAccessKey = null;
 			handedAccess = null;
 			rulesShared.handedEntry = null;
-			return forward(resolveLive(), a, b, c, d);
+			return forward(resolveLive(), a, b, c, nameOf ?? d);
 		};
 	}
 }
