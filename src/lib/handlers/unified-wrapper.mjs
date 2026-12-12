@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T12:35:28-08:00 (1796848528)
+ *	@Last modified time: 2026-12-11T18:42:16-08:00 (1797043336)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -880,6 +880,16 @@ function takeRunWrite(node, prop) {
  */
 function nodeVersion(node, snap) {
 	return M.run.nodeVersion(node, snap);
+}
+
+/**
+ * Forwards to the Nodes layer's `originalAccessor`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @param {PropertyDescriptor} descriptor - An accessor descriptor.
+ * @returns {{get: Function|undefined, set: Function|undefined}} The original halves.
+ * @internal
+ */
+function originalAccessorOf(descriptor) {
+	return M.nodes.originalAccessor(descriptor);
 }
 
 /**
@@ -2195,7 +2205,8 @@ export function internals(consumer) {
 				keepTreeWrites,
 				nodeVersion,
 				sameSnapshotMember,
-				builtinBehind
+				builtinBehind,
+				originalAccessor: originalAccessorOf
 			};
 		case "lib/handlers/event-manager":
 			return {

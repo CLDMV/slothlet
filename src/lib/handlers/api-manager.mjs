@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T21:03:56-08:00 (1796965436)
+ *	@Last modified time: 2026-12-11T18:42:16-08:00 (1797043336)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,7 +117,8 @@ const {
 	pruneDeadFunctionNodes,
 	nodeVersion,
 	sameSnapshotMember,
-	builtinBehind
+	builtinBehind,
+	originalAccessor
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
 
@@ -6727,6 +6728,44 @@ export class ApiManager extends ComponentBase {
 			const creator = createdBy(path);
 			if (creator !== null) this.recordCreated(splitText(path, "."), creator, value);
 		};
+		// An accessor a node held as the run started, put on the copy as the accessor it was (#1273): a read runs it, as
+		// on the node. Only where the copy holds nothing at the key: an accessor its build made (the module's) is its own.
+		const carryAccessor = (target, key, accessor, path) => {
+			const before = runtimeMemberState(target, key);
+			try {
+				frameworkWrite(target, () => {
+					Reflect.defineProperty(target, key, {
+						__proto__: null,
+						get: accessor.get,
+						set: accessor.set,
+						enumerable: accessor.enumerable === true,
+						configurable: accessor.configurable !== false
+					});
+				});
+			} catch {
+				return;
+			}
+			if (runtimeMemberChanged(before, runtimeMemberState(target, key))) noteRuntimeWrite(target, key);
+			const creator = createdBy(path);
+			if (creator !== null) this.recordCreated(splitText(path, "."), creator, undefined);
+		};
+		// The accessor a node holds for a member, as the code that defined it gave it (an adoption's rebinding undone), or
+		// null for a data member or none. Read off the descriptor: nothing runs.
+		const heldAccessor = (holder, key) => {
+			let described;
+			try {
+				described = Reflect.getOwnPropertyDescriptor(holder, key);
+			} catch {
+				return null;
+			}
+			if (described === undefined || "value" in described) return null;
+			return {
+				__proto__: null,
+				...originalAccessor(described),
+				enumerable: described.enumerable === true,
+				configurable: described.configurable !== false
+			};
+		};
 		const isTreeNode = (value) => {
 			if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const wrapper = resolveWrapper(value);
@@ -6785,6 +6824,13 @@ export class ApiManager extends ComponentBase {
 				if (!SetMethods.has(ComponentBase.INTERNAL_KEYS, own[index])) SetMethods.add(keys, own[index]);
 			for (let index = 0, list = setToArray(keys); index < list.length; index++) {
 				const key = list[index];
+				// A getter or setter the node holds stays one on the value: reading it here would run it once and keep
+				// what it answered then (#1273).
+				const accessor = heldAccessor(Objects.hasOwn(wrapper, key) ? wrapper : impl, key);
+				if (accessor !== null) {
+					Reflect.defineProperty(value, key, { __proto__: null, ...accessor });
+					continue;
+				}
 				let member;
 				try {
 					member = Objects.hasOwn(wrapper, key) ? wrapper[key] : impl[key];
@@ -6862,6 +6908,15 @@ export class ApiManager extends ComponentBase {
 			) {
 				const key = keys[ofIndex];
 				if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
+				// A getter or setter the node holds that the copy does not (one the host defined, not the module's) is carried
+				// as the accessor it is: reading it here would run it once and keep what it answered then (#1273).
+				if (atStart === null && !Objects.hasOwn(toWrapper, key)) {
+					const accessor = heldAccessor(fromWrapper, key);
+					if (accessor !== null) {
+						carryAccessor(toProxy, key, accessor, path ? `${path}.${key}` : key);
+						continue;
+					}
+				}
 				let fromValue;
 				try {
 					fromValue = atStart === null ? fromWrapper[key] : MapMethods.get(atStart, key);
@@ -6877,8 +6932,10 @@ export class ApiManager extends ComponentBase {
 					!util.types.isProxy(fromValue) &&
 					Objects.getPrototypeOf(fromValue) === null &&
 					fromValue.accessor !== undefined
-				)
+				) {
+					if (!Objects.hasOwn(toWrapper, key)) carryAccessor(toProxy, key, fromValue.accessor, path ? `${path}.${key}` : key);
 					continue;
+				}
 				const memberPath = path ? `${path}.${key}` : key;
 				if (isTreeNode(fromValue)) {
 					const toValue = toWrapper[key];
@@ -6902,6 +6959,14 @@ export class ApiManager extends ComponentBase {
 		for (let ofIndex = 0, keys = Objects.keys(rootFrom); ofIndex < keys.length; ofIndex++) {
 			const key = keys[ofIndex];
 			if (isFrameworkReservedKey(key) || key === "slothlet" || key === "shutdown" || key === "destroy") continue;
+			// A getter or setter the root held that the copy's does not is carried as the accessor it is, as on a node.
+			if (!Objects.hasOwn(toRoot, key)) {
+				const accessor = heldAccessor(rootFrom, key);
+				if (accessor !== null) {
+					carryAccessor(toTarget, key, accessor, key);
+					continue;
+				}
+			}
 			const fromValue = rootFrom[key];
 			if (isTreeNode(fromValue)) {
 				const toValue = toRoot[key];
