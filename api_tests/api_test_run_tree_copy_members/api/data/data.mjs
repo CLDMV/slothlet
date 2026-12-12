@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T21:53:21-08:00 (1796968401)
+ *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,7 +15,8 @@
 
 /**
  * @fileoverview Fixture for #1269: members a module added under a `Symbol.for` key, an object the module keeps
- * privately and returns from a call, and the members' reads.
+ * privately and returns from a call, the members' reads, a member the module creates at the root, and calls that hand
+ * back what they were given.
  */
 
 import { self } from "@cldmv/slothlet/runtime";
@@ -58,4 +59,42 @@ export function readSymbolMember() {
  */
 export function getPriv() {
 	return priv;
+}
+
+/**
+ * Creates a member at the root through `self`, holding an object, and a `Symbol.for` member of that object.
+ * @returns {boolean} True.
+ */
+export function makeOwned() {
+	self.made = { x: 1 };
+	self.made[MEMBER_KEY] = "made-symbol";
+	return true;
+}
+
+/**
+ * Writes the member the module created at the root.
+ * @param {*} value - What to write.
+ * @returns {*} What the member reads back.
+ */
+export function writeMade(value) {
+	self.made.x = value;
+	return self.made.x;
+}
+
+/**
+ * Hands back what it was given.
+ * @param {*} value - Anything.
+ * @returns {*} The same value.
+ */
+export function echo(value) {
+	return value;
+}
+
+/**
+ * Hands back an object holding what it was given.
+ * @param {*} value - Anything.
+ * @returns {{x: *}} An object holding it.
+ */
+export function box(value) {
+	return { x: value };
 }

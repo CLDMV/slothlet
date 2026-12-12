@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T21:53:21-08:00 (1796968401)
+ *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,8 +25,12 @@
  * - An object a module keeps privately and returns from a call is the same object inside and outside the run, so a
  *   write to it inside the run is visible outside.
  *
+ * - A member a module created at runtime (`self.made = { … }`) is missing from the run's copy.
+ * - A getter the host defined on a folder or the root is carried as the value it read once.
+ *
  * Expected: the run's copy holds every member the instance held when the run started, and changes inside the run stay
- * inside it.
+ * inside it. A call hands back what the caller gave it as itself (`echo(x) === x`, `box(x).x === x`), as plain
+ * JavaScript does, before and after the run has a tree of its own.
  *
  * Fixture: `api_tests/api_test_run_tree_copy_members`, and `api_tests/api_test_run_write_copies_extra` as the module a
  * run mounts to get a tree of its own.
@@ -121,5 +125,66 @@ describe.each(CONFIGS)("a run's own tree holds what the instance held ($mode, $r
 			expect(api.data.getPriv().n).toBe(1);
 		});
 		expect(outside.n).toBe(1);
+	});
+
+	it("hands back what the caller gave a call, before and after the run has a tree of its own", async () => {
+		const api = await load();
+		const given = { p: 1 };
+		// Plain JavaScript: a function that returns or keeps its argument hands back the argument itself.
+		expect(api.data.echo(given)).toBe(given);
+		expect(api.data.box(given).x).toBe(given);
+		await api.slothlet.context.run.self({}, async (view) => {
+			expect(view.data.echo(given)).toBe(given);
+			expect(view.data.box(given).x).toBe(given);
+			await view.slothlet.api.add("extra1269", EXTRA, { id: "extra1269" });
+			expect(view.data.echo(given)).toBe(given);
+			expect(view.data.box(given).x).toBe(given);
+		});
+	});
+
+	it("carries a getter the host defined as a getter", async () => {
+		const api = await load();
+		let reads = 0;
+		Object.defineProperty(api.data, "counted", { get: () => ++reads, configurable: true });
+		let rootReads = 0;
+		Object.defineProperty(api, "rootCounted", { get: () => ++rootReads, configurable: true });
+		await openRun(api, async (view) => {
+			// Plain JavaScript: each read runs the getter.
+			const first = view.data.counted;
+			expect(view.data.counted).toBe(first + 1);
+			const rootFirst = view.rootCounted;
+			expect(view.rootCounted).toBe(rootFirst + 1);
+		});
+	});
+
+	it("holds a member a module created at runtime", async () => {
+		const api = await load();
+		await api.data.makeOwned();
+		await openRun(api, async (view) => {
+			expect(view.made.x).toBe(1);
+			expect(view.made[KEY]).toBe("made-symbol");
+			// The module writes the member it created, and the write stays inside the run.
+			expect(await view.data.writeMade(2)).toBe(2);
+			expect(view.made.x).toBe(2);
+		});
+		expect(api.made.x).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)("a run's own tree keeps who created a member, permissions on ($mode, $runtime)", ({ mode, runtime }) => {
+	it("lets the module write the member it created at runtime", async () => {
+		const api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { rules: [] } });
+		try {
+			await api.data.makeOwned();
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("extra1269", EXTRA, { id: "extra1269" });
+				expect(await view.data.writeMade(2)).toBe(2);
+				expect(view.made[KEY]).toBe("made-symbol");
+			});
+			expect(api.made.x).toBe(1);
+			expect(await api.data.writeMade(3)).toBe(3);
+		} finally {
+			await api.slothlet.shutdown();
+		}
 	});
 });

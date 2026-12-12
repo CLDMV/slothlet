@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T09:34:16-08:00 (1796924056)
+ *	@Last modified time: 2026-12-11T18:05:00-08:00 (1797041100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,6 +103,7 @@ import {
 	isRawRunView,
 	handOutRaw,
 	handOutSettled,
+	noteHandedIn,
 	ownCopy,
 	rawBehind,
 	builtinOrigin,
@@ -5456,6 +5457,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// Called with one of the run's views as its receiver, the function runs on that view (see runViewFunction).
 					apply: (_t, thisArg, args) =>
 						callInRunOf(record, !host, () => {
+							// What the caller hands the call it holds as itself: kept or returned, it comes back as it was given.
+							noteHandedIn(snap, args);
 							// Once the run has a tree of its own the call goes to that tree's node as before: a receiver that is one of
 							// the run's views is the node that view reads through.
 							if (forked()) {
@@ -5521,6 +5524,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				answer: (key, args) => {
 					const node = to();
 					if (recordOf(node) === undefined) return UNHANDLED;
+					noteHandedIn(snap, args);
 					const answered = through(() => forwardCall(node, view, key, args));
 					return answered === UNHANDLED ? answered : runResult(answered);
 				},
