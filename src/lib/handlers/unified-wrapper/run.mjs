@@ -5752,6 +5752,36 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 			};
 		};
+		/**
+		 * A write the language hands the view with a receiver of its own (#1278): an object that inherits from the view
+		 * writing a member, or `Reflect.set` given a receiver. It lands on the receiver as on an ordinary object: the
+		 * member the view reports decides it — a setter runs with the receiver as `this` (as the module the node belongs
+		 * to, on the node the run reads through), a read-only member takes no write, and any other member, or one the
+		 * view does not hold, is written on the receiver. Nothing of the node's or the run's changes, so the reader needs
+		 * no standing on the node and the run keeps nothing.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} value - The value written.
+		 * @param {object} receiver - The object written to.
+		 * @returns {boolean} Whether it was made.
+		 */
+		const receiverSet = (prop, value, receiver) => {
+			const held = Reflect.getOwnPropertyDescriptor(view, prop);
+			if (held === undefined) {
+				const from = Reflect.getPrototypeOf(view);
+				return Reflect.set(from === null ? NO_MEMBER_HOLDER : from, prop, value, receiver);
+			}
+			if ("value" in held) return held.writable === true && Reflect.set(NO_MEMBER_HOLDER, prop, value, receiver);
+			if (typeof held.set !== "function") return false;
+			if (forked()) return Reflect.set(current(), prop, value, receiver);
+			const accessor = real === undefined || atInstanceRoot ? null : viewAccessor(real, prop);
+			if (accessor !== null && typeof accessor.set === "function") {
+				runViewAccessor(accessor, accessor.set, receiver, [value]);
+				return true;
+			}
+			if (real !== undefined) return Reflect.set(real, prop, value, receiver);
+			Reflect.apply(held.set, receiver, [value]);
+			return true;
+		};
 		const view = markSlothletProxy(
 			enrollFront(
 				shell,
@@ -5784,18 +5814,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// A run opened in this one reads this run's root as of its start on it.
 								const atOuterStart = parts.length === 0 && typeof prop === "string" ? ownRootAtOuterRead() : null;
 								const held = atOuterStart === null ? undefined : Reflect.getOwnPropertyDescriptor(atOuterStart, prop);
+								// A read made on an object that inherits from the view runs a getter with that object as `this` (#1278).
+								const on = receiver === view ? node : receiver;
 								const value =
 									atOuterStart === null
-										? Reflect.get(node, prop)
+										? Reflect.get(node, prop, on)
 										: held === undefined
 											? Objects.hasOwn(node, prop)
 												? undefined
-												: Reflect.get(node, prop)
+												: Reflect.get(node, prop, on)
 											: "value" in held
 												? held.value
 												: typeof held.get === "function"
-													? Reflect.apply(held.get, node, [])
+													? Reflect.apply(held.get, on, [])
 													: undefined;
+								if (on === receiver && value === receiver) return value;
 								// A member of the root is handed to a reader as `self` hands it, as before the run had a tree of its own: a
 								// view keeping who read it, also for a run opened in this one, which reads it through this view.
 								if (parts.length === 0 && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop))
@@ -5804,7 +5837,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							}
 							return readMember(prop, receiver);
 						},
-						set(_t, prop, value) {
+						set(_t, prop, value, receiver) {
+							// A write reaching the view from an object that inherits from it lands on that object (#1278).
+							if (receiver !== view) return receiverSet(prop, value, receiver);
 							// `view.__proto__ = x` on a view of a node fronting a module's own object runs the language's own `__proto__`
 							// setter on the view, as the node runs it on itself: the prototype is set through the view, and kept by the
 							// run. Anywhere else it is a member write, which the node checks as it checks one.
@@ -6499,11 +6534,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// holds one — as data, the hook; as an accessor, the getter runs (#1166).
 						return Reflect.get(shell, prop, receiver);
 					}
-					if (forked()) return Reflect.get(current(), prop);
+					// A read made on an object that inherits from the view runs a getter with that object as `this` (#1278).
+					if (forked()) return Reflect.get(current(), prop, receiver === view ? current() : receiver);
 					return read(prop, receiver);
 				},
 				set(_t, prop, value, receiver) {
-					if (closed()) return Reflect.set(shell, prop, value);
+					// What an object inheriting from the view assigns lands on it, closed or not, before or after the run has
+					// a tree of its own (#1278).
+					if (closed()) return Reflect.set(shell, prop, value, receiver === view ? shell : receiver);
+					if (forked() && receiver !== view) return Reflect.set(current(), prop, value, receiver);
 					if (forked()) {
 						const made = Reflect.set(current(), prop, value);
 						// A member the shell holds fixed keeps its value in step with the tree's, so the view answers what
@@ -6800,6 +6839,14 @@ function runViewNode(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || !WeakMapMethods.has(RUN_OF_VIEW, value)) return null;
 	return WeakMapMethods.get(RUN_VIEW_REALS, value) ?? null;
 }
+
+/**
+ * The holder a write landing on a receiver is handed to (#1278): it holds no member and inherits none, so the language's
+ * own assignment makes the write a writable data member makes on the receiver, and the holder is never written.
+ * @type {object}
+ * @private
+ */
+const NO_MEMBER_HOLDER = Objects.freeze(Objects.create(null));
 
 /** Whether {@link RunLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */
 let built = false;

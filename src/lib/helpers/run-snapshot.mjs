@@ -1894,12 +1894,19 @@ export function viewOf(snap, raw) {
 	};
 	view = new NativeProxy(shell, {
 		__proto__: null,
-		get: (_t, prop) => {
-			const value = Reflect.get(rawContent(snap, raw), prop, view);
+		get: (_t, prop, receiver) => {
+			// A read made on an object that inherits from the view runs a getter with that object as `this`, and the
+			// object itself comes back as it is (#1278).
+			const on = receiver === view ? view : receiver;
+			const value = Reflect.get(rawContent(snap, raw), prop, on);
+			if (on !== view && value === receiver) return value;
 			if (hidden && typeof value === "function") return privateMethod(view, raw, value);
 			return handOutRaw(snap, value);
 		},
-		set: (_t, prop, value) => {
+		set: (_t, prop, value, receiver) => {
+			// A write made on an object that inherits from the view lands on that object, as on the object the view reads
+			// (#1278): the run's copy is not written, so none is made.
+			if (receiver !== view) return Reflect.set(rawContent(snap, raw), prop, value, receiver);
 			const copy = ownCopy(snap, raw);
 			const written = Reflect.set(copy, prop, unwrapFor(snap, value));
 			// A closed shell answers the copy's members: the write is brought onto it, so its answers stay in step.

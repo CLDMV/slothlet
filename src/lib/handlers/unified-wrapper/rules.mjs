@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:11:50-08:00 (1797045110)
+ *	@Last modified time: 2026-12-11T19:25:45-08:00 (1797045945)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -67,7 +67,7 @@ import {
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { INSTANCE_FIELD } from "#helpers/flow-stores";
-import { anyRunOpen } from "#helpers/run-snapshot";
+import { anyRunOpen, isRawRunView } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 
@@ -614,6 +614,9 @@ const NO_STORED_VALUE = Symbol("slothlet.noStoredValue");
  */
 function placingTrap(wrapper, trap, valueOf) {
 	return (...args) => {
+		// A write the language hands a receiver of its own (#1278) lands on that receiver: the node's paths are not
+		// what is written, so nothing is recorded for anyone on them.
+		if (receiverIsForeign(wrapper, args[3])) return FunctionMethods.apply(trap, undefined, args);
 		const prop = args[1];
 		const slothlet = wrapper.____slothlet;
 		if (
@@ -2252,6 +2255,26 @@ function tearingTree(wrapper) {
 }
 
 /**
+ * Whether a write's receiver is one the language handed the write that is not the node itself: an object that
+ * inherits from the node writing a member, or `Reflect.set` given a receiver (#1278). Such a write lands on the
+ * receiver, never on the node, so the node's own accounting — its notes, its ownership, its run mirrors — sees
+ * none of it.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {object|function} receiver - The receiver the write was made on.
+ * @returns {boolean} True when the receiver is not the node's own.
+ * @private
+ */
+function receiverIsForeign(wrapper, receiver) {
+	return (
+		receiver !== undefined &&
+		receiver !== null &&
+		receiver !== wrapper &&
+		receiver !== wrapper.____slothletInternal.proxy &&
+		(typeof receiver === "object" || typeof receiver === "function")
+	);
+}
+
+/**
  * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
  * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
  * original traps run unchanged; the check is one epoch comparison per trap.
@@ -2347,6 +2370,13 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			return done;
 		};
 		wrapped[trap] = function slothlet_restartForwardingTrap(a, b, c, d) {
+			// A write the language hands a receiver of its own (#1278) lands on that receiver, never on the node:
+			// stale or live, mirrored or not, the node is not what is written, so no run keeps a note of it and the
+			// original trap decides where the write lands. The node's own trap only (an empty chain): a waiting
+			// stand-in's write is a change on the node queued for its load, whichever receiver the language names,
+			// and keeps the mirror and the queue as they are.
+			if (propChain.length === 0 && trap === "set" && receiverIsForeign(wrapper, d))
+				return FunctionMethods.call(original, handler, a, b, c, d);
 			// The host's change through `api` in a run that has a tree of its own reaches the instance and is made in the
 			// run's tree too, at the node's path (see hostChange): the host reads what it changed in the run as well.
 			const slothlet = wrapper.____slothlet;
@@ -2743,21 +2773,30 @@ export function RulesLayer(Base) {
 			 * {@link runAccessor}) rather than as whoever reads it (#597), and a module's Proxy among them likewise.
 			 * @param {object} wrapper - The node's wrapper.
 			 * @param {PropertyKey} prop - The member's key.
+			 * @param {object|function} [receiver] - The receiver the read was made on, when the language handed one that is
+			 *   not the node itself: an object that inherits from the node reading a member of it (#1278). The accessor and
+			 *   the prototypes the read reaches run with it as `this`, as plain JS runs them. Undefined, or the node's own,
+			 *   keeps the receiver the accessor's own holds.
 			 * @returns {*} The member's value.
 			 * @private
 			 */
-			___readImplMember(prop) {
+			___readImplMember(prop, receiver) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const impl = wrapper.____slothletInternal.impl;
+				const own = wrapper.____slothletInternal.proxy ?? wrapper;
+				// A receiver that is not the node's own is the one the read was made on: it is what `this` is, as on a
+				// plain object. The module's own Proxy among the holders is not threaded one: its traps are the module's
+				// code, and running them with a stranger's receiver is not a read of the member.
+				const outer = receiver === undefined || receiver === own || receiver === wrapper ? null : receiver;
 				// A member the module's object inherits from a prototype set on it is read as the object reads it (#757).
 				const inherited = wrapper.___moduleInheritance(prop);
-				if (inherited !== null) return Reflect.get(inherited, prop, wrapper.____slothletInternal.proxy ?? wrapper);
+				if (inherited !== null) return Reflect.get(inherited, prop, outer ?? own);
 				// A member the node inherits from a prototype given to it is read from there, on the node, as plain JS reads it.
 				// While the node's prototype is its value's own, the value answers for what it inherits, below.
 				const prototype = prototypeGiven(wrapper) ? wrapper.___nodeInherits(prop) : undefined;
 				if (prototype !== undefined) {
-					return prototype === null ? undefined : Reflect.get(prototype, prop, wrapper.____slothletInternal.proxy ?? wrapper);
+					return prototype === null ? undefined : Reflect.get(prototype, prop, outer ?? own);
 				}
 				const accessor = wrapper.___implAccessor(prop);
 				if (accessor?.proxy) return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
@@ -2765,8 +2804,11 @@ export function RulesLayer(Base) {
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
 							// read hands one out, never attributed to the node as a call's result is.
-							wrapper.___runAccessor(accessor.descriptor.get, accessor.receiver, [], false)
+							wrapper.___runAccessor(accessor.descriptor.get, outer ?? accessor.receiver, [], false)
 						: undefined;
+				// A run's view of the object the node holds (a node of a run's own tree) is the framework's, not the module's:
+				// the receiver rides through it as through the object itself.
+				if (outer !== null && isRawRunView(impl)) return Reflect.get(impl, prop, outer);
 				return impl[prop];
 			}
 
