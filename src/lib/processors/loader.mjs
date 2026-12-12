@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:35:45-08:00 (1796816145)
+ *	@Last modified time: 2026-12-11T18:00:43-08:00 (1797040843)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -922,6 +922,19 @@ export class Loader extends ComponentBase {
 			noteModuleFile(filePath);
 			noteModuleFile(String(moduleUrl));
 			const module = customImport ? await customImport(moduleUrl) : await import(moduleUrl);
+			// A module whose own `then` is callable makes its namespace thenable, so the engine resolves
+			// the import through it (#571 review, #1301): the import promise fulfils with whatever the
+			// `then` hands it — a value that is no module namespace — or never settles at all, and
+			// slothlet never sees the real exports. The record the resolution hands back is a module
+			// namespace whatever the file is (an ES module's, a CommonJS one's, a compiled or
+			// runner-made copy's), so anything else is the module's `then` speaking: refuse it with the
+			// documented error instead of the bare TypeError reading exports off it, or the wrong
+			// module accepted silently. A `then` that never settles still hangs the load, and one that
+			// resolves with another module's namespace passes as that module; both are JavaScript's own
+			// resolution, before slothlet sees anything (see MODULE-STRUCTURE.md).
+			if (ObjectMethods.toString(module) !== "[object Module]") {
+				throw thenableExportError(this.SlothletError, `${filePath} (export 'then')`);
+			}
 			return module;
 		} catch (error) {
 			// A refused `then` export is the module's own error, not a failed import: keep its code, as
@@ -1676,6 +1689,13 @@ export class Loader extends ComponentBase {
 		// The helper files a leaf imports carry no tag in a browser: the folder the leaf came from tells them a module's.
 		noteModuleRoot(String(specifier), filePath);
 		const module = await import(imported);
+		// The browser counterpart of the Node site's record check (#571 review, #1301): the resolution
+		// of a module whose own `then` is callable goes through that `then`, and what it hands back is
+		// no module namespace. Anything else here is the module's `then` speaking; refuse it with the
+		// documented error.
+		if (ObjectMethods.toString(module) !== "[object Module]") {
+			throw thenableExportError(this.SlothletError, `${filePath} (export 'then')`);
+		}
 		return module;
 	}
 
