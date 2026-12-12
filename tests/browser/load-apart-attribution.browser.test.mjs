@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T10:35:52-08:00 (1796754952)
+ *	@Last modified time: 2026-12-11T21:09:17-08:00 (1797052157)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,15 +53,18 @@ describe("browser: attribution while a load runs apart", () => {
 	};
 
 	/**
-	 * Start `x`'s call, then `y`'s load, so the read runs while the load is in flight: `x`'s call is suspended on its
-	 * own `await` (settling 60ms or 120ms in) before the load starts, and the load is in flight until 150ms in.
+	 * Start `x`'s call, then `y`'s load, so the read runs while the load is in flight: `x` is loaded first, so its call is
+	 * applied at once and suspended on its own `await` (settling 60ms or 120ms after it starts); `y`'s load starts one
+	 * macrotask later and is in flight for 150ms from then, so the read always lands inside the flight.
 	 * @param {object} api - The api.
 	 * @param {function(): Promise<object>} call - The route of `x` to call.
 	 * @returns {Promise<{read: Promise<object>, load: Promise<string>}>} The call's promise and the load's.
 	 */
 	const during = async (api, call) => {
+		await api.x;
 		const read = call();
-		await new Promise((resolve) => setTimeout(resolve, 10));
+		await api.vault;
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		// Reading a member starts the load; the read itself waits for it, so the flight is live from here.
 		const load = api.y.value;
 		return { read, load };
