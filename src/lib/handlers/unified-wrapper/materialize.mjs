@@ -2155,6 +2155,14 @@ export function MaterializeLayer(Base) {
 						Reflect.deleteProperty(this, key);
 						Reflect.defineProperty(this, key, descriptor);
 					}
+					// The kept members are in their made places now: a reload that wrote them back onto the node before it
+					// loaded stamped them as landed keys, which the replay below would put after the rest in that order
+					// instead (#1257). Their order is the one the made pass left.
+					const keySeq = this.____slothletInternal.keySeq;
+					if (keySeq != null) {
+						for (let index = 0; index < writes.made.length; index++) MapMethods.delete(keySeq, writes.made[index]);
+						if (keySeq.size === 0) this.____slothletInternal.keySeq = null;
+					}
 				}
 				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
 					const entry = list[index];
