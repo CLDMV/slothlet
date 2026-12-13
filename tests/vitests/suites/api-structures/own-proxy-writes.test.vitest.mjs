@@ -104,17 +104,17 @@ const SUBJECTS = [
 			]
 		]
 	},
-	{ id: "arr", at: "k.arr", twin: () => libm.logged("t", [0, 1]), ops: ARRAY_OPS },
+	{ id: "arr", at: "k.arr.arr", twin: () => libm.logged("t", [0, 1]), ops: ARRAY_OPS },
 	{
 		id: "box",
-		at: "k.box",
+		at: "k.box.box",
 		twin: () => libm.logged("t", new libm.Box()),
 		ops: [
 			["set", (o) => ((o.n = 5), o.n)],
 			["define", (o) => (Object.defineProperty(o, "n", { value: 6, writable: true, enumerable: true, configurable: true }), o.n)]
 		]
 	},
-	{ id: "twice", at: "k.twice", twin: () => new Proxy(libm.logged("t", libm.obj()), {}), ops: OBJECT_OPS },
+	{ id: "twice", at: "k.twice.twice", twin: () => new Proxy(libm.logged("t", libm.obj()), {}), ops: OBJECT_OPS },
 	{
 		id: "refuse",
 		at: "k.no.refuse",
