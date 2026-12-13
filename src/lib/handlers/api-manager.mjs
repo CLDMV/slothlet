@@ -1234,8 +1234,17 @@ export class ApiManager extends ComponentBase {
 		const ownership = this.slothlet.handlers.ownership;
 		if (!ownership?.pathToModule) return;
 		const prefix = `${targetPath}.`;
+		const depth = splitText(targetPath, ".").length;
 		for (const path of mapKeys(ownership.pathToModule)) {
 			if (SetMethods.has(seen, path) || !StringMethods.startsWith(path, prefix) || !this.#recordedHeld(path, inFlight)) continue;
+			// A data value walked over its own fields holds no member at an index: what a built-in one answers by is no
+			// member of the api, and the check of the value itself covered it. A recorded path at one is held by the
+			// value as it is, not by a member the write takes over.
+			if (dataValue) {
+				const segments = splitText(path, ".");
+				const next = segments[depth];
+				if (next !== undefined && regExpMatch(/^(?:0|[1-9]\d*)$/, next) !== null && Number(next) < 4294967295) continue;
+			}
 			const entry = ownership.getCurrentOwner(path);
 			if (entry === null) continue;
 			const recorded = entry.value;
