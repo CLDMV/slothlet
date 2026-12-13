@@ -14,14 +14,15 @@
  */
 
 /**
- * @fileoverview A run cannot keep a copy of a module's own Proxy: every write-shaped change through a run is refused
- * with RUN_PROXY_WRITE_REFUSED, and the host's write reaches the Proxy once (#1394).
+ * @fileoverview A run cannot keep a copy of a module's own Proxy: every write-shaped change through a run without a
+ * tree of its own is refused with RUN_PROXY_WRITE_REFUSED, and the host's write reaches the Proxy once (#1394).
  *
  * @description
  * R1-R4: a run's set, definition, removal and prototype set on a module-Proxy node are refused before the Proxy's
- * traps run, and change nothing in the app. R5: the same inside a nested run. R6: a run with a tree of its own is
- * refused too, its tree sharing the module's values. R7: an array node's element, R8: a member whose write runs a
- * setter. R9: the host's write while a run is open reaches the module's object once, and the run reads it live.
+ * traps run, and change nothing in the app. R5: the same inside a nested run. R6: a run with a tree of its own
+ * writes its own tree instead — the module's object is untouched and its Proxy is never asked. R7: an array node's
+ * element, R8: a member whose write runs a setter. R9: the host's write while a run is open reaches the module's
+ * object once, and the run reads it live.
  *
  * Fixture: `api_tests/api_test_own_proxy_write`, and `api_test_run_write_copies_extra` as the module that gives a run
  * a tree.
@@ -138,13 +139,16 @@ describe.each(CONFIGS)("a run's changes to a module's own Proxy are refused ($mo
 			expect(view.m.def.n).toBe(0);
 		}));
 
-	it("R6: a run with a tree of its own is refused too", async () =>
+	it("R6: a run with a tree of its own writes its own tree, and the module's Proxy is never asked", async () =>
 		withRun(true, async (view) => {
+			// A run with a tree of its own writes the tree: the write stays the run's, the module's object is untouched,
+			// and the module's Proxy is never asked (no trap runs). Refusal is for a write that would leak out of the
+			// run; one kept in the run's own tree does not.
 			const got = outcome(() => {
 				view.m.def.n = 5;
 				return view.m.def.n;
 			});
-			expect(got).toBe(`refused ${REFUSED} / ${cleanDef} / -`);
+			expect(got).toBe(`5 / ${cleanDef} / -`);
 		}));
 
 	it("R7: a run's set of an array node's element is refused", async () => {
@@ -181,7 +185,9 @@ describe.each(CONFIGS)("a run's changes to a module's own Proxy are refused ($mo
 			globalThis.PXCALLS.length = 0;
 			api.m.def.n = 5;
 			const hostCalls = globalThis.PXCALLS.join(",") || "-";
-			expect(hostCalls).toBe("set");
+			// One assignment, the traps plain JS runs for it: the set and the receiver's own define of the written
+			// value — the same two a plain assignment on the module's Proxy runs (see the seal rows' twin).
+			expect(hostCalls).toBe("set,defineProperty");
 			expect(view.m.def.n).toBe(5);
 			expect(JSON.stringify(globalThis.PXT.def)).toBe(JSON.stringify({ n: 5, _v: 0, v: 0 }));
 		}));
