@@ -32,7 +32,7 @@ import path from "node:path";
 
 const ROOT = path.resolve(process.cwd(), "api_tests/api_test_own_proxy_write");
 const BASE = path.join(ROOT, "api");
-const LIB = new URL("../../../api_tests/api_test_own_proxy_write/lib.mjs", import.meta.url).href;
+const LIB = new URL("../../../../api_tests/api_test_own_proxy_write/lib.mjs", import.meta.url).href;
 
 const libm = await import(LIB);
 
