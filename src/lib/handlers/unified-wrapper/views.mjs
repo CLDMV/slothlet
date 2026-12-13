@@ -3115,6 +3115,14 @@ const FUNCTION_HAS_INSTANCE = INTRINSIC_HAS_INSTANCE;
 const SERIALIZERS = new WeakMap();
 
 /**
+ * The framework's own serializer behind each `toJSON` a node hands out for its underlying data, by that function:
+ * the ones a run's view replaces with its own walk (#1367). A module's own `toJSON` is only in SERIALIZERS.
+ * @type {WeakMap<Function, function(Array<{currentWrapper: object, context: object}|undefined>, object): *>}
+ * @private
+ */
+const FRAMEWORK_SERIALIZERS = new WeakMap();
+
+/**
  * Per-reader views over shared child wrappers.
  *
  * Shape: `WeakMap<capturingModule, WeakMap<ceiling, WeakMap<childWrapper, view>>>` — the ceiling level is the
@@ -4016,6 +4024,7 @@ export function ViewsLayer(Base) {
 					emitterOwnPrototype,
 					readsEngineProto,
 					SERIALIZERS,
+					FRAMEWORK_SERIALIZERS,
 					GUARD_VIEWS,
 					sameValue,
 					PENDING_INVARIANT_READ,

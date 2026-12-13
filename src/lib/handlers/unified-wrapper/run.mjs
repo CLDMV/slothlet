@@ -162,6 +162,7 @@ let trustedRootOwn,
 	resolveWrapper,
 	viewAccessor,
 	unwrapSelfView,
+	FRAMEWORK_SERIALIZERS,
 	selfView,
 	builtinBehind,
 	selfDataView,
@@ -6012,6 +6013,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									return forkedHandOut(prop, selfView(value));
 								return forkedHandOut(prop, value);
 							}
+							if (prop === "toJSON" && !host && real !== null && real !== undefined) {
+								const given = readMember(prop, receiver);
+								// The view reads through the node as its reader is handed it (a captured view), whose own `toJSON` answer
+								// is wrapped for its reader, so the node's own answer tells the framework serializer from a module's own
+								// `toJSON`: it is read off the node's proxy. The framework one rebuilds the instance's impl tree, so it
+								// leaves the run's writes out (#1367) - the view answers its own walk of itself instead. A module's own
+								// `toJSON` is the module's code and is handed out as it is.
+								let raw;
+								try {
+									const wrapper = nodeWrapperOf(real);
+									raw = wrapper === null ? undefined : Reflect.get(wrapper.____slothletInternal.proxy, prop);
+								} catch {
+									raw = undefined;
+								}
+								if (typeof raw === "function" && WeakMapMethods.has(FRAMEWORK_SERIALIZERS, raw)) return viewToJSON;
+								return given;
+							}
 							return readMember(prop, receiver);
 						},
 						set(_t, prop, value, receiver) {
@@ -6337,6 +6355,45 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				runRoute
 			)
 		);
+		/**
+		 * What `JSON.stringify` calls on the view of a node inside the run (#1367): the members the view reports, as the
+		 * run reads them. The node's own serializer rebuilds the instance's impl tree, which leaves the run's writes out;
+		 * only the node's framework serializer is replaced by it - a module's own `toJSON` is the module's code and is
+		 * handed out as it is. A member this reader may not read is left out, as the node's serializer leaves one out; a
+		 * value the view hands out as itself (a class instance, the run's copy of a built-in, a function, a primitive)
+		 * serializes as itself, as the node's serializer hands such a value out whole.
+		 * @returns {string|object|undefined} What the JSON reader serializes.
+		 */
+		const viewToJSON = () => {
+			const seen = new WeakSet();
+			const serializeAt = (at) => {
+				if (at === null || (typeof at !== "object" && typeof at !== "function") || !WeakMapMethods.has(RUN_OF_VIEW, at)) return at;
+				if (WeakSetMethods.has(seen, at)) return undefined;
+				WeakSetMethods.add(seen, at);
+				// A callable node serializes as the function it is: the reader's JSON leaves a function member out.
+				if (typeof at === "function") return at;
+				if (Arrays.isArray(at)) {
+					const list = [];
+					for (let index = 0, length = at.length; index < length; index++) listPush(list, serializeAt(at[index]));
+					return list;
+				}
+				const data = {};
+				const names = Objects.keys(at);
+				for (let index = 0; index < names.length; index++) {
+					let value;
+					try {
+						value = at[names[index]];
+					} catch (error) {
+						// A member this reader may not read is left out, as the node's serializer leaves one out.
+						if (error?.code === "PERMISSION_DENIED") continue;
+						throw error;
+					}
+					data[names[index]] = serializeAt(value);
+				}
+				return data;
+			};
+			return serializeAt(view);
+		};
 		WeakMapMethods.set(RUN_VIEW_REALS, view, real);
 		WeakMapMethods.set(RUN_OF_VIEW, view, run);
 		WeakMapMethods.set(RUN_VIEW_NODE_CHANGES, view, (op, prototype, sink) => (forked() ? false : nodeChange(op, prototype, sink)));
@@ -7122,6 +7179,7 @@ export function RunLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
 					unwrapSelfView = methods.views.unwrapSelfView;
+					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
 					viewsShared = methods.views.viewsShared;
 					viewsShared.frontTarget = frontTargetNow;
