@@ -4161,6 +4161,24 @@ export function TrapsLayer(Base) {
 						Reflect.apply(OBJECT_PROTO_SETTER, wrapper.____slothletInternal.proxy, [value]);
 						return true;
 					}
+					// A node fronting a module's own Proxy hands the write to the Proxy, whose traps decide (#1394): the trap
+					// runs as the module made the Proxy, with the Proxy itself as the receiver, and what it answers is what
+					// the node answers. Before the sealed-shell tests: closing the node closed the Proxy too, so the Proxy
+					// answers the write exactly as it would on itself, whatever its shell holds fixed. A module writes only
+					// under the subtree it owns (#625), so the write rules are met before the Proxy is touched. A callable
+					// `then` would make the node awaitable (#571), so assigning one is refused first, as on any node. A
+					// full-isolation run's `self` cannot keep a copy of a Proxy — a run reads its members live — so its write
+					// is refused; the host's write through `api` reaches the trap once, and the run keeps nothing of it.
+					if (isModuleOwnProxy(wrapper, prop)) {
+						assertOwnedWrite(wrapper, prop);
+						if (prop === "then" && isAwaitableThen({ value })) {
+							throw new wrapper.____SlothletError("API_MEMBER_THEN_RESERVED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
+						}
+						if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop)
+							throw new wrapper.____SlothletError("RUN_PROXY_WRITE_REFUSED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
+						const setAnswered = onModuleProxy(wrapper, prop, (proxy) => Reflect.set(proxy, prop, value, proxy));
+						if (setAnswered !== null) return setAnswered;
+					}
 					// A sealed callable node takes no new member, as a sealed function does not: its members were
 					// fixed on the shell when it was sealed, and reflection answers from there.
 					if (!Reflect.isExtensible(target) && !hasOwn(target, prop)) return false;
@@ -4175,18 +4193,6 @@ export function TrapsLayer(Base) {
 					// A module writes only under the subtree it owns, below the top level of `self` as at it (#625). A
 					// framework-reserved key is the framework's own state: the built-in write rules keep modules off it.
 					assertOwnedWrite(wrapper, prop);
-
-					// A node fronting a module's own Proxy hands the write to the Proxy, whose traps decide (#1394): the trap
-					// runs as the module made the Proxy, with the Proxy itself as the receiver, and what it answers is what
-					// the node answers. Before the array test: a revoked Proxy answers its own TypeError, as on the Proxy. A
-					// full-isolation run's `self` cannot keep a copy of a Proxy — a run reads its members live — so its write
-					// is refused; the host's write through `api` reaches the trap once, and the run keeps nothing of it.
-					if (isModuleOwnProxy(wrapper, prop)) {
-						if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop)
-							throw new wrapper.____SlothletError("RUN_PROXY_WRITE_REFUSED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
-						const setAnswered = onModuleProxy(wrapper, prop, (proxy) => Reflect.set(proxy, prop, value, proxy));
-						if (setAnswered !== null) return setAnswered;
-					}
 
 					// An array-backed wrapper fronts its array: a write (an index, `length`, or what `push`/`splice`
 					// do through it) lands on the array, exactly as it would on the array (#602). That is the
@@ -4541,6 +4547,16 @@ export function TrapsLayer(Base) {
 					// Removing a member is a write to its path: a module removes only under the subtree it owns (#625),
 					// and never a framework-reserved key (the built-in write rules).
 					assertOwnedWrite(wrapper, prop);
+					// A node fronting a module's own Proxy hands the removal to the Proxy, whose traps decide (#1394):
+					// nothing of the member is stored on the node to remove, and what the Proxy answers is what the node
+					// answers. A full-isolation run's `self` cannot keep a copy of a Proxy, so its removal is refused
+					// before the trap runs; the host's removal reaches the trap once, and the run keeps nothing of it.
+					if (isModuleOwnProxy(wrapper, prop)) {
+						if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop)
+							throw new wrapper.____SlothletError("RUN_PROXY_WRITE_REFUSED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
+						const deletedAnswered = onModuleProxy(wrapper, prop, (proxy) => Reflect.deleteProperty(proxy, prop));
+						if (deletedAnswered !== null) return deletedAnswered;
+					}
 					// A full-isolation run's `self` removing a member of a node of the tree the run does not own yet (see
 					// runWrite): the removal is kept in the run's own record, and the node keeps the member. A member the node
 					// holds fixed refuses it first, as it refuses the removal itself.
@@ -5115,14 +5131,31 @@ export function TrapsLayer(Base) {
 							assertOwnedWrite(wrapper, prop);
 							// A view `self` handed out stands for its node: the node is what is defined (#625).
 							if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
-							// An object defined after the api was built is data, as one assigned is (#826).
-							if ("value" in descriptor) wrapper.___markAssignedData(descriptor.value);
+							// A node fronting a module's own Proxy hands the definition to the Proxy, whose traps decide (#1394):
+							// the raw descriptor reaches the trap, and what it answers is what the node answers — nothing is
+							// stored on the node, and nothing of the value is adopted here, so a read of the member answers what
+							// the module's object now holds. An object defined this way is the module's, not data assigned on the
+							// node, so it is not marked as one. A full-isolation run's `self` cannot keep a copy of a Proxy, so
+							// its definition is refused before the trap runs; the host's definition reaches the trap once, and the
+							// run keeps nothing of it.
+							const proxyDefined = isModuleOwnProxy(wrapper, prop);
+							// An object defined after the api was built is data, as one assigned is (#826). A definition routed
+							// to a module's own Proxy stores nothing on the node, so the value is not marked on it.
+							if ("value" in descriptor && !proxyDefined) wrapper.___markAssignedData(descriptor.value);
 							// A name with the framework's prefix is never a member: a definition is absorbed as an assignment is, so nothing
 							// is stored and nothing reads back (the framework's own `___materialize`, metadata and branded markers excepted).
 							const absorbed = absorbsFrameworkName(target, prop, descriptor, wrapper);
 							if (absorbed !== undefined) return absorbed;
 							// A framework-reserved key never reads through the node, so it stays off the wrapper's own state.
 							if (isFrameworkReservedKey(prop)) return Reflect.defineProperty(target, prop, descriptor);
+							if (proxyDefined) {
+								if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop)
+									throw new wrapper.____SlothletError("RUN_PROXY_WRITE_REFUSED", {
+										path: segmentsOf(wrapper.____slothletInternal.apiPath)
+									});
+								const definedAnswered = onModuleProxy(wrapper, prop, (proxy) => Reflect.defineProperty(proxy, prop, descriptor));
+								if (definedAnswered !== null) return definedAnswered;
+							}
 							// A member fixed in one step holding an object would be handed out as it is: refused while permissions are on.
 							if (
 								"value" in descriptor &&
@@ -5332,6 +5365,16 @@ export function TrapsLayer(Base) {
 						wrapper.____slothlet._bumpFrontEpoch();
 						// A prototype set on a node is set on its module's value: a module may do it only to a node it owns (#625).
 						assertOwnedWrite(wrapper, null);
+						// A node fronting a module's own Proxy hands the prototype set to the Proxy, whose trap decides (#1394):
+						// the node reports what the Proxy answers. A full-isolation run's `self` cannot keep a copy of a Proxy,
+						// so its prototype set is refused before the trap runs; the host's set reaches the trap once, and the
+						// run keeps nothing of it.
+						if (isModuleOwnProxy(wrapper, null)) {
+							if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === null)
+								throw new wrapper.____SlothletError("RUN_PROXY_WRITE_REFUSED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
+							const prototypeAnswered = onModuleProxy(wrapper, null, (proxy) => Reflect.setPrototypeOf(proxy, unwrapSelfView(proto)));
+							if (prototypeAnswered !== null) return prototypeAnswered;
+						}
 						// A full-isolation run's `self` keeps the prototype in the run once the change is allowed (see runWrite).
 						const runSink = takeRunWrite(wrapper, null);
 						if (runSink !== null) {
