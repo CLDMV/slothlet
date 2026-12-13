@@ -124,6 +124,14 @@ const {
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
 
 /**
+ * Enforcement options for the holder-call consult a write to an accessor is decided under (#1391): the write is
+ * held also as a call of the api object that holds the accessor is, as reading or running it is.
+ * @type {object}
+ * @private
+ */
+const HOLDER_CALL_OPTIONS = { __proto__: null, moduleCaller: true, operation: "call" };
+
+/**
  * Mount-path segment names that must never be written through to the object graph.
  * Assigning to any of these while walking `current[segment] = …` mutates `Object.prototype`
  * (or `Function.prototype`) globally — classic prototype pollution — instead of the api tree.
@@ -1056,15 +1064,31 @@ export class ApiManager extends ComponentBase {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(path) });
 			}
 		};
+		// Writing an accessor is decided also as a call of the api object that holds it is, as reading or running it is:
+		// the write takes over code the holder's module owns, so a `:call` deny on the holder refuses it, and the member
+		// the write names stays as it is (#1391).
+		const checkHolderCall = () => {
+			if (parts.length < 2) return;
+			const holderPath = ArrayMethods.join(copyList(parts, 0, parts.length - 1), ".");
+			if (!permissionManager.enforceAccess(callerPath, holderPath, callerFilePath, filePath, runtimeContext, null, HOLDER_CALL_OPTIONS)) {
+				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(holderPath) });
+			}
+		};
 		// A member held as an accessor takes a write under the rules of its own path, as a data member does: a deny that takes
 		// the member's access away (no suffix, `:read`, `:access`, `:full`) refuses it, and a `:call` deny does not.
-		if (accessor) return check(targetPath, filePath, false, true);
+		if (accessor) {
+			checkHolderCall();
+			return check(targetPath, filePath, false, true);
+		}
 		// A member the value inherits, or one the language reads off it by itself, changes how the value behaves: shadowing
 		// it is a write to the value, held to the access of the node that holds it.
 		if (inherited) {
 			check(ArrayMethods.join(copyList(parts, 0, parts.length - 1), "."), filePath);
 			// A setter the value inherits runs on a write to the member, so the member's own path decides it as an own accessor's.
-			if (setter) check(targetPath, filePath, false, true);
+			if (setter) {
+				checkHolderCall();
+				check(targetPath, filePath, false, true);
+			}
 			return;
 		}
 		// A member created inside a value a module holds (a data object, an array, a function or class, a prototype)

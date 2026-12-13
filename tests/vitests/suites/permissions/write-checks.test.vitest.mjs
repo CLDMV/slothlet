@@ -64,15 +64,18 @@ describe.each(matrix)("the write checks the rules run > $mode / $runtime", ({ mo
 		return api;
 	};
 
-	it("a delete the rules refuse leaves the member it named leaves the member it named: a :call deny on the object (#1391)", async () => {
+	it("a delete the rules refuse leaves the member it named: a :call deny on the object (#1391)", async () => {
 		await boot("data.obj:call");
 		expect(await api.mod.act.del("sx")).toBe(DENIED);
-		expect(await api.mod.act.del("x")).toBe(DENIED);
-		expect(Reflect.ownKeys(api.data.obj).filter((k) => k === "sx" || k === "x")).toEqual(["x", "sx"]);
+		// The data member beside it is not the accessor: its delete is a write to its own path, which the :call
+		// deny on the object does not gate, so it answers as it would with no rule on the accessor at all.
+		expect(await api.mod.act.del("x")).toBe("ok");
+		expect(Reflect.ownKeys(api.data.obj)).toContain("sx");
+		expect(Reflect.ownKeys(api.data.obj)).not.toContain("x");
 		expect(api.data.obj.sx).toBe(1);
 	});
 
-	it("a delete the rules refuse leaves the member it named leaves the member it named: a deny on the member's own path (#1391)", async () => {
+	it("a delete the rules refuse leaves the member it named: a deny on the member's own path (#1391)", async () => {
 		await boot("data.obj.sx");
 		expect(await api.mod.act.del("sx")).toBe(DENIED);
 		expect(Reflect.ownKeys(api.data.obj)).toContain("sx");
