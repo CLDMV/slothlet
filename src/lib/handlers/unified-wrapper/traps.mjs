@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:31:59-08:00 (1797046319)
+ *	@Last modified time: 2026-12-13T01:51:45-08:00 (1797155505)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -105,6 +105,28 @@ const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-
 const enforceReadGate = (wrapper, prop, resolvedValue, kept, access) => enforceRead(wrapper, prop, resolvedValue, undefined, kept, access);
 
 /**
+ * The set half a description hands out, held to who runs it and to the module that took it: the write the half makes
+ * to the member is held to the run-time caller's write rules and ownership, as the same assignment through `self`
+ * is, and to the taker's as well — the half runs as the module the node belongs to, so without the binding the
+ * write it makes is nobody's to check, and a run by the host or by a module the taker handed it to would answer to
+ * no one. A getter-only half, or a description the host took, is handed out as the node holds it.
+ * @param {object} wrapper - The node the half was taken from.
+ * @param {string|symbol} prop - The member the half writes.
+ * @param {Function|undefined} set - The set half as the node holds it.
+ * @returns {Function|undefined} The half to describe.
+ */
+const takenSetHalf = (wrapper, prop, set) => {
+	if (typeof set !== "function") return set;
+	const reader = capturedReader(wrapper);
+	if (!reader) return set;
+	return function (value) {
+		assertOwnedWrite(wrapper, prop);
+		writeAsReader(wrapper, prop, reader);
+		return Reflect.apply(set, this, [value]);
+	};
+};
+
+/**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
@@ -195,6 +217,7 @@ let reservedKeysOwn,
 	nodeInCycle,
 	capturedReader,
 	readAsReader,
+	writeAsReader,
 	INSPECT_HOOKS,
 	bindCapturedIdentity,
 	guardPromotedResult,
@@ -824,16 +847,19 @@ function defineOnSealedShell(wrapper, target, prop, descriptor) {
 /**
  * An impl's own accessor descriptor as the node describes it (#597): each half the node did not adopt is adopted
  * (see {@link adoptAccessor}), so a getter or setter taken from the description and run anywhere runs as the
- * module the node belongs to. A data descriptor is returned as it is.
+ * module the node belongs to. The set half is held to the module that took the description, as an assignment
+ * through `self` is — the half runs as the module the node belongs to, so the write it makes is otherwise
+ * nobody's to check. A data descriptor is returned as it is.
  * @param {object} wrapper - The node's wrapper.
  * @param {PropertyDescriptor|undefined} descriptor - The impl's descriptor.
+ * @param {string|symbol} prop - The member described.
  * @returns {PropertyDescriptor|undefined} The descriptor to report.
  * @private
  */
-function describeImplMember(wrapper, descriptor) {
+function describeImplMember(wrapper, descriptor, prop) {
 	if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) return descriptor;
 	const adopted = adoptAccessor(wrapper, descriptor);
-	return { __proto__: null, ...descriptor, get: adopted.get, set: adopted.set };
+	return { __proto__: null, ...descriptor, get: adopted.get, set: takenSetHalf(wrapper, prop, adopted.set) };
 }
 
 /**
@@ -1564,6 +1590,7 @@ export function TrapsLayer(Base) {
 					onImpl = methods.rules.onImpl;
 					placingTrap = methods.rules.placingTrap;
 					readAsReader = methods.read.asReader;
+					writeAsReader = methods.read.writeAsReader;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					shellValue = methods.rules.shellValue;
 					takeAccess = methods.rules.takeAccess;
@@ -3657,16 +3684,20 @@ export function TrapsLayer(Base) {
 							const node = wrapper.____slothletInternal.proxy;
 							// The reader's identity travels with the getter: called later with no caller of its own, it still reads as that module.
 							const reader = capturedReader(wrapper);
-							// A half the array's accessor lacks is lacking here too, as the array describes it (#970).
+							// A half the array's accessor lacks is lacking here too, as the array describes it (#970). The set half
+							// is held to the module that took the description, as an assignment through `self` is.
 							return {
 								__proto__: null,
 								get: typeof current.get === "function" ? () => readAsReader(wrapper, prop, node[prop], reader) : undefined,
-								set:
+								set: takenSetHalf(
+									wrapper,
+									prop,
 									typeof current.set === "function"
 										? (value) => {
 												node[prop] = value;
 											}
-										: undefined,
+										: undefined
+								),
 								enumerable: current.enumerable,
 								configurable: true
 							};
@@ -3763,7 +3794,10 @@ export function TrapsLayer(Base) {
 							// The node keeps a member read-only on its own store, which only its traps write. What it reports is
 							// whether a write through the node is taken, as the module's object reports it (#749).
 							const described = virtualizeDescriptor(desc);
-							if (!("value" in described)) return described;
+							// A set half the description hands out is held to the module that took it, as an assignment through
+							// `self` is: the half runs as the module the node belongs to, so the write it makes is otherwise
+							// nobody's to check.
+							if (!("value" in described)) return { __proto__: null, ...described, set: takenSetHalf(wrapper, prop, described.set) };
 							// A primitive member is held as a node of its own; its description holds the primitive, as a read of
 							// the member answers it.
 							const heldNode = resolveWrapper(described.value);
@@ -3843,7 +3877,7 @@ export function TrapsLayer(Base) {
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
-						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
+						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor, prop));
 					}
 
 					return undefined;

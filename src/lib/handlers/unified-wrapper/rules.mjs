@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:25:45-08:00 (1797045945)
+ *	@Last modified time: 2026-12-13T01:51:45-08:00 (1797155505)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1955,6 +1955,27 @@ function readAsReader(wrapper, prop, value, reader) {
 }
 
 /**
+ * Hold a write a setter a module took from a description makes to the member it took it from to that module, as the
+ * same assignment through `self` is: its write rules and its ownership decide it, whatever runs the setter later and
+ * whatever a caller it has then may do. The run-time caller's own write is held by the set trap an assignment through
+ * the node runs under; this holds the taker, whom a later run may not name.
+ *
+ * @param {object} wrapper - Wrapper whose member the taken setter writes.
+ * @param {string|symbol} prop - The member written.
+ * @param {{wrapper: object, ceiling: object|null}|null} reader - The module that took the setter (see
+ *   {@link capturedReader}).
+ * @returns {void}
+ * @throws {SlothletError} What {@link ApiManager#assertOwnedWrite} throws for the taker.
+ * @private
+ */
+function writeAsReader(wrapper, prop, reader) {
+	if (!reader) return;
+	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
+	listPush(parts, typeof prop === "symbol" ? String(prop) : prop);
+	wrapper.____slothlet.handlers.apiManager.assertOwnedWrite(parts, reader.wrapper);
+}
+
+/**
  * Attach the reading module's identity to a wrapper on its way out of the `get` trap.
  *
  * A reference read out of the api can be invoked long after the read, from a boundary that carries no
@@ -2538,7 +2559,8 @@ export function RulesLayer(Base) {
 					gateDecision: readGateDecision,
 					gateFor: readGateFor,
 					onBehalf: readOnBehalf,
-					asReader: readAsReader
+					asReader: readAsReader,
+					writeAsReader
 				});
 				Base.define("impl", { default: implDefault });
 				Base.define("has", { ownMember: hasOwnMember });
