@@ -462,9 +462,12 @@ for (const mode of MODES)
 			// Row 7 pins the same-file exception the fix keeps: the getter sits in `a.obj.inner`, written by `a.obj`'s own
 			// file, so the definer the stack names for its internal call is a leaf of that same file. Adding the holder
 			// (a.obj.inner) to the call's ceiling there would refuse it although the rule allows the exact caller `a.obj` —
-			// the host reads the getters, so the answer stays what it was before the change. The module reader is refused
-			// at its own path gate: policy deny allows the exact caller `a.obj` alone.
-			it("row 7: the node's own file holds the getter, policy deny, an allow for the exact caller a.obj: as before the change", async () => {
+			// the host reads the getters, so the call stays what it was before the change. The value is refused, as it was
+			// before the change too: a data read's caller resolution is the frame walk, which adds the accessor's holder,
+			// and the rule allows the exact caller `a.obj` alone (measured on the base snapshot: call given, value
+			// refused). The module reader is refused at its own path gate: policy deny allows the exact caller `a.obj`
+			// alone.
+			it("row 7: the node's own file holds the getter, policy deny, an allow for the exact caller a.obj: the call as before, the value refused", async () => {
 				api = await build(
 					{ mode, runtime },
 					{
@@ -474,7 +477,7 @@ for (const mode of MODES)
 				);
 				const host = await readAt(api, ["a", "obj", "inner"], "define", ["gc", "gv"]);
 				const module = await api.rd.read(["a", "obj", "inner"], "define", ["gc", "gv"]);
-				expect({ host, module }).toEqual({ host: { gc: GIVEN, gv: GIVEN }, module: { gc: DENIED, gv: DENIED } });
+				expect({ host, module }).toEqual({ host: { gc: GIVEN, gv: DENIED }, module: { gc: DENIED, gv: DENIED } });
 			});
 
 			if (runtime === "live")
