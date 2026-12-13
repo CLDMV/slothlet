@@ -1,0 +1,162 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_instance_member_nodes/api/user/user.mjs
+ *	@Date: 2026-12-12T22:35:16-08:00 (1797143716)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-12T22:35:16-08:00 (1797143716)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * The module that reads, describes, lists, calls and writes through a layout's node, so the rules' caller
+ * (`user.**`) matches it. Every function takes the node as the segments of its path and reaches it through
+ * `self` member by member.
+ * @module api_test_instance_member_nodes.api.user.user
+ */
+
+import { self } from "@cldmv/slothlet/runtime";
+
+/**
+ * The node at `segments`, awaited.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<*>} The node.
+ */
+async function at(segments) {
+	let node = self;
+	for (const segment of segments) node = await node[segment];
+	return node;
+}
+
+/**
+ * Read one member of the node, or index it.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member.
+ * @param {string} [key] - A key of the member (an index or a `Map` key).
+ * @returns {Promise<*>} What the read answers, or the error's name.
+ */
+export async function readAt(segments, member, key) {
+	try {
+		const node = await at(segments);
+		if (key === undefined) return await node[member];
+		return await node[member][key];
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * Call a member of the node, or a function it holds.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member.
+ * @param {string} [inner] - A function held on the member to call instead.
+ * @returns {Promise<*>} What the call answers, or the error's name.
+ */
+export async function callAt(segments, member, inner) {
+	try {
+		const node = await at(segments);
+		const target = node[member];
+		return inner === undefined ? (typeof target === "function" ? await target.call(node) : target) : await target[inner]();
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * Describe a member of the node.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member.
+ * @returns {Promise<*>} The descriptor's shape, or the error's name.
+ */
+export async function describeAt(segments, member) {
+	try {
+		const node = await at(segments);
+		const described = Object.getOwnPropertyDescriptor(node, member);
+		return described === undefined
+			? "none"
+			: [
+					"value" in described ? typeof described.value : "accessor",
+					described.writable === true,
+					described.enumerable === true,
+					described.configurable === true
+				];
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * List the node the plain routes do.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<*>} The names the spread lists, sorted, or the error's name — the listing is answered
+ *   only when the JSON walk of it completes, since a refusal there is a refusal of the listing.
+ */
+export async function listAt(segments) {
+	try {
+		const node = await at(segments);
+		const listed = Object.keys({ ...node })
+			.sort()
+			.join(",");
+		JSON.stringify(node);
+		return { listed };
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * Write the members a full run writes, through the node.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<*>} What each write answered, or the error's name.
+ */
+export async function writeAt(segments) {
+	const answers = {};
+	const make = async (run) => {
+		try {
+			return await run;
+		} catch (error) {
+			return error.constructor.name;
+		}
+	};
+	answers.field = await make(
+		(async () => {
+			const node = await at(segments);
+			(node.box = {}).s = "run";
+			return node.box.s;
+		})()
+	);
+	answers.nested = await make(
+		(async () => {
+			const node = await at(segments);
+			node.nested.in.x = 2;
+			return node.nested.in.x;
+		})()
+	);
+	answers.element = await make(
+		(async () => {
+			const node = await at(segments);
+			node.list[0] = 9;
+			return node.list[0];
+		})()
+	);
+	answers.push = await make(
+		(async () => {
+			const node = await at(segments);
+			node.list.push(4);
+			return node.list.length;
+		})()
+	);
+	answers.replace = await make(
+		(async () => {
+			const node = await at(segments);
+			node.box = { s: "replaced" };
+			return node.box.s;
+		})()
+	);
+	return answers;
+}

@@ -1455,7 +1455,15 @@ function isDataMemberNode(wrapper) {
 		impl !== null &&
 		typeof impl === "object" &&
 		!isTerminalData(impl) &&
-		((Arrays.isArray(exportPath) && exportPath.length > (exportPath[0] === "default" ? 1 : 0)) || holdsAssignedData(wrapper));
+		((Arrays.isArray(exportPath) && exportPath.length > (exportPath[0] === "default" ? 1 : 0)) ||
+			holdsAssignedData(wrapper) ||
+			// A member a composition layer holds beside the value under it is made a node that fronts the
+			// value live, and no export path locates it: the value it is a member of is no export of a
+			// file for the walk to extend. It is the member the value under the layer holds, so it is
+			// classified as that member is: a plain object or array is a data member, as the same member
+			// at its own path is, and a class instance is the module's own object, as a file's default
+			// export is, and is not.
+			(internal.layerHeldMember === true && !isClassInstance(impl)));
 	WeakMapMethods.set(DATA_MEMBER_NODES, wrapper, { impl, member });
 	return member;
 }
@@ -2568,19 +2576,6 @@ function isUnloadedLazyNode(value) {
 }
 
 /**
- * Whether a member value is a module's own Proxy, or the stand-in slothlet hands one out as (#597), directly or as the
- * value behind its node: reading through it runs the module's traps (#632).
- * @param {*} value - The member's value.
- * @returns {boolean} Whether it answers with the module's code.
- * @private
- */
-function answersWithModuleCode(value) {
-	const inner = resolveWrapper(value);
-	const held = inner ? inner.____slothletInternal.impl : value;
-	return util.types.isProxy(held) && (isModuleProxy(held) || isModuleStandIn(held));
-}
-
-/**
  * True when reading `prop` off `wrapper` would be denied, so the key must be redacted from
  * enumeration and serialization rather than disclosed.
  *
@@ -2616,10 +2611,15 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// The non-object/function arm guards a wrapper whose impl is a primitive. Every wrapper the read
 	// gate is consulted for is built over an object or a function — a primitive becomes a terminal value
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
+	// A member the wrapper holds as a node is judged by the node, even when the impl still holds the raw
+	// value under it (a composition layer's member is made a node and held on the wrapper while the layer
+	// keeps the value live): a read hands the node out, so the listing judges what a read answers.
 	/* v8 ignore next 2 */
+	const wrapperDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
 	const desc =
+		(wrapperDesc && resolveWrapper(wrapperDesc.value) !== null ? wrapperDesc : undefined) ??
 		(impl && (typeof impl === "object" || typeof impl === "function") ? Objects.getOwnPropertyDescriptor(impl, prop) : undefined) ??
-		Objects.getOwnPropertyDescriptor(wrapper, prop);
+		wrapperDesc;
 	if (!desc) return false;
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as
@@ -2633,19 +2633,30 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	if (listing && "value" in desc && typeof prop === "string") {
 		const member = unwrapLeafValue(desc.value);
 		if (member !== null && typeof member === "object" && !isTerminalData(member)) {
-			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member)) return true;
-			// A module's own Proxy answers with the module's traps, so reading through it is a call of its node (#632): it
-			// is listed only to a caller that may call its path, as a getter is (a rule level with the read and not the
-			// call, such as `:write`, lists neither).
-			return answersWithModuleCode(member) && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
+			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member)) {
+				return true;
+			}
+			// A member that answers with the module's own Proxy is listed to everyone: listing it is a read, and a read
+			// through a module's own Proxy is a read, not a call — the call of what it hands out gates when the call is
+			// made. A getter is different: running it is the module's code, and it is listed only to a caller that may
+			// call its path, as a rule level with the read and not the call (such as `:write`) lists neither.
+			return isAccessor && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 		}
+		// A function member the node holds as a value is the module's code: reading it is checked as a call of the
+		// node (#632), and its description is the code's, so it is listed only to a caller that may call its path, as
+		// a getter is — the node's instance-held members are accessors and are gated the same way above. The engine's
+		// own functions are no one's code and stay listed.
+		if (typeof member === "function" && functionOf(member) !== null && !isBuiltinFunction(member))
+			return !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 	}
 	if (
 		!isAccessor &&
 		(!("value" in desc) || (!isTerminalData(unwrapLeafValue(desc.value)) && !isPrivateFunctionMember(wrapper, prop, desc.value)))
 	)
 		return false;
-	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) return true;
+	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) {
+		return true;
+	}
 	// Reading a getter runs it, which is a call of the module's code: it is listed only to a caller that may also call
 	// its path, as running it is refused otherwise (a rule level with the read and not the call, such as `:write`).
 	return isAccessor && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
@@ -3932,6 +3943,7 @@ export function ValuesLayer(Base) {
 					searchDepth = methods.membrane.searchDepth;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					resolveWrapper = methods.uw.resolveWrapper;
+					isClassInstance = methods.is.classInstance;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					TYPE_STATES = methods.uw.TYPE_STATES;
 				});
