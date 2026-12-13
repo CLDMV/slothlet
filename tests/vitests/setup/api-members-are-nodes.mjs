@@ -403,6 +403,7 @@ export function describeMembersAreNodes(part) {
 					console.log(`WALK-NOT-WALKABLE ${folderCase}|${setup.name}|${start}|members|${reason}`);
 					return;
 				}
+				const started = Date.now();
 				const { api, refused } = await buildOrListed(folderCase, setup, start, RULES, "members");
 				if (refused) return;
 				try {
@@ -425,6 +426,7 @@ export function describeMembersAreNodes(part) {
 				} finally {
 					await api.slothlet.shutdown();
 				}
+				console.log(`WALK-CASE-TIME ${folderCase}|${setup.name}|${start}|members|${((Date.now() - started) / 1000).toFixed(1)}`);
 			});
 
 			describe.each([
@@ -437,6 +439,7 @@ export function describeMembersAreNodes(part) {
 						console.log(`WALK-NOT-WALKABLE ${folderCase}|${setup.name}|${start}|refusal|${reason}`);
 						return;
 					}
+					const started = Date.now();
 					const { api, refused } = await buildOrListed(folderCase, setup, start, permissions, "refusal");
 					if (refused) return;
 					const writerBuild = await buildOrListed(folderCase, setup, start, permissions, "refusal");
@@ -511,6 +514,7 @@ export function describeMembersAreNodes(part) {
 						await api.slothlet.shutdown();
 						await writer?.slothlet.shutdown();
 					}
+					console.log(`WALK-CASE-TIME ${folderCase}|${setup.name}|${start}|${policyName}|${((Date.now() - started) / 1000).toFixed(1)}`);
 				});
 			});
 		});
