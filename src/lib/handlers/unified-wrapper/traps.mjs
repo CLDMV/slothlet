@@ -4030,8 +4030,16 @@ export function TrapsLayer(Base) {
 					const uw_loadsAsNamespace = uw_scanHoldsMember && !wrapper.____slothletInternal.selfFile;
 					const uw_listsAsFunction = typeof target === "function" && !wrapper.___loadedAsNamespace() && !uw_loadsAsNamespace;
 					if (uw_listsAsFunction) {
-						if (!unlistedByQueue("length")) SetMethods.add(keys, "length");
-						if (!unlistedByQueue("name")) SetMethods.add(keys, "name");
+						// A key the node's value no longer holds as its own is not listed, as plain JS lists none
+						// once it is deleted (#1355): the stand-in of a folder that has not loaded yet holds no
+						// value and lists both, and a loaded node lists only what its value still holds.
+						const uw_functionHolds = (key) => {
+							const uw_impl = wrapper.____slothletInternal.impl;
+							if (uw_impl == null || (typeof uw_impl !== "object" && typeof uw_impl !== "function")) return true;
+							return onImpl(wrapper, (impl) => hasOwn(impl, key));
+						};
+						if (!unlistedByQueue("length") && uw_functionHolds("length")) SetMethods.add(keys, "length");
+						if (!unlistedByQueue("name") && uw_functionHolds("name")) SetMethods.add(keys, "name");
 					}
 
 					// Add all target keys (wrapper or function), checking configurability: non-configurable properties (required by
