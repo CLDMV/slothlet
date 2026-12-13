@@ -1892,7 +1892,7 @@ export class ModesProcessor extends ComponentBase {
 									const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 										mode: effectiveMode,
 										apiPath: modes_hoistedApiPath,
-										initialImpl: this.slothlet.helpers.modesUtils.cloneWrapperImpl(value, mode),
+										initialImpl: Arrays.isArray(value) ? value : this.slothlet.helpers.modesUtils.cloneWrapperImpl(value, mode),
 										filePath: file.path,
 										moduleID: modes_hoistedModuleID,
 										sourceFolder
@@ -1999,7 +1999,7 @@ export class ModesProcessor extends ComponentBase {
 										const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 											mode: effectiveMode,
 											apiPath: modes_addapiApiPath,
-											initialImpl: this.slothlet.helpers.modesUtils.cloneWrapperImpl(value, mode),
+											initialImpl: Arrays.isArray(value) ? value : this.slothlet.helpers.modesUtils.cloneWrapperImpl(value, mode),
 											filePath: file.path,
 											moduleID: modes_addapiModuleID,
 											sourceFolder
