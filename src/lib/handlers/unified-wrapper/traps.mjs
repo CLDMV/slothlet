@@ -169,6 +169,8 @@ let reservedKeysOwn,
 	followModuleObject,
 	reportsWritable,
 	onImpl,
+	isModuleOwnProxy,
+	onModuleProxy,
 	originalAccessor,
 	nodesShared,
 	memberHoldsCode,
@@ -1562,6 +1564,8 @@ export function TrapsLayer(Base) {
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					onImpl = methods.rules.onImpl;
+					isModuleOwnProxy = methods.rules.isModuleOwnProxy;
+					onModuleProxy = methods.rules.onModuleProxy;
 					placingTrap = methods.rules.placingTrap;
 					readAsReader = methods.read.asReader;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
@@ -4171,6 +4175,18 @@ export function TrapsLayer(Base) {
 					// A module writes only under the subtree it owns, below the top level of `self` as at it (#625). A
 					// framework-reserved key is the framework's own state: the built-in write rules keep modules off it.
 					assertOwnedWrite(wrapper, prop);
+
+					// A node fronting a module's own Proxy hands the write to the Proxy, whose traps decide (#1394): the trap
+					// runs as the module made the Proxy, with the Proxy itself as the receiver, and what it answers is what
+					// the node answers. Before the array test: a revoked Proxy answers its own TypeError, as on the Proxy. A
+					// full-isolation run's `self` cannot keep a copy of a Proxy — a run reads its members live — so its write
+					// is refused; the host's write through `api` reaches the trap once, and the run keeps nothing of it.
+					if (isModuleOwnProxy(wrapper)) {
+						if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop)
+							throw new wrapper.____SlothletError("RUN_PROXY_WRITE_REFUSED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
+						const setAnswered = onModuleProxy(wrapper, (proxy) => Reflect.set(proxy, prop, value, proxy));
+						if (setAnswered !== null) return setAnswered;
+					}
 
 					// An array-backed wrapper fronts its array: a write (an index, `length`, or what `push`/`splice`
 					// do through it) lands on the array, exactly as it would on the array (#602). That is the

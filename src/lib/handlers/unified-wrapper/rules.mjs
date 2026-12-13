@@ -33,6 +33,7 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, util, EventEmitter } from "#helpers/platform";
+import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
@@ -115,6 +116,7 @@ let trustedRootOwn,
 	isBuiltinFunction,
 	makerOf,
 	runAsMaker,
+	inRunTree,
 	searchDepth,
 	searchBudget,
 	holdsCode,
@@ -1332,6 +1334,36 @@ function onImpl(wrapper, operation) {
 }
 
 /**
+ * Route one write-shaped operation to a node's value when that value is a module's own Proxy, whose traps are that
+ * module's code (#1394): the trap runs as the module that made the Proxy (as a read does, #597), with the Proxy itself
+ * as the receiver, and what it answers is what the node answers. `null` when the node does not front such a Proxy, so
+ * the caller goes on as it does today.
+ *
+ * A node of a run's own tree, a build's own write and a framework write never come here: the call sites check those
+ * first, as the closing trap does (#757, #972).
+ * @template T
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {function(object): T} operation - The operation, handed the module's Proxy: `Reflect.set(proxy, prop, value, proxy)` and friends.
+ * @returns {T|null} What the trap answered, or null when the node's value is not a module's own Proxy.
+ * @private
+ *
+ * @example
+ * const answered = onModuleProxy(wrapper, (proxy) => Reflect.set(proxy, prop, value, proxy));
+ * if (answered !== null) return answered;
+ */
+function isModuleOwnProxy(wrapper) {
+	if (wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)) return false;
+	const proxy = layerUnderlying(wrapper.____slothletInternal.impl);
+	return util.types.isProxy(proxy) && !runtime_isWrappedClassInstance(proxy) && (isModuleProxy(proxy) || isModuleStandIn(proxy));
+}
+
+function onModuleProxy(wrapper, operation) {
+	if (!isModuleOwnProxy(wrapper)) return null;
+	const proxy = layerUnderlying(wrapper.____slothletInternal.impl);
+	return wrapper.___runAccessor(() => operation(proxy), undefined, [], true);
+}
+
+/**
  * Record a class instance a node was handed as it is (a file's default export) as the value the node was built from,
  * as a node of a member read off another value records its own (#972): the node then answers the instance's prototype
  * and takes one set on it as the instance does. A value the node was handed for a position of another value keeps the
@@ -2507,6 +2539,8 @@ export function RulesLayer(Base) {
 					enforceCodeMember,
 					pinnedCodeMember,
 					onImpl,
+					isModuleOwnProxy,
+					onModuleProxy,
 					noteInstanceSource,
 					definesOnInstance,
 					hostRunDefiner,
@@ -2571,6 +2605,7 @@ export function RulesLayer(Base) {
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					asHostInstanceChange = methods.run.asHostInstanceChange;
+					inRunTree = methods.run.inRunTree;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					runNodeAtPath = methods.run.nodeAtPath;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;

@@ -70,6 +70,8 @@
 		"HINT_MODULE_THENABLE_NAME": "Ein Member namens then macht seinen Namespace thenable: Jedes await auf den Namespace würde es aufrufen, statt den Namespace aufzulösen. Benennen Sie die Datei oder den Ordner um.",
 		"API_MEMBER_THEN_RESERVED": "Ein aufrufbares 'then' kann nicht auf '{path}' gesetzt werden: Es würde diesen API-Knoten awaitbar machen.",
 		"HINT_API_MEMBER_THEN_RESERVED": "Eine then-Methode auf einem API-Knoten würde bei jedem await des Knotens aufgerufen, statt ihn aufzulösen. Ein then mit Daten ist unproblematisch. Verwenden Sie für die Methode einen anderen Namen.",
+		"RUN_PROXY_WRITE_REFUSED": "'{path}' kann innerhalb eines isolierten Laufs nicht geändert werden: Es ist ein Proxy, den sein Modul erstellt hat, und ein Lauf kann keine Kopie davon behalten. Rufen Sie eine exportierte Funktion des Moduls auf, um es zu ändern; diese Änderung erreicht die App.",
+		"HINT_RUN_PROXY_WRITE_REFUSED": "Ein liest die Mitglieder eines Modul-Proxys live, sodass ein Schreibvorgang darüber nicht im Lauf bleiben kann. Eine Änderung von außerhalb des Laufs oder der Aufruf einer exportierten Funktion erreicht die App.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "'{path}' kann bei aktivierten Berechtigungen nicht in einem Schritt schreibgeschützt und nicht konfigurierbar mit einem Objekt oder einer Funktion definiert werden: Der Wert müsste ungeprüft herausgegeben werden.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Weisen Sie das Mitglied zuerst zu und sperren Sie es dann: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "Der Modulexport '{name}' verwendet einen reservierten Namen und kann nicht geladen werden.",
