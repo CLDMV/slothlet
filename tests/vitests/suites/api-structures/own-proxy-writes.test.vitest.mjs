@@ -99,7 +99,8 @@ const SUBJECTS = [
 				(node) => {
 					node.extra = 5;
 					return [node.extra, globalThis.PXCALLS.join(",") || "-", JSON.stringify(globalThis.PXT.mix)];
-				}
+				},
+				'[5,"-",{"n":0,"_v":0,"v":0}]'
 			]
 		]
 	},
@@ -158,10 +159,11 @@ const SUBJECTS = [
 					try {
 						node.n = 5;
 					} catch (error) {
-						return `throws ${error.code ?? error.name} / ${JSON.stringify(globalThis.PXT.gone)} / ${globalThis.PXCALLS.join(",") || "-"}`;
+						return `throws ${error.code ?? error.name} / ${JSON.stringify(globalThis.PXT.gone ?? null)} / ${globalThis.PXCALLS.join(",") || "-"}`;
 					}
-					return `accepted / ${JSON.stringify(globalThis.PXT.gone)} / ${globalThis.PXCALLS.join(",") || "-"}`;
-				}
+					return `accepted / ${JSON.stringify(globalThis.PXT.gone ?? null)} / ${globalThis.PXCALLS.join(",") || "-"}`;
+				},
+				"throws TypeError / null / -"
 			]
 		]
 	}
@@ -195,17 +197,17 @@ async function withApi(config, permissions, run) {
 
 describe("writes through a node over a module's own Proxy reach the Proxy's traps (#1394)", () => {
 	describe.each(SETUPS)("$name", (config) => {
-		it.each(SUBJECTS.flatMap((subject) => subject.ops.map(([label]) => [subject.id, label])))(
+		it.each(SUBJECTS.flatMap((subject) => subject.ops.map((entry) => [subject.id, entry[0], entry])))(
 			"%s: %s",
 			{ timeout: 60000 },
-			async (subjectId, label) => {
+			async (subjectId, label, entry) => {
 				const subject = SUBJECTS.find((s) => s.id === subjectId);
-				const [, op] = subject.ops.find(([l]) => l === label);
+				const [, op] = entry;
 				await withApi(config, undefined, async (api) => {
 					const node = await at(api, subject.at);
 					const got = answer(subject.id, () => op(node, api));
 					globalThis.PXCALLS.length = 0;
-					const want = subject.twin === null ? 'throws TypeError / {"n":0} / -' : answer("t", () => op(subject.twin(), null));
+					const want = entry[2] ?? answer("t", () => op(subject.twin(), null));
 					expect(got).toBe(want);
 				});
 			}

@@ -4181,10 +4181,10 @@ export function TrapsLayer(Base) {
 					// the node answers. Before the array test: a revoked Proxy answers its own TypeError, as on the Proxy. A
 					// full-isolation run's `self` cannot keep a copy of a Proxy — a run reads its members live — so its write
 					// is refused; the host's write through `api` reaches the trap once, and the run keeps nothing of it.
-					if (isModuleOwnProxy(wrapper)) {
+					if (isModuleOwnProxy(wrapper, prop)) {
 						if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop)
 							throw new wrapper.____SlothletError("RUN_PROXY_WRITE_REFUSED", { path: segmentsOf(wrapper.____slothletInternal.apiPath) });
-						const setAnswered = onModuleProxy(wrapper, (proxy) => Reflect.set(proxy, prop, value, proxy));
+						const setAnswered = onModuleProxy(wrapper, prop, (proxy) => Reflect.set(proxy, prop, value, proxy));
 						if (setAnswered !== null) return setAnswered;
 					}
 

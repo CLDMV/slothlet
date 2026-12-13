@@ -1334,31 +1334,43 @@ function onImpl(wrapper, operation) {
 }
 
 /**
+ * Whether a node fronts a module's own Proxy that a write-shaped operation may reach (#1394): not under a build, a
+ * framework write or a run's own tree, its value — behind its composition layer, if it has one — a Proxy of the
+ * module's own and not one of slothlet's class-instance wrappers, and the member not a named export the build holds
+ * beside a default Proxy, which stays the node's (layerHeldKeys).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} [prop] - The member the operation targets, when there is one.
+ * @returns {boolean} True when the node fronts such a Proxy.
+ * @private
+ */
+function isModuleOwnProxy(wrapper, prop) {
+	if (wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)) return false;
+	const impl = wrapper.____slothletInternal.impl;
+	const proxy = layerUnderlying(impl);
+	if (!util.types.isProxy(proxy) || runtime_isWrappedClassInstance(proxy) || !(isModuleProxy(proxy) || isModuleStandIn(proxy)))
+		return false;
+	if (prop !== undefined && isCompositionLayer(impl) && ArrayMethods.includes(layerHeldKeys(impl), prop)) return false;
+	return true;
+}
+
+/**
  * Route one write-shaped operation to a node's value when that value is a module's own Proxy, whose traps are that
  * module's code (#1394): the trap runs as the module that made the Proxy (as a read does, #597), with the Proxy itself
  * as the receiver, and what it answers is what the node answers. `null` when the node does not front such a Proxy, so
  * the caller goes on as it does today.
- *
- * A node of a run's own tree, a build's own write and a framework write never come here: the call sites check those
- * first, as the closing trap does (#757, #972).
  * @template T
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member the operation targets, when there is one.
  * @param {function(object): T} operation - The operation, handed the module's Proxy: `Reflect.set(proxy, prop, value, proxy)` and friends.
  * @returns {T|null} What the trap answered, or null when the node's value is not a module's own Proxy.
  * @private
  *
  * @example
- * const answered = onModuleProxy(wrapper, (proxy) => Reflect.set(proxy, prop, value, proxy));
+ * const answered = onModuleProxy(wrapper, prop, (proxy) => Reflect.set(proxy, prop, value, proxy));
  * if (answered !== null) return answered;
  */
-function isModuleOwnProxy(wrapper) {
-	if (wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)) return false;
-	const proxy = layerUnderlying(wrapper.____slothletInternal.impl);
-	return util.types.isProxy(proxy) && !runtime_isWrappedClassInstance(proxy) && (isModuleProxy(proxy) || isModuleStandIn(proxy));
-}
-
-function onModuleProxy(wrapper, operation) {
-	if (!isModuleOwnProxy(wrapper)) return null;
+function onModuleProxy(wrapper, prop, operation) {
+	if (!isModuleOwnProxy(wrapper, prop)) return null;
 	const proxy = layerUnderlying(wrapper.____slothletInternal.impl);
 	return wrapper.___runAccessor(() => operation(proxy), undefined, [], true);
 }
