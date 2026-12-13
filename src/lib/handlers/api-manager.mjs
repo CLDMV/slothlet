@@ -1060,13 +1060,19 @@ export class ApiManager extends ComponentBase {
 		};
 		// With read gating off no rule gates a read of data, so a data member is held to no read rule either.
 		const readGated = permissionManager.isReadGatingEnabled();
-		const check = (path, targetFile, newMember = false, data = false) => {
+		const check = (path, targetFile, newMember = false, data = false, held = false) => {
 			if (data && !readGated) return;
 			options.newMember = newMember;
+			options.heldMember = held;
 			if (!permissionManager.enforceAccess(callerPath, path, callerFilePath, targetFile, runtimeContext, null, options)) {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(path) });
 			}
 		};
+		// A member the walk takes over is a member a value beneath a node holds: it is the holding node's, so its module
+		// privacy is decided by the nearest owned path above it, never by a registry entry at its own path — a data
+		// value's fields are not members of the api and are registered nowhere. Without the flag a private field of a
+		// class instance the module owns would be refused to the module's own write over the instance.
+		const heldCheck = (path, targetFile, newMember = false, data = false) => check(path, targetFile, newMember, data, true);
 		// A :write deny on an object a module holds covers the writes to its members, as a `.**:write` deny does: with
 		// no write rule on the member's own path, the write is refused when the write rules refuse an object member
 		// above it that holds the value the member is held in (#1361's write coverage).
@@ -1133,7 +1139,7 @@ export class ApiManager extends ComponentBase {
 		}
 		check(targetPath, filePath, !exists, exists && typeof value !== "function");
 		// Replacing, redefining or deleting a node takes over every member it holds: each is held to its own access.
-		if (exists) this.#assertMembersBeneath(targetPath, value, filePath, check, inFlight);
+		if (exists) this.#assertMembersBeneath(targetPath, value, filePath, heldCheck, inFlight);
 	}
 
 	/**
