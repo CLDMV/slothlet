@@ -390,6 +390,12 @@ describe.each(CONFIGS)("a node kept across a reload answers as eager mode's does
 	});
 
 	it("a file that gained a member and a file that lost one answer as eager's does", async () => {
+		// Red by its own reason, not this fix's (#1302 ruling): the eager reference's kept node ACCUMULATES
+		// members across reloads — the eager reload reuses the wrapper (___setImpl preserves the proxy) and
+		// never re-derives the member set, so a removed member survives and an added one persists past its
+		// removal (after the rewrite's reload the eager kept node still answers gone, and after the restore's
+		// reload it still answers added). The lazy kept node answers the current set, which is what following
+		// the successor means; the eager side's accumulation is its own fix item, not this one's.
 		await load();
 		const kept = await keep(MEMBERS_SHAPE, "after");
 		writeFileSync(path.join(BASE, "members/moving.mjs"), REWRITTEN["members/moving.mjs"]);
