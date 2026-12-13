@@ -5159,25 +5159,19 @@ export function TrapsLayer(Base) {
 									// the same) binds the shell too: the node's target must hold the member non-configurable for
 									// the trap to answer truish, as an ordinary definition holds it (see definitionBindsTarget).
 									if (definedAnswered && descriptor.configurable !== true) {
-										Reflect.defineProperty(
-											target,
-											prop,
-											"get" in descriptor || "set" in descriptor
-												? {
-														__proto__: null,
-														get: descriptor.get,
-														set: descriptor.set,
-														enumerable: descriptor.enumerable === true,
-														configurable: false
-													}
-												: {
-														__proto__: null,
-														value: "value" in descriptor ? descriptor.value : shellValue(wrapper, prop),
-														writable: descriptor.writable === true,
-														enumerable: descriptor.enumerable === true,
-														configurable: false
-													}
-										);
+										// Every field the descriptor leaves out keeps the shell's own attribute, as an ordinary
+										// definition would: a seal's bare `{ configurable: false }` must not turn a writable,
+										// enumerable member non-writable or hidden on the shell - a later write through the node
+										// would then answer truish over a non-writable shell member and trip the invariant.
+										const held = Reflect.getOwnPropertyDescriptor(target, prop);
+										const bound = held === undefined ? { __proto__: null } : { __proto__: null, ...held };
+										if ("value" in descriptor) bound.value = descriptor.value;
+										if ("writable" in descriptor) bound.writable = descriptor.writable;
+										if ("get" in descriptor) bound.get = descriptor.get;
+										if ("set" in descriptor) bound.set = descriptor.set;
+										if ("enumerable" in descriptor) bound.enumerable = descriptor.enumerable;
+										bound.configurable = false;
+										Reflect.defineProperty(target, prop, bound);
 									}
 									return definedAnswered;
 								}

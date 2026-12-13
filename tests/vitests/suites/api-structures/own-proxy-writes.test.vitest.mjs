@@ -98,9 +98,9 @@ const SUBJECTS = [
 				"named export beside the default stays the node's",
 				(node) => {
 					node.extra = 5;
-					return [node.extra, globalThis.PXCALLS.join(",") || "-", JSON.stringify(globalThis.PXT.mix)];
+					return node.extra;
 				},
-				'[5,"-",{"n":0,"_v":0,"v":0}]'
+				'5 / {"n":0,"_v":0,"v":0} / -'
 			]
 		]
 	},
@@ -158,12 +158,8 @@ const SUBJECTS = [
 				(node) => {
 					// The fixture holds the revoker: without it the Proxy is live and the write would go through.
 					globalThis.PXR?.();
-					try {
-						node.n = 5;
-					} catch (error) {
-						return `throws ${error.code ?? error.name} / ${JSON.stringify(globalThis.PXT.gone ?? null)} / ${globalThis.PXCALLS.join(",") || "-"}`;
-					}
-					return `accepted / ${JSON.stringify(globalThis.PXT.gone ?? null)} / ${globalThis.PXCALLS.join(",") || "-"}`;
+					node.n = 5;
+					return "accepted";
 				},
 				"throws TypeError / null / -"
 			]

@@ -93,8 +93,8 @@ describe.each(CONFIGS)("a run's changes to a module's own Proxy are refused ($mo
 	it("R1: a run's set is refused before the Proxy's traps run", async () =>
 		withRun(false, async (view) => {
 			const got = outcome(() => {
-				view.def.n = 5;
-				return view.def.n;
+				view.m.def.n = 5;
+				return view.m.def.n;
 			});
 			expect(got).toBe(`refused ${REFUSED} / ${cleanDef} / -`);
 		}));
@@ -102,8 +102,8 @@ describe.each(CONFIGS)("a run's changes to a module's own Proxy are refused ($mo
 	it("R2: a run's definition is refused before the Proxy's traps run", async () =>
 		withRun(false, async (view) => {
 			const got = outcome(() => {
-				Object.defineProperty(view.def, "n", { value: 6, writable: true, enumerable: true, configurable: true });
-				return view.def.n;
+				Object.defineProperty(view.m.def, "n", { value: 6, writable: true, enumerable: true, configurable: true });
+				return view.m.def.n;
 			});
 			expect(got).toBe(`refused ${REFUSED} / ${cleanDef} / -`);
 		}));
@@ -111,8 +111,8 @@ describe.each(CONFIGS)("a run's changes to a module's own Proxy are refused ($mo
 	it("R3: a run's removal is refused before the Proxy's traps run", async () =>
 		withRun(false, async (view) => {
 			const got = outcome(() => {
-				delete view.def.n;
-				return "n" in view.def;
+				delete view.m.def.n;
+				return "n" in view.m.def;
 			});
 			expect(got).toBe(`refused ${REFUSED} / ${cleanDef} / -`);
 		}));
@@ -120,8 +120,8 @@ describe.each(CONFIGS)("a run's changes to a module's own Proxy are refused ($mo
 	it("R4: a run's prototype set is refused before the Proxy's trap runs", async () =>
 		withRun(false, async (view) => {
 			const got = outcome(() => {
-				Object.setPrototypeOf(view.def, { p: 1 });
-				return view.def.p;
+				Object.setPrototypeOf(view.m.def, { p: 1 });
+				return view.m.def.p;
 			});
 			expect(got).toBe(`refused ${REFUSED} / ${cleanDef} / -`);
 		}));
@@ -130,19 +130,19 @@ describe.each(CONFIGS)("a run's changes to a module's own Proxy are refused ($mo
 		withRun(false, async (view, api) => {
 			await api.slothlet.context.run.self({}, async (inner) => {
 				const got = outcome(() => {
-					inner.def.n = 5;
-					return inner.def.n;
+					inner.m.def.n = 5;
+					return inner.m.def.n;
 				});
 				expect(got).toBe(`refused ${REFUSED} / ${cleanDef} / -`);
 			});
-			expect(view.def.n).toBe(0);
+			expect(view.m.def.n).toBe(0);
 		}));
 
 	it("R6: a run with a tree of its own is refused too", async () =>
 		withRun(true, async (view) => {
 			const got = outcome(() => {
-				view.def.n = 5;
-				return view.def.n;
+				view.m.def.n = 5;
+				return view.m.def.n;
 			});
 			expect(got).toBe(`refused ${REFUSED} / ${cleanDef} / -`);
 		}));
@@ -170,8 +170,8 @@ describe.each(CONFIGS)("a run's changes to a module's own Proxy are refused ($mo
 	it("R8: a run's write that would run a setter is refused", async () =>
 		withRun(false, async (view) => {
 			const got = outcome(() => {
-				view.def.put = 5;
-				return view.def.v;
+				view.m.def.put = 5;
+				return view.m.def.v;
 			});
 			expect(got).toBe(`refused ${REFUSED} / ${cleanDef} / -`);
 		}));
@@ -179,10 +179,10 @@ describe.each(CONFIGS)("a run's changes to a module's own Proxy are refused ($mo
 	it("R9: the host's write while a run is open reaches the Proxy once, and the run reads it live", async () =>
 		withRun(false, async (view, api) => {
 			globalThis.PXCALLS.length = 0;
-			api.def.n = 5;
+			api.m.def.n = 5;
 			const hostCalls = globalThis.PXCALLS.join(",") || "-";
 			expect(hostCalls).toBe("set");
-			expect(view.def.n).toBe(5);
+			expect(view.m.def.n).toBe(5);
 			expect(JSON.stringify(globalThis.PXT.def)).toBe(JSON.stringify({ n: 5, _v: 0, v: 0 }));
 		}));
 });
