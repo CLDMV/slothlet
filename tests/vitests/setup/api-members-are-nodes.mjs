@@ -303,11 +303,49 @@ async function build(dir, setup, start, permissions) {
 		return { api };
 	} catch (error) {
 		try {
-			await api?.slothlet.shutdown();
+			await api?.shutdown();
 		} catch {
 			/* nothing to shut down */
 		}
 		return { api: null, error };
+	}
+}
+
+/**
+ * How long a teardown may take before the walk reports it hung, in ms.
+ *
+ * `api.slothlet.shutdown()` never resolves on a lazy build of `api_test_load_apart_attribution`, and even the root
+ * `api.shutdown()` hangs there once the case has been walked mounted (files/found/slothlet-shutdown-never-resolves-lazy-load-apart.md).
+ * A teardown that does not return within this bound is recorded as a failure line and the run moves on, instead of
+ * holding a worker until the row's own timeout.
+ */
+const TEARDOWN_TIMEOUT_MS = 15000;
+
+/**
+ * Shut an api down, bounded: a teardown that does not return in time is recorded as a failure line, never held.
+ * The api of a hung teardown stays alive for the rest of the run; measured harmless to later rows.
+ * @param {object|undefined} api - The api to shut down.
+ * @param {string[]} failures - The row's failure list, appended to.
+ * @param {string} label - What the failure line names.
+ * @returns {Promise<void>}
+ * @example
+ * await teardownBounded(api, failures, `${folderCase} (${start})`);
+ */
+async function teardownBounded(api, failures, label) {
+	if (!api) return;
+	let timer;
+	try {
+		const hung = await Promise.race([
+			api.shutdown().then(() => false),
+			new Promise((resolve) => {
+				timer = setTimeout(() => resolve(true), TEARDOWN_TIMEOUT_MS);
+			})
+		]);
+		if (hung) failures.push(`${label}: shutdown hung past ${TEARDOWN_TIMEOUT_MS / 1000}s`);
+	} catch (error) {
+		failures.push(`${label}: shutdown threw ${error?.code ?? error?.name ?? "threw"}`);
+	} finally {
+		clearTimeout(timer);
 	}
 }
 
@@ -406,26 +444,26 @@ export function describeMembersAreNodes(part) {
 				const started = Date.now();
 				const { api, refused } = await buildOrListed(folderCase, setup, start, RULES, "members");
 				if (refused) return;
+				const failures = [];
+				let members;
+				const listed = [];
 				try {
 					const root = start === "base" ? api : api.mnt;
-					const { members, failures, listed } = await walk(
-						api,
-						root,
-						start === "base" ? [] : ["mnt"],
-						setup.mode === "lazy",
-						listingsFor(folderCase, setup.mode)
-					);
-					for (const line of listed) console.log(`WALK-LISTED ${folderCase}|${setup.name}|${start}|${line}`);
-					for (const line of failures) console.log(`WALK-MEMBER ${folderCase}|${setup.name}|${start}|${line}`);
-					expect(failures).toEqual([]);
-					if (members.length === 0) {
-						const allowed = NO_MEMBERS[folderCase];
-						expect(allowed, `${folderCase} (${setup.mode}) walked to no members and is not listed in NO_MEMBERS`).toBeDefined();
-						console.log(`WALK-NO-MEMBERS ${folderCase}|${setup.name}|${start}|${allowed}`);
-					} else console.log(`WALK-COUNT ${folderCase}|${setup.name}|${start}|members=${members.length}`);
+					const walked = await walk(api, root, start === "base" ? [] : ["mnt"], setup.mode === "lazy", listingsFor(folderCase, setup.mode));
+					members = walked.members;
+					failures.push(...walked.failures);
+					listed.push(...walked.listed);
 				} finally {
-					await api.slothlet.shutdown();
+					await teardownBounded(api, failures, `${folderCase} (${setup.name} ${start})`);
 				}
+				for (const line of listed) console.log(`WALK-LISTED ${folderCase}|${setup.name}|${start}|${line}`);
+				for (const line of failures) console.log(`WALK-MEMBER ${folderCase}|${setup.name}|${start}|${line}`);
+				expect(failures).toEqual([]);
+				if (members.length === 0) {
+					const allowed = NO_MEMBERS[folderCase];
+					expect(allowed, `${folderCase} (${setup.mode}) walked to no members and is not listed in NO_MEMBERS`).toBeDefined();
+					console.log(`WALK-NO-MEMBERS ${folderCase}|${setup.name}|${start}|${allowed}`);
+				} else console.log(`WALK-COUNT ${folderCase}|${setup.name}|${start}|members=${members.length}`);
 				console.log(`WALK-CASE-TIME ${folderCase}|${setup.name}|${start}|members|${((Date.now() - started) / 1000).toFixed(1)}`);
 			});
 
@@ -445,19 +483,20 @@ export function describeMembersAreNodes(part) {
 					const writerBuild = await buildOrListed(folderCase, setup, start, permissions, "refusal");
 					const writer = writerBuild.api;
 					const failures = [];
+					const listed = [];
+					let members;
+					let writeMembers;
 					try {
 						const root = start === "base" ? api : api.mnt;
 						const listings = listingsFor(folderCase, setup.mode);
-						const {
-							members,
-							failures: walkFailures,
-							listed
-						} = await walk(api, root, start === "base" ? [] : ["mnt"], setup.mode === "lazy", listings);
-						failures.push(...walkFailures);
+						const walked = await walk(api, root, start === "base" ? [] : ["mnt"], setup.mode === "lazy", listings);
+						members = walked.members;
+						failures.push(...walked.failures);
+						listed.push(...walked.listed);
 						const writeWalk = writer
 							? await walk(writer, start === "base" ? writer : writer.mnt, start === "base" ? [] : ["mnt"], setup.mode === "lazy", listings)
 							: { members: [], failures: [] };
-						const writeMembers = writeWalk.members;
+						writeMembers = writeWalk.members;
 						failures.push(...writeWalk.failures.map((line) => `writer|${line}`));
 						const ask = async (target, member, key, op) => {
 							try {
@@ -507,13 +546,13 @@ export function describeMembersAreNodes(part) {
 								if (answer?.error === undefined || !REFUSED.test(answer.error)) failures.push(`${label}|${op}|${key}|${shown(answer)}`);
 							}
 						}
-						for (const line of listed) console.log(`WALK-LISTED ${folderCase}|${setup.name}|${start}|${policyName}|${line}`);
-						for (const line of failures) console.log(`WALK-REFUSAL ${folderCase}|${setup.name}|${start}|${policyName}|${line}`);
-						expect(failures).toEqual([]);
 					} finally {
-						await api.slothlet.shutdown();
-						await writer?.slothlet.shutdown();
+						await teardownBounded(api, failures, `${folderCase} (${setup.name} ${start})`);
+						await teardownBounded(writer, failures, `${folderCase} writer (${setup.name} ${start})`);
 					}
+					for (const line of listed) console.log(`WALK-LISTED ${folderCase}|${setup.name}|${start}|${policyName}|${line}`);
+					for (const line of failures) console.log(`WALK-REFUSAL ${folderCase}|${setup.name}|${start}|${policyName}|${line}`);
+					expect(failures).toEqual([]);
 					console.log(`WALK-CASE-TIME ${folderCase}|${setup.name}|${start}|${policyName}|${((Date.now() - started) / 1000).toFixed(1)}`);
 				});
 			});
