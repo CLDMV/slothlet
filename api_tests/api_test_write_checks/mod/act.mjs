@@ -53,3 +53,6 @@ export const setHalf = () => {
 
 /** Runs the set half the description of `data.obj.sx` held, on the node. */
 export const takeSet = () => attempt(() => setHalf().call(self.data.obj, 5));
+
+/** Reads the accessor through `self`, as the module that owns it. */
+export const readSx = () => attempt(() => self.data.obj.sx);
