@@ -15,3 +15,6 @@
 
 /** The object the run's rows write and serialize (#1367). */
 export const obj = { x: 7, deep: { a: 1 }, list: [1, 2] };
+
+/** An object whose own `toJSON` decides what serializing it gives: the module's code, not the framework's. */
+export const marked = { n: 1, toJSON: () => ({ own: true }) };

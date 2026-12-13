@@ -21,7 +21,8 @@
  * The twin is the same code over a plain object. R1-R7: an added key, a changed member, a removal, a member of a
  * held object, a push, an element write, and the serialization of the held object itself — each shows the run's
  * write. Guards: the serialization of the array node (which already answers right), the host's write through `api`
- * inside the run, and the run's writes staying in the run.
+ * inside the run reading its start, the run's writes staying in the run, and a module's own `toJSON` handed out as
+ * it is.
  *
  * Fixture: `api_tests/api_test_run_json`.
  * @module tests/vitests/suites/run/json-run-writes
@@ -87,6 +88,14 @@ describe.each(CONFIGS)("JSON.stringify of a node in a run shows the run's writes
 		});
 		expect(got).toBe(twin("none"));
 		expect(api.data.obj.x).toBe(9);
+	});
+
+	it("R: a module's own toJSON is handed out as it is", async () => {
+		const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		opened.push(api);
+		await api.user.write("none");
+		const got = await api.slothlet.context.run({}, () => api.user.mark());
+		expect(got).toBe(JSON.stringify({ n: 1, toJSON: () => ({ own: true }) }));
 	});
 
 	it("R: the run's writes stay in the run", async () => {

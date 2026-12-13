@@ -37,3 +37,10 @@ export const write = async (kind) => {
 	}
 	return JSON.stringify(data);
 };
+
+/**
+ * Serialize the node whose own `toJSON` decides the answer, inside whatever context calls it: the module's own
+ * serializer is the module's code and is handed out as it is, a run's view included (#1367).
+ * @returns {Promise<string>} What the module's own `toJSON` gives.
+ */
+export const mark = async () => JSON.stringify((await self.data).marked);

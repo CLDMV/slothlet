@@ -193,6 +193,7 @@ let reservedKeysOwn,
 	fixedDescriptor,
 	arrayKeyHolder,
 	SERIALIZERS,
+	FRAMEWORK_SERIALIZERS,
 	enforcePermission,
 	nodeInCycle,
 	capturedReader,
@@ -1604,6 +1605,7 @@ export function TrapsLayer(Base) {
 					SELF_INSTANCE_NODES = methods.views.SELF_INSTANCE_NODES;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
 					SERIALIZERS = methods.views.SERIALIZERS;
+					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
 					behindGivenView = methods.membrane.behindGivenView;
 					searchBudget = methods.membrane.searchBudget;
 					noteHandedArguments = methods.membrane.noteHandedArguments;
@@ -2284,6 +2286,7 @@ export function TrapsLayer(Base) {
 						};
 						const toJSON = () => serialize([undefined], wrapperInternal.proxy);
 						WeakMapMethods.set(SERIALIZERS, toJSON, serialize);
+						WeakMapMethods.set(FRAMEWORK_SERIALIZERS, toJSON, serialize);
 						return toJSON;
 					}
 
