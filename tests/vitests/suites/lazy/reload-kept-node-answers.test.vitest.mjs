@@ -125,111 +125,129 @@ const SHAPES = [
 		path: "ns.a",
 		parent: "ns",
 		walk: async (api) => api.ns.a,
-		steps: async (node) => ({
-			call: attempt(() => classify(node.f())),
-			awaited: await attemptAsync(async () => {
-				await node;
-				return classify(node.f());
-			}),
-			read: attempt(() => classify(node.v)),
-			write: attempt(() => {
-				node.v = "written";
-				return classify(node.v);
-			}),
-			keys: attempt(() => JSON.stringify(Object.keys(node)))
-		})
+		steps: async (node) => {
+			await node;
+			return {
+				call: attempt(() => classify(node.f())),
+				awaited: await attemptAsync(async () => {
+					await node;
+					return classify(node.f());
+				}),
+				read: attempt(() => classify(node.v)),
+				write: attempt(() => {
+					node.v = "written";
+					return classify(node.v);
+				}),
+				keys: attempt(() => JSON.stringify(Object.keys(node)))
+			};
+		}
 	},
 	{
 		name: "a file in a folder in a folder",
 		path: "deep.inner.a",
 		parent: "deep.inner",
 		walk: async (api) => api.deep.inner.a,
-		steps: async (node) => ({
-			call: attempt(() => classify(node.f())),
-			awaited: await attemptAsync(async () => {
-				await node;
-				return classify(node.f());
-			}),
-			read: attempt(() => classify(node.v)),
-			write: attempt(() => {
-				node.v = "written";
-				return classify(node.v);
-			}),
-			keys: attempt(() => JSON.stringify(Object.keys(node)))
-		})
+		steps: async (node) => {
+			await node;
+			return {
+				call: attempt(() => classify(node.f())),
+				awaited: await attemptAsync(async () => {
+					await node;
+					return classify(node.f());
+				}),
+				read: attempt(() => classify(node.v)),
+				write: attempt(() => {
+					node.v = "written";
+					return classify(node.v);
+				}),
+				keys: attempt(() => JSON.stringify(Object.keys(node)))
+			};
+		}
 	},
 	{
 		name: "a callable folder",
 		path: "callf",
 		parent: null,
 		walk: async (api) => api.callf,
-		steps: async (node) => ({
-			call: attempt(() => classify(node())),
-			awaited: await attemptAsync(async () => {
-				await node;
-				return classify(node());
-			}),
-			read: "no member to read",
-			write: "no member to write",
-			keys: attempt(() => JSON.stringify(Object.keys(node)))
-		})
+		steps: async (node) => {
+			await node;
+			return {
+				call: attempt(() => classify(node())),
+				awaited: await attemptAsync(async () => {
+					await node;
+					return classify(node());
+				}),
+				read: "no member to read",
+				write: "no member to write",
+				keys: attempt(() => JSON.stringify(Object.keys(node)))
+			};
+		}
 	},
 	{
 		name: "a file with a default object",
 		path: "def",
 		parent: null,
 		walk: async (api) => api.def,
-		steps: async (node) => ({
-			call: attempt(() => classify(node.f())),
-			awaited: await attemptAsync(async () => {
-				await node;
-				return classify(node.f());
-			}),
-			read: attempt(() => classify(node.v)),
-			write: attempt(() => {
-				node.v = "written";
-				return classify(node.v);
-			}),
-			keys: attempt(() => JSON.stringify(Object.keys(node)))
-		})
+		steps: async (node) => {
+			await node;
+			return {
+				call: attempt(() => classify(node.f())),
+				awaited: await attemptAsync(async () => {
+					await node;
+					return classify(node.f());
+				}),
+				read: attempt(() => classify(node.v)),
+				write: attempt(() => {
+					node.v = "written";
+					return classify(node.v);
+				}),
+				keys: attempt(() => JSON.stringify(Object.keys(node)))
+			};
+		}
 	},
 	{
 		name: "a file with a default array",
 		path: "arr",
 		parent: null,
 		walk: async (api) => api.arr,
-		steps: async (node) => ({
-			call: attempt(() => classify(node[1])),
-			awaited: await attemptAsync(async () => {
-				await node;
-				return classify(node[1]);
-			}),
-			read: attempt(() => classify(node.length)),
-			write: attempt(() => {
-				node[1] = 99;
-				return classify(node[1]);
-			}),
-			keys: attempt(() => JSON.stringify(Object.keys(node)))
-		})
+		steps: async (node) => {
+			await node;
+			return {
+				call: attempt(() => classify(node[1])),
+				awaited: await attemptAsync(async () => {
+					await node;
+					return classify(node[1]);
+				}),
+				read: attempt(() => classify(node.length)),
+				write: attempt(() => {
+					node[1] = 99;
+					return classify(node[1]);
+				}),
+				keys: attempt(() => JSON.stringify(Object.keys(node)))
+			};
+		}
 	},
 	{
 		name: "a file with a default class instance",
 		path: "inst",
 		parent: null,
 		walk: async (api) => api.inst,
-		steps: async (node) => ({
-			call: attempt(() => classify(node.f())),
-			awaited: await attemptAsync(async () => {
-				await node;
-				return classify(node.f());
-			}),
-			read: attempt(() => classify(node.v)),
-			write: attempt(() => {
-				node.v = "written";
-				return classify(node.v);
-			}),
-			keys: attempt(() => JSON.stringify(Object.keys(node)))
-		})
+		steps: async (node) => {
+			await node;
+			return {
+				call: attempt(() => classify(node.f())),
+				awaited: await attemptAsync(async () => {
+					await node;
+					return classify(node.f());
+				}),
+				read: attempt(() => classify(node.v)),
+				write: attempt(() => {
+					node.v = "written";
+					return classify(node.v);
+				}),
+				keys: attempt(() => JSON.stringify(Object.keys(node)))
+			};
+		}
 	}
 ];
 
@@ -239,13 +257,16 @@ const CHANGE_SHAPE = {
 	path: "change.later",
 	parent: "change",
 	walk: async (api) => api.change.later,
-	steps: async (node) => ({
-		call: attempt(() => classify(node.f())),
-		awaited: await attemptAsync(async () => {
-			await node;
-			return classify(node.f());
-		})
-	})
+	steps: async (node) => {
+		await node;
+		return {
+			call: attempt(() => classify(node.f())),
+			awaited: await attemptAsync(async () => {
+				await node;
+				return classify(node.f());
+			})
+		};
+	}
 };
 
 /** The shape for the gained/lost-member rows. */
@@ -254,12 +275,15 @@ const MEMBERS_SHAPE = {
 	path: "members.moving",
 	parent: "members",
 	walk: async (api) => api.members.moving,
-	steps: async (node) => ({
-		call: attempt(() => classify(node.f())),
-		gained: attempt(() => classify(node.added?.())),
-		lost: attempt(() => classify(node.gone?.())),
-		keys: attempt(() => JSON.stringify(Object.keys(node)))
-	})
+	steps: async (node) => {
+		await node;
+		return {
+			call: attempt(() => classify(node.f())),
+			gained: attempt(() => classify(node.added?.())),
+			lost: attempt(() => classify(node.gone?.())),
+			keys: attempt(() => JSON.stringify(Object.keys(node)))
+		};
+	}
 };
 
 /** The modes the rows run: eager is the reference, lazy is the shape the brief names. */
