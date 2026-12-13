@@ -92,8 +92,8 @@ describe.each(matrix)("the write checks the rules run > $mode / $runtime", ({ mo
 	it("replacing an instance past a deny on a data member of it is refused", async () => {
 		await boot("data.inst.x");
 		expect(await api.mod.act.replace("inst", { replaced: true })).toBe(DENIED);
-		expect(api.inst.replaced).toBe(undefined);
-		expect(api.inst.x).toBe(1);
+		expect(api.data.inst.replaced).toBe(undefined);
+		expect(api.data.inst.x).toBe(1);
 	});
 
 	it("a :write deny on an object covers the writes to its members: assignment", async () => {

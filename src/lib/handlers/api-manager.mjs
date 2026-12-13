@@ -46,7 +46,8 @@ import {
 	isWrapperAnsweredName,
 	isLazyStandIn,
 	isFrameworkReservedKey,
-	internals as unifiedWrapperInternals
+	internals as unifiedWrapperInternals,
+	isClassInstance
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
@@ -1105,8 +1106,10 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * Hold a write over a node to the access of every member the node holds, at any depth: each to the read gate, as
 	 * reading it would be decided (a function's too, which the read rules decide whether or not reads of data are gated). Namespaces and object members of data
-	 * are walked, not checked, as reading one is traversal. A member held as an accessor is not followed, as no read gate
-	 * runs its getter. What the walk cannot see (a lazy node not loaded yet) is taken from the ownership registry: every
+	 * are walked, not checked, as reading one is traversal. A member held as an accessor is checked at its own path, as a
+	 * write to it is: replacing or deleting the holder hands the accessor's code to the writer. A class instance is walked
+	 * over the fields it holds; any other data value (a Date, a Map, a typed array) is read whole, as the read gate reads
+	 * it. What the walk cannot see (a lazy node not loaded yet) is taken from the ownership registry: every
 	 * recorded function or data value beneath the path. Costs nothing for a leaf.
 	 *
 	 * @param {string} targetPath - The node's api path.
@@ -1124,9 +1127,20 @@ export class ApiManager extends ComponentBase {
 		if (node === null || (typeof node !== "object" && typeof node !== "function")) return;
 		// A data value (a Buffer, a typed array, a Date, a Map, an instance) is read whole, as the read gate reads it: what
 		// it holds (a typed array's indices) is no member of the api, and the check of the value itself covered it.
+		let dataValue = false;
 		if (typeof node !== "function") {
 			const nodeWrapper = resolveWrapper(node);
-			if (nodeWrapper !== null ? this.#holdsDataValue(nodeWrapper) : !Arrays.isArray(node) && !this.#isPlainObject(node)) return;
+			if (nodeWrapper !== null) {
+				dataValue = this.#holdsDataValue(nodeWrapper);
+				// A class instance's own fields are members the write takes over (a deny on one holds the replace
+				// or deletion of the instance, as it holds a write to the member): it is walked over them. Any
+				// other data value (a Date, a Map, a typed array) is read whole, as the read gate reads it — what
+				// it answers by is no member of the api.
+				if (dataValue && !isClassInstance(nodeWrapper.____slothletInternal.impl)) return;
+			} else {
+				dataValue = !Arrays.isArray(node) && !this.#isPlainObject(node);
+				if (dataValue && !isClassInstance(node)) return;
+			}
 		}
 		const seen = new Set();
 		const visited = new WeakSet();
@@ -1150,12 +1164,20 @@ export class ApiManager extends ComponentBase {
 					if (isFrameworkRoutineMarker(own, key)) continue;
 					if (isFunction && SetMethods.has(FUNCTION_OWN_KEYS, key)) continue;
 					if (Arrays.isArray(own) && key === "length") continue;
+					// A data value's own members are the fields it holds (a class instance's, #1361's write coverage):
+					// what a built-in one answers by (a typed array's indices) is no member of the api.
+					if (dataValue && String(key) !== "length" && /^[1-9]\d*$|^0$/.exec(key) !== null && Number(key) < 4294967295) continue;
 					SetMethods.add(keys, key);
 				}
 			}
 			for (const key of setValues(keys)) {
-				const { found, value } = this.#rawMember(current, key);
-				if (!found) continue;
+				const { found, value, accessor } = this.#rawMember(current, key);
+				if (!found) {
+					// An accessor the write takes over is checked at its own path, as a write to it is (#1361's
+					// write coverage): replacing or deleting the holder hands the accessor's code to the writer.
+					if (accessor) check(`${path}.${key}`, currentFile, false, true);
+					continue;
+				}
 				const childPath = `${path}.${key}`;
 				SetMethods.add(seen, childPath);
 				let child = value;
