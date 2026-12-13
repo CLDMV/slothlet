@@ -189,7 +189,7 @@ let trustedRootOwn,
 	sameCrossing,
 	isHostRead,
 	HOST_FRONTS,
-	SELF_INSTANCE_NODES,
+	INSTANCE_NODE_HOLDERS,
 	viewsShared;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
@@ -3491,12 +3491,16 @@ function runAsMakerRaw(owner, fn, thisArg = undefined, args = [], attribute = tr
 	const ceiling = asNode ? null : outerCallerCeiling(contextManager, instanceID, owner.____slothlet, origin);
 	// A member run on an instance that stands for a node (a class instance kept at a module's path, #625) also runs as
 	// that node: the definer the stack names is held to it too (#597). Code run as a node's own keeps the record's own
-	// wrapper; anything else carries the node the receiver stands for, when there is one.
+	// wrapper; anything else carries the node the receiver stands for, when there is one. A stand-in of the handed-out
+	// instance resolves to the original first: the node handed the original out.
 	const holder = asNode
 		? true
 		: thisArg == null || (typeof thisArg !== "object" && typeof thisArg !== "function")
 			? false
-			: (WeakMapMethods.get(SELF_INSTANCE_NODES, runtime_unwrapClassInstance(thisArg)) ?? false);
+			: (WeakMapMethods.get(
+					INSTANCE_NODE_HOLDERS,
+					WeakMapMethods.get(STAND_IN_RECORDS, thisArg)?.original ?? runtime_unwrapClassInstance(thisArg)
+				) ?? false);
 	return readOnBehalf(undefined, () =>
 		contextManager.runInContext(instanceID, fn, thisArg, args, owner, true, false, ceiling, null, attribute, true, holder)
 	);
@@ -6950,7 +6954,7 @@ export function RunLayer(Base) {
 					viewAccessor = methods.nodes.viewAccessor;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
-					SELF_INSTANCE_NODES = methods.views.SELF_INSTANCE_NODES;
+					INSTANCE_NODE_HOLDERS = methods.views.INSTANCE_NODE_HOLDERS;
 					viewsShared = methods.views.viewsShared;
 					viewsShared.frontTarget = frontTargetNow;
 					selfView = methods.self.view;
