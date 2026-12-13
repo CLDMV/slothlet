@@ -2454,6 +2454,7 @@ export class LiveContextManager {
 					null,
 					false,
 					false,
+					false,
 					false
 				);
 			};
@@ -2490,6 +2491,7 @@ export class LiveContextManager {
 					false,
 					null,
 					null,
+					false,
 					false,
 					false,
 					false,
@@ -3713,6 +3715,9 @@ export class LiveContextManager {
 	 *   set up to run as `currentWrapper`'s module, whoever runs it (#597). Set for a leaf's own call.
 	 * @param {boolean} [madeCode=false] - When `true`, `fn` is code a module made and handed out, run as that module
 	 *   (#597): the call is always checked for code another module made running inside it.
+	 * @param {boolean} [holder=false] - When `true`, `fn` is a node's own code (an accessor, a Proxy export, `new` on an
+	 *   exported class): the call runs as the node it sits on too, so a definer the stack names adds that node to the
+	 *   ceiling unless it was built from the node's own file.
 	 * @param {boolean} [follow=true] - When `false`, a promise `fn` returns is handed back as it is and followed without
 	 *   a reaction (a pinned callback's, whose rejections are reported as the callback leaves them, #597).
 	 * @param {object|null} [load=null] - The record of a file's load (see createModuleLoad), when `fn` is a callback the
@@ -3734,6 +3739,7 @@ export class LiveContextManager {
 		resolved = null,
 		attribute = false,
 		madeCode = false,
+		holder = false,
 		follow = true,
 		load = null,
 		loading = null,
@@ -3788,7 +3794,8 @@ export class LiveContextManager {
 					// Entered by code no call accounts for (a node a module kept, used from a timer): code it runs that
 					// cannot be placed is that code's, and refused (#661).
 					unaccountedCaller: entryIdentity.unresolved === true,
-					made: madeCode
+					made: madeCode,
+					holder
 				}
 			: null;
 		// A callback a file registered while it loaded (#726): the load's own record, so its code is read as the file's

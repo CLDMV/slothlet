@@ -3489,7 +3489,7 @@ function runAsMakerRaw(owner, fn, thisArg = undefined, args = [], attribute = tr
 	// on an exported class) is checked as a call of its node, and runs as that call does, under no ceiling of its caller.
 	const ceiling = asNode ? null : outerCallerCeiling(contextManager, instanceID, owner.____slothlet, origin);
 	return readOnBehalf(undefined, () =>
-		contextManager.runInContext(instanceID, fn, thisArg, args, owner, true, false, ceiling, null, attribute, true)
+		contextManager.runInContext(instanceID, fn, thisArg, args, owner, true, false, ceiling, null, attribute, true, asNode)
 	);
 }
 

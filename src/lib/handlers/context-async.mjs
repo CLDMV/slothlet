@@ -2020,6 +2020,9 @@ export class AsyncContextManager {
 	 *   set up to run as `currentWrapper`'s module, whoever runs it (#597). Set for a leaf's own call.
 	 * @param {boolean} [madeCode=false] - When `true`, `fn` is code a module made and handed out, run as that module
 	 *   (#597): the call is always checked for code another module made running inside it.
+	 * @param {boolean} [holder=false] - When `true`, `fn` is a node's own code (an accessor, a Proxy export, `new` on an
+	 *   exported class): the call runs as the node it sits on too, so a definer the stack names adds that node to the
+	 *   ceiling unless it was built from the node's own file.
 	 * @returns {*} Result of function execution
 	 * @public
 	 */
@@ -2035,6 +2038,7 @@ export class AsyncContextManager {
 		resolved = null,
 		attribute = false,
 		madeCode = false,
+		holder = false,
 		// The live runtime's follow flag, taken for signature parity; the async run always carries the flow.
 		___follow = true,
 		load = null,
@@ -2105,7 +2109,8 @@ export class AsyncContextManager {
 						: null),
 				flagged: madeCode || carriesCallerCode(thisArg, args, currentWrapper.____slothlet),
 				ceiling,
-				made: madeCode
+				made: madeCode,
+				holder
 			};
 			if (executionStore.record.flagged && executionStore.callerWrapper && attribute && attributesResults(currentWrapper))
 				held = callerHeldCode(args, currentWrapper.____slothlet);

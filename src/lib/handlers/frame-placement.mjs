@@ -3269,9 +3269,15 @@ function runtime_madeCodeDefiner(record) {
 		if (!leaves.length) return undefined;
 		const definers = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, index));
 		if (ArrayMethods.includes(definers, recorded)) return null;
+		// A node's own code (an accessor, a Proxy export, `new`) also runs as the node it sits on (#597): the definer
+		// the stack names is held to that node too, unless the two were built from the same file — there the node's
+		// own limit is the definer's already, and adding it would refuse a getter of `a.obj.inner` an allow for the
+		// exact caller `a.obj` grants.
+		const holder =
+			record.holder === true && definers[0]?.____slothletInternal?.filePath !== recorded.____slothletInternal?.filePath ? recorded : null;
 		return {
 			wrapper: definers[0],
-			ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null], copyList(definers, 1)))
+			ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null, holder], copyList(definers, 1)))
 		};
 	}
 	return undefined;
