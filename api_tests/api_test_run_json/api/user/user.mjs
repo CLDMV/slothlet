@@ -1,0 +1,37 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_run_json/api/user/user.mjs
+ *	@Date: 2026-12-13T07:28:46-0800
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-13T07:28:46-0800
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+import { self } from "@cldmv/slothlet/runtime";
+
+/**
+ * Make the write `kind` names through `self` and return the `JSON.stringify` of the node it names, as #1367 asks.
+ * @param {string} kind - The write to make: `add`, `change`, `remove`, `deep`, `push`, `element`, `list`, `deepOnly`.
+ * @returns {string} The serialization.
+ */
+export const write = (kind) => {
+	const data = self.data.obj;
+	if (kind === "add") data.z = 1;
+	else if (kind === "change") data.x = 9;
+	else if (kind === "remove") delete data.x;
+	else if (kind === "deep") data.deep.b = 2;
+	else if (kind === "push") data.list.push(3);
+	else if (kind === "element") data.list[0] = 9;
+	if (kind === "list") return JSON.stringify(self.data.obj.list);
+	if (kind === "deepOnly") {
+		data.deep.b = 2;
+		return JSON.stringify(self.data.obj.deep);
+	}
+	return JSON.stringify(data);
+};
