@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: api_tests/api_test_lifted_objects/layouts/overlap/friend/friend.mjs
- *	@Date: 2026-12-12T04:00:00-08:00 (1797076800)
+ *	@Date: 2026-12-12T03:07:17-08:00 (1797073637)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T04:00:00-08:00 (1797076800)
+ *	@Last modified time: 2026-12-12T17:51:29-08:00 (1797126689)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { probe, attempt } from "../../../lib/probe.mjs";
+import { probe } from "../../../lib/probe.mjs";
 import { touch as touchLifted } from "../../../lib/overlap-lifted.mjs";
 import { touch as touchOrdinary } from "../../../lib/overlap-ordinary.mjs";
 
