@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T01:51:12-08:00 (1797155472)
+ *	@Last modified time: 2026-12-13T06:45:07-08:00 (1797173107)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,4 +55,17 @@ export const setHalf = () => {
 export const takeSet = () => attempt(() => setHalf().call(self.data.obj, 5));
 
 /** Reads the accessor through `self`, as the module that owns it. */
-export const readSx = () => attempt(() => self.data.obj.sx);
+export const readSx = () => {
+	try {
+		return self.data.obj.sx;
+	} catch (error) {
+		return error?.code ?? error?.name ?? "threw";
+	}
+};
+
+/** The kinds of the halves the description of `data.obj.sx` holds the module. */
+export const describedHalves = () => {
+	const descriptor = Object.getOwnPropertyDescriptor(self.data.obj, "sx");
+	if (!descriptor) return [];
+	return [typeof descriptor.get, typeof descriptor.set];
+};

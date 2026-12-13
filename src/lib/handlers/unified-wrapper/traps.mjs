@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T01:51:45-08:00 (1797155505)
+ *	@Last modified time: 2026-12-13T06:45:38-08:00 (1797173138)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -123,6 +123,25 @@ const takenSetHalf = (wrapper, prop, set) => {
 		assertOwnedWrite(wrapper, prop);
 		writeAsReader(wrapper, prop, reader);
 		return Reflect.apply(set, this, [value]);
+	};
+};
+
+/**
+ * The get half a description hands out, completed as the module that took it reads: whatever the getter answers is
+ * gated and shown to the taker as the same read made by that module would have been, so a half taken by an allowed
+ * module and run later — by the host, or by a module the taker handed it to — never hands that module more than the
+ * taker's own read of the member would have. A description the host took is handed out as the node holds it.
+ * @param {object} wrapper - The node the half was taken from.
+ * @param {string|symbol} prop - The member the half reads.
+ * @param {Function|undefined} get - The get half as the node holds it.
+ * @returns {Function|undefined} The half to describe.
+ */
+const takenGetHalf = (wrapper, prop, get) => {
+	if (typeof get !== "function") return get;
+	const reader = capturedReader(wrapper);
+	if (!reader) return get;
+	return function () {
+		return readAsReader(wrapper, prop, Reflect.apply(get, this, []), reader);
 	};
 };
 
@@ -859,7 +878,7 @@ function defineOnSealedShell(wrapper, target, prop, descriptor) {
 function describeImplMember(wrapper, descriptor, prop) {
 	if (!descriptor || (typeof descriptor.get !== "function" && typeof descriptor.set !== "function")) return descriptor;
 	const adopted = adoptAccessor(wrapper, descriptor);
-	return { __proto__: null, ...descriptor, get: adopted.get, set: takenSetHalf(wrapper, prop, adopted.set) };
+	return { __proto__: null, ...descriptor, get: takenGetHalf(wrapper, prop, adopted.get), set: takenSetHalf(wrapper, prop, adopted.set) };
 }
 
 /**
@@ -3816,7 +3835,13 @@ export function TrapsLayer(Base) {
 							// A set half the description hands out is held to the module that took it, as an assignment through
 							// `self` is: the half runs as the module the node belongs to, so the write it makes is otherwise
 							// nobody's to check.
-							if (!("value" in described)) return { __proto__: null, ...described, set: takenSetHalf(wrapper, prop, described.set) };
+							if (!("value" in described))
+								return {
+									__proto__: null,
+									...described,
+									get: takenGetHalf(wrapper, prop, described.get),
+									set: takenSetHalf(wrapper, prop, described.set)
+								};
 							// A primitive member is held as a node of its own; its description holds the primitive, as a read of
 							// the member answers it.
 							const heldNode = resolveWrapper(described.value);

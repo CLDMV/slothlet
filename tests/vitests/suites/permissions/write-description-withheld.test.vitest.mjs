@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T06:22:20-08:00 (1797171740)
+ *	@Last modified time: 2026-12-13T06:48:37-08:00 (1797173317)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,7 +34,6 @@ import slothlet from "@cldmv/slothlet";
 
 const FIXTURE = resolve("api_tests/api_test_write_checks");
 const DENIED = "PERMISSION_DENIED";
-const NOT_OWNED = "LOOSE_SET_NOT_OWNED";
 
 const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 
@@ -70,33 +69,30 @@ describe.each(matrix)("an accessor the reader is denied is withheld > $mode / $r
 
 	it("a reader denied the member gets no description of it", async () => {
 		await boot([{ caller: "other.**", target: "data.obj.sx", effect: "deny" }]);
-		expect(Object.getOwnPropertyDescriptor(api.data.obj, "sx")).toBe(undefined);
+		expect(await api.other.acts.descOf()).toBe("none");
 		expect(await api.other.acts.readSx()).toBe(DENIED);
 	});
 
 	it("a :call deny on the member leaves it out too, a :write deny describes it still", async () => {
 		await boot([{ caller: "other.**", target: "data.obj.sx:call", effect: "deny" }]);
-		expect(Object.getOwnPropertyDescriptor(api.data.obj, "sx")).toBe(undefined);
+		expect(await api.other.acts.descOf()).toBe("none");
 		await api.shutdown();
 		await boot([{ caller: "other.**", target: "data.obj.sx:write", effect: "deny" }]);
-		const described = Object.getOwnPropertyDescriptor(api.data.obj, "sx");
-		expect(typeof described.get).toBe("function");
-		expect(typeof described.set).toBe("function");
+		expect(await api.other.acts.describedHalves()).toEqual(["function", "function"]);
 	});
 
 	it("a control: the owner and the host are described the accessor", async () => {
 		await boot([{ caller: "other.**", target: "data.obj.sx", effect: "deny" }]);
-		const owned = Object.getOwnPropertyDescriptor(api.data.obj, "sx");
-		expect(typeof owned.get).toBe("function");
-		expect(typeof owned.set).toBe("function");
+		expect(await api.mod.act.describedHalves()).toEqual(["function", "function"]);
+		expect(Object.getOwnPropertyDescriptor(api.data.obj, "sx").set).toBeTypeOf("function");
 		expect(await api.mod.act.readSx()).toBe(1);
 		expect(api.data.obj.sx).toBe(1);
 	});
 
 	it("a listing leaves the denied accessor out already", async () => {
 		await boot([{ caller: "other.**", target: "data.obj.sx", effect: "deny" }]);
-		expect(Object.keys(api.data.obj)).toEqual(["x", "store"]);
-		expect(Object.getOwnPropertyDescriptor(Object.getOwnPropertyDescriptors(api.data.obj), "sx")).toBe(undefined);
+		expect(await api.other.acts.ownKeys()).toEqual(["x"]);
+		expect(await api.other.acts.listedHalves()).toEqual([]);
 	});
 
 	it("__lookupGetter__ answers the denied accessor nothing", async () => {
@@ -108,5 +104,35 @@ describe.each(matrix)("an accessor the reader is denied is withheld > $mode / $r
 		await boot([{ caller: "other.**", target: "data.obj.sx", effect: "deny" }]);
 		expect(await api.other.acts.takeLookupSet()).toBe("none");
 		expect(api.data.obj.store).toBe(undefined);
+	});
+
+	it("a deny on the holder leaves the accessor out, and one the host defines later too", async () => {
+		await boot([{ caller: "other.**", target: "data.obj.**", effect: "deny" }]);
+		expect(await api.other.acts.descOf()).toBe("none");
+		Object.defineProperty(api.data.obj, "hostAcc", {
+			get() {
+				return 7;
+			},
+			set(value) {
+				this.held = value;
+			},
+			enumerable: true,
+			configurable: true
+		});
+		expect(await api.other.acts.descOfKey("hostAcc")).toBe("none");
+	});
+
+	it("a getter half handed on is held to the taker's read when the rules take it", async () => {
+		await boot([{ caller: "other.**", target: "data.**:write", effect: "allow" }]);
+		const half = await api.other.acts.getHalf();
+		await api.slothlet.permissions.rules.add({ caller: "other.**", target: "data.obj.sx", effect: "deny" });
+		let said;
+		try {
+			half.call(api.data.obj);
+			said = "ok";
+		} catch (error) {
+			said = error?.code ?? error?.name ?? "threw";
+		}
+		expect(said).toBe(DENIED);
 	});
 });
