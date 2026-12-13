@@ -213,11 +213,13 @@ describe.each(matrix)("a loaded function node's deleted own keys beside a plain 
 	});
 
 	it("after a reload both keys are back, as a fresh plain function's are", async () => {
-		// Red by its own reason, not this fix's (#1355 ruling): an eager reload reuses the wrapper (___setImpl keeps
-		// the proxy) and nothing on the reload path re-derives deleted own keys, so the delete persists — the kept
-		// node and a fresh read are one wrapper and both still list without the keys. Plain JS cannot delete a
-		// function's name or length at all, so there is no plain-parity answer for what a reload should do; that
-		// design question is not filed. Its own queue item.
+		// Fails for a reason of its own, not this fix's (#1355): a
+		// plain function's name and length are configurable and deletable, and an eager reload re-evaluates the
+		// module and fronts a fresh function that holds both keys (the no-delete control lists them). What
+		// persists is the delete's queued unlist on the wrapper — it survives the reload's ___setImpl and still
+		// withholds the keys, so the listing contradicts the value it fronts. Clearing the queue on reload is
+		// the restoration answer; whether a reload should clear a queued delete is the maintainer's call. Its
+		// own queue item.
 		const node = await prepare("fn");
 		await api.slothlet.api.reload("ns.fn");
 		const fresh = await plainOf("fn");
