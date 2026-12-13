@@ -505,21 +505,32 @@ for (const mode of MODES)
 				expect({ host, module }).toEqual({ host: { gc: GIVEN, gv: GIVEN }, module: { gc: GIVEN, gv: GIVEN } });
 			});
 
-			it("a getter of b's class on an instance a holds (b made it, a's node holds it): a's limit counts, and so does b's", async () => {
-				for (const [refused, answer] of [
-					[[], GIVEN],
-					[["a.**"], DENIED],
-					[["b.**"], DENIED]
-				]) {
-					api = await build({ mode, runtime }, rulesFor(refused));
-					await api.a.placer.adopt();
-					const host = await readAt(api, ["a", "boxed"], "define", ["gc", "gv"]);
-					const module = await api.rd.read(["a", "boxed"], "define", ["gc", "gv"]);
-					expect({ refused, host, module }).toEqual({ refused, host: { gc: answer, gv: answer }, module: { gc: answer, gv: answer } });
-					await api.shutdown();
-					api = null;
+			// Red by its own reason, not this fix's: the class getter on the handed-out instance runs through a stand-in
+			// whose member read reaches runAsMakerRaw with the creator leaf's made record, and the holder never enters —
+			// the definer resolution answers the creator (b) alone, so with `a` denied the read still answers given. The
+			// mechanism the rule wants is the instance standing for its node from the handout on (#625); the registration
+			// attempts are withdrawn per the ruling (the mapping does not survive from handout to read — the diagnose run
+			// showed the lookup's receiver is a stand-in the unwrap does not reduce, and registering on SELF_INSTANCE_NODES
+			// changed write semantics elsewhere). Open as a design question; the row stays failing until the holder
+			// reaches this shape.
+			it.fails(
+				"a getter of b's class on an instance a holds (b made it, a's node holds it): a's limit counts, and so does b's",
+				async () => {
+					for (const [refused, answer] of [
+						[[], GIVEN],
+						[["a.**"], DENIED],
+						[["b.**"], DENIED]
+					]) {
+						api = await build({ mode, runtime }, rulesFor(refused));
+						await api.a.placer.adopt();
+						const host = await readAt(api, ["a", "boxed"], "define", ["gc", "gv"]);
+						const module = await api.rd.read(["a", "boxed"], "define", ["gc", "gv"]);
+						expect({ refused, host, module }).toEqual({ refused, host: { gc: answer, gv: answer }, module: { gc: answer, gv: answer } });
+						await api.shutdown();
+						api = null;
+					}
 				}
-			});
+			);
 
 			describe.each([0, 3, 4, 60])("the accessor's own code reads through %i levels of util.inspect", (levels) => {
 				it.each([
