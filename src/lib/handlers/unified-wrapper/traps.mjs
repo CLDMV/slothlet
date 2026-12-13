@@ -1513,6 +1513,18 @@ function adoptDefinedAccessor(wrapper, descriptor) {
 const INSTANCE_FORWARDERS = new WeakSet();
 
 /**
+ * Whether a member's accessor is the framework's own forwarder to a class instance's field (#971): it holds no code
+ * of the holder's, so a write to the member is the field's write, never a takeover of the holder's (#1391).
+ * @param {Function|undefined} get - The accessor's get half.
+ * @returns {boolean} True for a forwarder.
+ * @internal
+ *
+ * @example
+ * if (isInstanceForwarder(descriptor.get)) skipHolderCallCheck();
+ */
+const isInstanceForwarder = (get) => WeakSetMethods.has(INSTANCE_FORWARDERS, get);
+
+/**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
  * @param {Function} Base - The class below this layer.
  * @returns {Function} The layer's class.
@@ -1524,7 +1536,14 @@ export function TrapsLayer(Base) {
 	return Base.layer(
 		class Traps extends Base {
 			static {
-				Base.define("traps", { heldMemberDescriptor, memberUnchanged, noteRuntimeChange, unnoteRuntimeChange, noteMemberChange });
+				Base.define("traps", {
+					heldMemberDescriptor,
+					memberUnchanged,
+					noteRuntimeChange,
+					unnoteRuntimeChange,
+					noteMemberChange,
+					isInstanceForwarder
+				});
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
 					runMirrored = methods.membrane.runMirrored;

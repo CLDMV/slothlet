@@ -121,7 +121,8 @@ const {
 	sameSnapshotMember,
 	builtinBehind,
 	reportsWritable,
-	originalAccessor
+	originalAccessor,
+	isInstanceForwarder
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
 
@@ -1044,7 +1045,7 @@ export class ApiManager extends ComponentBase {
 		const internal = callerWrapper.____slothletInternal;
 		const callerPath = String(internal?.apiPath ?? "");
 		const targetPath = ArrayMethods.join(parts, ".");
-		const { exists, accessor, filePath, value, inherited, setter, holder } = this.#memberAt(parts, inFlight);
+		const { exists, accessor, filePath, value, inherited, setter, holder, accessorDescriptor } = this.#memberAt(parts, inFlight);
 		const runtimeContext = this.slothlet.contextManager?.tryGetContext?.(this.slothlet.instanceID)?.context ?? null;
 		const callerFilePath = internal?.filePath ?? null;
 		// A deny naming an object member of a module's data exactly covers what the member holds, for reads (see
@@ -1106,9 +1107,11 @@ export class ApiManager extends ComponentBase {
 			}
 		};
 		// A member held as an accessor takes a write under the rules of its own path, as a data member does: a deny that takes
-		// the member's access away (no suffix, `:read`, `:access`, `:full`) refuses it, and a `:call` deny does not.
+		// the member's access away (no suffix, `:read`, `:access`, `:full`) refuses it, and a `:call` deny does not. The
+		// framework's own forwarder to a class instance's field is no accessor's code to take over: the write is the
+		// field's, decided as a data member's, and the holder's call rules do not hold it.
 		if (accessor) {
-			checkHolderCall();
+			if (!isInstanceForwarder(accessorDescriptor?.get)) checkHolderCall();
 			return check(targetPath, filePath, false, true);
 		}
 		// A member the value inherits, or one the language reads off it by itself, changes how the value behaves: shadowing
@@ -1336,8 +1339,16 @@ export class ApiManager extends ComponentBase {
 		let exists = true;
 		let holder;
 		for (let index = 0; index < parts.length; index++) {
-			const { found, value, accessor } = this.#rawMember(node, parts[index]);
-			if (accessor) return { exists: true, accessor: index === parts.length - 1, filePath, value: undefined, inherited: false };
+			const { found, value, accessor, descriptor } = this.#rawMember(node, parts[index]);
+			if (accessor)
+				return {
+					exists: true,
+					accessor: index === parts.length - 1,
+					filePath,
+					value: undefined,
+					inherited: false,
+					accessorDescriptor: descriptor
+				};
 			if (!found) {
 				exists = false;
 				if (index === parts.length - 1 && index > 0) {
@@ -1770,7 +1781,7 @@ export class ApiManager extends ComponentBase {
 			const descriptor = Reflect.getOwnPropertyDescriptor(holder, key);
 			// A view a module's read handed back, stored here, stands for the node it was built over.
 			if (descriptor && "value" in descriptor) return { found: true, value: nodeBehind(unwrapSelfView(descriptor.value)), accessor: false };
-			if (descriptor) return { found: false, value: undefined, accessor: true };
+			if (descriptor) return { found: false, value: undefined, accessor: true, descriptor };
 		}
 		// A plain object a module stored can inherit the member: an inherited accessor is as unknown as an own one.
 		if (!raw && versionDispatcherRecord(node) === null) {
@@ -1779,7 +1790,7 @@ export class ApiManager extends ComponentBase {
 				if (descriptor)
 					return "value" in descriptor
 						? { found: true, value: nodeBehind(unwrapSelfView(descriptor.value)), accessor: false }
-						: { found: false, value: undefined, accessor: true };
+						: { found: false, value: undefined, accessor: true, descriptor };
 			}
 		}
 		return { found: false, value: undefined, accessor: false };

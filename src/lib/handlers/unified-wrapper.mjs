@@ -712,7 +712,8 @@ const WRAPPER_TOKEN = Symbol("slothlet.wrapperToken");
 var M;
 
 /** Bindings of the layers this file's own code uses, taken from the method table when the chain is registered. */
-let isPrototypeHandle,
+let isInstanceForwarder,
+	isPrototypeHandle,
 	isModuleProxy,
 	RUN_VIEWS,
 	HOST_FRONTS,
@@ -1235,6 +1236,7 @@ class UnifiedWrapper extends TrapsLayer(
 		WrapperBase.define("has", { thenMember: hasThenMember });
 		WrapperBase.linkLayer(this, (methods) => {
 			noteInstanceSource = methods.rules.noteInstanceSource;
+			isInstanceForwarder = methods.traps.isInstanceForwarder;
 			M = methods;
 			capturedViewSet = methods.captured.viewSet;
 			dataKind = methods.values.dataKind;
@@ -2199,6 +2201,7 @@ export function internals(consumer) {
 				get UnifiedWrapper() {
 					return UnifiedWrapper;
 				},
+				isInstanceForwarder,
 				resolveWrapper,
 				standInApiPath,
 				releaseModuleMakers,
