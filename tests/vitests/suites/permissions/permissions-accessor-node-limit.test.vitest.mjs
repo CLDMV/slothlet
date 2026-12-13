@@ -459,6 +459,24 @@ for (const mode of MODES)
 				expect(results).toEqual(expectedFor(results, true));
 			});
 
+			// Row 7 pins the same-file exception the fix keeps: the getter sits in `a.obj.inner`, written by `a.obj`'s own
+			// file, so the definer the stack names for its internal call is a leaf of that same file. Adding the holder
+			// (a.obj.inner) to the call's ceiling there would refuse it although the rule allows the exact caller `a.obj` —
+			// the host reads the getters, so the answer stays what it was before the change. The module reader is refused
+			// at its own path gate: policy deny allows the exact caller `a.obj` alone.
+			it("row 7: the node's own file holds the getter, policy deny, an allow for the exact caller a.obj: as before the change", async () => {
+				api = await build(
+					{ mode, runtime },
+					{
+						policy: "deny",
+						rules: [{ caller: "a.obj", target: "**", effect: "allow" }]
+					}
+				);
+				const host = await readAt(api, ["a", "obj", "inner"], "define", ["gc", "gv"]);
+				const module = await api.rd.read(["a", "obj", "inner"], "define", ["gc", "gv"]);
+				expect({ host, module }).toEqual({ host: { gc: GIVEN, gv: GIVEN }, module: { gc: DENIED, gv: DENIED } });
+			});
+
 			if (runtime === "live")
 				// Not yet right (#1406): after an `await` the live runtime refuses what the host reads from a getter's code although
 				// nothing forbids it.
