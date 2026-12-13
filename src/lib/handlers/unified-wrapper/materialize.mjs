@@ -1294,7 +1294,9 @@ export function MaterializeLayer(Base) {
 				// eager reload keeps it (#707).
 				const keptWrites = this.___runtimeWrites();
 
-				// Invalidate and clear all child wrappers
+				// Invalidate and clear all child wrappers. The names the fresh build scanned decide which children
+				// it still serves: a child of theirs is re-pointed, one it lost keeps the removal semantics.
+				const freshNames = memberNames ? setFromNames(memberNames) : null;
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					// A reserved name among the wrapper's own keys is framework state, not a member, and is left alone. The suite
@@ -1308,7 +1310,28 @@ export function MaterializeLayer(Base) {
 					const childRaw = resolveWrapper(child);
 					// A node written here at runtime is kept as it is, to go back once this node loads again.
 					if (childRaw && !assigned) {
-						childRaw.___invalidate();
+						// A child the fresh build still scans (#1302) is re-pointed, not invalidated: its epoch
+						// drops below every live one, so its traps forward to the node at its path in the live
+						// tree — the way a restart()'s held references follow the successor (#504), one wrapper
+						// per path. One whose name the fresh build no longer scans keeps the removal semantics:
+						// invalidated, dead, as api.remove() leaves it. The negative epoch is the state a node a
+						// restart replaced is read in (see isRestartReplaced's epoch guard).
+						if (freshNames !== null && SetMethods.has(freshNames, key)) {
+							// What the node held goes as an invalidation's does — the records keyed by the module's
+							// own object (#1041) and the file index's references (#1236) — so the fresh build's
+							// bookkeeping is clean; what differs is the wrapper: alive, forwarding, never loading.
+							releaseModuleObjectNodes(childRaw);
+							releaseLeafFileRefs(childRaw);
+							childRaw.____slothletInternal.pendingChanges = null;
+							WeakMapMethods.get(PENDING_CHANGES, childRaw.____slothlet) == null
+								? undefined
+								: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, childRaw.____slothlet), childRaw);
+							childRaw.____slothletInternal.changeGeneration++;
+							dropRefusedChanges(childRaw);
+							childRaw.____slothletInternal.epoch = -1;
+						} else {
+							childRaw.___invalidate();
+						}
 					}
 					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
 					// Adoption defines every child configurable. One that isn't is left in place rather than throwing; the suite
