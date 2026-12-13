@@ -17,21 +17,23 @@ import { self } from "@cldmv/slothlet/runtime";
 
 /**
  * Make the write `kind` names through `self` and return the `JSON.stringify` of the node it names, as #1367 asks.
+ * The node is awaited first, so a lazy build has loaded the module the write touches (a self read of an unloaded
+ * lazy module answers its stand-in, not its members).
  * @param {string} kind - The write to make: `add`, `change`, `remove`, `deep`, `push`, `element`, `list`, `deepOnly`.
- * @returns {string} The serialization.
+ * @returns {Promise<string>} The serialization.
  */
-export const write = (kind) => {
-	const data = self.data.obj;
+export const write = async (kind) => {
+	const data = (await self.data).obj;
 	if (kind === "add") data.z = 1;
 	else if (kind === "change") data.x = 9;
 	else if (kind === "remove") delete data.x;
 	else if (kind === "deep") data.deep.b = 2;
 	else if (kind === "push") data.list.push(3);
 	else if (kind === "element") data.list[0] = 9;
-	if (kind === "list") return JSON.stringify(self.data.obj.list);
+	if (kind === "list") return JSON.stringify(data.list);
 	if (kind === "deepOnly") {
 		data.deep.b = 2;
-		return JSON.stringify(self.data.obj.deep);
+		return JSON.stringify(data.deep);
 	}
 	return JSON.stringify(data);
 };

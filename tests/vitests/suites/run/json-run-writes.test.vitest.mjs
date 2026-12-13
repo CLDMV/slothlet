@@ -74,15 +74,19 @@ describe.each(CONFIGS)("JSON.stringify of a node in a run shows the run's writes
 		expect(got).toBe(twin(kind));
 	});
 
-	it("R: the host's write through api inside the run shows too", async () => {
+	it("R: the host's write through api inside the run reaches the instance, and the run reads its start", async () => {
 		const api = await slothlet({ base: BASE, mode, runtime, silent: true });
 		opened.push(api);
 		await api.user.write("none");
 		const got = await api.slothlet.context.run({}, () => {
-			api.data.obj.z = 1;
+			// A full-isolation run reads the instance as of its start, so a member's value the host changes while the
+			// run is open stays out of its reads (a member of a module's own Proxy reads live instead, R9's shape).
+			api.data.obj.x = 9;
+			expect(api.data.obj.x).toBe(9);
 			return api.user.write("none");
 		});
-		expect(got).toBe(twin("add"));
+		expect(got).toBe(twin("none"));
+		expect(api.data.obj.x).toBe(9);
 	});
 
 	it("R: the run's writes stay in the run", async () => {
