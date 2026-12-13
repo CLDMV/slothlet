@@ -18,4 +18,6 @@
  * @module api_test_lifted_objects/layouts/dup-null-obj/ns/aa
  */
 
-export default function aa() { return "aa"; }
+export default function aa() {
+	return "aa";
+}
