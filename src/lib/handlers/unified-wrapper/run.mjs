@@ -388,8 +388,16 @@ function captureNode(wrapper) {
 	const open = nodeOpen(wrapper);
 	const prototype = snapshotPrototype(wrapper);
 	if (object !== null) {
-		const keys = Reflect.ownKeys(object);
-		for (let index = 0; index < keys.length; index++) keep(keys[index], Reflect.getOwnPropertyDescriptor(object, keys[index]));
+		if (util.types.isProxy(object)) {
+			// A module's own Proxy answers for itself: its members are read live, never a snapshot of their values.
+			// A named export the file has beside it stays the node's own member, read as it was (#1282).
+			const keys = Reflect.ownKeys(object);
+			for (let index = 0; index < keys.length; index++)
+				if (!MapMethods.has(members, keys[index])) MapMethods.set(members, keys[index], SNAPSHOT_LIVE_MEMBER);
+		} else {
+			const keys = Reflect.ownKeys(object);
+			for (let index = 0; index < keys.length; index++) keep(keys[index], Reflect.getOwnPropertyDescriptor(object, keys[index]));
+		}
 		// A named export the file has beside the object default is the node's own member, never the object's: the node holds it
 		// (see moduleObjectOf), so a run that started before the node's next change reads it as well (#1282).
 		const held = Reflect.ownKeys(wrapper);
@@ -407,16 +415,24 @@ function captureNode(wrapper) {
 			// A module's own Proxy answers for itself: its members are read live.
 		} else {
 			const held = layerUnderlying(impl);
-			const keys = Reflect.ownKeys(held);
-			for (let index = 0; index < keys.length; index++) {
-				const key = keys[index];
-				// A function's own `length`, `name`, `arguments` and `caller` are the language's, answered by the node as they
-				// are now. Its `prototype` is the object it held then, which the instance may replace.
-				if (typeof held === "function" && (key === "length" || key === "name" || key === "arguments" || key === "caller")) {
-					if (!MapMethods.has(members, key)) MapMethods.set(members, key, SNAPSHOT_LIVE_MEMBER);
-					continue;
+			if (held !== null && typeof held === "object" && util.types.isProxy(held)) {
+				// A module's own Proxy behind the layer the build fronts it with answers for itself, as one the impl is
+				// directly does: its members are read live, never a snapshot of their values.
+				const keys = Reflect.ownKeys(held);
+				for (let index = 0; index < keys.length; index++)
+					if (!MapMethods.has(members, keys[index])) MapMethods.set(members, keys[index], SNAPSHOT_LIVE_MEMBER);
+			} else {
+				const keys = Reflect.ownKeys(held);
+				for (let index = 0; index < keys.length; index++) {
+					const key = keys[index];
+					// A function's own `length`, `name`, `arguments` and `caller` are the language's, answered by the node as they
+					// are now. Its `prototype` is the object it held then, which the instance may replace.
+					if (typeof held === "function" && (key === "length" || key === "name" || key === "arguments" || key === "caller")) {
+						if (!MapMethods.has(members, key)) MapMethods.set(members, key, SNAPSHOT_LIVE_MEMBER);
+						continue;
+					}
+					keep(key, Reflect.getOwnPropertyDescriptor(held, key));
 				}
-				keep(key, Reflect.getOwnPropertyDescriptor(held, key));
 			}
 		}
 	}
