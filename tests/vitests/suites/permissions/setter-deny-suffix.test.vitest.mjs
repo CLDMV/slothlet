@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/permissions/setter-deny-suffix.test.vitest.mjs
- *	@Date: 2026-12-12T02:20:00-08:00 (1797070800)
+ *	@Date: 2026-12-11T21:47:44-08:00 (1797054464)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T05:44:57-08:00 (1797083097)
+ *	@Last modified time: 2026-12-13T01:54:47-08:00 (1797155687)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
