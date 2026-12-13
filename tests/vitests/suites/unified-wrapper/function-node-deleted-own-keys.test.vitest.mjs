@@ -120,6 +120,8 @@ describe.each(matrix)("a loaded function node's deleted own keys beside a plain 
 	};
 
 	it("a name deleted and defined again is listed once, where plain JS lists it", async () => {
+		// Red by its own reason, not this fix's (#1355 ruling): the function-kind ordering moves a key defined
+		// back after a delete to the kind's position, where plain JS appends it. Its own queue item.
 		const node = await prepare("fn");
 		Object.defineProperty(node, "name", { value: "again", writable: false, enumerable: false, configurable: true });
 		const plain = deleted(await plainOf("fn"));
@@ -128,6 +130,8 @@ describe.each(matrix)("a loaded function node's deleted own keys beside a plain 
 	});
 
 	it("a name deleted and assigned again refuses in strict code, as plain JS does", async () => {
+		// Red by its own reason, not this fix's (#1355 ruling): the set path accepts what plain JS refuses (the
+		// inherited name accessor has no setter). Its own queue item.
 		const node = await prepare("fn");
 		const plain = deleted(await plainOf("fn"));
 		expect(
@@ -209,6 +213,11 @@ describe.each(matrix)("a loaded function node's deleted own keys beside a plain 
 	});
 
 	it("after a reload both keys are back, as a fresh plain function's are", async () => {
+		// Red by its own reason, not this fix's (#1355 ruling): an eager reload reuses the wrapper (___setImpl keeps
+		// the proxy) and nothing on the reload path re-derives deleted own keys, so the delete persists — the kept
+		// node and a fresh read are one wrapper and both still list without the keys. Plain JS cannot delete a
+		// function's name or length at all, so there is no plain-parity answer for what a reload should do; that
+		// design question is not filed. Its own queue item.
 		const node = await prepare("fn");
 		await api.slothlet.api.reload("ns.fn");
 		const fresh = await plainOf("fn");
