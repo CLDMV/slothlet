@@ -2664,10 +2664,11 @@ function resolveSupplier(record, capture = null) {
 		const told = runtime_madeCodeDefiner(record);
 		if (told !== undefined) return told;
 	}
-	if (!record?.flagged)
+	if (!record?.flagged) {
 		return runtime_guardsForeignCode(record) && WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.wrapper)
 			? runtime_foreignCodeRunning(record, capture)
 			: null;
+	}
 	const leaf = record.wrapper;
 	if (!WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf)) return null;
 	if (!record.parent?.wrapper) {
@@ -3272,9 +3273,16 @@ function runtime_madeCodeDefiner(record) {
 		// A node's own code (an accessor, a Proxy export, `new`) also runs as the node it sits on (#597): the definer
 		// the stack names is held to that node too, unless the two were built from the same file — there the node's
 		// own limit is the definer's already, and adding it would refuse a getter of `a.obj.inner` an allow for the
-		// exact caller `a.obj` grants.
+		// exact caller `a.obj` grants. The holder is the record's own wrapper, or the node a member was run on
+		// (a class instance standing for its node, #625).
+		const holderWrapper =
+			record.holder === true
+				? recorded
+				: record.holder && WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.holder)
+					? record.holder
+					: null;
 		const holder =
-			record.holder === true && definers[0]?.____slothletInternal?.filePath !== recorded.____slothletInternal?.filePath ? recorded : null;
+			holderWrapper && definers[0]?.____slothletInternal?.filePath !== holderWrapper.____slothletInternal?.filePath ? holderWrapper : null;
 		return {
 			wrapper: definers[0],
 			ceiling: Reflect.apply(combineCeilings, undefined, concatLists([record.ceiling ?? null, holder], copyList(definers, 1)))

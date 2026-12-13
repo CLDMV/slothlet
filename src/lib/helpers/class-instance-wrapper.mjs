@@ -346,7 +346,6 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 			if (prop === SLOTHLET_CLASS_WRAPPED) {
 				return true;
 			}
-
 			// Read on the instance itself: a getter over a private field or an internal slot works only on the object, and
 			// the Proxy stands for it.
 			const value = Reflect.get(target, prop, target);

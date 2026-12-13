@@ -32,6 +32,7 @@ import {
 } from "#helpers/platform";
 import { nativeThen, ownDerive } from "#helpers/promise-context";
 import { resourceStoreHolder, resourceStoreKnown } from "#helpers/async-store-slot";
+
 import { SlothletError } from "#errors";
 import { DEFAULT_CLOCK } from "#helpers/clock";
 import { runtime_isClassInstance, internals as classInstanceWrapperInternals } from "#helpers/class-instance-wrapper";
@@ -2020,9 +2021,10 @@ export class AsyncContextManager {
 	 *   set up to run as `currentWrapper`'s module, whoever runs it (#597). Set for a leaf's own call.
 	 * @param {boolean} [madeCode=false] - When `true`, `fn` is code a module made and handed out, run as that module
 	 *   (#597): the call is always checked for code another module made running inside it.
-	 * @param {boolean} [holder=false] - When `true`, `fn` is a node's own code (an accessor, a Proxy export, `new` on an
-	 *   exported class): the call runs as the node it sits on too, so a definer the stack names adds that node to the
-	 *   ceiling unless it was built from the node's own file.
+	 * @param {boolean|object} [holder=false] - When `true`, `fn` is a node's own code (an accessor, a Proxy export,
+	 *   `new` on an exported class): the call runs as the node it sits on too. A wrapper holds the node a member was
+	 *   run on (a class instance standing for its node, #625). Either way a definer the stack names adds the node to
+	 *   the ceiling unless it was built from the node's own file.
 	 * @returns {*} Result of function execution
 	 * @public
 	 */
