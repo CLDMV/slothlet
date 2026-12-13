@@ -1065,6 +1065,35 @@ export class ApiManager extends ComponentBase {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(path) });
 			}
 		};
+		// A :write deny on an object a module holds covers the writes to its members, as a `.**:write` deny does: with
+		// no write rule on the member's own path, the write is refused when the write rules refuse an object member
+		// above it that holds the value the member is held in (#1361's write coverage).
+		if (parts.length >= 2 && permissionManager.decideWrite(callerPath, targetPath, runtimeContext) === null) {
+			for (let end = parts.length - 1; end >= 1; end--) {
+				const ancestorParts = copyList(parts, 0, end);
+				const ancestorAt = this.#memberAt(ancestorParts);
+				const ancestorNode = resolveWrapper(ancestorAt.value);
+				// The ancestor is an object member of a module's data when the tree holds the object itself for it (a
+				// named export the tree stores raw, whose node is built on read), or when its node holds an object as
+				// its value and holds no members of its own — a folder holds those, and its own rules decide a write
+				// to a member of it.
+				const ancestorHoldsData =
+					ancestorNode !== null
+						? ancestorNode.____slothletInternal.memberNames == null &&
+							ancestorNode.____slothletInternal.impl !== null &&
+							typeof ancestorNode.____slothletInternal.impl === "object"
+						: ancestorAt.exists &&
+							!ancestorAt.accessor &&
+							ancestorAt.value !== null &&
+							typeof ancestorAt.value === "object" &&
+							(Arrays.isArray(ancestorAt.value) || this.#isPlainObject(ancestorAt.value));
+if (!ancestorHoldsData) continue;
+				const ancestor = ArrayMethods.join(ancestorParts, ".");
+				if (permissionManager.decideWrite(callerPath, ancestor, runtimeContext) === "deny") {
+					throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(ancestor) });
+				}
+			}
+		}
 		// Writing an accessor is decided also as a call of the api object that holds it is, as reading or running it is:
 		// the write takes over code the holder's module owns, so a `:call` deny on the holder refuses it, and the member
 		// the write names stays as it is (#1391).
