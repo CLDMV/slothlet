@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:59:46-08:00 (1797044386)
+ *	@Last modified time: 2026-12-13T01:51:42-08:00 (1797155502)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -82,6 +82,7 @@ import {
 	mapValues,
 	mapValuesToArray,
 	Math,
+	Number,
 	NumberMethods,
 	objectFromEntries,
 	Objects,
@@ -1087,7 +1088,7 @@ export class ApiManager extends ComponentBase {
 							ancestorAt.value !== null &&
 							typeof ancestorAt.value === "object" &&
 							(Arrays.isArray(ancestorAt.value) || this.#isPlainObject(ancestorAt.value));
-if (!ancestorHoldsData) continue;
+				if (!ancestorHoldsData) continue;
 				const ancestor = ArrayMethods.join(ancestorParts, ".");
 				if (permissionManager.decideWrite(callerPath, ancestor, runtimeContext) === "deny") {
 					throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(ancestor) });
@@ -1195,7 +1196,7 @@ if (!ancestorHoldsData) continue;
 					if (Arrays.isArray(own) && key === "length") continue;
 					// A data value's own members are the fields it holds (a class instance's, #1361's write coverage):
 					// what a built-in one answers by (a typed array's indices) is no member of the api.
-					if (dataValue && String(key) !== "length" && /^[1-9]\d*$|^0$/.exec(key) !== null && Number(key) < 4294967295) continue;
+					if (dataValue && String(key) !== "length" && regExpMatch(/^(?:0|[1-9]\d*)$/, key) !== null && Number(key) < 4294967295) continue;
 					SetMethods.add(keys, key);
 				}
 			}
