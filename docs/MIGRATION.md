@@ -238,6 +238,8 @@ await api.slothlet.context.run.self({ requestId: "req-123" }, (view) => {
 
 The view is what module code's `self` resolves to in that run. See [CONTEXT-PROPAGATION.md](./CONTEXT-PROPAGATION.md#apislothletcontextrunselfcontextdata-callback-args).
 
+A change to a module's own `Proxy` is the one thing a run never keeps. A run reads such a node live through the module's `Proxy`, so it cannot hold a copy of it: a write, a definition, a removal or a prototype set through the run's view throws `RUN_PROXY_WRITE_REFUSED` before the `Proxy`'s traps run, and nothing of it stays in the run. The host's change through `api` reaches the `Proxy` as it would outside a run.
+
 ### `run()` and `scope()` are isolated in every permission mode
 
 Every `run()` / `scope()` keeps its context and its callers to itself, on both runtimes, whatever `permissions.mode` says (no `permissions` config, `"off"`, `"disabled"`, `"on"` or `"strict"`). The permission mode decides only what code is allowed to do, not which flow it sees.
