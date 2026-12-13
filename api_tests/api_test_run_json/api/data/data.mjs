@@ -1,0 +1,17 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_run_json/api/data/data.mjs
+ *	@Date: 2026-12-13T07:28:46-0800
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-13T07:28:46-0800
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/** The object the run's rows write and serialize (#1367). */
+export const obj = { x: 7, deep: { a: 1 }, list: [1, 2] };
