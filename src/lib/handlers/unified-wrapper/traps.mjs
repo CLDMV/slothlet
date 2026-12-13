@@ -5154,7 +5154,33 @@ export function TrapsLayer(Base) {
 										path: segmentsOf(wrapper.____slothletInternal.apiPath)
 									});
 								const definedAnswered = onModuleProxy(wrapper, prop, (proxy) => Reflect.defineProperty(proxy, prop, descriptor));
-								if (definedAnswered !== null) return definedAnswered;
+								if (definedAnswered !== null) {
+									// A definition the Proxy took non-configurably (one that says so, or leaves it out, which is
+									// the same) binds the shell too: the node's target must hold the member non-configurable for
+									// the trap to answer truish, as an ordinary definition holds it (see definitionBindsTarget).
+									if (definedAnswered && descriptor.configurable !== true) {
+										Reflect.defineProperty(
+											target,
+											prop,
+											"get" in descriptor || "set" in descriptor
+												? {
+														__proto__: null,
+														get: descriptor.get,
+														set: descriptor.set,
+														enumerable: descriptor.enumerable === true,
+														configurable: false
+													}
+												: {
+														__proto__: null,
+														value: "value" in descriptor ? descriptor.value : shellValue(wrapper, prop),
+														writable: descriptor.writable === true,
+														enumerable: descriptor.enumerable === true,
+														configurable: false
+													}
+										);
+									}
+									return definedAnswered;
+								}
 							}
 							// A member fixed in one step holding an object would be handed out as it is: refused while permissions are on.
 							if (

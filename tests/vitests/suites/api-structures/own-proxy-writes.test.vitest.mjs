@@ -156,6 +156,8 @@ const SUBJECTS = [
 			[
 				"set on a revoked Proxy throws and changes nothing",
 				(node) => {
+					// The fixture holds the revoker: without it the Proxy is live and the write would go through.
+					globalThis.PXR?.();
 					try {
 						node.n = 5;
 					} catch (error) {
@@ -215,7 +217,8 @@ describe("writes through a node over a module's own Proxy reach the Proxy's trap
 	});
 
 	it("a module that may not write the path is refused before any trap, with the permission system on", async () => {
-		await withApi(SETUPS[0], { mode: "on", policy: "allow", rules: [] }, async (api) => {
+		const denied = { mode: "on", policy: "allow", rules: [{ caller: "use.u.**", target: "k.named.px.**", effect: "deny" }] };
+		await withApi(SETUPS[0], denied, async (api) => {
 			await api.use.u;
 			const got = answer("px", () => api.use.u.set("k.named.px", "n", 5));
 			expect(got).toMatch(/^throws /);

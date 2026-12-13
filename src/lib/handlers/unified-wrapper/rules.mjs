@@ -1349,6 +1349,9 @@ function isModuleOwnProxy(wrapper, prop) {
 	const proxy = layerUnderlying(impl);
 	if (!util.types.isProxy(proxy) || runtime_isWrappedClassInstance(proxy) || !(isModuleProxy(proxy) || isModuleStandIn(proxy)))
 		return false;
+	// A member the node itself holds — a named export the build adopted beside a default Proxy, or one a runtime
+	// write already stored here — stays the node's: the write lands where it stands, and the Proxy is never asked.
+	if (prop !== undefined && hasOwn(wrapper, prop)) return false;
 	if (prop !== undefined && isCompositionLayer(impl) && ArrayMethods.includes(layerHeldKeys(impl), prop)) return false;
 	return true;
 }
