@@ -226,7 +226,9 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 				closed: outcome(() => Object.preventExtensions(self.slothlet.metadata))
 			});
 			const report = await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE));
-			expect(report).toEqual(Object.fromEntries(Object.keys(report).map((key) => [key, framework])));
+			expect(report).toEqual(
+				Object.fromEntries(Object.keys(report).map((key) => [key, key === "closed" ? "API_STRUCTURE_CLOSE_REFUSED" : framework]))
+			);
 			expect(api.slothlet.metadata.planted).toBe(framework === "done" ? 1 : undefined);
 		});
 
