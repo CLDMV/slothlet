@@ -175,6 +175,8 @@ let trustedRootOwn,
 	answerNodesBelow,
 	STAND_IN_RECORDS,
 	moduleHandedOf;
+	noteMemberChange,
+	layerMemberOut;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -2232,12 +2234,11 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 		nodeAtPath(wrapper.____slothlet, targetPath) ?? (member !== null && typeof member === "object" ? resolveWrapper(member) : null);
 	const plainMember = member !== null && typeof member === "object" && isCompositionLayer(member) ? layerUnderlying(member) : member;
 	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(plainMember));
+	const memberIsData = memberNode !== null && isDataMemberNode(memberNode);
 	// A node built under an object the host assigned is data, whatever flags its own construction left on it.
 	let underAssigned = false;
 	const standsForObject =
-		memberNode === null
-			? member !== null && typeof member === "object"
-			: !memberNode.____slothletInternal.isCallable && !isDataMemberNode(memberNode);
+		memberNode === null ? member !== null && typeof member === "object" : !memberIsData && !memberNode.____slothletInternal.isCallable;
 	if (standsForObject) {
 		const segs = splitText(String(targetPath), ".");
 		for (let i = 1; i < segs.length && !underAssigned; i++) {
@@ -2245,7 +2246,7 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 			if (above !== null && holdsAssignedData(above)) underAssigned = true;
 		}
 	}
-	if (!isDataMemberNode(memberNode) && !underAssigned && !unwrappedData) return false;
+	if (!memberIsData && !underAssigned && !unwrappedData) return false;
 	const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
 	const beneath = readGateDecision(wrapper, probePath, callerOverride, kept, access);
 	if (beneath.allowed) return false;
@@ -2754,7 +2755,11 @@ function shellValue(wrapper, prop) {
 		// yet and is kept as the node it is.
 		const node = resolveWrapper(held().value);
 		raw = node && node.___holdsValue() ? node.___heldValue() : held().value;
-	} else if (impl !== null && (typeof impl === "object" || typeof impl === "function")) raw = wrapper.___readImplMember(prop);
+	} else if (impl !== null && (typeof impl === "object" || typeof impl === "function")) {
+		// A member the composition layer hands out is the member's node, as a read answers it: the shell never
+		// holds the module's own object, which a fixed descriptor would hand to every reader.
+		raw = layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), null, null, true);
+	}
 	if (isTerminalData(raw) || raw === undefined) return raw;
 	// An array's element or member gets its node from a read, which leaves it cached on the wrapper; the cache is
 	// the node itself, where the read hands a module a view bound to it. A member that is the node's own array
@@ -3332,6 +3337,7 @@ export function RulesLayer(Base) {
 					answerNodesBelow = methods.values.answerNodesBelow;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					moduleHandedOf = methods.membrane.moduleHandedOf;
+					layerMemberOut = methods.traps.layerMemberOut;
 					capturedViewShadows = methods.captured.viewShadows;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					hasOwn = methods.has.own;
@@ -3596,7 +3602,11 @@ export function RulesLayer(Base) {
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
-							// read hands one out, never attributed to the node as a call's result is.
+							// read hands one out, never attributed to the node as a call's result is. The run is the member read,
+							// not a call of the node — the same answer a member on the node's prototype gives (#757) and a
+							// member the module's own Proxy holds as data gives (#597) — so it is not checked as a call; the
+							// read of the member is gated as a read at the trap, and the call of what the getter answers gates
+							// when that call is made.
 							wrapper.___runAccessor(accessor.descriptor.get, outer ?? accessor.receiver, [], false)
 						: undefined;
 				// A run's view of the object the node holds (a node of a run's own tree) is the framework's, not the module's:

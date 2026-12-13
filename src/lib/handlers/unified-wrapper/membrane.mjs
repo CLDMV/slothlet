@@ -1231,6 +1231,18 @@ function handOutValue(maker, owner, value) {
 }
 
 /**
+ * A stand-in for a function member a module's own Proxy answers with, handed out while the permission system is off —
+ * when no stand-in would otherwise record the handout. Its call runs the member as the module the node belongs to
+ * (#597, see {@link membrane}), so the call is the node's own and `metadata.caller()` inside the member names the node,
+ * as a call of a member node does. With the permission system on the handout stays raw and the made-code machinery
+ * tells the definer when the member runs.
+ * @param {object} maker - The module's record (see {@link makerOf}).
+ * @param {object} owner - The wrapper the member's call runs as.
+ * @param {Function} value - The member.
+ * @returns {Function} The stand-in.
+ * @internal
+ */
+/**
  * What a module's code hands out, as whoever receives it gets it (#597): code the module made — a function, a
  * Proxy, a generator, and any object holding code — comes as a stand-in that runs it as the module (see
  * {@link runAsMaker}); a value handed to the module from outside, plain data, the language's own objects and
@@ -1848,6 +1860,10 @@ function runProxyView(snap, value) {
  * @returns {Function|object} The stand-in, the same one for the same value and module every time.
  * @private
  */
+export function moduleProxyMemberStandIn(maker, owner, value) {
+	return membrane(maker, owner, value);
+}
+
 function membrane(maker, owner, original, asNode = false, made = maker.made, inRun = null) {
 	// A node's own value (a Proxy export) is checked as a call of its node, so it runs as one: under no ceiling of its
 	// caller's. A value handed out runs under whoever runs it (#726).

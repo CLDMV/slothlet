@@ -3560,6 +3560,9 @@ function inRunTree(wrapper) {
  * @private
  */
 const RUN_TREE_ARRAYS = new WeakSet();
+// The runs' own copies of built-ins that already hold the members of the node fronting the built-in (see handOut): a
+// member the run deleted from the copy stays deleted on the next read.
+const SURFACED_BUILTIN_COPIES = new WeakSet();
 
 /**
  * Before a node of a run's tree changes the array it fronts, give it a copy of its own: the array is the module's,
@@ -5219,6 +5222,32 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const builtin = builtinBehind(value);
 				if (builtin !== null) {
 					const copy = builtinCopy(snap, builtin);
+					// A node fronting the built-in holds members of its own beside it (a named export beside a built-in
+					// default): they are part of the node's surface as the host reads it, so the copy holds them as it holds
+					// the built-in's entries, each read through the node's view as the run reads it. Defined once per copy: a
+					// member the run deleted from the copy stays deleted on the next read.
+					if (isApiNode(value) && !WeakSetMethods.has(SURFACED_BUILTIN_COPIES, copy)) {
+						try {
+							WeakSetMethods.add(SURFACED_BUILTIN_COPIES, copy);
+							const child = viewAt(concatLists(parts, [prop]), value, childLocal || WeakSetMethods.has(run.local, value), host);
+							for (let index = 0, names = Reflect.ownKeys(value); index < names.length; index++) {
+								const name = names[index];
+								if (Reflect.getOwnPropertyDescriptor(copy, name) !== undefined) continue;
+								const held = Reflect.getOwnPropertyDescriptor(value, name);
+								if (held === undefined) continue;
+								Reflect.defineProperty(copy, name, {
+									__proto__: null,
+									value: Reflect.get(child, name),
+									writable: held.writable === true,
+									enumerable: held.enumerable === true,
+									configurable: held.configurable === true
+								});
+							}
+						} catch {
+							// A member the copy cannot hold read through the node's view (a read the run's rules refuse) is left
+							// off the copy; the copy keeps the built-in's own surface then, as the run read it.
+						}
+					}
 					// The host reads a built-in of a key the run borrows as a front over the run's copy, as it reads one of a tree the
 					// run owns: its changes reach the instance's object and the copy (#936).
 					if (host && typeof prop === "string" && hostOfBorrowed(prop))

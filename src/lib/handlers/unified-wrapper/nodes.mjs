@@ -89,6 +89,7 @@ let trustedRootOwn,
 	selfModuleReader,
 	SELF_MEMBER_VIEWS,
 	isIntrinsic,
+	INHERITED_MEMBER_NODES,
 	inherits,
 	NODE_VALUE_OFS,
 	selfMemberView,
@@ -1241,7 +1242,26 @@ function nodeAtPath(slothlet, apiPath) {
 				throughRoot = true;
 			}
 			const descriptor = Reflect.getOwnPropertyDescriptor(holder, segment);
-			if (!descriptor || !("value" in descriptor)) return null;
+			if (!descriptor || !("value" in descriptor)) {
+				// A member a composition layer answers with the node made for it (a mount's composition holds the
+				// nodes it composed) is kept per member and value, never the wrapper's own: the walk reads the
+				// layer's own descriptor for the member, which holds the node. Descriptors only, so no member read
+				// runs and nothing loads.
+				const impl = typeof holder === "object" && holder !== null ? holder.____slothletInternal?.impl : null;
+				if (impl !== null && typeof impl === "object" && util.types.isProxy(impl) && isCompositionLayer(impl) && !isModuleProxy(impl)) {
+					const layerDescriptor = Reflect.getOwnPropertyDescriptor(impl, segment);
+					if (layerDescriptor !== null && layerDescriptor !== undefined && "value" in layerDescriptor) {
+						// A member the layer's wrap made a node of is kept per member and value, not the wrapper's
+						// own: the walk takes that node while the layer still answers the value it was kept for,
+						// and the raw value the layer holds otherwise.
+						const byKey = WeakMapMethods.get(INHERITED_MEMBER_NODES, holder);
+						const keptNode = byKey === undefined ? undefined : MapMethods.get(byKey, segment);
+						current = keptNode !== undefined && keptNode.value === layerDescriptor.value ? keptNode.node : layerDescriptor.value;
+						continue;
+					}
+				}
+				return null;
+			}
 			current = descriptor.value;
 		}
 	} catch {
@@ -2130,6 +2150,7 @@ export function NodesLayer(Base) {
 					frameworkWrite = methods.framework.write;
 					implDefault = methods.impl.default;
 					memberHoldsCode = methods.rules.memberHoldsCode;
+					INHERITED_MEMBER_NODES = methods.values.INHERITED_MEMBER_NODES;
 					capturedViewChildren = methods.captured.viewChildren;
 					capturedViewTargets = methods.captured.viewTargets;
 					hasOwn = methods.has.own;

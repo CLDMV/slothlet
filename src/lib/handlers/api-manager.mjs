@@ -7229,7 +7229,28 @@ export class ApiManager extends ComponentBase {
 			if (builtinSnap === null || value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const builtin = builtinBehind(value);
 			if (builtin === null) return false;
-			write(target, key, builtinCopy(builtinSnap, builtin), path);
+			const copy = builtinCopy(builtinSnap, builtin);
+			write(target, key, copy, path);
+			// A node fronting the built-in holds members of its own beside it (a named export beside a built-in default):
+			// they are part of the node's surface as the run reads it, so the copy holds them as it holds the built-in's
+			// entries, each as the tree holds it. Defined once: a member already on the copy (one an earlier read surfaced)
+			// stays as it is.
+			if (resolveWrapper(value) !== null) {
+				const names = Reflect.ownKeys(value);
+				for (let index = 0; index < names.length; index++) {
+					const name = names[index];
+					if (SetMethods.has(ComponentBase.INTERNAL_KEYS, name)) continue;
+					if (Reflect.getOwnPropertyDescriptor(copy, name) !== undefined) continue;
+					let member;
+					try {
+						member = value[name];
+					} catch {
+						continue;
+					}
+					if (member === undefined) continue;
+					write(copy, name, member, path === null || typeof name !== "string" ? null : `${path}.${name}`);
+				}
+			}
 			return true;
 		};
 		const carryValue = (value) => {
