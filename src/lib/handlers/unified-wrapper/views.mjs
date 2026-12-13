@@ -311,14 +311,6 @@ const SELF_VIEW_READERS = new WeakMap();
 const SELF_INSTANCE_NODES = new WeakMap();
 
 /**
- * A class instance a node holds, keyed to the node whose member read handed it out: the node a member run on the
- * instance is held to as well (#625, see runAsMakerRaw). Read only by the holder lookup — unlike
- * {@link SELF_INSTANCE_NODES}, this never makes the instance stand for its node anywhere else.
- * @type {WeakMap<object, object>}
- */
-const INSTANCE_NODE_HOLDERS = new WeakMap();
-
-/**
  * Reader of a node read through `self` by host code: a host `run()` / `scope()` callback, which owns the
  * whole tree.
  * @type {object}
@@ -3991,7 +3983,6 @@ export function ViewsLayer(Base) {
 					SELF_VIEW_NODES,
 					SELF_VIEW_READERS,
 					SELF_INSTANCE_NODES,
-					INSTANCE_NODE_HOLDERS,
 					HOST_READER,
 					PROTOTYPE_HANDLE_READER,
 					RUN_VIEWS,

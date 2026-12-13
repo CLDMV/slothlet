@@ -119,8 +119,6 @@ let reservedKeysOwn,
 	unwrapSelfView,
 	selfModuleReader,
 	selfIsMethodNode,
-	runtime_unwrapClassInstance,
-	INSTANCE_NODE_HOLDERS,
 	INTRINSIC_HAS_INSTANCE,
 	inherits,
 	isEnginePromise,
@@ -1600,8 +1598,6 @@ export function TrapsLayer(Base) {
 					selfModuleReader = methods.self.moduleReader;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					SELF_INSTANCE_NODES = methods.views.SELF_INSTANCE_NODES;
-					INSTANCE_NODE_HOLDERS = methods.views.INSTANCE_NODE_HOLDERS;
-					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
 					SERIALIZERS = methods.views.SERIALIZERS;
 					behindGivenView = methods.membrane.behindGivenView;
@@ -5051,10 +5047,6 @@ export function TrapsLayer(Base) {
 						const internal = wrapper.____slothletInternal;
 						const fronted = hostFront(wrapper.____slothlet, inRunTree(wrapper), internal.apiPath ?? "", prop, value);
 						if (fronted !== value) return fronted;
-						// A class instance a node holds stands for that node from the moment it is handed out (#625): reads and
-						// runs through it later are held to the node as well (see runAsMakerRaw).
-						if (isClassInstance(runtime_unwrapClassInstance(value)))
-							WeakMapMethods.set(INSTANCE_NODE_HOLDERS, runtime_unwrapClassInstance(value), wrapper);
 						return bindCapturedIdentity(wrapper, prop, value, access);
 					},
 					// The generator objects the node's module handed out are matched to their stand-ins around each call (#965).
