@@ -3634,9 +3634,9 @@ export function MaterializeLayer(Base) {
 						const descriptor = Objects.getOwnPropertyDescriptor(this, ofList[ofIndex][0]);
 						if (descriptor !== undefined && resolveWrapper(descriptor.value) === resolveWrapper(saved)) continue;
 						releaseReplacedSubtree(saved, kept);
-						// A reload of a path takes a file's node off as a removal does, so a reference held to it answers as
+						// A reload of a path takes a file's node off as a removal does (a node a fresh one displaced keeps the object it was), so a reference held to it answers as
 						// one held to a removed node does (#1449).
-						if (this.____slothlet.____unitReload > 0) {
+						if (this.____slothlet.____unitReload > 0 && descriptor === undefined) {
 							// Only the node's own children go: a value another node holds under a key (an alias, a reference back up the
 							// tree) is that node's, and each node is taken once.
 							const gone = new Set();
