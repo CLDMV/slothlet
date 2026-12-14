@@ -5209,7 +5209,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
 			if (have !== undefined && !have.configurable) return;
 			const enumerable = "enumerable" in descriptor ? descriptor.enumerable === true : (before?.enumerable ?? false);
-			if ("get" in descriptor || "set" in descriptor) {
+			// A partial definition fixing an accessor keeps the accessor: the halves it names are the caller's, the rest is
+			// the member's (#1379).
+			const accessor =
+				"get" in descriptor ||
+				"set" in descriptor ||
+				(before !== undefined && ("get" in before || "set" in before) && !("value" in descriptor));
+			if (accessor) {
 				Reflect.defineProperty(shell, prop, {
 					__proto__: null,
 					get: descriptor.get ?? before?.get,
