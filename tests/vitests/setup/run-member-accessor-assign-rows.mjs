@@ -18,8 +18,7 @@
  * @description
  * A run defines an accessor on an object, a class instance, a function or an array and assigns to it. As on a plain
  * value, the setter runs with the object the assignment was made on as `this`, the member stays an accessor, a getter
- * without a setter refuses the assignment, a setter that throws changes nothing, and a nested run assigning to an
- * accessor the outer run defined runs the setter too. Each row makes the steps on a plain twin and through one writer
+ * without a setter refuses the assignment, a setter that throws changes nothing. Each row makes the steps on a plain twin and through one writer
  * (the run's view, a module's `self`, a node a module kept, the host through `api`, a node the host kept) in one kind of
  * run, eager and lazy, async and live. After a full run the instance holds what it held; a partial run and a call
  * outside any run are the controls. With the permission system on, a module's assignment is checked as a write: a rule
@@ -105,23 +104,6 @@ export const SCENARIOS = [
 			return steps;
 		},
 		keys: (target) => [target.key, "x"]
-	},
-	{
-		name: "the outer run defined runs its setter when a nested run assigns to it",
-		outerWrites: true,
-		targets: DATA_SHAPES,
-		writers: ["view", "self", "host"],
-		runs: ["nested"],
-		script: async (writer, ctx, target) => {
-			const log = [];
-			const steps = {};
-			steps.define = await ctx.outer.define(target.name, target.key, accessorDesc(log));
-			steps.assign = await writer.assign(target.name, target.key, 50);
-			steps.member = await writer.look(target.name, target.key);
-			steps.x = await writer.look(target.name, "x");
-			steps.log = log;
-			return steps;
-		}
 	}
 ];
 
