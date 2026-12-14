@@ -922,11 +922,16 @@ export class ApiManager extends ComponentBase {
 		// they get the same hook / permission / lifecycle treatment that
 		// `api.slothlet.api.add()`-loaded modules get. Primitives stored verbatim.
 		let stored = value;
-		// A node written back to its own path is that node, as the same object is on an object: wrapping it in a node of its own
-		// would nest it one level deeper for every such write, and the write meets what a write of any other value meets (a
-		// member that cannot be written, a closed parent, the record of a run).
+		// What the run's record takes the write instead of the tree (see `runWrite` in unified-wrapper) is taken here, before the
+		// value is looked at: whether the tree holds the node already is told only outside a run.
+		const runSink = unifiedWrapperOwn.takeRunWrite(this.slothlet.boundApi, coercedPath);
+		// A node of this instance written back to its own path is that node, as the same object is on an object: wrapping it in a
+		// node of its own would nest it one level deeper for every such write, and the write meets what a write of any other
+		// value meets (a member that cannot be written, a closed parent, the record of a run). A node of another instance at the
+		// same path is a new value like any other.
 		const own = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-		const isOwnNode = own !== null && own.____slothletInternal?.apiPath === ArrayMethods.join(parts, ".");
+		const isOwnNode =
+			own !== null && own.____slothlet === this.slothlet && own.____slothletInternal?.apiPath === ArrayMethods.join(parts, ".");
 		const isWrappable = !isOwnNode && (typeof value === "function" || (value !== null && typeof value === "object"));
 		if (isWrappable) {
 			const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
@@ -938,11 +943,14 @@ export class ApiManager extends ComponentBase {
 			});
 			wrapper.___setImpl(value, callerModuleID);
 			stored = wrapper.___createProxy();
+		} else if (isOwnNode && (runSink !== null || !this.#holdsNodeAt(own, parts))) {
+			// What is at the path changes with the write (a run's record, or a tree that holds another node), as a new value
+			// announces it: a node written over itself changes nothing and announces nothing.
+			this.#announceChange(own, callerModuleID);
 		}
 
 		// A full-isolation run's `self` keeps the write in the run's own record, once every check above has passed (see
 		// `runWrite` in unified-wrapper): the tree it reads is left as it is, its parent namespaces included.
-		const runSink = unifiedWrapperOwn.takeRunWrite(this.slothlet.boundApi, coercedPath);
 		if (runSink !== null) {
 			return runSink({ op: "set", parts, value: stored, created: placed?.created ? placed.owner : null });
 		}
@@ -958,6 +966,47 @@ export class ApiManager extends ComponentBase {
 		const written = Reflect.set(parent, finalKey, stored);
 		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
 		return written;
+	}
+
+	/**
+	 * Whether the node is the one the tree holds at a path.
+	 * @param {object} node - The node's wrapper.
+	 * @param {string[]} parts - Segments of the api path.
+	 * @returns {boolean} True when the tree holds it there.
+	 * @private
+	 */
+	#holdsNodeAt(node, parts) {
+		let held = this.slothlet.api;
+		for (let index = 0; index < parts.length; index++) {
+			const member = this.#rawMember(held, parts[index]);
+			if (!member.found) return false;
+			held = member.value;
+		}
+		return resolveWrapper(held) === node;
+	}
+
+	/**
+	 * Announce that a node was put at its path again, as `___setImpl` announces a new value there.
+	 * @param {object} node - The node's wrapper.
+	 * @param {string|null} moduleID - The writing module's id.
+	 * @returns {void}
+	 * @private
+	 */
+	#announceChange(node, moduleID) {
+		const lifecycle = this.slothlet.handlers?.lifecycle;
+		if (!lifecycle) return;
+		const metadata = this.slothlet.handlers.metadata.getSystemMetadata(node);
+		lifecycle.emitInternal("impl:changed", {
+			apiPath: node.____slothletInternal.apiPath,
+			wrapper: Objects.freeze({ ____impl: node.____slothletInternal.impl }),
+			____wrapperRef: node,
+			source: "hot-reload",
+			moduleID: moduleID || metadata?.baseModuleID || null,
+			filePath: metadata?.filePath,
+			exportPath: node.____slothletInternal.exportPath ?? null,
+			memberExportPaths: node.____slothletInternal.memberExportPaths ?? null,
+			sourceFolder: metadata?.sourceFolder
+		});
 	}
 
 	/**
