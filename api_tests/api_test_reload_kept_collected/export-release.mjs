@@ -61,14 +61,15 @@ let kept;
 let same = null;
 let answer = null;
 let live = null;
-let oldWrapper = null;
+let oldWrapper = null; // a WeakRef: holding the wrapper strongly would make `live` true whatever the folder load did
 await (async () => {
 	api = await slothlet({ base: BASE, runtime, mode: "lazy", silent: true });
 	await api.ns.a;
 	kept = api.ns.a;
 	registry.register(kept.f, "f");
-	oldWrapper = resolveWrapper(kept);
-	registry.register(oldWrapper, "wrapper");
+	const wrapper = resolveWrapper(kept);
+	oldWrapper = new WeakRef(wrapper);
+	registry.register(wrapper, "wrapper");
 	registry.register(await kept.box, "box");
 	writeFileSync(path.join(BASE, "ns/a.mjs"), REWRITTEN);
 	await api.slothlet.api.reload(reloadPath);
@@ -77,7 +78,7 @@ await (async () => {
 	await api.ns;
 	const fresh = api.ns.a;
 	await fresh;
-	live = resolveWrapper(fresh) === oldWrapper;
+	live = resolveWrapper(fresh) === oldWrapper.deref();
 	if (kept) same = fresh === kept;
 	kept = null;
 	answer = await api.ns.a.f();
