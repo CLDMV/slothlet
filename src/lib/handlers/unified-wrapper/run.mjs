@@ -3934,17 +3934,23 @@ function nodeSource(node) {
  */
 function markHeldNode(wrapper, depth, module = null) {
 	if (wrapper === null || wrapper.____slothletInternal.heldNode === true || depth > 64) return;
-	wrapper.____slothletInternal.heldNode = true;
+	const internal = wrapper.____slothletInternal;
+	internal.heldNode = true;
 	// A node standing for what a module's data held is that module's, as the live node it stood for was.
 	if (module !== null) {
-		if (!wrapper.____slothletInternal.moduleID) wrapper.____slothletInternal.moduleID = module.moduleID;
-		if (!wrapper.____slothletInternal.filePath) wrapper.____slothletInternal.filePath = module.filePath;
+		if (!internal.moduleID) internal.moduleID = module.moduleID;
+		if (!internal.filePath) internal.filePath = module.filePath;
 	}
+	// A node below it runs from the file this one does: a lazy folder's node has the folder's path, and the file a member of it
+	// was read from is the one the node built for that member has.
+	const below =
+		module === null && !internal.filePath
+			? null
+			: { moduleID: internal.moduleID ?? module?.moduleID ?? null, filePath: internal.filePath ?? module.filePath };
 	for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
 		const described = Reflect.getOwnPropertyDescriptor(wrapper, keys[index]);
 		const value = described !== undefined && "value" in described ? described.value : undefined;
-		if (value !== null && (typeof value === "object" || typeof value === "function"))
-			markHeldNode(resolveWrapper(value), depth + 1, module);
+		if (value !== null && (typeof value === "object" || typeof value === "function")) markHeldNode(resolveWrapper(value), depth + 1, below);
 	}
 }
 
@@ -3991,14 +3997,24 @@ function droppedContent(run, node, snap, depth = 0) {
 	if (made !== undefined) return made;
 	made = {};
 	WeakMapMethods.set(ofRun, cacheKey, made);
+	// The file each member node was built from, by member, as a lazy folder's node records it: the content stands for nodes
+	// that are gone, and a node built for a member of it runs from the file the member's node did, not the folder's.
+	const childFilePaths = {};
+	let childFiles = false;
 	for (let index = 0, list = mapEntriesToArray(version.members); index < list.length; index++) {
 		const key = list[index][0];
 		const held = list[index][1];
 		if (held.accessor !== undefined || held.live === true || !("value" in held)) continue;
 		let value = held.value;
 		// A function node stays the node: only a node standing for an object is read as its content.
-		if (typeof value === "object" && isApiNode(unwrapSelfView(value)))
+		if (typeof value === "object" && isApiNode(unwrapSelfView(value))) {
+			const memberFile = nodeWrapperOf(unwrapSelfView(value))?.____slothletInternal?.filePath;
+			if (typeof key === "string" && typeof memberFile === "string" && memberFile !== "") {
+				childFilePaths[key] = memberFile;
+				childFiles = true;
+			}
 			value = droppedContent(run, unwrapSelfView(value), snap, depth + 1) ?? value;
+		}
 		Reflect.defineProperty(made, key, {
 			__proto__: null,
 			value,
@@ -4007,6 +4023,14 @@ function droppedContent(run, node, snap, depth = 0) {
 			configurable: true
 		});
 	}
+	if (childFiles)
+		Reflect.defineProperty(made, "____childFilePaths", {
+			__proto__: null,
+			value: childFilePaths,
+			enumerable: false,
+			writable: true,
+			configurable: true
+		});
 	return made;
 }
 

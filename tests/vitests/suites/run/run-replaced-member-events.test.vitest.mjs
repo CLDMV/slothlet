@@ -227,8 +227,7 @@ describe.each(CONFIGS)("a run's read of a replaced member ($mode, $runtime)", ({
 			}
 		});
 
-		// Lazy mode: a method of the reloaded instance is still refused (open, see the hand-off).
-		(mode === "lazy" ? it.skip : it).each([
+		it.each([
 			["no options", {}],
 			["full isolation", { isolation: "full" }]
 		])("a method of a class instance stays callable after the module reloads, under a deny policy (%s)", async (_label, options) => {
