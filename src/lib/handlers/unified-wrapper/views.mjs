@@ -109,6 +109,7 @@ asyncResourceInternals("lib/handlers/unified-wrapper/views").setUnderlying(resou
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let runtime_unwrapClassInstance,
+	CODE_RUN_REFUSALS,
 	isRestartStale,
 	runtime_classInstanceCreator,
 	trustedRootOwn,
@@ -3870,7 +3871,9 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			if (isMemberRead(key, descriptor)) handOut(key, descriptor.value);
 			return true;
 		} catch (error) {
-			if (error?.code === "PERMISSION_DENIED") return false;
+			// A member a module's own Proxy answers is listed as the node lists it: describing it is refused as its read is,
+			// when either is made (#632).
+			if (error?.code === "PERMISSION_DENIED") return WeakSetMethods.has(CODE_RUN_REFUSALS, error);
 			throw error;
 		}
 	};
@@ -3960,7 +3963,12 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			// describe every member it holds: one it may still change is described with its value withheld, as the
 			// node describes it in a call; only a fixed value, which must be reported as it is, is refused.
 			const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
-			if (Reflect.isExtensible(shadow) && !(held && !held.configurable)) return undefined;
+			if (Reflect.isExtensible(shadow) && !(held && !held.configurable)) {
+				// A description that would run a module's own code (a member of its own Proxy) is refused, as the read is: the
+				// member is listed, so leaving it out would answer it as absent (#632).
+				if (WeakSetMethods.has(CODE_RUN_REFUSALS, error)) throw error;
+				return undefined;
+			}
 			if (held && "value" in held && (held.writable || held.configurable)) return { __proto__: null, ...held, value: undefined };
 			throw error;
 		}
@@ -4449,6 +4457,7 @@ export function ViewsLayer(Base) {
 					assertReaderWrite = methods.rules.assertReaderWrite;
 					beginAccess = methods.rules.beginAccess;
 					describeWithAccess = methods.rules.describeWithAccess;
+					CODE_RUN_REFUSALS = methods.rules.CODE_RUN_REFUSALS;
 					endAccess = methods.rules.endAccess;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;

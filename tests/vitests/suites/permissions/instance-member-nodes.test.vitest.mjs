@@ -390,7 +390,9 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			// the node every member's read is refused, where the control's data reads answer (or gate to an empty
 			// object) because a bare instance has no traps to run.
 			if (layout.name === PROXIED && LISTING_REFUSED.get(PROXIED).has(ruleName)) {
-				for (const field of Object.keys(expected)) if (field !== "described" && field !== "listed") expected[field] = "SlothletError";
+				// The description of a member is refused as its read is: describing a member of the module's own Proxy runs
+				// its traps as a read does.
+				for (const field of Object.keys(expected)) if (field !== "listed") expected[field] = "SlothletError";
 			}
 			expect(got).toEqual(expected);
 		});
@@ -420,6 +422,70 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			await api.user.callAt(layout.node, "swap");
 			expect(await api.user.readAt(layout.node, "box", "s")).toEqual("SlothletError");
 		});
+
+		if (layout.name === PROXIED) {
+			it.each(["folder", "folder alone", "every call", "locked"])(
+				"a description of a member carries no value a read of it refuses, rules %s",
+				async (ruleName) => {
+					const api = await boot(config, shapes(layout.node)[ruleName]);
+					for (const member of ["str", "box"]) {
+						expect(await api.user.readAt(layout.node, member)).toEqual("SlothletError");
+						// Refused as the read is, by every route that describes it: a description runs the module's traps as a read does.
+						expect(await api.user.describedValueAt(layout.node, member), member).toEqual({
+							object: "SlothletError",
+							reflect: "SlothletError",
+							all: "SlothletError"
+						});
+					}
+					await api.slothlet.shutdown();
+				}
+			);
+
+			it.each(["folder", "every call", "locked"])(
+				"a description made through a run's view is refused where the read is, rules %s",
+				async (ruleName) => {
+					const api = await boot(config, shapes(layout.node)[ruleName]);
+					const described = await api.slothlet.context.scope({
+						context: {},
+						isolation: "full",
+						fn: async () => ({
+							read: await api.user.readAt(layout.node, "str"),
+							described: await api.user.describedValueAt(layout.node, "str")
+						})
+					});
+					expect(described.read).toEqual("SlothletError");
+					expect(described.described).toEqual({ object: "SlothletError", reflect: "SlothletError", all: "SlothletError" });
+					await api.slothlet.shutdown();
+				}
+			);
+
+			it.each(["folder", "folder alone", "every call", "locked"])(
+				"a description of a member of a node the host froze throws where the read is refused, rules %s",
+				async (ruleName) => {
+					const api = await boot(config, shapes(layout.node)[ruleName]);
+					// The host may freeze a node (docs/PERMISSIONS.md, "Frozen and sealed api nodes"): a frozen value is reported
+					// as it is, so a description of one the caller is denied throws, where an open node would withhold it.
+					Object.freeze(await nodeAt(api, layout.node));
+					for (const member of ["str", "box"]) {
+						expect(await api.user.readAt(layout.node, member), member).toEqual("SlothletError");
+						expect(await api.user.describedValueAt(layout.node, member), member).toEqual({
+							object: "SlothletError",
+							reflect: "SlothletError",
+							all: "SlothletError"
+						});
+					}
+					await api.slothlet.shutdown();
+				}
+			);
+
+			it("a description of a member carries the value a read of it answers, with no rules", async () => {
+				const api = await boot(config);
+				expect(await api.user.describedValueAt(layout.node, "str")).toEqual({ object: "S", reflect: "S", all: "S" });
+				const box = { s: "SECRET" };
+				expect(await api.user.describedValueAt(layout.node, "box")).toEqual({ object: box, reflect: box, all: box });
+				await api.slothlet.shutdown();
+			});
+		}
 
 		it("a reload keeps the members answering", async () => {
 			const api = await boot(config);

@@ -91,6 +91,30 @@ export async function describeAt(segments, member) {
 }
 
 /**
+ * The value a description of a member carries, by each route that gives a description: a data descriptor's value is
+ * what a read of the member answers.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member.
+ * @returns {Promise<object>} What each route answered: the value the description holds, "none" for no description, or
+ *   the error's name.
+ */
+export async function describedValueAt(segments, member) {
+	const held = (descriptor) => (descriptor === undefined ? "none" : "value" in descriptor ? descriptor.value : "accessor");
+	const route = async (describe) => {
+		try {
+			return held(await describe(await at(segments)));
+		} catch (error) {
+			return error.constructor.name;
+		}
+	};
+	return {
+		object: await route((node) => Object.getOwnPropertyDescriptor(node, member)),
+		reflect: await route((node) => Reflect.getOwnPropertyDescriptor(node, member)),
+		all: await route((node) => Object.getOwnPropertyDescriptors(node)[member])
+	};
+}
+
+/**
  * List the node the plain routes do.
  * @param {Array<string>} segments - The node's path.
  * @returns {Promise<*>} The names the spread lists, sorted, or the error's name — the listing is answered

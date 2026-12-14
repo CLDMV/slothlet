@@ -4102,6 +4102,12 @@ export function TrapsLayer(Base) {
 
 					if (prop === "____slothletInternal") return undefined;
 
+					// A description of a member a module's own Proxy answers carries the value a read of it answers, so it is checked
+					// where the read is, as a call of the node (#632): the same check, by the same condition, as the read's. The
+					// host's own walk of the descriptors (a closing) reads nothing and is not held to it.
+					if (redact && !asHeld && !engineCheck && typeof prop === "string" && !isFrameworkReservedKey(prop))
+						wrapper.___checkProxyRead(prop, kept);
+
 					// The hook that shows the node to `util.inspect` is described to a module as a function that completes what it
 					// shows under that module's identity, so a copy it keeps and calls later, with no caller of its own, still reads as it.
 					if (prop === util.inspect.custom) {

@@ -183,6 +183,17 @@ const FRAMEWORK_WRITES = new Map();
 const ROOT_PROXIES = new WeakSet();
 
 /**
+ * The refusals of a description that would run a module's own code: a member a module's own Proxy answers, whose
+ * description carries what a read of it answers, so it is checked as the read is, as a call of the node (#632; see
+ * `checkProxyRead`). A view of the node passes such a refusal on to its reader, refused as the read is, where it
+ * leaves out a member the read gate withholds; the node still lists the member, as the read of it is refused only
+ * when it is made.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const CODE_RUN_REFUSALS = new WeakSet();
+
+/**
  * The segments of a node's api path, with a symbol-keyed segment put back (#936): the framework names a node under a
  * symbol key by the symbol's text, `Symbol(Symbol.toPrimitive)`, whose dot splits it as the path is split. A well-known
  * symbol is the symbol again; another symbol's text names nothing that can be found.
@@ -1450,6 +1461,49 @@ function enforceCodeMember(wrapper, value, kept = null) {
 	if (!memberHoldsCode(value, searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet))) return;
 	if (accessorReader === undefined) enforcePermission(wrapper, [], false, kept);
 	else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, []);
+}
+
+/**
+ * Check the reader as a call of the node, before the module's code a read runs: a getter or setter the node holds, or a
+ * read through a module's own Proxy, whose traps are the module's code (#597, #632). Every route that runs that code
+ * makes this check — {@link UnifiedWrapper#___runAccessor} before it runs, and the description of a member of a module's own
+ * Proxy (see {@link UnifiedWrapper#___checkProxyRead}), whose value is what a read answers.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {Array<*>} args - The arguments the code runs with.
+ * @param {object|null} [given=null] - The access a node a module kept is making, when the caller already took it.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when who is reading cannot be told, or may not call the node.
+ * @private
+ */
+function checkAccessorCall(wrapper, args, given = null) {
+	const contextManager = wrapper.____slothlet.contextManager;
+	if (!contextManager?.runInContext || !wrapper.____slothlet.instanceID) return;
+	const reader = accessorReader !== undefined ? accessorReader : contextManager.getCallerIdentity?.(wrapper.____slothlet.instanceID);
+	// Code no call accounts for reads only through a node a module kept, as that module (#661).
+	let kept = given;
+	if (kept === null && accessorReader === undefined && reader?.unresolved && reader.unaccounted) {
+		if (keptAccessorRead?.wrapper === wrapper) {
+			kept = keptAccessorRead;
+			keptAccessorRead = null;
+		} else kept = takeCapturedAccess(wrapper);
+	}
+	if (reader?.unresolved && !kept) {
+		throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+			caller: null,
+			target: segmentsOf(wrapper.____slothletInternal.apiPath)
+		});
+	}
+	// Running it is calling the module's code, so the reader has to be allowed to call the node, as a call through
+	// `self` is checked (a reader completed on behalf of is checked as that reader). A read through a module's own
+	// Proxy runs its traps, so it is checked the same way (docs/PERMISSIONS.md, #632). A bookkeeping read of the
+	// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
+	// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
+	// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
+	const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
+	if (!bookRead) {
+		if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
+		else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
+	}
 }
 
 /**
@@ -2788,6 +2842,7 @@ export function RulesLayer(Base) {
 				Base.define("rules", {
 					FRAMEWORK_WRITES,
 					ROOT_PROXIES,
+					CODE_RUN_REFUSALS,
 					refuseEndedAccess,
 					registerRunView,
 					refuseWriteWithoutStanding,
@@ -2986,7 +3041,6 @@ export function RulesLayer(Base) {
 						? treeBorrow.outside(Reflect.apply, accessor, thisArg, args)
 						: Reflect.apply(accessor, thisArg, args);
 				}
-				const reader = accessorReader !== undefined ? accessorReader : contextManager.getCallerIdentity?.(wrapper.____slothlet.instanceID);
 				// Code no call accounts for reads only through a node a module kept, as that module (#661).
 				let kept = null;
 				if (accessorReader === undefined && reader?.unresolved && reader.unaccounted) {
@@ -3002,15 +3056,12 @@ export function RulesLayer(Base) {
 					});
 				}
 				// Running it is calling the module's code, so the reader has to be allowed to call the node, as a call through
-				// `self` is checked (a reader completed on behalf of is checked as that reader). A bookkeeping read of the
-				// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
-				// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
-				// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
-				const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
-				if (!bookRead) {
-					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
-					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
-				}
+				// `self` is checked (a reader completed on behalf of is checked as that reader). A read through a module's own
+				// Proxy runs its traps, so it is checked the same way (docs/PERMISSIONS.md, #632).
+				if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
+				else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
+=======
+				checkAccessorCall(wrapper, args);
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
 				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
@@ -3036,6 +3087,29 @@ export function RulesLayer(Base) {
 				for (let ofIndex = 0, ofList = concatLists([reader.currentWrapper], identityCeilings(reader)); ofIndex < ofList.length; ofIndex++) {
 					const caller = ofList[ofIndex];
 					enforceCallAs(wrapper, permissionManager, caller, targetPath, runtimeContext, { args, target: targetPath }, false);
+				}
+			}
+
+			/**
+			 * Check the reader as a call of the node when a read of `prop` runs a module's own Proxy: the description of the
+			 * member carries the value a read answers, so it is gated where the read is, by the same check (see
+			 * {@link UnifiedWrapper#___runAccessor}).
+			 * @param {string} prop - The member.
+			 * @param {object|null} [kept] - The access a node a module kept is making, when the caller already took it.
+			 * @returns {void}
+			 * @throws {SlothletError} PERMISSION_DENIED when the reader may not call the node.
+			 * @private
+			 */
+			___checkProxyRead(prop, kept = null) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
+				if (!this.___implAccessor(prop)?.proxy) return;
+				try {
+					checkAccessorCall(this, [], kept);
+				} catch (error) {
+					// Refused as the read is: a view passes this refusal on rather than leaving the member out (see
+					// CODE_RUN_REFUSALS).
+					if (error !== null && typeof error === "object") WeakSetMethods.add(CODE_RUN_REFUSALS, error);
+					throw error;
 				}
 			}
 
