@@ -916,7 +916,13 @@ function parkBelow(top) {
 			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
 			if (descriptor === undefined || !("value" in descriptor) || !descriptor.configurable) continue;
 			const child = resolveWrapper(descriptor.value);
-			if (child === null || SetMethods.has(seen, child) || child.____slothletInternal.repointed !== true) continue;
+			if (
+				child === null ||
+				SetMethods.has(seen, child) ||
+				child.____slothletInternal.repointed !== true ||
+				child.____slothletInternal.userAssigned
+			)
+				continue;
 			if (child.____slothletInternal.apiPath !== `${own}.${key}`) continue;
 			SetMethods.add(seen, child);
 			park(child);
@@ -1706,7 +1712,15 @@ export function MaterializeLayer(Base) {
 				for (let ofIndex = 0, ofList = mapEntriesToArray(parked); ofIndex < ofList.length; ofIndex++) {
 					const proxy = WeakRefMethods.deref(ofList[ofIndex][1]);
 					const raw = proxy ? resolveWrapper(proxy) : null;
-					if (raw !== null && raw.____slothletInternal.repointed === true && raw.____slothletInternal.invalid !== true) raw.___invalidate();
+					// A value the runtime wrote onto a node holds the writer's own object (adoption moved its members onto the node), which an
+					// invalidation would empty: it is the runtime's, never released here.
+					if (
+						raw !== null &&
+						raw.____slothletInternal.repointed === true &&
+						raw.____slothletInternal.invalid !== true &&
+						!raw.____slothletInternal.userAssigned
+					)
+						raw.___invalidate();
 				}
 			}
 
