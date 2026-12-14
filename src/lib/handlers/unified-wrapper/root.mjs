@@ -607,10 +607,12 @@ function rootMemberRead(slothlet, prop, value) {
 		const invoker = rootInvoker(slothlet, prop, value);
 		if (invoker !== value) return invoker;
 	}
-	// Only data the root lists as a member is gated: a node read off the root is traversal, as at any node.
+	// Only data the root holds as a member is gated, whether or not it lists: a node read off the root is traversal, as at
+	// any node, and the framework's own members at the root are not data of a module's.
 	if (typeof prop === "string" && isTerminalData(value) && readsGated(slothlet)) {
 		const descriptor = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
-		if (descriptor !== undefined && descriptor.enumerable) enforceRead(rootGate(slothlet), prop, value);
+		if (descriptor !== undefined && !SetMethods.has(SELF_FRAMEWORK_ROOTS, prop) && !isFrameworkReservedKey(prop))
+			enforceRead(rootGate(slothlet), prop, value);
 	}
 	return value;
 }
