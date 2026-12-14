@@ -25,8 +25,7 @@
  * The rule (round-6 ruling on flows a module starts): the flow is the module's that started it, whoever awaits it, so
  * with `a` denied the vault every parked row is refused, as the async runtime's store already has it. The host starting
  * the function itself and awaiting it is the host's flow and answers `"SECRET"` (PERMISSIONS.md, "A flow no call waits
- * for"); `a` returning the promise through its own call's value is `a`'s call, refused, and while that call waits the
- * live runtime refuses code no waiting call accounts for whatever the rules.
+ * for"); `a` returning the promise through its own call's value is `a`'s call, refused.
  * @module tests/vitests/suites/permissions/permissions-live-parked-flow
  */
 
@@ -163,18 +162,14 @@ describe.each(MATRIX)(
 				).toBe(answer);
 			});
 
-			// While a's call waits on the promise it returned, the live runtime refuses code no waiting call accounts for
-			// whatever the rules (PERMISSIONS.md, "Overlapping calls"), except where the function is a stand-in whose call a
-			// made, as `permissions-live-detached-flow` has it for `d.detach` while `w.hold` waits.
-			const whileWaiting = runtime === "live" && (attribution === "fast" || boxed) ? DENIED : answer;
-			it(`with ${label}, a returning the promise through its call answers ${whileWaiting}`, async () => {
+			it(`with ${label}, a returning the promise through its call answers ${answer}`, async () => {
 				await open(rules);
 				expect(
 					await row(
 						() => null,
 						() => api.a.give()
 					)
-				).toBe(whileWaiting);
+				).toBe(answer);
 			});
 
 			it(`with ${label}, the host starting the function itself and awaiting it answers SECRET`, async () => {

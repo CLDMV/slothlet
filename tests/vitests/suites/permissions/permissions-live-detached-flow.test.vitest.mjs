@@ -33,8 +33,7 @@
  * | `d.raw`: no one awaits it, `d` returns                      | `PERMISSION_DENIED`  |
  * | `d.viaW`: `w` awaits it                                     | `PERMISSION_DENIED`  |
  *
- * With nothing denied every route answers `"SECRET"` in both runtimes, but for one route the live runtime refused
- * before: while a call waits, code no waiting call accounts for is refused whatever the rules. The host running the
+ * With nothing denied every route answers `"SECRET"` in both runtimes, while a call waits as well. The host running the
  * function itself and awaiting it answers `"SECRET"` in both runtimes, whatever is denied: its own code awaiting the
  * flow says the flow is the host's. The host starting it with no flow of its own awaiting it answers `"SECRET"` on the
  * async runtime, which knows the host started it. The live runtime knows that too when the function is a stand-in
@@ -128,10 +127,7 @@ describe.each(matrix)(
 
 		it("with nothing denied, every route answers", async () => {
 			await open([]);
-			// While a call waits, the live runtime refuses code no waiting call accounts for whatever the rules (PERMISSIONS.md,
-			// "Overlapping calls"): `d.detach` while `w.hold` waits, except where the function is a stand-in whose call d made.
-			const whileWaiting = runtime === "live" && (attribution === "fast" || boxed) ? DENIED : "SECRET";
-			expect(await routes()).toEqual(["SECRET", "SECRET", whileWaiting, "SECRET", "SECRET"]);
+			expect(await routes()).toEqual(["SECRET", "SECRET", "SECRET", "SECRET", "SECRET"]);
 		});
 
 		it("with nothing denied, the host running the function itself answers", async () => {
