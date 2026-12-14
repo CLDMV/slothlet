@@ -64,8 +64,8 @@ for (const { config, name } of CONFIGS) {
 		});
 
 		const settled = async () => {
-			const timer = new Promise((resolve) => setTimeout(resolve, 15000, "timeout"));
-			return Promise.race([api.slothlet.materialize.wait().then(() => "done"), timer]);
+			await api.slothlet.materialize.wait();
+			return "done";
 		};
 
 		it.each(["d1.d2", "d1.d2.d3", "d1.d2.leaf", "d1.d2.d3.deep"])("resolves after reload(%s), twice over", async (reloadPath) => {

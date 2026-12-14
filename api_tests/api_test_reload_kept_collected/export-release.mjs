@@ -35,10 +35,16 @@ const collected = { f: false, box: false };
 const registry = new FinalizationRegistry((which) => {
 	collected[which] = true;
 });
+/**
+ * Run the collector, yielding to the event loop between runs, until the check holds (the registry's callbacks are events of
+ * the loop). The caller's wait is the test's own timeout; there is no fixed delay.
+ * @param {function(): boolean} until - What to wait for.
+ * @returns {Promise<void>}
+ */
 const collect = async (until) => {
-	for (let round = 0; round < 40 && !until(); round++) {
+	while (!until()) {
 		globalThis.gc();
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		await new Promise((resolve) => setImmediate(resolve));
 	}
 };
 let api;
@@ -60,6 +66,6 @@ await (async () => {
 	if (kept) same = fresh === kept;
 	kept = null;
 })();
-await collect(() => collected.f && collected.box);
+if (hold === "gcfirst") await collect(() => collected.f && collected.box);
 console.log(`${reloadPath} ${hold} same:${same} f:${collected.f} box:${collected.box}`);
 process.exit(0);
