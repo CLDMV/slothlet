@@ -77,6 +77,8 @@ const READ_RULES = [
 	{ caller: "**", target: "root.**", effect: "allow" },
 	// The member `root.changeSelf` defines on the api root and reads back is data at the root, read under a rule for that leaf.
 	{ caller: "root.changeSelf", target: "baseDefined", effect: "allow" },
+	// And so is the accessor it defines there, reads back, and deletes.
+	{ caller: "root.changeSelf", target: "baseGetter", effect: "allow" },
 	// So is the member `root.changeScopedSelf` defines and reads back inside a fully isolated scope.
 	{ caller: "root.changeScopedSelf", target: "scoped", effect: "allow" }
 ];

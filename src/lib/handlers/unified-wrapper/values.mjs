@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T12:38:47-08:00 (1797107927)
+ *	@Last modified time: 2026-12-13T14:04:52-08:00 (1797199492)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2720,10 +2720,14 @@ function registerInspectHook(hook) {
  */
 function isRestartStale(wrapper) {
 	const slothlet = wrapper.____slothlet;
+	const internal = wrapper.____slothletInternal;
+	// A node a reload re-pointed forwards to the node at its path in whatever tree reads it (#1302): its epoch reads
+	// below every live one, and no tree copy answers for it — the flag is what the copy-epoch checks read, since a
+	// run's first tree copy is epoch -1 as well.
+	if (internal.repointed === true) return true;
 	// While copies hold trees of their own (#876), a node answers for the tree of the code reading it: the reading
 	// code's tree is the one whose epoch it reads, so a node of any other tree forwards to the node at its path there.
 	if (slothlet._treeCopies !== 0) {
-		const internal = wrapper.____slothletInternal;
 		const epoch = internal.epoch;
 		// The tree being built for the reader's set (a restart's, while it builds) answers as itself too.
 		if (epoch === slothlet._treeEpoch || epoch === slothlet._buildEpoch) return false;

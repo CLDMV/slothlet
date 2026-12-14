@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:29:56-08:00 (1797046196)
+ *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -408,7 +408,10 @@ const RELOAD_COPY_FIELDS = [
 	"_buildEpoch",
 	"_treeEpoch",
 	"_startTreeEpoch",
-	"_borrowedEpochs"
+	"_borrowedEpochs",
+	// The loader of the tree a copy was copied from (see Slothlet#buildCopy): its lazy nodes load after their build,
+	// and take each file from the URL that tree imported it from — the very module (#876) — however long after.
+	"_copySourceLoader"
 ];
 
 /**
@@ -2336,8 +2339,11 @@ class Slothlet {
 	 */
 	loadAsCaller(load, wrapper) {
 		// A node of a tree a copy owns loads into that tree's set: its new nodes, ownership and metadata are the copy's.
+		// A node a reload re-pointed loads into no copy's set, however its epoch reads (#1302): it never loads again.
 		const entry =
-			wrapper !== undefined && this._treeCopies !== 0 ? MapMethods.get(this.#treeSets, wrapper.____slothletInternal?.epoch) : undefined;
+			wrapper !== undefined && this._treeCopies !== 0 && wrapper.____slothletInternal?.repointed !== true
+				? MapMethods.get(this.#treeSets, wrapper.____slothletInternal?.epoch)
+				: undefined;
 		if (entry !== undefined) {
 			const mark = { copyOf: this, next: entry.values, kind: "materialize", bust: entry.bust, silent: this[SILENT_BUILD]() };
 			const owner = WeakMapMethods.get(this.#treeOwners, entry.values.api);
@@ -3634,6 +3640,12 @@ class Slothlet {
 			outer
 		};
 		mark.seal = kind === "restart" ? Objects.freeze({ stamp: `${mark.bust}` }) : kind === "reload" ? seal : null;
+		// A copy's lazy nodes load after its build, when the build mark is gone: the copy keeps the loader of the tree it
+		// was copied from, so every later load takes the file from the URL that tree imported it from — the very module
+		// (#876) — instead of the unbusted URL its own build would import, which Node's module cache still answers with
+		// the record a reload replaced (#1302). A run's own reload or restart of the copy rebuilds with a stamp of its
+		// own, so it clears the source and loads from its own URLs from then on.
+		next._copySourceLoader = kind === "copy" ? (view.processors?.loader ?? null) : null;
 		MapMethods.set(this.#treeSets, epoch, { values: next, bust: mark.bust, seal: mark.seal });
 		const build = () => this._runAsHost(() => this.#buildCopyOnto(mark, history));
 		// The tree being built is one apart from the instance's from its first node on.
@@ -4037,15 +4049,25 @@ class Slothlet {
 	/**
 	 * [COPY_SOURCE_URL] - What a build for a run tells the loader (see {@link Slothlet#buildCopy}): for a copy, the
 	 * loader of the copied tree, whose URLs and CommonJS namespaces the copy takes so it uses the very modules the copied
-	 * tree uses; for a run's own reload or restart, the stamp that has every file read again; null otherwise.
+	 * tree uses; for a run's own reload or restart, the stamp that has every file read again; null otherwise. With no
+	 * tree build under way — a lazy node's own `materialize` load included — a copy still answers with the loader it
+	 * remembered from its build, so its lazy nodes load the copied tree's modules once they materialize (see #1302).
+	 * @param {number|null} [ownBust=null] - The stamp the load itself carries, when it has one.
 	 * @returns {object|number|null} The loader, the stamp, or null.
 	 * @internal
 	 */
-	[COPY_SOURCE_URL]() {
+	[COPY_SOURCE_URL](ownBust = null) {
 		const mark = currentBuildMark(this);
-		if (mark === undefined || mark === null || typeof mark !== "object" || mark.copyOf !== this) return null;
-		if (mark.kind !== "copy") return mark.bust ?? null;
-		return mark.view.processors?.loader ?? null;
+		if (mark !== undefined && mark !== null && typeof mark === "object" && mark.copyOf === this && mark.kind !== "materialize") {
+			if (mark.kind !== "copy") return mark.bust ?? null;
+			return mark.view.processors?.loader ?? null;
+		}
+		// No tree build under way — a lazy node's load runs under a `materialize` mark of its own, which is no tree
+		// build: a copy's nodes take each file from the URL the copied tree imported it from, however long after the
+		// build (see #buildCopy, #1302). A tree rebuilt by its own reload or restart carries no source — its files are
+		// its own loads.
+		// A load with a stamp of its own — a reload of the copy's module — is the file as the reload reads it.
+		return ownBust === null || ownBust === undefined ? (this._copySourceLoader ?? null) : null;
 	}
 
 	/**
