@@ -1669,8 +1669,8 @@ export class PermissionManager extends ComponentBase {
 		for (const record of mapValues(this.#principals)) {
 			if (record.ownerModuleID !== null && this.#sameOwner(record.ownerModuleID, moduleID)) {
 				// A reload of a path runs only the files it reads again (#1449): a principal a file outside them registered
-				// is not registered again, so it stays. One whose file is not known is put to sleep.
-				if (files !== null && typeof record.file === "string" && !SetMethods.has(files, record.file)) continue;
+				// is not registered again, so it stays. So does one whose file is not known, as a listener of an unknown file does.
+				if (files !== null && !SetMethods.has(files, record.file)) continue;
 				this.#makeDormant(record);
 			}
 		}
