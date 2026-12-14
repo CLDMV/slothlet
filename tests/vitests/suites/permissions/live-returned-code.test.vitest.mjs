@@ -365,7 +365,9 @@ describe("Permissions > code in an object a module returned runs as that module 
 	for (const hook of ["none", "asyncBefore"]) {
 		for (const shape of SHAPE_NAMES) {
 			// The `then` getter the engine runs while a call is suspended is attributed to a different call than on the async runtime
-			// (#1455): these rows stay red until that is settled, and fail the run if they start passing.
+			// (#1455): these rows stay red until that is settled, and fail the run if they start passing. This one fails the same
+			// cells with the same live answers on the branch this suite was written against, with none of the changes that make
+			// the other rows pass.
 			const row = shape === "then" && hook === "none" ? it.fails : it;
 			row(
 				`lazy, target not loaded, ${hook} hook, ${shape}: live as async`,
