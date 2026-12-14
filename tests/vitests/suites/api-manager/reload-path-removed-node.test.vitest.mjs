@@ -75,11 +75,11 @@ for (const { config, name } of CONFIGS) {
 			}
 			const apiConfig = { ...config.api, mutations: { add: true, remove: true, reload: true } };
 			api = await slothlet({ ...config, base: root, silent: true, api: apiConfig });
-			expect(await api.d1.d2.f.f()).toBe("f1");
-			expect(await api.d1.d2.g.g()).toBe("g1");
-			expect(await api.d1.top.top()).toBe("t1");
-			expect(await api.o.o.o()).toBe("o1");
-			expect(await api.o.p.p()).toBe("p1");
+			expect(await api.d1.d2.f()).toBe("f1");
+			expect(await api.d1.d2.g()).toBe("g1");
+			expect(await api.d1.top()).toBe("t1");
+			expect(await api.o.o()).toBe("o1");
+			expect(await api.o.p()).toBe("p1");
 			return { g: api.d1.d2.g, o: api.o, top: api.d1.top };
 		}
 
@@ -93,8 +93,8 @@ for (const { config, name } of CONFIGS) {
 			api.d1.d2.g.alias = api.o;
 			await reloadWithoutG();
 			expect(api.o).toBe(kept.o);
-			expect(await api.o.o.o()).toBe("o1");
-			expect(await api.o.p.p()).toBe("p1");
+			expect(await api.o.o()).toBe("o1");
+			expect(await api.o.p()).toBe("p1");
 		});
 
 		it("a reference to another node written onto the removed one leaves that node answering", async () => {
@@ -102,14 +102,14 @@ for (const { config, name } of CONFIGS) {
 			api.d1.d2.g.top = api.d1.top;
 			await reloadWithoutG();
 			expect(api.d1.top).toBe(kept.top);
-			expect(await api.d1.top.top()).toBe("t1");
+			expect(await api.d1.top()).toBe("t1");
 		});
 
 		it("a reference of the removed node to itself ends the walk", async () => {
 			const kept = await build();
 			api.d1.d2.g.me = api.d1.d2.g;
 			await reloadWithoutG();
-			expect(await api.d1.d2.f.f()).toBe("f1");
+			expect(await api.d1.d2.f()).toBe("f1");
 			expect(kept.g).toBeDefined();
 		});
 
@@ -117,7 +117,7 @@ for (const { config, name } of CONFIGS) {
 			const kept = await build();
 			await reloadWithoutG();
 			expect(api.d1.d2.g).toBeUndefined();
-			await expect(Promise.resolve().then(() => kept.g.g())).rejects.toThrow();
+			await expect(Promise.resolve().then(() => kept.g())).rejects.toThrow();
 		});
 	});
 }
