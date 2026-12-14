@@ -1238,7 +1238,7 @@ function nodeAtPath(slothlet, apiPath) {
 				// nodes it composed) is kept per member and value, never the wrapper's own: the walk reads the
 				// layer's own descriptor for the member, which holds the node. Descriptors only, so no member read
 				// runs and nothing loads.
-				const impl = typeof holder === "object" && holder !== null ? holder.____slothletInternal?.impl : null;
+				const impl = typeof holder === "object" ? holder.____slothletInternal?.impl : null;
 				if (impl !== null && typeof impl === "object" && util.types.isProxy(impl) && isCompositionLayer(impl) && !isModuleProxy(impl)) {
 					const layerDescriptor = Reflect.getOwnPropertyDescriptor(impl, segment);
 					if (layerDescriptor !== null && layerDescriptor !== undefined && "value" in layerDescriptor) {

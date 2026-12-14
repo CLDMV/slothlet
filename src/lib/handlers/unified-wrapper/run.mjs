@@ -5204,7 +5204,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (isApiNode(value) && !WeakSetMethods.has(SURFACED_BUILTIN_COPIES, copy)) {
 						try {
 							WeakSetMethods.add(SURFACED_BUILTIN_COPIES, copy);
-							const child = viewAt(concatLists(parts, [prop]), value, childLocal || WeakSetMethods.has(run.local, value), host);
+							const child = viewAt(concatLists(parts, [prop]), value, WeakSetMethods.has(run.local, value), host);
 							for (let index = 0, names = Reflect.ownKeys(value); index < names.length; index++) {
 								const name = names[index];
 								if (Reflect.getOwnPropertyDescriptor(copy, name) !== undefined) continue;

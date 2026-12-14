@@ -467,6 +467,9 @@ function takeInvariantRead(wrapper, prop) {
 	return pending !== null && pending.wrapper === wrapper && pending.prop === prop;
 }
 
+/** A key no layer holds, standing for a trap that names none (`ownKeys`) when the node asks whether a module's own Proxy answers it. */
+const PROXY_TRAP_PROBE = Symbol("slothlet.proxy-trap");
+
 /**
  * Whether a node holds a member fixed (non-configurable): on its target, on its wrapper, or on the value behind it.
  * @param {object} wrapper - The node's wrapper.
@@ -2777,6 +2780,10 @@ export function TrapsLayer(Base) {
 						// The snapshot for the given readers (`undefined` for whoever is reading now), read through `node`: a
 						// module's kept node serializes for that module and for the module serializing it.
 						const serialize = (readers, node, kept = null) => {
+							// Serializing a module's own Proxy lists and reads its members, which runs its traps as that module: it is
+							// refused to a caller that may not call the node, as listing it is (#632), in lazy mode as in eager. A
+							// function serializes to nothing, so a callable one is refused where its keys are listed, not here.
+							if (typeof wrapperInternal.impl !== "function" && wrapper.___holdsModuleProxy()) wrapper.___checkProxyRead(PROXY_TRAP_PROBE, kept);
 							// A getter is read through its node as whoever serializes now; one that reader may not run is left out,
 							// as a member the reader may not read is.
 							const readMember = (holder, key) => {
@@ -2888,6 +2895,9 @@ export function TrapsLayer(Base) {
 							materialized: wrapperInternal.state.materialized,
 							hasImpl: wrapperInternal.impl !== null
 						});
+						// A symbol a module's own Proxy holds is adopted onto the node, but reading it is still a read through the
+						// Proxy, which runs its traps, so it is checked as a call of the node as a string key's read is (#632).
+						if (typeof prop === "symbol" && prop !== util.inspect.custom) wrapper.___checkProxyRead(prop, kept);
 						// A read handed a receiver of its own (#1278) answers an own accessor through its getter run on
 						// that receiver, as the language answers the same read of a plain object: the member lives on the
 						// wrapper, the read was made on the receiver.
@@ -3981,11 +3991,14 @@ export function TrapsLayer(Base) {
 				const hasTrap = (target, prop) => {
 					// `in` gates nothing: an access a kept node offers here is dropped first, before any code the answer runs
 					// (a Proxy among the impl's prototypes) could take it (#661).
-					takeCapturedAccess(wrapper);
+					const keptHas = takeCapturedAccess(wrapper);
 					followModuleObject(wrapper, target, prop);
 					if (prop === "___materialize") {
 						return true;
 					}
+					// A membership test of a module's own Proxy runs its `has` trap, which is a call of the node (#632).
+					if (typeof prop === "string" ? !isFrameworkReservedKey(prop) : prop !== util.inspect.custom)
+						wrapper.___checkProxyRead(prop, keptHas);
 
 					if (
 						wrapper.____slothletInternal.mode === "lazy" &&
@@ -4105,7 +4118,12 @@ export function TrapsLayer(Base) {
 					// A description of a member a module's own Proxy answers carries the value a read of it answers, so it is checked
 					// where the read is, as a call of the node (#632): the same check, by the same condition, as the read's. The
 					// host's own walk of the descriptors (a closing) reads nothing and is not held to it.
-					if (redact && !asHeld && !engineCheck && typeof prop === "string" && !isFrameworkReservedKey(prop))
+					if (
+						redact &&
+						!asHeld &&
+						!engineCheck &&
+						(typeof prop === "string" ? !isFrameworkReservedKey(prop) : prop !== util.inspect.custom)
+					)
 						wrapper.___checkProxyRead(prop, kept);
 
 					// The hook that shows the node to `util.inspect` is described to a module as a function that completes what it
@@ -4531,6 +4549,9 @@ export function TrapsLayer(Base) {
 					// gate the listing makes (#661).
 					const kept = takeCapturedAccess(wrapper);
 					followModuleObject(wrapper, target);
+					// Listing the keys of a module's own Proxy runs its `ownKeys` trap, which is a call of the node (#632); a
+					// closing walk or an engine check reads nothing and is not held to it.
+					if (redact && wrapper.___holdsModuleProxy()) wrapper.___checkProxyRead(PROXY_TRAP_PROBE, kept);
 					if (
 						wrapper.____slothletInternal.mode === "lazy" &&
 						!wrapper.____slothletInternal.state.materialized &&

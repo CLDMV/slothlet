@@ -611,3 +611,127 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 		});
 	});
 });
+
+describe.each(CONFIGS)("a module's own Proxy: symbol members, traps and serializing ($mode, $runtime)", (config) => {
+	const REFUSED = ["folder", "folder alone", "every call", "locked"];
+	const REFUSALS = { str: "SlothletError", object: "SlothletError", reflect: "SlothletError", all: "SlothletError", read: "SlothletError" };
+
+	it.each(REFUSED)("a symbol-keyed member's description is refused where its read is, rules %s", async (ruleName) => {
+		const api = await boot(config, shapes(["proxsym"])[ruleName]);
+		expect(await api.user.symbolAt(["proxsym"])).toEqual(REFUSALS);
+		await api.slothlet.shutdown();
+	});
+
+	it("a symbol-keyed member's description carries the value its read answers, with no rules", async () => {
+		const api = await boot(config);
+		const box = { s: "SECRET" };
+		expect(await api.user.symbolAt(["proxsym"])).toEqual({ str: "S", read: box, object: box, reflect: box, all: box });
+		await api.slothlet.shutdown();
+	});
+
+	it.each(REFUSED)(
+		"a membership test and the key listings run the module's traps, refused to a caller that may not call the node, rules %s",
+		async (ruleName) => {
+			const api = await boot(config, shapes(["proxsym"])[ruleName]);
+			expect(await api.user.trapsAt(["proxsym"], "str")).toEqual({
+				has: "SlothletError",
+				names: "SlothletError",
+				reflect: "SlothletError"
+			});
+			await api.slothlet.shutdown();
+		}
+	);
+
+	it("a membership test and the key listings answer as plain JavaScript does, with no rules", async () => {
+		const api = await boot(config);
+		const plainTarget = { str: "S" };
+		plainTarget[Symbol.for("slothlet.test.instance-member-nodes.key")] = { s: "SECRET" };
+		const twin = new Proxy(plainTarget, {});
+		expect(await api.user.trapsAt(["proxsym"], "str")).toEqual({
+			has: "str" in twin,
+			names: Object.getOwnPropertyNames(twin),
+			reflect: Reflect.ownKeys(twin).map(String)
+		});
+		await api.slothlet.shutdown();
+	});
+
+	it.each(REFUSED)("serializing and inspecting the node answer alike in eager and lazy once it has loaded, rules %s", async (ruleName) => {
+		const other = { ...config, mode: config.mode === "eager" ? "lazy" : "eager" };
+		const mine = await boot(config, shapes(["proxied"])[ruleName]);
+		const theirs = await boot(other, shapes(["proxied"])[ruleName]);
+		const answers = await mine.user.serializedAt(["proxied"]);
+		expect(answers.json).toEqual("SlothletError");
+		expect(await theirs.user.serializedAt(["proxied"])).toEqual(answers);
+		await mine.slothlet.shutdown();
+		await theirs.slothlet.shutdown();
+	});
+});
+
+describe.each(CONFIGS)("a module's own Proxy over a function, and its conversions ($mode, $runtime)", (config) => {
+	const REFUSED = ["folder", "folder alone", "every call", "locked"];
+	const twin = () => {
+		const target = function () {
+			return "called";
+		};
+		target.str = "S";
+		target.box = { s: "SECRET" };
+		return new Proxy(target, {});
+	};
+
+	it.each(REFUSED)("a callable Proxy's members are refused by every route a read is, rules %s", async (ruleName) => {
+		const api = await boot(config, shapes(["proxfn"])[ruleName]);
+		for (const member of ["str", "box"]) {
+			expect(await api.user.readAt(["proxfn"], member), member).toEqual("SlothletError");
+			expect(await api.user.describedValueAt(["proxfn"], member), member).toEqual({
+				object: "SlothletError",
+				reflect: "SlothletError",
+				all: "SlothletError"
+			});
+		}
+		expect(await api.user.trapsAt(["proxfn"], "str")).toEqual({ has: "SlothletError", names: "SlothletError", reflect: "SlothletError" });
+		expect(await api.user.listAt(["proxfn"])).toEqual("SlothletError");
+		await api.slothlet.shutdown();
+	});
+
+	it("a callable Proxy answers as plain JavaScript does, with no rules", async () => {
+		const api = await boot(config);
+		const plainTwin = twin();
+		expect(await api.user.readAt(["proxfn"], "str")).toEqual(plainTwin.str);
+		expect(await api.user.describedValueAt(["proxfn"], "str")).toEqual({ object: "S", reflect: "S", all: "S" });
+		expect(await api.user.trapsAt(["proxfn"], "str")).toEqual({
+			has: "str" in plainTwin,
+			names: Object.getOwnPropertyNames(plainTwin),
+			reflect: Reflect.ownKeys(plainTwin).map(String)
+		});
+		expect(await api.user.listAt(["proxfn"])).toEqual({
+			listed: Object.keys({ ...plainTwin })
+				.sort()
+				.join(",")
+		});
+		await api.slothlet.shutdown();
+	});
+
+	it("a module Proxy converts and iterates as plain JavaScript does, with no rules", async () => {
+		const api = await boot(config);
+		const plainTwin = new Proxy(
+			{
+				[Symbol.toPrimitive](hint) {
+					return hint === "number" ? 42 : "prim";
+				},
+				*[Symbol.iterator]() {
+					yield 1;
+					yield 2;
+				}
+			},
+			{}
+		);
+		expect(await api.user.primitiveAt(["proxprim"])).toEqual({ string: String(plainTwin), number: +plainTwin, spread: [...plainTwin] });
+		await api.slothlet.shutdown();
+	});
+
+	it("a function member of a mount keeps listing as before", async () => {
+		const api = await boot(config, shapes(["mt", "sub"])["every call"]);
+		expect(await api.user.listAt(["mt", "sub", "in"])).toEqual(expect.objectContaining({ listed: expect.any(String) }));
+		await api.slothlet.shutdown();
+	});
+});
