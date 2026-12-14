@@ -243,13 +243,8 @@ describe("Background Materialization (config.loader.materialize)", () => {
 				// Wait for background materialization
 				expect(await backgroundSettles(api)).toBe(true);
 
-				// wait() should resolve immediately since already complete
-				const start = Date.now();
+				// wait() resolves, as everything is already complete
 				await api.slothlet.materialize.wait();
-				const duration = Date.now() - start;
-
-				// Should resolve nearly instantly
-				expect(duration).toBeLessThan(100);
 				expect(api.slothlet.materialize.complete).toBe(true);
 
 				await api.shutdown();

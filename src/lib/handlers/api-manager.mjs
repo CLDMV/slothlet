@@ -911,9 +911,6 @@ export class ApiManager extends ComponentBase {
 		}
 		// A view `self` handed out stands for its node: the node is what is stored (#625).
 		value = unwrapSelfView(value);
-		// A node put back where it already sits (`self.w = self.w`) is the same node, as a member assigned its own value is on an
-		// object: storing it again would wrap the node in a node of its own, one level deeper for every such write.
-		if (this.#isNodeAt(value, parts)) return true;
 		// A member the write creates is the writing module's own once written.
 		const placed = this.writeOwnerOf(parts, callerWrapper);
 
@@ -925,7 +922,12 @@ export class ApiManager extends ComponentBase {
 		// they get the same hook / permission / lifecycle treatment that
 		// `api.slothlet.api.add()`-loaded modules get. Primitives stored verbatim.
 		let stored = value;
-		const isWrappable = typeof value === "function" || (value !== null && typeof value === "object");
+		// A node written back to its own path is that node, as the same object is on an object: wrapping it in a node of its own
+		// would nest it one level deeper for every such write, and the write meets what a write of any other value meets (a
+		// member that cannot be written, a closed parent, the record of a run).
+		const own = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		const isOwnNode = own !== null && own.____slothletInternal?.apiPath === ArrayMethods.join(parts, ".");
+		const isWrappable = !isOwnNode && (typeof value === "function" || (value !== null && typeof value === "object"));
 		if (isWrappable) {
 			const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 				mode: this.____config.mode,
@@ -956,26 +958,6 @@ export class ApiManager extends ComponentBase {
 		const written = Reflect.set(parent, finalKey, stored);
 		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
 		return written;
-	}
-
-	/**
-	 * Whether a value is the api node that sits at a path now (not a node that sat there before it was replaced).
-	 * @param {*} value - The value written.
-	 * @param {string[]} parts - Segments of the api path written.
-	 * @returns {boolean} True when the value is that path's own node.
-	 * @private
-	 */
-	#isNodeAt(value, parts) {
-		if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
-		const node = resolveWrapper(value);
-		if (node === null) return false;
-		let held = this.slothlet.api;
-		for (let index = 0; index < parts.length; index++) {
-			const member = this.#rawMember(held, parts[index]);
-			if (!member.found) return false;
-			held = member.value;
-		}
-		return resolveWrapper(held) === node;
 	}
 
 	/**

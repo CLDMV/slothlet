@@ -997,6 +997,27 @@ function runtime_knowsScript(key, hash) {
 }
 
 /**
+ * How many frames the walk out of a frame in no leaf's range has visited since slothlet loaded, over the frames of its file.
+ * @type {number}
+ * @private
+ */
+let walkSteps = 0;
+
+/**
+ * The frames that walk has visited so far: the cost of telling code outside every export of a file from the leaf that
+ * called it, which grows with the depth of such code and is what a test of the walk compares.
+ * @returns {number} The count.
+ * @internal
+ * @example
+ * const before = frameWalkCount();
+ * api.leaf();
+ * frameWalkCount() - before; // the frames the call's walk visited
+ */
+export function frameWalkCount() {
+	return walkSteps;
+}
+
+/**
  * How many locations have scripts learned (see {@link SCRIPT_HASHES}).
  * @returns {number} The count.
  * @internal
@@ -2837,9 +2858,18 @@ function runtime_outerCallers(frames, index, slothlet = null, throughOwnEntry = 
 	let position = -1;
 	// Whether anything but slothlet's own frames has been passed since the frame the walk started after.
 	let passedCode = false;
+	// The frames of one file that narrowing the frame before walked out over: each of them narrows to the leaf that walk stopped
+	// at (its own walk is the rest of that one), so it adds no caller. The count is of those frames only: the frame the walk
+	// stopped at is the last of them, and the frame after it is narrowed as any other.
+	let skip = 0;
 	for (const frame of framesOf(frames)) {
 		position++;
 		if (position <= index) continue;
+		if (skip > 0 && !isFrameworkPath(frame.path)) {
+			skip--;
+			continue;
+		}
+		skip = 0;
 		if (isFrameworkPath(frame.path)) {
 			if (frame.enter) {
 				if (!throughOwnEntry || passedCode) break;
@@ -2857,11 +2887,10 @@ function runtime_outerCallers(frames, index, slothlet = null, throughOwnEntry = 
 				? []
 				: runtime_leavesAtLocation(frame.path, frame.line);
 		if (!leaves?.length) continue;
-		for (
-			let ofIndex = 0, ofList = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, position));
-			ofIndex < ofList.length;
-			ofIndex++
-		) {
+		const report = { passed: 0 };
+		const narrowed = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, position), report);
+		skip = report.passed;
+		for (let ofIndex = 0, ofList = narrowed; ofIndex < ofList.length; ofIndex++) {
 			const caller = ofList[ofIndex];
 			SetMethods.add(callers, caller);
 		}
@@ -4619,10 +4648,13 @@ function framesOf(frames) {
  * @param {Array<object>} leaves - The leaves of the frame's file.
  * @param {{path: string, line: string, lineNumber?: number|null, columnNumber?: number|null}} frame - The frame.
  * @param {Iterable<object>} [outer] - The frames further out, innermost first.
+ * @param {{passed: number}|null} [report=null] - Told `passed`, how many of the frames further out the walk went over and
+ *   that narrow to the answer it found: frames of the same copy of the file, up to and including the one it stopped at, and
+ *   none when the frame is in a leaf's range or the walk found no leaf.
  * @returns {Array<object>} The one leaf, or every leaf.
  * @private
  */
-function runtime_narrowToLeaf(leaves, frame, outer = []) {
+function runtime_narrowToLeaf(leaves, frame, outer = [], report = null) {
 	if (leaves.length < 2 || !frame?.lineNumber || !frame.columnNumber) return leaves;
 	// The file the frame runs from: a lazy folder's node indexed at its only file has the folder as its own path.
 	const filePath = (
@@ -4635,10 +4667,24 @@ function runtime_narrowToLeaf(leaves, frame, outer = []) {
 	if (!source) return leaves;
 	let best = runtime_leafHolding(leaves, source, frame);
 	if (!best) {
+		let visited = 0;
+		let sameCopy = true;
 		for (const further of framesOf(outer)) {
+			walkSteps++;
 			if (!runtime_sameFileFrame(further, frame)) break;
+			// A frame of another copy of the file (one a restart replaced) is narrowed by that copy's own leaves.
+			if (
+				sameCopy &&
+				(further.hash ?? null) === (frame.hash ?? null) &&
+				runtime_frameReloadStamp(further.line) === runtime_frameReloadStamp(frame.line)
+			)
+				visited++;
+			else sameCopy = false;
 			if ((best = runtime_leafHolding(leaves, source, further))) break;
 		}
+		// With a leaf found, the frames up to it narrow to it; with none found, every frame the walk went over holds no leaf and
+		// narrows to the file's module as this one does.
+		if (report !== null) report.passed = visited;
 	}
 	if (best) return [best];
 	return runtime_fileModuleOf(leaves);

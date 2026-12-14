@@ -37,6 +37,7 @@ import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import slothlet from "@cldmv/slothlet";
 import { self } from "@cldmv/slothlet/runtime";
+import { frameWalkCount } from "#handlers/frame-placement";
 
 const BASE = resolve("api_tests/api_test_self_in_host_run");
 const MODULES = resolve("api_tests/api_test_self_in_host_run_modules");
@@ -322,6 +323,198 @@ describe.each(
 		}, 60_000);
 	}
 );
+
+describe.each(
+	["async", "live"].flatMap((runtime) =>
+		["eager", "lazy"].flatMap((mode) =>
+			["a run()", "a full scope()", "a partial scope()", "no run"].map((where) => ({ runtime, mode, where }))
+		)
+	)
+)("a module writes self.w again, as an object is written again > $runtime / $mode / $where", ({ runtime, mode, where }) => {
+	const place = (api, fn) =>
+		where === "a run()"
+			? api.slothlet.context.run({}, fn)
+			: where === "a full scope()"
+				? api.slothlet.context.scope({ context: {}, isolation: "full", fn })
+				: where === "a partial scope()"
+					? api.slothlet.context.scope({ context: {}, isolation: "partial", fn })
+					: fn();
+	const make = () => slothlet({ base: resolve("api_tests/api_test_self_in_host_run_chain"), mode, runtime, silent: true });
+
+	it("stores what it was before, after a new value was stored", async () => {
+		const api = await make();
+		try {
+			expect(await place(api, () => api.r.act.swap())).toBe(1);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	});
+
+	it("stores a new value, then what is read there", async () => {
+		const api = await make();
+		try {
+			expect(await place(api, () => api.r.act.swapSame())).toBe(9);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	});
+
+	// In a run() or a full scope() a write to a read-only member throws for no value at all yet, the run keeping its own record of
+	// the tree (#1493): those cells stay red until that is fixed, and fail the run once they pass.
+	const readOnly = where === "a run()" || where === "a full scope()" ? it.fails : it;
+	readOnly("throws when the member is read-only, as an assignment of its own value to one does on an object", async () => {
+		const api = await make();
+		try {
+			await api.r.act.putBack();
+			Object.defineProperty(api, "w", { value: api.w, writable: false, configurable: true });
+			await expect(Promise.resolve().then(() => place(api, () => api.r.act.putBack()))).rejects.toBeInstanceOf(TypeError);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	});
+});
+
+describe.each(
+	["async", "live"].flatMap((runtime) =>
+		["eager", "lazy"].flatMap((mode) => ["outside a run", "in a run"].map((where) => ({ runtime, mode, where })))
+	)
+)(
+	"module code deep in a function of its own file is told by a walk that is linear in its depth > $runtime / $mode / $where",
+	({ runtime, mode, where }) => {
+		// The frames the walk out of code that is outside every export visits, for one read of `"v" in self`, at two depths: the
+		// second depth is twice the first, so a walk that grows with the square of the depth visits far more than twice as many more.
+		const steps = async (api, depth) => {
+			const read = async () => {
+				const object = await api.r.act.make(depth);
+				const before = frameWalkCount();
+				void object.x;
+				return frameWalkCount() - before;
+			};
+			return where === "in a run" ? api.slothlet.context.run({}, read) : read();
+		};
+
+		it("visits a number of frames that grows by a fixed amount per frame of depth", async () => {
+			const api = await slothlet({
+				base: resolve("api_tests/api_test_self_in_host_run_depth"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: { mode: "on", policy: "allow", rules: [] }
+			});
+			try {
+				const shallow = await steps(api, 64);
+				const deep = await steps(api, 128);
+				expect(deep - shallow).toBeLessThanOrEqual(4 * 64);
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+	}
+);
+
+const PLACES_ALL = {
+	"no run": (api, fn) => fn(),
+	"a run()": (api, fn) => api.slothlet.context.run({}, fn),
+	"a partial scope()": (api, fn) => api.slothlet.context.scope({ context: {}, isolation: "partial", fn })
+};
+
+describe.each(
+	["async", "live"].flatMap((runtime) =>
+		["eager", "lazy"].flatMap((mode) =>
+			["getter", "setter", "getter2"].flatMap((shape) => Object.keys(PLACES_ALL).map((where) => ({ runtime, mode, shape, where })))
+		)
+	)
+)(
+	"code of leaves of one file that call each other is held to the leaf the object came from > $runtime / $mode / $shape / $where",
+	({ runtime, mode, shape, where }) => {
+		it("is refused when a rule denies that leaf, as it is on a plain call chain", async () => {
+			const api = await slothlet({
+				base: resolve("api_tests/api_test_self_in_host_run_callers"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: { mode: "on", policy: "allow", rules: [{ caller: "m.f.{L3get,L3set,L3get2}", target: "vault.**", effect: "deny" }] }
+			});
+			try {
+				const make = { getter: "L3get", setter: "L3set", getter2: "L3get2" }[shape];
+				const object = await api.m.f[make]();
+				// What the code reads may be a promise (an unloaded folder loads first), so the answer is awaited.
+				const use = async () => {
+					if (shape === "setter") {
+						object.x = 1;
+						return globalThis.__callersRead;
+					}
+					return object.x;
+				};
+				let code = "no error";
+				try {
+					await PLACES_ALL[where](api, use);
+				} catch (error) {
+					code = error?.code ?? error?.name;
+				}
+				expect(code).toBe("PERMISSION_DENIED");
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+	}
+);
+
+describe.each(
+	["async", "live"].flatMap((runtime) =>
+		["eager", "lazy"].flatMap((mode) => ["a run()", "a full scope()", "a nested run()"].map((where) => ({ runtime, mode, where })))
+	)
+)("a module stores what it kept in a run the way an object does > $runtime / $mode / $where", ({ runtime, mode, where }) => {
+	const place = (api, fn) =>
+		where === "a run()"
+			? api.slothlet.context.run({}, fn)
+			: where === "a full scope()"
+				? api.slothlet.context.scope({ context: {}, isolation: "full", fn })
+				: api.slothlet.context.run({}, () => api.slothlet.context.run({}, fn));
+	const make = () => slothlet({ base: resolve("api_tests/api_test_self_in_host_run_chain"), mode, runtime, silent: true });
+
+	it.each(["swap", "twice", "delBack"])("%s: what it was before is stored again, in the module's own call", async (kind) => {
+		const api = await make();
+		try {
+			expect(await place(api, () => api.r.act[kind]())).toBe(1);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	});
+
+	it.each(["swap", "twice", "delBack"])("%s: what it was before is stored again, by code the host runs", async (kind) => {
+		const api = await make();
+		try {
+			expect(await place(api, async () => (await api.r.act.handed(kind)).x)).toBe(1);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	});
+
+	it("stores what it kept when the live tree holds it again and the run's view holds another node", async () => {
+		const api = await make();
+		try {
+			await api.r.act.keep();
+			const kept = api.w;
+			api.w = { t: { value: 9 } };
+			let open;
+			const gate = new Promise((done) => {
+				open = done;
+			});
+			const inside = place(api, async () => {
+				await gate;
+				await api.r.act.restore();
+				return api.r.act.read();
+			});
+			// Outside the run, the host puts the kept node back on the tree the run started from.
+			api.w = kept;
+			open();
+			expect(await inside).toBe(1);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	});
+});
 
 describe.each(["async", "live"].flatMap((runtime) => ["eager", "lazy"].map((mode) => ({ runtime, mode }))))(
 	"the host's own code in run() reads self as the host > $runtime / $mode",

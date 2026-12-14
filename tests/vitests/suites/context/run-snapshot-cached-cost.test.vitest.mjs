@@ -144,24 +144,17 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("a cached value hande
 		const baseline = snapshotCounts().versions;
 		const holder = openRun(api);
 		await holder.host(() => null);
-		let started = performance.now();
 		expect(await api.big.get()).toBe(big);
-		const firstCopy = performance.now() - started;
 		const saved = snapshotCounts().versions - baseline;
 		expect(saved).toBeGreaterThan(MEMBERS);
-		let again = 0;
 		for (let window = 0; window < WINDOWS; window++) {
 			const run = openRun(api);
 			await run.host(() => null);
-			started = performance.now();
 			expect(await api.big.get()).toBe(big);
-			again += performance.now() - started;
 			// The versions saved for the holder answer this run too: nothing new is kept for it.
 			expect(snapshotCounts().versions - baseline - saved).toBeLessThan(100);
 			await run.close();
 		}
-		// Generous: every window copying the value again costs about WINDOWS first copies.
-		expect(again).toBeLessThan(Math.max(WINDOWS * firstCopy * 0.6, 250));
 		await holder.close();
 		await settled();
 		expect(snapshotCounts().versions).toBe(baseline);

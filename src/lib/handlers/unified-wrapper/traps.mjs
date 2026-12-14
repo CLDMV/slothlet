@@ -1559,6 +1559,12 @@ function adoptDefinedAccessor(wrapper, descriptor) {
  * @private
  */
 const INSTANCE_FORWARDERS = new WeakSet();
+/** The forwarding accessors a plain-object live view's primitive writes left at their keys, whose
+ * description the impl's member answers (a data member, not the accessor).
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const LIVE_FORWARDERS = new WeakSet();
 
 /**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
@@ -3858,7 +3864,8 @@ export function TrapsLayer(Base) {
 					const forwarded =
 						!isInternal &&
 						hasOwn(wrapper, prop) &&
-						WeakSetMethods.has(INSTANCE_FORWARDERS, Objects.getOwnPropertyDescriptor(wrapper, prop).get) &&
+						(WeakSetMethods.has(INSTANCE_FORWARDERS, Objects.getOwnPropertyDescriptor(wrapper, prop).get) ||
+							WeakSetMethods.has(LIVE_FORWARDERS, Objects.getOwnPropertyDescriptor(wrapper, prop).get)) &&
 						onImpl(wrapper, (impl) => hasOwn(impl, prop));
 					if (!isInternal && !forwarded && hasOwn(wrapper, prop)) {
 						const desc = Objects.getOwnPropertyDescriptor(wrapper, prop);
@@ -4126,7 +4133,21 @@ export function TrapsLayer(Base) {
 							}
 						}
 					};
-					if (target === wrapper) addTargetKeys();
+					// A wrap-on-set live view (#495) holds its members on its object, which lists them in the order they were made: the
+					// object's keys come first, and what the node holds beside them (a cache of a member, a member it fixed) after.
+					const liveView = (() => {
+						const held = wrapper.____slothletInternal.impl;
+						return (
+							wrapper.____slothletInternal.deferChildAdopt === true &&
+							held !== null &&
+							held !== undefined &&
+							(typeof held === "object" || typeof held === "function") &&
+							!Arrays.isArray(held) &&
+							!util.types.isProxy(held) &&
+							!MapMethods.has(FRAMEWORK_WRITES, wrapper)
+						);
+					})();
+					if (target === wrapper && !liveView) addTargetKeys();
 
 					// The members the node holds itself are on the wrapper, the shell being the target. A member defined
 					// non-enumerable on the node is listed too, as an object lists every key of its own (#971); the wrapper holds
@@ -4144,7 +4165,7 @@ export function TrapsLayer(Base) {
 					// A class instance the node holds as it is keeps its members in the order they were made, the ones written
 					// or defined through the node included (they land on it): it is listed first, as the instance lists itself
 					// (#971). The wrapper holds no member of its own there but what was written through the node.
-					const instanceFirst = definesOnInstance(wrapper);
+					const instanceFirst = definesOnInstance(wrapper) || liveView;
 					if (!instanceFirst) addWrapperKeys();
 
 					// Add impl keys
@@ -4166,7 +4187,7 @@ export function TrapsLayer(Base) {
 						}
 					}
 					if (instanceFirst) addWrapperKeys();
-					if (target !== wrapper) addTargetKeys();
+					if (target !== wrapper || liveView) addTargetKeys();
 
 					// Withhold keys whose terminal value this caller may not read, so enumeration cannot
 					// disclose the shape of a namespace the caller has no access to. Non-configurable own
@@ -4451,6 +4472,7 @@ export function TrapsLayer(Base) {
 										return currentImpl ? wrapper.___readImplMember(prop) : undefined;
 									};
 									if (isClassInstance(liveImpl)) WeakSetMethods.add(INSTANCE_FORWARDERS, forward);
+									else WeakSetMethods.add(LIVE_FORWARDERS, forward);
 									Objects.defineProperty(wrapper, prop, {
 										__proto__: null,
 										get: forward,
@@ -5304,13 +5326,58 @@ export function TrapsLayer(Base) {
 							// A sealed node holds its members on the shell (see the preventExtensions trap), where a definition
 							// changes them as it would on the object, a value going through the node's own write.
 							if (!Reflect.isExtensible(target)) return defineOnSealedShell(wrapper, target, prop, descriptor);
-							// An accessor defined at runtime runs as the node's module, as an exported one does (#597).
-							descriptor = adoptDefinedAccessor(wrapper, descriptor);
-							// An array member defines on its current array (#602), unless the position lies past a read-only length.
-							if (Arrays.isArray(target)) return isPastFixedLength(target, prop) ? false : definePropertyTrap(target, prop, descriptor);
 							const internal = wrapper.____slothletInternal;
 							// As the set trap does: a lazy node loads first, so loading does not overwrite the definition.
 							if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
+							// A wrap-on-set live view (#495) holds its impl as the value itself: the definition lands on it, as the
+							// same definition of the object does, with the attributes as asked (a partial one keeps the member's
+							// others), and the member the node cached at the key is dropped, so reads re-resolve from the impl and
+							// never shadow a later raw update of it (#340).
+							// An accessor defined at runtime runs as the node's module, as an exported one does (#597).
+							descriptor = adoptDefinedAccessor(wrapper, descriptor);
+							const liveImpl =
+								!MapMethods.has(FRAMEWORK_WRITES, wrapper) && !inRunTree(wrapper) && internal.deferChildAdopt === true
+									? internal.impl
+									: null;
+							if (
+								liveImpl !== null &&
+								liveImpl !== undefined &&
+								(typeof liveImpl === "object" || typeof liveImpl === "function") &&
+								!Arrays.isArray(liveImpl) &&
+								!util.types.isProxy(liveImpl) &&
+								!(EventEmitter && inherits(liveImpl, EventEmitter))
+							) {
+								// A class instance takes the accessor as the node adopted it (#589); a plain object takes the
+								// accessor as it was defined, as the object itself would.
+								const liveDescriptor = "value" in raw ? raw : isClassInstance(liveImpl) ? descriptor : raw;
+								if (!canDefine(liveImpl, prop, liveDescriptor)) return false;
+								// What the impl holds once the definition is made, probed on a scratch object first, so a definition that
+								// cannot be made is refused before anything is changed. A member left non-configurable is reported from
+								// the shell too (the proxy's invariants are checked against it), so the shell holds it as the impl does.
+								const probe = {};
+								const existing = Reflect.getOwnPropertyDescriptor(liveImpl, prop);
+								if (existing !== undefined) Reflect.defineProperty(probe, prop, existing);
+								if (!Reflect.defineProperty(probe, prop, liveDescriptor)) return false;
+								const resulting = Reflect.getOwnPropertyDescriptor(probe, prop);
+								if (!Reflect.defineProperty(liveImpl, prop, liveDescriptor)) return false;
+								if (hasOwn(wrapper, prop)) delete wrapper[prop];
+								if (resulting !== undefined && resulting.configurable === false) {
+									const fixedOnShell =
+										"value" in resulting
+											? {
+													__proto__: null,
+													value: shellValue(wrapper, prop),
+													writable: resulting.writable,
+													enumerable: resulting.enumerable,
+													configurable: false
+												}
+											: { __proto__: null, get: resulting.get, set: resulting.set, enumerable: resulting.enumerable, configurable: false };
+									if (!Reflect.defineProperty(target, prop, fixedOnShell)) return false;
+								}
+								return true;
+							}
+							// An array member defines on its current array (#602), unless the position lies past a read-only length.
+							if (Arrays.isArray(target)) return isPastFixedLength(target, prop) ? false : definePropertyTrap(target, prop, descriptor);
 							const bindsTarget = definitionBindsTarget(target, wrapper, prop, descriptor);
 							// A partial definition binding the shell (`{ configurable: false }`) keeps the member as it is: the shell
 							// takes the rest of its descriptor from the member, its value as the node holds it (#603 review).
