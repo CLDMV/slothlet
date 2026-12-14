@@ -93,6 +93,26 @@ export function who(n) {
 	return helperCall(n, self.helper.who);
 }
 
+export function run(cb) {
+	return cb();
+}
+
+export function viaOk(n) {
+	return self.ok.run(() => helperRead(n, self.vault));
+}
+
+export function viaOkCall(n) {
+	return self.ok.run(() => helperCall(n, self.vault.get));
+}
+
+export function viaOkWrite(n) {
+	return self.ok.run(() => helperWrite(n, self.vault));
+}
+
+export function viaOkWho(n) {
+	return self.ok.run(() => helperCall(n, self.helper.who));
+}
+
 export const hosted = {
 	get secret() {
 		return helperRead(2000, self.vault);
@@ -106,6 +126,36 @@ const FILES = {
 	"deep.mjs": MODULE,
 	"ok.mjs": MODULE
 };
+
+/**
+ * A module that hands its work to the event loop from a call (a callback the loop runs later, in that call's flow), recursing `depth` frames of
+ * host code before each access, so the module's own frame is far from slothlet's.
+ * @param {number} depth - The recursion depth.
+ * @returns {string} The module's text.
+ */
+const started = (depth) => `import { self } from "@cldmv/slothlet/runtime";
+import { read as helperRead, call as helperCall, write as helperWrite } from "../lib/deep.mjs";
+
+export function outcome() {
+	return new Promise((resolve) => {
+		setImmediate(() => {
+		const out = {};
+		const run = (name, step) => {
+			try {
+				out[name] = step();
+			} catch (error) {
+				out[name] = "threw " + (error?.code ?? error?.constructor?.name);
+			}
+		};
+		run("read", () => helperRead(${depth}, self.vault));
+		run("call", () => helperCall(${depth}, self.vault.get));
+		run("write", () => helperWrite(${depth}, self.vault));
+		run("who", () => JSON.stringify(helperCall(${depth}, self.helper.who)));
+		resolve(out);
+	});
+	});
+}
+`;
 
 /**
  * What a step answers: the value, or the code or name of what it threw.
@@ -137,18 +187,55 @@ for (const { config, name } of CONFIGS) {
 		 * @param {boolean} enforce - Whether permissions are on.
 		 * @returns {Promise<object>} The instance.
 		 */
-		async function build(enforce) {
+		async function build(enforce, files = FILES) {
 			root = makeTestTmpDirSync("deep-stack-attribution");
 			mkdirSync(path.join(root, "api"), { recursive: true });
 			mkdirSync(path.join(root, "lib"), { recursive: true });
-			for (const [rel, text] of Object.entries(FILES)) writeFileSync(path.join(root, "api", rel), text);
+			for (const [rel, text] of Object.entries(files)) writeFileSync(path.join(root, "api", rel), text);
 			writeFileSync(path.join(root, "lib", "deep.mjs"), HELPER);
 			const permissions = enforce ? { policy: "allow", rules: [{ caller: "deep.**", target: "vault.**", effect: "deny" }] } : undefined;
 			api = await slothlet({ ...config, base: path.join(root, "api"), silent: true, ...(permissions ? { permissions } : {}) });
 			return api;
 		}
 
+		describe.each(DEPTHS)("work a module hands to the event loop, at a depth of %i frames", (depth) => {
+			it("a denied module is refused to read, call and write, and an allowed one is not", async () => {
+				await build(true, { ...FILES, "deep.mjs": started(depth), "ok.mjs": started(depth) });
+				const denied = await api.deep.outcome();
+				for (const op of ["read", "call", "write"]) expect(String(denied[op]), `deep ${op}`).toContain("PERMISSION_DENIED");
+				const allowed = await api.ok.outcome();
+				expect(allowed.read).toBe("s3");
+				expect(allowed.call).toBe("g");
+				expect(allowed.write).toBe("wrote");
+				expect(allowed.who).toContain("ok");
+			});
+
+			it("permissions off: the caller is still named and nothing is refused", async () => {
+				await build(false, { ...FILES, "deep.mjs": started(depth), "ok.mjs": started(depth) });
+				const answer = await api.deep.outcome();
+				expect(answer.read).toBe("s3");
+				expect(answer.who).toContain("deep");
+			});
+		});
+
 		describe.each(DEPTHS)("at a depth of %i frames", (depth) => {
+			it.each(["viaOk", "viaOkCall", "viaOkWrite"])("a denied module's callback run by an allowed module, %s, is refused", async (op) => {
+				await build(true);
+				expect(String(await attempt(() => api.deep[op](depth)))).toContain("PERMISSION_DENIED");
+			});
+
+			it("the same callback of an allowed module reads", async () => {
+				await build(true);
+				expect(await api.ok.viaOk(depth)).toBe("s3");
+				expect(await api.ok.viaOkCall(depth)).toBe("g");
+				expect(await api.ok.viaOkWrite(depth)).toBe("wrote");
+			});
+
+			it("metadata.caller() names the module whose callback made the call, an allowed module run by another", async () => {
+				await build(true);
+				expect(JSON.stringify(await api.ok.viaOkWho(depth))).toContain("ok");
+			});
+
 			it.each(["read", "call", "write"])("a module denied vault.** is refused to %s", async (op) => {
 				await build(true);
 				expect(String(await attempt(() => api.deep[op](depth)))).toContain("PERMISSION_DENIED");

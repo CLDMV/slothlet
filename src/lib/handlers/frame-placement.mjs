@@ -2831,6 +2831,13 @@ function resolveSupplier(record, capture = null) {
 	if (answer === undefined) {
 		const deeper = collect(runtime_captureFrames(80));
 		answer = decide(deeper);
+		// Still cut short: the whole stack is read before the leaf's own frames decide (#1481).
+		if (answer === undefined && !deeper.complete) {
+			const whole = collect(runtime_captureFrames(Infinity));
+			answer = decide(whole);
+			if (answer === undefined) answer = ArrayMethods.some(whole.range, (frame) => !isFrameworkPath(frame.path)) ? leaf : fallback;
+			return answer === AUTHORED ? authored : answer === leaf ? null : runtime_supplierAnswer(record, answer);
+		}
 		// Still cut short: the leaf's own frames, as far as they were read, decide.
 		if (answer === undefined) answer = ArrayMethods.some(deeper.range, (frame) => !isFrameworkPath(frame.path)) ? leaf : fallback;
 	}
@@ -6906,12 +6913,12 @@ function runtime_codeWritersOnStack(slothlet) {
 const NEAR_FRAMES = 28;
 
 /**
- * The frames {@link runtime_foreignCodeRunning} reads when 48 hold only slothlet's and Node's own and the stack goes on:
- * far enough for Node's own code recursing well over a hundred levels deep. Past it the access is refused.
+ * The frames a read takes when the near capture was cut off with the stack going on: the whole stack, however deep a
+ * module's own recursion is (#1481). A read that still cannot say whose code it is refuses the access.
  * @type {number}
  * @private
  */
-const FAR_FRAMES = 1024;
+const FAR_FRAMES = Infinity;
 
 /**
  * The placers of single calls, by wrapper and description, so a call read again reuses its own.
@@ -7078,7 +7085,11 @@ function runtime_unaccountedInside(record) {
 		return frames.truncated ? undefined : null;
 	};
 	const answer = decide(runtime_captureFrames(16));
-	return answer === undefined ? (decide(runtime_captureFrames(80)) ?? null) : answer;
+	if (answer !== undefined) return answer;
+	const wider = decide(runtime_captureFrames(80));
+	if (wider !== undefined) return wider;
+	// Still cut short: the whole stack is read (#1481).
+	return decide(runtime_captureFrames(Infinity)) ?? null;
 }
 
 /**
