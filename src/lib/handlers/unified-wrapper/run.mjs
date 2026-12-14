@@ -5310,6 +5310,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const fixOnShell = (prop, descriptor, before) => {
 			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
+			// An array's `length` is fixed on the shell already: a definition making it read-only makes the shell's read-only too.
+			if (arrayView && prop === "length" && have !== undefined && have.writable && descriptor.writable === false) {
+				Reflect.set(shell, "length", Reflect.get(view, "length"));
+				Reflect.defineProperty(shell, prop, { __proto__: null, writable: false });
+				return;
+			}
 			if (have !== undefined && !have.configurable) return;
 			// What the member is once the definition is made, as the language makes it (#1379): an accessor keeps the halves
 			// the definition leaves out, and one turned into data takes `writable: false` unless the definition says otherwise.
@@ -5345,8 +5351,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const entry = own(prop);
 			if (entry === undefined || entry.op !== "define" || entry.descriptor.configurable !== false) return;
 			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
-			if (have !== undefined && !have.configurable) return;
 			const defined = entry.descriptor;
+			if (arrayView && prop === "length" && have !== undefined && have.writable && defined.writable === false) {
+				Reflect.set(shell, "length", Reflect.get(view, "length"));
+				Reflect.defineProperty(shell, prop, { __proto__: null, writable: false });
+				return;
+			}
+			if (have !== undefined && !have.configurable) return;
 			if ("value" in defined) {
 				Reflect.defineProperty(shell, prop, {
 					__proto__: null,
@@ -5424,6 +5435,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (reportedAccessor) {
 				if (forked()) return named;
 				const original = originalAccessor(reported);
+				// An array node describes an accessor of the module's array by closures over the instance's node: the halves are the array's own.
+				if (arrayView) {
+					const impl = nodeWrapperOf(real)?.____slothletInternal?.impl;
+					const held = Arrays.isArray(impl) ? Reflect.getOwnPropertyDescriptor(impl, prop) : undefined;
+					if (held !== undefined && !("value" in held)) {
+						original.get = held.get;
+						original.set = held.set;
+					}
+				}
 				if (!("get" in named)) named.get = original.get;
 				if (!("set" in named)) named.set = original.set;
 				return named;
@@ -5649,13 +5669,24 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// A partial definition fixing a member keeps the member as it is (#1379): an accessor the view showed keeps
 				// its halves and its enumerability, as the node's own definition of one does (#603 review).
 				const given = before !== undefined && ("get" in before || "set" in before) ? mergeDefinition(before, payload) : payload;
+				// An array's `length` is fixed already: the node checks the value it would take, and the run keeps the definition as written,
+				// since the node's own shell cannot report it read-only while it holds it writable.
+				const lengthFix = arrayView && prop === "length";
 				return runWrite(
 					node,
 					prop,
 					(made) =>
-						sink(made.op === "define" ? { ...made, descriptor: { __proto__: null, ...made.descriptor, configurable: false } } : made),
-					// An array's `length` is fixed already and cannot be made configurable for the node: it takes the definition as written.
-					() => Reflect.defineProperty(real, prop, { __proto__: null, ...given, configurable: arrayView && prop === "length" ? false : true })
+						sink(
+							made.op === "define"
+								? { ...made, descriptor: { __proto__: null, ...(lengthFix ? given : made.descriptor), configurable: false } }
+								: made
+						),
+					() =>
+						Reflect.defineProperty(
+							real,
+							prop,
+							lengthFix ? ("value" in given ? { __proto__: null, value: given.value } : { __proto__: null }) : { __proto__: null, ...given, configurable: true }
+						)
 				);
 			}
 			return runWrite(node, prop, sink, () => apply(real));
@@ -6383,8 +6414,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// An array's `length` is fixed on the shell (an array's own is never configurable) and holds the length read.
 							if (arrayView && prop === "length" && fixed) return { __proto__: null, ...fixed, value: Reflect.get(view, "length") };
 							// A member the run fixed writable holds its value as the view reads it now (see fixOnShell).
-							if (fixed && !fixed.configurable && fixed.writable === true && "value" in fixed && !arrayView)
-								return { __proto__: null, ...fixed, value: readMember(prop, view) };
+							if (fixed && !fixed.configurable && fixed.writable === true && "value" in fixed)
+								return { __proto__: null, ...fixed, value: forked() ? Reflect.get(view, prop) : readMember(prop, view) };
 							if (fixed && !fixed.configurable) return fixed;
 							if (!forked()) {
 								const copy = arrayCopy();

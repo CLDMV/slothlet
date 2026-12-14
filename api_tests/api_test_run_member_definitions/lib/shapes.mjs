@@ -125,14 +125,29 @@ export function makeNs() {
 export const resolveKey = (key) => (key === "sym" ? SYM : key);
 
 /**
- * A value as the suite compares it: a primitive as it is, an object by its JSON, a function by its type.
+ * A value read member by member: what a read of each own enumerable member answers, as a plain value. A run's view of a node reads
+ * what the run wrote this way (its serialization through `toJSON` does not, #1367).
+ * @param {*} value - The value.
+ * @param {number} [depth] - How far below the first value it is.
+ * @returns {*} The plain copy.
+ */
+function readCopy(value, depth = 0) {
+	if (typeof value === "function") return "function";
+	if (value === null || typeof value !== "object" || depth > 3) return value;
+	const out = Array.isArray(value) ? [] : {};
+	for (const key of Object.keys(value)) out[key] = readCopy(value[key], depth + 1);
+	return out;
+}
+
+/**
+ * A value as the suite compares it: a primitive as it is, an object by what its members read, a function by its type.
  * @param {*} value - The value.
  * @returns {*} What to compare.
  */
 export function snap(value) {
 	if (typeof value === "function") return "function";
 	if (typeof value === "symbol") return String(value);
-	if (typeof value === "object" && value !== null) return JSON.stringify(value);
+	if (typeof value === "object" && value !== null) return JSON.stringify(readCopy(value));
 	return value;
 }
 

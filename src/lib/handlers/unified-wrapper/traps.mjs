@@ -5457,7 +5457,13 @@ export function TrapsLayer(Base) {
 							const wasData = hasOwn(wrapper, prop) && "value" in Reflect.getOwnPropertyDescriptor(wrapper, prop);
 							const wasWritable = wasData && reportsWritable(wrapper, prop);
 							if (bindsTarget) Reflect.defineProperty(target, prop, shellDescriptor);
-							if (!Reflect.defineProperty(wrapper, prop, descriptor)) return false;
+							// A data member fixed writable takes later writes on the node's store, which the set trap makes there.
+							const fixesWritable =
+								descriptor.configurable === false &&
+								!("get" in descriptor) &&
+								!("set" in descriptor) &&
+								("writable" in descriptor ? descriptor.writable === true : wasWritable);
+							if (!Reflect.defineProperty(wrapper, prop, fixesWritable ? { __proto__: null, ...descriptor, writable: true } : descriptor)) return false;
 							// A deletion of the member queued for the load is behind this definition, which lands
 							// at once: the member ends as the defined one, as on the plain object (#653), and — a
 							// deletion having come before it — lists where the definition put it (#1249 review).
