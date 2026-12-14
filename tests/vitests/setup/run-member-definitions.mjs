@@ -22,7 +22,7 @@
  * before the run, the host through `api` inside the run, and a node the host kept from before the run. The runs are a
  * full run with no tree of its own, one that mounts a module before the steps, one that mounts it after the member is
  * defined, and a run inside another. A partial run and a call outside any run are the controls: the instance takes the
- * steps, as the plain twin does. After a full run the instance holds what it held before.
+ * steps, as the plain twin does. After a full run the instance holds what it held before, except for the host's own writes through `api`, which reach it (#1111).
  * @module tests/vitests/setup/run-member-definitions
  */
 
@@ -213,7 +213,9 @@ export function describeScenarios(title, scenarios, configs = CONFIGS) {
 									);
 								});
 								expect(result, JSON.stringify(result)).toEqual(expected);
-								if (runKind === "outside" || runKind === "partial") {
+								// The host's writes through `api` reach the instance in a full run too (#1111), as they do in a partial run and outside
+								// any run: the instance takes the steps as the plain twin does.
+								if (runKind === "outside" || runKind === "partial" || kind === "host" || kind === "held") {
 									// The instance took the steps, as the plain value did.
 									const instance = directWriter((name) => targetOf(api, name));
 									for (const key of scenario.keys?.(target) ?? [target.key])
