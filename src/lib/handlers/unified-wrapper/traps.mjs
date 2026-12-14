@@ -5393,6 +5393,16 @@ export function TrapsLayer(Base) {
 										configurable: member.configurable,
 										...descriptor
 									};
+								} else if (member && ("get" in member || "set" in member)) {
+									// An accessor as the node holds it keeps its halves and its enumerability as the caller fixes
+									// it: the definition names none of them, so they come from the member (#1379).
+									shellDescriptor = {
+										__proto__: null,
+										get: member.get,
+										set: member.set,
+										enumerable: member.enumerable,
+										...descriptor
+									};
 								}
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same

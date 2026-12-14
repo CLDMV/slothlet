@@ -5280,7 +5280,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
 			if (have !== undefined && !have.configurable) return;
 			const enumerable = "enumerable" in descriptor ? descriptor.enumerable === true : (before?.enumerable ?? false);
-			if ("get" in descriptor || "set" in descriptor) {
+			// A partial definition fixing an accessor keeps the accessor: the halves it names are the caller's, the rest is
+			// the member's (#1379).
+			const accessor =
+				"get" in descriptor ||
+				"set" in descriptor ||
+				(before !== undefined &&
+					("get" in before || "set" in before) &&
+					!("get" in descriptor) &&
+					!("set" in descriptor) &&
+					!("value" in descriptor));
+			if (accessor) {
 				Reflect.defineProperty(shell, prop, {
 					__proto__: null,
 					get: descriptor.get ?? before?.get,
@@ -5408,7 +5418,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {*} payload - The value or descriptor.
 		 * @returns {boolean} Whether it was made.
 		 */
-		const change = (op, prop, payload) => {
+		const change = (op, prop, payload, before = undefined) => {
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)
@@ -5458,7 +5468,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// The content the view reads closed it (see closed): the change is made as it is while the view is open —
 					// decided by the node, kept by the run — and brought onto the shell, whose members the view answers now
 					// (#1166).
-					const made = makeChange(op, prop, payload);
+					const made = makeChange(op, prop, payload, false, before);
 					if (made) syncClosedChange(op, prop);
 					return made;
 				}
@@ -5476,7 +5486,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				return done;
 			}
-			return makeChange(op, prop, payload, instanceMade);
+			return makeChange(op, prop, payload, instanceMade, before);
 		};
 		/**
 		 * Make a change through a view that answers open, or one the content's closing closed (see `change`): on the node,
@@ -5486,7 +5496,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {*} payload - The value or descriptor.
 		 * @returns {boolean} Whether it was made.
 		 */
-		const makeChange = (op, prop, payload, instanceMade = false) => {
+		const makeChange = (op, prop, payload, instanceMade = false, before = undefined) => {
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)
@@ -5514,6 +5524,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (typeof accessor.set !== "function") return false;
 					mayWriteSetter(prop, payload);
 					runViewAccessor(accessor, accessor.set, view, [payload]);
+					return true;
+				}
+				// A member the run itself defined as an accessor takes the write through the setter it holds: its getter
+				// runs live for the run's reads, so its setter runs for the run's writes (#1379).
+				const entry = own(prop);
+				if (entry !== undefined && entry.op === "define" && !("value" in entry.descriptor)) {
+					if (typeof entry.descriptor.set !== "function") return false;
+					Reflect.apply(entry.descriptor.set, view, [payload]);
 					return true;
 				}
 			}
@@ -5608,13 +5626,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				);
 			}
 			if (op === "define" && !atInstanceRoot && payload !== null && typeof payload === "object" && payload.configurable === false) {
+				// A partial definition fixing a member keeps the member as it is (#1379): an accessor the view showed keeps
+				// its halves and its enumerability, as the node's own definition of one does (#603 review).
+				const given =
+					before !== undefined &&
+					("get" in before || "set" in before) &&
+					!("get" in payload) &&
+					!("set" in payload) &&
+					!("value" in payload)
+						? { __proto__: null, ...before, ...payload }
+						: payload;
 				return runWrite(
 					node,
 					prop,
 					(made) =>
 						sink(made.op === "define" ? { ...made, descriptor: { __proto__: null, ...made.descriptor, configurable: false } } : made),
 					// An array's `length` is fixed already and cannot be made configurable for the node: it takes the definition as written.
-					() => Reflect.defineProperty(real, prop, { __proto__: null, ...payload, configurable: arrayView && prop === "length" ? false : true })
+					() => Reflect.defineProperty(real, prop, { __proto__: null, ...given, configurable: arrayView && prop === "length" ? false : true })
 				);
 			}
 			return runWrite(node, prop, sink, () => apply(real));
@@ -6207,7 +6235,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// value that stands for what it holds is answered by the first block above.
 							const fixing = descriptor !== null && typeof descriptor === "object" && descriptor.configurable === false && !closed();
 							const before = fixing ? shownBefore(prop) : undefined;
-							const made = change("define", prop, closed() ? descriptor : completeDefinition(prop, descriptor));
+							const made = change("define", prop, closed() ? descriptor : completeDefinition(prop, descriptor), before);
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
 							if (made && fixing) fixOnShell(prop, descriptor, before);
