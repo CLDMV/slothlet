@@ -258,6 +258,38 @@ const runShared = {
 };
 
 /**
+ * A definition completed from the member it is made on, as the language applies it (ValidateAndApplyPropertyDescriptor): what the
+ * definition leaves out is what the member had, a member that changes kind keeps only its `enumerable` and `configurable`, and a
+ * member that is new takes `false` (or `undefined`) for what is left out.
+ * @param {object|undefined} before - The member as the view showed it before the definition; undefined for a new member.
+ * @param {object} given - The definition as it was written.
+ * @returns {object} The complete definition.
+ * @private
+ */
+function mergeDefinition(before, given) {
+	if (given === null || typeof given !== "object") return given;
+	const givenAccessor = "get" in given || "set" in given;
+	const givenData = "value" in given || "writable" in given;
+	// Both is a definition the language refuses: it is kept as written, and refused as it is.
+	if (givenAccessor && givenData) return given;
+	const exists = before !== undefined && before !== null;
+	const beforeAccessor = exists && !("value" in before);
+	const merged = { __proto__: null };
+	merged.enumerable = "enumerable" in given ? given.enumerable === true : exists && before.enumerable === true;
+	merged.configurable = "configurable" in given ? given.configurable === true : exists && before.configurable === true;
+	if (givenAccessor || (!givenData && beforeAccessor)) {
+		const keeps = beforeAccessor && !givenData;
+		merged.get = "get" in given ? given.get : keeps ? before.get : undefined;
+		merged.set = "set" in given ? given.set : keeps ? before.set : undefined;
+	} else {
+		const keeps = exists && !beforeAccessor;
+		merged.value = "value" in given ? given.value : keeps ? before.value : undefined;
+		merged.writable = "writable" in given ? given.writable === true : keeps && before.writable === true;
+	}
+	return merged;
+}
+
+/**
  * Make a change through a node of the api for a full-isolation run's `self`: the node's own trap decides it, and a
  * change it lets through is handed to `sink` instead of being made on the node.
  * @param {object} node - The wrapper (or bound api) whose trap the change reaches.
@@ -5279,34 +5311,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const fixOnShell = (prop, descriptor, before) => {
 			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
 			if (have !== undefined && !have.configurable) return;
-			const enumerable = "enumerable" in descriptor ? descriptor.enumerable === true : (before?.enumerable ?? false);
-			// A partial definition fixing an accessor keeps the accessor: the halves it names are the caller's, the rest is
-			// the member's (#1379).
-			const accessor =
-				"get" in descriptor ||
-				"set" in descriptor ||
-				(before !== undefined &&
-					("get" in before || "set" in before) &&
-					!("get" in descriptor) &&
-					!("set" in descriptor) &&
-					!("value" in descriptor));
-			if (accessor) {
+			// What the member is once the definition is made, as the language makes it (#1379): an accessor keeps the halves
+			// the definition leaves out, and one turned into data takes `writable: false` unless the definition says otherwise.
+			const merged = mergeDefinition(before, descriptor);
+			if ("get" in merged || "set" in merged) {
 				Reflect.defineProperty(shell, prop, {
 					__proto__: null,
-					get: descriptor.get ?? before?.get,
-					set: descriptor.set ?? before?.set,
-					enumerable,
+					get: merged.get,
+					set: merged.set,
+					enumerable: merged.enumerable === true,
 					configurable: false
 				});
 				return;
 			}
-			const writable =
-				"writable" in descriptor ? descriptor.writable === true : before !== undefined && "value" in before && before.writable === true;
 			Reflect.defineProperty(shell, prop, {
 				__proto__: null,
-				value: "value" in descriptor ? readMember(prop, view) : before?.value,
-				writable,
-				enumerable,
+				// A value the definition names is the one the shell holds: the engine checks the definition against the target.
+				value: "value" in descriptor ? descriptor.value : merged.value,
+				writable: merged.writable === true,
+				enumerable: merged.enumerable === true,
 				configurable: false
 			});
 		};
@@ -5535,12 +5558,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
-			// A definition holding the view of a node the run reads keeps the view: the node's own trap stores what the view stands
-			// for, which leaves out what the run wrote below it.
-			if (op === "define" && payload !== null && typeof payload === "object" && "value" in payload && WeakMapMethods.has(RUN_OF_VIEW, payload.value)) {
+			// A definition is kept whole: completed from the member as the view showed it before, so every later reader of the run's
+			// record sees what the member is, not the partial the caller wrote (#1379).
+			if (op === "define" && payload !== null && typeof payload === "object" && !closed()) {
 				const plain = sink;
-				sink = (made) =>
-					plain(made.op === "define" ? { ...made, descriptor: { __proto__: null, ...made.descriptor, value: payload.value } } : made);
+				sink = (made) => plain(made.op === "define" ? { ...made, descriptor: mergeDefinition(shownBefore(prop), made.descriptor) } : made);
 			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
@@ -5626,14 +5648,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (op === "define" && !atInstanceRoot && payload !== null && typeof payload === "object" && payload.configurable === false) {
 				// A partial definition fixing a member keeps the member as it is (#1379): an accessor the view showed keeps
 				// its halves and its enumerability, as the node's own definition of one does (#603 review).
-				const given =
-					before !== undefined &&
-					("get" in before || "set" in before) &&
-					!("get" in payload) &&
-					!("set" in payload) &&
-					!("value" in payload)
-						? { __proto__: null, ...before, ...payload }
-						: payload;
+				const given = before !== undefined && ("get" in before || "set" in before) ? mergeDefinition(before, payload) : payload;
 				return runWrite(
 					node,
 					prop,
@@ -6118,6 +6133,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						__proto__: null,
 						...callTraps,
 						get(_t, prop, receiver) {
+							// A member the run fixed answers as the shell holds it, the target the proxy's invariants are checked against: a
+							// read-only data member its value, an accessor with no getter undefined.
+							if (!closed()) {
+								const fixed = Reflect.getOwnPropertyDescriptor(shell, prop);
+								if (fixed !== undefined && !fixed.configurable) {
+									if ("value" in fixed) {
+										if (!fixed.writable) return fixed.value;
+									} else if (fixed.get === undefined) return undefined;
+								}
+							}
 							if (closed()) {
 								// The closing dropped the framework's own inspect member (see dropInspectKey), so a direct read of
 								// the key answers as the plain value does: undefined when the value holds none, its own hook when
@@ -6240,6 +6265,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							return made;
 						},
 						deleteProperty(_t, prop) {
+							// A member the run fixed is not deleted, as on an object: the refusal changes nothing, so the member reads as it did.
+							if (!closed()) {
+								const held = Reflect.getOwnPropertyDescriptor(shell, prop);
+								const entry = own(prop);
+								if (
+									(held !== undefined && !held.configurable) ||
+									(entry !== undefined && entry.op === "define" && entry.descriptor.configurable === false)
+								)
+									return false;
+							}
 							return change("delete", prop, undefined);
 						},
 						has(_t, prop) {
