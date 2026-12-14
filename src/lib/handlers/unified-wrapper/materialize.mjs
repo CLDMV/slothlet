@@ -1214,12 +1214,18 @@ export function MaterializeLayer(Base) {
 					wrapper.___holdsModuleProxy() &&
 					!ArrayMethods.some(Objects.keys(wrapper), (key) => {
 						if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) return false;
-						const held = resolveWrapper(wrapper[key]);
-						// A member another module owns (a mount) or one assigned onto the node after the build is not one the Proxy
-						// reports: it is part of what serializes. One adopted from the Proxy's own target is not.
-						return (
-							held !== null &&
-							(held.____slothletInternal.moduleID !== wrapper.____slothletInternal.moduleID || held.____slothletInternal.assignedData === true)
+						// A member is the Proxy's own only when it was recorded as adopted from the Proxy's target (a node made for what the
+						// Proxy answered, see recordProxyAdopted) and it still holds that value. Any other member (a mount, an assigned value of any kind, a defined property or accessor, a sibling
+						// file's or named export's member) is part of what serializes. The descriptor is read, never the member, so an
+						// accessor does not run before the call check.
+						const adopted = wrapper.____slothletInternal.proxyAdopted;
+						const descriptor = Reflect.getOwnPropertyDescriptor(wrapper, key);
+						return !(
+							adopted instanceof Map &&
+							MapMethods.has(adopted, key) &&
+							descriptor !== undefined &&
+							"value" in descriptor &&
+							descriptor.value === MapMethods.get(adopted, key)
 						);
 					})
 				)

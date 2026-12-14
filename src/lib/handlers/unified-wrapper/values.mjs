@@ -4282,8 +4282,9 @@ export function ValuesLayer(Base) {
 				let listed;
 				try {
 					listed = Reflect.ownKeys(node);
-				} catch (error) {
-					if (!(error instanceof SlothletError) || error.code !== "PERMISSION_DENIED") throw error;
+				} catch (___error) {
+					// Inspecting never throws for a listing it cannot make: plain `util.inspect` does not run a Proxy's traps at all, so a
+					// refusal, or an error the module's own trap throws, leaves the node's members unshown and the holder shown.
 					return shown;
 				}
 				for (let ofIndex = 0, ofList = listed; ofIndex < ofList.length; ofIndex++) {

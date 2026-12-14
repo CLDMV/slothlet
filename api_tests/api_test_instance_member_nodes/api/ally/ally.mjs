@@ -74,6 +74,22 @@ export async function assignAt(segments, name, value) {
 }
 
 /**
+ * Define a property on the node with `Object.defineProperty`.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} name - The property's name.
+ * @param {PropertyDescriptor} descriptor - The descriptor.
+ * @returns {Promise<string>} `ok`, or the error's name.
+ */
+export async function defineAt(segments, name, descriptor) {
+	try {
+		Object.defineProperty(await at(segments), name, descriptor);
+		return "ok";
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
  * Mount a folder at an api path, as the module that owns the tree does.
  * @param {string} path - The api path.
  * @param {string} folder - The folder.

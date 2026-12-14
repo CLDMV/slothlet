@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
@@ -508,6 +509,20 @@ function holdsFixed(wrapper, target, prop) {
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
  *   {@link resolveEnforcedCaller}), for the reader reading now.
 /**
+ * Record a member node held on a wrapper because the value under it answered for the member: the serializer takes a module's
+ * own Proxy as it is only while every member the wrapper holds is one of these, with the node still held.
+ * @param {object} wrapperInternal - The wrapper's internal record.
+ * @param {string|symbol} prop - The member's name.
+ * @param {object} node - The node held for the member.
+ * @returns {void}
+ * @private
+ */
+function recordProxyAdopted(wrapperInternal, prop, node) {
+	if (!(wrapperInternal.proxyAdopted instanceof Map)) wrapperInternal.proxyAdopted = new Map();
+	MapMethods.set(wrapperInternal.proxyAdopted, prop, node);
+}
+
+/**
  * Read the member `key` of `node` for the walk of a serialized snapshot: the read the snapshot's own walk
  * would make when `JSON.stringify` reads the snapshot. One the reader may not make — a member the reader may
  * not read, or an accessor the reader may not run — is reported withheld, and the member is left out of the
@@ -521,7 +536,8 @@ function readNodeMember(node, key) {
 	try {
 		return { value: node[key], withheld: false };
 	} catch (error) {
-		if (error?.code === "PERMISSION_DENIED") return { value: undefined, withheld: true };
+		// Only the permission system's own refusal withholds a member; an error the module's getter throws is its own, as in plain JS.
+		if (error instanceof SlothletError && error.code === "PERMISSION_DENIED") return { value: undefined, withheld: true };
 		throw error;
 	}
 }
@@ -754,6 +770,7 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 			if (typeof underlyingDescriptor?.get === "function") return wrapped;
 			if (underlyingDescriptor !== undefined && "value" in underlyingDescriptor) {
 				Objects.defineProperty(wrapper, prop, { __proto__: null, value: wrapped, writable: false, enumerable: true, configurable: true });
+				recordProxyAdopted(wrapper.____slothletInternal, prop, wrapped);
 				return wrapped;
 			}
 			return keepInheritedMemberNode(wrapper, prop, value, wrapped);
@@ -2820,14 +2837,15 @@ export function TrapsLayer(Base) {
 							// Serializing a module's own Proxy lists and reads its members, which runs its traps as that module: it is
 							// refused to a caller that may not call the node, as listing it is (#632), in lazy mode as in eager. A
 							// function serializes to nothing, so a callable one is refused where its keys are listed, not here.
-							if (typeof wrapperInternal.impl !== "function" && wrapper.___holdsModuleProxy()) wrapper.___checkProxyRead(PROXY_TRAP_PROBE, kept);
+							if (typeof wrapperInternal.impl !== "function" && wrapper.___holdsModuleProxy())
+								wrapper.___checkProxyRead(PROXY_TRAP_PROBE, kept);
 							// A getter is read through its node as whoever serializes now; one that reader may not run is left out,
 							// as a member the reader may not read is.
 							const readMember = (holder, key) => {
 								try {
 									return { value: holder.___createProxy()[key] };
 								} catch (error) {
-									if (error?.code === "PERMISSION_DENIED") return { withheld: true };
+									if (error instanceof SlothletError && error.code === "PERMISSION_DENIED") return { withheld: true };
 									throw error;
 								}
 							};
@@ -3242,6 +3260,7 @@ export function TrapsLayer(Base) {
 					// plain JavaScript, so a member it reads stays live (#590).
 					if (wrapped && isInherited) return keepInheritedMemberNode(wrapper, prop, value, wrapped);
 					if (wrapped && typeof Objects.getOwnPropertyDescriptor(currentImpl, prop)?.get === "function") return wrapped;
+					if (wrapped) recordProxyAdopted(wrapperInternal, prop, wrapped);
 					/* v8 ignore start */
 					if (wrapped) {
 						Objects.defineProperty(wrapper, prop, {
