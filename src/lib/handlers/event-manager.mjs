@@ -65,6 +65,7 @@ import {
 	mapFrom,
 	mapList,
 	MapMethods,
+	Number,
 	Numbers,
 	Objects,
 	PrototypeFunctions,
@@ -757,11 +758,14 @@ export class EventManager extends ComponentBase {
 	 * reloaded module registers its listeners again and, in the same order, gets the same ids — which
 	 * is what lets a strategy-held envelope reach them.
 	 * @param {string} moduleID - The reloaded module's id.
+	 * @param {Set<string>|null} [files=null] - The files a reload of a path runs again (#1449): only the subscriptions made
+	 *   by code of those files are dropped, since the module's other files do not run again to register them. Null drops
+	 *   every one of the module's.
 	 * @returns {void}
 	 * @internal
 	 */
-	onModuleReloaded(moduleID) {
-		this.#dropOwner(moduleID);
+	onModuleReloaded(moduleID, files = null) {
+		this.#dropOwner(moduleID, files);
 	}
 
 	/**
@@ -770,7 +774,7 @@ export class EventManager extends ComponentBase {
 	 * @returns {void}
 	 * @private
 	 */
-	#dropOwner(moduleID) {
+	#dropOwner(moduleID, files = null) {
 		const ownerID = splitText(String(moduleID), MODULE_ID_SEPARATOR)[0];
 		for (let ofIndex = 0, ofList = mapEntriesToArray(this.#subscribers); ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
@@ -778,10 +782,31 @@ export class EventManager extends ComponentBase {
 				set = ofEntry[1];
 			for (let ofIndex = 0, ofList = setToArray(set); ofIndex < ofList.length; ofIndex++) {
 				const sub = ofList[ofIndex];
-				if (sub.ownerID === ownerID) this.#removeSub(event, sub);
+				if (sub.ownerID !== ownerID) continue;
+				if (files !== null && !SetMethods.has(files, sub.ownerWrapper?.____slothletInternal?.filePath)) continue;
+				this.#removeSub(event, sub);
 			}
 		}
-		MapMethods.delete(this.#ordinals, ownerID);
+		if (files === null) {
+			MapMethods.delete(this.#ordinals, ownerID);
+			return;
+		}
+		// What stays keeps its ids: the next listener the owner registers for an event takes the number after the highest
+		// one still held, so the ones the files register again never take an id a kept listener holds.
+		const perEvent = MapMethods.get(this.#ordinals, ownerID);
+		if (!perEvent) return;
+		for (let ofIndex = 0, ofList = mapEntriesToArray(perEvent); ofIndex < ofList.length; ofIndex++) {
+			const event = ofList[ofIndex][0];
+			let next = 0;
+			for (const sub of setValues(MapMethods.get(this.#subscribers, event) ?? new Set())) {
+				if (sub.ownerID !== ownerID) continue;
+				const parts = splitText(sub.id, ":");
+				const tail = parts[parts.length - 1];
+				if (String(Number(tail)) === tail && Number(tail) + 1 > next) next = Number(tail) + 1;
+			}
+			if (next === 0) MapMethods.delete(perEvent, event);
+			else MapMethods.set(perEvent, event, next);
+		}
 	}
 
 	/**

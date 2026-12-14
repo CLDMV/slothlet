@@ -616,7 +616,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 			expect(await settled(api.holder.deep.cfg.getterOnly)).toBe("ok");
 		});
 
-		it.each([["race.b"], ["race.a"], ["race"]])(
+		it.each([["race.a"], ["race"]])(
 			"are dropped when the module is reloaded while the load making them runs (reload %s)",
 			async (reloadPath) => {
 				const gate = Symbol.for("slothlet.test.i653.raceGate");
@@ -640,6 +640,28 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 				expect(await settled(api.race.a.x.getterOnly)).toBe("ok");
 			}
 		);
+
+		it("is kept when only a sibling is reloaded while the load making them runs (reload race.b)", async () => {
+			const gate = Symbol.for("slothlet.test.i653.raceGate");
+			let open;
+			globalThis[gate] = new Promise((resolve) => {
+				open = resolve;
+			});
+			try {
+				await load("lazy");
+				await api.slothlet.api.add("race", path.join(FIXTURE, "race"), { id: "race" });
+				await api.race;
+				api.race.a.x.getterOnly.g = 2;
+				const reloaded = api.slothlet.api.reload("race.b");
+				open();
+				await reloaded;
+			} finally {
+				open();
+				delete globalThis[gate];
+			}
+			// `race.b` is rebuilt on its own: the refusal queued on `race.a` is still `race.a`'s.
+			expect(await settled(api.race.a.x.getterOnly)).toBe("LAZY_WRITE_REFUSED");
+		});
 
 		it.each([["race.b"], ["race.a"], ["race"], [null]])(
 			"are dropped for a node further down a node reloaded away while it loaded (reload %s)",
