@@ -4276,8 +4276,17 @@ export function ValuesLayer(Base) {
 
 				const node = wrapper.____slothletInternal.proxy;
 				const shown = {};
-				// Every enumerable member, a symbol-keyed one included, as `util.inspect` shows an object's own (#971).
-				for (let ofIndex = 0, ofList = Reflect.ownKeys(node); ofIndex < ofList.length; ofIndex++) {
+				// Every enumerable member, a symbol-keyed one included, as `util.inspect` shows an object's own (#971). A node
+				// whose keys the reader may not list (a module's own Proxy it may not call) shows none, as a function shows its
+				// form alone, and the node holding it is shown all the same.
+				let listed;
+				try {
+					listed = Reflect.ownKeys(node);
+				} catch (error) {
+					if (error?.code !== "PERMISSION_DENIED") throw error;
+					return shown;
+				}
+				for (let ofIndex = 0, ofList = listed; ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					// A member listed that the caller may not read after all (one the module's Proxy among the value's prototypes
 					// answers, which reading runs as a call of the node) is left out as well.

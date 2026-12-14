@@ -32,6 +32,7 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
+import { inspect } from "node:util";
 import slothlet from "@cldmv/slothlet";
 import { makeK } from "../../../../api_tests/api_test_instance_member_nodes/lib/instance.mjs";
 
@@ -742,6 +743,7 @@ describe.each(CONFIGS)("serializing a node that holds a module's own Proxy ($mod
 		{ caller: "user.**", target: "outer.inner.**:call", effect: "deny" }
 	];
 
+	// The count holds for this fixture's shape (a Proxy member of a plain object export); it is not a claim about every shape.
 	it("leaves a Proxy member out for a reader that may not call it, and runs none of its traps", async () => {
 		const api = await boot(config, { policy: "allow", rules: DENY_PROXY });
 		// The first read loads the node (a load asks the module's own objects what they hold); the traps are counted on the next.
@@ -797,3 +799,112 @@ describe.each(CONFIGS)("serializing a node that holds a module's own Proxy ($mod
 		}
 	);
 });
+
+describe.each(CONFIGS)(
+	"a node holding a module's own Proxy serializes, lists and inspects as plain JavaScript does ($mode, $runtime)",
+	(config) => {
+		const deny = (target) => ({ caller: "user.**", target, effect: "deny" });
+		const denyCall = (path) => [deny(`${path}:call`), deny(`${path}.**:call`)];
+
+		/**
+		 * What each reader answers: the denied module, an allowed module and the host.
+		 * @param {object} api - The api.
+		 * @param {function(object, object): Promise<*>} ask - The question, given the reader's module (or null for the host) and the api.
+		 * @returns {Promise<{denied: *, allowed: *, host: *}>} The three answers.
+		 */
+		const readers = async (api, ask) => ({
+			denied: await ask(api.user, api),
+			allowed: await ask(api.ally, api),
+			host: await ask(null, api)
+		});
+
+		const hostJson = async (api, name) => JSON.stringify(await api[name]);
+
+		describe("a Proxy default with a named export, or beside a sibling file, keeps the node's own members (F1)", () => {
+			it.each([
+				["px", { a: 1, o: { b: 2 }, meta: { m: 1 } }],
+				["pxs", { a: 1, extra: { e: 2 } }]
+			])("%s serializes with its members, to every reader, with no rules", async (name, expected) => {
+				const api = await boot(config);
+				await api.ally;
+				const answers = await readers(api, async (module) => (module === null ? await hostJson(api, name) : await module.jsonAt([name])));
+				for (const [who, answer] of Object.entries(answers)) expect(JSON.parse(answer), `${name} ${who}`).toEqual(expected);
+				await api.slothlet.shutdown();
+			});
+
+			it.each(["px", "pxs"])("%s is refused to a reader that may not call it, and serializes for the others", async (name) => {
+				const api = await boot(config, { policy: "allow", rules: denyCall(name) });
+				await api.ally;
+				expect(await api.user.jsonAt([name])).toEqual("SlothletError");
+				expect(JSON.parse(await api.ally.jsonAt([name]))).toEqual(JSON.parse(await hostJson(api, name)));
+				expect(Object.keys(JSON.parse(await api.ally.jsonAt([name]))).length).toBeGreaterThan(1);
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("a listing and an inspection answer an allowed reader as the twin does while a deny is set for someone else (F2)", () => {
+			const twinData = { inner: new Proxy({ str: "S", box: { s: "B" }, g: 1 }, {}) };
+
+			it("lists the Proxy member's keys in the target's order", async () => {
+				const api = await boot(config, { policy: "allow", rules: denyCall("data.inner") });
+				await api.ally;
+				const expected = Object.keys(twinData.inner);
+				expect(await api.ally.keysAt(["data"], "inner")).toEqual(expected);
+				expect(Object.keys((await api.data).inner)).toEqual(expected);
+				await api.slothlet.shutdown();
+			});
+
+			it("inspects the frozen object for a reader denied it without refusing, and for the others", async () => {
+				const api = await boot(config, { policy: "allow", rules: [deny("frz.**")] });
+				await api.ally;
+				expect(await api.user.inspectAt(["frz"])).not.toEqual("SlothletError");
+				expect(await api.ally.inspectAt(["frz"])).toContain("s: 1");
+				expect(inspect(await api.frz)).toContain("s: 1");
+				await api.slothlet.shutdown();
+			});
+
+			// Older than the Proxy checks: a node prints a nested Proxy member of its own form, where plain JavaScript prints
+			// `Proxy(...)` around it, and a frozen object's own Proxy wrapper sits on the wrong object. The same text is on `next`.
+			it.fails("inspects the frozen object as the twin does, for an allowed reader and the host (#1541)", async () => {
+				const api = await boot(config, { policy: "allow", rules: [deny("frz.**")] });
+				await api.ally;
+				const twin = inspect(Object.freeze({ s: 1, o: new Proxy({ t: 2 }, {}) }));
+				expect(await api.ally.inspectAt(["frz"])).toEqual(twin);
+				expect(inspect(await api.frz)).toEqual(twin);
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("inspecting a parent does not refuse a reader with a call deny on one Proxy member (F3)", () => {
+			it("shows the plain member to the denied reader, and does not refuse it", async () => {
+				const api = await boot(config, { policy: "allow", rules: denyCall("parent.callp") });
+				await api.ally;
+				const denied = await api.user.inspectAt(["parent"]);
+				expect(denied).not.toEqual("SlothletError");
+				expect(denied).toContain("plain: 1");
+				expect(await api.ally.inspectAt(["parent"])).toContain("plain: 1");
+				expect(inspect(await api.parent)).toContain("plain: 1");
+				await api.slothlet.shutdown();
+			});
+
+			// Older than the Proxy checks, and the same text is on `next`: the Proxy function member prints in its own form, where
+			// plain JavaScript prints `Proxy([Function: callp])`, and the host's print loses the function's name.
+			it.fails("inspects the parent as the twin does, for an allowed reader and the host (#1541)", async () => {
+				const api = await boot(config, { policy: "allow", rules: denyCall("parent.callp") });
+				await api.ally;
+				const twin = inspect({ callp: new Proxy(function callp() {}, {}), plain: 1 });
+				expect(await api.ally.inspectAt(["parent"])).toEqual(twin);
+				expect(inspect(await api.parent)).toEqual(twin);
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("a getter read through an object that inherits from the node runs on that object (#1278)", () => {
+			it("answers the shadowing field, as plain JavaScript does", async () => {
+				const api = await boot(config);
+				expect(await api.user.receiverAt(["rcv"])).toEqual(2);
+				await api.slothlet.shutdown();
+			});
+		});
+	}
+);

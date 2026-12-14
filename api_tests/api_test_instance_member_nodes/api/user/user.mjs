@@ -214,6 +214,49 @@ export async function jsonAt(segments) {
 }
 
 /**
+ * Inspect the node as a module that prints it does.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<string>} The inspection, or the error's name.
+ */
+export async function inspectAt(segments) {
+	try {
+		return inspect(await at(segments));
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * The keys of the node, or of one of its members.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} [member] - The member to list instead.
+ * @returns {Promise<Array<string>|string>} The keys, or the error's name.
+ */
+export async function keysAt(segments, member) {
+	try {
+		const node = await at(segments);
+		return Object.keys(member === undefined ? node : node[member]);
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * Read a getter through an object that inherits from the node and shadows a field the getter reads.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<*>} What the getter answers, or the error's name.
+ */
+export async function receiverAt(segments) {
+	try {
+		const child = Object.create(await at(segments));
+		child.x = 2;
+		return child.g;
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
  * List the node the plain routes do.
  * @param {Array<string>} segments - The node's path.
  * @returns {Promise<*>} The names the spread lists, sorted, or the error's name — the listing is answered

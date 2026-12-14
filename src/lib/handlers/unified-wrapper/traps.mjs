@@ -536,7 +536,7 @@ function readNodeMember(node, key) {
  */
 function isFileExport(internal) {
 	const exportPath = internal.exportPath;
-	return !Arrays.isArray(exportPath) || exportPath.length <= (exportPath[0] === "default" ? 1 : 0) || exportPath.length === 0;
+	return !Arrays.isArray(exportPath) || exportPath.length <= (exportPath[0] === "default" ? 1 : 0);
 }
 
 /**
@@ -610,8 +610,6 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 			own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
 		} else {
 			const read = readNodeMember(node, key);
-			// Walking a module's own Proxy lists and reads its members, which runs its traps as that module: a member that is one
-			// is left out for a reader that may not call its node, as it is when it is serialized or listed itself (#632).
 			if (read.withheld) delete own()[key];
 			else {
 				const redacted = redactSerialized(wrapper, value, targetPath, read.value, seen, callerOverride, kept);
@@ -4790,7 +4788,9 @@ export function TrapsLayer(Base) {
 					// A class instance the node holds as it is keeps its members in the order they were made, the ones written
 					// or defined through the node included (they land on it): it is listed first, as the instance lists itself
 					// (#971). The wrapper holds no member of its own there but what was written through the node.
-					const instanceFirst = definesOnInstance(wrapper) || liveView;
+					// A module's own Proxy lists its keys in the order its traps give them, as a class instance does: the node's
+					// own members come after.
+					const instanceFirst = definesOnInstance(wrapper) || liveView || wrapper.___holdsModuleProxy();
 					if (!instanceFirst) addWrapperKeys();
 
 					// Add impl keys

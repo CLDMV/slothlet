@@ -1202,7 +1202,12 @@ export function MaterializeLayer(Base) {
 				// A module's own Proxy is handed over as it is: rebuilding it from its members would ask its traps (its keys and each
 				// descriptor) before the serializer knows whether the reader may call its node, and a reader that may not is refused
 				// or has it left out, by the checks that follow, without any of its code having run (#632).
-				if (readMember && wrapper.___holdsModuleProxy()) return impl;
+				// A member of what a file exports (a Proxy a plain object holds) is handed over as it is. What a file exports itself,
+				// a Proxy default with a named export or beside a sibling file, is built as it was: the members the file adds are
+				// part of what serializes, and the serializer has already made the call check for the Proxy before it asks.
+				const exportPath = wrapper.____slothletInternal.exportPath;
+				const isMemberOfExport = Arrays.isArray(exportPath) && exportPath.length > (exportPath[0] === "default" ? 1 : 0);
+				if (readMember && isMemberOfExport && wrapper.___holdsModuleProxy()) return impl;
 
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.

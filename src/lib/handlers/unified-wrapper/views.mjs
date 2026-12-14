@@ -3568,7 +3568,16 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				if (error?.code !== "PERMISSION_DENIED") throw error;
 			}
 		}
-		for (let k = 0, childKeys = asKept(() => Reflect.ownKeys(shownChild)); k < childKeys.length; k++) {
+		// A node whose keys the reader may not list (a module's own Proxy it may not call) shows none, as a function shows its
+		// form alone: the inspection of what holds it goes on (#632).
+		let childKeys;
+		try {
+			childKeys = asKept(() => Reflect.ownKeys(shownChild));
+		} catch (error) {
+			if (error?.code !== "PERMISSION_DENIED") throw error;
+			childKeys = [];
+		}
+		for (let k = 0; k < childKeys.length; k++) {
 			const key = childKeys[k];
 			// A symbol member of the value's own is shown, as `util.inspect` shows one (#1166); any other symbol —
 			// the view's own inspect hook among them — is no member and stays out, and so do a function's own
