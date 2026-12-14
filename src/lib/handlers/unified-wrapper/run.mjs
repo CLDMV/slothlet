@@ -189,6 +189,7 @@ let trustedRootOwn,
 	STAND_IN_RECORDS,
 	RUN_INSTANCE_VIEWS,
 	runProxyView,
+	SERIALIZERS,
 	sameCrossing,
 	isHostRead,
 	HOST_FRONTS,
@@ -3934,17 +3935,21 @@ const HELD_NODES = new WeakMap();
  * @internal
  */
 function droppedContent(run, node, snap, depth = 0) {
-	const version = depth > 32 ? null : nodeVersion(node, snap);
+	// A dropped node nothing changed since the run started has no saved version: what it holds is what it held.
+	const saved = depth > 32 ? null : nodeVersion(node, snap);
+	const wrapper = nodeWrapperOf(node);
+	const version = depth > 32 || wrapper === null ? null : (saved ?? captureNode(wrapper));
 	if (version === null) return null;
+	const cacheKey = saved ?? wrapper;
 	let ofRun = WeakMapMethods.get(DROPPED_CONTENT, run);
 	if (ofRun === undefined) {
 		ofRun = new WeakMap();
 		WeakMapMethods.set(DROPPED_CONTENT, run, ofRun);
 	}
-	let made = WeakMapMethods.get(ofRun, version);
+	let made = WeakMapMethods.get(ofRun, cacheKey);
 	if (made !== undefined) return made;
 	made = {};
-	WeakMapMethods.set(ofRun, version, made);
+	WeakMapMethods.set(ofRun, cacheKey, made);
 	for (let index = 0, list = mapEntriesToArray(version.members); index < list.length; index++) {
 		const key = list[index][0];
 		const held = list[index][1];
@@ -4824,11 +4829,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const at = keyOf(concatLists(parts, [prop]));
 			let node = MapMethods.get(byPath, at);
 			if (node === undefined) {
-				node = parent.___createChildWrapper(prop, content);
-				if (node !== null && node !== undefined && atInstanceRoot) {
-					const made = resolveWrapper(node);
-					if (made !== null) made.____slothletInternal.apiPath = String(prop);
-				}
+				if (atInstanceRoot) {
+					// At the root the node is made as the root's own member: the dropped node stands in for the root while it is made, so
+					// its path (and the path of everything below it) starts at the member's name.
+					const internal = parent.____slothletInternal;
+					const path = internal.apiPath;
+					internal.apiPath = "";
+					try {
+						node = parent.___createChildWrapper(prop, content);
+					} finally {
+						internal.apiPath = path;
+					}
+				} else node = parent.___createChildWrapper(prop, content);
 				if (node !== null && node !== undefined) markHeldNode(resolveWrapper(node), 0);
 				MapMethods.set(byPath, at, node);
 			}
@@ -5137,6 +5149,29 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {*} The value.
 		 */
 		const readMember = (prop, receiver) => {
+			// The `toJSON` of a node made to stand for what the run held serializes for the reader the read is made for: left to
+			// read the live caller, it decides a member the reader may not read by whoever happens to be running.
+			if (prop === "toJSON" && real !== undefined && real !== null && nodeWrapperOf(real)?.____slothletInternal?.heldNode === true) {
+				const given = throughRunView(() => Reflect.get(real, prop));
+				const serialize = typeof given === "function" ? WeakMapMethods.get(SERIALIZERS, given) : undefined;
+				const reader = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper ?? null;
+				if (serialize !== undefined && reader !== null) {
+					const holder = nodeWrapperOf(real);
+					return (...args) =>
+						serialize(
+							[
+								{
+									currentWrapper: reader,
+									ceiling: null,
+									context: slothlet.contextManager?.tryGetContext?.(slothlet.instanceID)?.context ?? null
+								}
+							],
+							view,
+							{ wrapper: holder, reader },
+							args
+						);
+				}
+			}
 			// A read through a stand-in for a node not loaded yet waits for the node to load, then is made again through the
 			// run's views, so it reads the node as of the run's start, as a read made after the load does.
 			// A lazy node not loaded yet reached through a stand-in's load is the same: awaiting it loads it, and its settled value is
@@ -7218,6 +7253,7 @@ export function RunLayer(Base) {
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					RUN_INSTANCE_VIEWS = methods.membrane.RUN_INSTANCE_VIEWS;
 					runProxyView = methods.membrane.runProxyView;
+					SERIALIZERS = methods.views.SERIALIZERS;
 					sameCrossing = methods.membrane.sameCrossing;
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
