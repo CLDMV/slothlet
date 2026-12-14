@@ -1199,6 +1199,11 @@ export function MaterializeLayer(Base) {
 				// For functions, keepImplProperties=true means ____impl is intact - return as-is
 				if (typeof impl === "function") return impl;
 
+				// A module's own Proxy is handed over as it is: rebuilding it from its members would ask its traps (its keys and each
+				// descriptor) before the serializer knows whether the reader may call its node, and a reader that may not is refused
+				// or has it left out, by the checks that follow, without any of its code having run (#632).
+				if (readMember && wrapper.___holdsModuleProxy()) return impl;
+
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.
 				if (isClassInstance(impl)) return impl;

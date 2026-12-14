@@ -527,6 +527,36 @@ function readNodeMember(node, key) {
 }
 
 /**
+ * Whether a node is what a file exports itself, and no member of an export: a member a node holds beside its value (a
+ * function a class instance carries, a field of a data object) is the value's own, where an export of the file is what a
+ * module made, which may be a Proxy whose traps are its code.
+ * @param {object} internal - The node's internal record.
+ * @returns {boolean} True for a file's own export.
+ * @private
+ */
+function isFileExport(internal) {
+	const exportPath = internal.exportPath;
+	return !Arrays.isArray(exportPath) || exportPath.length <= (exportPath[0] === "default" ? 1 : 0) || exportPath.length === 0;
+}
+
+/**
+ * Whether a member of a node's data is a Proxy a module made (the same test a read of the member makes: the Proxy itself, or the
+ * stand-in slothlet hands it out as, so a host that cannot tell a Proxy answers the same for both), whose node the reader may not call: walking it would run the
+ * module's traps for a reader that may not call it (#632). The call is decided at the member's own path, as a rule on it is.
+ * @param {object} wrapper - The node whose data is walked.
+ * @param {string} targetPath - The member's api path.
+ * @param {*} member - What the data holds at the key.
+ * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader to decide for, when it is not the one reading now.
+ * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
+ * @returns {boolean} True when the member is left out.
+ * @private
+ */
+function proxyMemberRefused(wrapper, targetPath, member, callerOverride, kept) {
+	if (member === null || typeof member !== "object" || !(isModuleProxy(member) || isModuleStandIn(member))) return false;
+	return !readGateDecision(wrapper, targetPath, callerOverride, kept, null, null, "call").allowed;
+}
+
+/**
  * `toJSON` reconstructs the underlying data directly from the impl tree, so it bypasses the
  * proxy traps entirely — without this, `JSON.stringify(namespace)` would hand a gated caller
  * every terminal value beneath a namespace it cannot read. The snapshot shares the module's own objects, so
@@ -565,6 +595,10 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 		// rule beneath it may still let part of it through.
 		if ((isTerminalData(value) || Arrays.isArray(value)) && !readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
 			delete own()[key];
+		} else if (proxyMemberRefused(wrapper, targetPath, value, callerOverride, kept)) {
+			// A module's own Proxy the reader may not call is left out before anything of it is read: reading it runs its
+			// traps as that module (#632).
+			delete own()[key];
 		} else if (value !== null && typeof value === "object" && readsNothingBeneath(wrapper, targetPath, callerOverride, kept, null, value)) {
 			// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
 			delete own()[key];
@@ -576,6 +610,8 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 			own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
 		} else {
 			const read = readNodeMember(node, key);
+			// Walking a module's own Proxy lists and reads its members, which runs its traps as that module: a member that is one
+			// is left out for a reader that may not call its node, as it is when it is serialized or listed itself (#632).
 			if (read.withheld) delete own()[key];
 			else {
 				const redacted = redactSerialized(wrapper, value, targetPath, read.value, seen, callerOverride, kept);
@@ -2758,6 +2794,9 @@ export function TrapsLayer(Base) {
 					}
 					if (prop === "toJSON" && !memberShadowsWrapperProp) {
 						// Called by JSON.stringify / util.inspect / pretty-format during serialization.
+						// Reading `toJSON` off a module's own Proxy runs its get trap, so it is checked as a call of the node (#632), in
+						// lazy mode as in eager, a callable Proxy included.
+						if (isFileExport(wrapperInternal) && wrapper.___holdsModuleProxy()) wrapper.___checkProxyRead("toJSON", kept);
 						// Delegate to a user-defined impl.toJSON when present; otherwise serialize as the
 						// faithful underlying data (reconstructed from the wrapper tree, arrays preserved) so
 						// the wrapper is opaque to the outside — JSON.stringify(wrapper) yields the real value,

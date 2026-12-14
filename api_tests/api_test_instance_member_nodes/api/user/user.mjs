@@ -201,6 +201,19 @@ export async function primitiveAt(segments) {
 }
 
 /**
+ * Serialize the node to JSON as a module that prints it does.
+ * @param {Array<string>} segments - The node's path.
+ * @returns {Promise<*>} The JSON text, `undefined` for a value with none, or the error's name.
+ */
+export async function jsonAt(segments) {
+	try {
+		return JSON.stringify(await at(segments));
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
  * List the node the plain routes do.
  * @param {Array<string>} segments - The node's path.
  * @returns {Promise<*>} The names the spread lists, sorted, or the error's name — the listing is answered

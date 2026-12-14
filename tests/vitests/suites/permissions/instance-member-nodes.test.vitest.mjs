@@ -735,3 +735,65 @@ describe.each(CONFIGS)("a module's own Proxy over a function, and its conversion
 		await api.slothlet.shutdown();
 	});
 });
+
+describe.each(CONFIGS)("serializing a node that holds a module's own Proxy ($mode, $runtime)", (config) => {
+	const DENY_PROXY = [
+		{ caller: "user.**", target: "outer.inner:call", effect: "deny" },
+		{ caller: "user.**", target: "outer.inner.**:call", effect: "deny" }
+	];
+
+	it("leaves a Proxy member out for a reader that may not call it, and runs none of its traps", async () => {
+		const api = await boot(config, { policy: "allow", rules: DENY_PROXY });
+		// The first read loads the node (a load asks the module's own objects what they hold); the traps are counted on the next.
+		await api.user.jsonAt(["outer"]);
+		globalThis.__outerProxyRuns = 0;
+		expect(await api.user.jsonAt(["outer"])).toEqual('{"plain":1}');
+		expect(globalThis.__outerProxyRuns).toEqual(0);
+		await api.slothlet.shutdown();
+	});
+
+	// Building the node asks a module's own objects what they hold (the ownership index, adopting the members, the metadata and
+	// the thenable check), which runs the traps of a Proxy a plain object export holds, before any reader's rules are asked
+	// (#1526). The count includes that build, so this row fails until it is fixed, and the row above holds the serializer to none.
+	it.fails("runs none of a Proxy member's traps from the build to the first read (#1526)", async () => {
+		const api = await boot(config, { policy: "allow", rules: DENY_PROXY });
+		await api.user.jsonAt(["outer"]);
+		expect(globalThis.__outerProxyRuns).toEqual(0);
+		await api.slothlet.shutdown();
+	});
+
+	it("serializes the Proxy member for a reader that may call it, with no rules", async () => {
+		const api = await boot(config);
+		expect(JSON.parse(await api.user.jsonAt(["outer"]))).toEqual({ inner: { str: "S", box: { s: "B" } }, plain: 1 });
+		await api.slothlet.shutdown();
+	});
+
+	const DENY_BOTH = ["inner", "frozen"].flatMap((name) => [
+		{ caller: "user.**", target: `outer2.${name}:call`, effect: "deny" },
+		{ caller: "user.**", target: `outer2.${name}.**:call`, effect: "deny" }
+	]);
+
+	it("leaves a Proxy member and a frozen Proxy member out, and keeps a plain object member, under a call deny", async () => {
+		const api = await boot(config, { policy: "allow", rules: DENY_BOTH });
+		await api.user.jsonAt(["outer2"]);
+		globalThis.__outer2ProxyRuns = 0;
+		expect(await api.user.jsonAt(["outer2"])).toEqual('{"plainObj":{"a":1},"plain":1}');
+		expect(globalThis.__outer2ProxyRuns).toEqual(0);
+		await api.slothlet.shutdown();
+	});
+
+	it("serializes the plain, Proxy and frozen Proxy members with no rules", async () => {
+		const api = await boot(config);
+		expect(JSON.parse(await api.user.jsonAt(["outer2"]))).toEqual({ inner: { str: "S" }, frozen: { s: 1 }, plainObj: { a: 1 }, plain: 1 });
+		await api.slothlet.shutdown();
+	});
+
+	it.each(["folder", "folder alone", "every call", "locked"])(
+		"serializing a callable Proxy directly is refused, as listing it is, rules %s",
+		async (ruleName) => {
+			const api = await boot(config, shapes(["proxfn"])[ruleName]);
+			expect((await api.user.serializedAt(["proxfn"])).json).toEqual("SlothletError");
+			await api.slothlet.shutdown();
+		}
+	);
+});

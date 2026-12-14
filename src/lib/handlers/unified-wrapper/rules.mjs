@@ -3242,13 +3242,28 @@ export function RulesLayer(Base) {
 					return prototype === null ? undefined : Reflect.get(prototype, prop, outer ?? own);
 				}
 				const accessor = wrapper.___implAccessor(prop);
-				// A member the module's own Proxy answers is read through it (#1394). A Proxy further down the
-				// value's chain — one the module put on a class instance's prototype (#1445) — is not the node's
-				// own route: the read answers from the impl, walking the chain as plain JavaScript does.
-				if (accessor?.proxy)
-					return moduleProxyRoute(impl, prop) !== null
-						? wrapper.___runAccessor(() => (accessor.underlying ?? impl)[prop], undefined, [], true)
-						: wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+					// A member the module's own Proxy answers with an accessor of its own, or of what it stands for, runs
+					// that accessor, as the member read on the value itself runs it: checked as a call of the node (#597).
+					// The accessor is found behind the Proxy by descriptors alone, the way the walk on the value itself
+					// finds one, since a read is not a call and the call of what a data read hands out gates when it is made.
+					let holder = impl;
+					for (let depth = 0; holder !== null && holder !== undefined && holder !== Objects.prototype && depth < 64; depth++) {
+						const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
+						if (descriptor) {
+							if (typeof descriptor.get === "function") return wrapper.___runAccessor(descriptor.get, outer ?? impl, [], false);
+							break;
+						}
+						holder = Reflect.getPrototypeOf(holder);
+					}
+					return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+				}
+=======
+				if (accessor?.proxy) {
+					// A read of a member of a module's own Proxy runs its get trap, and nothing else of the module's: an accessor of
+					// its own, or of what it stands for, is run by that trap as the read of the value itself runs it. It is checked as
+					// a call of the node (#597); no descriptor is asked of the Proxy first, which would run another of its traps.
+					return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
+				}
 				if (accessor)
 					return typeof accessor.descriptor.get === "function"
 						? // What the getter answers is the member the node holds, as a data member is: handed out as the member
