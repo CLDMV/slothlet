@@ -2679,7 +2679,12 @@ export class LiveContextManager {
 			}
 		}
 		const store = instanceID === null ? undefined : MapMethods.get(this.instances, instanceID);
-		const family = store ? (store.parentInstanceID ?? store.instanceID) : (source?.family ?? null);
+		// A run that has returned has left the instances: the flow it ran in is its live instance's, which a pin made inside it
+		// names through the run's id as well as through the family it recorded.
+		const base = store || instanceID === null ? null : this.#removedRunBase(instanceID);
+		const family = store
+			? (store.parentInstanceID ?? store.instanceID)
+			: (source?.family ?? (base !== null && base !== instanceID ? this.#familyOf(base) : null));
 		if (family === null) return { owners, family, kept: true };
 		let answer;
 		this.#tellingScope = true;
