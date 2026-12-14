@@ -380,6 +380,10 @@ export class ApiCacheManager extends ComponentBase {
 		// A single-file add is rebuilt as the add built it: its folder, filtered to that one file, its exports at the
 		// mount path.
 		const file = entry.file ?? null;
+		// The rebuild's stamp is noted on the loader before it builds: a lazy file of the module that loads later imports
+		// under it, and a copy of a tree made in between loads it the same (#1302).
+		const stamp = Dates.now();
+		this.slothlet.processors?.loader?.noteReload?.(moduleID, stamp);
 		const freshApi = await this.slothlet.builders.builder.buildAPI({
 			dir: file ? file.dir : entry.folderPath,
 			// #471: the base entry of an instance with no base directory rebuilds to an empty root.
@@ -391,7 +395,7 @@ export class ApiCacheManager extends ComponentBase {
 			collisionMode: entry.collisionMode,
 			hidden: entry.hidden ?? null,
 			collisionContext: entry.endpoint === "." ? "initial" : "api",
-			cacheBust: Dates.now(),
+			cacheBust: stamp,
 			...(file ? { fileFilter: (fileName) => fileName === file.name, rootUnwrap: true } : {}),
 			// Synthetic / in-memory leaf (#117): re-build from the stored exports — there's no file
 			// to re-read. buildAPI ignores `dir` when syntheticExports is set; syntheticName mirrors

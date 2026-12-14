@@ -80,13 +80,10 @@ describe.each(lazyConfigs)("calls through stand-ins order as they were made > $n
 		});
 		const slow = api.slothlet.context.run({}, async () => api.alpha.hold(gate));
 		const quick = api.slothlet.context.run({}, async () => api.beta.ping());
-		const started = Date.now();
+		// The first call holds at its gate until the second run's call has answered: a call queued behind it would never answer.
 		await expect(quick).resolves.toBe("pong");
-		const waited = Date.now() - started;
 		release("done");
 		await expect(slow).resolves.toBe("done");
-		// The first call holds 1500 ms past its start; the second run's call must not wait for it to finish.
-		expect(waited).toBeLessThan(1000);
 	});
 
 	it("a call that rejects settles its own caller, and calls made after it still apply", async () => {

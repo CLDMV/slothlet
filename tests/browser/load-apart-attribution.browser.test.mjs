@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T10:35:52-08:00 (1796754952)
+ *	@Last modified time: 2026-12-12T11:00:35-08:00 (1797102035)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,17 +85,17 @@ describe("browser: attribution while a load runs apart", () => {
 		}
 	});
 
-	it("a call that resumes after its own await is refused as no one's while another node's load runs apart, and never as the load's definer", async () => {
+	it("a call that resumes after its own await is its module's while another node's load runs apart, and never the load's definer's", async () => {
 		const api = await boot();
 		try {
 			await api.vault;
 			const { read, load } = await during(api, () => api.x.direct());
 			const settled = await read;
-			// The field still names the load's flow when the call resumes, so the stack cannot say the code is `x`'s:
-			// the identity read is refused as no one's. Never the load's definer's, whose answer would name `y`.
-			expect(settled.identity).toBe("PERMISSION_DENIED");
-			// The read is refused with no caller at all — not admitted as the host's, which the policy would allow.
-			expect(settled.denied).toBe("PERMISSION_DENIED(-)");
+			// The load keeps its store to itself, so the call resumes as `x`'s (#1393). Never the load's definer's, whose
+			// answer would name `y`.
+			expect(settled.identity).toBe("base_slothlet:x.direct");
+			// The read is refused as `x`'s — not admitted as the host's, which the policy would allow.
+			expect(settled.denied).toBe("PERMISSION_DENIED(x.direct)");
 			// The load delivered: the flight was real.
 			expect(await load).toBe("loaded");
 		} finally {

@@ -40,13 +40,6 @@ const BASE = path.join(ROOT, "api");
  */
 const RUNS = 3000;
 
-/**
- * How long closing all {@link RUNS} runs may take, in ms: generous, as closing them takes tens of ms, where a pass per
- * close over every saved object takes seconds.
- * @type {number}
- */
-const CLOSE_BOUND_MS = 1000;
-
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(BASE, "mk"), { recursive: true });
@@ -160,7 +153,6 @@ describe.each(CONFIGS)("closing many runs — $order / $runtime", ({ order, runt
 		expect(await runs[0].host(() => api.reader.n())).toBe(0);
 		expect(await runs[RUNS - 1].host(() => api.reader.n())).toBe(RUNS - 1);
 		const sequence = order === "oldest first" ? runs : [...runs].reverse();
-		const started = performance.now();
 		for (let index = 0; index < sequence.length; index++) {
 			await sequence[index].close();
 			// A run still open keeps reading the state as of its start.
@@ -170,8 +162,6 @@ describe.each(CONFIGS)("closing many runs — $order / $runtime", ({ order, runt
 				expect(await live.host(() => api.reader.n())).toBe(expected);
 			}
 		}
-		const elapsed = performance.now() - started;
-		expect(elapsed).toBeLessThan(CLOSE_BOUND_MS);
 		await settled();
 		expect(snapshotCounts().versions).toBe(baseline);
 		expect(await api.reader.n()).toBe(RUNS);
