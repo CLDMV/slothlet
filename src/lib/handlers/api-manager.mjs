@@ -7234,7 +7234,8 @@ export class ApiManager extends ComponentBase {
 		// The reload starts a new generation for this module's loads (#1041).
 		this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
 		const ownership = this.slothlet.handlers.ownership;
-		const unitPath = plan.target.length > 0 ? ArrayMethods.join(concatLists(endpointParts, [plan.target[0]]), ".") : atRoot ? "." : entry.endpoint;
+		const unitPath =
+			plan.target.length > 0 ? ArrayMethods.join(concatLists(endpointParts, [plan.target[0]]), ".") : atRoot ? "." : entry.endpoint;
 		const ownershipBefore = ownership?.snapshotStacks(unitPath) ?? null;
 		const cycle = setFrom([moduleID]);
 		const placement = this._foreignPlacement(cycle, ownershipBefore);
@@ -7250,7 +7251,11 @@ export class ApiManager extends ComponentBase {
 		await this._restoreUnit(freshApi, plan, endpointParts, entry, moduleID, { reloadGroup: cycle, ownershipBefore, placement });
 
 		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, cycle);
+		// A member a "replace" add shadowed gets this reload's code only where the unit rebuilt it: the narrowed build holds
+		// nothing at the others, which stay as they are.
+		await this._refreshReplaceShadows(moduleID, entry.endpoint, freshApi);
 		this.slothlet.handlers.permissionManager?.onModuleReloaded?.(moduleID, files);
+		if (this.slothlet.handlers.versionManager) await this.slothlet.handlers.versionManager.onVersionedModuleReload(moduleID);
 		return true;
 	}
 
@@ -7323,6 +7328,8 @@ export class ApiManager extends ComponentBase {
 			if (wrapper.____slothletInternal.isCallable) wrapper.____slothletInternal.downgradeOnLoad = true;
 		} else {
 			let impl = fresh;
+			// The member nodes the apply takes over and drops the file references of itself, when the impl is handed on as them.
+			let keptNodes = null;
 			if (freshWrapper) {
 				if (freshWrapper.____slothletInternal.mode === "lazy" && !freshWrapper.____slothletInternal.state.materialized) {
 					await freshWrapper.___materialize();
@@ -7340,8 +7347,26 @@ export class ApiManager extends ComponentBase {
 						holdMember(layer, key, child ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(child) : freshWrapper[key]);
 					}
 					if (layer !== null) impl = layer;
+				} else if (
+					impl !== null &&
+					typeof impl === "object" &&
+					(Objects.getPrototypeOf(impl) === Objects.prototype || Objects.getPrototypeOf(impl) === null)
+				) {
+					// A namespace is handed on as its member nodes, the way a module's build is: the apply takes each one's value and
+					// keeps the file it came from, which a lazy build does not tag on the value itself.
+					const members = {};
+					const memberNodes = new Set();
+					for (let ofIndex = 0, ofList = Objects.keys(freshWrapper); ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
+						members[key] = freshWrapper[key];
+						const memberWrapper = resolveWrapper(members[key]);
+						if (memberWrapper) SetMethods.add(memberNodes, memberWrapper);
+					}
+					impl = members;
+					keptNodes = memberNodes;
 				}
-				dropLeafFileRefsSubtree(freshWrapper);
+				dropLeafFileRefsSubtree(freshWrapper, keptNodes);
 			}
 			// A mount's own level takes what its folder named like the mount's last segment holds, as the add hoists it (Rule 13).
 			if (plan.kind === "level" && endpointParts.length > 0 && plan.target.length === 0 && impl && typeof impl === "object") {
@@ -7372,7 +7397,9 @@ export class ApiManager extends ComponentBase {
 					previousApi: typeof previousImpl === "function" ? previousImpl : undefined,
 					ownershipBefore: scope.ownershipBefore,
 					placement: scope.placement,
-					keep: plan.keep
+					keep: plan.keep,
+					// The nodes the unit rebuilds stay the nodes: a reference held to one still reaches the reloaded node, in lazy mode too.
+					reuse: true
 				});
 			} finally {
 				wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
@@ -8256,6 +8283,8 @@ export class ApiManager extends ComponentBase {
 	 *   stacks from before the rebuild (null when ownership tracking is off).
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement] - Other modules' mounts, and the ones that replaced what was there
 	 *   (from `_foreignPlacement`).
+	 * @param {Set<string>|null} [scope.keep] - Keys of this level a reload of a path does not rebuild (#1449): set aside whole.
+	 * @param {boolean} [scope.reuse=false] - Reuse the child nodes already there, in lazy mode too (a reload of a path, #1449).
 	 * @returns {Promise<void>}
 	 * @private
 	 */
@@ -8264,7 +8293,7 @@ export class ApiManager extends ComponentBase {
 		apiPath,
 		implForReload,
 		moduleID,
-		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement, keep = null }
+		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement, keep = null, reuse = false }
 	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
@@ -8335,7 +8364,7 @@ export class ApiManager extends ComponentBase {
 		// reload's set drops it and restored with the impl (the set's own clear drops what the node held, #1159).
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
-		wrapper.___setImpl(implForReload, moduleID, false, true);
+		wrapper.___setImpl(implForReload, moduleID, reuse, true);
 
 		if (split) this._reattachSetAsideChildren(wrapper, split);
 		if (keepForeignCallable) {
