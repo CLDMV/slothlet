@@ -117,6 +117,7 @@ const {
 	runtime_captureFrames,
 	runtime_frameInstanceTag,
 	runtime_captureBudget,
+	frameDefiner,
 	stackHoldsInstanceCode,
 	supplierChainCeiling
 } = framePlacementInternals("lib/handlers/context-live");
@@ -1661,6 +1662,10 @@ export class LiveContextManager {
 		// Code no suspended call accounts for is refused the same way, and says so: a node a module kept, which knows
 		// that module, answers for it (#661), where a tie between calls stays refused.
 		if (resolved === UNACCOUNTED) {
+			// Code no suspended call accounts for is read by its frames, as it is while no call runs (docs/PERMISSIONS.md,
+			// "Overlapping calls"): the definer they name, under the resting flow, held to the leaves further out.
+			const settled = this.#unaccountedDefiner(store);
+			if (settled !== null) return settled;
 			return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true };
 		}
 		if (resolved) return this.#entryIdentity(resolved, read.capture);
@@ -1728,6 +1733,35 @@ export class LiveContextManager {
 			MapMethods.set(sources, entry.family, source);
 		}
 		return stackHoldsInstanceCode(mapValuesToArray(sources));
+	}
+
+	/**
+	 * The identity of code no suspended call accounts for, read by its frames (#1396): the definer they name, under the
+	 * store's resting flow, held to the leaves further out on the stack, as the code is read while no call runs (see
+	 * `hostRunDefiner`). Null where the frames are not read (permissions off, `provenance` or `capture` off), where the
+	 * resting flow is a module's (a scope a module opened), or where the frames name no single leaf of this instance
+	 * (evaluated code, a file several instances hold, code outside every export of a file with several leaves): such
+	 * code stays unaccounted, and a node a module kept still answers for it (#661). It never reads the caller identity
+	 * itself: it is called while that identity is being taken.
+	 * @param {object} store - Instance context store.
+	 * @returns {object|null} The identity, or null.
+	 * @private
+	 */
+	#unaccountedDefiner(store) {
+		const slothlet = store.slothlet;
+		if (!slothlet?.handlers?.permissionManager?.isEnabled?.()) return null;
+		const callerConfig = slothlet.config?.permissions?.caller;
+		if (callerConfig?.provenance === false || callerConfig?.capture === false) return null;
+		const baseline = this.#baselineIdentity(store);
+		if (baseline.currentWrapper || baseline.unresolved) return null;
+		const definer = frameDefiner(this.runningInstanceID());
+		if (!definer || definer.unplaced || definer.shared || definer.foreign || definer.leaves) return null;
+		const leaf = definer.wrapper;
+		if (!leaf || leaf.____slothlet !== slothlet || !WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf)) return null;
+		const ceiling = definer.callers?.length
+			? Reflect.apply(combineCeilings, undefined, concatLists([baseline.ceiling ?? null], definer.callers))
+			: baseline.ceiling;
+		return { ...baseline, currentWrapper: leaf, ceiling: ceiling ?? undefined };
 	}
 
 	/**
