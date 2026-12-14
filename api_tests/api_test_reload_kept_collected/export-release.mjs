@@ -18,7 +18,7 @@
  * kept, or dropped (#1446). The old node's export `f` (the node a read of `kept.f` gave) and the old plain object `box` are
  * registered with a FinalizationRegistry; the file is rewritten and reloaded; the reference is kept or dropped (with a
  * garbage collection before the folder loads again, or none); the folder loads; the collector runs. Prints
- * `<path> <hold> same:<bool|null> f:<bool> box:<bool> wrapper:<bool> answer:<what a fresh read of ns.a.f() gives>`. Run with `--expose-gc`; arguments: runtime, path, hold
+ * `<path> <hold> same:<bool|null> f:<bool> box:<bool> wrapper:<bool> live:<bool, the live ns.a node is the wrapper that was registered> answer:<what a fresh read of ns.a.f() gives>`. Run with `--expose-gc`; arguments: runtime, path, hold
  * (`held`, `dropped` or `gcfirst`).
  * @module api_tests/api_test_reload_kept_collected/export-release
  */
@@ -60,12 +60,15 @@ let api;
 let kept;
 let same = null;
 let answer = null;
+let live = null;
+let oldWrapper = null;
 await (async () => {
 	api = await slothlet({ base: BASE, runtime, mode: "lazy", silent: true });
 	await api.ns.a;
 	kept = api.ns.a;
 	registry.register(kept.f, "f");
-	registry.register(resolveWrapper(kept), "wrapper");
+	oldWrapper = resolveWrapper(kept);
+	registry.register(oldWrapper, "wrapper");
 	registry.register(await kept.box, "box");
 	writeFileSync(path.join(BASE, "ns/a.mjs"), REWRITTEN);
 	await api.slothlet.api.reload(reloadPath);
@@ -74,10 +77,13 @@ await (async () => {
 	await api.ns;
 	const fresh = api.ns.a;
 	await fresh;
+	live = resolveWrapper(fresh) === oldWrapper;
 	if (kept) same = fresh === kept;
 	kept = null;
 	answer = await api.ns.a.f();
 })();
 if (hold === "gcfirst") await (expectRelease ? collect(() => collected.f && collected.box) : rounds(20));
-console.log(`${reloadPath} ${hold} same:${same} f:${collected.f} box:${collected.box} wrapper:${collected.wrapper} answer:${answer}`);
+console.log(
+	`${reloadPath} ${hold} same:${same} f:${collected.f} box:${collected.box} wrapper:${collected.wrapper} live:${live} answer:${answer}`
+);
 process.exit(0);

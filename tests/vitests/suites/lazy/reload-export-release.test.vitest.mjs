@@ -18,8 +18,8 @@
  * @description
  * A node held across a reload of its folder (or of its own path) is the node again afterwards. A node nobody holds is
  * released: with the reference dropped and the collector run before the folder loads again, the old node's export and the
- * old file's plain object are collected, and the folder builds a fresh node. A reference dropped with no collection
- * between is a node still alive when the folder loads, and the folder takes it back: it is the live node, so there is
+ * old file's plain object are collected, and the folder load reuses the old wrapper as the live node (it is not leaked). A reference dropped with no
+ * collection between is a node still alive when the folder loads, and the folder takes it back: it is the live node, so there is
  * nothing to release.
  *
  * @module tests/vitests/suites/lazy/reload-export-release
@@ -72,6 +72,8 @@ describe.each(["async", "live"])("a reload of a lazy folder and what it lets go 
 		const out = probe(runtime, "ns", "gcfirst");
 		expect(out).toContain("f:true");
 		expect(out).toContain("box:true");
+		// The old wrapper is not released: the folder load reuses it as the live node.
+		expect(out).toContain("live:true");
 		expect(out).toContain("answer:new-f");
 	});
 
