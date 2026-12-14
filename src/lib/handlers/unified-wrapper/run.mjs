@@ -5602,7 +5602,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// same view of it it was before (identity holds, as on a plain object).
 					if (payload !== null && typeof payload === "object" && "value" in payload && WeakMapMethods.has(RUN_OF_VIEW, payload.value))
 						whole.value = WeakMapMethods.get(RUN_VIEW_REALS, payload.value) ?? payload.value;
-					return plain({ ...made, descriptor: whole, ...(attributesOnly ? { attributesOnly: true } : {}) });
+					return plain({ ...made, descriptor: whole, ...(attributesOnly ? { attributesOnly: true, given: { __proto__: null, ...given } } : {}) });
 				};
 			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.

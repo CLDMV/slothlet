@@ -7175,20 +7175,9 @@ export class ApiManager extends ComponentBase {
 						return;
 					}
 					if (entry.op === "define") {
-						const descriptor = { __proto__: null, ...entry.descriptor };
-						// A definition that changed attributes only leaves the member the tree holds as it is.
-						if (entry.attributesOnly === true) {
-							delete descriptor.value;
-							delete descriptor.get;
-							delete descriptor.set;
-							const held = Reflect.getOwnPropertyDescriptor(parent, key);
-							if (held !== undefined && "value" in held) descriptor.value = held.value;
-							else if (held !== undefined) {
-								descriptor.get = held.get;
-								descriptor.set = held.set;
-								delete descriptor.writable;
-							}
-						}
+						// A definition that changed attributes only is made as it was written: the tree holds the member it has, which the
+						// definition leaves as it is.
+						const descriptor = { __proto__: null, ...(entry.attributesOnly === true && entry.given !== undefined ? entry.given : entry.descriptor) };
 						if ("value" in descriptor) descriptor.value = value = carried(descriptor.value);
 						Reflect.defineProperty(parent, key, descriptor);
 						return;
