@@ -553,11 +553,11 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 		const key = ofList[ofIndex];
 		const value = data[key];
 		const targetPath = `${basePath}.${key}`;
-		// A member the reader may not read is left out, whatever kind of value the snapshot holds it as: the walk
-		// of the snapshot reads what it holds, and reading a member the walk kept live (the node the member's read
-		// hands out, an array among them) is a read of the node the reader may not make, which would refuse
-		// mid-walk where a member the reader may not read is left out instead.
-		if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
+		// A terminal value or an array the reader may not read is left out: the walk of the snapshot reads what it
+		// holds, and reading an array the walk kept live is a read of the node the reader may not make, which would
+		// refuse mid-walk where a member the reader may not read is left out instead. An object member is walked: a
+		// rule beneath it may still let part of it through.
+		if ((isTerminalData(value) || Arrays.isArray(value)) && !readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
 			delete own()[key];
 		} else if (value !== null && typeof value === "object" && readsNothingBeneath(wrapper, targetPath, callerOverride, kept, null, value)) {
 			// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
