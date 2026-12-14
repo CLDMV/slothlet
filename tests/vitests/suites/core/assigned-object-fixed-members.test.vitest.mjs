@@ -69,7 +69,7 @@ class Box {
 
 export function runSteps(target, which) {
 	const out = {};
-	out.described = ["k", "d", "g", "a"].map((key) => describeMember(target, key));
+	out.described = ["k", "d", "g", "a", "w"].map((key) => describeMember(target, key));
 	out.keys = Object.keys(target);
 	out.own = Reflect.ownKeys(target);
 	if (which === "refuse") {
@@ -84,6 +84,13 @@ export function runSteps(target, which) {
 		out.deletedFixed = attempt(() => delete target.d);
 		out.accessor = attempt(() => Reflect.defineProperty(target, "g", { get: () => 2 }));
 		out.after = ["k", "d", "g"].map((key) => describeMember(target, key));
+		// A member that is writable and non-configurable can be made read-only, and then takes no write.
+		out.fixWritable = attempt(() => Reflect.defineProperty(target, "w", { writable: false }));
+		out.afterFix = describeMember(target, "w");
+		out.writeFixed = attempt(() => {
+			target.w = 4;
+			return target.w;
+		});
 	} else if (which === "configurable") {
 		out.free = attempt(() => Object.defineProperty(target, "a", { value: 5, writable: true, enumerable: true, configurable: true }) === target);
 		out.freeDescribed = describeMember(target, "a");
@@ -145,6 +152,7 @@ function shape() {
 	const object = { a: 1 };
 	Object.defineProperty(object, "k", { value: 1, enumerable: true });
 	Object.defineProperty(object, "d", { value: 2, writable: false, enumerable: false });
+	Object.defineProperty(object, "w", { value: 3, writable: true, enumerable: true });
 	Object.defineProperty(object, "g", {
 		get() {
 			return 7;
@@ -231,5 +239,16 @@ describe.each(configs)("the non-configurable members of an object assigned below
 				});
 			});
 		});
+	});
+
+	it("describes an accessor with the node's own getter, not the module's", async () => {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		const original = shape();
+		const getter = Object.getOwnPropertyDescriptor(original, "g").get;
+		api.ns.late = original;
+		const node = await api.ns.late;
+		const described = Object.getOwnPropertyDescriptor(node, "g");
+		expect(described.get).not.toBe(getter);
+		expect(described.get.call(node)).toBe(7);
 	});
 });
