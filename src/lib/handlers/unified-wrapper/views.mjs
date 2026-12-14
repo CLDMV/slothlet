@@ -2175,6 +2175,18 @@ function selfView(node, reader, from = null, access = null) {
 			},
 			getOwnPropertyDescriptor(_, prop) {
 				refuseEnded();
+				// The run's `self` at the node's path answers for the code making the access, as a read through it there does
+				// (#1271): a member the run defined is described as it was defined, and one it deleted is not there. A fixed
+				// member is reported as configurable, which the node this view stands over does not hold fixed.
+				const served = runServed();
+				if (served !== null) {
+					const described = runSelfDelegated(() => Reflect.getOwnPropertyDescriptor(served, prop));
+					if (described === undefined || described.configurable) return described;
+					// A member the view's own target holds fixed (an array's length) is reported fixed; one only the run fixed is
+					// reported configurable, as the target cannot hold it.
+					const held = Reflect.getOwnPropertyDescriptor(WeakMapMethods.get(capturedViewShadows, node) ?? node, prop);
+					return held !== undefined && !held.configurable ? described : { __proto__: null, ...described, configurable: true };
+				}
 				const descriptor = Reflect.getOwnPropertyDescriptor(node, prop);
 				if (!descriptor || isFixed(descriptor)) return descriptor;
 				if (!("value" in descriptor)) {
@@ -2189,6 +2201,9 @@ function selfView(node, reader, from = null, access = null) {
 			},
 			ownKeys(_) {
 				refuseEnded();
+				// The members the run's `self` at the node's path lists (#1271).
+				const served = runServed();
+				if (served !== null) return runSelfDelegated(() => Reflect.ownKeys(served));
 				return Reflect.ownKeys(node);
 			},
 			// A call reaches the node as one made on it would. The method runs as its own module: called on the
@@ -2296,6 +2311,8 @@ function selfView(node, reader, from = null, access = null) {
 			},
 			has(_, prop) {
 				refuseEnded();
+				const served = runServed();
+				if (served !== null) return runSelfDelegated(() => Reflect.has(served, prop));
 				return Reflect.has(node, prop);
 			},
 			getPrototypeOf(_) {
