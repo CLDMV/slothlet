@@ -4235,7 +4235,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			members = new Map();
 			MapMethods.set(run.entries, key, members);
 		}
-		const entry = { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK };
+		let entry = { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK };
+		// An assignment to a data member the run defined changes its value and nothing else: the definition keeps its other
+		// attributes, as the language keeps them (#1403).
+		const defined = MapMethods.get(members, prop);
+		if (change.op === "set" && defined !== undefined && defined.op === "define" && "value" in defined.descriptor) {
+			entry = { __proto__: null, op: "define", descriptor: { __proto__: null, ...defined.descriptor, value: change.value }, parts, prop, tick: entry.tick };
+		}
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		MapMethods.set(members, prop, entry);
@@ -4992,7 +4998,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const copy = arrayCopy();
 				if (copyAnswers(copy, prop)) {
 					if (!Objects.hasOwn(copy, prop)) return undefined;
-					const value = copy[prop];
+					// An accessor the run defined on the copy runs on the view that read it, as on an array.
+					const value = Reflect.get(copy, prop, receiver);
 					gateShadow(prop, value);
 					return handOut(prop, value, local);
 				}
@@ -5286,7 +5293,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return named;
 			}
 			if (!("writable" in named)) named.writable = reported.writable;
-			if (!("value" in named) && !forked()) named.value = reported.value;
+			if (!("value" in named) && !forked()) {
+				// A member that is itself a node keeps the node it holds, not the view the run hands out for it.
+				let held = reported.value;
+				if (held !== null && (typeof held === "object" || typeof held === "function") && real !== undefined && real !== null) {
+					const own = forwardedTo(real, () => Reflect.getOwnPropertyDescriptor(real, prop));
+					if (own !== undefined && "value" in own) held = own.value;
+				}
+				named.value = held;
+			}
 			return named;
 		};
 		/**
@@ -5493,7 +5508,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					prop,
 					(made) =>
 						sink(made.op === "define" ? { ...made, descriptor: { __proto__: null, ...made.descriptor, configurable: false } } : made),
-					() => Reflect.defineProperty(real, prop, { __proto__: null, ...payload, configurable: true })
+					// An array's `length` is fixed already and cannot be made configurable for the node: it takes the definition as written.
+					() => Reflect.defineProperty(real, prop, { __proto__: null, ...payload, configurable: arrayView && prop === "length" ? false : true })
 				);
 			}
 			return runWrite(node, prop, sink, () => apply(real));
@@ -6084,7 +6100,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// value that stands for what it holds is answered by the first block above.
 							const fixing = descriptor !== null && typeof descriptor === "object" && descriptor.configurable === false && !closed();
 							const before = fixing ? shownBefore(prop) : undefined;
-							const made = change("define", prop, closed() || arrayView ? descriptor : completeDefinition(prop, descriptor));
+							const made = change("define", prop, closed() ? descriptor : completeDefinition(prop, descriptor));
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
 							if (made && fixing) fixOnShell(prop, descriptor, before);
