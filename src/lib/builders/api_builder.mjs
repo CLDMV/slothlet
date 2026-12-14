@@ -5335,6 +5335,8 @@ export class ApiBuilder extends ComponentBase {
 
 					// Register child instance
 					MapMethods.set(contextManager.instances, childInstanceID, childStore);
+					// Which module's code opened the run (none when the host did), kept by the manager for the run's length.
+					contextManager.noteRunOpener(childInstanceID, currentStore.currentWrapper ?? null);
 					// Work the run leaves behind can outlive it and a reload: the reload moves the store to the new ID.
 					trackFlowStore(childStore.slothlet, childStore);
 
@@ -5346,6 +5348,7 @@ export class ApiBuilder extends ComponentBase {
 					} finally {
 						// Cleanup: Remove temporary child instance
 						MapMethods.delete(contextManager.instances, childInstanceID);
+						contextManager.forgetRunOpener(childInstanceID);
 						// The callback has settled; the run's copy lives on while work it began is still to finish.
 						if (childStore[RUN_COPY] !== null) releaseRunWork(childStore[RUN_COPY]);
 						// A run that was open at the shutdown holds its store (see releaseModuleLoadStores): released now,

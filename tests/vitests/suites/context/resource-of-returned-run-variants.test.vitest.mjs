@@ -42,7 +42,7 @@ let loads = 0;
  */
 function writeFixture() {
 	const base = path.join(ROOT, `api-${loads++}`);
-	for (const folder of ["guest", "maker"]) mkdirSync(path.join(base, folder), { recursive: true });
+	for (const folder of ["guest", "maker", "other"]) mkdirSync(path.join(base, folder), { recursive: true });
 	writeFileSync(
 		path.join(base, "maker", "maker.mjs"),
 		[
@@ -53,6 +53,15 @@ function writeFixture() {
 			"}",
 			"export function reenter(resource) {",
 			"\treturn resource.runInAsyncScope(() => context.user);",
+			"}"
+		].join("\n") + "\n"
+	);
+	writeFileSync(
+		path.join(base, "other", "other.mjs"),
+		[
+			'import { self, context } from "@cldmv/slothlet/runtime";',
+			"export function enter(resource) {",
+			'\treturn resource.runInAsyncScope(() => `${context.user}|${self.slothlet.metadata.self().path.join(".")}`);',
 			"}"
 		].join("\n") + "\n"
 	);
@@ -68,6 +77,15 @@ function writeFixture() {
 			"export async function enterAfterAwait(resource) {",
 			"\tawait null;",
 			"\treturn inOwnRun(resource);",
+			"}",
+			"export function viaOther(resource) {",
+			'\treturn self.slothlet.context.run({ user: "visitor" }, () => self.other.enter(resource));',
+			"}",
+			"export function viaSibling(resource) {",
+			'\treturn self.slothlet.context.run({ user: "visitor" }, () => self.guest.enterPlain(resource));',
+			"}",
+			"export function enterPlain(resource) {",
+			"\treturn resource.runInAsyncScope(read);",
 			"}",
 			"export function enterFromTimer(resource) {",
 			"\treturn new Promise((resolve, reject) => {",
@@ -155,10 +173,7 @@ describe.each(CONFIGS)("code entering a resource of a root run ($mode, $runtime)
 		};
 
 		describe.each(MAKERS)("a resource made by %s code", (maker) => {
-			// The async runtime puts the resource's store back and reads the code as outside it, with the instance's own context: the
-			// run the code opened itself is lost. Known gap (#1524); the rows are expected to fail until it is fixed.
-			const entering = runtime === "async" ? it.fails : it;
-			entering.each(STATES.flatMap((state) => ["enter", "enterAfterAwait", "enterFromTimer"].map((member) => [state, member])))(
+			it.each(STATES.flatMap((state) => ["enter", "enterAfterAwait", "enterFromTimer"].map((member) => [state, member])))(
 				"with the root run %s, %s runs in its own run and as its own leaf",
 				async (state, member) => {
 					const api = await load();
@@ -219,9 +234,7 @@ describe.each(CONFIGS)("code entering a resource of a root run ($mode, $runtime)
 			}
 		});
 
-		// Same known gap (#1524) as the rows above for the async runtime.
-		const guestRow = runtime === "async" ? it.fails : it;
-		guestRow("two root runs open at once: the guest entering each resource runs in its own run", async () => {
+		it("two root runs open at once: the guest entering each resource runs in its own run", async () => {
 			const api = await load();
 			try {
 				await withTwoRuns(api, async (resources) => {
@@ -232,6 +245,35 @@ describe.each(CONFIGS)("code entering a resource of a root run ($mode, $runtime)
 				await api.shutdown();
 			}
 		});
+
+		it.each([
+			["viaOther", "visitor|other.enter"],
+			["viaSibling", "visitor|guest.viaSibling"]
+		])("a run a module opened keeps it for the code it calls there that enters the resource: %s", async (member, expected) => {
+			const api = await load();
+			try {
+				expect(await withResource(api, "leaf", "returned", (resource) => api.guest[member](resource))).toBe(expected);
+			} finally {
+				await api.shutdown();
+			}
+		});
+
+		// A run the host opened is not the module's own: the module's code entering the resource inside it gets nothing of either flow.
+		(runtime === "async" ? it : it.skip)(
+			"a run the host opened is not kept by the module code that enters the resource inside it",
+			async () => {
+				const api = await load();
+				try {
+					expect(
+						await withResource(api, "leaf", "returned", (resource) =>
+							api.slothlet.context.run({ user: "mallory" }, () => api.guest.enterPlain(resource))
+						)
+					).toBe("undefined|guest");
+				} finally {
+					await api.shutdown();
+				}
+			}
+		);
 
 		it.each(STATES)("the maker's own code entering its resource keeps the root run (%s)", async (state) => {
 			const api = await load();

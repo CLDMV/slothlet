@@ -1193,6 +1193,9 @@ export class AsyncContextManager {
 		// A function bound to a resource of the flow, which the flow's own code handed Node: the flow, as the bind meant.
 		if (answer.outside && answer.begun && scoped && this.#jobHook !== null && this.#flowJobBelow(resource, store)) return store;
 		if (answer.outside) {
+			// Code that opened a run of its own and enters a resource of another flow inside it is still that run's code.
+			const own = this.#ownRun(store);
+			if (own !== undefined) return own;
 			const view = this.outsideView(store, instanceID, answer.reader);
 			if (view !== undefined) this.#adopt(view);
 			return view;
@@ -1216,6 +1219,61 @@ export class AsyncContextManager {
 			});
 		}
 		return store;
+	}
+
+	/**
+	 * The module's call whose code opened each `run()` / `scope()` running now, by the run's id: kept here, not on the store, so
+	 * nothing a module can reach holds it. A run the host opened has no entry.
+	 * @type {Map<string, object>}
+	 * @private
+	 */
+	#runOpeners = new Map();
+
+	/**
+	 * Note which module's call opened a run, when one did.
+	 * @param {string} runID - The run's id.
+	 * @param {object|null} opener - The call whose code opened it, or null for the host.
+	 * @returns {void}
+	 * @internal
+	 */
+	noteRunOpener(runID, opener) {
+		if (opener) MapMethods.set(this.#runOpeners, runID, opener);
+	}
+
+	/**
+	 * Forget a run's opener once the run has settled.
+	 * @param {string} runID - The run's id.
+	 * @returns {void}
+	 * @internal
+	 */
+	forgetRunOpener(runID) {
+		MapMethods.delete(this.#runOpeners, runID);
+	}
+
+	/**
+	 * The `run()` / `scope()` store the code running now opened itself, when it enters an async resource of another flow of
+	 * its instance inside it (a resource put the other flow's store in place of its own): the code is that run's own, told by
+	 * the frames against it as against any flow, so it keeps its run's context and identity whatever flow the resource was made
+	 * in. Only a store of a run the module's code opened, of the same instance and running now, qualifies.
+	 * @param {object} resourceFlow - The flow the resource put in place.
+	 * @returns {object|undefined} The run's store, or undefined when the code is not one's own.
+	 * @private
+	 */
+	#ownRun(resourceFlow) {
+		const own = this.store.entered();
+		if (own === undefined || own === NO_STORE || own === resourceFlow || !own.parentInstanceID) return undefined;
+		if (own.parentInstanceID !== (resourceFlow.parentInstanceID ?? storeInstanceID(resourceFlow))) return undefined;
+		// Only a run module code opened is its code's own: a run the host opened is not, whoever it calls inside it.
+		if (!MapMethods.has(this.#runOpeners, own.instanceID)) return undefined;
+		if (this.#ofEndedInstance(own)) return undefined;
+		this.#telling = true;
+		let answer;
+		try {
+			answer = runningOutsideFlow(storeInstanceID(own), this.#ownersOf(own));
+		} finally {
+			this.#telling = false;
+		}
+		return answer === null || !answer.outside ? own : undefined;
 	}
 
 	/**
