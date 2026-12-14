@@ -3510,6 +3510,21 @@ export function MaterializeLayer(Base) {
 						const descriptor = Objects.getOwnPropertyDescriptor(this, ofList[ofIndex][0]);
 						if (descriptor !== undefined && resolveWrapper(descriptor.value) === resolveWrapper(saved)) continue;
 						releaseReplacedSubtree(saved, kept);
+						// A reload of a path takes a file's node off as a removal does, so a reference held to it answers as
+						// one held to a removed node does (#1449).
+						if (this.____slothlet.____unitReload > 0) {
+							const invalidateOff = (node) => {
+								const raw = resolveWrapper(node);
+								if (raw === null || SetMethods.has(kept, raw)) return;
+								for (let ofKey = 0, ofKeys = Reflect.ownKeys(raw); ofKey < ofKeys.length; ofKey++) {
+									if (isFrameworkReservedKey(ofKeys[ofKey])) continue;
+									const held = Objects.getOwnPropertyDescriptor(raw, ofKeys[ofKey]);
+									if (held !== undefined && "value" in held) invalidateOff(held.value);
+								}
+								raw.___invalidate();
+							};
+							invalidateOff(saved);
+						}
 					}
 					for (let ofIndex = 0, ofList = displacedChildren; ofIndex < ofList.length; ofIndex++) {
 						const displaced = ofList[ofIndex];
