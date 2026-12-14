@@ -516,6 +516,63 @@ describe.each(
 	});
 });
 
+describe.each(
+	["async", "live"].flatMap((runtime) => ["eager", "lazy"].flatMap((mode) => [false, true].map((inRun) => ({ runtime, mode, inRun }))))
+)(
+	"a node written back to its path announces the change, as a new value does > $runtime / $mode / in a run $inRun",
+	({ runtime, mode, inRun }) => {
+		// The events `impl:changed` announces for the path `w`, over one call of the module.
+		const events = async (call) => {
+			const api = await slothlet({ base: resolve("api_tests/api_test_self_in_host_run_chain"), mode, runtime, silent: true });
+			try {
+				const seen = [];
+				api.slothlet.lifecycle.on("impl:changed", (data) => {
+					if (data.path?.join(".") === "w") seen.push(data);
+				});
+				await (inRun ? api.slothlet.context.run({}, () => call(api)) : call(api));
+				return seen.length;
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		};
+
+		it("two writes (a new value, then what it was before) announce two changes", async () => {
+			expect(await events((api) => api.r.act.swap())).toBe(2);
+		});
+
+		it("deleting the node and writing it back announces one change", async () => {
+			expect(await events((api) => api.r.act.delBack())).toBe(1);
+		});
+
+		it.skipIf(inRun)("a node written over itself announces nothing outside a run", async () => {
+			expect(await events((api) => api.r.act.putBack())).toBe(0);
+		});
+	}
+);
+
+describe.each(["async", "live"].flatMap((runtime) => ["eager", "lazy"].map((mode) => ({ runtime, mode }))))(
+	"a node of another instance at the same path is stored as a new node > $runtime / $mode",
+	({ runtime, mode }) => {
+		it("does not put the other instance's node in this one's tree", async () => {
+			const options = { base: resolve("api_tests/api_test_self_in_host_run_chain"), mode, runtime, silent: true };
+			const first = await slothlet(options);
+			const second = await slothlet(options);
+			try {
+				const other = second.w;
+				// A module of the second instance stores the first instance's node at the same path: another instance's node,
+				// wrapped as any new value is.
+				await second.r.act.storeGiven(first.w);
+				expect(second.w).not.toBe(first.w);
+				expect(second.w).not.toBe(other);
+				expect(await second.w.t.value).toBe(await first.w.t.value);
+			} finally {
+				await first.slothlet.shutdown();
+				await second.slothlet.shutdown();
+			}
+		});
+	}
+);
+
 describe.each(["async", "live"].flatMap((runtime) => ["eager", "lazy"].map((mode) => ({ runtime, mode }))))(
 	"the host's own code in run() reads self as the host > $runtime / $mode",
 	({ runtime, mode }) => {

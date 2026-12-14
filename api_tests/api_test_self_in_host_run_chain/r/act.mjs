@@ -149,3 +149,13 @@ export function handed(kind) {
 		}
 	};
 }
+
+/**
+ * Store a node the host hands in at `self.w`.
+ * @param {object} node - The node.
+ * @returns {boolean} True once stored.
+ */
+export function storeGiven(node) {
+	self.w = node;
+	return true;
+}
