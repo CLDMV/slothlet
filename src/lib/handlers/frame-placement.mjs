@@ -1737,6 +1737,10 @@ function runtime_candidateIndex(candidates) {
 		};
 		take(MapMethods.get(byComparable, location));
 		take(MapMethods.get(byLocation, location));
+		// A lazy folder's call records the folder as its file until the folder's code runs from files of its own: a file
+		// directly in it is that call's file.
+		const folderEnd = StringMethods.lastIndexOf(location, "/");
+		if (folderEnd > 0) take(MapMethods.get(byComparable, StringMethods.slice(location, 0, folderEnd)));
 		for (let at = StringMethods.indexOf(location, "/"); at !== -1; at = StringMethods.indexOf(location, "/", at + 1)) {
 			const suffix = StringMethods.slice(location, at + 1);
 			take(MapMethods.get(byComparable, suffix));
