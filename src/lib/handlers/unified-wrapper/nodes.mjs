@@ -2244,6 +2244,7 @@ export function NodesLayer(Base) {
 				if (
 					internal.followingModule ||
 					internal.integritySyncing ||
+					internal.integrityHeld ||
 					wrapper.____slothlet.____buildDepth > 0 ||
 					MapMethods.has(FRAMEWORK_WRITES, wrapper)
 				)

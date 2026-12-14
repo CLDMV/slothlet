@@ -1609,7 +1609,15 @@ export function MaterializeLayer(Base) {
 								// What a reload kept from the node this one was before it (#707).
 								const keptWrites = this.____slothletInternal.keptWrites ?? null;
 								this.____slothletInternal.keptWrites = null;
-								this.___keepRuntimeWrites(keptWrites);
+								// A file that closes its own export (freeze, seal, preventExtensions) closes the node once the kept writes are on
+								// it, as eager puts them on the node before the file's closing shows (#1517): the node is not closed while they go on.
+								this.____slothletInternal.integrityHeld = true;
+								try {
+									this.___keepRuntimeWrites(keptWrites);
+								} finally {
+									this.____slothletInternal.integrityHeld = false;
+								}
+								if (keptWrites !== null && this.____slothletInternal.proxy) Reflect.isExtensible(this.____slothletInternal.proxy);
 								// Notify Slothlet that this lazy wrapper has materialized (counted once, #588).
 								this.___trackLazyLoad("loaded");
 								// A run open now reads the node as it loaded: saved before the changes made through stand-ins for it are made.
