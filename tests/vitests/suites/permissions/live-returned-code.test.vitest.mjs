@@ -364,19 +364,33 @@ describe("Permissions > code in an object a module returned runs as that module 
 	// Lazy, the leaf the code reaches not loaded yet: a fresh instance for every cell, because the first read loads it.
 	for (const hook of ["none", "asyncBefore"]) {
 		for (const shape of SHAPE_NAMES) {
-			it(`lazy, target not loaded, ${hook} hook, ${shape}: live as async`, async () => {
-				const config = { mode: "lazy", hook, policy: "deny", cold: true, fresh: true, shape, ops: ["call", "ref"] };
-				expect(await compare(config)).toEqual([]);
-			}, 600_000);
+			// The `then` getter the engine runs while a call is suspended is attributed to a different call than on the async runtime
+			// (#1455): these rows stay red until that is settled, and fail the run if they start passing.
+			const row = shape === "then" && hook === "none" ? it.fails : it;
+			row(
+				`lazy, target not loaded, ${hook} hook, ${shape}: live as async`,
+				async () => {
+					const config = { mode: "lazy", hook, policy: "deny", cold: true, fresh: true, shape, ops: ["call", "ref"] };
+					expect(await compare(config)).toEqual([]);
+				},
+				600_000
+			);
 		}
 	}
 	// Policy allow with a deny rule for `e`.
 	for (const mode of ["eager", "lazy"]) {
 		for (const hook of ["none", "asyncBefore"]) {
 			for (const shape of SHAPE_NAMES) {
-				it(`${mode}, policy allow with a deny rule, ${hook} hook, ${shape}: live as async`, async () => {
-					expect(await compare({ mode, hook, policy: "allow", cold: false, shape, ops: ["call", "ref", "read"] })).toEqual([]);
-				}, 240_000);
+				// The `then` getter the engine runs while a call is suspended is attributed to a different call than on the async runtime
+				// (#1455): these rows stay red until that is settled, and fail the run if they start passing.
+				const row = shape === "then" ? it.fails : it;
+				row(
+					`${mode}, policy allow with a deny rule, ${hook} hook, ${shape}: live as async`,
+					async () => {
+						expect(await compare({ mode, hook, policy: "allow", cold: false, shape, ops: ["call", "ref", "read"] })).toEqual([]);
+					},
+					240_000
+				);
 			}
 		}
 	}

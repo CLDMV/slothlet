@@ -4920,7 +4920,13 @@ function loadOnStack(loads) {
 			);
 			if (own.length) return own[0];
 		}
-		if (sameInstance.length === 1) return sameInstance[0];
+		if (sameInstance.length === 1) {
+			// A lone pending load is not the one a frame in a file whose leaves are already built belongs to: that file is not
+			// being loaded, and has finished its own top level, so the frame is a module's code running (a function it handed
+			// out, a promise reaction its code registered) and not a helper the load is evaluating (#1396).
+			if (runtime_leavesAtLocation(frame.path, frame.line) !== null) return null;
+			return sameInstance[0];
+		}
 		// Every pending candidate is a load of the one file, for the same mount: the same module either way, so the
 		// file's load stands for the registration, whichever of them the engine is running (#1175).
 		const first = sameInstance[0];
