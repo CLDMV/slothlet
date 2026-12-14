@@ -7181,6 +7181,13 @@ export class ApiManager extends ComponentBase {
 							delete descriptor.value;
 							delete descriptor.get;
 							delete descriptor.set;
+							const held = Reflect.getOwnPropertyDescriptor(parent, key);
+							if (held !== undefined && "value" in held) descriptor.value = held.value;
+							else if (held !== undefined) {
+								descriptor.get = held.get;
+								descriptor.set = held.set;
+								delete descriptor.writable;
+							}
 						}
 						if ("value" in descriptor) descriptor.value = value = carried(descriptor.value);
 						Reflect.defineProperty(parent, key, descriptor);
