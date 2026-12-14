@@ -25,6 +25,7 @@
 
 import { util } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
+import { ____noteJsonWalkRead } from "#helpers/json-walk-reads";
 import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
@@ -351,8 +352,7 @@ const SNAPSHOT_LIVE_MEMBER = Objects.freeze({ __proto__: null, live: true });
 /**
  * Whether neither the node nor anything it holds has changed on the instance since the run's start: each node and each
  * object below it is read by its descriptors against the snapshot's saved versions, and none has one. An accessor, a
- * Proxy the module holds, or a tree too large to look through in one pass answers false (the caller then reads the
- * node through the run's view).
+ * Proxy the module holds answers false (the caller then reads the node through the run's view).
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {object} snap - The run's snapshot.
  * @returns {boolean} True when nothing below it changed.
@@ -377,8 +377,7 @@ function subtreeAsStarted(wrapper, snap) {
 		}
 		return true;
 	};
-	for (let steps = 0; work.length > 0; steps++) {
-		if (steps > 20000) return false;
+	while (work.length > 0) {
 		const item = ArrayMethods.pop(work);
 		const held = resolveWrapper(item);
 		if (held !== null) {
@@ -6409,13 +6408,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (snap === null || snap.closed || snap.parent !== null || run.forked || atInstanceRoot || local) return false;
 			if (snap.copyList.length !== 0) return false;
 			const held = nodeWrapperOf(real);
-			if (held === null || !subtreeAsStarted(held, snap)) return false;
+			if (held === null) return false;
+			// What the run wrote is looked at first: it costs the records of the run, where reading the node's tree costs the tree.
+			if (run.nsLog.length !== 0) return false;
 			const under = `${key}${RUN_PATH_SEPARATOR}`;
 			const helds = [run.entries, run.below, run.protos, run.closes, run.arrays, run.synthetic, run.nsEntries];
 			for (let index = 0; index < helds.length; index++) {
 				for (const name of mapKeys(helds[index])) if (key === "" || name === key || StringMethods.startsWith(name, under)) return false;
 			}
-			return run.nsLog.length === 0;
+			return subtreeAsStarted(held, snap);
 		};
 		// The result the view hands JSON, one per node: the JSON algorithm walks it as it walks any object, so a member that
 		// holds a node, a class instance or a date serializes as that value does, and a node that holds itself throws as plain
@@ -6449,7 +6450,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (arrayView) {
 				const shape = shapeOf();
 				shape.length = 0;
-				for (let index = 0, length = view.length; index < length; index++) listPush(shape, view[index]);
+				for (let index = 0, length = view.length; index < length; index++) {
+					____noteJsonWalkRead();
+					listPush(shape, view[index]);
+				}
 				return shape;
 			}
 			const shape = shapeOf();
@@ -6458,6 +6462,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const names = Objects.keys(view);
 			for (let index = 0; index < names.length; index++) {
 				try {
+					____noteJsonWalkRead();
 					shape[names[index]] = view[names[index]];
 				} catch (error) {
 					// A member this reader may not read is left out, as the node's serializer leaves one out.
