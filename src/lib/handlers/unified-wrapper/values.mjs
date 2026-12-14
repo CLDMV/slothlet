@@ -4283,7 +4283,7 @@ export function ValuesLayer(Base) {
 				try {
 					listed = Reflect.ownKeys(node);
 				} catch (error) {
-					if (error?.code !== "PERMISSION_DENIED") throw error;
+					if (!(error instanceof SlothletError) || error.code !== "PERMISSION_DENIED") throw error;
 					return shown;
 				}
 				for (let ofIndex = 0, ofList = listed; ofIndex < ofList.length; ofIndex++) {

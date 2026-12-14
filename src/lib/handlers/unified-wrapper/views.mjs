@@ -3574,7 +3574,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		try {
 			childKeys = asKept(() => Reflect.ownKeys(shownChild));
 		} catch (error) {
-			if (error?.code !== "PERMISSION_DENIED") throw error;
+			if (!(error instanceof SlothletError) || error.code !== "PERMISSION_DENIED") throw error;
 			childKeys = [];
 		}
 		for (let k = 0; k < childKeys.length; k++) {

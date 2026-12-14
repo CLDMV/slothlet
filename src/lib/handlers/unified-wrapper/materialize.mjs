@@ -1202,12 +1202,28 @@ export function MaterializeLayer(Base) {
 				// A module's own Proxy is handed over as it is: rebuilding it from its members would ask its traps (its keys and each
 				// descriptor) before the serializer knows whether the reader may call its node, and a reader that may not is refused
 				// or has it left out, by the checks that follow, without any of its code having run (#632).
-				// A member of what a file exports (a Proxy a plain object holds) is handed over as it is. What a file exports itself,
-				// a Proxy default with a named export or beside a sibling file, is built as it was: the members the file adds are
-				// part of what serializes, and the serializer has already made the call check for the Proxy before it asks.
+				// A member of what a file exports (a Proxy a plain object holds) is handed over as it is, unless something was added
+				// under it (a mount, or a member assigned to it): those members are part of what serializes. What a file exports itself, a Proxy
+				// default with a named export or beside a sibling file, is built as it was: the members the file adds are part of
+				// what serializes, and the serializer has already made the call check for the Proxy before it asks.
 				const exportPath = wrapper.____slothletInternal.exportPath;
 				const isMemberOfExport = Arrays.isArray(exportPath) && exportPath.length > (exportPath[0] === "default" ? 1 : 0);
-				if (readMember && isMemberOfExport && wrapper.___holdsModuleProxy()) return impl;
+				if (
+					readMember &&
+					isMemberOfExport &&
+					wrapper.___holdsModuleProxy() &&
+					!ArrayMethods.some(Objects.keys(wrapper), (key) => {
+						if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) return false;
+						const held = resolveWrapper(wrapper[key]);
+						// A member another module owns (a mount) or one assigned onto the node after the build is not one the Proxy
+						// reports: it is part of what serializes. One adopted from the Proxy's own target is not.
+						return (
+							held !== null &&
+							(held.____slothletInternal.moduleID !== wrapper.____slothletInternal.moduleID || held.____slothletInternal.assignedData === true)
+						);
+					})
+				)
+					return impl;
 
 				// A class instance is not adopted (#589), so it is intact too. Rebuilding it as a plain object
 				// would drop its prototype, and with it the methods and getters the instance answers.

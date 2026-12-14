@@ -881,7 +881,11 @@ describe.each(CONFIGS)(
 				await api.ally;
 				const denied = await api.user.inspectAt(["parent"]);
 				expect(denied).not.toEqual("SlothletError");
-				expect(denied).toContain("plain: 1");
+				// The denied reader's answer is whole: the Proxy member in its form alone, consistent with Object.keys, which lists
+				// it, while JSON leaves it out.
+				expect(denied).toEqual("{ callp: [Function: callp], plain: 1 }");
+				expect(await api.user.keysAt(["parent"])).toEqual(["callp", "plain"]);
+				expect(await api.user.jsonAt(["parent"])).toEqual('{"plain":1}');
 				expect(await api.ally.inspectAt(["parent"])).toContain("plain: 1");
 				expect(inspect(await api.parent)).toContain("plain: 1");
 				await api.slothlet.shutdown();
@@ -895,6 +899,91 @@ describe.each(CONFIGS)(
 				const twin = inspect({ callp: new Proxy(function callp() {}, {}), plain: 1 });
 				expect(await api.ally.inspectAt(["parent"])).toEqual(twin);
 				expect(inspect(await api.parent)).toEqual(twin);
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("a mount under a Proxy member keeps its members when the parent is serialized (R5-1)", () => {
+			const MNT2 = resolve("api_tests/api_test_instance_member_nodes/mnt2");
+			const twin = { a: 1, mnt: { extra: { e: 1 } } };
+
+			it.each([
+				["with no rules", undefined],
+				["with a deny set for someone else", { policy: "allow", rules: [deny("data2.deep.l2.other")] }]
+			])("serializes the Proxy's keys and the mounted members, as Object.keys lists them, %s", async (_name, permissions) => {
+				const api = await boot(config, permissions);
+				await api.ally;
+				await api.slothlet.api.add("data2.deep.l2.mnt", MNT2);
+				const node = (await api.data2).deep.l2;
+				expect(JSON.parse(JSON.stringify(node))).toEqual(twin);
+				expect(JSON.parse(await api.ally.jsonAt(["data2", "deep", "l2"]))).toEqual(twin);
+				expect(Object.keys(node)).toEqual(["a", "mnt"]);
+				expect(await api.ally.keysAt(["data2", "deep", "l2"])).toEqual(["a", "mnt"]);
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("members added to a Proxy member's node other than by a mount are serialized too (R5-1)", () => {
+			const MNT2 = resolve("api_tests/api_test_instance_member_nodes/mnt2");
+			const CASES = [
+				[
+					"the owning module assigns a member",
+					{ a: 1, added: { q: 1 } },
+					async (api) => expect(await api.ally.assignAt(["data2", "deep", "l2"], "added", { q: 1 })).toEqual("ok")
+				],
+				[
+					"the host assigns a member",
+					{ a: 1, added: { q: 1 } },
+					async (api) => {
+						(await api.data2).deep.l2.added = { q: 1 };
+					}
+				]
+			];
+
+			// The owning module mounts under its own Proxy member's node with permissions on and a rule set for another module.
+			// In the async runtime the add is refused today (the add's own walk of the path is checked as a call with no caller,
+			// #1548), so the row is expected to fail there with the same answer pinned.
+			const mountsUnder = config.runtime === "async" ? it.fails : it;
+			mountsUnder("the owning module mounts under it with permissions on, and its members serialize (#1548 in async)", async () => {
+				const api = await boot(config, { policy: "allow", rules: [deny("data2.deep.l2.other")] });
+				await api.ally;
+				expect(await api.ally.mountAt("data2.deep.l2.mod", MNT2)).toEqual("ok");
+				const twin = { a: 1, mod: { extra: { e: 1 } } };
+				const node = (await api.data2).deep.l2;
+				expect(JSON.parse(JSON.stringify(node))).toEqual(twin);
+				expect(JSON.parse(await api.ally.jsonAt(["data2", "deep", "l2"]))).toEqual(twin);
+				expect(Object.keys(node)).toEqual(Object.keys(twin));
+				await api.slothlet.shutdown();
+			});
+
+			it.each(
+				CASES.flatMap(([name, twin, add]) => [
+					[name, twin, add, "with no rules", undefined],
+					[name, twin, add, "with a deny set for someone else", { policy: "allow", rules: [deny("data2.deep.l2.other")] }]
+				])
+			)("%s: JSON equals the twin and agrees with Object.keys, %s %s", async (_name, twin, add, _rules, permissions) => {
+				const api = await boot(config, permissions);
+				await api.ally;
+				await add(api);
+				const node = (await api.data2).deep.l2;
+				expect(JSON.parse(JSON.stringify(node))).toEqual(twin);
+				expect(JSON.parse(await api.ally.jsonAt(["data2", "deep", "l2"]))).toEqual(twin);
+				expect(Object.keys(node)).toEqual(Object.keys(twin));
+				expect(await api.ally.keysAt(["data2", "deep", "l2"])).toEqual(Object.keys(twin));
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("an error a Proxy's own trap throws surfaces, whatever code it carries (R5-3)", () => {
+			it("surfaces from an allowed reader's Object.keys", async () => {
+				const api = await boot(config);
+				await api.ally;
+				globalThis.__throwyArmed = true;
+				try {
+					expect(await api.ally.keysAt(["throwy"])).toEqual("Error");
+				} finally {
+					globalThis.__throwyArmed = false;
+				}
 				await api.slothlet.shutdown();
 			});
 		});

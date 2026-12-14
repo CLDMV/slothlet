@@ -56,3 +56,34 @@ export async function keysAt(segments, member) {
 		return error.constructor.name;
 	}
 }
+
+/**
+ * Assign a member onto the node, as the module that owns it does.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} name - The member's name.
+ * @param {*} value - The value.
+ * @returns {Promise<string>} `ok`, or the error's name.
+ */
+export async function assignAt(segments, name, value) {
+	try {
+		(await at(segments))[name] = value;
+		return "ok";
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
+
+/**
+ * Mount a folder at an api path, as the module that owns the tree does.
+ * @param {string} path - The api path.
+ * @param {string} folder - The folder.
+ * @returns {Promise<string>} `ok`, or the error's name.
+ */
+export async function mountAt(path, folder) {
+	try {
+		await self.slothlet.api.add(path, folder);
+		return "ok";
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
