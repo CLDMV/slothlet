@@ -1547,6 +1547,19 @@ function isCodeMemberWithheld(wrapper, descriptor, kept = null) {
 }
 
 /**
+ * Whether a member value is a module's own Proxy, or the stand-in slothlet hands one out as (#597), directly or as the
+ * value behind its node: reading through it runs the module's traps (#632).
+ * @param {*} value - The member's value.
+ * @returns {boolean} Whether it answers with the module's code.
+ * @private
+ */
+function answersWithModuleCode(value) {
+	const inner = resolveWrapper(value);
+	const held = inner ? inner.____slothletInternal.impl : value;
+	return util.types.isProxy(held) && (isModuleProxy(held) || isModuleStandIn(held));
+}
+
+/**
  * Whether a node's prototype is the one its record holds (see {@link fillPrototype}): a function node, whose
  * function is the module's and is never changed through the node, and a namespace slothlet composed, which is no value
  * of a module's. Any other node fronts a value a module holds as it is (its own object, an array, an emitter, a class
@@ -2633,21 +2646,12 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	if (listing && "value" in desc && typeof prop === "string") {
 		const member = unwrapLeafValue(desc.value);
 		if (member !== null && typeof member === "object" && !isTerminalData(member)) {
-			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member)) {
-				return true;
-			}
-			// A member that answers with the module's own Proxy is listed to everyone: listing it is a read, and a read
-			// through a module's own Proxy is a read, not a call — the call of what it hands out gates when the call is
-			// made. A getter is different: running it is the module's code, and it is listed only to a caller that may
-			// call its path, as a rule level with the read and not the call (such as `:write`) lists neither.
-			return isAccessor && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
+			if (readsNothingBeneath(wrapper, targetPath, undefined, kept, access, member)) return true;
+			// A module's own Proxy answers with the module's traps, so reading through it is a call of its node (#632): it
+			// is listed only to a caller that may call its path, as a getter is (a rule level with the read and not the
+			// call, such as `:write`, lists neither).
+			return answersWithModuleCode(member) && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 		}
-		// A function member the node holds as a value is the module's code: reading it is checked as a call of the
-		// node (#632), and its description is the code's, so it is listed only to a caller that may call its path, as
-		// a getter is — the node's instance-held members are accessors and are gated the same way above. The engine's
-		// own functions are no one's code and stay listed.
-		if (typeof member === "function" && functionOf(member) !== null && !isBuiltinFunction(member))
-			return !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 	}
 	if (
 		!isAccessor &&

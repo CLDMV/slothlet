@@ -24,21 +24,28 @@
  * the ordinary path makes nodes of them: rules on the folder or the member do not reach the reads and calls, hooks do
  * not fire for its methods, a write an allowed module makes in a full run reaches the instance, and the description
  * gives the object. The rows read, describe, list and call every member under each rule shape, through the `user`
- * module, and hold each layout's answers to what the control layouts answer under the same rules: the same instance as
- * a file's only export (`alone`) and a plain object (`plain`). A refusal the control makes the layout makes too; an
- * answer the control gives the layout gives too, in its own listing shape (kept per layout, since a folder node's
- * members and a module object's exports differ). Eager and lazy; async and live.
+ * module. An expected answer is what a plain-JS twin of the instance answers for the same read (`makePlain`): a refusal
+ * the control makes the layout makes too, an answer the twin gives the layout gives too, and the listing is the
+ * control's ruled listing over the names the surfaces share (see the rows). Eager and lazy; async and live.
  * @module tests/vitests/suites/permissions/instance-member-nodes
  */
 
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { makePlain } from "../../../../api_tests/api_test_instance_member_nodes/lib/instance.mjs";
 
 const BASE = resolve("api_tests/api_test_instance_member_nodes/api");
 const MOUNT = resolve("api_tests/api_test_instance_member_nodes/mount");
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
+
+/**
+ * What `metadata.caller()` names inside a member the stand-in for a module-own-Proxy member runs: the node the call
+ * is the node's own, eager and lazy alike.
+ * @type {string}
+ */
+const STAND_IN_CALLER = "proxied";
 
 /**
  * The members the rules name, one of each kind the rows read.
@@ -107,17 +114,21 @@ afterEach(async () => {
 /**
  * Build the instance, with the mount in place.
  * @param {object} config - The mode and the runtime.
- * @param {{policy?: string, rules?: (Array|null), hook?: boolean}} [options] - The policy, the rules, and whether hooks start enabled.
+ * @param {{policy?: string, rules?: (Array|null), hook?: boolean, permissions?: "on"|"disabled"}} [options] - The policy, the
+ *   rules, whether hooks start enabled, and which mode the permission system runs in ("on" by default; "disabled" runs
+ *   it disabled outright, the rules it was given ignored).
  * @returns {Promise<object>} The api.
  */
-async function boot({ mode, runtime }, { policy = "allow", rules = null, hook = false } = {}) {
+async function boot({ mode, runtime }, { policy = "allow", rules = null, hook = false, permissions = "on" } = {}) {
 	const api = await slothlet({
 		base: BASE,
 		mode,
 		runtime,
 		silent: true,
 		hook: { enabled: hook },
-		...(policy === "allow" && rules === null ? {} : { permissions: { mode: "on", policy, ...(rules === null ? {} : { rules }) } })
+		...(permissions === "on" && policy === "allow" && rules === null
+			? {}
+			: { permissions: { mode: permissions, policy, ...(rules === null ? {} : { rules }) } })
 	});
 	instances.push(api);
 	await api.slothlet.api.add("mt", MOUNT);
@@ -130,6 +141,24 @@ async function boot({ mode, runtime }, { policy = "allow", rules = null, hook = 
  * @returns {object} The plain copy.
  */
 const plain = (answers) => JSON.parse(JSON.stringify(answers));
+
+/**
+ * A listing held over the names another surface lists: a name it lists this one lists, a name it withholds this one
+ * withholds; a name only this one holds is its own to answer for.
+ * @param {object|string} listed - The listing to hold, or the answer that refused it.
+ * @param {Set<string>} shared - The names to hold it over.
+ * @returns {object|string} The held listing, or the answer as it was.
+ */
+function heldListing(listed, shared) {
+	return listed && typeof listed === "object" && typeof listed.listed === "string"
+		? {
+				listed: listed.listed
+					.split(",")
+					.filter((name) => shared.has(name))
+					.join(",")
+			}
+		: listed;
+}
 
 /**
  * Read, describe, list and call every member of a layout's node, through the user module.
@@ -167,29 +196,43 @@ async function nodeAt(api, segments) {
 	return node;
 }
 
-const baselines = new Map();
+let twinMemo = null;
 
 /**
- * The layout's own answers with no rules, so an answer the control gives holds the layout's own listing shape, not the
- * control's (a folder node's members and a module object's exports differ).
- * @param {object} config - The mode and the runtime.
- * @param {Array<string>} node - The node's path.
- * @returns {Promise<object>} The plain answers.
+ * The plain-JS twin's answers: what plain JavaScript answers for the same reads, calls, description and listing on an
+ * object with the same members, so an expected answer is the language's, never what a node answers today (a node
+ * answering wrong would otherwise agree with itself).
+ * @returns {object} The plain answers.
  */
-function baselineFor(config, node) {
-	const key = `${config.mode}/${config.runtime}/${node.join(".")}`;
-	if (!baselines.has(key)) {
-		baselines.set(
-			key,
-			(async () => {
-				const api = await boot(config);
-				const answers = plain(await survey(api, node));
-				await api.slothlet.shutdown();
-				return answers;
-			})()
-		);
+function twinAnswers() {
+	if (twinMemo === null) {
+		const twin = makePlain();
+		const described = Object.getOwnPropertyDescriptor(twin, "box");
+		twinMemo = plain({
+			box: twin.box,
+			boxS: twin.box.s,
+			nested: twin.nested.in,
+			hoc: twin.hoc.fn(),
+			method: twin.m(),
+			getter: twin.g.s,
+			element: twin.list[0],
+			str: twin.str,
+			map: twin.map,
+			fn: twin.fn(),
+			private: twin.readPrivate(),
+			described:
+				described === undefined
+					? "none"
+					: [
+							"value" in described ? typeof described.value : "accessor",
+							described.writable === true,
+							described.enumerable === true,
+							described.configurable === true
+						],
+			listed: Object.keys(twin).sort().join(",")
+		});
 	}
-	return baselines.get(key);
+	return twinMemo;
 }
 
 /**
@@ -207,13 +250,13 @@ async function ruledSurvey(config, node, shape) {
 }
 
 /**
- * The expected answers: a refusal the control makes the layout makes; an answer it gives the layout gives in its own
- * listing shape — unless the control's own answer is gated to nothing (an empty object, an empty listing, a missing
+ * The expected answers: a refusal the control makes the layout makes; an answer the plain-JS twin gives the layout
+ * gives — unless the control's own answer is gated to nothing (an empty object, an empty listing, a missing
  * description), which is the same shape for every layout. A `Map` member rounds to an empty object too, where the
  * substitution answers the same either way. The listing is the control's ruled listing: the names it lists, the
  * layout lists too, held member-wise over the surfaces the two share (see the rows).
  * @param {object} reference - The control's plain answers under the shape.
- * @param {object} base - The layout's own plain answers with no rules.
+ * @param {object} base - The plain-JS twin's answers.
  * @returns {object} The expected answers.
  */
 function expectedFrom(reference, base) {
@@ -302,7 +345,7 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 
 	describe.each(layouts)("the $name layout", (layout) => {
 		it.each(Object.entries(shapes(layout.node)))("answers its members as the control does, rules %s", async (ruleName, shape) => {
-			const base = await baselineFor(config, layout.node);
+			const base = twinAnswers();
 			const reference = await ruledSurvey(config, ["alone", "other"], shapes(["alone", "other"])[ruleName]);
 			const got = await ruledSurvey(config, layout.node, shape);
 			// The listing is held member-wise to the control's ruled listing, over the names the surfaces share: a
@@ -310,18 +353,9 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			// layout holds is not the control's to answer for — the shape that gates the whole path refuses the
 			// listing outright, and the read rows hold the members the rules name.
 			const shared = new Set(await controlNamesFor(config));
-			const overShared = (listed) =>
-				listed && typeof listed === "object" && typeof listed.listed === "string"
-					? {
-							listed: listed.listed
-								.split(",")
-								.filter((name) => shared.has(name))
-								.join(",")
-						}
-					: listed;
-			got.listed = overShared(got.listed);
+			got.listed = heldListing(got.listed, shared);
 			const expected = expectedFrom(reference, base);
-			expected.listed = overShared(expected.listed);
+			expected.listed = heldListing(expected.listed, shared);
 			expect(got).toEqual(expected);
 		});
 
@@ -372,7 +406,7 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 
 	describe.each(CONTROLS)("the control $name holds its own answers under its rules", (controlLayout) => {
 		it.each(Object.entries(shapes(controlLayout.node)))("rules %s", async (ruleName, shape) => {
-			const base = await baselineFor(config, controlLayout.node);
+			const base = twinAnswers();
 			const reference = await ruledSurvey(config, controlLayout.node, shape);
 			const got = await ruledSurvey(config, controlLayout.node, shape);
 			expect(got).toEqual(expectedFrom(reference, base));
@@ -417,5 +451,60 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 				expect(JSON.stringify(await nodeAt(api, layout.node))).toEqual(before);
 			}
 		);
+	});
+
+	describe("reads through a module's own Proxy are checked as calls", () => {
+		it.each(CONFIGS)("a caller denied calls is refused the read, $mode/$runtime", async (config) => {
+			const api = await boot(config, {
+				rules: [
+					{ caller: "user.**", target: "proxied.**", effect: "deny" },
+					{ caller: "user.**", target: "inner.**", effect: "deny" },
+					{ caller: "user.**", target: "holder.**", effect: "deny" }
+				]
+			});
+			// A read through a node the module's own Proxy stands behind runs the Proxy's traps, so it is checked as a
+			// call of the node (#597, #632): a function member of the proxied instance, and a member of a Proxy the
+			// module holds in its data, are refused to a caller denied calls, as is the read through `inner` itself.
+			expect(await api.user.readAt(["proxied"], "fn")).toEqual("SlothletError");
+			expect(await api.user.readAt(["proxied"], "m")).toEqual("SlothletError");
+			expect(await api.user.readAt(["inner"], "a")).toEqual("SlothletError");
+			expect(await api.user.readAt(["holder", "data"], "inner", "a")).toEqual("SlothletError");
+			// The listing runs no code, but a member that is a module's own Proxy is withheld from it all the same.
+			expect((await api.user.listAt(["holder", "data"])).listed).not.toContain("inner");
+			await api.slothlet.shutdown();
+		});
+	});
+
+	describe("the stand-in a member of the module's own Proxy hands out with the permission system not on", () => {
+		const DENY_EVERYTHING = [{ caller: "user.**", target: "**", effect: "deny" }];
+		it.each(CONFIGS)("runs as the node and keeps the receiver ($mode, $runtime)", async (config) => {
+			for (const permissions of ["off", "disabled"]) {
+				const api = await boot(config, permissions === "off" ? {} : { policy: "deny", rules: DENY_EVERYTHING, permissions });
+				// The stand-in's call runs as the node's: `metadata.caller()` inside the member names the node, eager
+				// and lazy alike.
+				expect(await api.user.callAt(["proxied"], "hop")).toEqual(STAND_IN_CALLER);
+				// A receiver handed over with .call, .apply or .bind is the receiver the member runs with.
+				expect(await api.user.thisAt(["proxied"], "who", "call")).toBe(true);
+				expect(await api.user.thisAt(["proxied"], "who", "apply")).toBe(true);
+				expect(await api.user.thisAt(["proxied"], "who", "bind")).toBe(true);
+				await api.slothlet.shutdown();
+			}
+		});
+	});
+
+	describe("with the permission system disabled outright", () => {
+		it.each(layouts)("every member answers, $name", async (layout) => {
+			const api = await boot(config, {
+				policy: "deny",
+				rules: [{ caller: "user.**", target: "**", effect: "deny" }],
+				permissions: "disabled"
+			});
+			const got = plain(await survey(api, layout.node));
+			// Disabled, the rules are ignored and every member answers as the plain-JS twin's does; the listing is the
+			// layout's own surface, held over the names the twin's answers name.
+			got.listed = heldListing(got.listed, new Set(twinAnswers().listed.split(",")));
+			expect(got).toEqual({ ...twinAnswers(), listed: { listed: twinAnswers().listed } });
+			await api.slothlet.shutdown();
+		});
 	});
 });

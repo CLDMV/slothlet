@@ -160,3 +160,23 @@ export async function writeAt(segments) {
 	);
 	return answers;
 }
+
+/**
+ * Call a member of the node with a foreign receiver, the three ways a call hands one over, and tell whether what the
+ * member answered is the receiver itself. The receiver is made here, so only a call that ran on it can hand it back.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member.
+ * @param {"call"|"apply"|"bind"} how - How the receiver is handed over.
+ * @returns {Promise<*>} Whether the member answered with the receiver, or the error's name.
+ */
+export async function thisAt(segments, member, how) {
+	try {
+		const node = await at(segments);
+		const raw = { mark: "raw" };
+		const target = node[member];
+		const answer = how === "call" ? target.call(raw) : how === "apply" ? target.apply(raw, []) : target.bind(raw)();
+		return answer === raw;
+	} catch (error) {
+		return error.constructor.name;
+	}
+}
