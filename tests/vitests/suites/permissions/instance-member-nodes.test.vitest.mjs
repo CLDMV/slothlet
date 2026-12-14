@@ -24,7 +24,7 @@
  * the ordinary path makes nodes of them: rules on the folder or the member do not reach the reads and calls, hooks do
  * not fire for its methods, a write an allowed module makes in a full run reaches the instance, and the description
  * gives the object. The rows read, describe, list and call every member under each rule shape, through the `user`
- * module. An expected answer is what a plain-JS twin of the instance answers for the same read (`makePlain`): a refusal
+ * module. An expected answer is what a plain-JS twin of the instance answers for the same read (`makeK`, or a Proxy over one for the module's own Proxy): a refusal
  * the control makes the layout makes too, an answer the twin gives the layout gives too, and the listing is the
  * control's ruled listing over the names the surfaces share (see the rows). Eager and lazy; async and live.
  * @module tests/vitests/suites/permissions/instance-member-nodes
@@ -33,7 +33,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
-import { makePlain } from "../../../../api_tests/api_test_instance_member_nodes/lib/instance.mjs";
+import { makeK } from "../../../../api_tests/api_test_instance_member_nodes/lib/instance.mjs";
 
 const BASE = resolve("api_tests/api_test_instance_member_nodes/api");
 const MOUNT = resolve("api_tests/api_test_instance_member_nodes/mount");
@@ -46,6 +46,21 @@ const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runti
  * @type {string}
  */
 const STAND_IN_CALLER = "proxied";
+
+const PROXIED = "the module's own Proxy";
+
+/**
+ * The rule shapes under which a layout's listing is refused where the control's is not, because the listing reads
+ * every member (a spread and `JSON.stringify` each read what they list), as it does on a plain object whose getter
+ * throws. The addapi layout holds a sibling member (`other`) beside the instance, which the control does not: a shape
+ * that denies the sibling's read refuses the walk that reads it. The module's own Proxy answers every read through
+ * the module's own traps, which is a call of its node (#632), so a shape that denies the call of the node refuses
+ * the reads of its members.
+ */
+const LISTING_REFUSED = new Map([
+	["addapi with a sibling", new Set(["folder", "folder alone", "every read", "locked"])],
+	[PROXIED, new Set(["folder", "folder alone", "every call", "locked"])]
+]);
 
 /**
  * The members the rules name, one of each kind the rows read.
@@ -196,43 +211,57 @@ async function nodeAt(api, segments) {
 	return node;
 }
 
-let twinMemo = null;
+const twinMemo = new Map();
 
 /**
  * The plain-JS twin's answers: what plain JavaScript answers for the same reads, calls, description and listing on an
  * object with the same members, so an expected answer is the language's, never what a node answers today (a node
- * answering wrong would otherwise agree with itself).
+ * answering wrong would otherwise agree with itself). The twin is a real instance of the class the layouts export,
+ * so its listing is an instance's (its own fields, not the prototype's methods), and for the module's own Proxy it is
+ * a Proxy over one, whose methods run with the Proxy as `this`, which a private field refuses.
+ * @param {boolean} [proxied=false] - Whether the layout exports a Proxy over the instance.
  * @returns {object} The plain answers.
  */
-function twinAnswers() {
-	if (twinMemo === null) {
-		const twin = makePlain();
+function twinAnswers(proxied = false) {
+	if (!twinMemo.has(proxied)) {
+		const instance = makeK();
+		const twin = proxied ? new Proxy(instance, {}) : instance;
+		const privateRead = () => {
+			try {
+				return twin.readPrivate();
+			} catch (error) {
+				return error.constructor.name;
+			}
+		};
 		const described = Object.getOwnPropertyDescriptor(twin, "box");
-		twinMemo = plain({
-			box: twin.box,
-			boxS: twin.box.s,
-			nested: twin.nested.in,
-			hoc: twin.hoc.fn(),
-			method: twin.m(),
-			getter: twin.g.s,
-			element: twin.list[0],
-			str: twin.str,
-			map: twin.map,
-			fn: twin.fn(),
-			private: twin.readPrivate(),
-			described:
-				described === undefined
-					? "none"
-					: [
-							"value" in described ? typeof described.value : "accessor",
-							described.writable === true,
-							described.enumerable === true,
-							described.configurable === true
-						],
-			listed: Object.keys(twin).sort().join(",")
-		});
+		twinMemo.set(
+			proxied,
+			plain({
+				box: twin.box,
+				boxS: twin.box.s,
+				nested: twin.nested.in,
+				hoc: twin.hoc.fn(),
+				method: twin.m(),
+				getter: twin.g.s,
+				element: twin.list[0],
+				str: twin.str,
+				map: twin.map,
+				fn: twin.fn(),
+				private: privateRead(),
+				described:
+					described === undefined
+						? "none"
+						: [
+								"value" in described ? typeof described.value : "accessor",
+								described.writable === true,
+								described.enumerable === true,
+								described.configurable === true
+							],
+				listed: Object.keys(twin).sort().join(",")
+			})
+		);
 	}
-	return twinMemo;
+	return twinMemo.get(proxied);
 }
 
 /**
@@ -345,7 +374,7 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 
 	describe.each(layouts)("the $name layout", (layout) => {
 		it.each(Object.entries(shapes(layout.node)))("answers its members as the control does, rules %s", async (ruleName, shape) => {
-			const base = twinAnswers();
+			const base = twinAnswers(layout.name === PROXIED);
 			const reference = await ruledSurvey(config, ["alone", "other"], shapes(["alone", "other"])[ruleName]);
 			const got = await ruledSurvey(config, layout.node, shape);
 			// The listing is held member-wise to the control's ruled listing, over the names the surfaces share: a
@@ -356,6 +385,13 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			got.listed = heldListing(got.listed, shared);
 			const expected = expectedFrom(reference, base);
 			expected.listed = heldListing(expected.listed, shared);
+			if (LISTING_REFUSED.get(layout.name)?.has(ruleName)) expected.listed = "SlothletError";
+			// A read through the module's own Proxy is a call of its node (#632): under a shape that denies the call of
+			// the node every member's read is refused, where the control's data reads answer (or gate to an empty
+			// object) because a bare instance has no traps to run.
+			if (layout.name === PROXIED && LISTING_REFUSED.get(PROXIED).has(ruleName)) {
+				for (const field of Object.keys(expected)) if (field !== "described" && field !== "listed") expected[field] = "SlothletError";
+			}
 			expect(got).toEqual(expected);
 		});
 
@@ -502,8 +538,9 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			const got = plain(await survey(api, layout.node));
 			// Disabled, the rules are ignored and every member answers as the plain-JS twin's does; the listing is the
 			// layout's own surface, held over the names the twin's answers name.
-			got.listed = heldListing(got.listed, new Set(twinAnswers().listed.split(",")));
-			expect(got).toEqual({ ...twinAnswers(), listed: { listed: twinAnswers().listed } });
+			const twin = twinAnswers(layout.name === PROXIED);
+			got.listed = heldListing(got.listed, new Set(twin.listed.split(",")));
+			expect(got).toEqual({ ...twin, listed: { listed: twin.listed } });
 			await api.slothlet.shutdown();
 		});
 	});
