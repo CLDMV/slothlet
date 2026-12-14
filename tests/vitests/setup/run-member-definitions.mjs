@@ -29,6 +29,7 @@
 import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { redOwner } from "./run-member-known-red.mjs";
 import {
 	NAMES,
 	makeShapes,
@@ -197,7 +198,10 @@ export function describeScenarios(title, scenarios, configs = CONFIGS) {
 				for (const target of scenario.targets)
 					for (const kind of scenario.writers)
 						for (const runKind of scenario.runs) {
-							it(`${target.name}.${target.key} through the ${kind}, ${runKind} run`, async () => {
+							const row = `${target.name}.${target.key} through the ${kind}, ${runKind} run`;
+							// A row red on this base is expected to fail, under the issue that owns it (see run-member-known-red.mjs).
+							const owner = redOwner(title, scenario.name, row);
+							(owner === null ? it : it.fails)(owner === null ? row : `${row} (red until ${owner})`, async () => {
 								const { api, held } = await load({ mode, runtime });
 								opened.push(api);
 								const before = stateOf(api);

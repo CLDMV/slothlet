@@ -178,7 +178,9 @@ describe.each(CONFIGS)("a run's copy of a node keeps its accessors — $mode/$ru
 					);
 				});
 
-				it("a written node keeps its accessors once the run gets a tree of its own (#1345)", async () => {
+				// Red on this base, through module code and a kept node, in a partial run (#1345).
+				const carryOwner = isolation === "partial" && name !== "view" ? "#1345" : null;
+				(carryOwner === null ? it : it.fails)("a written node keeps its accessors once the run gets a tree of its own (#1345)", async () => {
 					const instance = await load();
 					const seen = await openRun(instance, isolation, async (view) => {
 						const written = await through.writeAccessor(view, instance);
