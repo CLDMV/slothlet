@@ -4909,6 +4909,10 @@ function loadOnStack(loads) {
 			if (tag) listPush(sameInstance, loading);
 		}
 		if (!sameInstance.length) return null;
+		// A frame in a file whose leaves are already built, and that none of the pending loads is loading, is a module's code
+		// running (a function it handed out, a promise reaction its code registered), not a helper a load is evaluating: the
+		// load did not import it, and a file whose leaves exist has finished its own top level (#1396).
+		if (runtime_leavesAtLocation(frame.path, frame.line) !== null) return null;
 		// A helper copy loaded for one api file (`helpers: "module"`) is evaluated by that file's load.
 		const loadedFor = tag ? runtime_helperCopyOf(tag, frame) : null;
 		if (loadedFor) {
