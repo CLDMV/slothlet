@@ -84,3 +84,21 @@ export const bench = async (path) => {
 	}
 	return best;
 };
+
+/** The node a call kept, for a later call to serialize. */
+let kept;
+
+/**
+ * Keep the node at a path.
+ * @param {string} path - The node's path below `data`.
+ * @returns {Promise<void>}
+ */
+export const keep = async (path) => {
+	kept = await at(path);
+};
+
+/**
+ * Serialize the node kept.
+ * @returns {Promise<string>} The JSON text.
+ */
+export const dumpKept = async () => JSON.stringify(kept);
