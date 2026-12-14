@@ -1,0 +1,65 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_reload_kept_collected/export-release.mjs
+ *	@Date: 2026-12-13T00:00:00-08:00 (1797148800)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-13T00:00:00-08:00 (1797148800)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview What a reload of a folder (or of a file's own path) lets go of, once a reference held to the old node is
+ * kept, or dropped (#1446). The old node's export `f` (the node a read of `kept.f` gave) and the old plain object `box` are
+ * registered with a FinalizationRegistry; the file is rewritten and reloaded; the reference is kept or dropped (with a
+ * garbage collection before the folder loads again, or none); the folder loads; the collector runs. Prints
+ * `<path> <hold> same:<bool|null> f:<bool> box:<bool>`. Run with `--expose-gc`; arguments: runtime, path, hold
+ * (`held`, `dropped` or `gcfirst`).
+ * @module api_tests/api_test_reload_kept_collected/export-release
+ */
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { writeFileSync } from "node:fs";
+import slothlet from "@cldmv/slothlet";
+
+const [runtime = "async", reloadPath = "ns", hold = "dropped"] = process.argv.slice(2);
+const BASE = path.join(path.dirname(fileURLToPath(import.meta.url)), "api");
+const REWRITTEN =
+	'export const box = {\n\tmark: "new",\n\tinner() {\n\t\treturn "new-inner";\n\t}\n};\nexport function f() {\n\treturn "new-f";\n}\n// rewritten so the reload re-imports\n';
+const collected = { f: false, box: false };
+const registry = new FinalizationRegistry((which) => {
+	collected[which] = true;
+});
+const collect = async (until) => {
+	for (let round = 0; round < 40 && !until(); round++) {
+		globalThis.gc();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+};
+let api;
+let kept;
+let same = null;
+await (async () => {
+	api = await slothlet({ base: BASE, runtime, mode: "lazy", silent: true });
+	await api.ns.a;
+	kept = api.ns.a;
+	registry.register(kept.f, "f");
+	registry.register(await kept.box, "box");
+	writeFileSync(path.join(BASE, "ns/a.mjs"), REWRITTEN);
+	await api.slothlet.api.reload(reloadPath);
+	if (hold !== "held") kept = null;
+	if (hold === "gcfirst") await collect(() => collected.f);
+	await api.ns;
+	const fresh = api.ns.a;
+	await fresh;
+	if (kept) same = fresh === kept;
+	kept = null;
+})();
+await collect(() => collected.f && collected.box);
+console.log(`${reloadPath} ${hold} same:${same} f:${collected.f} box:${collected.box}`);
+process.exit(0);

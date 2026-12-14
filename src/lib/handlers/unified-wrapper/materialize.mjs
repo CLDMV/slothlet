@@ -899,6 +899,39 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 }
 
 /**
+ * Let go of what a parked node holds below it, so a reference dropped to a node below the reloaded folder is not kept alive
+ * by the parked node above it (#1446): each re-pointed child is taken off the parked node and kept by a weak reference
+ * under its key, to be taken back when the node loads again, if something outside the tree still holds it.
+ * @param {object} top - The raw wrapper a reload parked, already re-pointed with everything below it.
+ * @returns {void}
+ * @private
+ */
+function parkBelow(top) {
+	const seen = setFrom([top]);
+	const park = (wrapper) => {
+		const own = wrapper.____slothletInternal.apiPath;
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (typeof key !== "string" || isFrameworkReservedKey(key)) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+			if (descriptor === undefined || !("value" in descriptor) || !descriptor.configurable) continue;
+			const child = resolveWrapper(descriptor.value);
+			if (child === null || SetMethods.has(seen, child) || child.____slothletInternal.repointed !== true) continue;
+			if (child.____slothletInternal.apiPath !== `${own}.${key}`) continue;
+			SetMethods.add(seen, child);
+			park(child);
+			MapMethods.set(
+				(wrapper.____slothletInternal.parkedChildren ??= new Map()),
+				key,
+				new WeakRef(child.____slothletInternal.proxy ?? descriptor.value)
+			);
+			delete wrapper[key];
+		}
+	};
+	park(top);
+}
+
+/**
  * Take the re-point marks off a node and every re-pointed node still attached below it, giving each its epoch back: the node
  * is the live tree's again (#1446).
  * @param {object} top - The raw wrapper a reload parked and a load now reclaims.
@@ -2055,6 +2088,10 @@ export function MaterializeLayer(Base) {
 									key,
 									new WeakRef(childRaw.____slothletInternal.proxy ?? child)
 								);
+								// The records the old impl's functions keep (#1041) go with it: what a parked node nobody holds any more would
+								// otherwise keep alive until its folder loads, and a dropped reference's node must be collectable.
+								releaseReplacedSubtree(childRaw);
+								parkBelow(childRaw);
 							}
 						} else {
 							// The nodes below it stop counting too: invalidating the top clears them without a word.
