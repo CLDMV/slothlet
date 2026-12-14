@@ -5597,7 +5597,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (made.op !== "define") return plain(made);
 					const given = made.descriptor;
 					const attributesOnly = given !== null && typeof given === "object" && !("value" in given) && !("get" in given) && !("set" in given);
-					return plain({ ...made, descriptor: mergeDefinition(shownAtStart, given), ...(attributesOnly ? { attributesOnly: true } : {}) });
+					const whole = mergeDefinition(shownAtStart, given);
+					// A definition holding the run's view of a node keeps the node the view reads through, so the member reads back as the
+					// same view of it it was before (identity holds, as on a plain object).
+					if (payload !== null && typeof payload === "object" && "value" in payload && WeakMapMethods.has(RUN_OF_VIEW, payload.value))
+						whole.value = WeakMapMethods.get(RUN_VIEW_REALS, payload.value) ?? payload.value;
+					return plain({ ...made, descriptor: whole, ...(attributesOnly ? { attributesOnly: true } : {}) });
 				};
 			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
