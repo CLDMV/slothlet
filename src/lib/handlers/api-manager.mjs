@@ -38,6 +38,7 @@
  */
 import { segmentsOf, UNSAFE_PATH_SEGMENTS } from "#helpers/segments";
 import { translate } from "#i18n";
+import { copyForComposition, holdMember } from "#helpers/composition";
 import { ComponentBase } from "#factories/component-base";
 import {
 	readApiMember,
@@ -7090,7 +7091,8 @@ export class ApiManager extends ComponentBase {
 		});
 
 		// Find all caches that need to be rebuilt for this path
-		const moduleIDsToReload = this._findAffectedCaches(apiPath);
+		const match = this._matchAffectedCaches(apiPath);
+		const moduleIDsToReload = match.ids;
 
 		// No cache covers the path (no cache manager, or none at or above the path): restore it from existing data instead.
 		if (moduleIDsToReload.length === 0) {
@@ -7102,6 +7104,12 @@ export class ApiManager extends ComponentBase {
 			if (apiPath !== "." && apiPath !== "") {
 				await this.restoreApiPath(apiPath, "base");
 			}
+			return;
+		}
+
+		// A path inside one module rebuilds what a normal load of that path builds, not the whole module (#1449).
+		if (await this._reloadPathUnit(apiPath, match)) {
+			this.#applyReloadMetadata(apiPath, options);
 			return;
 		}
 
@@ -7151,9 +7159,25 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 
-		// Apply metadata update from reload options AFTER all caches are rebuilt.
-		// This ensures the freshly-tagged wrappers inherit the updated path metadata
-		// the next time getMetadata() is called on them.
+		this.#applyReloadMetadata(apiPath, options);
+
+		this.slothlet.debug("reload", {
+			key: "DEBUG_MODE_API_PATH_RELOAD_COMPLETE",
+			apiPath,
+			reloadedModules: moduleIDsToReload.length,
+			loadOrder: moduleIDsToReload
+		});
+	}
+
+	/**
+	 * Apply the metadata a reload was given, after the caches it rebuilt are in place. The freshly-tagged wrappers
+	 * inherit the updated path metadata the next time `getMetadata()` is called on them.
+	 * @param {string} apiPath - The path that was reloaded.
+	 * @param {object} [options] - The reload's options.
+	 * @returns {void}
+	 * @private
+	 */
+	#applyReloadMetadata(apiPath, options) {
 		const reloadMetadata = options?.metadata;
 		if (reloadMetadata && typeof reloadMetadata === "object" && Objects.keys(reloadMetadata).length > 0) {
 			// metadata handler is always registered when a Slothlet instance loads; FALSE never fires.
@@ -7165,13 +7189,183 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 		}
+	}
 
-		this.slothlet.debug("reload", {
-			key: "DEBUG_MODE_API_PATH_RELOAD_COMPLETE",
-			apiPath,
-			reloadedModules: moduleIDsToReload.length,
-			loadOrder: moduleIDsToReload
-		});
+	/**
+	 * Reload a path that lies inside one module by rebuilding what a normal load of that path builds (#1449): the folder at
+	 * the path, or for a file the files of its folder, and nothing else. What the rebuild makes of those files is applied
+	 * to the nodes already there, so the nodes outside it are left as they are.
+	 * @param {string} apiPath - The path being reloaded.
+	 * @param {{ids: string[], by: string}} match - What `_matchAffectedCaches` found.
+	 * @returns {Promise<boolean>} True when the path was reloaded this way; false when the whole module has to be (the path
+	 *   is the module's mount, a module is not a scan of a folder, or the node to rebuild is not there to apply to).
+	 * @private
+	 */
+	async _reloadPathUnit(apiPath, match) {
+		if (match.ids.length !== 1 || (match.by !== "parent" && match.by !== "ownership")) return false;
+		const cacheManager = this.slothlet.handlers.apiCacheManager;
+		const moduleID = match.ids[0];
+		const entry = cacheManager.get(moduleID);
+		const atRoot = entry.endpoint === "." || entry.endpoint === "";
+		const endpointParts = atRoot ? [] : splitText(entry.endpoint, ".");
+		const pathParts = splitText(apiPath, ".");
+		if (pathParts.length <= endpointParts.length) return false;
+		for (let index = 0; index < endpointParts.length; index++) if (pathParts[index] !== endpointParts[index]) return false;
+		const segments = copyList(pathParts, endpointParts.length);
+
+		let plan = await cacheManager.planUnit(moduleID, segments);
+		if (plan === null) return false;
+		// A folder on the route that nothing has loaded yet (lazy) holds nothing to apply the rebuild to: it is rebuilt whole,
+		// from the folder's own scan, so its next load reads the files again.
+		for (let index = 0; index < plan.target.length; index++) {
+			const live = resolveWrapper(this.#memberAtPath(this.slothlet.api, concatLists(endpointParts, copyList(plan.target, 0, index + 1))));
+			if (!live) return false;
+			const unloaded = live.____slothletInternal.mode === "lazy" && !live.____slothletInternal.state.materialized;
+			if (unloaded && (index < plan.target.length - 1 || plan.kind === "level")) {
+				plan = await cacheManager.planUnit(moduleID, copyList(plan.target, 0, index + 1));
+				if (plan === null) return false;
+				break;
+			}
+		}
+		const targetParts = concatLists(endpointParts, plan.target);
+		let liveTarget = targetParts.length === 0 ? this.slothlet.api : this.#memberAtPath(this.slothlet.api, targetParts);
+		if (targetParts.length > 0 && !resolveWrapper(liveTarget)) return false;
+
+		// The reload starts a new generation for this module's loads (#1041).
+		this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
+		const ownership = this.slothlet.handlers.ownership;
+		const unitPath = plan.target.length > 0 ? ArrayMethods.join(concatLists(endpointParts, [plan.target[0]]), ".") : atRoot ? "." : entry.endpoint;
+		const ownershipBefore = ownership?.snapshotStacks(unitPath) ?? null;
+		const cycle = setFrom([moduleID]);
+		const placement = this._foreignPlacement(cycle, ownershipBefore);
+
+		const freshApi = await cacheManager.rebuildCache(moduleID, { structure: plan.structure });
+		cacheManager.set(moduleID, { ...entry, timestamp: this.clock.now() });
+
+		await this._restoreUnit(freshApi, plan, endpointParts, entry, moduleID, { reloadGroup: cycle, ownershipBefore, placement });
+
+		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, cycle);
+		return true;
+	}
+
+	/**
+	 * Put what a unit's rebuild made onto the nodes already on the api (#1449).
+	 * @param {*} freshApi - The module's rebuilt api (its narrowed scan, built as the module is).
+	 * @param {{kind: string, target: string[], keep: Set<string>}} plan - The unit.
+	 * @param {string[]} endpointParts - The module's mount path.
+	 * @param {object} entry - The module's cache entry.
+	 * @param {string} moduleID - The module.
+	 * @param {object} scope - Reload scope (`reloadGroup`, `ownershipBefore`, `placement`).
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	async _restoreUnit(freshApi, plan, endpointParts, entry, moduleID, scope) {
+		const atRoot = endpointParts.length === 0;
+		const targetParts = concatLists(endpointParts, plan.target);
+		// The module's own root, as the cache keeps it (a mount of a folder holds its build as is).
+		let fresh = freshApi;
+		for (let index = 0; index < plan.target.length; index++) {
+			const node = await this._namespaceImplOf(fresh);
+			fresh = node === null || node === undefined ? undefined : node[plan.target[index]];
+			if (fresh === undefined) break;
+		}
+		if (plan.kind === "level" && atRoot && plan.target.length === 0) {
+			// The root's own files: each root key the build made is put on the root, as a reload of the module does it.
+			await this._restoreApiTree(freshApi, ".", moduleID, entry.collisionMode, true, {
+				reloadGroup: scope.reloadGroup,
+				previousApi: null,
+				ownershipBefore: scope.ownershipBefore,
+				placement: scope.placement
+			});
+			return;
+		}
+		if (fresh === undefined) return;
+		const existing = targetParts.length === 0 ? this.slothlet.api : this.#memberAtPath(this.slothlet.api, targetParts);
+		const wrapper = resolveWrapper(existing);
+		if (!wrapper) return;
+		const path = ArrayMethods.join(targetParts, ".");
+		const customProps = this._collectCustomProperties(existing, fresh);
+		const freshWrapper = resolveWrapper(fresh);
+		const isLazyFresh =
+			freshWrapper &&
+			freshWrapper.____slothletInternal.mode === "lazy" &&
+			!freshWrapper.____slothletInternal.state.materialized &&
+			typeof freshWrapper.____slothletInternal.materializeFunc === "function";
+		if (plan.kind === "folder" && isLazyFresh) {
+			wrapper.___resetLazy(
+				freshWrapper.____slothletInternal.materializeFunc,
+				freshWrapper.____slothletInternal.memberNames,
+				freshWrapper.____slothletInternal.entryFolders,
+				freshWrapper.____slothletInternal.soleEntry,
+				freshWrapper.____slothletInternal.selfFile
+			);
+			freshWrapper.___invalidate();
+		} else {
+			let impl = fresh;
+			if (freshWrapper) {
+				if (freshWrapper.____slothletInternal.mode === "lazy" && !freshWrapper.____slothletInternal.state.materialized) {
+					await freshWrapper.___materialize();
+				}
+				impl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper);
+				// A function holds the members the node has beside it (a folder's files next to a self-named file's function) on
+				// a layer over it, as the build holds them, so the module's own function is not written to.
+				if (typeof impl === "function") {
+					let layer = null;
+					for (let ofIndex = 0, ofList = Objects.keys(freshWrapper); ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key) || Reflect.getOwnPropertyDescriptor(layer ?? impl, key)) continue;
+						const child = resolveWrapper(freshWrapper[key]);
+						layer ??= copyForComposition(impl, { addsMembers: true });
+						holdMember(layer, key, child ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(child) : freshWrapper[key]);
+					}
+					if (layer !== null) impl = layer;
+				}
+				dropLeafFileRefsSubtree(freshWrapper);
+			}
+			// A mount's own level takes what its folder named like the mount's last segment holds, as the add hoists it (Rule 13).
+			if (plan.kind === "level" && endpointParts.length > 0 && plan.target.length === 0 && impl && typeof impl === "object") {
+				const lastPart = endpointParts[endpointParts.length - 1];
+				const dup = Objects.hasOwn(impl, lastPart) ? resolveWrapper(impl[lastPart]) : null;
+				if (dup) {
+					const hoisted = {};
+					for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++) {
+						if (ofList[ofIndex] !== lastPart) hoisted[ofList[ofIndex]] = impl[ofList[ofIndex]];
+					}
+					for (
+						let ofIndex = 0, ofList = filterList(Objects.keys(dup), (k) => !isFrameworkReservedKey(k));
+						ofIndex < ofList.length;
+						ofIndex++
+					) {
+						hoisted[ofList[ofIndex]] = dup[ofList[ofIndex]];
+					}
+					impl = hoisted;
+				}
+			}
+			const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
+			wrapper.____slothletInternal.state.collisionMode = "replace";
+			try {
+				const previousImpl = wrapper.____slothletInternal.impl;
+				await this._applyScopedImpl(wrapper, path, impl, moduleID, {
+					forceReplace: true,
+					reloadGroup: scope.reloadGroup,
+					previousApi: typeof previousImpl === "function" ? previousImpl : undefined,
+					ownershipBefore: scope.ownershipBefore,
+					placement: scope.placement,
+					keep: plan.keep
+				});
+			} finally {
+				wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
+			}
+			// A node that held a function and holds none now is a namespace (or an array): its proxy is the shell a fresh load
+			// builds it on, since a proxy's callability cannot change (#1449).
+			if (wrapper.____slothletInternal.isCallable && !unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(wrapper.____slothletInternal.impl)) {
+				wrapper.___downgradeToObjectProxy();
+			}
+		}
+		this._restoreCustomProperties(existing, customProps);
+		pruneDeadLeafRefs(this.slothlet);
+		pruneDeadFunctionNodes(this.slothlet);
+		this.slothlet[GENERATION_REPLACED](moduleID);
 	}
 
 	/**
@@ -7189,9 +7383,21 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	_findAffectedCaches(apiPath) {
+		return this._matchAffectedCaches(apiPath).ids;
+	}
+
+	/**
+	 * {@link ApiManager#_findAffectedCaches}, with how the path matched: `by` is `"parent"` when the path lies inside one
+	 * module (the module's scope covers it), and otherwise the path names a module's mount, mounts below it, or a path
+	 * modules registered (`"base"`, `"exact"`, `"children"`, `"ownership"`, `"none"`).
+	 * @param {string} apiPath - The API path to find caches for
+	 * @returns {{ids: string[], by: string}} The moduleIDs to reload and how they matched.
+	 * @private
+	 */
+	_matchAffectedCaches(apiPath) {
 		const cacheManager = this.slothlet.handlers.apiCacheManager;
 		// Without a cache manager there are no caches to reload.
-		if (!cacheManager) return [];
+		if (!cacheManager) return { ids: [], by: "none" };
 
 		const allModuleIDs = cacheManager.getAllModuleIDs();
 
@@ -7205,7 +7411,7 @@ export class ApiManager extends ComponentBase {
 					listPush(baseModules, moduleID);
 				}
 			}
-			return baseModules;
+			return { ids: baseModules, by: "base" };
 		}
 
 		// 1. Exact endpoint match
@@ -7217,7 +7423,7 @@ export class ApiManager extends ComponentBase {
 				listPush(exactMatches, moduleID);
 			}
 		}
-		if (exactMatches.length > 0) return exactMatches;
+		if (exactMatches.length > 0) return { ids: exactMatches, by: "exact" };
 
 		// 2. Child caches (caches mounted under this path)
 		const children = [];
@@ -7229,7 +7435,7 @@ export class ApiManager extends ComponentBase {
 				listPush(children, moduleID);
 			}
 		}
-		if (children.length > 0) return children;
+		if (children.length > 0) return { ids: children, by: "children" };
 
 		// 3. Ownership history (modules that registered this exact path)
 		const ownership = this.slothlet.handlers.ownership;
@@ -7244,7 +7450,7 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 			// None of them cached: fall through to the parent cache.
-			if (owned.length > 0) return owned;
+			if (owned.length > 0) return { ids: owned, by: "ownership" };
 		}
 
 		// 4. Parent cache - most specific cache whose scope covers this path
@@ -7268,10 +7474,10 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 		}
-		if (bestMatch) return [bestMatch];
+		if (bestMatch) return { ids: [bestMatch], by: "parent" };
 
 		// No base module cached and no cache covering the path: nothing to reload.
-		return [];
+		return { ids: [], by: "none" };
 	}
 
 	/**
@@ -8037,12 +8243,12 @@ export class ApiManager extends ComponentBase {
 		apiPath,
 		implForReload,
 		moduleID,
-		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement }
+		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement, keep = null }
 	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
 		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return;
-		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) : null;
+		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, keep) : null;
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (implForReload is never null here — the caller checked the build).
@@ -8296,6 +8502,7 @@ export class ApiManager extends ComponentBase {
 	 * @param {Set<string>} reloadGroup - moduleIDs being rebuilt at this endpoint in this cycle.
 	 * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks
 	 *   from before the rebuild.
+	 * @param {Set<string>|null} [keep=null] - Keys a unit reload does not rebuild (#1449): set aside whole.
 	 * @param {{ held: Set<string>, mounts: string[] }} [placement] - Other modules' mounts, and the ones that replaced what was there. A
 	 *   child another module replaced is kept whole; a child with another module mounted inside it is
 	 *   rebuilt level by level (#530).
@@ -8304,7 +8511,7 @@ export class ApiManager extends ComponentBase {
 	 *   (`shared`), and the namespace's key order before they were set aside.
 	 * @private
 	 */
-	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) {
+	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, keep = null) {
 		const foreign = new Map();
 		const shared = new Map();
 		const ownership = this.slothlet.handlers.ownership;
@@ -8316,6 +8523,12 @@ export class ApiManager extends ComponentBase {
 			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
 			const child = resolveWrapper(descriptor.value);
 			if (!child || child.____slothletInternal.userAssigned) continue;
+			// A unit reload leaves the folders it did not rebuild as they are (#1449).
+			if (keep !== null && SetMethods.has(keep, key)) {
+				MapMethods.set(foreign, key, descriptor);
+				Reflect.deleteProperty(wrapper, key);
+				continue;
+			}
 			const childPath = `${apiPath}.${key}`;
 			if (placement == null ? undefined : SetMethods.has(placement.held, childPath)) {
 				// Another module replaced this child and still holds it: keep its content as that add left it.
