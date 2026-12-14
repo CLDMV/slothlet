@@ -5381,7 +5381,9 @@ export function TrapsLayer(Base) {
 							const bindsTarget = definitionBindsTarget(target, wrapper, prop, descriptor);
 							// A partial definition binding the shell (`{ configurable: false }`) keeps the member as it is: the shell
 							// takes the rest of its descriptor from the member, its value as the node holds it (#603 review).
-							let shellDescriptor = descriptor;
+							// The shell takes the accessor's functions as the caller wrote them: the engine checks the definition against the
+							// target, and a half the caller names must be the one the target holds.
+							let shellDescriptor = "get" in raw || "set" in raw ? raw : descriptor;
 							if (bindsTarget && !hasOwn(target, prop)) {
 								const member = getOwnPropertyDescriptorTrap(target, prop, false);
 								// The shell takes the functions as the caller wrote them: the engine checks the definition against the target,

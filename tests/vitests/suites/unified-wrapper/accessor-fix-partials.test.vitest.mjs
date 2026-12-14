@@ -1,7 +1,7 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: tests/vitests/suites/core/accessor-fix-partials.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/unified-wrapper/accessor-fix-partials.test.vitest.mjs
  *	@Date: 2026-12-14T03:00:00-08:00 (1797246000)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
@@ -71,6 +71,11 @@ export const DEFINITIONS = {
 	"{ configurable: false }": () => ({ configurable: false }),
 	"{ configurable: true }": () => ({ configurable: true }),
 	"{ get }": () => ({ get: G2 }),
+	"{ set }": () => ({
+		set(value) {
+			this.x = value + 1000;
+		}
+	}),
 	"{ get, configurable: false }": () => ({ get: G2, configurable: false }),
 	"{ set: undefined, configurable: false }": () => ({ set: undefined, configurable: false }),
 	"{ get: undefined }": () => ({ get: undefined }),
@@ -158,20 +163,10 @@ function config() {
 
 const configs = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 const routes = ["api", "self", "run", "nested", "partial"];
-const KNOWN_1459 = new Set([
-	"api|{ get }",
-	"api|{ get, configurable: false }",
-	"self|{ get }",
-	"self|{ get, configurable: false }",
-	"partial|{ get }",
-	"partial|{ get, configurable: false }",
-	...["run", "nested"].flatMap((route) =>
-		["{ configurable: true }", "{ enumerable: false }", "{ get }", "{ get: undefined }", "{ value: 5 }", "{ writable: false }"].map((definition) => `${route}|${definition}`)
-	)
-]);
+// `n` is a member the object does not hold: a definition makes it new, so it is fixed unless the definition says otherwise.
 // A data member takes the same definitions in a full run and in one inside it; outside a run the member is the node's own, which a
 // definition that fixes it leaves unwritable on the host (#1459).
-const membersFor = (route) => (route === "run" || route === "nested" ? ["ax", "d", "v"] : ["ax", "v"]);
+const membersFor = (route) => (route === "run" || route === "nested" ? ["ax", "d", "v", "n"] : ["ax", "v", "n"]);
 
 describe.each(configs)("a partial definition and a fixing definition take as on the plain object ($mode, $runtime)", ({ mode, runtime }) => {
 	let api;
@@ -217,10 +212,7 @@ describe.each(configs)("a partial definition and a fixing definition take as on 
 	describe.each(routes)("through %s", (route) => {
 		describe.each(membersFor(route))("member %s", (key) => {
 			for (const definition of Object.keys(DEFINITIONS)) {
-				// A definition on the accessor a class instance inherits from its prototype is a node-level definition on the instance, which
-				// answers unlike the plain object on plain next as well (#1459): those rows are expected to fail until it is fixed.
-				const gap = key === "v" && KNOWN_1459.has(`${route}|${definition}`);
-				(gap ? it.fails : it)(`${definition} answers as the plain object's does`, async () => {
+				it(`${definition} answers as the plain object's does`, async () => {
 					const plain = config();
 					const twin = JSON.parse(JSON.stringify(runSteps(key === "v" ? plain.inst : plain, key, definition)));
 					expect(await through(route, key, definition)).toEqual(twin);

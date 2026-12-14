@@ -5120,7 +5120,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			const entry = own(prop);
 			if (entry !== undefined) {
-				if (entry.op === "delete") return undefined;
+				if (entry.op === "delete") {
+					// A member the run deleted reads as what the prototype gives, as on an object that held it itself.
+					const heir = Reflect.getPrototypeOf(view);
+					return heir === null || heir === undefined || heir === Objects.prototype ? undefined : Reflect.get(heir, prop, receiver);
+				}
 				if (entry.op === "define" && !("value" in entry.descriptor)) {
 					// While runs borrow nodes: the getter is the run's own, held to the member's path, and run as the node's module, as an
 					// accessor defined on a node is, outside the view's trap (#936). No node member is read: a getter the node holds
@@ -5561,19 +5565,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			// A setter the module's object holds runs with the view as `this`, so what it writes stays in the run.
 			if (op === "set" && !atInstanceRoot && delegatedRunSink === null && !instanceMade) {
+				// A member the run itself defined as an accessor takes the write through the setter it holds, before the node's own
+				// accessor of the name is looked at: its getter runs live for the run's reads, so its setter runs for the run's
+				// writes, held to the same ownership and call checks (#1379).
+				const entry = own(prop);
+				if (entry !== undefined && entry.op === "define" && !("value" in entry.descriptor)) {
+					if (typeof entry.descriptor.set !== "function") return false;
+					mayWriteSetter(prop, payload);
+					runSetter(entry.descriptor.set, view, payload);
+					return true;
+				}
 				const accessor = viewAccessor(real, prop);
 				if (accessor !== null) {
 					if (typeof accessor.set !== "function") return false;
 					mayWriteSetter(prop, payload);
 					runViewAccessor(accessor, accessor.set, view, [payload]);
-					return true;
-				}
-				// A member the run itself defined as an accessor takes the write through the setter it holds: its getter
-				// runs live for the run's reads, so its setter runs for the run's writes (#1379).
-				const entry = own(prop);
-				if (entry !== undefined && entry.op === "define" && !("value" in entry.descriptor)) {
-					if (typeof entry.descriptor.set !== "function") return false;
-					Reflect.apply(entry.descriptor.set, view, [payload]);
 					return true;
 				}
 			}
@@ -5582,7 +5588,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// record sees what the member is, not the partial the caller wrote (#1379).
 			if (op === "define" && payload !== null && typeof payload === "object" && !closed()) {
 				const plain = sink;
-				sink = (made) => plain(made.op === "define" ? { ...made, descriptor: mergeDefinition(shownBefore(prop), made.descriptor) } : made);
+				// The member as the view showed it before the change, taken now: the node's own trap may have made the change by the time
+				// the run keeps it.
+				const shownAtStart = shownBefore(prop);
+				// A definition that names no value and no half changes the member's attributes only: it is kept so, and a tree the run gets
+				// later takes the attributes and keeps the member it holds itself (the run's own object or accessor, not the instance's).
+				sink = (made) => {
+					if (made.op !== "define") return plain(made);
+					const given = made.descriptor;
+					const attributesOnly = given !== null && typeof given === "object" && !("value" in given) && !("get" in given) && !("set" in given);
+					return plain({ ...made, descriptor: mergeDefinition(shownAtStart, given), ...(attributesOnly ? { attributesOnly: true } : {}) });
+				};
 			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
