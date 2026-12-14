@@ -130,7 +130,7 @@ function at(container, dotted) {
 /**
  * Layouts. `before` files are loaded, `after` files are written over them (null removes), then `path` is reloaded.
  * `outside` files change on disk too but are not part of the unit, so the reload must not read them. `reread` lists the files a normal load of the path reads; `same` the nodes (below the container) that keep their
- * object across the reload in every mode; `rebuilt` nodes the load rebuilds that keep their object in eager mode;
+ * object across the reload in every mode; `rebuilt` nodes the load rebuilds that keep their object, in both modes;
  * `swapped` nodes whose kind the reload changes, so their object is a new one.
  */
 const LAYOUTS = [
@@ -147,6 +147,7 @@ const LAYOUTS = [
 		observe: ["d1"],
 		reread: ["d1/d2/leaf.mjs"],
 		same: ["d1", "d1.top", "d1.sib", "d1.sib.s"],
+		rebuilt: ["d1.d2", "d1.d2.leaf", "d1.d2.leaf.run"],
 		stale: { "d1.top": "t1" }
 	},
 	{
@@ -163,6 +164,7 @@ const LAYOUTS = [
 		observe: ["d1"],
 		reread: ["d1/d2/d2.mjs", "d1/d2/other.mjs"],
 		same: ["d1", "d1.x"],
+		rebuilt: ["d1.d2.other"],
 		swapped: ["d1.d2"]
 	},
 	{
@@ -387,9 +389,7 @@ for (const { config, name } of CONFIGS) {
 					// A lazy node a reload reset is the node it loads as, once it has loaded.
 					for (const key of layout.observe) await describeNode(at(after, key));
 					for (const key of layout.same ?? []) expect(at(after, key), `${key} is the same object`).toBe(held[key]);
-					if (config.mode === "eager") {
-						for (const key of layout.rebuilt ?? []) expect(at(after, key), `${key} is the same object`).toBe(held[key]);
-					}
+					for (const key of layout.rebuilt ?? []) expect(at(after, key), `${key} is the same object`).toBe(held[key]);
 					for (const key of layout.swapped ?? []) expect(at(after, key), `${key} is a new object`).not.toBe(held[key]);
 					for (const [key, value] of Object.entries(layout.stale ?? {})) {
 						const node = at(after, key);

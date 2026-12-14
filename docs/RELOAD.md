@@ -312,7 +312,7 @@ On next access:     api.math.add    ← materializes fresh, returns fn_v2
 
 **Key implication for lazy mode:** In eager mode, the reload result is immediately visible to all code paths. In lazy mode, the update is visible only **after the next access** to that namespace. Code that has already read `api.math.add` into a local variable holds the old function until the wrapper re-materializes.
 
-If a lazy namespace **has already been materialized** when reload runs, the `___resetLazy` path still applies - the wrapper is reset, children are cleared, and the next access loads fresh content. The previously-materialized function objects are eligible for garbage collection once no other references hold them.
+If a lazy namespace **has already been materialized** when reload runs, the `___resetLazy` path still applies - the wrapper is reset, children are cleared, and the next access loads fresh content. Children nobody holds are eligible for garbage collection. A child something outside the tree still holds (`const leaf = api.d1.d2.leaf`) stays the node: when its folder loads again, the folder takes the same node back and fills it with the fresh code, so the reference is still `===` to `api.d1.d2.leaf`, as in eager mode. A reference taken before its node loaded is the lazy stand-in, not the loaded node: it keeps working and follows the fresh code, but it is not `===` to the loaded node, before or after a reload.
 
 **A reload runs no getter.** An accessor in a module (`get`/`set` in its default export object, for example) is carried over as an accessor, never read and kept as the value it answered, whether the mount is reloaded on its own or by a full `api.slothlet.reload()`. The getter runs when something reads it, as after a fresh import, and answers the module's current state. A getter that throws does not break a reload: its error is thrown to the code that reads it. An accessor defined at runtime with `Object.defineProperty` is kept like any other runtime write.
 
@@ -341,7 +341,7 @@ inner[0]; // "a"
 | **Before first access**   | Impl already loaded                        | Proxy shell only (no impl)                          |
 | **Reload mechanism**      | `___setImpl(newImpl)` - direct replacement | `___resetLazy(newMaterializeFunc)` - reset to shell |
 | **Update visible**        | Immediately after `await reload()`         | On next access to that namespace                    |
-| **Memory freed**          | Old impl replaced immediately              | Materialized children freed on reset                |
+| **Memory freed**          | Old impl replaced immediately              | Children nobody holds freed on reset                |
 | **Root-level files**      | Eager path                                 | Eager path (root files always eager)                |
 | **Subdirectory wrappers** | Eager path                                 | Lazy reset path                                     |
 | **Proxy reference**       | Preserved                                  | Preserved                                           |

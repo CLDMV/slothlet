@@ -21,7 +21,8 @@
  * @internal
  */
 
-import { util, EventEmitter } from "#helpers/platform";
+import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
+import { ownThen } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
@@ -32,7 +33,6 @@ import {
 	layerOnto,
 	holdMember
 } from "#helpers/composition";
-import { ownThen } from "#helpers/promise-context";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
@@ -55,6 +55,8 @@ import {
 	String,
 	TypeError,
 	WeakMap,
+	WeakRef,
+	WeakRefMethods,
 	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods
@@ -859,6 +861,7 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 		top.____slothletInternal.changeGeneration++;
 		dropRefusedChanges(top);
 	}
+	if (top.____slothletInternal.repointed !== true) top.____slothletInternal.repointedEpoch = top.____slothletInternal.epoch;
 	top.____slothletInternal.epoch = -1;
 	top.____slothletInternal.repointed = true;
 	top.____slothletInternal.repointedAt = top.____slothlet._liveEpoch ?? 0;
@@ -881,6 +884,7 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 				continue;
 			}
 			child.___trackLazyLoad("discard");
+			if (child.____slothletInternal.repointed !== true) child.____slothletInternal.repointedEpoch = child.____slothletInternal.epoch;
 			child.____slothletInternal.epoch = -1;
 			child.____slothletInternal.repointed = true;
 			child.____slothletInternal.repointedAt = child.____slothlet._liveEpoch ?? 0;
@@ -892,6 +896,36 @@ function repointTree(top, topValue = top, afterLoad = false, carry = true, from 
 	// them, as a reload keeps what was written onto the nodes it replaces (#707, #1486).
 	if (afterLoad && carry) carryWritesToPath(top, from);
 	return true;
+}
+
+/**
+ * Take the re-point marks off a node and every re-pointed node still attached below it, giving each its epoch back: the node
+ * is the live tree's again (#1446).
+ * @param {object} top - The raw wrapper a reload parked and a load now reclaims.
+ * @returns {void}
+ * @private
+ */
+function unrepointTree(top) {
+	const seen = setFrom([top]);
+	const clear = (wrapper) => {
+		const internal = wrapper.____slothletInternal;
+		if (internal.repointed === true) {
+			internal.repointed = false;
+			if (internal.repointedEpoch !== undefined) internal.epoch = internal.repointedEpoch;
+			internal.repointedEpoch = undefined;
+		}
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (isFrameworkReservedKey(key)) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+			if (descriptor === undefined || !("value" in descriptor)) continue;
+			const child = resolveWrapper(descriptor.value);
+			if (child === null || SetMethods.has(seen, child)) continue;
+			SetMethods.add(seen, child);
+			clear(child);
+		}
+	};
+	clear(top);
 }
 
 /**
@@ -1628,6 +1662,22 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * Invalidate the nodes a reload parked on this one that no load took back, and forget them (#1446).
+			 * @returns {void}
+			 * @private
+			 */
+			___releaseParkedChildren() {
+				const parked = this.____slothletInternal.parkedChildren ?? null;
+				if (parked === null) return;
+				this.____slothletInternal.parkedChildren = null;
+				for (let ofIndex = 0, ofList = mapEntriesToArray(parked); ofIndex < ofList.length; ofIndex++) {
+					const proxy = WeakRefMethods.deref(ofList[ofIndex][1]);
+					const raw = proxy ? resolveWrapper(proxy) : null;
+					if (raw !== null && raw.____slothletInternal.repointed === true && raw.____slothletInternal.invalid !== true) raw.___invalidate();
+				}
+			}
+
+			/**
 			 * A reload of a path reset this callable node to unloaded (see `downgradeOnLoad`): once it holds the value it
 			 * loaded, a node that holds no function is rebuilt on the shell a fresh load gives it (#1449).
 			 * @returns {void}
@@ -1681,26 +1731,40 @@ export function MaterializeLayer(Base) {
 
 				// The value gets a shell of its own, as ___createProxy() builds it: an array shell for an array (#603,
 				// #609), an empty object otherwise.
-				const target = Arrays.isArray(internal.impl) ? [] : Objects.create(null);
-				defineProxyInspect(wrapper, target);
-				const traps = withRestartForwarding(handler, wrapper);
-				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
+				const isArrayValue = Arrays.isArray(internal.impl);
+				// A node a reload reset and that loads a value of the same kind takes the proxy it had settled on, back, so a
+				// reference held to it stays `===` (#1446); another kind gets a new proxy, as settling always does.
+				const kept = internal.settledKept ?? null;
+				internal.settledKept = null;
+				const reuse = kept !== null && kept.isArray === isArrayValue;
+				const target = reuse ? null : isArrayValue ? [] : Objects.create(null);
+				let traps;
+				let newProxy;
+				if (reuse) {
+					Objects.assign(kept.traps, kept.own);
+					traps = kept.traps;
+					newProxy = kept.proxy;
+				} else {
+					defineProxyInspect(wrapper, target);
+					traps = withRestartForwarding(handler, wrapper);
+					newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
+				}
 				internal.proxy = newProxy;
 				// The node's closing is the new target's: a freeze or a seal after this goes to it.
 				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				internal.shellHandler = handler;
 				internal.shellTraps = traps;
-				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
-				registerProxy(newProxy, wrapper);
+				if (!reuse && isArrayValue) adoptArrayIntegrity(wrapper);
+				if (!reuse) registerProxy(newProxy, wrapper);
 				// Indexed at its file once the file is known (#1182), as at the materialization above: a node settled here
 				// may have loaded through a path that reported no contribution.
 				if (typeof internal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, wrapper)) registerLeafFile(wrapper);
 				// Like a non-callable proxy ___createProxy() builds, an object-shell node can still become callable.
-				if (!Arrays.isArray(target)) {
+				if (!isArrayValue) {
 					internal.proxyHandler = handler;
 					internal.proxyTraps = traps;
 				}
-				internal.settledFrom = { ...lazy, settledProxy: newProxy, settledTraps: traps };
+				internal.settledFrom = { ...lazy, settledProxy: newProxy, settledTraps: traps, settledOwn: { ...traps }, isArray: isArrayValue };
 				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
 				wrapper.___replaceInParent(oldProxy, newProxy);
 			}
@@ -1728,6 +1792,13 @@ export function MaterializeLayer(Base) {
 				const settled = internal.settledFrom;
 				internal.settledFrom = null;
 				if (settled === null) return;
+				// The settled proxy waits for the next load of this node (see ___settleLazyProxy).
+				internal.settledKept = {
+					proxy: settled.settledProxy,
+					traps: settled.settledTraps,
+					own: settled.settledOwn,
+					isArray: settled.isArray
+				};
 				Objects.assign(settled.traps, settled.ownTraps);
 				forwardHandlerTo(settled.settledTraps, () => internal.proxy, wrapper);
 				internal.proxy = settled.proxy;
@@ -1942,6 +2013,18 @@ export function MaterializeLayer(Base) {
 				const freshNames = memberNames ? setFromNames(memberNames) : null;
 				// A node that keeps its object (frozen, sealed) holds the children it has: none of them is re-pointed.
 				const selfKept = keepsItsObject(this);
+				// Nodes an earlier reload parked and no load has taken back yet: the ones the fresh build still scans stay parked,
+				// the others are off the tree as a removal leaves them (#1446).
+				const parkedBefore = this.____slothletInternal.parkedChildren ?? null;
+				if (parkedBefore !== null) {
+					for (let ofParked = 0, parkedList = mapEntriesToArray(parkedBefore); ofParked < parkedList.length; ofParked++) {
+						const parkedKey = parkedList[ofParked][0];
+						if (freshNames !== null && SetMethods.has(freshNames, parkedKey)) continue;
+						const gone = WeakRefMethods.deref(parkedList[ofParked][1]);
+						if (gone) resolveWrapper(gone)?.___invalidate();
+						MapMethods.delete(parkedBefore, parkedKey);
+					}
+				}
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					// A reserved name among the wrapper's own keys is framework state, not a member, and is left alone. The suite
@@ -1964,7 +2047,15 @@ export function MaterializeLayer(Base) {
 						// invalidated, dead, as api.remove() leaves it. The negative epoch is the state a node a
 						// restart replaced is read in (see isRestartReplaced's epoch guard).
 						if (freshNames !== null && SetMethods.has(freshNames, key) && !selfKept && !keepsItsObject(child, childRaw)) {
-							repointTree(childRaw, child);
+							if (repointTree(childRaw, child)) {
+								// What something outside the tree still holds is the node again once its folder loads (#1446): the
+								// map holds it weakly, so a node nobody holds is collected.
+								MapMethods.set(
+									(this.____slothletInternal.parkedChildren ??= new Map()),
+									key,
+									new WeakRef(childRaw.____slothletInternal.proxy ?? child)
+								);
+							}
 						} else {
 							// The nodes below it stop counting too: invalidating the top clears them without a word.
 							discardLazyTree(childRaw);
@@ -2019,6 +2110,18 @@ export function MaterializeLayer(Base) {
 				// WeakMap has no clear(); replace with a fresh instance so any inner Maps held
 				// by GC-reachable context objects are dropped along with their cached proxies.
 				this.____slothletInternal.waitingProxyCacheByContext = new WeakMap();
+
+				// loader.materialize loads a lazy node in the background; a node a reload reset is one again, or wait() would
+				// never see it load (#588).
+				if (this.____slothletInternal.materializeOnCreate) {
+					scheduleMacrotask(
+						() => {
+							ownThen(this.___materialize(), undefined, () => {});
+						},
+						undefined,
+						this.____clock
+					);
+				}
 
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_RESETLAZY_COMPLETE",
@@ -2441,6 +2544,7 @@ export function MaterializeLayer(Base) {
 					: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);
+				this.___releaseParkedChildren();
 				this.____slothletInternal.invalid = true;
 				this.____slothletInternal.impl = null;
 				this.____slothletInternal.adoptedCallableFrom = null;
@@ -3148,7 +3252,24 @@ export function MaterializeLayer(Base) {
 					// own properties, prototype getters (e.g. ComponentBase's '____config', 'debug')
 					// shadow the lookup - this[key] returns the prototype getter result (truthy
 					// but not a wrapper), preventing the || fallback from reaching savedChildren.
-					const existingChild = MapMethods.get(savedChildren, key) || this[key];
+					let existingChild = MapMethods.get(savedChildren, key) || this[key];
+					// A node a reload parked, that something still holds, is the node again (#1446).
+					let reclaimed = false;
+					if (resolveWrapper(existingChild) === null) {
+						const parkedMap = this.____slothletInternal.parkedChildren ?? null;
+						const parkedRef = parkedMap === null ? undefined : MapMethods.get(parkedMap, key);
+						const parkedProxy = parkedRef === undefined ? undefined : WeakRefMethods.deref(parkedRef);
+						const parkedRaw = parkedProxy ? resolveWrapper(parkedProxy) : null;
+						if (
+							parkedRaw !== null &&
+							parkedRaw.____slothletInternal.invalid !== true &&
+							parkedRaw.____slothletInternal.repointed === true
+						) {
+							unrepointTree(parkedRaw);
+							existingChild = parkedProxy;
+							reclaimed = true;
+						}
+					}
 					let wrapped;
 
 					// LAZY REFERENCE CONTRACT: In lazy+replace mode (reload), do NOT reuse
@@ -3157,7 +3278,7 @@ export function MaterializeLayer(Base) {
 					// In merge mode (multi-cache subsequent modules), reuse children from
 					// the current reload cycle so keys from prior modules aren't lost.
 					const skipChildReuse =
-						(!forceReuseChildren && this.____slothletInternal.mode === "lazy" && storedCollisionMode === "replace") ||
+						(!forceReuseChildren && !reclaimed && this.____slothletInternal.mode === "lazy" && storedCollisionMode === "replace") ||
 						// A sealed or frozen child cannot take the reloaded value under its fixed shell; the api gets a new node,
 						// and a reference still held to the old one keeps the object it was, as it would in plain JS.
 						(existingChild !== undefined && resolveWrapper(existingChild) !== null && !Reflect.isExtensible(existingChild));
@@ -3485,6 +3606,9 @@ export function MaterializeLayer(Base) {
 				// layer holds is one it answers itself — its read, its check and its write never forward to the
 				// value under it, so a named export beside a Proxy default stays off the module's Proxy before
 				// and after the node loaded), and a later merge reads the hold to compose over it (#1394).
+				// A node a reload parked that this load did not take back (the fresh value has no member of that name after
+				// all) is off the tree, as a removal leaves it (#1446).
+				this.___releaseParkedChildren();
 
 				// A child saved before the replace-mode clearing that the adopt did not put back (its key is gone, or a
 				// fresh node took its place), and one the per-key loop displaced with a fresh node, is off the node from
@@ -3513,13 +3637,21 @@ export function MaterializeLayer(Base) {
 						// A reload of a path takes a file's node off as a removal does, so a reference held to it answers as
 						// one held to a removed node does (#1449).
 						if (this.____slothlet.____unitReload > 0) {
+							// Only the node's own children go: a value another node holds under a key (an alias, a reference back up the
+							// tree) is that node's, and each node is taken once.
+							const gone = new Set();
 							const invalidateOff = (node) => {
 								const raw = resolveWrapper(node);
-								if (raw === null || SetMethods.has(kept, raw)) return;
+								if (raw === null || SetMethods.has(kept, raw) || SetMethods.has(gone, raw)) return;
+								SetMethods.add(gone, raw);
+								const ownPath = raw.____slothletInternal.apiPath;
 								for (let ofKey = 0, ofKeys = Reflect.ownKeys(raw); ofKey < ofKeys.length; ofKey++) {
 									if (isFrameworkReservedKey(ofKeys[ofKey])) continue;
 									const held = Objects.getOwnPropertyDescriptor(raw, ofKeys[ofKey]);
-									if (held !== undefined && "value" in held) invalidateOff(held.value);
+									if (held === undefined || !("value" in held)) continue;
+									const child = resolveWrapper(held.value);
+									if (child !== null && child.____slothletInternal.apiPath === `${ownPath}.${String(ofKeys[ofKey])}`)
+										invalidateOff(held.value);
 								}
 								raw.___invalidate();
 							};
