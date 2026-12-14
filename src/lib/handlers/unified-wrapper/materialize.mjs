@@ -2058,6 +2058,9 @@ export function MaterializeLayer(Base) {
 				// Invalidate and clear all child wrappers. The names the fresh build scanned decide which children
 				// it still serves: a child of theirs is re-pointed, one it lost keeps the removal semantics.
 				const freshNames = memberNames ? setFromNames(memberNames) : null;
+				// A folder that holds a self-named, `addapi` or sole file has members only the file's exports name, known once it loads: the
+				// children it holds are parked until then, and the ones the load does not bring back are released after it (#1446).
+				const membersUnknown = selfFile === true || (soleEntry !== null && soleEntry !== undefined);
 				// A node that keeps its object (frozen, sealed) holds the children it has: none of them is re-pointed.
 				const selfKept = keepsItsObject(this);
 				// Nodes an earlier reload parked and no load has taken back yet: the ones the fresh build still scans stay parked,
@@ -2066,7 +2069,7 @@ export function MaterializeLayer(Base) {
 				if (parkedBefore !== null) {
 					for (let ofParked = 0, parkedList = mapEntriesToArray(parkedBefore); ofParked < parkedList.length; ofParked++) {
 						const parkedKey = parkedList[ofParked][0];
-						if (freshNames !== null && SetMethods.has(freshNames, parkedKey)) continue;
+						if (membersUnknown || (freshNames !== null && SetMethods.has(freshNames, parkedKey))) continue;
 						const gone = WeakRefMethods.deref(parkedList[ofParked][1]);
 						if (gone) resolveWrapper(gone)?.___invalidate();
 						MapMethods.delete(parkedBefore, parkedKey);
@@ -2093,7 +2096,11 @@ export function MaterializeLayer(Base) {
 						// per path. One whose name the fresh build no longer scans keeps the removal semantics:
 						// invalidated, dead, as api.remove() leaves it. The negative epoch is the state a node a
 						// restart replaced is read in (see isRestartReplaced's epoch guard).
-						if (freshNames !== null && SetMethods.has(freshNames, key) && !selfKept && !keepsItsObject(child, childRaw)) {
+						if (
+							((freshNames !== null && SetMethods.has(freshNames, key)) || membersUnknown) &&
+							!selfKept &&
+							!keepsItsObject(child, childRaw)
+						) {
 							if (repointTree(childRaw, child)) {
 								// What something outside the tree still holds is the node again once its folder loads (#1446): the
 								// map holds it weakly, so a node nobody holds is collected.
