@@ -3744,6 +3744,13 @@ function isArrayIndexKey(prop) {
  * @private
  */
 const RUN_OF_VIEW = new WeakMap();
+/**
+ * The definition a caller wrote that named no value and no half, by the complete definition made from it (see `completeDefinition`):
+ * what a tree the run gets later is given, since the tree holds the member itself.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const COMPLETED_FROM = new WeakMap();
 
 /**
  * Functions read through a run's views, as handed out (see {@link runViewFunction}).
@@ -5415,7 +5422,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {object} descriptor - The definition as it was written.
 		 * @returns {object} The definition to make.
 		 */
-		const completeDefinition = (prop, descriptor) => {
+		const completeDefinitionRaw = (prop, descriptor) => {
 			if (descriptor === null || typeof descriptor !== "object") return descriptor;
 			const named = { __proto__: null };
 			for (let index = 0; index < RUN_DESCRIPTOR_FIELDS.length; index++)
@@ -5456,6 +5463,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A member that is itself a node keeps the view the run reads it through, which carries what the run wrote below it.
 			if (!("value" in named) && !forked()) named.value = reported.value;
 			return named;
+		};
+		const completeDefinition = (prop, descriptor) => {
+			const done = completeDefinitionRaw(prop, descriptor);
+			// What the caller wrote is kept beside the whole definition when it named no value and no half: a tree the run gets later
+			// takes it as it was written.
+			if (
+				done !== descriptor &&
+				done !== null &&
+				typeof done === "object" &&
+				descriptor !== null &&
+				typeof descriptor === "object" &&
+				!("value" in descriptor) &&
+				!("get" in descriptor) &&
+				!("set" in descriptor)
+			)
+				WeakMapMethods.set(COMPLETED_FROM, done, { __proto__: null, ...descriptor });
+			return done;
 		};
 		/**
 		 * Make a change through the view: on the node, checked by it and kept by the run.
@@ -5596,13 +5620,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				sink = (made) => {
 					if (made.op !== "define") return plain(made);
 					const given = made.descriptor;
-					const attributesOnly = given !== null && typeof given === "object" && !("value" in given) && !("get" in given) && !("set" in given);
+					const written = payload !== null && typeof payload === "object" ? WeakMapMethods.get(COMPLETED_FROM, payload) : undefined;
+					const attributesOnly =
+						written !== undefined || (given !== null && typeof given === "object" && !("value" in given) && !("get" in given) && !("set" in given));
 					const whole = mergeDefinition(shownAtStart, given);
 					// A definition holding the run's view of a node keeps the node the view reads through, so the member reads back as the
 					// same view of it it was before (identity holds, as on a plain object).
 					if (payload !== null && typeof payload === "object" && "value" in payload && WeakMapMethods.has(RUN_OF_VIEW, payload.value))
 						whole.value = WeakMapMethods.get(RUN_VIEW_REALS, payload.value) ?? payload.value;
-					return plain({ ...made, descriptor: whole, ...(attributesOnly ? { attributesOnly: true, given: { __proto__: null, ...given } } : {}) });
+					return plain({ ...made, descriptor: whole, ...(attributesOnly ? { attributesOnly: true, given: written ?? { __proto__: null, ...given } } : {}) });
 				};
 			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
