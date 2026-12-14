@@ -72,5 +72,12 @@ describe.each(["async", "live"])("a reload of a lazy folder and what it lets go 
 		const out = probe(runtime, "ns", "gcfirst");
 		expect(out).toContain("f:true");
 		expect(out).toContain("box:true");
+		expect(out).toContain("answer:new-f");
+	});
+
+	it("reload(ns.a): the node is kept whatever happens to the reference, and answers the new file", () => {
+		const out = probe(runtime, "ns.a", "gcfirst");
+		expect(out).toContain("answer:new-f");
+		expect(probe(runtime, "ns.a", "held")).toContain("answer:new-f");
 	});
 });

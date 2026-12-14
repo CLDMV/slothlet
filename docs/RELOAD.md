@@ -423,7 +423,7 @@ The replay reproduces the full runtime state, including operations that are not 
 - **Scoped removals** (`remove(apiPath, id)`) are recorded with their module id and replayed as the two-argument form, so a scoped removal stays applied after `api.slothlet.reload()` instead of the module reappearing. A module's id survives an instance reload — the `add` op records `options.id` and it is reused on re-add — which is what lets the scoped remove resolve the same module on replay.
 - **Synthetic / in-memory adds** (an inline function, an export map, or the `{ exports, … }` shorthand) record their original inline value as the replay source, so `api.slothlet.reload()` re-runs the identical synthetic add; the mount is not lost on a base reload and stays removable by its `moduleID` afterward.
 
-Targeted reloads (by path or moduleID) rebuild only the affected cache entries and do not replay operation history - they operate on the existing namespace tree in-place.
+Targeted reloads (by path or moduleID) do not replay operation history - they operate on the existing namespace tree in-place. A reload by moduleID rebuilds that module's cache entry; a reload by path inside a module reads again only what loading that path builds (see the resolution order above), and nothing else of the module is read again.
 
 ---
 

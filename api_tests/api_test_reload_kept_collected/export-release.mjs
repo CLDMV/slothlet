@@ -18,7 +18,7 @@
  * kept, or dropped (#1446). The old node's export `f` (the node a read of `kept.f` gave) and the old plain object `box` are
  * registered with a FinalizationRegistry; the file is rewritten and reloaded; the reference is kept or dropped (with a
  * garbage collection before the folder loads again, or none); the folder loads; the collector runs. Prints
- * `<path> <hold> same:<bool|null> f:<bool> box:<bool>`. Run with `--expose-gc`; arguments: runtime, path, hold
+ * `<path> <hold> same:<bool|null> f:<bool> box:<bool> wrapper:<bool> answer:<what a fresh read of ns.a.f() gives>`. Run with `--expose-gc`; arguments: runtime, path, hold
  * (`held`, `dropped` or `gcfirst`).
  * @module api_tests/api_test_reload_kept_collected/export-release
  */
@@ -26,12 +26,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
 import slothlet from "@cldmv/slothlet";
+import { resolveWrapper } from "../../src/lib/handlers/unified-wrapper.mjs";
 
 const [runtime = "async", reloadPath = "ns", hold = "dropped"] = process.argv.slice(2);
 const BASE = path.join(path.dirname(fileURLToPath(import.meta.url)), "api");
 const REWRITTEN =
 	'export const box = {\n\tmark: "new",\n\tinner() {\n\t\treturn "new-inner";\n\t}\n};\nexport function f() {\n\treturn "new-f";\n}\n// rewritten so the reload re-imports\n';
-const collected = { f: false, box: false };
+const collected = { f: false, box: false, wrapper: false };
 const registry = new FinalizationRegistry((which) => {
 	collected[which] = true;
 });
@@ -41,6 +42,14 @@ const registry = new FinalizationRegistry((which) => {
  * @param {function(): boolean} until - What to wait for.
  * @returns {Promise<void>}
  */
+const rounds = async (count) => {
+	for (let round = 0; round < count; round++) {
+		globalThis.gc();
+		await new Promise((resolve) => setImmediate(resolve));
+	}
+};
+// What a reload of the folder lets go of is waited for; a reload of the file's own path keeps the node, so nothing is.
+const expectRelease = reloadPath === "ns";
 const collect = async (until) => {
 	while (!until()) {
 		globalThis.gc();
@@ -50,22 +59,25 @@ const collect = async (until) => {
 let api;
 let kept;
 let same = null;
+let answer = null;
 await (async () => {
 	api = await slothlet({ base: BASE, runtime, mode: "lazy", silent: true });
 	await api.ns.a;
 	kept = api.ns.a;
 	registry.register(kept.f, "f");
+	registry.register(resolveWrapper(kept), "wrapper");
 	registry.register(await kept.box, "box");
 	writeFileSync(path.join(BASE, "ns/a.mjs"), REWRITTEN);
 	await api.slothlet.api.reload(reloadPath);
 	if (hold !== "held") kept = null;
-	if (hold === "gcfirst") await collect(() => collected.f);
+	if (hold === "gcfirst") await (expectRelease ? collect(() => collected.f) : rounds(20));
 	await api.ns;
 	const fresh = api.ns.a;
 	await fresh;
 	if (kept) same = fresh === kept;
 	kept = null;
+	answer = await api.ns.a.f();
 })();
-if (hold === "gcfirst") await collect(() => collected.f && collected.box);
-console.log(`${reloadPath} ${hold} same:${same} f:${collected.f} box:${collected.box}`);
+if (hold === "gcfirst") await (expectRelease ? collect(() => collected.f && collected.box) : rounds(20));
+console.log(`${reloadPath} ${hold} same:${same} f:${collected.f} box:${collected.box} wrapper:${collected.wrapper} answer:${answer}`);
 process.exit(0);
