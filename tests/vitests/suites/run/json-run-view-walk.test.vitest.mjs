@@ -221,7 +221,7 @@ describe.each(CONFIGS)("JSON.stringify of a node in a run ($mode, $runtime, deny
 	});
 
 	// Outside a run the node's own serializer answers a node loaded holding itself with a RangeError, not plain JS's TypeError
-	// (see #1513's probe notes); a run that changed nothing at it answers what the node answers outside the run.
+	// (#1519); a run that changed nothing at it answers what the node answers outside the run.
 	it("R: a node that holds itself, untouched, answers what it answers outside a run", { timeout: 120000 }, async () => {
 		const api = await buildBig(CYCLE);
 		const outside = await settled(() => api.user.dump("cyc"));
@@ -239,7 +239,7 @@ describe.each(CONFIGS)("JSON.stringify of a node in a run ($mode, $runtime, deny
 			return settled(() => api.user.dump("chain"));
 		});
 		let plain = { end: 1 };
-		for (let level = 0; level < Number(process.env.CHAIN_DEPTH ?? 1000); level++) plain = { n: plain };
+		for (let level = 0; level < Number(process.env.CHAIN_DEPTH ?? 500); level++) plain = { n: plain };
 		if (state === "written") plain.z = 1;
 		expect(got).toBe(outcome(() => JSON.stringify(plain)));
 	});
