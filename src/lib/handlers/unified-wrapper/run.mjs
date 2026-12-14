@@ -5312,6 +5312,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 		};
 		/**
+		 * The member as the view showed it before a definition: from the run's own record of it when it holds one, so nothing the member
+		 * sits on (a Proxy, an outer run's view) is asked again, else as the view's own access.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {object|undefined} The descriptor, or undefined when the member is not there.
+		 */
+		const beforeDefinition = (prop) => {
+			const entry = own(prop);
+			if (entry !== undefined && !closed()) {
+				if (entry.op === "delete") return undefined;
+				if (entry.op === "define") return { __proto__: null, ...entry.descriptor };
+				return { __proto__: null, value: entry.value, writable: true, enumerable: true, configurable: true };
+			}
+			return forwardingTo(record, () => shownBefore(prop));
+		};
+		/**
 		 * Hold a member the run just fixed (`configurable: false`) on the shell, with the attributes the definition left it
 		 * (the ones it names, else the ones the member had): the proxy's invariants are checked against the shell.
 		 * @param {string|symbol} prop - The member.
@@ -5372,7 +5387,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if ("value" in defined) {
 				Reflect.defineProperty(shell, prop, {
 					__proto__: null,
-					value: readMember(prop, view),
+					value: defined.value,
 					writable: defined.writable === true,
 					enumerable: defined.enumerable === true,
 					configurable: false
@@ -5386,6 +5401,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				enumerable: defined.enumerable === true,
 				configurable: false
 			});
+		};
+		/**
+		 * Move the shell's member with a definition that was made, when the shell holds it fixed and writable: the one change an object
+		 * allows on such a member is a new value, and making it read-only; the proxy's invariants are checked against the shell.
+		 * @param {string|symbol} prop - The member.
+		 * @param {object} descriptor - The definition made.
+		 * @returns {void}
+		 */
+		const syncFixedShell = (prop, descriptor) => {
+			if (closed() || descriptor === null || typeof descriptor !== "object") return;
+			if ("get" in descriptor || "set" in descriptor) return;
+			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
+			if (have === undefined || have.configurable || !("value" in have) || !have.writable) return;
+			// The value is the run's record of the member, so nothing the member sits on (a Proxy) is asked again.
+			const entry = own(prop);
+			const recorded = entry !== undefined && entry.op === "define" && "value" in entry.descriptor;
+			// A definition an inner run forwards is whole and not recorded here: its value is the member's.
+			if (!recorded && !("value" in descriptor)) return;
+			Reflect.set(shell, prop, recorded ? entry.descriptor.value : descriptor.value);
+			if (descriptor.writable === false) Reflect.defineProperty(shell, prop, { __proto__: null, writable: false });
 		};
 		/**
 		 * Whether a member the run fixed (see fixOnShell) takes a definition: the one an ordinary object holding it so takes.
@@ -5612,12 +5647,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// record sees what the member is, not the partial the caller wrote (#1379).
 			// A definition an inner run forwards through this view is completed by that run, from the member as its own view showed it: it is
 			// kept whole there, and this view completing it again would take it for a new member.
+			let shownAtStart;
 			if (op === "define" && payload !== null && typeof payload === "object" && !closed() && delegatedRunSink === null) {
 				const plain = sink;
 				// The member as the view showed it before the change, taken now: the node's own trap may have made the change by the time
 				// the run keeps it. Taken as the view's own access, not a use of it by code, so a Proxy the member sits on is asked as
 				// the run the view belongs to.
-				const shownAtStart = forwardingTo(record, () => shownBefore(prop));
+				shownAtStart = beforeDefinition(prop);
 				// A definition that names no value and no half changes the member's attributes only: it is kept so, and a tree the run gets
 				// later takes the attributes and keeps the member it holds itself (the run's own object or accessor, not the instance's).
 				sink = (made) => {
@@ -5663,7 +5699,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				delegatedRunSink = sink;
 				try {
 					// The outer view's own copy-on-write access for this run, not a use of it by this run's code (see takeForward).
-					return forwardedTo(real, () => apply(real));
+					// A definition goes on to the outer view whole, completed from the member this view showed: the outer view does not hold
+					// what this run created, and would take a partial one for a new member.
+					const whole = op === "define" && payload !== null && typeof payload === "object" && !closed();
+					return forwardedTo(real, () => (whole ? Reflect.defineProperty(real, prop, mergeDefinition(beforeDefinition(prop), payload)) : apply(real)));
 				} finally {
 					delegatedRunSink = previous;
 				}
@@ -6338,11 +6377,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// is the run's own, and nothing of it reaches the instance — a member the node holds fixed with a
 							// value that stands for what it holds is answered by the first block above.
 							const fixing = descriptor !== null && typeof descriptor === "object" && descriptor.configurable === false && !closed();
-							const before = fixing ? shownBefore(prop) : undefined;
+							// Taken as the view's own access, not a use of it by code: a Proxy the member sits on is asked as the view's run.
+							const before = fixing ? beforeDefinition(prop) : undefined;
 							const made = change("define", prop, closed() ? descriptor : completeDefinition(prop, descriptor), before);
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
-							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
-							if (made && fixing) fixOnShell(prop, descriptor, before);
+							// invariants are checked against: the view reports a fixed member only when its target holds it (#936). A later
+							// definition of a member the shell holds fixed and writable moves the shell with it (a new value, read-only).
+							if (made) {
+								if (fixing) fixOnShell(prop, descriptor, before);
+								syncFixedShell(prop, descriptor);
+							}
 							return made;
 						},
 						deleteProperty(_t, prop) {

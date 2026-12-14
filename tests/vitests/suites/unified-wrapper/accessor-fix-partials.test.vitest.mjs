@@ -100,6 +100,43 @@ export function runCreated(target) {
 	return out;
 }
 
+export function runFixedLater(target) {
+	const out = {};
+	const reflect = (descriptor) => attempt(() => Reflect.defineProperty(target, "q", descriptor));
+	out.first = reflect({ value: 1, configurable: true });
+	out.writable = reflect({ writable: true });
+	out.enumerable = reflect({ enumerable: true });
+	out.fixed = reflect({ configurable: false });
+	out.sameValue = reflect({ value: 1 });
+	out.readOnly = reflect({ value: 3, writable: false });
+	out.later = reflect({ value: 4 });
+	out.described = describeMember(target, "q");
+	out.properties = attempt(() => Object.defineProperties(target, { q: { value: 7 } }) === target);
+	out.afterProperties = describeMember(target, "q");
+	return out;
+}
+
+export function runArrayAccessor(target) {
+	const out = {};
+	const G = function () {
+		return 5;
+	};
+	const S = function (value) {
+		this.x = value;
+	};
+	out.first = attempt(() => Reflect.defineProperty(target, "acc2", { get: G, set: S, configurable: true, enumerable: true }));
+	out.getterOnly = attempt(() => Reflect.defineProperty(target, "acc2", { get: undefined }));
+	out.described = describeMember(target, "acc2");
+	out.write = attempt(() => {
+		target.acc2 = 9;
+		return true;
+	});
+	out.accessor = attempt(() => Reflect.defineProperty(target, "r", { get: G, set: S, configurable: true }));
+	out.properties = attempt(() => Object.defineProperties(target, { r: { enumerable: true } }) === target);
+	out.describedR = describeMember(target, "r");
+	return out;
+}
+
 export function runSteps(target, key, definition) {
 	const out = {};
 	out.before = describeMember(target, key);
@@ -119,7 +156,13 @@ export function runSteps(target, key, definition) {
 `;
 
 const OPS_SOURCE = `import { self } from "@cldmv/slothlet/runtime";
-import { runSteps, runCreated } from "${STEPS}";
+import { runSteps, runCreated, runFixedLater, runArrayAccessor } from "${STEPS}";
+
+export async function later(which, parts) {
+	let at = self;
+	for (const part of parts) at = at[part];
+	return (which === "array" ? runArrayAccessor : runFixedLater)(await at);
+}
 
 export async function created(parts) {
 	let at = self;
@@ -150,7 +193,7 @@ afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
 
-const { runSteps, runCreated, DEFINITIONS } = await import(STEPS);
+const { runSteps, runCreated, runFixedLater, runArrayAccessor, DEFINITIONS } = await import(STEPS);
 
 class Box {
 	constructor() {
@@ -271,6 +314,37 @@ describe.each(configs)("a partial definition and a fixing definition take as on 
 				else if (route === "self") answers = await api.ops.created(parts);
 				else answers = await open(depth);
 				expect(JSON.parse(JSON.stringify(answers))).toEqual(twin);
+			});
+		});
+	});
+	// A later definition of a member the run fixed, and a partial one of an accessor on an array, take as the plain object takes them.
+	describe.each([
+		["a fixed member the run created", "fixed", ["obj", "fn", "inst"], runFixedLater],
+		["an accessor on an array", "array", ["list"], runArrayAccessor]
+	])("%s", (_name, which, shapes, steps) => {
+		describe.each(shapes)("on %s", (shape) => {
+			describe.each([
+				["run", 1],
+				["nested", 2],
+				["nested three deep", 3],
+				["self", -1]
+			])("through %s", (route, depth) => {
+				it("takes the later definitions as the plain object does", async () => {
+					api = await slothlet({ base: BASE, mode, runtime, silent: true });
+					const plain = config();
+					const parts = shape === "obj" ? ["config"] : ["config", shape === "fn" ? "fn" : shape];
+					const twin = JSON.parse(JSON.stringify(steps(shape === "obj" ? plain : plain[shape])));
+					const at = async (root) => {
+						let node = root;
+						for (const part of parts) node = await node[part];
+						return node;
+					};
+					const open = (levels) =>
+						api.slothlet.context.run.self({}, async (view) => (levels === 1 ? steps(await at(view)) : open(levels - 1)));
+					const answers =
+						route === "self" ? await api.slothlet.context.run.self({}, () => api.ops.later(which, parts)) : await open(depth);
+					expect(JSON.parse(JSON.stringify(answers))).toEqual(twin);
+				});
 			});
 		});
 	});
