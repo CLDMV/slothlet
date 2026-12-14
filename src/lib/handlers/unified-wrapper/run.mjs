@@ -258,6 +258,23 @@ const runShared = {
 };
 
 /**
+ * What a member the run only assigned to is, as a descriptor: the value written, with the attributes the member showed before the write (a member the
+ * run created, or one that showed the usual ones, has all three).
+ * @param {{value: *, attrs?: object}} entry - The run's record of the assignment.
+ * @returns {object} The descriptor.
+ */
+function assignedDefinition(entry) {
+	const attrs = entry.attrs;
+	return {
+		__proto__: null,
+		value: entry.value,
+		writable: attrs === undefined ? true : attrs.writable,
+		enumerable: attrs === undefined ? true : attrs.enumerable,
+		configurable: attrs === undefined ? true : attrs.configurable
+	};
+}
+
+/**
  * A definition completed from the member it is made on, as the language applies it (ValidateAndApplyPropertyDescriptor): what the
  * definition leaves out is what the member had, a member that changes kind keeps only its `enumerable` and `configurable`, and a
  * member that is new takes `false` (or `undefined`) for what is left out.
@@ -5226,7 +5243,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					: entry.op === "define"
 						? { __proto__: null, ...entry.descriptor }
 						: entry.op === "set"
-							? { __proto__: null, value: entry.value, writable: true, enumerable: true, configurable: true }
+							? assignedDefinition(entry)
 							: undefined;
 			if (described === undefined) return;
 			if ("value" in described) described.value = readMember(prop, view);
@@ -5255,7 +5272,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (entry !== undefined && !closed()) {
 				if (entry.op === "delete") return undefined;
 				if (entry.op === "define") return { __proto__: null, ...entry.descriptor };
-				return { __proto__: null, value: entry.value, writable: true, enumerable: true, configurable: true };
+				return assignedDefinition(entry);
 			}
 			return forwardingTo(record, () => shownBefore(prop));
 		};
@@ -5499,7 +5516,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A definition an inner run forwards through this view is completed by that run, from the member as its own view showed it: it is
 			// kept whole there, and this view completing it again would take it for a new member.
 			let shownAtStart;
+			let completing = false;
 			if (op === "define" && payload !== null && typeof payload === "object" && !closed() && delegatedRunSink === null) {
+				completing = true;
 				const plain = sink;
 				// The member as the view showed it before the change, taken now: the node's own trap may have made the change by the time
 				// the run keeps it. Taken as the view's own access, not a use of it by code, so a Proxy the member sits on is asked as
@@ -5523,13 +5542,27 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (snap !== null) beforeChange(snap, copy, shallowCopy);
 					const done =
 						made.op === "set"
-							? Reflect.set(copy, prop, made.value)
+							? made.attrs !== undefined && !Reflect.has(copy, prop)
+								? // The copy holds the member as the array's own did (a member that is not enumerable stays so).
+									Reflect.defineProperty(copy, prop, { __proto__: null, value: made.value, ...made.attrs })
+								: Reflect.set(copy, prop, made.value)
 							: made.op === "define"
-								? Reflect.defineProperty(copy, prop, made.descriptor)
+								? // The copy takes the definition whole, as the member the run kept: a named member an array holds keeps what the partial leaves out.
+									Reflect.defineProperty(copy, prop, completing ? mergeDefinition(shownAtStart, made.descriptor) : made.descriptor)
 								: Reflect.deleteProperty(copy, prop);
 					if (done) kept(made);
 					return done;
 				};
+			}
+			// An assignment to a member the run holds no record of keeps the attributes the member showed (a member that is not enumerable stays so
+			// through a later definition naming a value), taken before the write.
+			if (op === "set" && delegatedRunSink === null && !closed() && own(prop) === undefined) {
+				const shown = beforeDefinition(prop);
+				if (shown !== undefined && "value" in shown && (shown.enumerable !== true || shown.configurable !== true)) {
+					const plain = sink;
+					const attrs = { __proto__: null, writable: shown.writable, enumerable: shown.enumerable, configurable: shown.configurable };
+					sink = (made) => plain(made.op === "set" ? { ...made, attrs } : made);
+				}
 			}
 			// An outer run's view: the change goes through it, kept by this run. A change the host made on the instance already
 			// (#936) is only kept: the outer view would make it a second time, running a setter again.
@@ -6360,7 +6393,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										if ("value" in described) described.value = readMember(prop, view);
 										return described;
 									}
-									return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
+									return { __proto__: null, ...assignedDefinition(entry), value: readMember(prop, view) };
 								}
 								if ((real === undefined || real === null) && below(prop))
 									return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
