@@ -503,49 +503,6 @@ function givenView(gate, node, value, reader, assertWrite) {
 }
 
 /**
- * The views handed out of objects a node held when a run started and no longer holds, by instance, object and then path.
- * @type {WeakMap<object, WeakMap<object, Map<string, object>>>}
- * @private
- */
-const HELD_VIEWS = new WeakMap();
-
-/**
- * An object a node held when a run started, handed out once the instance has replaced it: a view that reads each
- * member under the rules a member of the node at that path is read under, as the member it was is, and holds a change
- * made through it to the rules of a write at that path. The same object at the same path is the same view.
- * @param {object} slothlet - The instance.
- * @param {string[]} parts - The path the object was held at.
- * @param {object} value - The object.
- * @param {string|null} filePath - The file of the node it was held by.
- * @returns {object} The view.
- * @private
- */
-function heldView(slothlet, parts, value, filePath) {
-	const key = ArrayMethods.join(parts, ".");
-	let byValue = WeakMapMethods.get(HELD_VIEWS, slothlet);
-	if (byValue === undefined) {
-		byValue = new WeakMap();
-		WeakMapMethods.set(HELD_VIEWS, slothlet, byValue);
-	}
-	let byPath = WeakMapMethods.get(byValue, value);
-	if (byPath === undefined) {
-		byPath = new Map();
-		WeakMapMethods.set(byValue, value, byPath);
-	}
-	let view = MapMethods.get(byPath, key);
-	if (view === undefined) {
-		const gate = {
-			____slothlet: slothlet,
-			____SlothletError: slothlet.SlothletError,
-			____slothletInternal: { apiPath: key, filePath, impl: value }
-		};
-		view = givenView(gate, null, value, SEALED_SHELL_READER, () => assertOwnedWrite(gate, null));
-		MapMethods.set(byPath, key, view);
-	}
-	return view;
-}
-
-/**
  * The view of a given prototype kept for a reader on a record (a node's, or the api root's): made once per prototype
  * and reader.
  * @param {object} holder - The record: its `prototypeViews` holds the views of the prototype it has now.
@@ -4082,7 +4039,6 @@ export function MembraneLayer(Base) {
 					methodHolderOf,
 					isCallerView,
 					runProxyView,
-					heldView,
 					INBOUND_VIEWS,
 					searchDepth,
 					searchBudget,

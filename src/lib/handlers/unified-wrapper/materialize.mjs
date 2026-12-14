@@ -3268,6 +3268,8 @@ export function MaterializeLayer(Base) {
 				// element its cached child fronts is still the one at that index (#602).
 				nestedWrapper.____slothletInternal.sourceValue = value;
 				nestedWrapper.____slothletInternal.instanceSource = false;
+				// A node standing for what a run held before the instance replaced it holds what that was, and so does every node below it.
+				if (this.____slothletInternal.heldNode === true) nestedWrapper.____slothletInternal.heldNode = true;
 				// What an object assigned to the api after it was built holds is data, as the object is (#826).
 				if (WeakSetMethods.has(ASSIGNED_DATA, value) || holdsAssignedData(this)) nestedWrapper.____slothletInternal.assignedData = true;
 				// The module's own object, when the child is built from a copy of it: writes through the node reach it (#746).
