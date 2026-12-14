@@ -7239,13 +7239,32 @@ export class ApiManager extends ComponentBase {
 		const cycle = setFrom([moduleID]);
 		const placement = this._foreignPlacement(cycle, ownershipBefore);
 
+		// Only the files the rebuild runs again register their listeners and principals again: the module's other files'
+		// stay (#1449).
+		const files = this.#unitFiles(plan.structure);
+		this.slothlet.handlers.eventManager?.onModuleReloaded?.(moduleID, files);
+
 		const freshApi = await cacheManager.rebuildCache(moduleID, { structure: plan.structure });
 		cacheManager.set(moduleID, { ...entry, timestamp: this.clock.now() });
 
 		await this._restoreUnit(freshApi, plan, endpointParts, entry, moduleID, { reloadGroup: cycle, ownershipBefore, placement });
 
 		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, cycle);
+		this.slothlet.handlers.permissionManager?.onModuleReloaded?.(moduleID, files);
 		return true;
+	}
+
+	/**
+	 * The paths of every file a narrowed scan holds.
+	 * @param {{files: Array<{path: string}>, directories: Array<{children: object}>}} structure - The scan.
+	 * @param {Set<string>} [into] - Where the paths are collected.
+	 * @returns {Set<string>} The paths.
+	 * @private
+	 */
+	#unitFiles(structure, into = new Set()) {
+		for (let index = 0; index < structure.files.length; index++) SetMethods.add(into, structure.files[index].path);
+		for (let index = 0; index < structure.directories.length; index++) this.#unitFiles(structure.directories[index].children, into);
+		return into;
 	}
 
 	/**
@@ -7300,6 +7319,8 @@ export class ApiManager extends ComponentBase {
 				freshWrapper.____slothletInternal.selfFile
 			);
 			freshWrapper.___invalidate();
+			// A callable node loads whatever the files give it now: a namespace takes the shell a fresh load builds (#1449).
+			if (wrapper.____slothletInternal.isCallable) wrapper.____slothletInternal.downgradeOnLoad = true;
 		} else {
 			let impl = fresh;
 			if (freshWrapper) {

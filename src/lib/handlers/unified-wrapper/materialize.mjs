@@ -1463,6 +1463,10 @@ export function MaterializeLayer(Base) {
 					}
 				}
 
+				// A reload of a path reset this callable node to unloaded; the value it has loaded holds no function, so it is a
+				// namespace or an array, on the shell a fresh load builds it on (#1449).
+				this.___settleDowngradeOnLoad();
+
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
 				this.___adoptImplChildren(forceReuseChildren);
@@ -1621,6 +1625,21 @@ export function MaterializeLayer(Base) {
 				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
 				wrapper.___replaceInParent(oldProxy, newProxy);
 				return true;
+			}
+
+			/**
+			 * A reload of a path reset this callable node to unloaded (see `downgradeOnLoad`): once it holds the value it
+			 * loaded, a node that holds no function is rebuilt on the shell a fresh load gives it (#1449).
+			 * @returns {void}
+			 * @private
+			 */
+			___settleDowngradeOnLoad() {
+				const internal = this.____slothletInternal;
+				if (!internal.downgradeOnLoad) return;
+				const impl = internal.impl;
+				if (impl === null || impl === undefined) return;
+				internal.downgradeOnLoad = false;
+				if (internal.isCallable && !UnifiedWrapper._isCallableImpl(impl)) this.___downgradeToObjectProxy();
 			}
 
 			/**
@@ -2119,6 +2138,7 @@ export function MaterializeLayer(Base) {
 							}
 
 							this.____slothletInternal.state.materialized = true;
+							this.___settleDowngradeOnLoad();
 							// The value a lazy node loads is its module's contribution at this path, as the value an eager node is
 							// built with is (#754): a callable folder's own function joins the routines that name it. Eager reports
 							// it through the construction's impl:created; a lazy construction had no value yet.
