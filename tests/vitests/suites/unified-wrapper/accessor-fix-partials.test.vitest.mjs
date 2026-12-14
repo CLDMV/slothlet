@@ -85,6 +85,21 @@ export const DEFINITIONS = {
 	"{ writable: false, configurable: false }": () => ({ writable: false, configurable: false })
 };
 
+export function runCreated(target) {
+	const out = {};
+	out.first = attempt(() => Object.defineProperty(target, "q", { value: 1, configurable: true }) === target);
+	out.second = attempt(() => Object.defineProperty(target, "q", { writable: true }) === target);
+	out.write = attempt(() => {
+		target.q = 2;
+		return target.q;
+	});
+	out.described = describeMember(target, "q");
+	out.third = attempt(() => Object.defineProperty(target, "q", { enumerable: true }) === target);
+	out.after = describeMember(target, "q");
+	out.deleted = attempt(() => delete target.q);
+	return out;
+}
+
 export function runSteps(target, key, definition) {
 	const out = {};
 	out.before = describeMember(target, key);
@@ -104,7 +119,13 @@ export function runSteps(target, key, definition) {
 `;
 
 const OPS_SOURCE = `import { self } from "@cldmv/slothlet/runtime";
-import { runSteps } from "${STEPS}";
+import { runSteps, runCreated } from "${STEPS}";
+
+export async function created(parts) {
+	let at = self;
+	for (const part of parts) at = at[part];
+	return runCreated(await at);
+}
 
 export async function steps(parts, key, definition) {
 	let at = self;
@@ -120,7 +141,7 @@ beforeAll(() => {
 	mkdirSync(BASE, { recursive: true });
 	writeFileSync(
 		path.join(BASE, "config.mjs"),
-		`class Box {\n\tconstructor() {\n\t\tthis.x = 7;\n\t}\n\tget v() {\n\t\treturn this.x;\n\t}\n\tset v(value) {\n\t\tthis.x = value;\n\t}\n}\nconst config = {\n\tx: 7,\n\tget ax() {\n\t\treturn this.x;\n\t},\n\tset ax(value) {\n\t\tthis.x = value;\n\t},\n\td: 1,\n\tinst: new Box()\n};\nexport default config;\n`
+		`class Box {\n\tconstructor() {\n\t\tthis.x = 7;\n\t}\n\tget v() {\n\t\treturn this.x;\n\t}\n\tset v(value) {\n\t\tthis.x = value;\n\t}\n}\nconst config = {\n\tlist: [1, 2, 3],\n\tfn() {\n\t\treturn 1;\n\t},\n\tx: 7,\n\tget ax() {\n\t\treturn this.x;\n\t},\n\tset ax(value) {\n\t\tthis.x = value;\n\t},\n\td: 1,\n\tinst: new Box()\n};\nexport default config;\n`
 	);
 	writeFileSync(path.join(BASE, "ops.mjs"), OPS_SOURCE);
 });
@@ -129,7 +150,7 @@ afterAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 });
 
-const { runSteps, DEFINITIONS } = await import(STEPS);
+const { runSteps, runCreated, DEFINITIONS } = await import(STEPS);
 
 class Box {
 	constructor() {
@@ -149,6 +170,10 @@ class Box {
  */
 function config() {
 	return {
+		list: [1, 2, 3],
+		fn() {
+			return 1;
+		},
 		inst: new Box(),
 		x: 7,
 		get ax() {
@@ -218,6 +243,35 @@ describe.each(configs)("a partial definition and a fixing definition take as on 
 					expect(await through(route, key, definition)).toEqual(twin);
 				});
 			}
+		});
+	});
+	// A member the run created takes a later partial definition as the plain object takes it: it is the member the run holds, not a new one.
+	describe.each(["list", "fn", "inst", "config"])("a member created on %s", (shape) => {
+		describe.each([
+			["api", 0],
+			["self", 0],
+			["run", 1],
+			["nested", 2],
+			["nested three deep", 3]
+		])("through %s", (route, depth) => {
+			it("takes the later definitions as the plain object does", async () => {
+				api = await slothlet({ base: BASE, mode, runtime, silent: true });
+				const parts = shape === "config" ? ["config"] : ["config", shape];
+				const twin = JSON.parse(JSON.stringify(runCreated(shape === "config" ? config() : config()[shape])));
+				const at = async (root) => {
+					let node = root;
+					for (const part of parts) node = await node[part];
+					return node;
+				};
+				// A run opened inside the run before it, `levels` deep; the steps run through the innermost one's view.
+				const open = (levels) =>
+					api.slothlet.context.run.self({}, async (view) => (levels === 1 ? runCreated(await at(view)) : open(levels - 1)));
+				let answers;
+				if (route === "api") answers = runCreated(await at(api));
+				else if (route === "self") answers = await api.ops.created(parts);
+				else answers = await open(depth);
+				expect(JSON.parse(JSON.stringify(answers))).toEqual(twin);
+			});
 		});
 	});
 });

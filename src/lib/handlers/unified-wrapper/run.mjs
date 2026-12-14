@@ -5610,11 +5610,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
 			// A definition is kept whole: completed from the member as the view showed it before, so every later reader of the run's
 			// record sees what the member is, not the partial the caller wrote (#1379).
-			if (op === "define" && payload !== null && typeof payload === "object" && !closed()) {
+			// A definition an inner run forwards through this view is completed by that run, from the member as its own view showed it: it is
+			// kept whole there, and this view completing it again would take it for a new member.
+			if (op === "define" && payload !== null && typeof payload === "object" && !closed() && delegatedRunSink === null) {
 				const plain = sink;
 				// The member as the view showed it before the change, taken now: the node's own trap may have made the change by the time
-				// the run keeps it.
-				const shownAtStart = shownBefore(prop);
+				// the run keeps it. Taken as the view's own access, not a use of it by code, so a Proxy the member sits on is asked as
+				// the run the view belongs to.
+				const shownAtStart = forwardingTo(record, () => shownBefore(prop));
 				// A definition that names no value and no half changes the member's attributes only: it is kept so, and a tree the run gets
 				// later takes the attributes and keeps the member it holds itself (the run's own object or accessor, not the instance's).
 				sink = (made) => {
