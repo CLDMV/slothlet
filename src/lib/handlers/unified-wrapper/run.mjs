@@ -5212,6 +5212,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const fixOnShell = (prop, descriptor, before) => {
 			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
+			// A member the shell holds fixed and writable that a definition makes read-only is made read-only on the shell too, holding
+			// the value it reads now: the proxy's invariants are checked against it.
+			if (have !== undefined && !have.configurable && "value" in have && have.writable && descriptor.writable === false) {
+				Reflect.set(shell, prop, readMember(prop, view));
+				Reflect.defineProperty(shell, prop, { __proto__: null, writable: false });
+				return;
+			}
 			if (have !== undefined && !have.configurable) return;
 			const enumerable = "enumerable" in descriptor ? descriptor.enumerable === true : (before?.enumerable ?? false);
 			if ("get" in descriptor || "set" in descriptor) {
@@ -6033,12 +6040,40 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// A value the run holds as its own (the run's copy of a built-in) is defined as it is: the definition
 							// is the run's own, and nothing of it reaches the instance — a member the node holds fixed with a
 							// value that stands for what it holds is answered by the first block above.
+							// A member this view holds fixed and writable that a definition makes read-only (and changes nothing else) is the one step an
+							// object allows on a non-configurable member: it is kept by the run and made on this view's own shell first, which the
+							// proxy's invariants are checked against, and the node it reads through is not asked.
+							const heldFixed = !closed() && !forked() ? Reflect.getOwnPropertyDescriptor(shell, prop) : undefined;
+							if (
+								heldFixed !== undefined &&
+								!heldFixed.configurable &&
+								"value" in heldFixed &&
+								heldFixed.writable === true &&
+								descriptor !== null &&
+								typeof descriptor === "object" &&
+								descriptor.writable === false &&
+								!("get" in descriptor) &&
+								!("set" in descriptor) &&
+								(!("enumerable" in descriptor) || descriptor.enumerable === heldFixed.enumerable) &&
+								(!("configurable" in descriptor) || descriptor.configurable === false) &&
+								(!("value" in descriptor) || standsForSameValue(descriptor.value, readMember(prop, view)))
+							) {
+								const current = readMember(prop, view);
+								keep(parts, prop, {
+									op: "define",
+									descriptor: { __proto__: null, value: current, writable: false, enumerable: heldFixed.enumerable, configurable: false }
+								});
+								Reflect.set(shell, prop, current);
+								Reflect.defineProperty(shell, prop, { __proto__: null, writable: false });
+								return true;
+							}
 							const fixing = descriptor !== null && typeof descriptor === "object" && descriptor.configurable === false && !closed();
 							const before = fixing ? shownBefore(prop) : undefined;
 							const made = change("define", prop, descriptor);
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
-							if (made && fixing) fixOnShell(prop, descriptor, before);
+							if (made && (fixing || (descriptor !== null && typeof descriptor === "object" && descriptor.writable === false && !closed())))
+								fixOnShell(prop, descriptor, before);
 							return made;
 						},
 						deleteProperty(_t, prop) {

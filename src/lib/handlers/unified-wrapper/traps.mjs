@@ -3786,6 +3786,9 @@ export function TrapsLayer(Base) {
 					// A wrap-on-set live view (#495) over an object that holds the member non-configurable holds it so on its shell too:
 					// the proxy's invariants are checked against the shell, so the member is described as the object describes it.
 					const liveHeld = wrapper.____slothletInternal.deferChildAdopt === true ? wrapper.____slothletInternal.impl : null;
+					// While the permission system is on, a member holding an object or function is not put on the shell: the language would
+					// require the node to hand out that very value, and nothing beneath it could be read or written under the rules.
+					const permissionsOn = wrapper.____slothlet.handlers?.permissionManager?.isEnabled() === true;
 					if (
 						liveHeld !== null &&
 						liveHeld !== undefined &&
@@ -3798,11 +3801,23 @@ export function TrapsLayer(Base) {
 					) {
 						const implHeld = Reflect.getOwnPropertyDescriptor(liveHeld, prop);
 						const shellHeld = implHeld === undefined || implHeld.configurable ? undefined : Reflect.getOwnPropertyDescriptor(target, prop);
-						if (implHeld !== undefined && !implHeld.configurable && (shellHeld === undefined || shellHeld.configurable)) {
+						const objectValued =
+							implHeld !== undefined &&
+							"value" in implHeld &&
+							implHeld.value !== null &&
+							(typeof implHeld.value === "object" || typeof implHeld.value === "function");
+						if (
+							implHeld !== undefined &&
+							!implHeld.configurable &&
+							(shellHeld === undefined || shellHeld.configurable) &&
+							!(permissionsOn && objectValued)
+						) {
+							// An accessor is held as the node adopted it, so a description hands out the node's own getter and setter.
+							const adopted = "value" in implHeld ? null : adoptDefinedAccessor(wrapper, { get: implHeld.get, set: implHeld.set });
 							Reflect.defineProperty(
 								target,
 								prop,
-								"value" in implHeld
+								adopted === null
 									? {
 											__proto__: null,
 											value: shellValue(wrapper, prop),
@@ -3810,7 +3825,7 @@ export function TrapsLayer(Base) {
 											enumerable: implHeld.enumerable,
 											configurable: false
 										}
-									: { __proto__: null, get: implHeld.get, set: implHeld.set, enumerable: implHeld.enumerable, configurable: false }
+									: { __proto__: null, get: adopted.get, set: adopted.set, enumerable: implHeld.enumerable, configurable: false }
 							);
 						}
 					}
