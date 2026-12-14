@@ -5407,7 +5407,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			if (!("writable" in named)) named.writable = reported.writable;
 			// A member that is itself a node keeps the view the run reads it through, which carries what the run wrote below it.
-			if (process.env.SB_TRACE && prop === "inner") console.log("TRACE complete", typeof reported.value, WeakMapMethods.has(RUN_OF_VIEW, reported.value), forked());
 			if (!("value" in named) && !forked()) named.value = reported.value;
 			return named;
 		};
@@ -5536,7 +5535,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
-			if (process.env.SB_TRACE && prop === "inner") console.log("TRACE makeChange", op, payload && typeof payload === "object" && "value" in payload, payload && WeakMapMethods.has(RUN_OF_VIEW, payload.value), delegatedRunSink !== null);
 			// A definition holding the view of a node the run reads keeps the view: the node's own trap stores what the view stands
 			// for, which leaves out what the run wrote below it.
 			if (op === "define" && payload !== null && typeof payload === "object" && "value" in payload && WeakMapMethods.has(RUN_OF_VIEW, payload.value)) {
