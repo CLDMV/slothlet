@@ -2357,7 +2357,15 @@ export class LiveContextManager {
 		 */
 		const carryFlow = (listener, flowStore) => {
 			const flowID = flowStore.instanceID;
-			if (this.#pinSource === false) this.#pinSource = { instanceID: flowID, wrapper: null, ceiling: null, loading: null };
+			if (this.#pinSource === false)
+				this.#pinSource = {
+					instanceID: flowID,
+					// The instance the flow belongs to, kept for when the run has returned and its store has left the instances.
+					family: flowStore.parentInstanceID ?? flowStore.instanceID,
+					wrapper: null,
+					ceiling: null,
+					loading: null
+				};
 			const ofRun = !!flowStore.parentInstanceID;
 			return function slothlet_flowCarriedListener(...args) {
 				const manager = liveContextManagerRef;
@@ -2671,7 +2679,7 @@ export class LiveContextManager {
 			}
 		}
 		const store = instanceID === null ? undefined : MapMethods.get(this.instances, instanceID);
-		const family = store ? (store.parentInstanceID ?? store.instanceID) : null;
+		const family = store ? (store.parentInstanceID ?? store.instanceID) : (source?.family ?? null);
 		if (family === null) return { owners, family, kept: true };
 		let answer;
 		this.#tellingScope = true;
