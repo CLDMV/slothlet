@@ -118,13 +118,15 @@ for (const { config, name } of CONFIGS) {
 			 * @returns {Promise<object>} Kept references.
 			 */
 			async function keep(host) {
+				// Loaded first: a lazy node that has not loaded is a stand-in, which the node is not `===` to once it loads (#811),
+				// reload or none. What a consumer keeps across a reload is a reference to a node that has loaded.
+				expect(await host.d1.d2.leaf.run()).toBe("v1");
+				expect(await host.d1.sib.s()).toBe("sib");
+				expect(await host.d1.top()).toBe("top");
 				const d1 = host.d1;
 				const sib = host.d1.sib;
 				const d2 = host.d1.d2;
 				const leaf = host.d1.d2.leaf;
-				expect(await leaf.run()).toBe("v1");
-				expect(await sib.s()).toBe("sib");
-				expect(await host.d1.top()).toBe("top");
 				return { d1, sib, d2, leaf };
 			}
 
