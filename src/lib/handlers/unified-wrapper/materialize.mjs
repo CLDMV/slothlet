@@ -3191,7 +3191,16 @@ export function MaterializeLayer(Base) {
 							}
 						}
 						// A function's impl keeps its members (keepImplProperties); an object's give them up to the wrapper.
-						if (descriptor.configurable && !keepImplProperties && this.____slothletInternal.impl) {
+						// A layer's hold keeps an adopted member: the hold is what the layer answers itself and what a
+						// later merge composes from, and taking the member out of it — a named export beside a Proxy
+						// default is not on the value under the layer — would leave the key forwarding to that value,
+						// the module's own Proxy (#1394 round 6).
+						if (
+							descriptor.configurable &&
+							!keepImplProperties &&
+							this.____slothletInternal.impl &&
+							!isCompositionLayer(this.____slothletInternal.impl)
+						) {
 							delete this.____slothletInternal.impl[key];
 						}
 					} else if (
@@ -3248,7 +3257,16 @@ export function MaterializeLayer(Base) {
 						// A function's impl keeps its members (keepImplProperties), as above; no test stores a builtin member of a
 						// function this way.
 						/* v8 ignore else */
-						if (descriptor.configurable && !keepImplProperties && this.____slothletInternal.impl) {
+						// A layer's hold keeps an adopted member: the hold is what the layer answers itself and what a
+						// later merge composes from, and taking the member out of it — a named export beside a Proxy
+						// default is not on the value under the layer — would leave the key forwarding to that value,
+						// the module's own Proxy (#1394 round 6).
+						if (
+							descriptor.configurable &&
+							!keepImplProperties &&
+							this.____slothletInternal.impl &&
+							!isCompositionLayer(this.____slothletInternal.impl)
+						) {
 							delete this.____slothletInternal.impl[key];
 						}
 					} else {
@@ -3260,7 +3278,16 @@ export function MaterializeLayer(Base) {
 							enumerable: descriptor.enumerable,
 							configurable: true
 						});
-						if (descriptor.configurable && !keepImplProperties && this.____slothletInternal.impl) {
+						// A layer's hold keeps an adopted member: the hold is what the layer answers itself and what a
+						// later merge composes from, and taking the member out of it — a named export beside a Proxy
+						// default is not on the value under the layer — would leave the key forwarding to that value,
+						// the module's own Proxy (#1394 round 6).
+						if (
+							descriptor.configurable &&
+							!keepImplProperties &&
+							this.____slothletInternal.impl &&
+							!isCompositionLayer(this.____slothletInternal.impl)
+						) {
 							delete this.____slothletInternal.impl[key];
 						}
 					}
@@ -3281,11 +3308,11 @@ export function MaterializeLayer(Base) {
 					}
 				}
 
-				// The adopted keys stay in the layer's own hold: a key the layer holds is one it answers itself —
-				// its read, its check and its write never forward to the value under it, so a named export beside
-				// a Proxy default stays off the module's Proxy before and after the node loaded (#1394) — and a
-				// later merge reads the layer's hold to compose over it, so holding the keys away loses the member
-				// that merge brings (#1394 round 6).
+				// The adopted keys stay in the layer's own hold: the adoption above leaves them there (a key the
+				// layer holds is one it answers itself — its read, its check and its write never forward to the
+				// value under it, so a named export beside a Proxy default stays off the module's Proxy before
+				// and after the node loaded), and a later merge reads the hold to compose over it (#1394
+				// round 6).
 
 				// A child saved before the replace-mode clearing that the adopt did not put back (its key is gone, or a
 				// fresh node took its place), and one the per-key loop displaced with a fresh node, is off the node from

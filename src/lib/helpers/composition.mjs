@@ -163,25 +163,6 @@ export function layerHeldKeys(layer) {
 }
 
 /**
- * The build moved a member the layer held onto the node's wrapper (see `___adoptImplChildren`): the layer gives the
- * member up, so it never forwards it to the value again — a named export beside a Proxy default stays the node's own,
- * and no read or write of it reaches the module's Proxy (#1394).
- * @param {object} layer - The layer the build took the member from.
- * @param {PropertyKey} key - The member the build took.
- * @returns {void}
- * @package
- *
- * @example
- * layerHoldAway(flatten.cloneDefault(mod.default), "extra"); // the node's wrapper holds `extra` now
- */
-export function layerHoldAway(layer, key) {
-	const record = WeakMapMethods.get(LAYERS, layer);
-	if (record === undefined) return;
-	MapMethods.delete(record.added, key);
-	SetMethods.add(record.removed, key);
-}
-
-/**
  * The method each bound form a layer hands out (see `read` in layerOver) stands for.
  * @type {WeakMap<Function, Function>}
  * @private
