@@ -367,7 +367,7 @@ Object.freeze(api.math); // a folder
 Object.freeze(api); // the root
 ```
 
-A run's view of the api is the api too: closing a run's copy of the api — the root or a node of it — needs the option as well, whatever the run's isolation is.
+A run's view of the api is the api too: closing a run's copy of the api — the root or a node of it — needs the option as well, whatever the run's isolation is. A node of the api that lazy mode has not loaded yet is structure to the run as to the instance: a file node below an unloaded folder refuses the close like the folder does, and a node that has never loaded counts as structure until it loads — the documented way with a lazy answer is to await the node first. A node that has loaded keeps answering as what it loaded as, also after a reload puts it back to unloaded.
 
 > **Warning:** Do not combine this option with permission rules you rely on. Once the api root is frozen, a permission rule that denies a module may not be applied: a folder that a module keeps from `self` and uses later, outside its own call, is checked as if the host used it. Runs with full isolation do not keep every closing to themselves either.
 
