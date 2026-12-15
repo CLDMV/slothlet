@@ -145,7 +145,9 @@ function headerField(block, tag) {
  * naming the `.mjs` source and the wrong package, exactly what the issue cites. fix-headers
  * only recognizes the header at the top of the file, so the stamp pass removes these itself.
  * Only blocks carrying BOTH field tags are removed: a block that merely mentions one tag in
- * prose is left alone.
+ * prose is left alone. The residual trade-off: a doc block quoting a full header (both tags) is
+ * shape-identical to a stale copy and is removed too — the generated corpus carries none today,
+ * and a doc example belongs in the source's own docs, not in a shipped declaration.
  * @internal
  * @param {string} text - The file text.
  * @returns {{ text: string, stripped: number }} The text without its stale header blocks, and
