@@ -166,6 +166,57 @@ async function makeStaleBlockFixture(base) {
 	return pkgDir;
 }
 
+/**
+ * A staged types-package fixture with the three stale-block shapes a reviewer round found the
+ * parser must survive: a doc block whose closer is attached to the end of a prose line (the
+ * shape `types/src/lib/helpers/run-snapshot.d.mts` has), a block quoting a single field tag
+ * alone (a doc example, not a header), and a stale header block ending the file.
+ * @internal
+ * @param {string} base - Directory to build the fixture under.
+ * @returns {Promise<string>} The staged package directory.
+ */
+async function makeStaleShapesFixture(base) {
+	const pkgDir = await makeTypesPackageFixture(base);
+	const files = {
+		"lib/prose-closer.d.mts": [
+			"/**",
+			" * The run's own copies, taken when the run opens.",
+			" * Saved when a run opens in it. */",
+			"export type Copy = 1;",
+			"/**",
+			" *",
+			" *\t@Project: @cldmv/slothlet",
+			" *\t@Filename: src/lib/prose-closer.mjs",
+			" *",
+			" */",
+			"export type Second = 2;",
+			""
+		].join("\n"),
+		"lib/single-tag.d.mts": [
+			"export type Only = 3;",
+			"/**",
+			" * The file header shape fix-headers writes looks like:",
+			" *\t@Filename: example.mjs",
+			" */",
+			""
+		].join("\n"),
+		"lib/eof-block.d.mts": [
+			"export type Head = 4;",
+			"/**",
+			" *",
+			" *\t@Project: @cldmv/slothlet",
+			" *\t@Filename: src/lib/eof-block.mjs",
+			" *",
+			" */",
+			""
+		].join("\n")
+	};
+	for (const [rel, text] of Object.entries(files)) {
+		await writeFile(path.join(pkgDir, rel), text);
+	}
+	return pkgDir;
+}
+
 describe("stampDeclarationTrees (#1007)", () => {
 	it("stamps every declaration in a staged types package with the package's project and package-relative filename", async () => {
 		const base = await mkdtemp(path.join(os.tmpdir(), "slothlet-decl-headers-"));
@@ -247,6 +298,65 @@ describe("stampDeclarationTrees (#1007)", () => {
 			expect(projectLines).toHaveLength(1);
 			expect(projectLines[0]).toContain("@cldmv/slothlet-types");
 			expect(runtime).not.toContain("src/lib/runtime/runtime.mjs");
+			checkDeclarationTrees({ projectRoot: base, trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types", filenamePrefix: "" }] });
+		} finally {
+			await rm(base, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps a doc block whose closer is attached to prose and strips only the stale header after it", async () => {
+		const base = await mkdtemp(path.join(os.tmpdir(), "slothlet-decl-headers-"));
+		try {
+			const pkgDir = await makeStaleShapesFixture(base);
+			await stampDeclarationTrees({
+				projectRoot: base,
+				configFile,
+				trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types" }]
+			});
+			const text = await readFile(path.join(pkgDir, "lib", "prose-closer.d.mts"), "utf8");
+			// The prose block's content survives the stale block's removal, declaration included.
+			expect(text).toContain("Saved when a run opens in it.");
+			expect(text).toContain("export type Copy = 1;");
+			expect(text).toContain("export type Second = 2;");
+			expect(text).not.toContain("src/lib/prose-closer.mjs");
+			const projectLines = text.split("\n").filter((l) => l.includes("\t@Project:"));
+			expect(projectLines).toHaveLength(1);
+			checkDeclarationTrees({ projectRoot: base, trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types", filenamePrefix: "" }] });
+		} finally {
+			await rm(base, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves a block that quotes a single field tag alone (a doc example, not a header)", async () => {
+		const base = await mkdtemp(path.join(os.tmpdir(), "slothlet-decl-headers-"));
+		try {
+			const pkgDir = await makeStaleShapesFixture(base);
+			await stampDeclarationTrees({
+				projectRoot: base,
+				configFile,
+				trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types" }]
+			});
+			const text = await readFile(path.join(pkgDir, "lib", "single-tag.d.mts"), "utf8");
+			expect(text).toContain("\t@Filename: example.mjs");
+			expect(text).toContain("export type Only = 3;");
+			checkDeclarationTrees({ projectRoot: base, trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types", filenamePrefix: "" }] });
+		} finally {
+			await rm(base, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps the trailing newline when a stale block ends the file", async () => {
+		const base = await mkdtemp(path.join(os.tmpdir(), "slothlet-decl-headers-"));
+		try {
+			const pkgDir = await makeStaleShapesFixture(base);
+			await stampDeclarationTrees({
+				projectRoot: base,
+				configFile,
+				trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types" }]
+			});
+			const text = await readFile(path.join(pkgDir, "lib", "eof-block.d.mts"), "utf8");
+			expect(text.endsWith("\n")).toBe(true);
+			expect(text).not.toContain("src/lib/eof-block.mjs");
 			checkDeclarationTrees({ projectRoot: base, trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types", filenamePrefix: "" }] });
 		} finally {
 			await rm(base, { recursive: true, force: true });

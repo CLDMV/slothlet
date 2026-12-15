@@ -90,9 +90,22 @@ function declarationPaths(dir) {
 const FIELD_LINE = /\t@(?:Project|Filename):/;
 
 /**
- * The block comments of a file, in order: maximal runs from an opening `/**` line to its closing
- * line. Generated declarations carry only block comments; line comments (`// AUTO-GENERATED …`)
- * hold no field lines and are not blocks.
+ * Whether a block carries both header field tags — the shape of a real file header, copied or
+ * written. Blocks quoting a single tag alone (a doc example) are not headers.
+ * @internal
+ * @param {{ lines: string[] }} block - The block to test.
+ * @returns {boolean} True when the block carries both a `@Project:` and a `@Filename:` field line.
+ */
+function isHeaderLike(block) {
+	return block.lines.some((l) => l.includes("\t@Project:")) && block.lines.some((l) => l.includes("\t@Filename:"));
+}
+
+/**
+ * The block comments of a file, in order: maximal runs from an opening `/**` line to the first
+ * line carrying the comment's closing mark anywhere on it — the same rule the language itself
+ * applies, so a block whose closer is attached to the end of a prose line ends there and the
+ * declarations after it are never swallowed into it. Generated declarations carry only block
+ * comments; line comments (`// AUTO-GENERATED …`) hold no field lines and are not blocks.
  * @internal
  * @param {string[]} lines - The file's lines.
  * @returns {Array<{ index: number, start: number, end: number, lines: string[] }>} One entry per
@@ -104,8 +117,8 @@ function commentBlocks(lines) {
 		const trimmed = lines[i].trimStart();
 		if (!trimmed.startsWith("/*")) continue;
 		let end = i;
-		if (!(trimmed.length > 2 && trimmed.endsWith("*/"))) {
-			while (end < lines.length && lines[end].trim() !== "*/") end++;
+		if (!trimmed.includes("*/")) {
+			while (end < lines.length && !lines[end].includes("*/")) end++;
 		}
 		blocks.push({ index: blocks.length, start: i, end, lines: lines.slice(i, end + 1) });
 		i = end;
@@ -143,7 +156,7 @@ function stripStaleBlocks(text) {
 	const blocks = commentBlocks(lines);
 	const leading = blocks.find((b) => b.lines.some((l) => FIELD_LINE.test(l)));
 	if (!leading) return { text, stripped: 0 };
-	const stale = blocks.filter((b) => b.index > leading.index && b.lines.some((l) => FIELD_LINE.test(l)));
+	const stale = blocks.filter((b) => b.index > leading.index && isHeaderLike(b));
 	if (!stale.length) return { text, stripped: 0 };
 	const drop = new Set();
 	for (const block of stale) {
@@ -221,7 +234,7 @@ export function checkDeclarationTrees({ projectRoot, trees }) {
 			if (project !== tree.project || filename !== expected) {
 				violations.push(`${rel}: @Project: ${project ?? "(none)"} / @Filename: ${filename ?? "(none)"} — expected @Project: ${tree.project} / @Filename: ${expected}`);
 			}
-			for (const block of blocks.filter((b) => b.index > leading.index && b.lines.some((l) => FIELD_LINE.test(l)))) {
+			for (const block of blocks.filter((b) => b.index > leading.index && isHeaderLike(b))) {
 				const staleProject = headerField(block, "@Project") ?? "(none)";
 				const staleFilename = headerField(block, "@Filename") ?? "(none)";
 				violations.push(`${rel}: stale header block at line ${block.start + 1} (@Project: ${staleProject} / @Filename: ${staleFilename}) — a tsc-copied source header the stamp pass must strip`);
