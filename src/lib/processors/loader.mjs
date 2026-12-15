@@ -7,7 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+<<<<<<< HEAD
  *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+||||||| parent of b57b798a5 (fix(loader): two loads of one file with the same module and paths are one load to the file (#1527))
+ *	@Last modified time: 2026-12-11T18:00:43-08:00 (1797040843)
+=======
+ *	@Last modified time: 2026-12-14T17:48:51-08:00 (1797299331)
+>>>>>>> b57b798a5 (fix(loader): two loads of one file with the same module and paths are one load to the file (#1527))
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -532,6 +538,22 @@ function ensureRuntimeLoaded() {
 	return runtimeLoading;
 }
 
+/**
+ * Whether two loads carry the same module paths.
+ * @param {ReadonlyArray<string>|null} a - The first load's paths.
+ * @param {ReadonlyArray<string>|null} b - The second load's paths.
+ * @returns {boolean} True when both are the same list, or both hold none.
+ * @private
+ * @example
+ * samePaths(["d1.d2.leaf"], ["d1.d2.leaf"]); // true
+ */
+function samePaths(a, b) {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return false;
+	return true;
+}
+
 export class Loader extends ComponentBase {
 	static slothletProperty = "loader";
 
@@ -646,7 +668,12 @@ export class Loader extends ComponentBase {
 		let found = null;
 		for (const entry of setValues(this.#loadingFiles)) {
 			if (entry.path !== path || (mount !== null && entry.moduleID !== mount)) continue;
-			if (found) return null;
+			if (found) {
+				// Two loads of one file at once (a reload's own load and the load of the node it rebuilt) are one load to whatever runs as
+				// the file: they carry the same module and paths. Only loads that differ cannot be told apart.
+				if (found.moduleID !== entry.moduleID || !samePaths(found.paths, entry.paths)) return null;
+				continue;
+			}
 			found = entry;
 		}
 		return found;
