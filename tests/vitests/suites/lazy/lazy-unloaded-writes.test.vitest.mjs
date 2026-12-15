@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:01-08:00 (1795869121)
+ *	@Last modified time: 2026-12-14T17:52:07-08:00 (1797299527)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -647,11 +647,15 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 			globalThis[gate] = new Promise((resolve) => {
 				open = resolve;
 			});
+			// The reference is held before the reload: once the gated load finishes, a fresh read of the node is the
+			// loaded value and answers ok — only the held stand-in carries the refusal.
+			let held;
 			try {
 				await load("lazy");
 				await api.slothlet.api.add("race", path.join(FIXTURE, "race"), { id: "race" });
 				await api.race;
-				api.race.a.x.getterOnly.g = 2;
+				held = api.race.a.x.getterOnly;
+				held.g = 2;
 				const reloaded = api.slothlet.api.reload("race.b");
 				open();
 				await reloaded;
@@ -660,7 +664,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 				delete globalThis[gate];
 			}
 			// `race.b` is rebuilt on its own: the refusal queued on `race.a` is still `race.a`'s.
-			expect(await settled(api.race.a.x.getterOnly)).toBe("LAZY_WRITE_REFUSED");
+			expect(await settled(held)).toBe("LAZY_WRITE_REFUSED");
 		});
 
 		it.each([["race.b"], ["race.a"], ["race"], [null]])(
