@@ -487,28 +487,6 @@ function holdsFixed(wrapper, target, prop) {
 }
 
 /**
- * A serialized snapshot of the wrapper tree with the terminal leaves the reader may not read left out.
- *
- * `toJSON` reconstructs the underlying data directly from the impl tree, so it bypasses the
- * proxy traps entirely — without this, `JSON.stringify(namespace)` would hand a gated caller
- * every terminal value beneath a namespace it cannot read. The snapshot shares the module's own objects, so
- * an object that loses a leaf, or holds an array, is copied rather than changed: serializing never edits a
- * module's data, frozen or not. Plain objects are recursed into, as their traversal is ungated by design. An
- * array in the snapshot is the module's own array (#602): the copy holds its api node instead, so
- * `JSON.stringify` reads each element through the node, gated as the value it reads at that moment, as
- * `JSON.stringify` of the array member does (#603 review).
- *
- * @param {object} wrapper - Wrapper the snapshot was extracted from.
- * @param {*} data - Extracted snapshot; never changed.
- * @param {string} basePath - Api path corresponding to `data`.
- * @param {object} node - The api node corresponding to `data`.
- * @param {WeakSet<object>} seen - The objects on the current path: an object the snapshot holds at two
- *   keys is redacted at each, and a cycle still stops.
- * @param {{currentWrapper: object, context: object}} [callerOverride] - The reader to redact for, when it is not
- *   the one reading now (a module serializing a node it kept, see {@link capturedView}).
- * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
- *   {@link resolveEnforcedCaller}), for the reader reading now.
-/**
  * Record a member node held on a wrapper because the value under it answered for the member: the serializer takes a module's
  * own Proxy as it is only while every member the wrapper holds is one of these, with the node still held.
  * @param {object} wrapperInternal - The wrapper's internal record.
@@ -573,6 +551,8 @@ function proxyMemberRefused(wrapper, targetPath, member, callerOverride, kept) {
 }
 
 /**
+ * A serialized snapshot of the wrapper tree with the terminal leaves the reader may not read left out.
+ *
  * `toJSON` reconstructs the underlying data directly from the impl tree, so it bypasses the
  * proxy traps entirely — without this, `JSON.stringify(namespace)` would hand a gated caller
  * every terminal value beneath a namespace it cannot read. The snapshot shares the module's own objects, so
@@ -4794,10 +4774,18 @@ export function TrapsLayer(Base) {
 					// The members the node holds itself are on the wrapper, the shell being the target. A member defined
 					// non-enumerable on the node is listed too, as an object lists every key of its own (#971); the wrapper holds
 					// no key of the framework's but its reserved names.
-					const addWrapperKeys = () => {
+					// `proxyListed` is given for a node that holds a module's own Proxy: the keys the Proxy lists now. A member the node
+					// recorded as made for what the Proxy answered (see recordProxyAdopted) is the Proxy's, so it is listed only while
+					// the Proxy still lists it; one the node holds besides (a mount, a value assigned) is the node's own and stays.
+					const addWrapperKeys = (proxyListed = null) => {
 						if (target === wrapper) return;
+						const proxyAdopted =
+							proxyListed !== null && wrapper.____slothletInternal.proxyAdopted instanceof Map
+								? wrapper.____slothletInternal.proxyAdopted
+								: null;
 						for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 							const key = ofList[ofIndex];
+							if (proxyAdopted !== null && MapMethods.has(proxyAdopted, key) && !SetMethods.has(proxyListed, key)) continue;
 							// A member whose last queued change removes it is not listed (#1248); the queue holds
 							// nothing once the folder has loaded.
 							if (unlistedByQueue(key)) continue;
@@ -4830,7 +4818,7 @@ export function TrapsLayer(Base) {
 							SetMethods.add(keys, key);
 						}
 					}
-					if (instanceFirst) addWrapperKeys();
+					if (instanceFirst) addWrapperKeys(wrapper.___holdsModuleProxy() ? setFrom(implKeys) : null);
 					if (target !== wrapper || liveView) addTargetKeys();
 
 					// Withhold keys whose terminal value this caller may not read, so enumeration cannot

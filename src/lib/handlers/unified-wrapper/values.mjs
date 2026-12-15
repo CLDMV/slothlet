@@ -4283,8 +4283,8 @@ export function ValuesLayer(Base) {
 				try {
 					listed = Reflect.ownKeys(node);
 				} catch (___error) {
-					// Inspecting never throws for a listing it cannot make: plain `util.inspect` does not run a Proxy's traps at all, so a
-					// refusal, or an error the module's own trap throws, leaves the node's members unshown and the holder shown.
+					// Inspecting never throws for a listing it cannot make: a refusal, or an error the module's own trap throws, leaves
+					// the member shown without its members.
 					return shown;
 				}
 				for (let ofIndex = 0, ofList = listed; ofIndex < ofList.length; ofIndex++) {

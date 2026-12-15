@@ -3574,8 +3574,8 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		try {
 			childKeys = asKept(() => Reflect.ownKeys(shownChild));
 		} catch (___error) {
-			// Inspecting never throws for a listing it cannot make: plain `util.inspect` does not run a Proxy's traps at all, so a
-			// refusal, or an error the module's own trap throws, leaves the node's members unshown and the holder shown.
+			// Inspecting never throws for a listing it cannot make: a refusal, or an error the module's own trap throws, leaves
+			// the member shown without its members.
 			childKeys = [];
 		}
 		for (let k = 0; k < childKeys.length; k++) {

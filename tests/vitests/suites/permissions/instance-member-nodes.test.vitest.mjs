@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T22:35:16-08:00 (1797143716)
+ *	@Last modified time: 2026-12-14T18:44:02-08:00 (1797302642)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1005,6 +1005,25 @@ describe.each(CONFIGS)(
 			});
 		});
 
+		describe("a member the Proxy dropped is not listed, with or without rules", () => {
+			const deny = (target) => ({ caller: "user.**", target, effect: "deny" });
+			it.each([
+				["with no rules", undefined],
+				["with a deny set for someone else", { policy: "allow", rules: [deny("pd.deep.l2.other")] }]
+			])("Object.keys of the node lists what the Proxy lists now, %s", async (_name, permissions) => {
+				const api = await boot(config, permissions);
+				await api.ally;
+				const node = (await api.pd).deep.l2;
+				expect(node.o).toEqual({ k: 1 });
+				expect(Object.keys(node)).toEqual(["a", "o"]);
+				await api.pd.ctl.drop("o");
+				expect(Object.keys(node)).toEqual(["a"]);
+				expect(await api.ally.keysAt(["pd", "deep", "l2"])).toEqual(["a"]);
+				expect(JSON.parse(JSON.stringify(node))).toEqual({ a: 1 });
+				await api.slothlet.shutdown();
+			});
+		});
+
 		describe("an error a module's own code throws surfaces, whatever code it carries", () => {
 			// The node is loaded before the trap is armed, so lazy mode builds it as eager does, and the trap's error is met when a
 			// reader asks, not while the node is being built.
@@ -1018,6 +1037,7 @@ describe.each(CONFIGS)(
 				}
 			};
 
+			// A guard: the serialization already surfaced the error before this round, so this row is not one of the red ones.
 			it("surfaces from a parent's serialization, for the host and an allowed reader, when a member's key listing throws", async () => {
 				const api = await boot(config);
 				await api.ally;
@@ -1028,13 +1048,26 @@ describe.each(CONFIGS)(
 				await api.slothlet.shutdown();
 			});
 
-			it("does not throw from an allowed reader's inspection of the parent whose member's key listing throws, as plain util.inspect does not", async () => {
+			it("does not throw from an allowed reader's inspection of the parent whose member's key listing throws", async () => {
 				const api = await boot(config);
 				await api.ally;
 				await armed(api, async () => {
 					const shown = await api.ally.inspectAt(["thparent"]);
 					expect(shown).not.toEqual("Error");
 					expect(shown).toContain("x: 1");
+				});
+				await api.slothlet.shutdown();
+			});
+
+			// Older than the Proxy checks, and the same text is on `next`: the member is shown without its members, where
+			// plain `util.inspect` prints the Proxy target's members.
+			it.fails("inspects the parent as the twin does, for an allowed reader and the host (#1541)", async () => {
+				const api = await boot(config);
+				await api.ally;
+				await armed(api, async () => {
+					const twin = inspect({ x: 1, inner: new Proxy({ a: 1 }, {}) });
+					expect(await api.ally.inspectAt(["thparent"])).toEqual(twin);
+					expect(inspect(await api.thparent)).toEqual(twin);
 				});
 				await api.slothlet.shutdown();
 			});
