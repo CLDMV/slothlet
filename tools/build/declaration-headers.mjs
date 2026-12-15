@@ -82,32 +82,97 @@ function declarationPaths(dir) {
 }
 
 /**
- * Read a header field's value out of a file's header block, in the format fix-headers writes
- * (tab-indented `@Tag: value` lines).
+ * A header field line, in the format fix-headers writes: tab-indented `@Tag: value` inside a
+ * block comment (` *\t@Project: …`). Prose never carries this shape, so it identifies header
+ * field lines unambiguously.
  * @internal
- * @param {string} text - The file text.
+ */
+const FIELD_LINE = /\t@(?:Project|Filename):/;
+
+/**
+ * The block comments of a file, in order: maximal runs from an opening `/**` line to its closing
+ * line. Generated declarations carry only block comments; line comments (`// AUTO-GENERATED …`)
+ * hold no field lines and are not blocks.
+ * @internal
+ * @param {string[]} lines - The file's lines.
+ * @returns {Array<{ index: number, start: number, end: number, lines: string[] }>} One entry per
+ *   block, with its ordinal, its start/end line indexes and its lines.
+ */
+function commentBlocks(lines) {
+	const blocks = [];
+	for (let i = 0; i < lines.length; i++) {
+		const trimmed = lines[i].trimStart();
+		if (!trimmed.startsWith("/*")) continue;
+		let end = i;
+		if (!(trimmed.length > 2 && trimmed.endsWith("*/"))) {
+			while (end < lines.length && lines[end].trim() !== "*/") end++;
+		}
+		blocks.push({ index: blocks.length, start: i, end, lines: lines.slice(i, end + 1) });
+		i = end;
+	}
+	return blocks;
+}
+
+/**
+ * Read a header field's value out of a comment block, in the format fix-headers writes.
+ * @internal
+ * @param {{ lines: string[] }} block - The comment block to read.
  * @param {string} tag - The field tag, e.g. `@Project`.
  * @returns {string|undefined} The field's value, or undefined when the tag is absent.
  */
-function headerField(text, tag) {
-	const line = text.split("\n").find((l) => l.includes(`\t${tag}:`));
+function headerField(block, tag) {
+	const line = block.lines.find((l) => l.includes(`\t${tag}:`));
 	return line === undefined ? undefined : line.split(`${tag}:`)[1].trim();
 }
 
 /**
- * Stamp the file headers of staged declaration trees with fix-headers. Runs once per tree, with
- * the tree's `@Project` pinned so the staged package's own manifest layout cannot drift it.
- * Files whose headers are already current are left untouched, so a re-run over an unchanged tree
- * stamps nothing.
+ * Remove the stale header blocks of a declaration: tsc copies a source's header into the
+ * `.d.mts` it emits, and when imports precede the documented declarations that copy lands
+ * mid-file (the shape `types/src/lib/helpers/intrinsics.d.mts` carries) — a second header
+ * naming the `.mjs` source and the wrong package, exactly what the issue cites. fix-headers
+ * only recognizes the header at the top of the file, so the stamp pass removes these itself.
+ * Only blocks carrying BOTH field tags are removed: a block that merely mentions one tag in
+ * prose is left alone.
+ * @internal
+ * @param {string} text - The file text.
+ * @returns {{ text: string, stripped: number }} The text without its stale header blocks, and
+ *   how many blocks were removed.
+ */
+function stripStaleBlocks(text) {
+	const lines = text.split("\n");
+	const blocks = commentBlocks(lines);
+	const leading = blocks.find((b) => b.lines.some((l) => FIELD_LINE.test(l)));
+	if (!leading) return { text, stripped: 0 };
+	const stale = blocks.filter((b) => b.index > leading.index && b.lines.some((l) => FIELD_LINE.test(l)));
+	if (!stale.length) return { text, stripped: 0 };
+	const drop = new Set();
+	for (const block of stale) {
+		for (let i = block.start; i <= block.end; i++) drop.add(i);
+		// Collapse the blank line a removal would double: block surrounded by blanks on both sides.
+		if (block.start > 0 && lines[block.start - 1].trim() === "" && lines[block.end + 1] !== undefined && lines[block.end + 1].trim() === "") {
+			drop.add(block.end + 1);
+		}
+	}
+	return { text: lines.filter((_, i) => !drop.has(i)).join("\n"), stripped: stale.length };
+}
+
+/**
+ * Stamp the file headers of staged declaration trees with fix-headers, then strip the stale
+ * header blocks fix-headers cannot see (mid-file tsc-copied source headers). Runs once per
+ * tree, with the tree's `@Project` pinned so the staged package's own manifest layout cannot
+ * drift it. Files whose headers are already current are left untouched, so a re-run over an
+ * unchanged tree stamps nothing.
  * @internal
  * @param {Object} options - The run options.
  * @param {string} options.projectRoot - The repo root: fix-headers' working directory.
  * @param {string} options.configFile - The fix-headers config file (`.configs/fix-headers.json`).
  * @param {DeclarationTree[]} options.trees - The staged trees to stamp.
- * @returns {Promise<{ stamped: number }>} How many files got a new or changed header.
+ * @returns {Promise<{ stamped: number, stripped: number }>} How many files got a new or changed
+ *   header, and how many stale header blocks were removed.
  */
 export async function stampDeclarationTrees({ projectRoot, configFile, trees }) {
 	let stamped = 0;
+	let stripped = 0;
 	for (const tree of trees) {
 		const result = await fixHeaders({
 			cwd: projectRoot,
@@ -116,13 +181,22 @@ export async function stampDeclarationTrees({ projectRoot, configFile, trees }) 
 			projectName: tree.project
 		});
 		stamped += result.filesUpdated;
+		for (const rel of declarationPaths(tree.dir)) {
+			const file = path.join(tree.dir, rel);
+			const clean = stripStaleBlocks(fs.readFileSync(file, "utf8"));
+			if (clean.stripped) {
+				fs.writeFileSync(file, clean.text);
+				stripped += clean.stripped;
+			}
+		}
 	}
-	return { stamped };
+	return { stamped, stripped };
 }
 
 /**
  * Check the file headers of staged declaration trees, failing the build when a shipped
- * declaration has no header or the wrong `@Filename` / `@Project`.
+ * declaration has no header, the wrong `@Filename` / `@Project`, or a stale second header block
+ * below the top one.
  * @internal
  * @param {Object} options - The check options.
  * @param {string} options.projectRoot - The repo root, for relative paths in the error message.
@@ -136,14 +210,21 @@ export function checkDeclarationTrees({ projectRoot, trees }) {
 		for (const rel of declarationPaths(tree.dir)) {
 			const text = fs.readFileSync(path.join(tree.dir, rel), "utf8");
 			const expected = tree.filenamePrefix ? `${tree.filenamePrefix}/${rel.split(path.sep).join("/")}` : rel.split(path.sep).join("/");
-			const project = headerField(text, "@Project");
-			const filename = headerField(text, "@Filename");
-			if (project === undefined && filename === undefined) {
+			const blocks = commentBlocks(text.split("\n"));
+			const leading = blocks.find((b) => b.lines.some((l) => FIELD_LINE.test(l)));
+			if (!leading) {
 				violations.push(`${rel}: no header`);
 				continue;
 			}
+			const project = headerField(leading, "@Project");
+			const filename = headerField(leading, "@Filename");
 			if (project !== tree.project || filename !== expected) {
 				violations.push(`${rel}: @Project: ${project ?? "(none)"} / @Filename: ${filename ?? "(none)"} — expected @Project: ${tree.project} / @Filename: ${expected}`);
+			}
+			for (const block of blocks.filter((b) => b.index > leading.index && b.lines.some((l) => FIELD_LINE.test(l)))) {
+				const staleProject = headerField(block, "@Project") ?? "(none)";
+				const staleFilename = headerField(block, "@Filename") ?? "(none)";
+				violations.push(`${rel}: stale header block at line ${block.start + 1} (@Project: ${staleProject} / @Filename: ${staleFilename}) — a tsc-copied source header the stamp pass must strip`);
 			}
 		}
 	}

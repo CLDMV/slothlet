@@ -127,6 +127,45 @@ async function makeStubFixture(base) {
 	return stubDir;
 }
 
+/**
+ * A staged types-package fixture carrying a stale tsc-copied header block mid-file — the shape
+ * `types/src/lib/helpers/intrinsics.d.mts` has today (tsc displaces the source's header when
+ * imports precede the declarations it documents), which is exactly the wrong-package content the
+ * issue cites.
+ * @internal
+ * @param {string} base - Directory to build the fixture under.
+ * @returns {Promise<string>} The staged package directory.
+ */
+async function makeStaleBlockFixture(base) {
+	const pkgDir = await makeTypesPackageFixture(base);
+	await writeFile(
+		path.join(pkgDir, "lib", "runtime", "runtime.d.mts"),
+		[
+			"export function first(): void;",
+			"/**",
+			" *",
+			" *\t@Project: @cldmv/slothlet",
+			" *\t@Filename: src/lib/runtime/runtime.mjs",
+			" *\t@Date: 2026-12-15T00:00:00-08:00 (1765766400)",
+			" *\t@Author: Nate Corcoran <CLDMV>",
+			" *\t@Email: <Shinrai@users.noreply.github.com>",
+			" *\t-----",
+			" *\t@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)",
+			" *\t@Last modified time: 2026-12-15T00:00:00-08:00 (1765766400)",
+			" *\t-----",
+			" *\t@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.",
+			" *",
+			" */",
+			"/**",
+			" * The runtime surface.",
+			" */",
+			"export type Second = 1;",
+			""
+		].join("\n")
+	);
+	return pkgDir;
+}
+
 describe("stampDeclarationTrees (#1007)", () => {
 	it("stamps every declaration in a staged types package with the package's project and package-relative filename", async () => {
 		const base = await mkdtemp(path.join(os.tmpdir(), "slothlet-decl-headers-"));
@@ -164,9 +203,9 @@ describe("stampDeclarationTrees (#1007)", () => {
 			const sanitize = await readFile(path.join(stubDir, "sanitize.d.mts"), "utf8");
 			const index = await readFile(path.join(stubDir, "index.d.mts"), "utf8");
 			expect(headerField(sanitize, "@Project")).toBe("@cldmv/slothlet");
-			expect(headerField(sanitize, "@Filename")).toBe(path.join("types", "stub", "sanitize.d.mts"));
+			expect(headerField(sanitize, "@Filename")).toBe("types/stub/sanitize.d.mts");
 			expect(headerField(index, "@Project")).toBe("@cldmv/slothlet");
-			expect(headerField(index, "@Filename")).toBe(path.join("types", "stub", "index.d.mts"));
+			expect(headerField(index, "@Filename")).toBe("types/stub/index.d.mts");
 		} finally {
 			await rm(base, { recursive: true, force: true });
 		}
@@ -189,6 +228,26 @@ describe("stampDeclarationTrees (#1007)", () => {
 			});
 			expect(second.stamped).toBe(0);
 			expect(await readFile(path.join(pkgDir, "lib", "errors.d.mts"), "utf8")).toBe(first);
+		} finally {
+			await rm(base, { recursive: true, force: true });
+		}
+	});
+
+	it("strips a stale tsc-copied header block that sits mid-file", async () => {
+		const base = await mkdtemp(path.join(os.tmpdir(), "slothlet-decl-headers-"));
+		try {
+			const pkgDir = await makeStaleBlockFixture(base);
+			await stampDeclarationTrees({
+				projectRoot: base,
+				configFile,
+				trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types" }]
+			});
+			const runtime = await readFile(path.join(pkgDir, "lib", "runtime", "runtime.d.mts"), "utf8");
+			const projectLines = runtime.split("\n").filter((l) => l.includes("\t@Project:"));
+			expect(projectLines).toHaveLength(1);
+			expect(projectLines[0]).toContain("@cldmv/slothlet-types");
+			expect(runtime).not.toContain("src/lib/runtime/runtime.mjs");
+			checkDeclarationTrees({ projectRoot: base, trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types", filenamePrefix: "" }] });
 		} finally {
 			await rm(base, { recursive: true, force: true });
 		}
@@ -260,13 +319,53 @@ describe("checkDeclarationTrees (#1007)", () => {
 			await rm(base, { recursive: true, force: true });
 		}
 	});
+
+	it("fails a declaration carrying a stale header block below the top header", async () => {
+		const base = await mkdtemp(path.join(os.tmpdir(), "slothlet-decl-headers-"));
+		try {
+			const pkgDir = await makeStaleBlockFixture(base);
+			await stampDeclarationTrees({
+				projectRoot: base,
+				configFile,
+				trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types" }]
+			});
+			// Re-insert a stale tsc-copied block below the top header (what a carve that missed the
+			// strip pass ships): the top header is correct, the mid-file block names the source.
+			const runtimePath = path.join(pkgDir, "lib", "runtime", "runtime.d.mts");
+			const stamped = await readFile(runtimePath, "utf8");
+			const withStale = stamped.replace(
+				"export function first(): void;",
+				[
+					"export function first(): void;",
+					"/**",
+					" *",
+					" *\t@Project: @cldmv/slothlet",
+					" *\t@Filename: src/lib/runtime/runtime.mjs",
+					" *",
+					" */"
+				].join("\n")
+			);
+			await writeFile(runtimePath, withStale);
+			let error;
+			try {
+				checkDeclarationTrees({ projectRoot: base, trees: [{ dir: pkgDir, project: "@cldmv/slothlet-types", filenamePrefix: "" }] });
+			} catch (err) {
+				error = err;
+			}
+			expect(error).toBeInstanceOf(Error);
+			expect(error.message).toContain("lib/runtime/runtime.d.mts");
+			expect(error.message).toContain("stale header block");
+		} finally {
+			await rm(base, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("shipped declarations carry headers (#1007)", () => {
 	const stubDir = path.join(projectRoot, "types", "stub");
 
 	it("every stub under types/stub is stamped in the layout it ships in", { skip: !existsSync(stubDir) }, async () => {
-		checkDeclarationTrees({ projectRoot, trees: [{ dir: stubDir, project: "@cldmv/slothlet", filenamePrefix: path.join("types", "stub") }] });
+		checkDeclarationTrees({ projectRoot, trees: [{ dir: stubDir, project: "@cldmv/slothlet", filenamePrefix: "types/stub" }] });
 		const files = (await readdir(stubDir)).filter((f) => f.endsWith(".d.mts"));
 		expect(files.length).toBeGreaterThan(0);
 	});
