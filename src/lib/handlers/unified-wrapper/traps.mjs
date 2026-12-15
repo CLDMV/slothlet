@@ -220,6 +220,9 @@ let reservedKeysOwn,
 	inspectShown,
 	inspectReceiver,
 	ownHookShown,
+	isRunViewReceiver,
+	privateCallReceiverOf,
+	privateCallResult,
 	defineProxyInspect,
 	UnifiedWrapper,
 	isClassInstance,
@@ -1690,6 +1693,9 @@ export function TrapsLayer(Base) {
 					selfIsMethodNode = methods.self.isMethodNode;
 					selfModuleReader = methods.self.moduleReader;
 					unwrapSelfView = methods.views.unwrapSelfView;
+					isRunViewReceiver = methods.run.isRunViewReceiver;
+					privateCallReceiverOf = methods.run.privateCallReceiverOf;
+					privateCallResult = methods.run.privateCallResult;
 					SELF_INSTANCE_NODES = methods.views.SELF_INSTANCE_NODES;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
 					SERIALIZERS = methods.views.SERIALIZERS;
@@ -2202,9 +2208,17 @@ export function TrapsLayer(Base) {
 									receiver !== null &&
 									(typeof receiver === "object" || typeof receiver === "function") &&
 									resolveWrapper(unwrapSelfView(receiver)) === wrapper;
-								return standsForNode
-									? ownHookShown(wrapper, own, inspectReceiver(wrapper, receiver), args)
-									: Reflect.apply(own, receiver, args);
+								if (!standsForNode) return Reflect.apply(own, receiver, args);
+								// Through one of a run's views the hook takes the receiver a method called on that view takes (see callOnRunView): the
+								// view, so what the hook writes stays in the run (#1395), or the instance for a class that declares `#private` fields.
+								if (isRunViewReceiver(receiver)) {
+									const instance = privateCallReceiverOf(receiver);
+									if (instance === null) return ownHookShown(wrapper, own, inspectReceiver(wrapper, receiver), args);
+									return privateCallResult(ownHookShown(wrapper, own, instance, args), instance, receiver);
+								}
+								// Any other view of the node, a module's `self` among them, is a Proxy the engine's brand checks refuse (a private
+								// field, a URL, a Headers): the hook runs on the value it fronts (#1535).
+								return ownHookShown(wrapper, own, inspectReceiver(wrapper, unwrapSelfView(receiver)), args);
 							};
 						}
 					}
@@ -5235,7 +5249,7 @@ export function TrapsLayer(Base) {
 						return filterList(keys, (key) => !runTreeHides(wrapper, key) || isFixedOnTarget(target, key));
 					},
 					// What a module's write stores is owned by the module owning the member, or by the writer for one it creates.
-					set: placingTrap(wrapper, setTrap, (args) => args[2]),
+					set: placingTrap(wrapper, setTrap, (args) => args[2], "set"),
 					// A callable `then` is refused here, as in the set trap. A callable node's target is a bare function shell
 					// while its members live on the wrapper, so a definition lands on the wrapper, where reads find
 					// it; the shell takes it too only when the proxy invariants bind it there (a non-configurable
@@ -5457,10 +5471,11 @@ export function TrapsLayer(Base) {
 							if (heldNode !== null || definedBeforeLoad()) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
 							return true;
 						},
-						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE)
+						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE),
+						"define"
 					),
 					// A member a module created at runtime is no one's once deleted.
-					deleteProperty: placingTrap(wrapper, deletePropertyTrap, null),
+					deleteProperty: placingTrap(wrapper, deletePropertyTrap, null, "delete"),
 					// Array-targeted wrappers expose Array.prototype so array methods and `instanceof Array`
 					// resolve. Generalized beyond arrays for a wrap-on-set/add() GRAFTED subtree (#340,
 					// gated on `deferChildAdopt` — the same flag that marks that whole subtree), AND for any

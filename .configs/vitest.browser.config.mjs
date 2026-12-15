@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T23:01:07-08:00 (1796799667)
+ *	@Last modified time: 2026-12-14T23:06:49-08:00 (1797318409)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,7 +147,7 @@ export default defineConfig(async () => {
 			// Off for the same reason as in vitest.config.mjs: the cache never serves slothlet's suite and only grows.
 			fsModuleCache: false,
 			server: { deps: { inline: [/@cldmv\/slothlet/] } },
-			include: ["tests/browser/**/*.browser.test.mjs"],
+			include: ["tests/browser/**/*.browser.test.vitest.mjs"],
 			exclude: ["node_modules"],
 			globals: true,
 			// Retry transient headless-Chromium flakes (browser-launch / RPC hiccups) so a one-off failure

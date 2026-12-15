@@ -97,22 +97,76 @@ function buildTestNodeEnv() {
 }
 
 /**
+ * Read the shard flags CI appends (`--shard=k/n --blobs-dir=<dir>`, the `=` forms only) so they can be
+ * forwarded to the Vitest runner. Anything else is ignored.
+ * @param {string[]} argv - Arguments after the script path.
+ * @returns {{ forwarded: string[], index: number | null }} The flags to forward and the shard number (null when not sharded).
+ * @throws {TypeError} When a shard flag has a value that is not `k/n` or a plain relative folder, or is given without `=`.
+ * @example
+ * parseShardArgs(["--shard=2/4", "--blobs-dir=shard-blobs"]); // { forwarded: [...], index: 2 }
+ */
+export function parseShardArgs(argv) {
+	const forwarded = [];
+	let index = null;
+	for (const arg of argv) {
+		if (arg === "--shard" || arg === "--blobs-dir") throw new TypeError(`Use the = form: ${arg}=<value>`);
+		if (arg.startsWith("--shard=")) {
+			const match = /^--shard=(\d+)\/(\d+)$/u.exec(arg);
+			if (!match) throw new TypeError(`Bad shard flag "${arg}", expected --shard=k/n`);
+			index = Number(match[1]);
+			forwarded.push(arg);
+		} else if (arg.startsWith("--blobs-dir=")) {
+			if (!/^--blobs-dir=[\w./-]+$/u.test(arg)) throw new TypeError(`Bad blobs folder "${arg}"`);
+			forwarded.push(arg);
+		}
+	}
+	return { forwarded, index };
+}
+
+/**
+ * Decide what a run does from its arguments: the Vitest command, and whether the unsplit work (the native
+ * tests and the API structure debug) runs with it.
+ * @param {string[]} argv - Arguments after the script path.
+ * @returns {{ vitestCommand: string, runsUnsplit: boolean }} The command to run and whether this run also does the unsplit work.
+ * @example
+ * planRun(["--shard=3/4", "--blobs-dir=shard-blobs"]); // { vitestCommand: "npm run vitest -- --shard=3/4 --blobs-dir=shard-blobs", runsUnsplit: false }
+ */
+export function planRun(argv) {
+	const { forwarded, index } = parseShardArgs(argv);
+	return {
+		vitestCommand: forwarded.length > 0 ? `npm run vitest -- ${forwarded.join(" ")}` : "npm run vitest",
+		runsUnsplit: index === null || index === 1
+	};
+}
+
+/**
  * Run tests conditionally based on Node.js version
+ *
+ * With `--shard=k/n` (CI's test sharding) only that shard's share of the Vitest files runs. The native
+ * tests and the API structure debug are not split, so they run once, with shard 1.
  * @async
+ * @param {string[]} [argv=process.argv.slice(2)] - Arguments after the script path.
  * @returns {Promise<void>}
  */
-async function runConditionalTests() {
+async function runConditionalTests(argv = process.argv.slice(2)) {
 	const nodeMajorVersion = getNodeMajorVersion();
+	const { vitestCommand, runsUnsplit } = planRun(argv);
 
 	console.log(`Running tests on Node.js ${process.version} (major: ${nodeMajorVersion})`);
 
 	try {
 		if (nodeMajorVersion >= 18) {
 			console.log("✅ Node.js >= 18: Running full test suite including Vitest");
-			execSync("npm run vitest", { stdio: "inherit" });
+			execSync(vitestCommand, { stdio: "inherit" });
 		} else {
 			console.log("⚠️  Node.js < 18: Skipping Vitest tests due to compatibility issues");
 			console.log("   (Vitest requires Node.js >= 18 for proper operation)");
+		}
+
+		if (!runsUnsplit) {
+			console.log(`ℹ️  Sharded run: the native tests and the API structure debug run with shard 1`);
+			console.log("✅ Shard completed successfully");
+			return;
 		}
 
 		// Always run the Node.js native tests
