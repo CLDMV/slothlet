@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:49-08:00 (1796113189)
+ *	@Last modified time: 2026-12-14T10:01:57-08:00 (1797271317)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -160,6 +160,25 @@ export function holdMember(target, key, value) {
  */
 export function layerHeldKeys(layer) {
 	return mapKeysToArray(WeakMapMethods.get(LAYERS, layer)?.added);
+}
+
+/**
+ * The build moved a member the layer held onto the node's wrapper (see `___adoptImplChildren`): the layer gives the
+ * member up, so it never forwards it to the value again — a named export beside a Proxy default stays the node's own,
+ * and no read or write of it reaches the module's Proxy (#1394).
+ * @param {object} layer - The layer the build took the member from.
+ * @param {PropertyKey} key - The member the build took.
+ * @returns {void}
+ * @package
+ *
+ * @example
+ * layerHoldAway(flatten.cloneDefault(mod.default), "extra"); // the node's wrapper holds `extra` now
+ */
+export function layerHoldAway(layer, key) {
+	const record = WeakMapMethods.get(LAYERS, layer);
+	if (record === undefined) return;
+	MapMethods.delete(record.added, key);
+	SetMethods.add(record.removed, key);
 }
 
 /**

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-14T10:01:54-08:00 (1797271314)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -981,6 +981,13 @@ export function MaterializeLayer(Base) {
 			 * @private
 			 */
 			static _cloneImpl(value) {
+				// A node's own proxy is used as it is (#1394 round 3): the stored member fronts the node, so a read or
+				// a write through it answers as the same access on the node would, the node's own traps deciding — a
+				// held node delegates to the node it holds (see the traps' delegation). Adoption skips a proxy impl
+				// (see ___adoptImplChildren), so nothing walks or empties the node it fronts, and the snapshot below
+				// never flattens a node front into a disconnected copy of its members.
+				if (value && typeof value === "object" && util.types.isProxy(value) && resolveWrapper(value)?.____slothletInternal.proxy === value)
+					return value;
 				// A slothlet wrapper proxy (from api.add()) is snapshotted into a plain object, so adoption's deletes
 				// never reach the source tree through its deleteProperty trap.
 				// Verified driverless by a presence-checked full-suite caller probe (2026-08-02): wrapper
@@ -3273,6 +3280,12 @@ export function MaterializeLayer(Base) {
 						Objects.defineProperty(this, key, heldDescriptor);
 					}
 				}
+
+				// The adopted keys stay in the layer's own hold: a key the layer holds is one it answers itself —
+				// its read, its check and its write never forward to the value under it, so a named export beside
+				// a Proxy default stays off the module's Proxy before and after the node loaded (#1394) — and a
+				// later merge reads the layer's hold to compose over it, so holding the keys away loses the member
+				// that merge brings (#1394 round 6).
 
 				// A child saved before the replace-mode clearing that the adopt did not put back (its key is gone, or a
 				// fresh node took its place), and one the per-key loop displaced with a fresh node, is off the node from

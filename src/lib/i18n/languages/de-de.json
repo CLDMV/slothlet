@@ -71,6 +71,8 @@
 		"HINT_MODULE_THENABLE_NAME": "Ein Member namens then macht seinen Namespace thenable: Jedes await auf den Namespace würde es aufrufen, statt den Namespace aufzulösen. Benennen Sie die Datei oder den Ordner um.",
 		"API_MEMBER_THEN_RESERVED": "Ein aufrufbares 'then' kann nicht auf '{path}' gesetzt werden: Es würde diesen API-Knoten awaitbar machen.",
 		"HINT_API_MEMBER_THEN_RESERVED": "Eine then-Methode auf einem API-Knoten würde bei jedem await des Knotens aufgerufen, statt ihn aufzulösen. Ein then mit Daten ist unproblematisch. Verwenden Sie für die Methode einen anderen Namen.",
+		"RUN_PROXY_WRITE_REFUSED": "'{path}' kann innerhalb eines isolierten Laufs nicht geändert werden: Es ist ein Proxy, den sein Modul erstellt hat, und ein Lauf kann keine Kopie davon behalten. Rufen Sie eine exportierte Funktion des Moduls auf, um es zu ändern; diese Änderung erreicht die App.",
+		"HINT_RUN_PROXY_WRITE_REFUSED": "Ein Lauf liest die Mitglieder eines Modul-Proxys live, sodass ein Schreibvorgang darüber nicht im Lauf bleiben kann. Eine Änderung von außerhalb des Laufs oder der Aufruf einer exportierten Funktion erreicht die App.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "'{path}' kann bei aktivierten Berechtigungen nicht in einem Schritt schreibgeschützt und nicht konfigurierbar mit einem Objekt oder einer Funktion definiert werden: Der Wert müsste ungeprüft herausgegeben werden.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Weisen Sie das Mitglied zuerst zu und sperren Sie es dann: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "Der Modulexport '{name}' verwendet einen reservierten Namen und kann nicht geladen werden.",
@@ -579,7 +581,9 @@
 		"PERMISSION_BASELINE_REASON_VITEST_PLUGIN_ABSENT": "Ausführung unter vitest ohne das @cldmv/slothlet/vite-Plugin von slothlet in der vitest-Konfiguration.",
 		"PERMISSION_BASELINE_REASON_ASYNC_CONTEXT_FRAME_OFF_REMOVE_FLAG": "AsyncContextFrame von Node ist aus, daher legt Node den Inhalt eines AsyncLocalStorage an asynchronen Ressourcen ab, die Modulcode erreichen kann. Entfernen Sie {flag} aus den Node-Flags und aus {env}.",
 		"INVALID_CONFIG_UNKNOWN_KEY": "Unbekannter Schlüssel '{key}' in {where}. Diese Option gibt es in slothlet v4 nicht. [{path|list}]",
-		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Prüfen Sie den Schlüssel auf Tippfehler. Für slothlet v3 geschriebener Code lässt sich mit npx @cldmv/slothlet-migrate auf die v4-Namen umstellen."
+		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Prüfen Sie den Schlüssel auf Tippfehler. Für slothlet v3 geschriebener Code lässt sich mit npx @cldmv/slothlet-migrate auf die v4-Namen umstellen.",
+		"API_DELEGATION_CYCLE_REFUSED": "'{path}' kann nicht geändert werden: Der Knoten steht vor Knoten, die erneut vor ihm stehen, tiefer als die Tiefe, bis zu der eine Kette von Knoten, die einander halten, beantwortet werden kann. Ändern Sie das Mitglied auf dem Knoten, der es hält.",
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "Ein Knoten, den ein Modul unter einem anderen Schlüssel abgelegt hat, steht vor dem Knoten, aus dem er kam, und jeder davon steht vor seinem eigenen Wert; eine Kette, die zu einem bereits durchlaufenen Knoten zurückkehrt, kann nicht beantwortet werden. Ändern Sie das Mitglied dort, wo der Knoten es hält."
 	},
 	"metadata": {
 		"code": "de-de",

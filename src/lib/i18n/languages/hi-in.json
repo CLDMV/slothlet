@@ -71,6 +71,8 @@
 		"HINT_MODULE_THENABLE_NAME": "then नाम का सदस्य अपने नेमस्पेस को thenable बना देता है: नेमस्पेस का हर await नेमस्पेस को रिज़ॉल्व करने के बजाय उसे कॉल करेगा। फ़ाइल या फ़ोल्डर का नाम बदलें।",
 		"API_MEMBER_THEN_RESERVED": "'{path}' पर कॉल करने योग्य 'then' सेट नहीं किया जा सकता: इससे वह API नोड await करने योग्य बन जाएगा।",
 		"HINT_API_MEMBER_THEN_RESERVED": "API नोड पर then मेथड नोड को हल करने के बजाय नोड के हर await पर कॉल होगा। डेटा वाला then ठीक है। मेथड के लिए कोई दूसरा नाम उपयोग करें।",
+		"RUN_PROXY_WRITE_REFUSED": "अलग रन के भीतर '{path}' को बदला नहीं जा सकता: यह उसके मॉड्यूल द्वारा बनाया गया Proxy है, और रन उसकी प्रति नहीं रख सकता। इसे बदलने के लिए मॉड्यूल द्वारा एक्सपोर्ट किया गया फ़ंक्शन कॉल करें; वह बदलाव ऐप तक पहुँचता है।",
+		"HINT_RUN_PROXY_WRITE_REFUSED": "रन किसी मॉड्यूल Proxy के सदस्यों को सीधे पढ़ता है, इसलिए उसके ज़रिए लिखा गया मान रन के भीतर नहीं रह सकता। रन के बाहर सदस्य को बदलना, या भीतर से मॉड्यूल का एक्सपोर्ट किया फ़ंक्शन कॉल करना, ऐप तक पहुँचता है।",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "अनुमतियाँ चालू रहते हुए '{path}' को किसी ऑब्जेक्ट या फ़ंक्शन के साथ एक ही चरण में केवल-पठन और अपरिवर्तनीय रूप से परिभाषित नहीं किया जा सकता: उसे बिना जाँच के वैसे ही सौंपना पड़ेगा।",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "पहले सदस्य असाइन करें, फिर उसे लॉक करें: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "मॉड्यूल निर्यात '{name}' एक आरक्षित नाम का उपयोग करता है और इसे लोड नहीं किया जा सकता।",
@@ -579,7 +581,9 @@
 		"PERMISSION_BASELINE_REASON_VITEST_PLUGIN_ABSENT": "vitest कॉन्फ़िग में slothlet के @cldmv/slothlet/vite प्लगइन के बिना vitest के तहत चल रहा है।",
 		"PERMISSION_BASELINE_REASON_ASYNC_CONTEXT_FRAME_OFF_REMOVE_FLAG": "Node का AsyncContextFrame बंद है, इसलिए Node किसी AsyncLocalStorage का मान उन एसिंक संसाधनों पर रखता है जिन तक मॉड्यूल कोड पहुँच सकता है। Node के फ़्लैग और {env} से {flag} हटाएँ।",
 		"INVALID_CONFIG_UNKNOWN_KEY": "{where} में अज्ञात कुंजी '{key}'। यह slothlet v4 का कोई विकल्प नहीं है। [{path|list}]",
-		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "कुंजी में टाइपिंग की गलती जाँचें। slothlet v3 के लिए लिखा कोड npx @cldmv/slothlet-migrate से v4 के नामों पर ले जाया जा सकता है।"
+		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "कुंजी में टाइपिंग की गलती जाँचें। slothlet v3 के लिए लिखा कोड npx @cldmv/slothlet-migrate से v4 के नामों पर ले जाया जा सकता है।",
+		"API_DELEGATION_CYCLE_REFUSED": "'{path}' को बदल नहीं सकते: नोड उन नोड्स की ओर इशारा करता है जो फिर उसी की ओर इशारा करते हैं, जो एक-दूसरे को धारण करने वाली नोड्स की श्रृंखला की उतनी गहराई से आगे हल नहीं हो सकती। सदस्य को उस नोड पर बदलें जो उसे धारण करता है।",
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "कोई नोड जिसे मॉड्यूल ने किसी अन्य कुंजी पर दिया, उस नोड की ओर इशारा करता है जहाँ से वह आया, और उनमें से प्रत्येक अपने मूल की ओर इशारा करता है; एक श्रृंखला जो पहले से पार किए गए नोड पर लौटती है, हल नहीं हो सकती। सदस्य को वहीं बदलें जहाँ नोड उसे धारण करता है।"
 	},
 	"metadata": {
 		"code": "hi-in",
