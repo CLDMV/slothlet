@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
+ *	@Last modified time: 2026-12-14T22:55:34-08:00 (1797317734)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -74,6 +74,7 @@ import {
 	Number
 } from "#helpers/intrinsics";
 import { ownThen } from "#helpers/promise-context";
+import { isStructureWrapper } from "#helpers/structure-close";
 import { isRawRunView, setKindCheck, setProxyCheck } from "#helpers/run-snapshot";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 
@@ -726,6 +727,8 @@ let isPrototypeHandle,
 	standInPath,
 	fillPrototype,
 	moduleObjectFor,
+	moduleObjectOf,
+	isDataMemberNode,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
 	releaseFunctionRecords,
@@ -1244,6 +1247,8 @@ class UnifiedWrapper extends TrapsLayer(
 			isPrototypeHandle = methods.is.prototypeHandle;
 			MAKERS = methods.nodes.MAKERS;
 			moduleObjectFor = methods.module.objectFor;
+			moduleObjectOf = methods.module.objectOf;
+			isDataMemberNode = methods.is.dataMemberNode;
 			releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
 			releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
 			dropLeafFileRefsSubtree = methods.module.dropLeafFileRefsSubtree;
@@ -1659,6 +1664,17 @@ class UnifiedWrapper extends TrapsLayer(
 					childKeySample: copyList(childKeys, 0, 5)
 				});
 			}
+		}
+
+		// What a node built with its value at construction is (#1464): an eager node, or a file node its folder's
+		// load built, answers the run's layout ask as the loaded node does — a data file node, or a function that is
+		// the node alone, is closable as the loaded node is; a folder that holds more than one value is not. Only a
+		// path the layout names is recorded, so an instance whose build named no layout records nothing.
+		if (initialImpl !== null) {
+			this.____slothlet.handlers?.ownership?.recordLayoutKind(
+				apiPath,
+				isStructureWrapper(this, moduleObjectOf, isDataMemberNode, resolveWrapper)
+			);
 		}
 
 		// Register lazy wrapper for materialization tracking

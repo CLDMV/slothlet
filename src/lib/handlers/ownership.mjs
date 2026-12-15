@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T04:58:38-08:00 (1797253118)
+ *	@Last modified time: 2026-12-14T22:55:32-08:00 (1797317732)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -278,6 +278,20 @@ export class OwnershipManager extends ComponentBase {
 		this.exportIndex = new Map();
 		// clone → the value it was cloned from, so an origin lookup sees through an eager-mode clone.
 		this.cloneSources = new WeakMap();
+		// The layout the scan gives the tree, by the module whose build recorded it: moduleID → the set of every
+		// folder AND file api path the scan names, members of what a file exports excluded. What the run asks about
+		// a node that has not loaded (#1464): a path in the layout is one of the tree's own — a folder, or a file
+		// node — while a path below one (a member of what a file exports) is not. Kept apart from `moduleToPath`,
+		// which knows the folders from the build but a file node only once its module registers it at load, and
+		// keeps a member path a load registered after the node has gone back to unloaded.
+		/** @type {Map<string|null, Set<string>>} */
+		this.layoutPaths = new Map();
+		// What a node's first load found, by its api path: whether the loaded node is api structure. Recorded at
+		// materialization and kept until the file's scan entry goes, so a node that has loaded keeps answering as
+		// what it loaded as after a reload puts it back to unloaded, and one that has never loaded counts as
+		// structure until it loads (the await-first rule).
+		/** @type {Map<string, boolean>} */
+		this.layoutKinds = new Map();
 	}
 
 	/**
@@ -1055,6 +1069,8 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.delete(this.moduleEndpoints, moduleID);
 		MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
+		// The module's scan layout goes with its registration, and the load records of the files it named with it.
+		this.dropLayout(moduleID);
 		// The module is gone, so nothing it took off the api with a replace stays hidden: the removal puts
 		// those members back (rollback and shadow re-attach), and their modules own them again.
 		this.unshadowSubtree("", moduleID);
@@ -1300,10 +1316,12 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether the layout knows the path as one of the tree's own: a path a module registered, or an ancestor of one —
-	 * a namespace the scan or a mount put on the tree, whose node exists whether or not it has loaded. A path below a
-	 * registered one (a member of what a module exports) is not one: it exists only once the module loads and its value
-	 * holds it. Answers from the registry alone: no module loads, no code runs.
+	 * Whether the layout knows the path as one of the tree's own: a folder or a file node the scan of a module's
+	 * build named, or a mount put on the tree, whose node exists whether or not it has loaded. A path below a file
+	 * node (a member of what it exports) is not one: it exists only once the file loads and its value holds it.
+	 * Answers from the layout alone: no module loads, no code runs. A node whose first load has recorded what it is
+	 * answers as that (a data file node, or a lone function, is closable as on the loaded node); one that has not
+	 * counts as structure until it loads, as a folder does.
 	 * @param {string} apiPath - The dotted api path.
 	 * @returns {boolean} Whether the tree knows the path as its own.
 	 * @public
@@ -1313,14 +1331,101 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.isTreePath("data.obj2"); // false while data.data has not loaded: obj2 is a member of its exports
 	 */
 	isTreePath(apiPath) {
-		for (let ofIndex = 0, ofList = mapValuesToArray(this.moduleToPath); ofIndex < ofList.length; ofIndex++) {
-			const paths = ofList[ofIndex];
-			for (let pathIndex = 0, pathList = setToArray(paths); pathIndex < pathList.length; pathIndex++) {
-				const owned = pathList[pathIndex];
-				if (owned === apiPath || StringMethods.startsWith(owned, `${apiPath}.`)) return true;
+		for (let ofIndex = 0, ofList = mapValuesToArray(this.layoutPaths); ofIndex < ofList.length; ofIndex++) {
+			if (SetMethods.has(ofList[ofIndex], apiPath)) {
+				const kind = MapMethods.get(this.layoutKinds, apiPath);
+				return kind === undefined ? true : kind;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Record the layout one lazy folder's scan gives the tree (the lazy builder, standing the folder in): the
+	 * folder's own path, and every folder and file path its scan names, members excluded. A file the folder composes
+	 * as its own module — a self-named or `addapi` file (Rule 8/11), and a sole file whatever it is named (F05, the
+	 * generic-named one as the materialization's single-file branch takes it) — is at the folder's own path, so it
+	 * adds no entry of its own; every other file is under its own name. `skipName` leaves out one subdirectory (the
+	 * one a mount pours in transparently, which adds no segment of its own, Rule 13).
+	 * @param {string|null} moduleID - The module the build is under.
+	 * @param {string} apiPath - The folder's api path.
+	 * @param {{name: string, children: {files: Array<{name: string}>, directories: Array<{name: string, children: object}>}}} directory -
+	 *   The folder's scan node.
+	 * @param {string|null} [skipName=null] - A subdirectory name whose subtree the layout is not to record.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.recordLayoutTree("base", "top", topScan); // records "top", "top.mid", "top.mid.conf", "top.mid.deep"
+	 */
+	recordLayoutTree(moduleID, apiPath, directory, skipName = null) {
+		if (typeof apiPath !== "string") return;
+		let paths = MapMethods.get(this.layoutPaths, moduleID);
+		if (!paths) {
+			paths = new Set();
+			MapMethods.set(this.layoutPaths, moduleID, paths);
+		}
+		SetMethods.add(paths, apiPath);
+		const sanitize = this.slothlet.helpers.sanitize;
+		const ownName = sanitize.sanitizePropertyName(directory.name);
+		const files = directory?.children?.files ?? [];
+		const directories = directory?.children?.directories ?? [];
+		const soleFile = files.length === 1 && directories.length === 0;
+		for (let index = 0; index < files.length; index++) {
+			const name = sanitize.sanitizePropertyName(files[index].name);
+			if (soleFile || name === ownName || name === "addapi") continue;
+			SetMethods.add(paths, `${apiPath}.${name}`);
+		}
+		for (let index = 0; index < directories.length; index++) {
+			const sub = directories[index];
+			const name = sanitize.sanitizePropertyName(sub.name);
+			if (name === skipName) continue;
+			this.recordLayoutTree(moduleID, `${apiPath}.${name}`, sub);
+		}
+	}
+
+	/**
+	 * Record what a node's first load found (the materialization, once per load): whether the loaded node is api
+	 * structure. Only a path the layout names is recorded, so a value assigned to the api, whose node is not one the
+	 * scan named, records nothing. The record stands until the file's scan entry goes: a reload that keeps the file
+	 * keeps it, so the node keeps answering as what it loaded as after it is put back to unloaded.
+	 * @param {string} apiPath - The node's api path.
+	 * @param {boolean} isStructure - Whether the loaded node is api structure.
+	 * @returns {void}
+	 * @public
+	 */
+	recordLayoutKind(apiPath, isStructure) {
+		if (typeof apiPath !== "string") return;
+		for (let ofIndex = 0, ofList = mapValuesToArray(this.layoutPaths); ofIndex < ofList.length; ofIndex++) {
+			if (SetMethods.has(ofList[ofIndex], apiPath)) {
+				MapMethods.set(this.layoutKinds, apiPath, isStructure === true);
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Drop the layout a module's builds recorded (its registration is going), and with it what the files of its tree
+	 * recorded when they loaded: a scan entry that goes takes the record with it. A path another module's layout
+	 * still names — the same folder mounted twice — keeps its record.
+	 * @param {string|null} moduleID - The module whose layout is dropped.
+	 * @returns {void}
+	 * @public
+	 */
+	dropLayout(moduleID) {
+		const paths = MapMethods.get(this.layoutPaths, moduleID);
+		if (!paths) return;
+		MapMethods.delete(this.layoutPaths, moduleID);
+		for (const path of setValues(paths)) {
+			let stillHeld = false;
+			for (let ofIndex = 0, ofList = mapValuesToArray(this.layoutPaths); ofIndex < ofList.length; ofIndex++) {
+				if (SetMethods.has(ofList[ofIndex], path)) {
+					stillHeld = true;
+					break;
+				}
+			}
+			if (!stillHeld) MapMethods.delete(this.layoutKinds, path);
+		}
 	}
 
 	/**
@@ -1842,6 +1947,8 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.clear(this.moduleMounts);
 		MapMethods.clear(this.placementModes);
 		MapMethods.clear(this.exportIndex);
+		MapMethods.clear(this.layoutPaths);
+		MapMethods.clear(this.layoutKinds);
 	}
 
 	/**

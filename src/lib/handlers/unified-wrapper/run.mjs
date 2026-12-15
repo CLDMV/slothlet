@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T04:58:40-08:00 (1797253120)
+ *	@Last modified time: 2026-12-14T22:55:34-08:00 (1797317734)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5278,9 +5278,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// does not. A chain below it reaches what is not known yet: the change is the load's to judge, not the run's —
 			// the stand-in queues it and the load takes it where it lands, as outside a run. The view's real is the run's
 			// copy of the stand-in the read went through, which carries no path of its own, so the layout says which: a
-			// path the tree knows as its own — a module's, or an ancestor of one — is the node itself, and is structure; a
-			// path below one (a member of what a file exports) is not. Nothing the layout answers with is read: no load
-			// starts, and no code of the tree's runs (see Ownership#isTreePath).
+			// path the tree's scan named — a folder, or a file node — is the node itself, and is structure unless its
+			// first load recorded it as something that closes (a data file node, or a lone function); a path below one
+			// (a member of what a file exports) is not. Nothing the layout answers with is read: no load starts, and no
+			// code of the tree's runs (see Ownership#isTreePath).
 			if (held.mode === "lazy" && !held.state?.materialized) {
 				const ownership = slothlet.handlers?.ownership;
 				// No ownership registry to ask: the closed answer stands, as the loaded node's does.
