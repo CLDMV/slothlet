@@ -7,13 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
-<<<<<<< HEAD
  *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
-||||||| parent of b57b798a5 (fix(loader): two loads of one file with the same module and paths are one load to the file (#1527))
- *	@Last modified time: 2026-12-11T18:00:43-08:00 (1797040843)
-=======
- *	@Last modified time: 2026-12-14T17:48:51-08:00 (1797299331)
->>>>>>> b57b798a5 (fix(loader): two loads of one file with the same module and paths are one load to the file (#1527))
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
