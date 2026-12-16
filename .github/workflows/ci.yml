@@ -287,21 +287,27 @@ jobs:
             default_branch: ${{ github.event.inputs.default_branch || 'master' }} # Badge only pushed when a push lands on this branch
             # Coverage is sharded (coverage_shards): every shard runs the node suite's coverage only
             # (`coverage:node`, CI appends `--shard=k/n --blobs-dir=shard-blobs`), and the coverage job merges the
-            # shards' blobs with the runner's own merge. The real-browser (vitest browser-mode, chromium) coverage
-            # runs once in its own 🌐 Browser Coverage leg; the coverage job downloads it and
-            # `coverage_merge_command` folds it into coverage/ with slothlet's location-based merge so the !isNode
-            # arms are counted (a plain `merge --extra` is a union, which corrupts these maps). Coverage itself
-            # stays Chromium-only: the v8 provider collects nowhere else. Pushes to next and the release PR
-            # (pull_request with base master) additionally run the full browser suite on Firefox and WebKit with
-            # no coverage, after the shard merge (in `shard_merge_command`, so a skipped browser coverage plan
-            # can't drop it), and install both first.
+            # shards' blobs with the runner's own merge. The real-browser (vitest browser-mode) coverage runs as one
+            # 🌐 Browser Coverage leg per engine (`coverage:browser:leg`), each on its own runner; the coverage job
+            # downloads every leg's report to coverage-browser-<engine>/ and `coverage_merge_command` folds them all
+            # into coverage/ with slothlet's location-based merge so the !isNode arms are counted (a plain
+            # `merge --extra` is a union, which corrupts these maps). Coverage itself stays Chromium-only — the v8
+            # provider collects nowhere else — so the Chromium leg runs the suite with `--coverage`; Firefox and
+            # WebKit run it alone and leave an empty report, so the coverage job's stage step finds a folder even
+            # when their suite failed (the leg then fails once, on its own exit status; only a Chromium leg that
+            # produced nothing fails the stage step). The legs run wherever the coverage jobs run — the reusable's
+            # browser-coverage-plan starts them on pushes of the default branch, next and hotfixes and on the release
+            # PRs (pull_request with head next or hotfixes). Pushes of the default branch and hotfixes run the
+            # Chromium leg; pushes to next and the release PRs add Firefox and WebKit. Wherever the plan doesn't
+            # start (the skip variable, or a skipped script check), coverage runs node-only — no legs, no merge;
+            # feature PRs run no coverage job at all.
             coverage_command: ${{ github.event.inputs.coverage_command || 'npm run coverage:node' }}
             coverage_shards: 4
-            shard_merge_command: "${{ ((github.event_name == 'push' && github.ref == 'refs/heads/next') || (github.event_name == 'pull_request' && github.base_ref == 'master')) && 'npx --no -- vitest-runner merge {blobs_dir} --heap=12288 --conditions=slothlet-dev && npx playwright install --with-deps firefox webkit && SLOTHLET_BROWSER_ENGINES=firefox,webkit npm run test:browser:engines' || 'npx --no -- vitest-runner merge {blobs_dir} --heap=12288 --conditions=slothlet-dev' }}"
-            browser_coverage_browsers: '["chromium"]'
+            shard_merge_command: "npx --no -- vitest-runner merge {blobs_dir} --heap=12288 --conditions=slothlet-dev"
+            browser_coverage_browsers: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/next') || (github.event_name == 'pull_request' && (github.head_ref == 'next' || github.head_ref == 'hotfixes'))) && '["chromium","firefox","webkit"]' || '["chromium"]' }}
             browser_coverage_install_command: "npx playwright install --with-deps $COVERAGE_BROWSER"
-            browser_coverage_command: "npm run coverage:browser"
-            coverage_merge_command: "node tools/coverage/merge-browser-coverage.mjs coverage-browser-chromium/coverage-final.json"
+            browser_coverage_command: "npm run coverage:browser:leg"
+            coverage_merge_command: "npm run coverage:merge"
             coverage_summary_path: ${{ github.event.inputs.coverage_summary_path || 'coverage/coverage-summary.json' }}
             badges_branch: ${{ github.event.inputs.badges_branch || 'badges' }}
             badge_filename: ${{ github.event.inputs.badge_filename || 'coverage.json' }}

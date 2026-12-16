@@ -14,9 +14,9 @@
  */
 
 /**
- * @fileoverview Merge the browser-mode v8 coverage (coverage-browser/coverage-final.json) into the
- * node-suite coverage (coverage/coverage-final.json) so the `!isNode` arms the browser run exercises
- * are counted in the gate.
+ * @fileoverview Merge the browser-mode v8 coverage (the coverage-final.json of every coverage-browser folder — one
+ * report per CI engine leg, `coverage-browser/` for a local run) into the node-suite coverage
+ * (coverage/coverage-final.json) so the `!isNode` arms the browser run exercises are counted in the gate.
  *
  * LOCATION-BASED merge (not istanbul's union merge, which corrupts). The node (vite SSR transform) and
  * browser (vite client transform) runs produce per-file istanbul maps that are NOT byte-identical —
@@ -28,7 +28,7 @@
  * is scoped (see .configs/vitest.browser.config.mjs) to the arm-bearing files only.
  */
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 // Vitest's own coverage-map library, not the original istanbul-lib-coverage: @vitest/coverage-v8
@@ -40,8 +40,27 @@ import { createCoverageMap, createCoverageSummary } from "@vitest/istanbul-lib-c
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const NODE_FINAL = resolve(REPO, "coverage/coverage-final.json");
 const NODE_SUMMARY = resolve(REPO, "coverage/coverage-summary.json");
-// CI's browser coverage leg lands in coverage-browser-<browser>/, so the file can be passed as the first argument.
-const BROWSER_FINAL = resolve(REPO, process.argv[2] ?? "coverage-browser/coverage-final.json");
+
+/**
+ * Every browser coverage report there is: `coverage-browser/` (a local run's single leg) and each
+ * `coverage-browser-<engine>/` the coverage job downloaded from a CI leg. CI's legs land in
+ * coverage-browser-<browser>/, so an explicit first argument still names a single report. A bare
+ * `coverage-browser/` that coexists with downloaded leg reports is a stale copy of one of them, so it
+ * is dropped rather than counted twice. A report with no entries (an engine the v8 provider does not
+ * collect from) adds nothing.
+ * @returns {string[]} The `coverage-final.json` paths found, in name order.
+ */
+function browserReports() {
+	if (process.argv[2]) return [resolve(REPO, process.argv[2])];
+	const found = [];
+	for (const name of readdirSync(REPO).sort()) {
+		if (name !== "coverage-browser" && !name.startsWith("coverage-browser-")) continue;
+		const report = resolve(REPO, name, "coverage-final.json");
+		if (existsSync(report)) found.push({ name, report });
+	}
+	const hasLeg = found.some((entry) => entry.name !== "coverage-browser");
+	return (hasLeg ? found.filter((entry) => entry.name !== "coverage-browser") : found).map((entry) => entry.report);
+}
 
 function load(p) {
 	if (!existsSync(p)) throw new Error(`coverage file missing: ${p}`);
@@ -61,10 +80,12 @@ const startKey = (loc) =>
 		: null;
 
 const node = load(NODE_FINAL);
-const browser = load(BROWSER_FINAL);
+const reports = browserReports();
+if (reports.length === 0) throw new Error("coverage file missing: no coverage-browser*/coverage-final.json");
 
-let filled = 0;
-for (const [file, b] of Object.entries(browser)) {
+const filledFiles = new Set();
+for (const report of reports)
+for (const [file, b] of Object.entries(load(report))) {
 	const n = node[file];
 	if (!n) continue; // browser-only file — node is the base.
 
@@ -129,11 +150,11 @@ for (const [file, b] of Object.entries(browser)) {
 		const arms = cands.find((a) => a.length === n.b[id].length);
 		if (arms) n.b[id].forEach((_, i) => (n.b[id][i] += arms[i] || 0));
 	}
-	filled++;
+	filledFiles.add(file);
 }
 
-if (filled === 0) {
-	console.error(`No browser coverage file matched the node coverage (${BROWSER_FINAL} shares no source file with ${NODE_FINAL}).`);
+if (filledFiles.size === 0) {
+	console.error(`No browser coverage entries matched the node coverage across ${reports.length} report(s) (${reports.join(", ")}).`);
 	process.exit(1);
 }
 
@@ -150,4 +171,4 @@ for (const file of map.files()) {
 }
 writeFileSync(NODE_SUMMARY, JSON.stringify({ total: total.data, ...summary }));
 
-console.log(`Location-based merge: filled browser hits into ${filled} file(s) (node totals preserved).`);
+console.log(`Location-based merge: filled browser hits into ${filledFiles.size} file(s) across ${reports.length} report(s) (node totals preserved).`);
