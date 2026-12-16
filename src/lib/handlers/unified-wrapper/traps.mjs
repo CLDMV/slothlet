@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T18:03:27-08:00 (1797127407)
+ *	@Last modified time: 2026-12-16T04:22:36-08:00 (1797423756)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2541,6 +2541,15 @@ export function TrapsLayer(Base) {
 									});
 									return named;
 								}
+							}
+							// The instance the layer's value is (#1579): a member of it that the layer forwards to it answers
+							// with the node the read was made on when the instance comes back — the same answer the cycle
+							// check gives a read at a node without a layer (see `nodeInCycle`) — never the raw instance,
+							// which is what a sibling export of it hands. Only a member of the instance's own: a named export
+							// the layer holds is the branch above's to decide, and hands the instance as the instance.
+							if (isCompositionLayer(wrapperInternal.impl) && layerForwards(wrapperInternal.impl, prop) && isClassInstance(proxied)) {
+								const cycle = nodeInCycle(wrapper, proxied);
+								if (cycle !== null) return cycle.___createProxy();
 							}
 							// A layer hands a method of the value under it out bound to that value: the method is what decides, so
 							// a built-in's (a Map's `get`) is the language's, not the module's.
