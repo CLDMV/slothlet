@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T14:04:51-08:00 (1797199491)
+ *	@Last modified time: 2026-12-16T04:22:42-08:00 (1797423762)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4272,7 +4272,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			SetMethods.add(names, parts[index]);
 		}
 		const value = change.op === "define" ? change.descriptor.value : change.value;
-		if (value !== null && (typeof value === "object" || typeof value === "function")) WeakSetMethods.add(run.local, value);
+		// A reference to a node of the instance the run stored under a key of its own (#1580) is kept as one: the key reads
+		// and writes as the node's own view does (see the view's reads), and the node is none of the run's own — a read
+		// through the key hands out the node's view as the node's own path reads it, not one the run holds.
+		if (change.reference !== true && value !== null && (typeof value === "object" || typeof value === "function"))
+			WeakSetMethods.add(run.local, value);
 		return true;
 	};
 	/**
@@ -5056,7 +5060,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				const value = entry.op === "define" ? entry.descriptor.value : entry.value;
 				gateShadow(prop, value);
-				return handOut(prop, value, true);
+				// A reference the run stored under a key of its own (#1580) reads as the node it stands for: the view of the
+				// key is not the run's own, so a change made below it is kept as one made through the node's own view is.
+				return handOut(prop, value, entry.reference !== true);
 			}
 			// A member the node does not hold itself is inherited from the prototype the run gave it, if it gave one: a namespace
 			// only the run wrote holds nothing else.
@@ -5392,6 +5398,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
+			// A member the run defines at the root holding a node of the instance's, or a view of one (#1580), is a
+			// reference to it, kept as one (see keep): the entry keeps the node, so the view of the key reads and writes as
+			// the node's own view does. Only a node counts: a framework view (of a namespace object, a prototype, a function
+			// the root holds) reads through a real that is no node, and keeping it as one would hand the real out bare,
+			// where a write made below the key reaches the instance unrecorded. A framework view is kept as itself, whose
+			// own traps keep its changes in the run, as before.
+			if (op === "define" && atInstanceRoot && payload !== null && typeof payload === "object" && "value" in payload) {
+				const viewed = WeakMapMethods.get(RUN_VIEW_REALS, payload.value);
+				const node = viewed !== undefined && isApiNode(viewed) ? viewed : isApiNode(payload.value) ? payload.value : undefined;
+				if (node !== undefined) {
+					const passed = sink;
+					sink = (made) =>
+						passed({ __proto__: null, ...made, reference: true, descriptor: { __proto__: null, ...made.descriptor, value: node } });
+				}
+			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
 				const copy = takeArrayCopy();
@@ -5441,9 +5462,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return sink(op === "delete" ? { op } : { op, descriptor: payload });
 			}
 			if (atInstanceRoot && op === "set" && typeof prop === "string") {
-				// A write at the root is the one a top-level `self.X = …` makes: through `setOwnedProperty`.
-				runWrite(slothlet.boundApi, String(prop), sink, () =>
-					apiManager.setOwnedProperty(String(prop), unwrapSelfView(payload), writers())
+				// A value the run stores under a key of its own that the instance handed back as one of its nodes, or as a
+				// view of one (#1580), is a reference to it, not data the run copies: the key keeps the node itself, and the
+				// change is kept as a reference (see keep), so the view of the key reads and writes as the node's own view
+				// does, and a change made below it stays in the run instead of reaching the instance. Only a node counts: a
+				// framework view (of a namespace object, a prototype, a function the root holds) reads through a real that is
+				// no node, and keeping it as one would hand the real out bare, where a write made below the key reaches the
+				// instance unrecorded. A framework view is kept as itself, whose own traps keep its changes in the run, as
+				// before.
+				const viewed = WeakMapMethods.get(RUN_VIEW_REALS, payload);
+				const node = viewed !== undefined && isApiNode(viewed) ? viewed : isApiNode(payload) ? payload : undefined;
+				runWrite(
+					slothlet.boundApi,
+					String(prop),
+					node !== undefined ? (made) => sink({ __proto__: null, ...made, reference: true, value: node }) : sink,
+					() => apiManager.setOwnedProperty(String(prop), node !== undefined ? node : unwrapSelfView(payload), writers())
 				);
 				return true;
 			}
