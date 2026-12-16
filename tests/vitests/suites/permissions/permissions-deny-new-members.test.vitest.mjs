@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T01:46:16-08:00 (1797414376)
+ *	@Last modified time: 2026-12-16T02:47:28-08:00 (1797418048)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@
  * policy refuses the write like it refuses writing a member that is there, and an allow rule for the caller at the
  * path grants it.
  *
- * Fixture: `api_tests/api_test_deny_new_members` — `mod-data/`, `mod-act/`, each mounted at `""`.
+ * Fixture: `api_tests/api_test_deny_new_members` — `mod-data/`, `mod-act/`, `mod-run/`, each mounted at `""`.
  */
 import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
@@ -147,6 +147,66 @@ describe.each(CONFIGS)(
 			expect(await api.newroot).toBe(1);
 			expect(await api.act.extra).toBe(1);
 			expect(await api.act.probe("setExisting")).toBe("PERMISSION_DENIED");
+		});
+	}
+);
+
+describe.each(CONFIGS)(
+	"deny default — a rule condition firing inside a mount write check must not inherit the mount exemption — $mode / $runtime",
+	({ mode, runtime }) => {
+		let api;
+
+		afterEach(async () => {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = null;
+		});
+
+		/**
+		 * Load the base module, the data module, and the acting module at the root, with the rules the
+		 * acting module needs: the add surface, managing its own rules, its own subtree, and a read of the
+		 * data module's node — exact, so no rule of it covers a member beneath that node.
+		 * @returns {Promise<object>} The composed api.
+		 */
+		async function load() {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				permissions: {
+					mode: "on",
+					policy: "deny",
+					rules: [
+						{ caller: "run.**", target: "slothlet.api.**", effect: "allow" },
+						{ caller: "run.**", target: "slothlet.permissions.rules.add", effect: "allow" },
+						{ caller: "run.**", target: "run.**", effect: "allow" },
+						{ caller: "run.**", target: "data", effect: "allow" }
+					]
+				}
+			});
+			await api.slothlet.api.add("", path.join(FIXTURE, "mod-data"), { id: "D" });
+			await api.slothlet.api.add("", path.join(FIXTURE, "mod-run"), { id: "R" });
+			return api;
+		}
+
+		it("a condition the module registered fires inside an add's mount write check and must not create a member on the other module's node", async () => {
+			await load();
+			// The add is legitimate either way: it lands on the acting module's own node.
+			const added = await withSuppressedSlothletErrorOutput(() => api.run.runner.exploit());
+			expect(added).toBe("added");
+			// The write the condition made from inside the mount write check used to go through on the
+			// inherited exemption; the default policy with no owner grant refuses it (#1552).
+			expect(await api.data.hijack).toBeUndefined();
+		});
+
+		it("the same condition firing outside any mount write check is refused", async () => {
+			await load();
+			expect(await api.run.runner.arm()).toBe("armed");
+			await withSuppressedSlothletErrorOutput(() => api.run.runner.plainWrite());
+			expect(await api.data.hijack).toBeUndefined();
+			// The triggering write itself is fine: the module's own subtree, an allow rule covers it.
+			expect(await api.run.runner.marker).toBe(1);
 		});
 	}
 );

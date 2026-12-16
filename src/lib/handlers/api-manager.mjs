@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T19:56:12-08:00 (1797134172)
+ *	@Last modified time: 2026-12-16T02:45:49-08:00 (1797417949)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -347,15 +347,6 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#lastReAddStamp = 0;
-
-	/**
-	 * Whether a mount write of an `api.add` or `api.remove` by module code is being checked right now (#1552). The
-	 * write gate holds such a write to no created-member holder rule: the mount's own authorization decides it. The
-	 * checks are synchronous, so the flag is saved and restored around them.
-	 * @type {boolean}
-	 * @private
-	 */
-	#inMountWriteCheck = false;
 
 	/**
 	 * The existing nodes {@link ApiManager#syncWrapper} is merging into right now. A node that holds itself, or a node
@@ -987,12 +978,17 @@ export class ApiManager extends ComponentBase {
 	 * @param {object|null} callerWrapper - The executing module's wrapper, or null for host code.
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is
 	 *   being checked (see {@link ApiManager#ownsPath}).
+	 * @param {boolean} [mountWrite=false] - The write is a mount an `api.add` or `api.remove` by module code is
+	 *   making: the mount's own authorization decides it, so the created-member holder rule the default policy
+	 *   applies without the owner grant does not refuse it (#1552). Passed by the mount's own checks; a plain write
+	 *   by module code never carries it, so code running inside a mount's checks (a rule condition, a hook) is held
+	 *   to the created-member holder rule as any write is.
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
-	assertOwnedWrite(parts, callerWrapper, inFlight = null) {
+	assertOwnedWrite(parts, callerWrapper, inFlight = null, mountWrite = false) {
 		if (!this.frameworkProtected()) return;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
@@ -1003,10 +999,12 @@ export class ApiManager extends ComponentBase {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(`${targetPath}:write`) });
 			}
 			// An allowing write rule grants the write, whatever the module owns — to a module that is still there.
-			if (decision === "grant" && !this.isRemovedCaller(callerWrapper)) return this.#assertWriteAccess(parts, callerWrapper, inFlight);
+			if (decision === "grant" && !this.isRemovedCaller(callerWrapper)) {
+				return this.#assertWriteAccess(parts, callerWrapper, inFlight, mountWrite);
+			}
 		}
 		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
-			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight);
+			if (callerWrapper) this.#assertWriteAccess(parts, callerWrapper, inFlight, mountWrite);
 			return;
 		}
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
@@ -1035,11 +1033,15 @@ export class ApiManager extends ComponentBase {
 	 * @param {object} callerWrapper - The executing module's wrapper.
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is being
 	 *   checked: what it registered already is new, not a member it takes over (see {@link ApiManager#ownsPath}).
+	 * @param {boolean} [mountWrite=false] - The write is a mount an `api.add` or `api.remove` by module code is making,
+	 *   carried here from {@link ApiManager#assertOwnedWrite} (#1552). Held to the single check it was passed to, never
+	 *   to the checks module code running inside it makes: a rule condition's or hook's own write takes none of the
+	 *   mount's standing.
 	 * @returns {void}
 	 * @throws {SlothletError} `PERMISSION_DENIED` when the module would be refused a read of the target.
 	 * @private
 	 */
-	#assertWriteAccess(parts, callerWrapper, inFlight = null) {
+	#assertWriteAccess(parts, callerWrapper, inFlight = null, mountWrite = false) {
 		const permissionManager = this.slothlet.handlers.permissionManager;
 		if (!permissionManager.isEnabled() || parts.length === 0) return;
 		const internal = callerWrapper.____slothletInternal;
@@ -1057,8 +1059,9 @@ export class ApiManager extends ComponentBase {
 			newMember: false,
 			// A mount write of an `api.add` or `api.remove` by module code: the mount's own authorization decides the
 			// write (its ownership and write rules, and an add's rule validation), so the created-member holder rule
-			// does not refuse it (#1552).
-			mountWrite: inFlight !== null || this.#inMountWriteCheck,
+			// does not refuse it (#1552). Carried by the check itself, so it reaches only the mount's own checks —
+			// module code running inside them (a rule condition, a hook) writes as itself, held to the holder rule.
+			mountWrite: inFlight !== null || mountWrite,
 			operation: "read",
 			dataMember: dataReadOptions(this.slothlet).dataMember
 		};
@@ -1649,30 +1652,26 @@ export class ApiManager extends ComponentBase {
 		}
 		// The mount's writes are the add's or removal's own: their authorization is the mount's (its ownership and
 		// write rules, and an add's rule validation), so the write gate holds them to no created-member holder rule
-		// (#1552). Marked around the checks, which are synchronous; saved and restored for a nested check.
-		const priorMountWrite = this.#inMountWriteCheck;
-		this.#inMountWriteCheck = true;
-		try {
-			for (let ofIndex = 0, ofList = ceilings; ofIndex < ofList.length; ofIndex++) {
-				const ceiling = ofList[ofIndex];
-				this.assertOwnedWrite(parts, ceiling, inFlight);
-			}
-			this.assertOwnedWrite(parts, writer, inFlight);
-			const { paths, opaque } = this.#walkReach(parts);
-			// A path running through an accessor is not walked: what the getter answers is not known without running it,
-			// so module code is refused there rather than written past it.
-			if (opaque)
-				throw new this.SlothletError("LOOSE_SET_NOT_OWNED", {
-					path: segmentsOf(ArrayMethods.join(parts, ".")),
-					caller: writer.____slothletInternal.apiPath
-				});
-			// A node reached through an alias is written where it really is, and held to its owner there.
-			for (let ofIndex = 0, ofList = paths; ofIndex < ofList.length; ofIndex++) {
-				const realParts = ofList[ofIndex];
-				this.assertOwnedWrite(realParts, writer, inFlight);
-			}
-		} finally {
-			this.#inMountWriteCheck = priorMountWrite;
+		// (#1552). The exemption is carried by these checks themselves, never held where code running inside them —
+		// a rule condition's, a hook's — could write under it: a plain write by module code takes none of the
+		// mount's standing.
+		for (let ofIndex = 0, ofList = ceilings; ofIndex < ofList.length; ofIndex++) {
+			const ceiling = ofList[ofIndex];
+			this.assertOwnedWrite(parts, ceiling, inFlight, true);
+		}
+		this.assertOwnedWrite(parts, writer, inFlight, true);
+		const { paths, opaque } = this.#walkReach(parts);
+		// A path running through an accessor is not walked: what the getter answers is not known without running it,
+		// so module code is refused there rather than written past it.
+		if (opaque)
+			throw new this.SlothletError("LOOSE_SET_NOT_OWNED", {
+				path: segmentsOf(ArrayMethods.join(parts, ".")),
+				caller: writer.____slothletInternal.apiPath
+			});
+		// A node reached through an alias is written where it really is, and held to its owner there.
+		for (let ofIndex = 0, ofList = paths; ofIndex < ofList.length; ofIndex++) {
+			const realParts = ofList[ofIndex];
+			this.assertOwnedWrite(realParts, writer, inFlight, true);
 		}
 	}
 
