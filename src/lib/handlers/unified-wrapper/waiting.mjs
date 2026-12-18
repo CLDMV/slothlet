@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:45:53-08:00 (1797054353)
+ *	@Last modified time: 2026-12-18T10:02:15-08:00 (1797616935)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -74,6 +74,7 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { pinToCurrentCaller } from "#helpers/caller-pinning";
+import { isDeferredHandout, settleThenable } from "#handlers/hook-manager";
 import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-snapshot";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -2470,6 +2471,22 @@ export function WaitingLayer(Base) {
 								let ___handed = ___underCaller(() => {
 									const ___result = ___invokeChainEnd(current, ___receiver);
 									if (___cell.resolveQueued === undefined || isCallPromise(___result)) return ___result;
+									// A deferred hand-out (#1369) is not resolved into the queued promise: the caller contracted a
+									// promise, and a promise is reacted to as before. The hand-out's own `then` is the reaction
+									// runner, so reacting here settles a promise of slothlet's own — pre-handled, of the call's
+									// class, the way the immediate reaction handed it on — and the rejection a dropped call
+									// leaves crosses the forwarding's quieting as it did before the deferral (#1619). Resolving
+									// the queued promise with the view instead would have the adoption run the handed-back code
+									// outside the await and leave the queued rejection unquieted.
+									if (isDeferredHandout(___result)) {
+										return settleThenable(
+											___result,
+											(value) => value,
+											(error) => {
+												throw error;
+											}
+										);
+									}
 									___cell.settling = true;
 									___cell.resolveQueued(___cell.mapValue ? ___cell.mapValue(___result) : ___result);
 									return QUEUED_SETTLED;

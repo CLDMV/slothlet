@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T07:14:41-08:00 (1797606881)
+ *	@Last modified time: 2026-12-18T10:02:12-08:00 (1797616932)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -204,6 +204,19 @@ export function settleThenable(thenable, onFulfilled, onRejected, then) {
  * @private
  */
 const DEFERRED_HANDOUTS = new WeakSet();
+
+/**
+ * Whether a value is one of the deferred hand-outs ({@link deferThenableHandout}): membership in a WeakSet,
+ * so no code of the value's runs. The queued call's settlement reads it: a caller who contracted a promise
+ * is reacted to as before, so the hand-out is never resolved into that promise, whose adoption would run
+ * the handed-back code outside the await and leave the queued rejection unquieted (#1619).
+ * @param {*} value - Any value.
+ * @returns {boolean} True for a deferred hand-out.
+ * @public
+ */
+export function isDeferredHandout(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function") && WeakSetMethods.has(DEFERRED_HANDOUTS, value);
+}
 
 /**
  * Whether an object is shaped like a thenable, without reading its `then`: a `then` that is a getter runs
