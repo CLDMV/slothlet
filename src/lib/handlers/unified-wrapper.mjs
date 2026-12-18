@@ -346,7 +346,11 @@ setInboundOriginal((value) => {
 	// Both readers (frame-placement's argument walk and its hand-out check) pass objects only; a primitive is its own.
 	/* v8 ignore if */
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
-	const behind = uncross(value);
+	let behind = uncross(value);
+	// A full-isolation run's view of a node stands for the node it reads through (#1509): it is slothlet's own stand-in
+	// for the api's own value, never something the caller handed, so it counts as no more than the node does.
+	while (behind !== null && (typeof behind === "object" || typeof behind === "function") && WeakMapMethods.has(RUN_VIEWS, behind))
+		behind = WeakMapMethods.get(RUN_VIEWS, behind);
 	return typeof behind === "object" && behind !== null ? (WeakMapMethods.get(INBOUND_VIEWS, behind)?.original ?? behind) : behind;
 });
 
