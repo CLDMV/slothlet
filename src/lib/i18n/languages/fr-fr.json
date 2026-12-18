@@ -71,6 +71,8 @@
 		"HINT_MODULE_THENABLE_NAME": "Un membre nommé then rend son espace de noms thenable : chaque await de l'espace de noms l'appellerait au lieu de résoudre l'espace de noms. Renommez le fichier ou le dossier.",
 		"API_MEMBER_THEN_RESERVED": "Impossible de définir un 'then' appelable sur '{path}' : il rendrait ce nœud d'API awaitable.",
 		"HINT_API_MEMBER_THEN_RESERVED": "Une méthode then sur un nœud d'API serait appelée par chaque await du nœud au lieu de le résoudre. Un then contenant des données ne pose pas de problème. Utilisez un autre nom pour la méthode.",
+		"RUN_PROXY_WRITE_REFUSED": "Impossible de modifier '{path}' dans une exécution isolée : c'est un Proxy créé par son module, et une exécution ne peut pas en garder une copie. Appelez une fonction exportée par le module pour le modifier ; ce changement atteint l'application.",
+		"HINT_RUN_PROXY_WRITE_REFUSED": "Une exécution lit les membres du Proxy d'un module en direct, donc une écriture via lui ne peut pas rester dans l'exécution. Modifier le membre depuis l'extérieur de l'exécution, ou appeler une fonction exportée par le module, atteint l'application.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Impossible de définir '{path}' en lecture seule et non configurable avec un objet ou une fonction en une seule étape lorsque les permissions sont actives : la valeur devrait être transmise telle quelle, sans contrôle.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Affectez d'abord le membre, puis verrouillez-le : {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "L'export de module '{name}' utilise un nom réservé et ne peut pas être chargé.",
@@ -579,7 +581,9 @@
 		"PERMISSION_BASELINE_REASON_VITEST_PLUGIN_ABSENT": "exécution sous vitest sans le plugin @cldmv/slothlet/vite de slothlet dans la configuration de vitest.",
 		"PERMISSION_BASELINE_REASON_ASYNC_CONTEXT_FRAME_OFF_REMOVE_FLAG": "AsyncContextFrame de Node est désactivé : Node garde le contenu d'un AsyncLocalStorage sur des ressources asynchrones que le code d'un module peut atteindre. Retirez {flag} des options de Node et de {env}.",
 		"INVALID_CONFIG_UNKNOWN_KEY": "Clé inconnue '{key}' dans {where}. Ce n'est pas une option de slothlet v4. [{path|list}]",
-		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Vérifiez que la clé n'a pas de faute de frappe. Le code écrit pour slothlet v3 peut passer aux noms de v4 avec npx @cldmv/slothlet-migrate."
+		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Vérifiez que la clé n'a pas de faute de frappe. Le code écrit pour slothlet v3 peut passer aux noms de v4 avec npx @cldmv/slothlet-migrate.",
+		"API_DELEGATION_CYCLE_REFUSED": "Impossible de modifier '{path}' : le nœud renvoie à des nœuds qui renvoient à lui, au-delà de la profondeur qu'une chaîne de nœuds se contenant mutuellement peut résoudre. Modifiez le membre sur le nœud qui le contient.",
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "Un nœud qu'un module a remis sous une autre clé renvoie au nœud d'où il vient, et chacun renvoie à sa propre valeur ; une chaîne qui revient à un nœud déjà parcouru ne peut être résolue. Modifiez le membre là où le nœud le contient."
 	},
 	"metadata": {
 		"code": "fr-fr",

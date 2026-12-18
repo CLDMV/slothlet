@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T19:56:15-08:00 (1797134175)
+ *	@Last modified time: 2026-12-14T10:01:54-08:00 (1797271314)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,6 +112,7 @@ let trustedRootOwn,
 	isRestartStale,
 	standInNode,
 	isClassInstance,
+	moduleProxyRoute,
 	resolveWrapper,
 	registeredWrapper,
 	isWrapper,
@@ -143,8 +144,9 @@ const NODE_VALUE_OF_BY_NODE = new WeakMap();
 /**
  * The module's own accessor a node holds for a member (one it adopted from the module's object), for a full-isolation
  * run's view to run with the view as `this`: what the getter reads and the setter writes is then what the run reads
- * and writes (see `makeRunSelf` in `handlers/unified-wrapper/run`). Null for any other member, a forward the node keeps to a
- * live value among them.
+ * and writes (see `makeRunSelf` in `handlers/unified-wrapper/run`). A class instance's accessor the node adopted
+ * nothing of — it lives on the class's prototype (#589) — is found there the same way, so the instance's accessor
+ * halves run as the run's too (#1394). Null for any other member, a forward the node keeps to a live value among them.
  * @param {*} node - The node, as the view reads through it.
  * @param {string|symbol} prop - The member.
  * @returns {{wrapper: object, get: (Function|undefined), set: (Function|undefined)}|null} The accessor.
@@ -154,11 +156,44 @@ function viewAccessor(node, prop) {
 	if (typeof prop !== "string") return null;
 	const wrapper = nodeWrapperOf(node);
 	if (wrapper === null || isFrameworkReservedKey(prop)) return null;
+	// A module's own Proxy — or a stand-in for one, behind a composition layer or not — answers every member with its
+	// traps (see ___implAccessor): nothing of the class's is the run's to run, and the node routes through the Proxy,
+	// its reads and writes alike (#1394). A member a layer holds itself is the node's own (see moduleProxyRoute), so
+	// its accessor answers as on next (#1394 round 3).
+	const impl = wrapper.____slothletInternal?.impl;
+	if (moduleProxyRoute(impl, prop) !== null) return null;
 	const held = Reflect.getOwnPropertyDescriptor(wrapper, prop);
-	if (held === undefined || "value" in held) return null;
-	const original = originalAccessor(held);
-	if (original.get === held.get && original.set === held.set) return null;
-	return { wrapper, get: original.get, set: original.set };
+	if (held !== undefined) {
+		if ("value" in held) return null;
+		const original = originalAccessor(held);
+		if (original.get === held.get && original.set === held.set) return null;
+		return { wrapper, get: original.get, set: original.set };
+	}
+	// A class instance's own accessor is its class's: the halves the run runs are the class's own code, with the view
+	// as `this`, so what the setter writes stays in the run and what the getter reads is what the run wrote.
+	if (!isClassInstance(impl)) return null;
+	const inherited = inheritedClassAccessor(impl, prop);
+	return inherited === undefined ? null : { wrapper, get: inherited.get, set: inherited.set };
+}
+
+/**
+ * The accessor a class instance inherits for a member from its class's prototypes: the first descriptor on the chain
+ * that holds a get or a set, before a language prototype is reached. Undefined when none is there — the chain holds
+ * the member as data, or it ends first.
+ * @param {object} impl - The instance.
+ * @param {string} prop - The member.
+ * @returns {PropertyDescriptor|undefined} The accessor descriptor, or undefined.
+ * @private
+ */
+function inheritedClassAccessor(impl, prop) {
+	if (prop === "__proto__") return undefined;
+	let at = Reflect.getPrototypeOf(impl);
+	while (at !== null && !WeakSetMethods.has(INTRINSICS, engineOf(at))) {
+		const held = Reflect.getOwnPropertyDescriptor(at, prop);
+		if (held !== undefined) return "value" in held ? undefined : held;
+		at = Reflect.getPrototypeOf(at);
+	}
+	return undefined;
 }
 
 /**
@@ -2054,6 +2089,7 @@ export function NodesLayer(Base) {
 					standInNode = methods.stand.inNode;
 					defineAdoptedAccessor = methods.materialize.defineAdoptedAccessor;
 					isClassInstance = methods.is.classInstance;
+					moduleProxyRoute = methods.is.moduleProxyRoute;
 					resolveWrapper = methods.uw.resolveWrapper;
 					dropLeafFileRefs = methods.uw.dropLeafFileReferences;
 					trustedRootOwn = methods.uw.trustedRootOwn;
