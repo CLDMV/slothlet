@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:27:23-08:00 (1797629243)
+ *	@Last modified time: 2026-12-18T15:04:34-08:00 (1797635074)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,6 +29,13 @@
  * an accessor with no setter, refuses the assignment with a TypeError in every flow, as it does
  * outside one: the run keeps reading what it defined, and the instance never holds the member. The
  * instance is untouched afterwards in every case.
+ *
+ * The record answers for the member across every change the run made to it: a definition after an
+ * unlock that names no writability of its own (`{ value: 5 }`, `{ enumerable: false }`) keeps the
+ * unlock, one that names an accessor decides by its setter, and a member the run defined read-only on
+ * a namespace only the run wrote refuses the same way. The record decides on a node the instance
+ * closed mid-run too, where the node's write rules are the run-start snapshot's, both ways: an unlock
+ * takes the write there, a record-held read-only member refuses it.
  *
  * Fixture (written at run time): one module holding `w`, `x` and `ns` (with `ns.x`), with probe
  * leaves defining a member on `self`, assigning to it and reading it back.
@@ -73,8 +80,9 @@ const NS_PATH = ["ns", "x"];
  * @param {*} value - The value assigned.
  * @returns {Promise<{defined: string, outcome: string, seen: *}>} What the flow made.
  */
-const defineAndWrite = (flow, api, path, descriptor, value) =>
+const defineAndWrite = (flow, api, path, descriptor, value, preDescriptor) =>
 	flow(api, async () => {
+		if (preDescriptor !== undefined) await api.m.def(path, preDescriptor);
 		const defined = await api.m.def(path, descriptor);
 		const wrote = await api.m.set(path, value);
 		return { defined, outcome: wrote.outcome, seen: wrote.seen };
@@ -343,3 +351,250 @@ describe.each(CONFIGS)("Context > a getter-only accessor the run defines refuses
 		expect(api.ns.g).toBeUndefined();
 	});
 });
+
+describe.each(CONFIGS)("Context > a definition naming no writability keeps what the run unlocked (#1493) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+		Object.defineProperty(api, "w", { writable: false });
+		Object.defineProperty(api.ns, "x", { writable: false });
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	// A definition that names no `writable` and no accessor half leaves the member's writability as the
+	// run's unlock left it, so the write still takes, as it does on a plain object.
+	it.each([
+		["root", ROOT_PATH, "a value", { value: 5 }],
+		["root", ROOT_PATH, "an attribute", { enumerable: false }],
+		["namespace", NS_PATH, "a value", { value: 5 }],
+		["namespace", NS_PATH, "an attribute", { enumerable: false }]
+	])(
+		"in a run, a definition with %s only after the unlock of the %s member keeps the write",
+		async (_shape, memberPath, _variant, descriptor) => {
+			const made = await defineAndWrite(FLOWS.run, api, memberPath, descriptor, 9, { writable: true });
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+		}
+	);
+
+	it.each([
+		["root", ROOT_PATH, "a value", { value: 5 }],
+		["root", ROOT_PATH, "an attribute", { enumerable: false }],
+		["namespace", NS_PATH, "a value", { value: 5 }],
+		["namespace", NS_PATH, "an attribute", { enumerable: false }]
+	])(
+		"in a full scope, a definition with %s only after the unlock of the %s member keeps the write",
+		async (_shape, memberPath, _variant, descriptor) => {
+			const made = await defineAndWrite(FLOWS.fullScope, api, memberPath, descriptor, 9, { writable: true });
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+		}
+	);
+
+	it.each([
+		["root", ROOT_PATH, "a value", { value: 5 }],
+		["root", ROOT_PATH, "an attribute", { enumerable: false }],
+		["namespace", NS_PATH, "a value", { value: 5 }],
+		["namespace", NS_PATH, "an attribute", { enumerable: false }]
+	])(
+		"in a run nested in a run, a definition with %s only after the unlock of the %s member keeps the write",
+		async (_shape, memberPath, _variant, descriptor) => {
+			const made = await defineAndWrite(FLOWS.runInRun, api, memberPath, descriptor, 9, { writable: true });
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+		}
+	);
+
+	it.each([
+		["root", ROOT_PATH, "a value", { value: 5 }],
+		["root", ROOT_PATH, "an attribute", { enumerable: false }],
+		["namespace", NS_PATH, "a value", { value: 5 }],
+		["namespace", NS_PATH, "an attribute", { enumerable: false }]
+	])(
+		"in a full scope nested in a run, a definition with %s only after the unlock of the %s member keeps the write",
+		async (_shape, memberPath, _variant, descriptor) => {
+			const made = await defineAndWrite(FLOWS.fullInRun, api, memberPath, descriptor, 9, { writable: true });
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+		}
+	);
+
+	it("the instance keeps the members as it holds them after the taken writes", async () => {
+		expect(api.w).toBe(1);
+		expect(Object.getOwnPropertyDescriptor(api, "w")?.writable).toBe(false);
+		expect(api.ns.x).toBe(1);
+		expect(Object.getOwnPropertyDescriptor(api.ns, "x")?.writable).toBe(false);
+	});
+});
+
+describe.each(CONFIGS)("Context > an accessor the run defines after an unlock refuses the write again (#1493) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+		Object.defineProperty(api, "w", { writable: false });
+		Object.defineProperty(api.ns, "x", { writable: false });
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	it.each([
+		["root", ROOT_PATH],
+		["namespace", NS_PATH]
+	])(
+		"in a run, the assignment to the %s member the run made getter-only after unlocking throws a TypeError",
+		async (_shape, memberPath) => {
+			const made = await defineAndWrite(FLOWS.run, api, memberPath, { get: () => 7, configurable: true, enumerable: true }, 9, {
+				writable: true
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(7);
+		}
+	);
+
+	it.each([
+		["root", ROOT_PATH],
+		["namespace", NS_PATH]
+	])(
+		"in a full scope, the assignment to the %s member the run made getter-only after unlocking throws a TypeError",
+		async (_shape, memberPath) => {
+			const made = await defineAndWrite(FLOWS.fullScope, api, memberPath, { get: () => 7, configurable: true, enumerable: true }, 9, {
+				writable: true
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(7);
+		}
+	);
+
+	it.each([
+		["root", ROOT_PATH],
+		["namespace", NS_PATH]
+	])(
+		"in a run nested in a run, the assignment to the %s member the run made getter-only after unlocking throws a TypeError",
+		async (_shape, memberPath) => {
+			const made = await defineAndWrite(FLOWS.runInRun, api, memberPath, { get: () => 7, configurable: true, enumerable: true }, 9, {
+				writable: true
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(7);
+		}
+	);
+
+	it.each([
+		["root", ROOT_PATH],
+		["namespace", NS_PATH]
+	])(
+		"in a full scope nested in a run, the assignment to the %s member the run made getter-only after unlocking throws a TypeError",
+		async (_shape, memberPath) => {
+			const made = await defineAndWrite(FLOWS.fullInRun, api, memberPath, { get: () => 7, configurable: true, enumerable: true }, 9, {
+				writable: true
+			});
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(7);
+		}
+	);
+});
+
+describe.each(CONFIGS)(
+	"Context > the record decides a write on a node the instance closed during the run (#1493) — $name",
+	({ config }) => {
+		// Each row opens its own instance: the row closes the namespace mid-run, and a namespace left closed
+		// would take the next row's definition from the closed node, not from the run's record.
+		const withApi = async (fn) => {
+			const api = await slothlet({ ...config, base: BASE, silent: true });
+			try {
+				await api.m.seed();
+				return await fn(api);
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		};
+
+		// The instance closed the node mid-run, so its write rules are the run-start snapshot's; the run's own
+		// record still decides the write first, as it does while the node is open.
+		it.each(["run", "fullScope", "runInRun", "fullInRun"])(
+			"in %s, the assignment to a member the run defined read-only on the closed node throws a TypeError",
+			async (flowName) => {
+				const made = await withApi((api) =>
+					FLOWS[flowName](api, async () => {
+						Object.freeze(api.ns);
+						const defined = await api.m.def(["ns", "r"], { value: 1, writable: false, configurable: true, enumerable: true });
+						const wrote = await api.m.set(["ns", "r"], 9);
+						return { defined, outcome: wrote.outcome, seen: wrote.seen };
+					})
+				);
+				expect(made.defined).toBe("ok");
+				expect(made.outcome).toBe("TypeError");
+				expect(made.seen).toBe(1);
+			}
+		);
+
+		it.each(["run", "fullScope", "runInRun", "fullInRun"])(
+			"in %s, the assignment to a member the run made writable on the closed node takes the write",
+			async (flowName) => {
+				const made = await withApi((api) =>
+					FLOWS[flowName](api, async () => {
+						Object.defineProperty(api.ns, "x", { writable: false });
+						Object.freeze(api.ns);
+						const defined = await api.m.def(["ns", "x"], { writable: true });
+						const wrote = await api.m.set(["ns", "x"], 9);
+						return { defined, outcome: wrote.outcome, seen: wrote.seen };
+					})
+				);
+				expect(made.defined).toBe("ok");
+				expect(made.outcome).toBe("ok");
+				expect(made.seen).toBe(9);
+			}
+		);
+	}
+);
+
+describe.each(CONFIGS)(
+	"Context > a member of a namespace only the run wrote refuses a write the record refuses (#1493) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		it.each(["run", "fullScope", "runInRun", "fullInRun"])(
+			"in %s, the assignment to a member the run defined read-only on its own namespace throws a TypeError",
+			async (flowName) => {
+				const made = await FLOWS[flowName](api, async () => {
+					await api.m.set(["own"], {});
+					const defined = await api.m.def(["own", "r"], { value: 1, writable: false, configurable: true, enumerable: true });
+					const wrote = await api.m.set(["own", "r"], 9);
+					return { defined, outcome: wrote.outcome, seen: wrote.seen };
+				});
+				expect(made.defined).toBe("ok");
+				expect(made.outcome).toBe("TypeError");
+				expect(made.seen).toBe(1);
+			}
+		);
+	}
+);

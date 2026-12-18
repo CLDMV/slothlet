@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:27:23-08:00 (1797629243)
+ *	@Last modified time: 2026-12-18T15:04:34-08:00 (1797635074)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3638,6 +3638,10 @@ let delegatedRunSink = null;
  * that "the record has nothing for the member" is carried as its own answer, and only the run that made the write
  * decides it, however many views the write passes through. Null when no write is being passed on, or the passing-on
  * change is no write of a member.
+ *
+ * The answer is the passing-on change's own, valid for that change alone and consumed at exactly one arming site of
+ * the view it reaches: the window is synchronous, and the consuming level's accessor and keeper paths are gated on
+ * `delegatedRunSink` being set, so no write other than the one being passed on decides from it.
  * @type {{decided: boolean|undefined}|null}
  * @private
  */
@@ -4271,7 +4275,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		return held !== undefined && held.node === nodeOfView(real) ? held.view : undefined;
 	};
 	/**
-	 * Keep a change the run made.
+	 * Keep a change the run made. Each member's changes are chained (an entry holds the one it replaced as its
+	 * hidden `prior`), so a decision the record makes about the member reads the changes before a definition
+	 * that names no writability of its own (see `recordWritableOf`).
 	 * @param {string[]} parts - The path of the node changed.
 	 * @param {string|symbol} prop - The member.
 	 * @param {object} change - The change as the node's trap handed it.
@@ -4289,6 +4295,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			MapMethods.set(run.entries, key, members);
 		}
 		const entry = { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK };
+		// What the member was before this change, so a decision the record makes about it (see `recordWritableOf`)
+		// reads the changes before a definition that names no writability of its own: the member ends as the last
+		// change that named one left it. Hidden from copies of the entry, which carry the change's own fields only.
+		const before = MapMethods.get(members, prop);
+		if (before !== undefined)
+			Objects.defineProperty(entry, "prior", { __proto__: null, value: before, writable: false, enumerable: false, configurable: false });
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		MapMethods.set(members, prop, entry);
@@ -4404,29 +4416,27 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return names !== undefined && SetMethods.has(names, prop);
 		};
 		/**
-		 * What the run's own record holds a member of this view with, for a write through it (#1493): what the record's
-		 * last change for the member left it as, the way plain JavaScript's own `[[GetOwnProperty]]` does for a member a
-		 * script defined on, set on or deleted from the object. True when the member takes a write — a definition with
-		 * `writable: true`, a value the run set (which took, or the record kept none of it), or a removal the run made
-		 * (the member is gone, so an assignment makes it anew) — false when it refuses one — a definition read-only, or
-		 * as an accessor with no setter — and undefined when the record has nothing for the member, the node (or the
-		 * instance's root) deciding then as it does outside a run.
+		 * What the run's own record holds a member of this view with, for a write through it (#1493): what the member
+		 * ended as across the record's changes for it, the way plain JavaScript's own `[[GetOwnProperty]]` does for a
+		 * member a script defined on, set on or deleted from the object. True when the member takes a write — a
+		 * definition with `writable: true`, a value the run set (which took, or the record kept none of it), or a
+		 * removal the run made (the member is gone, so an assignment makes it anew) — false when it refuses one — a
+		 * definition read-only, or as an accessor with no setter — and undefined when the record has nothing for the
+		 * member, the node (or the instance's root) deciding then as it does outside a run.
 		 * @param {string|symbol} prop - The member.
 		 * @returns {boolean|undefined} Whether the record holds the member writable.
 		 */
 		const recordWritableOf = (prop) => {
-			const entry = own(prop);
-			if (entry === undefined) return undefined;
-			if (entry.op === "define") {
+			// A definition naming neither `writable` nor an accessor half (`{ value: 5 }`, `{ enumerable: false }`)
+			// leaves the member's writability as the changes before it left it, so the walk continues to those (a
+			// definition naming an accessor half, or a `writable`, decides; a value set or a removal ends it).
+			for (let entry = own(prop); entry !== undefined; entry = entry.prior) {
+				if (entry.op !== "define") return true;
 				const descriptor = entry.descriptor;
-				// An accessor definition decides by its setter; a data one by its `writable`. A definition naming
-				// neither (`{ enumerable: false }`) leaves the member's writability as it was, which the node (or the
-				// instance's root) decides then.
 				if ("get" in descriptor || "set" in descriptor) return descriptor.set !== undefined;
-				return "writable" in descriptor ? descriptor.writable === true : undefined;
+				if ("writable" in descriptor) return descriptor.writable === true;
 			}
-			// A value the run set, or a member it removed.
-			return true;
+			return undefined;
 		};
 		/**
 		 * What decides a write of a member through this view (#1493): what the run's own record holds the member with —
@@ -5536,11 +5546,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				);
 			}
 			// A node the instance closed after the run started took the change when the run started: the run keeps it as
-			// the node took it then.
+			// the node took it then. The run's own record decides a write first (#1493), as on an open node: a member
+			// it holds writable — one the run made writable again, or wrote, or removed — takes it whatever the node
+			// took when it closed, one it defined read-only, or as an accessor with no setter, refuses, and the
+			// snapshot decides only for a member the record has nothing for.
 			const version = atInstanceRoot ? null : snapshotOf();
 			if (version !== null && version.extensible === true && !nodeOpen(real)) {
 				const held = MapMethods.get(version.members, prop);
-				if (held !== undefined && !held.live && op === "set" && !held.writable) return false;
+				if (op === "set" && typeof prop === "string") {
+					const decided = writeDecisionOf(prop);
+					if (decided === false) return false;
+					if (decided === undefined && held !== undefined && !held.live && !held.writable) return false;
+				} else if (held !== undefined && !held.live && op === "set" && !held.writable) {
+					return false;
+				}
 				return runWriteSinceClosed(real, prop, op, payload, sink);
 			}
 			const node = atInstanceRoot ? slothlet.boundApi : nodeWrapperOf(real);
