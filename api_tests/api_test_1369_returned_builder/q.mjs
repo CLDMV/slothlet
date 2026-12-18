@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T07:19:31-08:00 (1797607171)
+ *	@Last modified time: 2026-12-18T07:49:01-08:00 (1797608941)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,8 +17,9 @@
  * @fileoverview Module `q` for the call-returned-thenable tests (#1369). Every leaf returns an object
  * with a `then` and members of its own, as the issue's builder repro does. Each leaf takes an optional
  * `order` array the test reads to pin when the thenable's `then` (and, for the getter, the read of
- * `then`) runs relative to the call's return. The controls — a native Promise and an `async` leaf —
- * live in their own modules (`native` here, `async` beside this module).
+ * `then`) runs relative to the call's return. The native-Promise control is a leaf of this module
+ * (`q/native`); the two deferral leaves (`getter/thenable`, `async/leaf`) live in their own file
+ * modules beside `q`.
  *
  * @module api_tests/api_test_1369_returned_builder/q
  */
