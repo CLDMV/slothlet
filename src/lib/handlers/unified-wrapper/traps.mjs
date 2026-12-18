@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T18:03:27-08:00 (1797127407)
+ *	@Last modified time: 2026-12-18T14:47:38-08:00 (1797634058)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4706,7 +4706,15 @@ export function TrapsLayer(Base) {
 						return false;
 					}
 					const runSink = takeRunWrite(wrapper, prop);
-					if (runSink !== null) return runSink({ op: "delete" });
+					if (runSink !== null) {
+						// The removal the ordinary path makes reads a member the wrapper holds as an accessor first: its getter
+						// runs, and the getter's own gate — the rules on the path that holds it — refuses the delete (#1391).
+						// A run's removal answers that gate before it is recorded, or a deny on the holder escapes into the
+						// run's record, which nothing else on this path checks (#1624).
+						const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
+						if (held !== undefined && !("value" in held)) wrapper[prop];
+						return runSink({ op: "delete" });
+					}
 					// A member of a node that has not loaded yet: the removal is queued for the load, as a write through a
 					// stand-in for it is (#653), so it takes effect once the node loads instead of being absorbed here. The
 					// node is not loaded for the deletion: a member the module holds fixed is refused then, as the load makes
