@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T00:23:28-08:00 (1797582208)
+ *	@Last modified time: 2026-12-18T01:05:58-08:00 (1797584758)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -799,7 +799,9 @@ function assertOwnedWriteAt(wrapper, parts) {
  * not the node — an object that inherits from it, or the value a class instance's prototype carries the setter on —
  * the write lands on that receiver and no trap of the node's sees it, so the node's standing decides it here, on the
  * member's own path. A write a module makes was already held to that module's rules (see `assertOwnedWrite`); the
- * node's standing is judged besides it, as the node's own writes are judged wherever its code runs.
+ * node's standing is judged besides it, as the node's own writes are judged wherever its code runs. A write the
+ * framework makes itself ({@link frameworkWrite}) is not the node's, and is exempt here as {@link assertOwnedWrite}
+ * exempts it.
  *
  * @param {object} wrapper - The node's wrapper holding the setter.
  * @param {string|symbol} prop - The member the setter backs.
@@ -808,6 +810,7 @@ function assertOwnedWriteAt(wrapper, parts) {
  * @private
  */
 function assertNodeSetterWrite(wrapper, prop) {
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const internal = wrapper.____slothletInternal;
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager?.isEnabled()) return;
