@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T19:56:12-08:00 (1797134172)
+ *	@Last modified time: 2026-12-18T14:22:33-08:00 (1797632553)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1585,6 +1585,12 @@ export class ApiManager extends ComponentBase {
 		// A module no longer mounted (removed, or gone with the instance it belonged to) owns nothing (#625).
 		if (ownedRoot === null) return false;
 		const ownership = this.slothlet.handlers.ownership;
+		// One walk, deepest first. A path below a node fronting a module's own Proxy is the Proxy's to answer (#1627):
+		// whatever sits registered nearer — a member the node's merge placed included — the write is answered only by
+		// the module that contributed the Proxy, never a module merged onto the node. The deepest fronting node
+		// governs. An entry a merge flagged a loss or a replace shadowed holds a Proxy that is not live at the path,
+		// so it governs nothing. The write to the node itself is not below one, and keeps the whole stack.
+		let generic = null;
 		for (let length = parts.length; length > 0; length--) {
 			// An add in flight has registered its own content already: that is not who owned the path before it. Its
 			// module's entry counts only where that module owned the path before the add began, whichever module writes
@@ -1594,12 +1600,18 @@ export class ApiManager extends ComponentBase {
 				ownership.getPathHistory(at),
 				(entry) => inFlight === null || String(entry.moduleID) !== inFlight.moduleID || MapMethods.has(inFlight.prior, at)
 			);
-			if (stack.length === 0) continue;
+			if (length < parts.length) {
+				const fronting = filterList(stack, (entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy);
+				if (fronting.length > 0) return String(fronting[fronting.length - 1].moduleID) === moduleID;
+			}
+			// The nearest registered ancestor's answer, recorded and kept only until a shallower fronting node above
+			// it overrides it.
+			if (stack.length === 0 || generic !== null) continue;
 			// Modules mounted at one point share that point's subtree only, never each other's other mounts.
 			const path = ArrayMethods.join(parts, ".");
 			const sharedHere = (mount) => mount !== "." && mount !== "" && (path === mount || StringMethods.startsWith(path, `${mount}.`));
 			const ownMounts = filterList(ownership.getModuleMounts(moduleID), sharedHere);
-			return ArrayMethods.some(
+			generic = ArrayMethods.some(
 				stack,
 				(entry) =>
 					String(entry.moduleID) === moduleID ||
@@ -1608,7 +1620,7 @@ export class ApiManager extends ComponentBase {
 					)
 			);
 		}
-		return false;
+		return generic ?? false;
 	}
 
 	/**

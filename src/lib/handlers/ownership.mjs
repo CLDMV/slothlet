@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T00:05:33-08:00 (1796025933)
+ *	@Last modified time: 2026-12-18T14:22:35-08:00 (1797632555)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -204,6 +204,10 @@ function readOwnData(value, key) {
  * @param {*} value - A member the bookkeeping walk reached.
  * @returns {boolean} True when the value's members are a user Proxy's to answer.
  * @internal
+ *
+ * @description
+ * Object Proxies only: a Proxy over a function is not marked, matching the walks, which never record a callable
+ * node's members below it either — a module merged onto a callable user Proxy answers its members as before.
  */
 function frontsUserProxy(value) {
 	const wrapper = resolveWrapper(value);
@@ -576,7 +580,12 @@ export class OwnershipManager extends ComponentBase {
 	pinLiveEntries(apiPath, wrapper, impl, resolve) {
 		for (let ofIndex = 0, ofList = MapMethods.get(this.pathToModule, apiPath) ?? []; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			if (resolve(entry.value) === wrapper) entry.value = impl;
+			if (resolve(entry.value) === wrapper) {
+				entry.value = impl;
+				// The recorded value is the impl the wrapper held, so the Proxy mark follows it (#1627), as it follows
+				// every value overwrite in register() and restoreEntry().
+				entry.frontsUserProxy = impl !== null && typeof impl === "object" && frontsUserProxy(impl);
+			}
 		}
 	}
 
@@ -819,6 +828,15 @@ export class OwnershipManager extends ComponentBase {
 			if (filePath !== null) {
 				existingEntry.filePath = filePath;
 			}
+			// A node fronting a module's own Proxy keeps that mark on its entry (#1627): the walks register the node
+			// and nothing under it (#1525), so a write to one of the Proxy's members climbs to this path, and the climb
+			// must answer only the module that contributed the Proxy — never a module merged onto the node. A
+			// value-less registration (a namespace/marker touch) leaves an established mark alone, as the known
+			// `value` above is left alone; any new value replaces it, so a rebuild that stops exporting the Proxy
+			// clears it.
+			if (value !== undefined) {
+				existingEntry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
+			}
 			// A later, more-authoritative registration for the SAME (moduleID, apiPath) pair can
 			// correct an earlier call's `isMergeLoss` determination. The framework's generic
 			// `impl:created` listener (slothlet.mjs) registers every construction with the
@@ -939,6 +957,12 @@ export class OwnershipManager extends ComponentBase {
 			memberExportPaths,
 			isMergeLoss
 		};
+		// The same mark the duplicate branch keeps current (#1627): whatever site recorded the node — the load's
+		// confirming walk, the generic impl:created subscriber a lazy materialization fires, a merge — an entry whose
+		// value fronts a module's own Proxy answers only that module from a deeper path's climb.
+		if (value !== undefined) {
+			entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
+		}
 
 		listPush(stack, entry);
 		return entry;
@@ -1556,6 +1580,12 @@ export class OwnershipManager extends ComponentBase {
 				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
 		if (!entry) return;
 		entry.value = snapshot.value;
+		// The restored value is what is live at the path again, so the Proxy mark follows it (#1627): a candidate's
+		// overwrite could have set or cleared it, and the restore puts both back together. Unlike register()'s
+		// duplicate branch there is no value-less touch to respect — the restore overwrites the value outright, and
+		// an entry whose value is nothing never legitimately carries the mark.
+		entry.frontsUserProxy =
+			snapshot.value !== undefined && snapshot.value !== null && typeof snapshot.value === "object" && frontsUserProxy(snapshot.value);
 		entry.filePath = snapshot.filePath;
 		entry.exportPath = snapshot.exportPath ?? null;
 		entry.memberExportPaths = snapshot.memberExportPaths ?? null;
@@ -1682,8 +1712,10 @@ export class OwnershipManager extends ComponentBase {
 			if (value !== undefined) {
 				revert(childPath);
 
-				// Recurse for objects (not functions with properties)
-				if (value !== null && typeof value === "object" && !Arrays.isArray(value)) {
+				// Recurse for objects (not functions with properties), but not into a node that fronts a module's own
+				// Proxy, exactly as registerSubtree() does not: walking it ran the Proxy's traps on a rejected
+				// candidate (#1627). Nothing was registered under the Proxy, so there is nothing under it to revert.
+				if (value !== null && typeof value === "object" && !Arrays.isArray(value) && !frontsUserProxy(value)) {
 					this.revertSpeculativeSubtree(value, moduleID, childPath, priorEntries, visited);
 				}
 			}
