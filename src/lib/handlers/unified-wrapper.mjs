@@ -1074,6 +1074,16 @@ function keepTreeWrites(root, writes) {
 }
 
 /**
+ * Forwards to the Root layer's `rootWrites`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @param {object|Function|null} root - The api tree's root.
+ * @returns {Array<Array<string|symbol|PropertyDescriptor|null>>} `[key, descriptor]` pairs.
+ * @internal
+ */
+function rootWrites(root) {
+	return M.root.rootWrites(root);
+}
+
+/**
  * Forwards to the Root layer's `rootProxy`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2287,6 +2297,7 @@ export function internals(consumer) {
 				rootProxy,
 				treeWrites,
 				keepTreeWrites,
+				rootWrites,
 				checkpointLoaded,
 				carryRunChanges,
 				takeHandedBuiltins,

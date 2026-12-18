@@ -1359,7 +1359,8 @@ export function RootLayer(Base) {
 					noteRootFile,
 					proxy: rootProxy,
 					treeWrites,
-					keepTreeWrites
+					keepTreeWrites,
+					rootWrites
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;
