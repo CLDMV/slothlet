@@ -1168,9 +1168,12 @@ function enforceNodeReportRead(wrapper, nodePath, callerOverride) {
  * `Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`). Plain
  * objects, arrays, and functions become child namespace/callable `UnifiedWrapper`
  * proxies and are left ungated, so namespace traversal stays free and calls are
- * gated by `applyTrap`. External reads (no caller context) are exempt, mirroring
- * call enforcement. Shared by the `getTrap` chokepoints and the waiting-proxy
- * resolver so eager and lazy reads are gated identically.
+ * gated by `applyTrap` — an accessor's raw answer among them is gated at the
+ * accessor's own path instead (see `accessorAnswer`), where a rule on a getter's
+ * path protects what the getter returns as one on a data member's path protects
+ * the object stored there (#1469). External reads (no caller context) are exempt,
+ * mirroring call enforcement. Shared by the `getTrap` chokepoints and the
+ * waiting-proxy resolver so eager and lazy reads are gated identically.
  *
  * @param {object} wrapper - Parent UnifiedWrapper whose property is being read.
  * @param {string|symbol} prop - Property name being read.
@@ -1184,15 +1187,18 @@ function enforceNodeReportRead(wrapper, nodePath, callerOverride) {
  *   same module under different `context.run({...}, …)` scopes — never share one
  *   snapshot; this keeps conditional rules evaluating against the correct context.
  *   Omitted for synchronous getTrap reads, which read the live context directly.
+ * @param {boolean} [accessorAnswer=false] - The value is an accessor's answer, handed out raw (#1469): gated at the
+ *   accessor's own path whatever it is, as a terminal value is, where a plain object or function would otherwise be
+ *   left ungated for the node it never becomes.
  * @returns {void}
  * @throws {SlothletError} PERMISSION_DENIED when the read is denied by a rule.
  * @private
  */
-function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, access = null) {
+function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, access = null, accessorAnswer = false) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	// Cheap short-circuit first: skip all classification work when gating is off.
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return;
-	if (!isTerminalData(resolvedValue) && !isPrivateFunctionMember(wrapper, prop, resolvedValue)) return;
+	if (!accessorAnswer && !isTerminalData(resolvedValue) && !isPrivateFunctionMember(wrapper, prop, resolvedValue)) return;
 	// A function's own `name` and `length` are read as plain JS reads them, whatever the rules say of the function.
 	if (isBuiltinFunctionMember(wrapper, prop)) return;
 
