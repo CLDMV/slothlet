@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
+ *	@Last modified time: 2026-12-18T08:05:38-08:00 (1797609938)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1632,12 +1632,17 @@ class UnifiedWrapper extends TrapsLayer(
 		}
 
 		if (initialImpl !== null && !deferChildAdopt) {
-			const implKeys = Objects.keys(initialImpl || {});
-			if (
+			// A Proxy's keys are its traps' to answer (#1546): listing them here runs the module's own
+			// trap while the load composes, and the load fails with the trap's error. Adoption leaves a
+			// Proxy's members to its traps too (see ___adoptImplChildren), so there is nothing of it to
+			// enumerate for the log line; the enumeration is skipped for any Proxy impl, in both modes.
+			const logConstructorKeys =
 				(wrapperDebugEnabled || this.____config?.debug?.wrapper) &&
 				apiPath &&
-				(apiPath === "config" || StringMethods.startsWith(apiPath, "config."))
-			) {
+				(apiPath === "config" || StringMethods.startsWith(apiPath, "config.")) &&
+				!util.types.isProxy(initialImpl);
+			if (logConstructorKeys) {
+				const implKeys = Objects.keys(initialImpl || {});
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_WRAPPER_CONSTRUCTOR_IMPL_KEYS",
 					apiPath,
