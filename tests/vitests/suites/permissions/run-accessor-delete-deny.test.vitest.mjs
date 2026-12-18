@@ -1,0 +1,214 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/permissions/run-accessor-delete-deny.test.vitest.mjs
+ *	@Date: 2026-12-18T22:29:22+00:00 (1797632962)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-18T22:29:22+00:00 (1797632962)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A delete of an accessor inside a full-isolation run is refused by a deny on the holder that holds it,
+ * as the same delete outside the run is (#1624).
+ *
+ * @description
+ * Fixture (written at run time): `data/obj.mjs` default-exports the object the deletes are made on — a data member
+ * `x`, a getter and setter pair `sx` and a getter-only `gonly` over a closure value — and `mod.mjs` deletes a member
+ * of `data.obj` or assigns `sx`, answering the error code, "ok", or "refused" when the change answered false without
+ * throwing. A deny on `data.obj` with the suffixes that reach a member's delete (none, `:call`, `:access`, `:full`,
+ * the same four that refuse the delete outside a run) refuses the delete of every accessor the node holds — the
+ * module's own pair, its getter-only accessor, and one the host defined on the node — outside the run and inside one
+ * (`context.run()`, full isolation). The delete used to go through inside the run and be kept in the run's record,
+ * because the removal was recorded before the trap read the accessor, whose own gate refuses it; the member the node
+ * holds is still there after the refused delete, and the run's view still shows it — the run kept none of it. The
+ * controls: the same delete outside the run is refused, the assignment to `sx` inside the run is refused by the
+ * setter's gate, with no deny at all the delete inside the run goes through and the run's view hides the member (the
+ * node keeps it), and a deny on the member's own path refuses the delete inside the run as it did before. Eager and
+ * lazy; async and live (#1624).
+ *
+ * @module tests/vitests/suites/permissions/run-accessor-delete-deny
+ */
+
+import path from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import slothlet from "@cldmv/slothlet";
+
+const ROOT = path.join(process.cwd(), "tmp", "run-accessor-delete-deny");
+const BASE = path.join(ROOT, "api");
+
+const DENIED = "PERMISSION_DENIED";
+
+/** The deny suffixes on the holder that reach a member's delete (the issue's four). */
+const REFUSING = ["", ":call", ":access", ":full"];
+
+/** The accessors the node holds, by what they are and the member they answer. */
+const KINDS = [
+	["the module's getter and setter pair", "sx"],
+	["the module's getter-only accessor", "gonly"],
+	["the accessor the host defined", "hx"]
+];
+
+const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
+
+/**
+ * The rules: a write grant on the data subtree, and a deny on `data.obj` with the suffix (null for no deny at all).
+ * @param {string|null} suffix - The deny's suffix, or null for no deny.
+ * @returns {Array<object>} The rules.
+ */
+const rules = (suffix) => [
+	{ caller: "mod.**", target: "data.**:write", effect: "allow" },
+	...(suffix === null ? [] : [{ caller: "mod.**", target: `data.obj${suffix}`, effect: "deny" }])
+];
+
+beforeAll(() => {
+	rmSync(ROOT, { recursive: true, force: true });
+	mkdirSync(path.join(BASE, "data"), { recursive: true });
+	writeFileSync(
+		path.join(BASE, "data", "obj.mjs"),
+		[
+			"let stored = 1;",
+			"",
+			"const holder = {",
+			"\tx: 1,",
+			"\tget sx() {",
+			"\t\treturn stored;",
+			"\t},",
+			"\tset sx(value) {",
+			"\t\tstored = value;",
+			"\t},",
+			"\tget gonly() {",
+			"\t\treturn stored;",
+			"\t}",
+			"};",
+			"",
+			"export default holder;"
+		].join("\n") + "\n"
+	);
+	writeFileSync(
+		path.join(BASE, "mod.mjs"),
+		[
+			'import { self } from "@cldmv/slothlet/runtime";',
+			"",
+			'/** Deletes a member of `data.obj` as this module, and answers the error code, "ok" or "refused". */',
+			"export function attemptDelete(member) {",
+			"\ttry {",
+			'\t\tif (!delete self.data.obj[member]) return "refused";',
+			'\t\treturn "ok";',
+			"\t} catch (error) {",
+			'\t\treturn error?.code ?? error?.name ?? "threw";',
+			"\t}",
+			"}",
+			"",
+			'/** Assigns `data.obj.sx` as this module, and answers the error code or "ok". */',
+			"export function attemptSet() {",
+			"\ttry {",
+			"\t\tself.data.obj.sx = 9;",
+			'\t\treturn "ok";',
+			"\t} catch (error) {",
+			'\t\treturn error?.code ?? error?.name ?? "threw";',
+			"\t}",
+			"}"
+		].join("\n") + "\n"
+	);
+	writeFileSync(
+		path.join(BASE, "owner.mjs"),
+		[
+			'import { self } from "@cldmv/slothlet/runtime";',
+			"",
+			"/** Reads whether `data.obj` still holds `member`, as this module — under no deny — sees the api. */",
+			"export function holds(member) {",
+			"\treturn member in self.data.obj;",
+			"}"
+		].join("\n") + "\n"
+	);
+});
+
+afterAll(() => {
+	rmSync(ROOT, { recursive: true, force: true });
+});
+
+describe.each(matrix)("a delete of an accessor inside a run under a deny on its holder > $mode / $runtime", ({ mode, runtime }) => {
+	/**
+	 * Boot the fixture under `ruleList`, with the node loaded, the host's accessor defined when asked, and the module's
+	 * leaf loaded.
+	 * @param {Array<object>} ruleList - The rules.
+	 * @param {boolean} withHostAccessor - Whether the host defines `hx` on the node.
+	 * @returns {Promise<object>} The api.
+	 */
+	const boot = async (ruleList, withHostAccessor = false) => {
+		const api = await slothlet({
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: ruleList }
+		});
+		await api.data.obj;
+		if (withHostAccessor) {
+			let held = 7;
+			Object.defineProperty(api.data.obj, "hx", {
+				get: () => held,
+				set: (value) => {
+					held = value;
+				},
+				enumerable: true,
+				configurable: true
+			});
+		}
+		await api.owner;
+		await api.mod;
+		return api;
+	};
+
+	it.each(REFUSING.flatMap((suffix) => KINDS.map(([label, key]) => [`${label} (deny${suffix || " with no suffix"})`, key, suffix])))(
+		"refuses the delete of %s",
+		async (_, key, suffix) => {
+			const api = await boot(rules(suffix), key === "hx");
+			const [code, heldInView] = await api.slothlet.context.run({}, () => [api.mod.attemptDelete(key), api.owner.holds(key)]);
+			expect(code).toBe(DENIED);
+			expect(heldInView).toBe(true);
+			const obj = await api.data.obj;
+			expect(key in obj).toBe(true);
+		}
+	);
+
+	it("a control: the same delete outside the run is refused", async () => {
+		const api = await boot(rules(""));
+		expect(api.mod.attemptDelete("sx")).toBe(DENIED);
+	});
+
+	it("a control: the assignment to the accessor inside the run is refused", async () => {
+		const api = await boot(rules(""));
+		const code = await api.slothlet.context.run({}, () => api.mod.attemptSet());
+		expect(code).toBe(DENIED);
+		const obj = await api.data.obj;
+		expect(obj.sx).toBe(1);
+	});
+
+	it("a control: with no deny at all the delete inside the run goes through", async () => {
+		const api = await boot(rules(null));
+		const [code, heldInView] = await api.slothlet.context.run({}, () => [api.mod.attemptDelete("sx"), api.owner.holds("sx")]);
+		expect(code).toBe("ok");
+		expect(heldInView).toBe(false);
+		const obj = await api.data.obj;
+		expect("sx" in obj).toBe(true);
+	});
+
+	it("a control: a deny on the member's own path refuses the delete inside the run", async () => {
+		const api = await boot([
+			{ caller: "mod.**", target: "data.**:write", effect: "allow" },
+			{ caller: "mod.**", target: "data.obj.sx", effect: "deny" }
+		]);
+		const code = await api.slothlet.context.run({}, () => api.mod.attemptDelete("sx"));
+		expect(code).toBe(DENIED);
+		const obj = await api.data.obj;
+		expect("sx" in obj).toBe(true);
+	});
+});
