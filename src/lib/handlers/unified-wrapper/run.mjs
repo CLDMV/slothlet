@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-17T23:04:28-08:00 (1797577468)
+ *	@Last modified time: 2026-12-18T00:51:15-08:00 (1797583875)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4756,9 +4756,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// (named as the framework names the node, by the symbol's text), so the run reads it as an owned key's node (#936).
 				if (member && borrowedHere() && (isApiNode(value) || WeakMapMethods.has(RUN_OF_VIEW, value)))
 					return viewAt(concatLists(parts, [String(prop)]), value, childLocal || WeakSetMethods.has(run.local, value), host);
-				// A symbol-keyed method (`Symbol.toPrimitive`, `Symbol.iterator`) runs for the view's run as a string-keyed one
-				// does, whoever calls it: the language calls it on the view (#1277).
-				if (typeof value === "function" && !host && !runsNoModuleCode(value)) return actingFunction(record, value);
+				if (typeof value === "function" && !runsNoModuleCode(value)) {
+					// A symbol-keyed method of the value under a composition layer is handed out by the layer bound to that
+					// value, and the bound form ignores every receiver and runs on the instance itself, where what it writes
+					// reaches past the run (#1538): the run's view hands the method itself out, as it does a string-keyed one,
+					// so a call runs on the view the reader holds. A member the run stored keeps the form it was stored in.
+					const original = childLocal ? undefined : layerMethodOriginal(behindMemberView(uncross(value)));
+					if (original !== undefined) return runViewFunction(original);
+					// A symbol-keyed method (`Symbol.toPrimitive`, `Symbol.iterator`) runs for the view's run as a string-keyed
+					// one does, whoever calls it: the language calls it on the view (#1277).
+					if (!host) return actingFunction(record, value);
+				}
 				return value;
 			}
 			if (atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) return value;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-17T23:06:20-08:00 (1797577580)
+ *	@Last modified time: 2026-12-18T00:52:45-08:00 (1797583965)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,11 +18,13 @@
  * (#1538), as a direct write through `self` does.
  *
  * @description
- * Module code and host code write `self.box.store` and `self.box.who().store` inside a full-isolation run (`run()`,
- * `scope({ isolation: "full" })`), then the host reads `api.box.store` after the run. Each write stays in the run
- * whichever reference it goes through: the instance is unchanged afterwards, and the run reads its own write back while
- * it is open. The class instance is a full-isolation fixture member (a leaf file's class-instance default), read in
- * eager and lazy mode, in the async and live runtimes, with permissions off and on.
+ * Module code and host code write `self.box.store`, `self.box.who().store` and `self.box[boxTag]().store` inside a
+ * full-isolation run (`run()`, `scope({ isolation: "full" })`), then the host reads `api.box.store` after the run. Each
+ * write stays in the run whichever reference it goes through: the instance is unchanged afterwards, and the run reads
+ * its own write back while it is open. The string-keyed and symbol-keyed methods go through the run view's member
+ * hand-out on different branches, so both are read. The class instance is a full-isolation fixture member (a leaf
+ * file's class-instance default), read in eager and lazy mode, in the async and live runtimes, with permissions off and
+ * on; the symbol-keyed rows run on the eager async configuration with permissions off.
  *
  * Fixture: `api_tests/api_test_1538_returned_instance_write/box.mjs`.
  */
@@ -31,6 +33,9 @@ import slothlet from "@cldmv/slothlet";
 import { self } from "@cldmv/slothlet/runtime";
 
 const FIXTURE = "api_tests/api_test_1538_returned_instance_write";
+
+/** The symbol key the fixture holds a method at, read through the registry (`box.mjs` exports the same one). */
+const boxTag = Symbol.for("slothlet-1538-box-tag");
 
 const CONFIGS = [];
 for (const mode of ["eager", "lazy"]) {
@@ -113,3 +118,29 @@ describe.each(CONFIGS)(
 		});
 	}
 );
+
+describe("a write through the instance a symbol-keyed method returns stays in a full run", () => {
+	// A symbol-keyed method of the layered node reaches the run view's member hand-out at its symbol branch, not the
+	// string-key fall-through the rows above read the string-keyed method through. Eager, the async runtime, permissions
+	// off.
+	const config = { mode: "eager", runtime: "async", permissions: "off" };
+
+	it("a module write through the instance the symbol-keyed method returns stays in the run", async () => {
+		const api = await mount(config);
+		await api.box;
+		const seen = await api.slothlet.context.run({}, () => api.box.bumpSymbolReturned());
+		expect(seen).toBe(9);
+		expect(api.box.store).toBe(1);
+	});
+
+	it("a host write through the instance the symbol-keyed method returns stays in the run", async () => {
+		const api = await mount(config);
+		await api.box;
+		const seen = await api.slothlet.context.run({}, () => {
+			self.box[boxTag]().store = 9;
+			return self.box.store;
+		});
+		expect(seen).toBe(9);
+		expect(api.box.store).toBe(1);
+	});
+});
