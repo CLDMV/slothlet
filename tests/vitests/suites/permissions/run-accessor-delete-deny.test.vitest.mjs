@@ -26,10 +26,11 @@
  * module's own pair, its getter-only accessor, and one the host defined on the node — outside the run and inside one
  * (`context.run()`, full isolation). The delete used to go through inside the run and be kept in the run's record,
  * because the removal was recorded before the trap read the accessor, whose own gate refuses it; the member the node
- * holds is still there after the refused delete. The controls: the same delete outside the run is refused, the
- * assignment to `sx` inside the run is refused by the setter's gate, with no deny at all the delete inside the run
- * goes through (the node keeps the member; the run's view hides it), and a deny on the member's own path refuses the
- * delete inside the run as it did before. Eager and lazy; async and live (#1624).
+ * holds is still there after the refused delete, and the run's view still shows it — the run kept none of it. The
+ * controls: the same delete outside the run is refused, the assignment to `sx` inside the run is refused by the
+ * setter's gate, with no deny at all the delete inside the run goes through and the run's view hides the member (the
+ * node keeps it), and a deny on the member's own path refuses the delete inside the run as it did before. Eager and
+ * lazy; async and live (#1624).
  *
  * @module tests/vitests/suites/permissions/run-accessor-delete-deny
  */
@@ -116,6 +117,17 @@ beforeAll(() => {
 			"}"
 		].join("\n") + "\n"
 	);
+	writeFileSync(
+		path.join(BASE, "owner.mjs"),
+		[
+			'import { self } from "@cldmv/slothlet/runtime";',
+			"",
+			"/** Reads whether `data.obj` still holds `member`, as this module — under no deny — sees the api. */",
+			"export function holds(member) {",
+			"\treturn member in self.data.obj;",
+			"}"
+		].join("\n") + "\n"
+	);
 });
 
 afterAll(() => {
@@ -150,6 +162,7 @@ describe.each(matrix)("a delete of an accessor inside a run under a deny on its 
 				configurable: true
 			});
 		}
+		await api.owner;
 		await api.mod;
 		return api;
 	};
@@ -158,8 +171,9 @@ describe.each(matrix)("a delete of an accessor inside a run under a deny on its 
 		"refuses the delete of %s",
 		async (_, key, suffix) => {
 			const api = await boot(rules(suffix), key === "hx");
-			const code = await api.slothlet.context.run({}, () => api.mod.attemptDelete(key));
+			const [code, heldInView] = await api.slothlet.context.run({}, () => [api.mod.attemptDelete(key), api.owner.holds(key)]);
 			expect(code).toBe(DENIED);
+			expect(heldInView).toBe(true);
 			const obj = await api.data.obj;
 			expect(key in obj).toBe(true);
 		}
@@ -180,8 +194,9 @@ describe.each(matrix)("a delete of an accessor inside a run under a deny on its 
 
 	it("a control: with no deny at all the delete inside the run goes through", async () => {
 		const api = await boot(rules(null));
-		const code = await api.slothlet.context.run({}, () => api.mod.attemptDelete("sx"));
+		const [code, heldInView] = await api.slothlet.context.run({}, () => [api.mod.attemptDelete("sx"), api.owner.holds("sx")]);
 		expect(code).toBe("ok");
+		expect(heldInView).toBe(false);
 		const obj = await api.data.obj;
 		expect("sx" in obj).toBe(true);
 	});
