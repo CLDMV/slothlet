@@ -41,7 +41,7 @@ export const direct = async () => self.t.get();
 export const runInside = async () => self.slothlet.context.run({}, () => self.t.get());
 /** Hands the rest of the chain into a run it opens. */
 export const chainRun = async () => self.slothlet.context.run({}, () => self.m.l2());
-/** Writes a namespace only the caller's run holds, and passes its view as caller code down the chain. */
+/** Writes a namespace and passes its view as caller code down the chain. Under full isolation only the caller's run holds it (the synthetic run-written case, pinned in the full and nested places); under partial isolation the write through `self` reaches the instance by design (CONTEXT-PROPAGATION.md). */
 export const chainNs = async () => {
 	self.extra = { hold: 1 };
 	return self.m.l2(self.extra);

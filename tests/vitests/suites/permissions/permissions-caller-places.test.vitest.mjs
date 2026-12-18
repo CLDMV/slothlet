@@ -36,8 +36,11 @@
  *   materializing first call answers 42 there — its own defect, reported with #1509, not covered here.)
  * - A namespace only the caller's run wrote (`m.chainNs` writes `self.extra` and hands the run's view of it on as
  *   caller code) is slothlet's own stand-in as well: allowed under the `m.l4` deny, refused under the `m.l5` deny, in
- *   every place. The written one only exists inside the run that wrote it, so each place opens its own instance;
- *   outside, the same shape writes a real namespace and answers the same.
+ *   every place. The synthetic run-written case — the handed view's real is undefined, because only the run that wrote
+ *   it holds the namespace — is pinned in the full and nested places; under partial isolation a write through `self`
+ *   reaches the instance and persists after the run by design (CONTEXT-PROPAGATION.md), so there — and outside — the
+ *   handed view is a real node's view. The pinning is about the synthetic namespace construction, not about
+ *   exclusivity. Each place opens its own instance, so the drives stay state-independent.
  *
  * Fixture `api_test_1509_caller_places` (`m` chain module, `t` target, `g` callback holder). Rules: a broad
  * `** -> **` allow with one deny on top; default policy allow. Expected values come from the rule as the issue
