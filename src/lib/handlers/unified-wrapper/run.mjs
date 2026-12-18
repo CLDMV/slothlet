@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T14:04:51-08:00 (1797199491)
+ *	@Last modified time: 2026-12-17T23:06:12-08:00 (1797577572)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5441,11 +5441,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return sink(op === "delete" ? { op } : { op, descriptor: payload });
 			}
 			if (atInstanceRoot && op === "set" && typeof prop === "string") {
-				// A write at the root is the one a top-level `self.X = …` makes: through `setOwnedProperty`.
-				runWrite(slothlet.boundApi, String(prop), sink, () =>
+				// A write at the root is the one a top-level `self.X = …` makes: through `setOwnedProperty`. A member the
+				// root refuses (one it reports read-only, #1493) refuses it here as anywhere: the run keeps none of it,
+				// and the view hands the refusal back, so the strict assignment throws as on a plain object.
+				return runWrite(slothlet.boundApi, String(prop), sink, () =>
 					apiManager.setOwnedProperty(String(prop), unwrapSelfView(payload), writers())
 				);
-				return true;
 			}
 			// A node the instance closed after the run started took the change when the run started: the run keeps it as
 			// the node took it then.
