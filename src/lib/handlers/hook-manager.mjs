@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:43:50-08:00 (1797605030)
+ *	@Last modified time: 2026-12-18T07:14:41-08:00 (1797606881)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -204,17 +204,6 @@ export function settleThenable(thenable, onFulfilled, onRejected, then) {
  * @private
  */
 const DEFERRED_HANDOUTS = new WeakSet();
-
-/**
- * Whether a value is one of the deferred hand-outs ({@link deferThenableHandout}): membership in a WeakSet,
- * so no code of the value's runs.
- * @param {*} value - Any value.
- * @returns {boolean} True for a deferred hand-out.
- * @public
- */
-export function isDeferredHandout(value) {
-	return value !== null && (typeof value === "object" || typeof value === "function") && WeakSetMethods.has(DEFERRED_HANDOUTS, value);
-}
 
 /**
  * Whether an object is shaped like a thenable, without reading its `then`: a `then` that is a getter runs

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:43:50-08:00 (1797605030)
+ *	@Last modified time: 2026-12-18T07:14:41-08:00 (1797606881)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,9 +19,10 @@
  * @description
  * Fixture `api_test_1369_returned_builder`: module `q`'s leaves are plain functions returning objects that
  * carry a `then` and members of their own — a builder with chaining members and a `started` flag, a plain
- * thenable, one whose `then` is a getter, one that rejects, one that never settles — plus native-Promise and
- * `async` controls. As in plain JS, the caller gets the object the leaf returned: its own members answer,
- * the query starts (and `then` is read and called) only when somebody awaits.
+ * thenable, one that rejects, one that never settles — plus the `getter` module's thenable whose `then` is
+ * a getter and the native-Promise (`q/native`) and `async` controls. As in plain JS, the caller gets the
+ * object the leaf returned: its own members answer, the query starts (and `then` is read and called) only
+ * when somebody awaits.
  *
  * The deferral is scoped to the calls no hooks take — the ordinary path and lazy's waiting path. A call with
  * around hooks keeps the immediate reaction the around contract pins (#607: the recording views, the kind
@@ -67,7 +68,7 @@ describe.each(getMatrixConfigs({}))("call-returned thenable kept (#1369): Config
 		await load();
 		const order = [];
 		const made = await (async () => {
-			const held = api.q.getterThen(order);
+			const held = api.getter.thenable(order);
 			order.push("after-call");
 			return held;
 		})();
@@ -115,6 +116,6 @@ describe.each(getMatrixConfigs({}))("call-returned thenable kept (#1369): Config
 
 	it("control: an async leaf resolves to its value", async () => {
 		await load();
-		expect(await api.q.asyncLeaf(3)).toBe(3);
+		expect(await api.async.leaf(3)).toBe(3);
 	});
 });
