@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:45:53-08:00 (1797054353)
+ *	@Last modified time: 2026-12-18T02:26:05-08:00 (1797589565)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1409,6 +1409,11 @@ export function WaitingLayer(Base) {
 												enforceCodeMember(current, layerMethodOriginal(read) ?? read);
 												return read;
 											});
+											// What the Proxy hands back is still the member the reader read at the node's path, so the
+											// read gate eager applies to the same read (a view's handOut) applies here: a member the
+											// rules deny is refused once the folder the read loads has loaded (#1494). The chain's
+											// remaining hops run as plain reads of what the Proxy handed back, as eager's do.
+											enforceRead(current, chainProp, result, __readGateCaller);
 											for (let i = __chainIndex + 1; i < propChain.length; i++) {
 												if (result === null || result === undefined) return undefined;
 												result = result[propChain[i]];
