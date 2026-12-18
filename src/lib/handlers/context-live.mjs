@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:30-08:00 (1797102030)
+ *	@Last modified time: 2026-12-17T22:11:54-08:00 (1797574314)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2357,7 +2357,10 @@ export class LiveContextManager {
 		 */
 		const carryFlow = (listener, flowStore) => {
 			const flowID = flowStore.instanceID;
-			if (this.#pinSource === false) this.#pinSource = { instanceID: flowID, wrapper: null, ceiling: null, loading: null };
+			// A resource made in this flow keeps the store itself, so its scope can still tell the flow's family once the
+			// run has returned and the store has left the instances (see scopeSource).
+			if (this.#pinSource === false) this.#pinSource = { instanceID: flowID, wrapper: null, ceiling: null, loading: null, flowStore };
+			else if (this.#pinSource !== null && this.#pinSource.instanceID === flowID) this.#pinSource.flowStore = flowStore;
 			const ofRun = !!flowStore.parentInstanceID;
 			return function slothlet_flowCarriedListener(...args) {
 				const manager = liveContextManagerRef;
@@ -2671,8 +2674,15 @@ export class LiveContextManager {
 			}
 		}
 		const store = instanceID === null ? undefined : MapMethods.get(this.instances, instanceID);
-		const family = store ? (store.parentInstanceID ?? store.instanceID) : null;
-		if (family === null) return { owners, family, kept: true };
+		let family = store ? (store.parentInstanceID ?? store.instanceID) : null;
+		if (family === null) {
+			// The store is gone because its `run()` / `scope()` has returned (a run removes its store when its callback
+			// settles): the resource keeps the store it was made in, so the flow's family is still resolvable, and the
+			// scope is told by the frames exactly as while the run was open — the maker's own code keeps the pin, anyone
+			// else's runs as whatever was running where the resource was used (see returnedFlowFamily).
+			family = source?.flowStore ? this.#returnedFlowFamily(instanceID, source.flowStore) : null;
+			if (family === null) return { owners, family, kept: true };
+		}
 		let answer;
 		this.#tellingScope = true;
 		try {
@@ -2684,6 +2694,31 @@ export class LiveContextManager {
 			this.#tellingScope = false;
 		}
 		return { owners, family, kept: answer === null || !answer.outside };
+	}
+
+	/**
+	 * The family a resource's pin belongs to when the `run()` / `scope()` store the resource was made in has left the
+	 * instances because that run has returned: the instance the store belongs to, resolved as reopenFlowStore resolves
+	 * it for the work the run left behind. Null when the instance is gone — the pin then stands, as for any callback
+	 * that outlives its instance.
+	 * @param {string} instanceID - The store id the pin names.
+	 * @param {object} flowStore - The store the resource was made in (see {@link LiveContextManager#scopeSource}).
+	 * @returns {string|null} The family, or null.
+	 * @private
+	 */
+	#returnedFlowFamily(instanceID, flowStore) {
+		const parent = flowStore.parentInstanceID;
+		if (parent && MapMethods.has(this.instances, parent)) return parent;
+		// A reload or restart since gave the instance a new ID; the store names the instance it holds as its `slothlet`,
+		// under the ID that instance has now (see reopenFlowStore).
+		const owner = flowStore.slothlet;
+		const current = owner !== null && typeof owner === "object" ? owner.instanceID : undefined;
+		if (typeof current === "string" && MapMethods.has(this.instances, current)) return current;
+		// A removed `run()` / `scope()` store of a live instance whose base the store's own fields do not name (see
+		// removedRunBase).
+		const base = this.#removedRunBase(instanceID);
+		if (base !== instanceID && MapMethods.has(this.instances, base)) return base;
+		return null;
 	}
 
 	/**
