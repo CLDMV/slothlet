@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-17T23:06:12-08:00 (1797577572)
+ *	@Last modified time: 2026-12-18T13:27:23-08:00 (1797629243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -936,13 +936,18 @@ export class ApiManager extends ComponentBase {
 		}
 
 		// A full-isolation run's `self` keeps the write in the run's own record, once every check above has passed (see
-		// `runWrite` in unified-wrapper): the tree it reads is left as it is, its parent namespaces included. A root
-		// member the api object refuses a write to refuses it here too, as the same assignment to the api object does
-		// (#1493): a member it holds read-only, or as an accessor with no setter, and a new key on a closed root, take
-		// no write. The record keeps none of it, and the run's set trap hands the refusal back as `false`.
+		// `runWrite` in unified-wrapper): the tree it reads is left as it is, its parent namespaces included. What the
+		// run's own record holds the member with decides the refusal first (#1493): a member it holds writable — one the
+		// run made writable again, or wrote, or removed — takes the write whatever the api object holds, and one the
+		// record refuses takes no write; the api object decides only for a member the record has nothing for, as the
+		// same assignment to the api object does (#1493): a member it holds read-only, or as an accessor with no setter,
+		// and a new key on a closed root, take no write. The record keeps none of a refused write, and the run's set
+		// trap hands the refusal back as `false`.
+		const runRecord = unifiedWrapperOwn.pendingRunWriteRecord(this.slothlet.boundApi, coercedPath);
 		const runSink = unifiedWrapperOwn.takeRunWrite(this.slothlet.boundApi, coercedPath);
 		if (runSink !== null) {
-			if (parts.length === 1) {
+			if (runRecord === false) return false;
+			if (parts.length === 1 && runRecord !== true) {
 				const apiObject = this.slothlet.api;
 				const held = apiObject == null ? undefined : Reflect.getOwnPropertyDescriptor(apiObject, finalKey);
 				const refused =

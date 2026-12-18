@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-17T23:06:12-08:00 (1797577572)
+ *	@Last modified time: 2026-12-18T13:27:23-08:00 (1797629243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -266,17 +266,37 @@ const runShared = {
  * @param {function(object): boolean} sink - Takes the change (`{op, value}`, `{op, descriptor}`, `{op: "prototype",
  *   prototype}` or `{op: "close"}`); returns its answer.
  * @param {function(): *} change - Makes the change on the node.
+ * @param {boolean} [recordWritable] - What the run's own record holds the member with for this write (#1493): true
+ *   when the record holds it writable — a definition with `writable: true`, a value the run set, or a removal the
+ *   run made — false when the record refuses the write — a definition read-only, or as an accessor with no setter —
+ *   and undefined when the record has nothing for the member, the node (or the instance's root) deciding then as it
+ *   does outside a run. The consuming trap reads it with {@link pendingRunWriteRecord}.
  * @returns {*} What `change` returned.
  * @internal
  */
-function runWrite(node, prop, sink, change) {
+function runWrite(node, prop, sink, change, recordWritable) {
 	const previous = runShared.RUN_WRITE;
-	runShared.RUN_WRITE = { node, prop, sink };
+	runShared.RUN_WRITE = recordWritable === undefined ? { node, prop, sink } : { node, prop, sink, recordWritable };
 	try {
 		return change();
 	} finally {
 		runShared.RUN_WRITE = previous;
 	}
+}
+
+/**
+ * What the pending {@link runWrite} holds for the write being made, read before {@link takeRunWrite} consumes the
+ * pending: what the run's own record holds the member with (#1493) — see {@link runWrite}'s `recordWritable`. The
+ * pending matches this node and member only, so anything else reads undefined.
+ * @param {object} node - The wrapper (or bound api) whose trap the change reaches.
+ * @param {string|symbol|null} prop - The member changed; null for a change to the node itself.
+ * @returns {boolean|undefined} The record's decision for the write, or undefined.
+ * @internal
+ */
+function pendingRunWriteRecord(node, prop) {
+	const pending = runShared.RUN_WRITE;
+	if (pending === null || pending.node !== node || pending.prop !== prop) return undefined;
+	return pending.recordWritable;
 }
 
 /**
@@ -3613,6 +3633,17 @@ const RUN_DESCRIPTOR_FIELDS = ["value", "writable", "get", "set", "enumerable", 
 let delegatedRunSink = null;
 
 /**
+ * What the record the passing-on run keeps the change in holds the member with, while that run's view passes a write
+ * on to the view it reads through (#1493): the decision {@link recordWritableOf} made on that run's record — boxed so
+ * that "the record has nothing for the member" is carried as its own answer, and only the run that made the write
+ * decides it, however many views the write passes through. Null when no write is being passed on, or the passing-on
+ * change is no write of a member.
+ * @type {{decided: boolean|undefined}|null}
+ * @private
+ */
+let delegatedRunRecord = null;
+
+/**
  * The run whose view is being read by a run opened in it, and the nested run's start on it, while it is (see
  * `readThroughOuter` in {@link makeRunSelf}).
  * @type {{run: object, start: number}|null}
@@ -4372,6 +4403,40 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const names = typeof prop === "string" ? MapMethods.get(run.below, key) : undefined;
 			return names !== undefined && SetMethods.has(names, prop);
 		};
+		/**
+		 * What the run's own record holds a member of this view with, for a write through it (#1493): what the record's
+		 * last change for the member left it as, the way plain JavaScript's own `[[GetOwnProperty]]` does for a member a
+		 * script defined on, set on or deleted from the object. True when the member takes a write — a definition with
+		 * `writable: true`, a value the run set (which took, or the record kept none of it), or a removal the run made
+		 * (the member is gone, so an assignment makes it anew) — false when it refuses one — a definition read-only, or
+		 * as an accessor with no setter — and undefined when the record has nothing for the member, the node (or the
+		 * instance's root) deciding then as it does outside a run.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {boolean|undefined} Whether the record holds the member writable.
+		 */
+		const recordWritableOf = (prop) => {
+			const entry = own(prop);
+			if (entry === undefined) return undefined;
+			if (entry.op === "define") {
+				const descriptor = entry.descriptor;
+				// An accessor definition decides by its setter; a data one by its `writable`. A definition naming
+				// neither (`{ enumerable: false }`) leaves the member's writability as it was, which the node (or the
+				// instance's root) decides then.
+				if ("get" in descriptor || "set" in descriptor) return descriptor.set !== undefined;
+				return "writable" in descriptor ? descriptor.writable === true : undefined;
+			}
+			// A value the run set, or a member it removed.
+			return true;
+		};
+		/**
+		 * What decides a write of a member through this view (#1493): what the run's own record holds the member with —
+		 * or, for a write an inner run's view passes on through this one (see `delegatedRunSink`), what the record
+		 * keeping the write holds it with, which the run that made the write already decided on its own record. See
+		 * {@link recordWritableOf}.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {boolean|undefined} Whether the record holds the member writable.
+		 */
+		const writeDecisionOf = (prop) => (delegatedRunRecord !== null ? delegatedRunRecord.decided : recordWritableOf(prop));
 		let syncing = false;
 		/**
 		 * Give this view what the view that closed the node holds (see closedAt): its members, prototype and closing.
@@ -5418,22 +5483,36 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			if (WeakMapMethods.has(RUN_OF_VIEW, real)) {
 				const previous = delegatedRunSink;
+				const previousRecord = delegatedRunRecord;
+				// A member this run's record holds decides the write before the view this one reads through does (#1493):
+				// the record the write is kept in is this run's, so its answer — even "nothing for the member" — is the
+				// one the write goes on with, however many views it passes through. Only the run that made the write
+				// decides it: one already carrying an answer stays carried.
+				if (previousRecord === null && op === "set" && typeof prop === "string") delegatedRunRecord = { decided: recordWritableOf(prop) };
 				delegatedRunSink = sink;
 				try {
 					// The outer view's own copy-on-write access for this run, not a use of it by this run's code (see takeForward).
 					return forwardedTo(real, () => apply(real));
 				} finally {
 					delegatedRunSink = previous;
+					delegatedRunRecord = previousRecord;
 				}
 			}
 			const apiManager = slothlet.handlers.apiManager;
 			const writers = () => trustedRootOwn.writersOf(runningStore() ?? {});
 			if (real === undefined) {
-				// A namespace only the run wrote: a write below it is checked as a write at its full path.
+				// A namespace only the run wrote: a write below it is checked as a write at its full path. A member the
+				// run's record holds decides the write before the instance does (#1493), as at the root: the answer is
+				// handed back, so a refused strict assignment throws as on a plain object.
 				const path = ArrayMethods.join(concatLists(parts, [String(prop)]), ".");
 				if (op === "set" && typeof prop === "string") {
-					runWrite(slothlet.boundApi, path, sink, () => apiManager.setOwnedProperty(path, payload, writers()));
-					return true;
+					return runWrite(
+						slothlet.boundApi,
+						path,
+						sink,
+						() => apiManager.setOwnedProperty(path, payload, writers()),
+						writeDecisionOf(prop)
+					);
 				}
 				const writing = writers();
 				for (let index = 0; index < writing.length; index++)
@@ -5441,11 +5520,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return sink(op === "delete" ? { op } : { op, descriptor: payload });
 			}
 			if (atInstanceRoot && op === "set" && typeof prop === "string") {
-				// A write at the root is the one a top-level `self.X = …` makes: through `setOwnedProperty`. A member the
-				// root refuses (one it reports read-only, #1493) refuses it here as anywhere: the run keeps none of it,
-				// and the view hands the refusal back, so the strict assignment throws as on a plain object.
-				return runWrite(slothlet.boundApi, String(prop), sink, () =>
-					apiManager.setOwnedProperty(String(prop), unwrapSelfView(payload), writers())
+				// A write at the root is the one a top-level `self.X = …` makes: through `setOwnedProperty`. The run's own
+				// record decides the refusal first (#1493): a member it holds writable — one the run made writable again,
+				// or wrote, or removed — takes the write whatever the root holds, one it defined read-only, or as an
+				// accessor with no setter, refuses, and the root decides only for a member the record has nothing for
+				// (one it holds read-only refuses as the same assignment to the api object does). The record keeps none
+				// of a refused write, and the view hands the refusal back, so the strict assignment throws as on a plain
+				// object.
+				return runWrite(
+					slothlet.boundApi,
+					String(prop),
+					sink,
+					() => apiManager.setOwnedProperty(String(prop), unwrapSelfView(payload), writers()),
+					writeDecisionOf(prop)
 				);
 			}
 			// A node the instance closed after the run started took the change when the run started: the run keeps it as
@@ -5483,7 +5570,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					() => Reflect.defineProperty(real, prop, { __proto__: null, ...payload, configurable: true })
 				);
 			}
-			return runWrite(node, prop, sink, () => apply(real));
+			// A member the run's record holds decides the write before the node does (#1493): what the record holds it
+			// with — or, for a write an inner run's view passes on, what the record keeping it holds it with — decides
+			// first, and the node decides only for a member the record has nothing for.
+			return runWrite(node, prop, sink, () => apply(real), op === "set" && typeof prop === "string" ? writeDecisionOf(prop) : undefined);
 		};
 
 		/**
@@ -7051,6 +7141,7 @@ export function RunLayer(Base) {
 					privateCallReceiverOf,
 					privateCallResult,
 					takeRunWrite,
+					pendingRunWriteRecord,
 					snapshotPrototype,
 					runningRecord,
 					runSelfAt,
