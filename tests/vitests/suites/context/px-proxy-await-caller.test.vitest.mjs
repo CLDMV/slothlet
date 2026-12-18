@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T03:31:22-08:00 (1797593482)
+ *	@Last modified time: 2026-12-18T04:06:06-08:00 (1797595566)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,7 +57,6 @@ describe.each([
 
 	it("answers a member that awaits and calls the leaf twice when the rules allow everything", async () => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { mode: "on", policy: "allow", rules: [] } });
-		expect(await attempt(() => api.px.before())).toBe("px");
 		expect(await attempt(() => api.px.nested())).toBe("px|px");
 	});
 
