@@ -4486,6 +4486,12 @@ class Slothlet {
 		// What was written onto the tree's nodes at runtime goes back onto the reloaded tree's nodes at the same paths, over
 		// what the modules export there, as a reload by path keeps it (#707). Only restart() drops it.
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
+		// A change made at the api root while the reload built (a write past the capture the build starts with, module
+		// code the replaced tree left behind) sits in the replaced tree's root record; the new copy takes it at the
+		// swap (#1410), as the metadata calls taken at the swap do. Only the root's records are read: a node of the
+		// tree is not re-read here, because a node the reload reused answers with the capture the apply above just
+		// put back on it, and putting that back again records the kept member as the state it was built with (#1291).
+		this.#keepRuntimeWrites(this.api, { nodes: new Map(), root: this.#runtimeWritesOf(replacedApi).root });
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
