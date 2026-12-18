@@ -2137,13 +2137,19 @@ export class PermissionManager extends ComponentBase {
 	 *   (`via: ["slothlet", "permissions", "global", "check", "call"]`), so an
 	 *   audit consumer can tell a query from the gate of a real call.
 	 * @param {boolean} [options.newMember=false] - The target is a member a module is about to create, which will be the
-	 *   caller's own once written: the default policy alone does not refuse it (a matching rule still decides). A
-	 *   private (underscore-prefixed) member belongs to the node that holds it, so module privacy refuses creating one on
-	 *   a node of another module's, as it refuses reading one there; `targetFilePath` is then the holding node's source
-	 *   file.
+	 *   caller's own once written where the node the member is created on is the caller module's own: the default policy
+	 *   alone does not refuse it there (a matching rule still decides). On a node another module registered, and at the
+	 *   api root, the default policy refuses it without the owner grant, as it refuses writing a member that is there
+	 *   (#1552). A private (underscore-prefixed) member belongs to the node that holds it, so module privacy refuses
+	 *   creating one on a node of another module's, as it refuses reading one there; `targetFilePath` is then the
+	 *   holding node's source file.
 	 * @param {boolean} [options.heldMember=false] - The target is a member a value beneath a node holds (a class's
 	 *   prototype, an instance's): a private one is the node's, so module privacy decides it by the module owning the
 	 *   nearest path above it that has an owner; `targetFilePath` is then that node's source file.
+	 * @param {boolean} [options.mountWrite=false] - The write is a mount an `api.add` or `api.remove` by module code is
+	 *   making: the mount's own authorization decides it (its ownership and write rules, and an add's rule
+	 *   validation), so a member it creates is exempt from the created-member holder rule the default policy applies
+	 *   without the owner grant (#1552).
 	 * @param {"call"|"read"} [options.operation="call"] - The operation gated: a call (or construct), or a read. Each
 	 *   is decided by the rules whose level covers it; a write is held to the read.
 	 * @param {function(string): boolean} [options.dataMember] - Given for a read of data: whether a path above the
@@ -2185,7 +2191,8 @@ export class PermissionManager extends ComponentBase {
 				options?.dataMember ?? null,
 				options?.newMember === true,
 				options?.heldMember === true,
-				options?.operation === "read" ? "read" : "call"
+				options?.operation === "read" ? "read" : "call",
+				options?.mountWrite === true
 			);
 		} finally {
 			this.#principalGrace = priorGrace;
@@ -3864,6 +3871,8 @@ export class PermissionManager extends ComponentBase {
 	 *   {@link enforceAccess}).
 	 * @param {boolean} [heldMember=false] - The target is a member a value beneath a node holds (see {@link enforceAccess}).
 	 * @param {"call"|"read"} [operation="call"] - The operation decided: only the rules whose level covers it take part.
+	 * @param {boolean} [mountWrite=false] - The write is a mount an `api.add` or `api.remove` by module code is making
+	 *   (see {@link enforceAccess}). Decided after the cache and never stored in it, like the owner grant.
 	 * @returns {{ allowed: boolean, event: string|null, payload: object|null, hasConditionalRules?: boolean }} Decision record.
 	 * @private
 	 */
@@ -3879,7 +3888,8 @@ export class PermissionManager extends ComponentBase {
 		dataMember = null,
 		newMember = false,
 		heldMember = false,
-		operation = "call"
+		operation = "call",
+		mountWrite = false
 	) {
 		// Global toggle: when off, everything is allowed (no event to emit).
 		// Exception: slothlet.permissions.control.** is always subject to rule evaluation while the system is off
@@ -3936,11 +3946,20 @@ export class PermissionManager extends ComponentBase {
 		// explicit rule (allow or deny) has already decided, so a deny rule always wins over it. Applied
 		// after the cache, never stored in it: ownership moves with add/remove/reload without touching any
 		// rule, so the cached record stays the rules-only verdict and ownership is read live each time.
-		// A member the caller's module is about to create will be that module's own, and holds nothing of another module's
-		// to keep from it: the default policy alone does not refuse it, whether or not the owner grant is on. A rule that
-		// names the caller and the path still decides.
+		// A member the caller's module is about to create is that module's own, and holds nothing of another module's
+		// to keep from it, where the node the member is created on is the caller module's own (#888): the default policy
+		// alone does not refuse it there, whether or not the owner grant is on. On a node another module registered, and
+		// at the api root, which no module registered, it is not the caller's own: without the owner grant the default
+		// policy refuses the write like it refuses writing a member that is there, and an allow rule for the caller at
+		// the path grants it (#1552). A mount write of an `api.add` or `api.remove` by module code keeps the broader
+		// standing: the mount's own authorization decides it (its ownership and write rules, and an add's rule
+		// validation). A rule that names the caller and the path still decides.
 		if ((this.#owner || newMember) && !entry.allowed && entry.event === "permission:default") {
-			const moduleID = newMember ? this.#newMemberOwner(callerPath, targetPath) : this.#sharedOwner(callerPath, targetPath);
+			const moduleID = newMember
+				? this.#owner || mountWrite
+					? this.#newMemberOwner(callerPath, targetPath)
+					: this.#ownHolderOwner(callerPath, targetPath)
+				: this.#sharedOwner(callerPath, targetPath);
 			if (moduleID !== null) {
 				return {
 					allowed: true,
@@ -4145,6 +4164,42 @@ export class PermissionManager extends ComponentBase {
 	#newMemberOwner(callerPath, targetPath) {
 		if (SetMethods.has(FRAMEWORK_ROOTS, splitText(String(targetPath), ".", 1)[0])) return null;
 		return this.#callerOwner(callerPath);
+	}
+
+	/**
+	 * The module that may create a member at `targetPath` under the default policy alone, without the owner grant: the
+	 * caller's own, when the caller's module is among the ones that registered the node the member is created on — the
+	 * member becomes that module's own, as a member it loads is (#888). On a node another module registered, and at the
+	 * api root, which no module registered, the member would not be the caller's own: null, so the default policy
+	 * refuses the write like it refuses writing a member that is there, and an allow rule for the caller at the path
+	 * grants it (#1552).
+	 *
+	 * The holder is the nearest path at or above the member's that the registry recorded, the climb stopping at the
+	 * first recorded one: a member created beneath a not-yet-recorded path (a lazy node that has not materialized, or
+	 * one the same write is creating) is held to the node above it, and a path nothing at or above recorded has no
+	 * module behind it at all.
+	 *
+	 * @param {string|null} callerPath - Caller leaf's api path.
+	 * @param {string} targetPath - Api path of the member to be created.
+	 * @returns {string|null} The caller's moduleID, or null.
+	 * @private
+	 */
+	#ownHolderOwner(callerPath, targetPath) {
+		if (SetMethods.has(FRAMEWORK_ROOTS, splitText(String(targetPath), ".", 1)[0])) return null;
+		const callerOwner = this.#callerOwner(callerPath);
+		if (callerOwner === null) return null;
+		const ownership = this.slothlet.handlers?.ownership;
+		if (!ownership) return null;
+		let holder = String(targetPath);
+		for (;;) {
+			const stack = ownership.getPathHistory(holder);
+			if (stack.length !== 0) {
+				return ArrayMethods.some(stack, (entry) => this.#sameOwner(callerOwner, entry.moduleID)) ? callerOwner : null;
+			}
+			const cut = StringMethods.lastIndexOf(holder, ".");
+			if (cut <= 0) return null;
+			holder = StringMethods.slice(holder, 0, cut);
+		}
 	}
 
 	/**
