@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:15:42-08:00 (1797052542)
+ *	@Last modified time: 2026-12-18T14:00:23-08:00 (1797631223)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4023,7 +4023,8 @@ export function ViewsLayer(Base) {
 					FUNCTION_HAS_INSTANCE,
 					dataView: selfDataView,
 					unattributedReader: UNATTRIBUTED_READER,
-					sameStandingValue: standsForSameValue
+					sameStandingValue: standsForSameValue,
+					protocolSymbols: PROTOCOL_SYMBOLS
 				});
 				Base.define("self", {
 					reader: selfReader,

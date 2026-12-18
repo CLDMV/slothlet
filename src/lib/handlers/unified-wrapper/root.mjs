@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:11:50-08:00 (1797045110)
+ *	@Last modified time: 2026-12-18T14:00:23-08:00 (1797631223)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,6 +51,7 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+import { segmentsOf } from "#helpers/segments";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/root");
@@ -112,7 +113,9 @@ let trustedRootOwn,
 	resolveWrapper,
 	behindGivenView,
 	registerInspectHook,
-	isWrapper;
+	isWrapper,
+	readGateDecision,
+	protocolSymbols;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -607,17 +610,20 @@ function rootMemberRead(slothlet, prop, value) {
 		const invoker = rootInvoker(slothlet, prop, value);
 		if (invoker !== value) return invoker;
 	}
-	// Only data the root lists as a member is gated: a node read off the root is traversal, as at any node.
-	if (typeof prop === "string" && isTerminalData(value) && readsGated(slothlet)) {
+	// Only data the root holds as a member is gated: a node read off the root is traversal, as at any node. Every
+	// member the root holds is checked, enumerable or not, string key or symbol (#1484), as a member of any node is;
+	// the framework's own protocol symbols are read as plain JS reads them, whatever the rules say.
+	if (isTerminalData(value) && readsGated(slothlet) && !(typeof prop === "symbol" && SetMethods.has(protocolSymbols, prop))) {
 		const descriptor = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
-		if (descriptor !== undefined && descriptor.enumerable) enforceRead(rootGate(slothlet), prop, value);
+		if (descriptor !== undefined) enforceRead(rootGate(slothlet), prop, value);
 	}
 	return value;
 }
 
 /**
- * The api root's description of a member, as a node describes its own: none for a value the reader may not read, and a
- * file's primitive default export described by its value.
+ * The api root's description of a member, as a node describes its own: none for a data value the reader may not
+ * read, a file's primitive default export described by its value, and an accessor the reader may not read described
+ * as it is with refusing halves (#1484).
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member's key.
  * @param {PropertyDescriptor} descriptor - The api root's own descriptor of it.
@@ -632,6 +638,17 @@ function rootMemberDescriptor(slothlet, prop, descriptor) {
 		// rootMemberRead); a member the root lists by that name is the module's and is decided as any other.
 		const builtin = typeof slothlet.api === "function" && isLanguageNameDescriptor(prop, descriptor);
 		if (!decided && !builtin && isReadRedacted(gate, prop)) return undefined;
+		// An accessor the reader may not read is described as it is, holding refusing halves (#1484): the description
+		// is still given, and running a half it holds is refused, as a node's adopted half runs under its check (see
+		// rootAccessorHalf). The root function's own `name` and `length` are read without a check, and are no
+		// accessors, so a builtin description is handed as it is.
+		const refused = !decided && !builtin ? rootAccessorDecision(slothlet, prop, descriptor) : null;
+		if (refused !== null) {
+			const standIn = { __proto__: null, ...descriptor };
+			if (typeof descriptor.get === "function") standIn.get = rootAccessorHalf(slothlet, prop, descriptor.get);
+			if (typeof descriptor.set === "function") standIn.set = rootAccessorHalf(slothlet, prop, descriptor.set);
+			return standIn;
+		}
 	}
 	// The root function's own `prototype` and `toString`, described only to a reader that may call the root, as a function
 	// node describes its own.
@@ -747,7 +764,15 @@ function rootMemberNode(slothlet, prop, value) {
  * @internal
  */
 function rootFixedMember(slothlet, prop, fixed, described) {
-	if (!("value" in fixed)) return described ? fixed : Reflect.get(slothlet.api, prop);
+	if (!("value" in fixed)) {
+		// A fixed accessor's description is reported as the target holds it, halves included, as the invariants
+		// require of a member the target holds fixed; a read of it is still a read of the member, refused before
+		// its getter runs (#1484).
+		if (described) return fixed;
+		const decision = rootAccessorDecision(slothlet, prop, fixed);
+		if (decision !== null) refuseRootAccessor(slothlet, prop, decision);
+		return Reflect.get(slothlet.api, prop);
+	}
 	if (!fixed.writable) {
 		// A stand-in for the root function's code is described to anyone: each use of it is checked.
 		if (described && WeakMapMethods.has(PINNED_CODE_MEMBERS, fixed.value)) return fixed;
@@ -998,6 +1023,79 @@ const ROOT_HOST_CHANGES = {
 const EMPTY_PATH = Objects.freeze([]);
 
 /**
+ * The read gate's decision for a read of an accessor the api root holds at `prop`, taken on the member's own
+ * descriptor: the getter the accessor holds runs when the read is answered, so the gate is consulted before it
+ * does (#1484), as a data member's read is decided at its name. The framework's own protocol symbols are read as
+ * plain JS reads them, whatever the rules say.
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The member's key.
+ * @param {PropertyDescriptor} [described] - The api's own descriptor of the member, when the caller holds it.
+ * @returns {{allowed: boolean, caller: string|null}|null} The decision that refuses the read, or `null` when the
+ *   member is none the gate decides: nothing the root holds, a data member, a half-less accessor, or a protocol symbol.
+ * @private
+ */
+function rootAccessorDecision(slothlet, prop, described) {
+	if (!readsGated(slothlet)) return null;
+	if (typeof prop === "symbol" && SetMethods.has(protocolSymbols, prop)) return null;
+	if (described === undefined) described = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
+	if (!described || "value" in described || typeof described.get !== "function") return null;
+	const decision = readGateDecision(rootGate(slothlet), String(prop), undefined, null, null);
+	return decision.allowed ? null : decision;
+}
+
+/**
+ * Refuse a read of an accessor the api root holds, as {@link enforceRead} refuses a read of a data member: the
+ * getter the accessor holds runs when the read is answered, so the refusal comes before it does (#1484).
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The accessor's key.
+ * @param {{caller: string|null}} decision - The read gate's decision that refuses it.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member.
+ * @private
+ */
+function refuseRootAccessor(slothlet, prop, decision) {
+	const gate = rootGate(slothlet);
+	throw new gate.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(String(prop)) });
+}
+
+/**
+ * Each instance's refusing stand-ins for the halves of its accessors, by the member's key and the half they stand
+ * for: the same half of the same member is stood in once per instance, so describing it twice gives the same
+ * function, as a node's adopted half is (see `adoptAccessor`).
+ * @type {WeakMap<object, Map<string|symbol, WeakMap<Function, Function>>>}
+ * @private
+ */
+const ROOT_ACCESSOR_HALVES = new WeakMap();
+
+/**
+ * A stand-in for a half of an accessor the api root holds, handed out in the description of a member the reader
+ * may not read (#1484): the half runs under its check when it is called, the way a node's adopted half does (see
+ * `adoptAccessor`), so a description one reader kept is answered as the reader calling it is. A call the gate
+ * refuses runs none of the half it stands for, and one it allows runs the half outside a borrowing run, as the
+ * root's own reads do (#936).
+ * @param {object} slothlet - The instance.
+ * @param {string|symbol} prop - The accessor's key.
+ * @param {Function} half - The getter or setter the stand-in stands for.
+ * @returns {Function} The stand-in.
+ * @private
+ */
+function rootAccessorHalf(slothlet, prop, half) {
+	let halves = WeakMapMethods.get(ROOT_ACCESSOR_HALVES, slothlet);
+	if (halves === undefined) WeakMapMethods.set(ROOT_ACCESSOR_HALVES, slothlet, (halves = new Map()));
+	let made = MapMethods.get(halves, prop);
+	if (made === undefined) MapMethods.set(halves, prop, (made = new WeakMap()));
+	let standIn = WeakMapMethods.get(made, half);
+	if (standIn !== undefined) return standIn;
+	standIn = function () {
+		const decision = rootAccessorDecision(slothlet, prop);
+		if (decision !== null) refuseRootAccessor(slothlet, prop, decision);
+		return slothlet._borrowers !== 0 ? treeBorrow.outside(Reflect.apply, half, this, arguments) : Reflect.apply(half, this, arguments);
+	};
+	WeakMapMethods.set(made, half, standIn);
+	return standIn;
+}
+
+/**
  * Read a member of the api root's own object. A getter the root holds is code of its own, not the reading view's trap, so while
  * a run borrows nodes it runs outside the trap: a node it writes through answers as any node a reference captured earlier
  * does (#936).
@@ -1007,6 +1105,11 @@ const EMPTY_PATH = Objects.freeze([]);
  * @private
  */
 function rootRead(slothlet, prop) {
+	// An accessor the root holds runs its getter when the read is answered: a reader the gate refuses the member is
+	// refused before the getter runs (#1484), as at a node the getter runs no time. Taken first, before the borrow
+	// escape below hands a read outside the trap, so a run borrowing nodes is refused the member like any reader.
+	const decision = rootAccessorDecision(slothlet, prop);
+	if (decision !== null) refuseRootAccessor(slothlet, prop, decision);
 	if (slothlet._borrowers !== 0) {
 		const described = Reflect.getOwnPropertyDescriptor(slothlet.api, prop);
 		if (described !== undefined && typeof described.get === "function") return treeBorrow.outside(Reflect.get, slothlet.api, prop);
@@ -1319,9 +1422,12 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 						if (described) return { __proto__: null, ...described, configurable: true };
 					}
 					// A closed root reports every member it holds (proxy invariant): one the reader may not read is described
-					// with its value withheld (#825).
+					// with its value withheld (#825). An accessor the member is runs its getter when the read answers it, so
+					// a reader the gate refuses it is refused before the getter runs (#1484).
 					if (fixed && !Reflect.isExtensible(target)) {
 						if (rootWithheld(slothlet, prop)) return { __proto__: null, ...fixed, value: undefined };
+						const decision = rootAccessorDecision(slothlet, prop);
+						if (decision !== null) refuseRootAccessor(slothlet, prop, decision);
 						rootMemberRead(slothlet, prop, slothlet.api?.[prop]);
 						return fixed;
 					}
@@ -1395,6 +1501,8 @@ export function RootLayer(Base) {
 					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
+					protocolSymbols = methods.views.protocolSymbols;
+					readGateDecision = methods.read.gateDecision;
 					hasOwn = methods.has.own;
 					HOST_READER = methods.views.HOST_READER;
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
