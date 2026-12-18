@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:35:28-08:00 (1796816128)
+ *	@Last modified time: 2026-12-18T06:43:50-08:00 (1797605030)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -194,6 +194,147 @@ export function settleThenable(thenable, onFulfilled, onRejected, then) {
 		return adopted;
 	}
 	return isThenable(observed) ? observed : adopted;
+}
+
+/**
+ * The deferred hand-outs of the synchronous pipelines (#1369): what a call hands back for a hand-written
+ * thenable its leaf returned, a view of the object whose `then` runs the call's reactions only when the
+ * caller awaits it.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const DEFERRED_HANDOUTS = new WeakSet();
+
+/**
+ * Whether a value is one of the deferred hand-outs ({@link deferThenableHandout}): membership in a WeakSet,
+ * so no code of the value's runs.
+ * @param {*} value - Any value.
+ * @returns {boolean} True for a deferred hand-out.
+ * @public
+ */
+export function isDeferredHandout(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function") && WeakSetMethods.has(DEFERRED_HANDOUTS, value);
+}
+
+/**
+ * Whether an object is shaped like a thenable, without reading its `then`: a `then` that is a getter runs
+ * when it is read, and plain JS reads it at the `await`, so the pipelines classify a leaf's result without
+ * running it. An own or inherited data `then` decides exactly; an accessor `then` might be one — the
+ * deferred hand-out resolves with the object itself when its `then` turns out not to be callable.
+ * @param {*} value - Any value.
+ * @returns {boolean} True when the value may be a thenable.
+ * @public
+ */
+export function isThenableShape(value) {
+	if (value === null || typeof value !== "object") return false;
+	for (let at = value; at !== null && at !== undefined; at = Reflect.getPrototypeOf(at)) {
+		const descriptor = Reflect.getOwnPropertyDescriptor(at, "then");
+		if (descriptor === undefined) continue;
+		if ("value" in descriptor) return typeof descriptor.value === "function";
+		return true;
+	}
+	return false;
+}
+
+/**
+ * What a synchronous call hands back for a hand-written thenable its target returned (#1369): a view of the
+ * thenable whose members are the thenable's own (methods bound to it, once each, so private fields still
+ * resolve), and whose `then` — the one `await` calls — reacts to the thenable's own `then` at that moment,
+ * settling with what the call's reactions make of it.
+ *
+ * The view is a Proxy, so a `then` that is a getter is read at the await, and members the object changes
+ * after the hand-out are read live. What the thenable's own `then` returns is handed back to whoever called
+ * the view's `then`, as plain JS hands it back. A `then` that is a non-writable, non-configurable own
+ * property cannot be answered by a Proxy with anything but its own value (the engine's invariant), so no
+ * view can defer it: {@link deferThenableHandout} calls `onUnviewable` instead and answers undefined, and
+ * the caller keeps the immediate reaction it had.
+ *
+ * @param {object} thenable - A thenable that is not a Promise of any kind.
+ * @param {function(*): *} onFulfilled - Maps the settled value; a throw rejects.
+ * @param {function(*): *} onRejected - Handles its rejection; returning recovers, a throw rejects.
+ * @param {function(): void} onUnviewable - Called when no view can defer the `then`.
+ * @param {function(function(): *): *|null} [runAs] - Runs the thenable's own code as the leaf's module when
+ *   it runs at the await (#599); null runs it in the flow that awaits.
+ * @param {function(function(): *): *|null} [runInCallerFlow] - Runs the call's reactions (the after and
+ *   error hooks) in the caller's flow, as they ran before the hand-out was deferred (#726); null runs them
+ *   where the thenable's own code left the flow.
+ * @returns {object|undefined} The view, or undefined when `onUnviewable` was called.
+ * @public
+ */
+export function deferThenableHandout(thenable, onFulfilled, onRejected, onUnviewable, runAs = null, runInCallerFlow = null) {
+	const inLeafFlow = runAs ?? ((fn) => fn());
+	const inCallerFlow = runInCallerFlow ?? ((fn) => fn());
+	const descriptor = Reflect.getOwnPropertyDescriptor(thenable, "then");
+	if (descriptor !== undefined && !descriptor.configurable && (!("value" in descriptor) || !descriptor.writable)) {
+		onUnviewable();
+		return undefined;
+	}
+
+	/**
+	 * React to the thenable's own `then`, once, the way `await` would: the first settlement wins, a later
+	 * call or a throw after one is ignored, and the reactions' outcome settles what the caller awaits. The
+	 * read of `then` and its invocation run as the leaf's module when `runAs` says so — the code the leaf
+	 * handed back runs as that module at the await, as it does inside the call (#599) — and the reactions
+	 * its `then` calls run back in the caller's flow, as they did before the deferral (#726).
+	 * @param {object} target - The thenable the view fronts.
+	 * @param {function} resolve - Settles what the caller awaits.
+	 * @param {function} reject - Rejects what the caller awaits.
+	 * @returns {*} What the thenable's own `then` returned.
+	 * @private
+	 */
+	const runReaction = (target, resolve, reject) => {
+		let settled = false;
+		let rawThen;
+		try {
+			rawThen = Reflect.get(target, "then", target);
+		} catch (error) {
+			reject(inCallerFlow(() => onRejected(error)));
+			return;
+		}
+		if (typeof rawThen !== "function") {
+			resolve(target);
+			return;
+		}
+		const settle = (reaction) => (value) => {
+			if (settled) return;
+			settled = true;
+			try {
+				resolve(inCallerFlow(() => reaction(value)));
+			} catch (error) {
+				reject(error);
+			}
+		};
+		try {
+			return FunctionMethods.call(rawThen, target, settle(onFulfilled), settle(onRejected));
+		} catch (error) {
+			// A throw from `then` after it settled is ignored, as `await` ignores it.
+			if (settled) return;
+			settled = true;
+			try {
+				resolve(inCallerFlow(() => onRejected(error)));
+			} catch (mapped) {
+				reject(mapped);
+			}
+		}
+	};
+	const react = (target, resolve, reject) => inLeafFlow(() => runReaction(target, resolve, reject));
+
+	const bound = new Map();
+	const view = markSlothletProxy(
+		new NativeProxy(thenable, {
+			get(target, key) {
+				if (key === "then") {
+					return (resolve, reject) => react(target, resolve, reject);
+				}
+				const value = Reflect.get(target, key, target);
+				if (typeof value !== "function") return value;
+				if (!MapMethods.has(bound, key)) MapMethods.set(bound, key, FunctionMethods.bind(value, target));
+				return MapMethods.get(bound, key);
+			}
+		})
+	);
+	WeakSetMethods.add(DEFERRED_HANDOUTS, view);
+	return view;
 }
 
 /**
