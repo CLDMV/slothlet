@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-17T23:44:52-08:00 (1797579892)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2434,7 +2434,32 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 						internal.repointedAt !== (wrapper.____slothlet._liveEpoch ?? 0)
 					)
 						throw error;
-					if (internal.invalid !== true) wrapper.___invalidate();
+					if (internal.invalid !== true) {
+						// What the removal took off the tree is in the api manager's operation history. A node the removal
+						// named itself is the removed node, as eager's is: invalidated, answering as the node it was left
+						// (#1302). One the removal took with a folder above it is a kept node, as eager's kept node is
+						// after the same remove (#726): marked removed, its members keep answering as plain JavaScript —
+						// invalidation would wipe them, and a runtime write the node held went with it, so lazy lost a
+						// call eager answered (#1528).
+						const nodePath = String(internal.apiPath ?? "");
+						const history = wrapper.____slothlet.handlers?.apiManager?.state?.operationHistory;
+						let ownGone = false;
+						let folderGone = false;
+						for (let ofIndex = 0, ofList = history ?? []; ofIndex < ofList.length; ofIndex++) {
+							const operation = ofList[ofIndex];
+							if (operation?.type !== "remove" || typeof operation.apiPath !== "string") continue;
+							if (operation.apiPath === nodePath) {
+								ownGone = true;
+								break;
+							}
+							if (StringMethods.startsWith(nodePath, `${operation.apiPath}.`)) folderGone = true;
+						}
+						if (!ownGone && folderGone && internal.state?.materialized === true) {
+							internal.removed = true;
+						} else {
+							wrapper.___invalidate();
+						}
+					}
 					return FunctionMethods.call(original, handler, a, b, c, d);
 				}
 				if (reads && live === undefined) live = restartMissingChain(wrapper, propChain);
