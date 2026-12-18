@@ -3301,6 +3301,22 @@ function namedFunction(fn) {
  * @returns {object} The per-reader view.
  * @private
  */
+
+/**
+ * Whether a member of a node answers through an accessor: one the wrapper adopted (its own descriptor holds the
+ * getter), or one its impl holds or inherits that adoption did not put on the wrapper. Nothing of the impl runs to
+ * decide it, as finding an accessor by descriptors alone does (#597).
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {boolean} True when the member answers through an accessor.
+ * @private
+ */
+function answersByAccessor(wrapper, prop) {
+	const own = Reflect.getOwnPropertyDescriptor(wrapper, prop);
+	if (own && typeof own.get === "function") return true;
+	return typeof wrapper.___implAccessor === "function" && wrapper.___implAccessor(prop) !== null;
+}
+
 function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	// One ceiling per set of calls, without the reader's own: the cache key below.
 	ceiling = Reflect.apply(combineCeilings, undefined, identityCeilings({ currentWrapper: capturedCaller, ceiling }));
@@ -3474,6 +3490,22 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			const context = inner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null;
 			enforceRead(inner, prop, value, { currentWrapper: capturedCaller, ceiling, context });
 			if (value === resolved) return resolved;
+		}
+		// An accessor's answer that is no terminal value — a plain object, array or function a getter returned — is
+		// gated at the accessor's own path the way a terminal answer is (#1469): the raw answer is no node, so without
+		// the gate a rule on the getter's path protects nothing of what the getter returns, while a rule on a data
+		// member's path protects the object stored there, which is a node at that path. A terminal answer (a primitive,
+		// a built-in data object, an error) is already gated above, and an answer that is itself a node is gated as the
+		// node is, so only a raw would-be-node answer reaches here.
+		if (
+			isMember &&
+			resolved !== undefined &&
+			!isTerminalData(resolved) &&
+			resolveWrapper(resolved) === null &&
+			answersByAccessor(inner, prop)
+		) {
+			const context = inner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null;
+			enforceRead(inner, prop, resolved, { currentWrapper: capturedCaller, ceiling, context }, null, null, true);
 		}
 		// The node's `toJSON` serializes as the module that kept the node, through this view, wherever it is called.
 		const serialize = typeof resolved === "function" ? WeakMapMethods.get(SERIALIZERS, resolved) : undefined;
