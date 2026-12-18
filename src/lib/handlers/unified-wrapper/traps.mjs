@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T18:03:27-08:00 (1797127407)
+ *	@Last modified time: 2026-12-18T00:23:28-08:00 (1797582208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -132,6 +132,7 @@ let reservedKeysOwn,
 	NO_STORED_VALUE,
 	placingTrap,
 	assertOwnedWrite,
+	assertNodeSetterWrite,
 	rulesShared,
 	runShared,
 	takeRunWrite,
@@ -1136,6 +1137,9 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	if (own !== undefined && !("value" in own)) {
 		if (typeof own.set !== "function") return false;
 		assertOwnedWrite(wrapper, prop);
+		// The setter runs with the receiver as `this`, whose write no trap of the node's sees: held to the node's
+		// own standing as well (#1516).
+		assertNodeSetterWrite(wrapper, prop);
 		FunctionMethods.call(own.set, receiver, value);
 		return true;
 	}
@@ -1149,6 +1153,9 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	if (accessor && accessor.proxy !== true) {
 		if (typeof accessor.descriptor.set !== "function") return false;
 		assertOwnedWrite(wrapper, prop);
+		// The setter runs with the receiver as `this`, whose write no trap of the node's sees: held to the node's
+		// own standing as well (#1516).
+		assertNodeSetterWrite(wrapper, prop);
 		wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
 		return true;
 	}
@@ -1647,6 +1654,7 @@ export function TrapsLayer(Base) {
 					rulesShared = methods.rules.rulesShared;
 					arrayKeyHolder = methods.rules.arrayKeyHolder;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
+					assertNodeSetterWrite = methods.rules.assertNodeSetterWrite;
 					bindCapturedIdentity = methods.rules.bindCapturedIdentity;
 					canDefine = methods.rules.canDefine;
 					enforceCodeMember = methods.rules.enforceCodeMember;
