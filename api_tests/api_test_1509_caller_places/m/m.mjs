@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T04:01:45-08:00 (1797595305)
+ *	@Last modified time: 2026-12-18T04:42:17-08:00 (1797597737)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,3 +41,8 @@ export const direct = async () => self.t.get();
 export const runInside = async () => self.slothlet.context.run({}, () => self.t.get());
 /** Hands the rest of the chain into a run it opens. */
 export const chainRun = async () => self.slothlet.context.run({}, () => self.m.l2());
+/** Writes a namespace only the caller's run holds, and passes its view as caller code down the chain. */
+export const chainNs = async () => {
+	self.extra = { hold: 1 };
+	return self.m.l2(self.extra);
+};

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T04:01:45-08:00 (1797595305)
+ *	@Last modified time: 2026-12-18T04:42:17-08:00 (1797597737)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,6 +34,10 @@
  *   the `m.l4` deny, refused under the `m.**` deny, in every place. Under the `m.l5` deny the module is loaded by the
  *   refused chain drive first: the same answer holds once the module is loaded, in every place. (A lazy/live instance's
  *   materializing first call answers 42 there — its own defect, reported with #1509, not covered here.)
+ * - A namespace only the caller's run wrote (`m.chainNs` writes `self.extra` and hands the run's view of it on as
+ *   caller code) is slothlet's own stand-in as well: allowed under the `m.l4` deny, refused under the `m.l5` deny, in
+ *   every place. The written one only exists inside the run that wrote it, so each place opens its own instance;
+ *   outside, the same shape writes a real namespace and answers the same.
  *
  * Fixture `api_test_1509_caller_places` (`m` chain module, `t` target, `g` callback holder). Rules: a broad
  * `** -> **` allow with one deny on top; default policy allow. Expected values come from the rule as the issue
@@ -126,6 +130,21 @@ describe.each(MODES)("Permissions > caller places > $name (#1509)", ({ mode, run
 		await open({ mode, runtime, caller: "m.**" });
 		await drive(api, "l1", "outside");
 		for (const place of PLACES) expect(await drive(api, "chainRun", place), place).toBe(DENIED);
+	});
+
+	it("a run-written namespace's view handed down the chain counts as no more than the node", async () => {
+		for (const place of PLACES) {
+			await open({ mode, runtime, caller: "m.l4" });
+			expect(await drive(api, "chainNs", place), place).toBe(42);
+			await api.shutdown();
+			api = null;
+		}
+		for (const place of PLACES) {
+			await open({ mode, runtime, caller: "m.l5" });
+			expect(await drive(api, "chainNs", place), place).toBe(DENIED);
+			await api.shutdown();
+			api = null;
+		}
 	});
 
 	it("a single leaf is refused on its own deny in every place", async () => {
