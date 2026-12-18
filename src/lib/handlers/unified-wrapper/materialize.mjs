@@ -1213,9 +1213,22 @@ export function MaterializeLayer(Base) {
 					const extractFullImpl_layer = copyForComposition(impl, {
 						addsMembers: Arrays.isArray(impl) && extractFullImpl_hasMembers
 					});
+					// A member the wrapper holds of its own is the node's state — a write or definition made through
+					// the node — and a read of the node answers it before the value under it. Over a layer that only
+					// forwards the value's members (a module's own Proxy), the value's descriptor for the same key must
+					// not take its place in the serialization (#1554): the copy is held the member the node answers.
+					// An array keeps the older rule: a wrapper-own key beside its elements is a cache the copy already
+					// answers, not a member of the node's own.
+					const extractFullImpl_layerHeld = Arrays.isArray(impl) ? null : setFrom(layerHeldKeys(extractFullImpl_layer));
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
-						if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key) || Reflect.getOwnPropertyDescriptor(extractFullImpl_layer, key)) continue;
+						if (
+							SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key) ||
+							(extractFullImpl_layerHeld !== null
+								? SetMethods.has(extractFullImpl_layerHeld, key)
+								: Reflect.getOwnPropertyDescriptor(extractFullImpl_layer, key))
+						)
+							continue;
 						const extractFullImpl_layerChildW = resolveWrapper(wrapper[key]);
 						holdMember(
 							extractFullImpl_layer,
