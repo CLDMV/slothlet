@@ -1225,7 +1225,8 @@ export function MaterializeLayer(Base) {
 							MapMethods.has(adopted, key) &&
 							descriptor !== undefined &&
 							"value" in descriptor &&
-							descriptor.value === MapMethods.get(adopted, key)
+							descriptor.value === MapMethods.get(adopted, key) &&
+							resolveWrapper(descriptor.value)?.____slothletInternal?.mountedOver !== true
 						);
 					})
 				)
