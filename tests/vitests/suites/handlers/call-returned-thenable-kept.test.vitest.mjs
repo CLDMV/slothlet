@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T07:14:41-08:00 (1797606881)
+ *	@Last modified time: 2026-12-18T22:37:29-08:00 (1797662249)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -118,4 +118,93 @@ describe.each(getMatrixConfigs({}))("call-returned thenable kept (#1369): Config
 		await load();
 		expect(await api.async.leaf(3)).toBe(3);
 	});
+
+	it("a method that returns the object chains on the hand-out itself, as plain JS does", async () => {
+		await load();
+		const r = api.q.own();
+		expect(r.where()).toBe(r);
+	});
+
+	it("the constructor is handed on unbound, so its name is the class's", async () => {
+		await load();
+		const r = api.q.klass();
+		expect(r.constructor.name).toBe("B");
+	});
+
+	it("repeated calls handing the same thenable hand back the same view", async () => {
+		await load();
+		await api.thief.getThen();
+		expect(api.thief.getThen()).toBe(api.thief.getThen());
+	});
 });
+
+describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
+	"call-returned thenable kept with hooks (#1369): Config: $name",
+	({ config }) => {
+		let api;
+
+		afterEach(async () => {
+			if (api) await api.shutdown();
+			api = null;
+		});
+
+		/**
+		 * Load the fixture api.
+		 * @returns {Promise<object>} The composed api.
+		 */
+		async function load() {
+			api = await slothlet({ ...config, base: FIXTURE, silent: true });
+			return api;
+		}
+
+		it("a before hook fires once, during the call", async () => {
+			await load();
+			const fired = [];
+			api.slothlet.hook.on("q.own:before", () => fired.push("before"));
+			const r = api.q.own();
+			expect(fired).toEqual(["before"]);
+			expect(await r).toBe(1);
+			expect(fired).toEqual(["before"]);
+		});
+
+		it("an after hook fires once, at the await, with the settled value", async () => {
+			await load();
+			const fired = [];
+			api.slothlet.hook.on("q.own:after", ({ result }) => fired.push(result));
+			const r = api.q.own();
+			expect(fired).toEqual([]);
+			expect(await r).toBe(1);
+			expect(fired).toEqual([1]);
+		});
+
+		it("an always hook fires once, at the await", async () => {
+			await load();
+			const fired = [];
+			api.slothlet.hook.on("q.own:always", () => fired.push("always"));
+			const r = api.q.own();
+			expect(fired).toEqual([]);
+			expect(await r).toBe(1);
+			expect(fired).toEqual(["always"]);
+		});
+
+		it("a result nobody awaits fires neither its after nor its always hooks", async () => {
+			await load();
+			const fired = [];
+			api.slothlet.hook.on("q.own:after", () => fired.push("after"));
+			api.slothlet.hook.on("q.own:always", () => fired.push("always"));
+			api.q.own();
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			expect(fired).toEqual([]);
+		});
+
+		it("awaiting a chained hand-out runs its always hook once", async () => {
+			await load();
+			const fired = [];
+			api.slothlet.hook.on("thief.chain:always", () => fired.push("always"));
+			expect(await api.thief.chain().where()).toBe("chained");
+			expect(fired).toEqual(["always"]);
+		});
+
+		it.todo("an around hook keeps the immediate reaction: the call hands back a Promise, as today (#1369 — the design sits with the user)");
+	}
+);

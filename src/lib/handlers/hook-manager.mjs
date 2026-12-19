@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T10:02:12-08:00 (1797616932)
+ *	@Last modified time: 2026-12-18T22:37:28-08:00 (1797662248)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -206,6 +206,14 @@ export function settleThenable(thenable, onFulfilled, onRejected, then) {
 const DEFERRED_HANDOUTS = new WeakSet();
 
 /**
+ * The views handed out so far, keyed by the thenable each fronts: one view per thenable, so a later
+ * hand-out of the same object hands the same view back, as the object itself would be.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const DEFERRED_VIEWS = new WeakMap();
+
+/**
  * Whether a value is one of the deferred hand-outs ({@link deferThenableHandout}): membership in a WeakSet,
  * so no code of the value's runs. The queued call's settlement reads it: a caller who contracted a promise
  * is reacted to as before, so the hand-out is never resolved into that promise, whose adoption would run
@@ -242,7 +250,10 @@ export function isThenableShape(value) {
  * What a synchronous call hands back for a hand-written thenable its target returned (#1369): a view of the
  * thenable whose members are the thenable's own (methods bound to it, once each, so private fields still
  * resolve), and whose `then` — the one `await` calls — reacts to the thenable's own `then` at that moment,
- * settling with what the call's reactions make of it.
+ * settling with what the call's reactions make of it. The view is one per thenable: a later hand-out of the
+ * same object hands the same view back, as the object itself would be. The constructor is handed on unbound,
+ * as plain JavaScript reads it, and a method that returns the object itself hands back the view, as plain
+ * JavaScript chains on it.
  *
  * The view is a Proxy, so a `then` that is a getter is read at the await, and members the object changes
  * after the hand-out are read live. What the thenable's own `then` returns is handed back to whoever called
@@ -264,6 +275,8 @@ export function isThenableShape(value) {
  * @public
  */
 export function deferThenableHandout(thenable, onFulfilled, onRejected, onUnviewable, runAs = null, runInCallerFlow = null) {
+	const handed = WeakMapMethods.get(DEFERRED_VIEWS, thenable);
+	if (handed !== undefined) return handed;
 	const inLeafFlow = runAs ?? ((fn) => fn());
 	const inCallerFlow = runInCallerFlow ?? ((fn) => fn());
 	const descriptor = Reflect.getOwnPropertyDescriptor(thenable, "then");
@@ -330,12 +343,26 @@ export function deferThenableHandout(thenable, onFulfilled, onRejected, onUnview
 				}
 				const value = Reflect.get(target, key, target);
 				if (typeof value !== "function") return value;
-				if (!MapMethods.has(bound, key)) MapMethods.set(bound, key, FunctionMethods.bind(value, target));
+				// The constructor is handed on as it is: binding it would rename it ("bound B"), where plain
+				// JavaScript reads the class's own name.
+				if (key === "constructor") return value;
+				if (!MapMethods.has(bound, key)) {
+					const boundFn = FunctionMethods.bind(value, target);
+					const handed = (...args) => {
+						const out = FunctionMethods.apply(boundFn, undefined, args);
+						// A method that returns the object itself chains on the view, as plain JavaScript
+						// chains on the object.
+						return out === target ? view : out;
+					};
+					Reflect.defineProperty(handed, "name", { __proto__: null, value: boundFn.name });
+					MapMethods.set(bound, key, handed);
+				}
 				return MapMethods.get(bound, key);
 			}
 		})
 	);
 	WeakSetMethods.add(DEFERRED_HANDOUTS, view);
+	WeakMapMethods.set(DEFERRED_VIEWS, thenable, view);
 	return view;
 }
 

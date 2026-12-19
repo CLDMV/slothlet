@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T07:49:01-08:00 (1797608941)
+ *	@Last modified time: 2026-12-18T22:37:29-08:00 (1797662249)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -122,4 +122,37 @@ export function never() {
  */
 export function native(value) {
 	return Promise.resolve(value);
+}
+
+/**
+ * A thenable built as a class instance, so `constructor` is a real class with a name of its own (#1369).
+ * @returns {B} The instance.
+ * @public
+ * @example
+ * api.q.klass().constructor.name; // "B"
+ */
+export function klass() {
+	return new B();
+}
+
+/**
+ * The class `q.klass` instantiates: `where` chains, `then` settles the class's name.
+ * @private
+ */
+class B {
+	/**
+	 * Chain, returning the instance, as the builder does.
+	 * @returns {B} The instance.
+	 */
+	where() {
+		return this;
+	}
+
+	/**
+	 * Settle with the class's name.
+	 * @param {Function} resolve - Fulfilment callback.
+	 */
+	then(resolve) {
+		resolve("B");
+	}
 }
