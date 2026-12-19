@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-12-19T01:25:56-08:00 (1797672356)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,12 +51,10 @@ const answer = async (change) => {
  * | --------------------------------- | ------------------- | ------ | ---------------------------- | ------------------------------ | --------------------------------------- |
  * | w, plug, wsub (api structure)     | eager; lazy, loaded | host   | API_STRUCTURE_CLOSE_REFUSED  | nothing to load                | open, callable                          |
  * | w, plug, wsub (api structure)     | eager; lazy, loaded | module | API_STRUCTURE_CLOSE_REFUSED  | nothing to load                | open, callable                          |
- * | w, plug, wsub (api structure)     | lazy, not loaded    | host   | LAZY_WRITE_REFUSED           | loads                          | open, callable                          |
- * | w, plug, wsub (api structure)     | lazy, not loaded    | module | true (queued)                | rejects with LAZY_WRITE_REFUSED| open, callable                          |
+ * | w, plug, wsub (api structure)     | lazy, not loaded    | any    | API_STRUCTURE_CLOSE_REFUSED  | nothing to load                | open, callable                          |
  * | late (mounted under, then closed) | any                 | any    | API_STRUCTURE_CLOSE_REFUSED  | nothing to load                | open, callable, `ext` listed            |
  * | solo (one function)               | eager; lazy, loaded | any    | closed (node / true)         | nothing to load                | closed: a new member refused, callable  |
- * | solo (one function)               | lazy, not loaded    | host   | the function (queued)        | applies it                     | closed: a new member refused, callable  |
- * | solo (one function)               | lazy, not loaded    | module | true (queued)                | applies it                     | closed: a new member refused, callable  |
+ * | solo (one function)               | lazy, not loaded    | any    | API_STRUCTURE_CLOSE_REFUSED  | nothing to load                | open, callable                          |
  */
 
 describe.each(CONFIGS)("a folder that is a function ($mode, $runtime)", ({ mode, runtime }) => {
@@ -81,16 +79,12 @@ describe.each(CONFIGS)("a folder that is a function ($mode, $runtime)", ({ mode,
 
 			it.each(["w", "plug", "wsub"].flatMap((name) => who.map(([label, close]) => [name, label, close])))(
 				"folder %s, closed by %s: a function folder with another file, an addapi file or a subfolder is api structure, and the closing is refused",
-				async (name, who, close) => {
+				async (name, _who, close) => {
 					await load();
 					if (loaded) await api.ns[name]();
 					const seen = await close(`ns.${name}`);
-					if (!loaded && mode === "lazy") {
-						// Before the load (the one row of the table below that differs): the host's closing is refused at the call with
-						// LAZY_WRITE_REFUSED; a module's is accepted as queued (it answers true) and the load rejects with LAZY_WRITE_REFUSED.
-						expect(seen).toBe(who === "the host" ? "LAZY_WRITE_REFUSED" : true);
-						if (who === "a module") await expect(Promise.resolve(api.ns[name])).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
-					} else expect(seen).toBe(REFUSED);
+					// The layout names the folder, so the closing is refused at the call, before the load as after it.
+					expect(seen).toBe(REFUSED);
 					expect(Object.isExtensible(api.ns[name])).toBe(true);
 					expect(await api.ns[name]()).toBe(name);
 				}
@@ -110,22 +104,27 @@ describe.each(CONFIGS)("a folder that is a function ($mode, $runtime)", ({ mode,
 				}
 			);
 
-			it.each(who)("%s: a folder holding only solo.mjs is that function, which closes", async (who, close) => {
-				await load();
-				if (loaded) await api.ns.solo();
-				const seen = await close("ns.solo");
-				if (!loaded && mode === "lazy") {
-					// Before the load the node is not known to be data: the closing is accepted as queued (the host gets the function
-					// back, a module true), and the load applies it to the function it turns out to be.
-					expect(who === "the host" ? typeof seen : seen).toBe(who === "the host" ? "function" : true);
-					await api.ns.solo;
-				} else expect(seen).not.toBe(REFUSED);
-				// The function is closed as a plain function is: a new member is refused and the call works.
-				expect(Object.isExtensible(api.ns.solo)).toBe(false);
-				expect(Reflect.set(api.ns.solo, "extra", 1)).toBe(false);
-				expect(Object.keys(api.ns.solo)).not.toContain("extra");
-				expect(await api.ns.solo()).toBe("solo");
-			});
+			it.each(who)(
+				"%s: a folder holding only solo.mjs is that function, whose closing is refused before the load and taken once it has loaded",
+				async (who, close) => {
+					await load();
+					if (loaded) await api.ns.solo();
+					const seen = await close("ns.solo");
+					if (!loaded && mode === "lazy") {
+						// Before the load the layout names the folder and cannot yet know the node is the function: the closing is
+						// refused at the call, and the node is then open.
+						expect(seen).toBe(REFUSED);
+						expect(Object.isExtensible(api.ns.solo)).toBe(true);
+					} else {
+						// The function is closed as a plain function is: a new member is refused and the call works.
+						expect(seen).not.toBe(REFUSED);
+						expect(Object.isExtensible(api.ns.solo)).toBe(false);
+						expect(Reflect.set(api.ns.solo, "extra", 1)).toBe(false);
+						expect(Object.keys(api.ns.solo)).not.toContain("extra");
+					}
+					expect(await api.ns.solo()).toBe("solo");
+				}
+			);
 		});
 	});
 });

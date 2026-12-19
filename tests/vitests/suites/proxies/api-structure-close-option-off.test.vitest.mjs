@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T13:56:46-08:00 (1797199006)
+ *	@Last modified time: 2026-12-19T01:25:57-08:00 (1797672357)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -285,7 +285,10 @@ const ACCESSOR_NODES = {
 
 /** The data nodes the shape checks cover: how to reach each on the api, and the same value in plain JavaScript. */
 const SHAPE_NODES = {
-	member: { node: (api) => api.folder.alpha, plain: async () => (await twinOf(SHAPE_FIXTURE, "folder/alpha.mjs")).alpha },
+	// `mates.pair` is the function one of a file's exports holds among others: data of that member, so it closes as
+	// plain JavaScript closes it. (`folder/alpha.mjs` and `folder/beta.mjs` are self-named files, whose own function
+	// is api structure and is refused with the option off.)
+	member: { node: (api) => api.mates.pair, plain: async () => (await twinOf(SHAPE_FIXTURE, "mates.mjs")).pair },
 	valued: { node: (api) => api.valued, plain: async () => (await twinOf(SHAPE_FIXTURE, "valued/valued.mjs")).default },
 	inst: { node: (api) => api.inst, plain: async () => (await twinOf(SHAPE_FIXTURE, "inst.mjs")).default },
 	kept: { node: (api) => api.shapes.kept, plain: async () => (await twinOf(SHAPE_FIXTURE, "shapes.mjs")).kept },
@@ -318,7 +321,7 @@ const buildShape = async () => {
 	const api = await slothlet({ base: SHAPE_FIXTURE, silent: true, mode: "eager", runtime: "async" });
 	apis.push(api);
 	await api.folder;
-	await api.folder.alpha;
+	await api.mates.pair;
 	await api.valued;
 	await api.inst;
 	await api.shapes;

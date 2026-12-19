@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T22:59:20-08:00 (1797317960)
+ *	@Last modified time: 2026-12-19T01:25:58-08:00 (1797672358)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,10 +20,11 @@
  * all refused, in a full isolation as in a partial one, and a definition that would fix a member on it is refused too.
  * What the node turns out to be does not decide the answer. A file node below an unloaded folder is structure to the run
  * the same way, whatever it exports, and a file an `api.add()` mounts below an unloaded folder of its own is refused too
- * — a node nothing has loaded counts as structure until its first load records what it is (the await-first rule). A close
- * BELOW an unloaded folder is the instance's to judge, not the run's: through a partial view or a reference kept from
- * before the run the stand-in queues it (what is below is not known yet) and the load refuses it, reports it, and leaves
- * the node open, as the lazy-queued suite pins for a close made outside a run. A node that has loaded answers as what its
+ * — a node nothing has loaded counts as structure until its first load records what it is (the await-first rule). A
+ * close BELOW an unloaded folder is refused at the call too when the layout names the path: through a partial view or a
+ * reference kept from before the run the stand-in refuses it as the instance does, and the node stays open. A member of
+ * what a file exports is the one closing that stays queued for the load, where the load refuses it, reports it, and
+ * leaves the node open. A node that has loaded answers as what its
  * load found, after a reload too: a self-named function leaf and a member of a file's exports close on the run's copy, as
  * they do in eager, where the load is done at boot. Data below an unloaded file is not structure to a run at all, whatever
  * the file turns out to hold: in a full isolation the run's own copy of it takes the close or the fixed definition, and
@@ -97,10 +98,9 @@ describe.each(RUNTIMES)("closing an unloaded lazy node through a run ($runtime)"
 		expect(Object.isExtensible(api.top)).toBe(true);
 	});
 
-	// The nested folder's close is not the run's to decide: it reaches the instance, whose stand-in queues it (what is
-	// below is not known yet), and the load judges it where it lands — refused, reported, the node left open — as the
-	// lazy-queued suite pins for a close made outside a run.
-	it("a close below an unloaded folder in a partial isolation is queued: the load refuses it, reports it, and the node stays open", async () => {
+	// The nested folder's close is refused at the call too: the layout names the path, so it is not the load's to
+	// judge, through a partial view as outside one, and the node stays open.
+	it("a close below an unloaded folder in a partial isolation is refused at once, and the node stays open", async () => {
 		await load();
 		const seen = await api.slothlet.context.scope({
 			context: {},
@@ -108,14 +108,8 @@ describe.each(RUNTIMES)("closing an unloaded lazy node through a run ($runtime)"
 			self: true,
 			fn: (view) => answer(() => Object.freeze(view.top.mid))
 		});
-		expect(seen).toBe("ok");
-		// The load is the event the queued close is judged on: loading the chain through the callable leaf applies it, and
-		// whoever awaits through the load gets the refusal, as the lazy-queued suite pins.
-		await expect(api.top.mid.deep).rejects.toMatchObject({
-			code: "LAZY_WRITE_REFUSED",
-			cause: expect.objectContaining({ code: REFUSED })
-		});
-		expect(api.slothlet.warnings.get().some((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED")).toBe(true);
+		expect(seen).toBe(REFUSED);
+		await api.top.mid;
 		const node = api.top.mid;
 		expect([Object.isExtensible(node), Object.isSealed(node), Object.isFrozen(node)]).toEqual([true, false, false]);
 		node.mine = 1;
@@ -139,19 +133,13 @@ describe.each(RUNTIMES)("closing an unloaded lazy node through a run ($runtime)"
 	});
 
 	// A reference to the unloaded folder itself held from before the run: the nested close through it reaches the
-	// instance's stand-in below the folder, which queues it; the load refuses it and reports it, and the node stays open.
-	it("a closing of a nested folder through a reference kept from before the run is queued, and the load refuses it", async () => {
+	// instance's stand-in below the folder, and the layout names the path, so the closing is refused at the call.
+	it("a closing of a nested folder through a reference kept from before the run is refused at once", async () => {
 		await load();
 		const held = api.top;
 		const seen = await api.slothlet.context.run({}, () => answer(() => Object.freeze(held.mid)));
-		expect(seen).toBe("ok");
-		// The load is the event the queued close is judged on: loading the chain through the callable leaf applies it, and
-		// whoever awaits through the load gets the refusal, as the lazy-queued suite pins.
-		await expect(api.top.mid.deep).rejects.toMatchObject({
-			code: "LAZY_WRITE_REFUSED",
-			cause: expect.objectContaining({ code: REFUSED })
-		});
-		expect(api.slothlet.warnings.get().some((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED")).toBe(true);
+		expect(seen).toBe(REFUSED);
+		await api.top.mid;
 		const node = api.top.mid;
 		expect([Object.isExtensible(node), Object.isSealed(node), Object.isFrozen(node)]).toEqual([true, false, false]);
 		node.mine = 1;
@@ -264,9 +252,9 @@ describe.each(RUNTIMES)("closing an unloaded lazy node through a run ($runtime)"
 
 	// A node that has loaded answers as what its load found: the run's copy of it closes as that, and a reload putting
 	// it back to unloaded does not take that away — the load recorded what the node turned out to be (a self-named
-	// function leaf, which closes as a function does), and a member of a file's exports is data, never the tree's own
-	// to refuse. The loads come first: the await-first rule.
-	it("a function leaf and a data object below a reloaded folder close on the run's copy", async () => {
+	// function leaf, which is api structure and is refused), and a member of a file's exports is data, never the
+	// tree's own to refuse. The loads come first: the await-first rule.
+	it("a self-named function leaf is refused and a data object below a reloaded folder closes on the run's copy", async () => {
 		await load();
 		await api.top.mid.deep;
 		await api.top.mid.conf.settings;
@@ -280,7 +268,7 @@ describe.each(RUNTIMES)("closing an unloaded lazy node through a run ($runtime)"
 				answer(() => Object.preventExtensions(view.top.mid.conf.settings))
 			]
 		});
-		expect(seen).toEqual(["ok", "ok"]);
+		expect(seen).toEqual([REFUSED, "ok"]);
 	});
 
 	// The await-first rule, refused side: a file node nothing has loaded is treated as structure until its first load
@@ -306,9 +294,9 @@ describe.each(RUNTIMES)("closing a loaded node through a run ($runtime, eager)",
 	});
 
 	// The await-first rule has nothing to wait for in eager: the load is done at boot, so every node answers as what it
-	// is. The function leaf the lazy run refuses while it has not loaded closes on the run's copy here, as does the
-	// data object under its file.
-	it("a function leaf and a data object under a file close on the run's copy", async () => {
+	// is. The self-named function leaf is api structure and is refused on the run's copy here, as the lazy run refuses
+	// it while it has not loaded, and the data object under its file closes.
+	it("a self-named function leaf is refused and a data object under a file closes on the run's copy", async () => {
 		api = await slothlet({ base: FIXTURE, mode: "eager", runtime, silent: true });
 		const seen = await api.slothlet.context.scope({
 			context: {},
@@ -316,6 +304,6 @@ describe.each(RUNTIMES)("closing a loaded node through a run ($runtime, eager)",
 			self: true,
 			fn: (view) => [answer(() => Object.preventExtensions(view.top.mid.deep)), answer(() => Object.preventExtensions(view.data.obj2))]
 		});
-		expect(seen).toEqual(["ok", "ok"]);
+		expect(seen).toEqual([REFUSED, "ok"]);
 	});
 });

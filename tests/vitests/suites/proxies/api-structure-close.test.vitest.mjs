@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T15:09:50-08:00 (1797116990)
+ *	@Last modified time: 2026-12-19T01:25:58-08:00 (1797672358)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -281,7 +281,7 @@ describe.each(CONFIGS)("closing api structure ($mode, $runtime)", ({ mode, runti
 
 	it.each([
 		["a folder holding only a function", "solo", true],
-		["a class that is a file's only export", "Account", true],
+		["a class that is a file's only export", "account", false],
 		["a folder that holds a function default and another file", "callable", false],
 		["a file with a default function and a named export", "named", false]
 	])("%s: closing it %s", async (_label, name, closes) => {

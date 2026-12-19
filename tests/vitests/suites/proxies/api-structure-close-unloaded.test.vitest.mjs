@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-12-19T01:25:58-08:00 (1797672358)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,13 +30,14 @@ const FIXTURE = resolve("api_tests/api_test_structure_close_unloaded");
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 const FOLDERS = [
 	{ name: "a top-level folder", path: "ns" },
-	// `below`: a node under a folder that has not loaded, so a closing the host makes on it is queued (see the lazy-mode rows).
-	{ name: "a subfolder", path: "ns.inner", below: true },
+	// The layout names every path below at boot, so a closing of it is refused at the call in lazy mode as in eager
+	// mode, whether the folder above has loaded or not.
+	{ name: "a subfolder", path: "ns.inner" },
 	// `w.mjs` (a default function) beside another file: a folder that can also be called is structure.
-	{ name: "a self-named subfolder with another file", path: "ns.w", below: true },
-	{ name: "a folder whose addapi file fills it, with another file", path: "ns.plug", below: true },
+	{ name: "a self-named subfolder with another file", path: "ns.w" },
+	{ name: "a folder whose addapi file fills it, with another file", path: "ns.plug" },
 	{ name: "a folder mounted with api.add", path: "mnt", mount: (base) => ["mnt", resolve(base, "ns/inner")] },
-	{ name: "a subfolder of a folder mounted with api.add", path: "mnt.inner", mount: (base) => ["mnt", resolve(base, "ns")], below: true }
+	{ name: "a subfolder of a folder mounted with api.add", path: "mnt.inner", mount: (base) => ["mnt", resolve(base, "ns")] }
 ];
 const DELETIONS = [["name"], ["length"], ["name", "length"]];
 const CLOSINGS = ["freeze", "seal", "preventExtensions"];
@@ -111,18 +112,13 @@ describe.each(CONFIGS)("closing a folder that has not loaded ($mode, $runtime)",
 							} catch (error) {
 								refused = error.code;
 							}
-							// A closing the host makes on a node under a folder that has not loaded is queued in lazy mode: the load refuses
-							// it with LAZY_WRITE_REFUSED and a warning, and the node is then open. That is the one case where nothing is
-							// refused at the call.
-							const queued = mode === "lazy" && folder.below && !hostDeletes && refused === undefined;
-							if (queued) {
-								await expect(Promise.resolve(node)).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
-								expect(api.slothlet.warnings.get().some((warning) => warning.code === "WARNING_LAZY_WRITE_REFUSED")).toBe(true);
-							} else {
-								expect(refused).toBe("API_STRUCTURE_CLOSE_REFUSED");
-								expect(stateOf(node)).toEqual(OPEN);
-								await node;
-							}
+							// A closing the host makes on a node under a folder that has not loaded is refused at the call, in lazy
+							// mode as in eager mode: every node this suite closes is one the layout names (a folder, or a file
+							// node the scan named). The one closing that stays queued for the load to judge is a path below a file
+							// node — a member of what a file exports — and no row here closes one.
+							expect(refused).toBe("API_STRUCTURE_CLOSE_REFUSED");
+							expect(stateOf(node)).toEqual(OPEN);
+							await node;
 							const loaded = at(api, folder.path);
 							expect(stateOf(loaded)).toEqual(OPEN);
 							expect(await api.leaves.closer.state(folder.path)).toEqual(OPEN);
@@ -149,13 +145,8 @@ describe.each(CONFIGS)("closing a folder that has not loaded ($mode, $runtime)",
 			it("sealing a subfolder, then a write, is refused and then accepted", async () => {
 				await load(ownCopy());
 				const sub = api.ns.inner;
-				// Under a folder that has not loaded the sealing is queued in lazy mode, and the load refuses it.
-				if (mode === "lazy") {
-					Object.seal(sub);
-					await expect(Promise.resolve(sub)).rejects.toMatchObject({ code: "LAZY_WRITE_REFUSED" });
-					expect(Object.isExtensible(api.ns.inner)).toBe(true);
-					return;
-				}
+				// The layout names the subfolder, so the sealing is refused at the call in lazy mode as in eager mode, and
+				// the write after it is taken at the load.
 				expect(() => Object.seal(sub)).toThrow(expect.objectContaining({ code: "API_STRUCTURE_CLOSE_REFUSED" }));
 				sub.n = 1;
 				await sub;
