@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-18T23:29:01-08:00 (1797665341)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,6 +117,7 @@ import {
 	RECORD_OPERATION,
 	SILENT_BUILD,
 	IN_BUILD,
+	HOST_IN_RELOAD,
 	TREE_WRITE,
 	untrackRunStores,
 	whenIdle,
@@ -4049,6 +4050,17 @@ class Slothlet {
 	}
 
 	/**
+	 * [HOST_IN_RELOAD] - Whether a full reload is building its new copy and the calling code is not one of its builds.
+	 * @returns {boolean} True for such code.
+	 * @internal
+	 */
+	[HOST_IN_RELOAD]() {
+		return (
+			this.#reloadWindow !== null && !this.#reloadWindow.closed && markOf(this, BUILD_MARK) !== this.#reloadWindow.mark && !this[IN_BUILD]()
+		);
+	}
+
+	/**
 	 * [COPY_SOURCE_URL] - What a build for a run tells the loader (see {@link Slothlet#buildCopy}): for a copy, the
 	 * loader of the copied tree, whose URLs and CommonJS namespaces the copy takes so it uses the very modules the copied
 	 * tree uses; for a run's own reload or restart, the stamp that has every file read again; null otherwise. With no
@@ -4300,12 +4312,13 @@ class Slothlet {
 	 * What was written at runtime onto the nodes of a tree's root, by the root's keys, for a reload to keep (#707): see
 	 * `treeWrites` in `handlers/unified-wrapper/root`.
 	 * @param {object|Function|null} root - The tree's root.
+	 * @param {boolean} [rootOnly] - Read only the members written onto and deleted from the root itself.
 	 * @returns {{nodes: Map<string, object>, root: Array<Array<*>>}} The writes into the root's nodes, by key, and the
 	 *   members written onto the root itself.
 	 * @private
 	 */
-	#runtimeWritesOf(root) {
-		return treeWrites(root);
+	#runtimeWritesOf(root, rootOnly = false) {
+		return treeWrites(root, rootOnly);
 	}
 
 	/**
@@ -4381,6 +4394,8 @@ class Slothlet {
 
 		// What was written onto the tree's nodes at runtime, which the reloaded tree keeps (#707).
 		const runtimeWrites = this.#runtimeWritesOf(this.api);
+		// How much of the history was there when they were read: what is recorded after it was made while the reload ran.
+		const historyAtCapture = oldApiState?.operationHistory?.length ?? 0;
 
 		// 2. Clear CommonJS module caches to force re-import
 		await this._clearModuleCaches();
@@ -4487,6 +4502,38 @@ class Slothlet {
 
 		// What was written onto the tree's nodes at runtime goes back onto the reloaded tree's nodes at the same paths, over
 		// what the modules export there, as a reload by path keeps it (#707). Only restart() drops it.
+		// A member an add() or remove() through the api manager changed while the reload ran (#1576, #1132) is not written or deleted
+		// again: the removal is replayed above with the history, so re-applying a write would resurrect the member, and the module an
+		// add() mounted at a deleted member's key stands.
+		// The members written onto or deleted from the replaced root are read again here, so a write or delete made while the reload
+		// ran (which the root's trap noted) is carried, and the later of two writes to a member stands. Only an add() or remove()
+		// made through the api manager while it ran drops a member's write or delete: that is the framework's own write, which the
+		// trap does not note, and the module it mounted or took off is what stands.
+		const changedByOperation = new Set();
+		for (let index = historyAtCapture; index < operationHistory.length; index++) {
+			const operation = operationHistory[index];
+			if (operation.type !== "add" && operation.type !== "remove") continue;
+			// Only an operation at the root member's own key drops its write or delete; one at a path below it (a nested add()) leaves it.
+			// A removal by moduleID carries the root members its module was mounted at.
+			if (Arrays.isArray(operation.keys)) {
+				for (let at = 0; at < operation.keys.length; at++) SetMethods.add(changedByOperation, operation.keys[at]);
+			} else if (typeof operation.apiPath === "string" && splitText(operation.apiPath, ".").length === 1) {
+				SetMethods.add(changedByOperation, operation.apiPath);
+			}
+		}
+		runtimeWrites.root = filterList(
+			this.#runtimeWritesOf(replacedApi, true).root,
+			(write) => !SetMethods.has(changedByOperation, write[0])
+		);
+		// The changes made in a node are kept the same way: a member removed and added again while the reload ran is another node
+		// by the swap, so the changes made in the one that stood at the capture are not made in it.
+		for (let index = 0, list = mapEntriesToArray(runtimeWrites.nodes); index < list.length; index++) {
+			const key = list[index][0];
+			const seen = MapMethods.get(runtimeWrites.held, key);
+			const now = Reflect.getOwnPropertyDescriptor(replacedApi, key);
+			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
+				MapMethods.delete(runtimeWrites.nodes, key);
+		}
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 
