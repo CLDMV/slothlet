@@ -787,11 +787,15 @@ describe.each(setups)(
 	"a getter in a lifted-name collision reads as plain JS answers, with permissions on > $mode / $runtime",
 	({ mode, runtime }) => {
 		// The first file's `_v` is 0, the second's 1. Plain JS answers with the member the surviving getter
-		// reads as its own: the first file keeps the slot under merge (0), the second takes it under replace
-		// (1) — written out per collision mode, so a build that is refused cannot pass the row silently.
+		// reads as its own: the first file keeps the slot under merge, warn and skip (0), the second takes it
+		// under replace and merge-replace (1) — written out per collision mode, so a build that is refused
+		// cannot pass the row silently.
 		it.each([
 			["replace", 1],
-			["merge", 0]
+			["merge", 0],
+			["merge-replace", 1],
+			["warn", 0],
+			["skip", 0]
 		])("collision mode %s answers %i", async (collision, expected) => {
 			const api = await slothlet({
 				base: join(FIX, "layouts", "dup-getter"),
@@ -806,6 +810,35 @@ describe.each(setups)(
 				expect(api.h.acc.v).toBe(expected);
 			} finally {
 				await api.shutdown();
+			}
+		});
+	}
+);
+
+describe.each(setups)(
+	"a getter in a lifted-name collision reads as plain JS answers, with permissions off > $mode / $runtime",
+	({ mode, runtime }) => {
+		// The same written-out answers with the permission system off: the first file keeps the slot under
+		// merge, warn and skip (0), the second takes it under replace and merge-replace (1).
+		it.each([
+			["replace", 1],
+			["merge", 0],
+			["merge-replace", 1],
+			["warn", 0],
+			["skip", 0]
+		])("collision mode %s answers %i", async (collision, expected) => {
+			const api = await slothlet({
+				base: join(FIX, "layouts", "dup-getter"),
+				mode,
+				runtime,
+				silent: true,
+				api: { collision }
+			});
+			try {
+				await api.h;
+				expect(api.h.acc.v).toBe(expected);
+			} finally {
+				await api?.shutdown?.();
 			}
 		});
 	}

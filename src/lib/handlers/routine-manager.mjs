@@ -1150,15 +1150,23 @@ export class RoutineManager extends ComponentBase {
 			revert(path);
 		}
 
-		for (let ofIndex = 0, ofList = Objects.entries(api); ofIndex < ofList.length; ofIndex++) {
-			const ofEntry = ofList[ofIndex],
-				key = ofEntry[0],
-				value = ofEntry[1];
+		// Members by descriptor, not entries: reading a member to see what it holds runs its getter, and a
+		// getter run during the build is refused with permissions on — nobody the rules can name is reading
+		// it, so its own member read fails closed (`layouts/dup-getter`'s pair of accessors, refused when
+		// the rejected candidate's own revert walked them). The eager collision merge branch reads
+		// descriptors for the same reason (see ApiAssignment). An accessor holds no stored member of its own
+		// for the walk to revert, so it is passed by, as ownership's walk passes a getter by.
+		for (let ofIndex = 0, ofList = Objects.keys(api); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
 			const skipProps = ["___materialize", "____impl", "____slothletInternal"];
 			if (ArrayMethods.includes(skipProps, key)) {
 				continue;
 			}
-
+			// Object.entries() listed the node's own enumerable members only; the descriptor walk keeps to
+			// the same set.
+			const descriptor = Objects.getOwnPropertyDescriptor(api, key);
+			if (!descriptor?.enumerable) continue;
+			const value = descriptor.value;
 			const childPath = path ? `${path}.${key}` : key;
 			if (typeof value === "function" || (value && typeof value === "object")) {
 				revert(childPath);

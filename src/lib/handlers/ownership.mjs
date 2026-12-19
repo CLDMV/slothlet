@@ -1699,15 +1699,24 @@ export class OwnershipManager extends ComponentBase {
 		}
 
 		// Recursively revert children
-		for (let ofIndex = 0, ofList = Objects.entries(api); ofIndex < ofList.length; ofIndex++) {
-			const ofEntry = ofList[ofIndex],
-				key = ofEntry[0],
-				value = ofEntry[1];
+		// Members by descriptor, not entries: reading a member to see what it holds runs its getter, and
+		// a getter run during the build is refused with permissions on — nobody the rules can name is
+		// reading it, so its own member read fails closed (`layouts/dup-getter`'s pair of accessors,
+		// refused when the rejected candidate's own revert walked them). registerSubtree()'s walk already
+		// passes a getter by for the same reason, so an accessor — which holds no stored member of its own
+		// for the walk to revert — is passed by here too.
+		for (let ofIndex = 0, ofList = Objects.keys(api); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
 			// Skip internal properties
 			const skipProps = ["___materialize", "____impl", "____slothletInternal"];
 			if (ArrayMethods.includes(skipProps, key)) {
 				continue;
 			}
+			// Object.entries() listed the node's own enumerable members only; the descriptor walk keeps to
+			// the same set.
+			const descriptor = Objects.getOwnPropertyDescriptor(api, key);
+			if (!descriptor?.enumerable) continue;
+			const value = descriptor.value;
 
 			const childPath = path ? `${path}.${key}` : key;
 			// Primitive members included, as registerSubtree() registers them.
