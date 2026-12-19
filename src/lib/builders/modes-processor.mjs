@@ -471,7 +471,32 @@ export class ModesProcessor extends ComponentBase {
 		const copy = copyForComposition(composed, { addsMembers: true });
 		for (let ofIndex = 0, ofList = Objects.keys(moduleWrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			if (SetMethods.has(unifiedWrapperOwn.UnifiedWrapper.INTERNAL_KEYS, key) || Reflect.getOwnPropertyDescriptor(composed, key)) continue;
+			if (SetMethods.has(unifiedWrapperOwn.UnifiedWrapper.INTERNAL_KEYS, key)) continue;
+			if (Reflect.getOwnPropertyDescriptor(composed, key)) {
+				// A member the file composed keeps the members a sibling file added beside it: the value is held on a layer that
+				// carries them, as eager's merge of the sibling's namespace into the member does, so a module's own Proxy or object
+				// is not handed on alone.
+				const held = composed[key];
+				const child = resolveWrapper(moduleWrapper[key]);
+				if (child !== null && held !== null && (typeof held === "object" || typeof held === "function")) {
+					const added = filterList(
+						Objects.keys(child),
+						(name) => !isFrameworkReservedKey(name) && !SetMethods.has(unifiedWrapperOwn.UnifiedWrapper.INTERNAL_KEYS, name)
+					);
+					const extra = filterList(added, (name) => !Reflect.getOwnPropertyDescriptor(held, name));
+					if (extra.length > 0) {
+						const layered = copyForComposition(held, { addsMembers: true });
+						for (let extraIndex = 0; extraIndex < extra.length; extraIndex++) {
+							const name = extra[extraIndex];
+							const carried = this.#accessorToCarry(child, name);
+							if (carried) Objects.defineProperty(layered, name, carried);
+							else holdMember(layered, name, child[name]);
+						}
+						Reflect.defineProperty(copy, key, { __proto__: null, value: layered, writable: true, enumerable: true, configurable: true });
+					}
+				}
+				continue;
+			}
 			const accessor = this.#accessorToCarry(moduleWrapper, key);
 			if (accessor) Objects.defineProperty(copy, key, accessor);
 			else holdMember(copy, key, moduleWrapper[key]);
