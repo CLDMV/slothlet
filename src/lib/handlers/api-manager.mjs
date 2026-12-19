@@ -1807,7 +1807,11 @@ export class ApiManager extends ComponentBase {
 			for (let at = 0; at < history.length; at++) {
 				const entry = history[at];
 				if (entry?.source !== CREATED_SOURCE || typeof entry.moduleID !== "string") continue;
-				ownership.register({ moduleID: entry.moduleID, apiPath, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" });
+				// A record that holds its node weakly is kept the same way (see OwnershipManager#keepHold).
+				ownership.keepHold(
+					entry,
+					ownership.register({ moduleID: entry.moduleID, apiPath, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" })
+				);
 			}
 		}
 	}
