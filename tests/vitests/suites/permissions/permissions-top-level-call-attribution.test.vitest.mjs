@@ -335,6 +335,41 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 			expect(await api.mnt.q.w.f()).toBe(true);
 			expect(globalThis[LOG]).toEqual(["PERMISSION_DENIED:null"]);
 		});
+
+		// While the file's load waits on an `await`, the host's own call is the host's, however deep its code goes: only a
+		// call made in the load's own flow is refused past 1024 frames.
+		it("a call the host makes while the load waits is the host's, past 1024 frames too", async () => {
+			await writeRelays();
+			writeFileSync(
+				FILE,
+				[`globalThis.${HELD}.parked();`, `await globalThis.${HELD}.gate;`, `export function f() {`, `\treturn true;`, `}`, ``].join("\n")
+			);
+			let open;
+			let parked;
+			const waiting = new Promise((resolve) => (parked = resolve));
+			globalThis[HELD] = { parked, gate: new Promise((resolve) => (open = resolve)) };
+			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", rules: [] } });
+			globalThis[HOST] = api;
+			let load;
+			if (mode === "eager") load = api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			else {
+				await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+				load = api.mnt.q.w.f();
+			}
+			let answer;
+			try {
+				await waiting;
+				try {
+					answer = globalThis[RELAY].deep(1100);
+				} catch (error) {
+					answer = error?.code ?? String(error);
+				}
+			} finally {
+				open();
+				await load;
+			}
+			expect(answer).toBe("S");
+		});
 	});
 
 	describe("code the top level hands to a leaf", () => {
