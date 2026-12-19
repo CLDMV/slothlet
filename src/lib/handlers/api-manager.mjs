@@ -2192,6 +2192,8 @@ export class ApiManager extends ComponentBase {
 			});
 		}
 
+		// A node a module's own Proxy answered for, once a mount lands on it, is the mount's too: it is listed whatever the Proxy lists.
+		existingWrapper.____slothletInternal.mountedOver = true;
 		// Merge child wrappers from next to existing based on collision mode
 		// IMPORTANT: _childCache should contain PROXIES (from ___createProxy()), not raw wrappers
 		// syncWrapper's collisionMode is always "replace" in tests; the merge else-if branch (arm1) is unreachable.

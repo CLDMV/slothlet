@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T18:41:23-08:00 (1797302483)
+ *	@Last modified time: 2026-12-18T20:32:36-08:00 (1797654756)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4441,7 +4441,17 @@ export function TrapsLayer(Base) {
 								: null;
 						for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 							const key = ofList[ofIndex];
-							if (proxyAdopted !== null && MapMethods.has(proxyAdopted, key) && !SetMethods.has(proxyListed, key)) continue;
+							if (proxyAdopted !== null && MapMethods.has(proxyAdopted, key) && !SetMethods.has(proxyListed, key)) {
+								// Only while the node still holds the one recorded for the Proxy's answer; a value assigned or a mount since is its own.
+								const heldDescriptor = Reflect.getOwnPropertyDescriptor(wrapper, key);
+								if (
+									heldDescriptor !== undefined &&
+									"value" in heldDescriptor &&
+									heldDescriptor.value === MapMethods.get(proxyAdopted, key)
+								) {
+									if (resolveWrapper(heldDescriptor.value)?.____slothletInternal?.mountedOver !== true) continue;
+								}
+							}
 							// A member whose last queued change removes it is not listed (#1248); the queue holds
 							// nothing once the folder has loaded.
 							if (unlistedByQueue(key)) continue;
