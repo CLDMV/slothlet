@@ -50,7 +50,7 @@ import {
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
-import { builtinCopy, CURRENT, versionAt } from "#helpers/run-snapshot";
+import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
@@ -110,6 +110,7 @@ const {
 	selfModuleReader,
 	unwrapSelfView,
 	dataReadOptions,
+	isTerminalData,
 	releaseModuleMakers,
 	releaseReplacedSubtree,
 	dropLeafFileRefsSubtree,
@@ -1107,10 +1108,12 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Hold a write over a node to the access of every member the node holds, at any depth: each to the read gate, as
-	 * reading it would be decided (a function's too, which the read rules decide whether or not reads of data are gated). Namespaces and object members of data
-	 * are walked, not checked, as reading one is traversal. A member held as an accessor is not followed, as no read gate
-	 * runs its getter. What the walk cannot see (a lazy node not loaded yet) is taken from the ownership registry: every
-	 * recorded function or data value beneath the path. Costs nothing for a leaf.
+	 * reading it would be decided (a function's too, which the read rules decide whether or not reads of data are gated).
+	 * Namespaces and object members of data are walked, not checked, as reading one is traversal. A member held as an
+	 * accessor is not followed, as no read gate runs its getter, but the accessor itself is held to the read of it, as a
+	 * write to it is (#1472). A node holding a data value is held to the members of it the read gate gates
+	 * ({@link ApiManager#assertDataValueMembers}). What the walk cannot see (a lazy node not loaded yet) is taken from
+	 * the ownership registry: every recorded function or data value beneath the path. Costs nothing for a leaf.
 	 *
 	 * @param {string} targetPath - The node's api path.
 	 * @param {*} node - The node, as the live tree holds it.
@@ -1125,11 +1128,25 @@ export class ApiManager extends ComponentBase {
 	 */
 	#assertMembersBeneath(targetPath, node, filePath, check, inFlight = null) {
 		if (node === null || (typeof node !== "object" && typeof node !== "function")) return;
-		// A data value (a Buffer, a typed array, a Date, a Map, an instance) is read whole, as the read gate reads it: what
-		// it holds (a typed array's indices) is no member of the api, and the check of the value itself covered it.
 		if (typeof node !== "function") {
 			const nodeWrapper = resolveWrapper(node);
-			if (nodeWrapper !== null ? this.#holdsDataValue(nodeWrapper) : !Arrays.isArray(node) && !this.#isPlainObject(node)) return;
+			if (nodeWrapper !== null && this.#holdsDataValue(nodeWrapper)) {
+				// A node holding a data value (a Buffer, a typed array, a Date, a Map, an instance) is read whole as a value,
+				// but a member a class instance behind it holds is read through the node's gate and a deny names it for reads
+				// (#1472): the change takes it over, so each is held to the read of it, as a write to the member itself is. A
+				// terminal data value holds no gated member beneath it (see #assertDataValueMembers).
+				this.#assertDataValueMembers(targetPath, nodeWrapper, filePath, check);
+				return;
+			}
+			if (nodeWrapper === null && !Arrays.isArray(node) && !this.#isPlainObject(node)) {
+				// A data value held as a plain value (an instance inside an object a node holds) is read whole as a value
+				// too, and the change takes the value itself over, so it is held to the read of it (#1472). Only a member a
+				// class instance behind it holds is walked; a terminal data value's members are the language's and its own
+				// internals, and a data value nested one level down stays as it was (a known limit). A proxy is
+				// introspected by none of it: asking what it holds runs its traps, which are module code.
+				if (!util.types.isProxy(node)) this.#assertDataValueMembers(targetPath, node, filePath, check);
+				return;
+			}
 		}
 		const seen = new Set();
 		const visited = new WeakSet();
@@ -1157,8 +1174,14 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 			for (const key of setValues(keys)) {
-				const { found, value } = this.#rawMember(current, key);
-				if (!found) continue;
+				const { found, value, accessor } = this.#rawMember(current, key);
+				if (!found) {
+					// A member held as an accessor takes over no value the walk can read, but the change takes the accessor
+					// itself over: it is held to the read of it, as a write to it is (#1472). A member a proxy answers for is
+					// held by no descriptor the walk can see, as unknown here as an accessor's value is, and stays as it was.
+					if (accessor && this.#accessorHeld(holders, key, current)) check(`${path}.${key}`, currentFile, false, true);
+					continue;
+				}
 				const childPath = `${path}.${key}`;
 				SetMethods.add(seen, childPath);
 				let child = value;
@@ -1198,6 +1221,159 @@ export class ApiManager extends ComponentBase {
 			)
 				check(path, wrapper?.____slothletInternal.filePath ?? entry.filePath ?? null, false, !wrapper?.____slothletInternal.isCallable);
 		}
+	}
+
+	/**
+	 * Hold a change to a value a node holds as data to the access of the members of it the read gate gates (#1472): the
+	 * change takes them over, and a member it may not read it may not take over, as a write to the member itself is held
+	 * to the read of it. A data value is read whole as a value, but its members are read through the node's gate: an
+	 * accessor's read and a terminal data member's are decided at the member's own path, and a plain object or array
+	 * member's beneath it, so each is checked as reading it would be. A public function member is read whole with the
+	 * value, as the gate reads it, and is not checked. A terminal data value the change takes over (a Buffer, a typed
+	 * array, a Date, a Map, a Promise, an Error) is read whole at its own path — the gate decides no separate read of a
+	 * member of it — so nothing beneath it is checked; only a class instance's members are.
+	 *
+	 * @param {string} targetPath - The value's api path.
+	 * @param {*} node - The value, as a node's wrapper holds it or as the value itself.
+	 * @param {string|null} filePath - The source file of the node holding it.
+	 * @param {function(string, ?string, boolean=, boolean=): void} check - Refuses one member, by its path, source file,
+	 *   whether it is new, and whether it is data (held to the read rules only while read gating is on).
+	 * @returns {void}
+	 * @throws {SlothletError} `PERMISSION_DENIED` for the first member the module would be refused.
+	 * @private
+	 */
+	#assertDataValueMembers(targetPath, node, filePath, check) {
+		const raw = resolveWrapper(node);
+		const impl = raw ? raw.____slothletInternal.impl : node;
+		if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return;
+		// A terminal data value (a Buffer, a typed array, a Date, a Map, a Promise, an Error, …) is read whole at its own
+		// path: the read gate decides no separate read of a member of it — a member read off the view it hands is
+		// decided at the value's own path (see selfDataView) — so the change takes over no gated member beneath it, and
+		// its members are the language's and the value's own internals. A class instance is not terminal data: its
+		// members are gated at the member's own path through the member view, and the change takes them over.
+		if (isTerminalData(impl)) return;
+		const childFile = raw?.____slothletInternal.filePath ?? filePath;
+		const keys = new Set();
+		const holders = [];
+		if (raw) {
+			listPush(holders, raw);
+			for (let ofIndex = 0, ofList = Reflect.ownKeys(raw); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				if (typeof key !== "string" || isFrameworkReservedKey(key) || isFrameworkRoutineMarker(raw, key)) continue;
+				SetMethods.add(keys, key);
+			}
+		}
+		// The value's own members, and one the class behind an instance holds: its reads are decided at the member's path
+		// through the node, wherever it is held. The chain stops at a language prototype (a built-in's, or
+		// `Object.prototype` of any realm): its members are the language's, read as they are, and none of them is a
+		// member the change takes over. A proxy answers every introspection from its traps, which are module code: what
+		// it holds is as unknown here as an accessor's value is, so the chain stops at one too.
+		for (
+			let holder = impl, depth = 0;
+			holder !== null && typeof holder === "object" && !isLanguagePrototype(holder) && !this.#isModuleProxy(holder) && depth < 64;
+			holder = Reflect.getPrototypeOf(holder), depth++
+		) {
+			listPush(holders, holder);
+			for (let ofIndex = 0, ofList = Reflect.ownKeys(holder); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				if (typeof key !== "string" || isFrameworkReservedKey(key) || isFrameworkRoutineMarker(holder, key)) continue;
+				SetMethods.add(keys, key);
+			}
+		}
+		for (const key of setValues(keys)) {
+			const childPath = `${targetPath}.${key}`;
+			const descriptor = this.#descriptorOf(holders, key);
+			if (descriptor === undefined) continue;
+			// A member held as an accessor is held to the read of it, as a write to it is (#1472).
+			if (!("value" in descriptor)) {
+				check(childPath, childFile, false, true);
+				continue;
+			}
+			const value = descriptor.value;
+			// A function member is read whole with the value, as the gate reads it, and is not checked: a module-private
+			// one's read is decided at its path, and is left to a later pass (see #1472's hand-off).
+			if (typeof value === "function") continue;
+			// A plain object or array member is read beneath, as a member of the value is: what it holds is gated member
+			// by member. A proxy is introspected by none of it: its traps are module code.
+			if (
+				value !== null &&
+				typeof value === "object" &&
+				!util.types.isProxy(value) &&
+				(Arrays.isArray(value) || this.#isPlainObject(value))
+			) {
+				this.#assertMembersBeneath(childPath, value, childFile, check);
+				continue;
+			}
+			check(childPath, childFile, false, true);
+		}
+	}
+
+	/**
+	 * Whether a member the walk found held as an accessor is held by a descriptor it can see, of the node's own holders
+	 * or, on a plain object, one it inherits (#1472). A member a proxy answers for is held by no descriptor the walk
+	 * can see, as unknown here as an accessor's value is (`#rawMember` decides the same), and stays unchecked as it
+	 * was: no trap of a module's own proxy runs in a permission check, so a proxy holder or node answers false. Every
+	 * descriptor the walk reaches here holds an accessor, since #rawMember found no value.
+	 *
+	 * @param {Array<*>} holders - The node's own holders, as the walk collected them.
+	 * @param {string} key - The member.
+	 * @param {*} node - The node, for the prototype chain a plain object inherits from.
+	 * @returns {boolean} Whether a descriptor holds it.
+	 * @private
+	 */
+	#accessorHeld(holders, key, node) {
+		if (this.#isModuleProxy(node)) return false;
+		for (let index = 0; index < holders.length; index++) {
+			const holder = holders[index];
+			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) continue;
+			if (this.#isModuleProxy(holder)) return false;
+			if (Reflect.getOwnPropertyDescriptor(holder, key) !== undefined) return true;
+		}
+		if (resolveWrapper(node) !== null || versionDispatcherRecord(node) !== null) return false;
+		for (let proto = Reflect.getPrototypeOf(node); proto !== null && proto !== Objects.prototype; proto = Reflect.getPrototypeOf(proto)) {
+			if (this.#isModuleProxy(proto)) break;
+			if (Reflect.getOwnPropertyDescriptor(proto, key) !== undefined) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a value is a module's own proxy, whose traps are module code: `#rawMember` leaves what such a proxy holds
+	 * as unknown as an accessor's value is, and a permission check consults none of it. Slothlet's own nodes and
+	 * dispatchers are proxies too, and are resolved before this is asked.
+	 *
+	 * @param {*} value - The value.
+	 * @returns {boolean} Whether it is a module's own proxy.
+	 * @private
+	 */
+	#isModuleProxy(value) {
+		if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+		return (
+			resolveWrapper(value) === null &&
+			value !== this.slothlet.api &&
+			versionDispatcherRecord(value) === null &&
+			!isFrameworkInternal(value) &&
+			util.types.isProxy(value)
+		);
+	}
+
+	/**
+	 * The descriptor of a member of the holders of a data value, the first one that holds it: its own, else the class
+	 * behind it (#1472). No getter or setter runs to decide it.
+	 *
+	 * @param {Array<*>} holders - The value's holders, as the walk collected them.
+	 * @param {string} key - The member.
+	 * @returns {object|undefined} The descriptor, or undefined when none of the holders holds it.
+	 * @private
+	 */
+	#descriptorOf(holders, key) {
+		for (let index = 0; index < holders.length; index++) {
+			const holder = holders[index];
+			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) continue;
+			const descriptor = Reflect.getOwnPropertyDescriptor(holder, key);
+			if (descriptor !== undefined) return descriptor;
+		}
+		return undefined;
 	}
 
 	/**

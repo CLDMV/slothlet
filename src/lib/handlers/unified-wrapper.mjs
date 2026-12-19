@@ -790,6 +790,15 @@ function dataReadOptions(slothlet) {
 }
 
 /**
+ * Forwards to the Values layer's `is.terminalData`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function isTerminalData(value) {
+	return M.is.terminalData(value);
+}
+
+/**
  * Forwards to the Rules layer's `eventPayloadFor`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -2208,6 +2217,7 @@ export function internals(consumer) {
 				pruneDeadLeafRefs: pruneDeadLeafReferences,
 				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf,
 				dataReadOptions,
+				isTerminalData,
 				frameworkWrite,
 				nodeBehind,
 				selfModuleCeilings,
