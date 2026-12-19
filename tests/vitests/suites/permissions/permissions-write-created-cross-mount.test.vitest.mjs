@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:05:17-08:00 (1797717917)
+ *	@Last modified time: 2026-12-19T15:17:25-08:00 (1797722245)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,11 @@
  * node. The ownership record names `C`; a function `C` stores there runs as `C` when called, so what the rules refuse
  * `C` stays refused, what they allow `A` alone stays refused; `C` replaces and deletes it; `A` replaces or deletes it
  * only where a rule lets it, or with permissions off, where ownership refuses nothing. An explicit deny on `C` still
- * refuses the create. A reload keeps the member and its record.
+ * refuses the create. A reload keeps the member and its record, and removing `C` (by its mount point, its moduleID, or
+ * the member's path scoped to it) removes the member. A key `C` adds inside a value `A` holds (an element of
+ * `p.store.list`, a key of `p.store.data`) stays part of that value: nobody is recorded for it, and `A` sets and deletes
+ * it. Inside a run with full or partial isolation the member is `C`'s as outside, before and after the run has a tree of
+ * its own.
  *
  * Fixture: `api_tests/api_test_write_created_cross` — `a/`, `c/`, `s/`; the base module is `api_test_self_write_reach/api`.
  */
@@ -253,6 +257,174 @@ describe.each(CONFIGS)("a module creating a member on the node of a module mount
 					expect(api.p.store.made).toBeUndefined();
 				}
 			}
+		});
+	});
+
+	describe.each(CASES)("$label, removing C", ({ permissions }) => {
+		/**
+		 * Remove `C` one way.
+		 * @param {string} how - `"mount"` (its mount point), `"id"` (its moduleID) or `"scoped"` (the member, scoped to it).
+		 * @returns {Promise<*>} What the removal answered.
+		 */
+		const removeC = (how) =>
+			how === "mount"
+				? api.slothlet.api.remove("q")
+				: how === "id"
+					? api.slothlet.api.remove("C")
+					: api.slothlet.api.remove("p.store.made", "C");
+
+		it("removes the member C created on A's node, and keeps A's own members", async () => {
+			for (const how of ["mount", "id", "scoped"]) {
+				for (const kind of ["value", "fn", "obj"]) {
+					await load(permissions());
+					expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.create(kind))).toBe("done");
+					const removed = await removeC(how);
+					expect({ how, kind, removed, made: api.p.store.made, owners: ownersOf("p.store.made"), x: api.p.store.x }).toEqual({
+						how,
+						kind,
+						removed: true,
+						made: undefined,
+						owners: [],
+						x: 1
+					});
+					expect(ownersOf("p.store.made.v")).toEqual([]);
+					expect(typeof api.p.peer.replaceMade).toBe("function");
+					expect(typeof api.q?.maker?.create).toBe(how === "scoped" ? "function" : "undefined");
+				}
+			}
+		});
+
+		it("keeps the member removed across a full reload after the removal", async () => {
+			for (const how of ["mount", "id", "scoped"]) {
+				await load(permissions());
+				expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.create("value"))).toBe("done");
+				await removeC(how);
+				await api.slothlet.reload();
+				expect({ how, made: api.p.store.made, owners: ownersOf("p.store.made"), x: api.p.store.x }).toEqual({
+					how,
+					made: undefined,
+					owners: [],
+					x: 1
+				});
+			}
+		});
+
+		it("removes the member a full reload kept", async () => {
+			for (const how of ["mount", "id", "scoped"]) {
+				await load(permissions());
+				expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.create("value"))).toBe("done");
+				await api.slothlet.reload();
+				expect(ownersOf("p.store.made")).toEqual(["C"]);
+				expect(await removeC(how)).toBe(true);
+				expect({ how, made: api.p.store.made, owners: ownersOf("p.store.made"), x: api.p.store.x }).toEqual({
+					how,
+					made: undefined,
+					owners: [],
+					x: 1
+				});
+			}
+		});
+	});
+
+	describe.each(CASES.slice(0, 2))("$label, adding inside a value A holds", ({ permissions, peerWrite }) => {
+		it("keeps an element C pushes onto A's array part of A's array: nobody is recorded, and A pops and sets it", async () => {
+			await load(permissions());
+			const outcomes = withSuppressedSlothletErrorOutputSync(() => ({
+				push: api.q.maker.pushList(),
+				owners: ownersOf("p.store.list.1"),
+				pop: api.p.peer.popList(),
+				pushAgain: api.q.maker.pushList(),
+				set: api.p.peer.setListAt(1)
+			}));
+			expect(outcomes).toEqual({ push: "done", owners: [], pop: "2", pushAgain: "done", set: "done" });
+			expect([...api.p.store.list]).toEqual([1, "peer"]);
+		});
+
+		it("keeps a key C adds to A's data object part of A's object: nobody is recorded, and A sets and deletes it", async () => {
+			await load(permissions());
+			const outcomes = withSuppressedSlothletErrorOutputSync(() => ({
+				add: api.q.maker.addExtra(),
+				owners: ownersOf("p.store.data.extra"),
+				set: api.p.peer.setExtra(),
+				value: api.p.store.data.extra,
+				remove: api.p.peer.deleteExtra()
+			}));
+			expect(outcomes).toEqual({ add: "done", owners: [], set: "done", value: "peer", remove: "done" });
+			expect(api.p.store.data.extra).toBeUndefined();
+		});
+
+		it("still records the member C creates on A's node as C's", async () => {
+			await load(permissions());
+			const outcomes = withSuppressedSlothletErrorOutputSync(() => ({
+				push: api.q.maker.pushList(),
+				add: api.q.maker.addExtra(),
+				create: api.q.maker.create("value"),
+				owners: ownersOf("p.store.made"),
+				replace: api.p.peer.replaceMade()
+			}));
+			expect(outcomes).toEqual({ push: "done", add: "done", create: "done", owners: ["C"], replace: peerWrite });
+		});
+	});
+
+	describe.each(CASES)("$label, in a run", ({ permissions, peerWrite }) => {
+		/**
+		 * What C's create and A's replace answer in a run, the owners the run reads, and the same once the run has a tree of
+		 * its own.
+		 * @returns {object} The outcomes.
+		 */
+		const inRun = async () => {
+			const before = withSuppressedSlothletErrorOutputSync(() => ({
+				create: api.q.maker.create("value"),
+				owners: ownersOf("p.store.made"),
+				createOwn: api.q.maker.createOwn(),
+				ownOwners: ownersOf("q.maker.made"),
+				replace: api.p.peer.replaceMade(),
+				read: api.q.maker.readMade()
+			}));
+			await api.slothlet.api.add("t", path.join(FIXTURE, "s"), { id: "T" });
+			const after = withSuppressedSlothletErrorOutputSync(() => ({
+				owners: ownersOf("p.store.made"),
+				ownOwners: ownersOf("q.maker.made"),
+				replace: api.p.peer.replaceMade(),
+				read: api.q.maker.readMade()
+			}));
+			return { before, after };
+		};
+
+		it.each(["full", "partial"])("answers in a run with %s isolation as outside it", async (isolation) => {
+			await load(permissions());
+			const result = await api.slothlet.context.scope({ context: {}, isolation, fn: inRun });
+			const read = peerWrite === "done" ? "peer" : "1";
+			expect(result).toEqual({
+				before: { create: "done", owners: ["C"], createOwn: "done", ownOwners: ["C"], replace: peerWrite, read },
+				after: { owners: ["C"], ownOwners: ["C"], replace: peerWrite, read }
+			});
+			// A full-isolation run keeps what it wrote, the record with it; a partial run's module code writes the instance.
+			expect({ made: api.p.store.made, owners: ownersOf("p.store.made"), ownOwners: ownersOf("q.maker.made") }).toEqual(
+				isolation === "full"
+					? { made: undefined, owners: [], ownOwners: [] }
+					: { made: peerWrite === "done" ? "peer" : 1, owners: ["C"], ownOwners: ["C"] }
+			);
+		});
+
+		it("keeps the record of a member C created outside when a full-isolation run deletes it", async () => {
+			await load(permissions());
+			expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.create("value"))).toBe("done");
+			const inside = await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: () => withSuppressedSlothletErrorOutputSync(() => ({ remove: api.q.maker.deleteMade(), owners: ownersOf("p.store.made") }))
+			});
+			expect(inside).toEqual({ remove: "done", owners: [] });
+			expect({
+				made: api.p.store.made,
+				owners: ownersOf("p.store.made"),
+				replace: withSuppressedSlothletErrorOutputSync(() => api.p.peer.replaceMade())
+			}).toEqual({
+				made: 1,
+				owners: ["C"],
+				replace: peerWrite
+			});
 		});
 	});
 });

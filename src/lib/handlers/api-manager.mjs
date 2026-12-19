@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:58:32-08:00 (1797717512)
+ *	@Last modified time: 2026-12-19T15:11:44-08:00 (1797721904)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -940,7 +940,11 @@ export class ApiManager extends ComponentBase {
 		// `runWrite` in unified-wrapper): the tree it reads is left as it is, its parent namespaces included.
 		const runSink = unifiedWrapperOwn.takeRunWrite(this.slothlet.boundApi, coercedPath);
 		if (runSink !== null) {
-			return runSink({ op: "set", parts, value: stored, created: placed?.created ? placed.owner : null });
+			const kept = runSink({ op: "set", parts, value: stored, created: placed?.created ? placed.owner : null });
+			// The run keeps the record of the member it created as it keeps the member (#1736).
+			if (kept && placed?.created)
+				unifiedWrapperOwn.noteRunCreated(this.slothlet, ArrayMethods.join(parts, "."), { moduleID: placed.owner, value });
+			return kept;
 		}
 
 		// Walk to the parent container, creating namespace wrappers as needed.
@@ -1545,7 +1549,9 @@ export class ApiManager extends ComponentBase {
 	 * Who owns what a module's write at `parts` stores: the module that owns the member already there, or, for a member
 	 * that does not exist yet, the writing module, which creates it, wherever the write lands: on a node of its own, or
 	 * on another module's node through a write rule granting it or with permissions off. Replacing another module's
-	 * member transfers nothing. Modules mounted at the same point share what is under it, the creator's member included.
+	 * member transfers nothing, and neither does adding a key inside a value another module holds (an element of its
+	 * array, a key of its data object): that key is part of the value. Modules mounted at the same point share what is
+	 * under it, the creator's member included.
 	 * A node built for an object or function the write stores is attributed to that owner, and a member it creates is
 	 * recorded for it once written ({@link ApiManager#recordCreated}).
 	 *
@@ -1565,8 +1571,12 @@ export class ApiManager extends ComponentBase {
 		if (existing !== null) return { owner: existing.moduleID, created: false };
 		// A member created on another module's node, through a write rule granting it or with permissions off, is the
 		// creator's as one created on its own node is: its code runs as the creator, and while ownership is enforced the
-		// node's module replaces or deletes it only where a rule lets it (#1736).
-		if (this.#memberAt(parts).exists) return null;
+		// node's module replaces or deletes it only where a rule lets it (#1736). A key added inside a value another
+		// module holds (an element of its array, a key of its data object) changes that value, and stays part of it.
+		const at = this.#memberAt(parts);
+		// A member a full-isolation run deleted is gone in the run, though the tree it reads still holds it.
+		if (at.exists && unifiedWrapperOwn.runCreatedOwner(this.slothlet, ArrayMethods.join(parts, ".")) !== null) return null;
+		if (at.holder !== undefined && this.#isHeldValue(at.holder, parts) && !this.ownsPath(parts, writer)) return null;
 		const callerPath = String(writer.____slothletInternal?.apiPath ?? "");
 		const owner = callerPath ? (ownership.getCurrentOwner(callerPath)?.moduleID ?? null) : null;
 		return owner === null ? null : { owner, created: true };
@@ -3618,11 +3628,13 @@ export class ApiManager extends ComponentBase {
 	 * @param {string} path - The removed api path.
 	 * @param {boolean} recordHistory - Whether the removal records history (not a replay).
 	 * @param {string|null} [onlyModuleID=null] - Release only this module's mounts.
-	 * @returns {void}
+	 * @returns {string[]} The members created on other modules' nodes by a module whose last mount this released, which
+	 *   the caller takes off the api ({@link ApiManager#dropCreatedOf}).
 	 * @private
 	 */
 	#releaseMountsUnder(path, recordHistory, onlyModuleID = null) {
 		const ownership = this.slothlet.handlers.ownership;
+		const created = [];
 		for (let ofIndex = 0, ofList = mapEntriesToArray(ownership.moduleMounts); ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
 				id = ofEntry[0],
@@ -3631,8 +3643,35 @@ export class ApiManager extends ComponentBase {
 			for (let ofIndex = 0, ofList = setToArray(mounts); ofIndex < ofList.length; ofIndex++) {
 				const mount = ofList[ofIndex];
 				if (mount === "." || mount === "" || (mount !== path && !StringMethods.startsWith(mount, `${path}.`))) continue;
-				this.#releaseMount(id, mount, recordHistory);
+				const released = this.#releaseMount(id, mount, recordHistory);
+				for (let index = 0; index < released.length; index++) listPush(created, released[index]);
 			}
+		}
+		return created;
+	}
+
+	/**
+	 * Take off the api the members a module created on other modules' nodes once the module is gone (#1736): removing
+	 * the module removes what it created, wherever it created it, as a removal by its moduleID does. A path someone
+	 * else holds a record of is left, and what lies under a dropped member goes with it.
+	 *
+	 * @param {string[]} paths - The api paths of the members, as {@link ApiManager#releaseMountsUnder} returns them.
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	async #dropCreatedOf(paths) {
+		const ownership = this.slothlet.handlers.ownership;
+		const ordered = ArrayMethods.sort(setToArray(setFrom(paths)), (a, b) => a.length - b.length);
+		const dropped = [];
+		for (let index = 0; index < ordered.length; index++) {
+			const path = ordered[index];
+			if (ArrayMethods.some(dropped, (above) => StringMethods.startsWith(path, `${above}.`))) continue;
+			if (ownership.getPathHistory(path).length > 0) continue;
+			const { parts } = this.normalizeApiPath(path);
+			await this.deletePath(this.slothlet.api, parts);
+			await this.deletePath(this.slothlet.boundApi, parts);
+			ownership.removeSubtree(path);
+			listPush(dropped, path);
 		}
 	}
 
@@ -3864,7 +3903,8 @@ export class ApiManager extends ComponentBase {
 	 * @param {string} moduleID - The module's id.
 	 * @param {string} mount - The mount point released.
 	 * @param {boolean} recordHistory - Whether the removal records history (not a replay).
-	 * @returns {void}
+	 * @returns {string[]} When it was the module's last mount, the members it created that are still on the api, for
+	 *   the caller to take off it ({@link ApiManager#dropCreatedOf}); otherwise none.
 	 * @private
 	 */
 	#releaseMount(moduleID, mount, recordHistory) {
@@ -3875,12 +3915,17 @@ export class ApiManager extends ComponentBase {
 				const owned = ofList[ofIndex];
 				if (owned === mount || StringMethods.startsWith(owned, `${mount}.`)) ownership.removePath(owned, moduleID);
 			}
-			return;
+			return [];
 		}
+		// What the module created on other modules' nodes goes with it (#1736), once unregister() has dropped its record.
+		const created = filterList(ownership.getModulePaths(moduleID), (owned) =>
+			ArrayMethods.some(ownership.getPathHistory(owned), (entry) => entry.moduleID === moduleID && entry.source === CREATED_SOURCE)
+		);
 		// unregister() drops its remaining paths; markUnregistered() its mount point, also when no path is left.
 		ownership.unregister(moduleID);
 		ownership.markUnregistered(moduleID);
 		this.#forgetRemovedModule(moduleID, recordHistory);
+		return created;
 	}
 
 	/**
@@ -5981,7 +6026,7 @@ export class ApiManager extends ComponentBase {
 			// (all of it when the module is gone).
 			this.#reattachShadows(scopedModuleIDKey, isFullRemoval ? null : normalizedScoped);
 			// A mount of this module at or below the path goes with its share; the last one takes the module (#625).
-			if (!isFullRemoval) this.#releaseMountsUnder(normalizedScoped, recordHistory, scopedModuleIDKey);
+			if (!isFullRemoval) await this.#dropCreatedOf(this.#releaseMountsUnder(normalizedScoped, recordHistory, scopedModuleIDKey));
 			// The apiPath branch (unlike the moduleID branch) does not call ownership.unregister(), so sweep
 			// any cache entry the removed nodes orphaned. A module that keeps paths outside the scoped one stays
 			// loaded even when the removal pruned its endpoint: a reload or a later add there brings the endpoint back.
@@ -6047,7 +6092,7 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 			// Every mount at or below the removed path is gone with it (#625); a module whose last mount it was goes too.
-			this.#releaseMountsUnder(normalizedPath, recordHistory);
+			await this.#dropCreatedOf(this.#releaseMountsUnder(normalizedPath, recordHistory));
 			// Invalidate the apiCacheManager entry for the removed module.
 			// The apiPath branch (unlike the moduleID branch) does not call
 			// ownership.unregister(), so the cache entry would otherwise be
@@ -6217,7 +6262,7 @@ export class ApiManager extends ComponentBase {
 				await this.deletePath(this.slothlet.boundApi, parts);
 				// A mount of another module inside a removed container (an empty one: nothing of it was left there) is gone
 				// with it (#625).
-				this.#releaseMountsUnder(removedPath, recordHistory);
+				await this.#dropCreatedOf(this.#releaseMountsUnder(removedPath, recordHistory));
 				// Clean up user metadata for removed path (use root segment only)
 				// Without a metadata handler there is no user metadata to clean up.
 				if (this.slothlet.handlers.metadata) {
@@ -6282,7 +6327,7 @@ export class ApiManager extends ComponentBase {
 						await this.deletePath(this.slothlet.api, parts);
 						await this.deletePath(this.slothlet.boundApi, parts);
 						// A mount of another module inside the removed container is gone with it (#625).
-						if (root !== "") this.#releaseMountsUnder(root, recordHistory);
+						if (root !== "") await this.#dropCreatedOf(this.#releaseMountsUnder(root, recordHistory));
 					}
 				}
 			}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:57:21-08:00 (1797717441)
+ *	@Last modified time: 2026-12-19T15:09:33-08:00 (1797721773)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,3 +22,15 @@
  * @type {number}
  */
 export const x = 1;
+
+/**
+ * A plain data object the node holds: a key another module adds to it is part of this module's value.
+ * @type {{x: number}}
+ */
+export const data = { x: 1 };
+
+/**
+ * An array the node holds: an element another module adds to it is part of this module's value.
+ * @type {number[]}
+ */
+export const list = [1];

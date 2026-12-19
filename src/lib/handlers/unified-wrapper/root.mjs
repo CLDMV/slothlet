@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:52:04-08:00 (1797713524)
+ *	@Last modified time: 2026-12-19T15:11:53-08:00 (1797721913)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -80,6 +80,7 @@ let trustedRootOwn,
 	selfRootView,
 	rootViewWriter,
 	takeRunWrite,
+	noteRunCreated,
 	hostOnInstance,
 	hostChange,
 	hostFront,
@@ -1024,9 +1025,6 @@ function rootDefine(slothlet, target, prop, descriptor) {
 		const node = configurable || writable ? rootMemberNode(slothlet, prop, descriptor.value) : null;
 		if (node !== null) descriptor = { __proto__: null, ...descriptor, value: node };
 	}
-	// A full-isolation run's `self` keeps what it defines on the root in its own record (see runWrite).
-	const runSink = takeRunWrite(slothlet.boundApi, prop);
-	if (runSink !== null) return runSink({ op: "define", descriptor });
 	// A member module code defines at the top of the api is its own once the definition stands, as one it assigns is
 	// (#1483): a definition through the runtime `self` or a root view lands here, its write checks already run (see
 	// `selfChangeTarget`), and records the creating module as its owner the way a top-level assignment through
@@ -1041,6 +1039,14 @@ function rootDefine(slothlet, target, prop, descriptor) {
 		: creator === null
 			? slothlet.handlers.apiManager.hostWriteOwnerOf([prop])
 			: slothlet.handlers.apiManager.writeOwnerOf([prop], creator);
+	// A full-isolation run's `self` keeps what it defines on the root in its own record (see runWrite), and the record of a
+	// member it creates with it (#1736).
+	const runSink = takeRunWrite(slothlet.boundApi, prop);
+	if (runSink !== null) {
+		const kept = runSink({ op: "define", descriptor });
+		if (kept && placed?.created) noteRunCreated(slothlet, prop, { moduleID: placed.owner, value: defined });
+		return kept;
+	}
 	if (!Reflect.defineProperty(api, prop, descriptor)) return false;
 	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, defined);
 	noteRootWrite(slothlet, api, prop, true);
@@ -1409,7 +1415,12 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					if (prop === "prototype" && fixedPrototypeOf(slothlet, target) !== undefined) return false;
 					// A full-isolation run's `self` keeps a removal on the root in its own record (see runWrite).
 					const runSink = takeRunWrite(slothlet.boundApi, prop);
-					if (runSink !== null) return runSink({ op: "delete" });
+					if (runSink !== null) {
+						const kept = runSink({ op: "delete" });
+						// The run drops the record of a member it deleted in its own record too (#1736).
+						if (kept && typeof prop === "string") noteRunCreated(slothlet, prop, null);
+						return kept;
+					}
 					const held = Objects.hasOwn(slothlet.api, prop);
 					if (!Reflect.deleteProperty(slothlet.api, prop)) return false;
 					noteRootWrite(slothlet, slothlet.api, prop, false);
@@ -1560,6 +1571,7 @@ export function RootLayer(Base) {
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
+					noteRunCreated = methods.run.noteRunCreated;
 					hostOnInstance = methods.run.hostOnInstance;
 					hostChange = methods.run.hostChange;
 					hostFront = methods.run.hostFront;

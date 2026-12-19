@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T00:05:33-08:00 (1796025933)
+ *	@Last modified time: 2026-12-19T15:11:49-08:00 (1797721909)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,7 +51,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-const { resolveWrapper } = unifiedWrapperInternals("lib/handlers/ownership");
+const { resolveWrapper, runCreatedOwner } = unifiedWrapperInternals("lib/handlers/ownership");
 
 /**
  * `register()`'s `source` value for a post-hoc "confirm this moduleID still owns this subtree"
@@ -753,7 +753,7 @@ export class OwnershipManager extends ComponentBase {
 		}
 
 		// Check for conflicts
-		const currentOwner = this.getCurrentOwner(apiPath);
+		const currentOwner = this.#storedOwner(apiPath);
 		if (currentOwner && currentOwner.moduleID !== moduleID) {
 			// Handle conflict based on collision mode
 			if (collisionMode === "merge" || collisionMode === "replace" || collisionMode === "merge-replace") {
@@ -1273,6 +1273,37 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	getCurrentOwner(apiPath) {
+		const kept = this.#runKept(apiPath);
+		if (kept !== undefined) return kept;
+		return this.#storedOwner(apiPath);
+	}
+
+	/**
+	 * The record a full-isolation run with no tree of its own keeps for a member its `self` created or deleted (#1736),
+	 * as an entry of this registry reads: the creating module's, or null for a member the run deleted; undefined when
+	 * no run keeps one and the registry answers (see `runCreatedOwner` in `handlers/unified-wrapper/run`).
+	 * @param {string} apiPath - API path to check.
+	 * @returns {Object|null|undefined} The entry, null, or undefined.
+	 * @private
+	 */
+	#runKept(apiPath) {
+		const kept = runCreatedOwner(this.slothlet, apiPath);
+		if (kept === undefined || kept === null) return kept;
+		const value = kept.value;
+		return {
+			moduleID: kept.moduleID,
+			value: value !== null && (typeof value === "object" || typeof value === "function") ? undefined : value,
+			source: "created"
+		};
+	}
+
+	/**
+	 * The current owner the registry itself holds for an API path, whatever a run keeps (see {@link getCurrentOwner}).
+	 * @param {string} apiPath - API path to check.
+	 * @returns {Object|null} Current owner entry or null.
+	 * @private
+	 */
+	#storedOwner(apiPath) {
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		if (!stack || stack.length === 0) return null;
 		// No current entry when every entry is off the api under a cross-module replace (shadowSubtree()).
@@ -1319,6 +1350,8 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	getPathHistory(apiPath) {
+		const kept = this.#runKept(apiPath);
+		if (kept !== undefined) return kept === null ? [] : [kept];
 		return MapMethods.get(this.pathToModule, apiPath) || [];
 	}
 
@@ -1377,6 +1410,8 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	getPathOwnership(apiPath) {
+		const kept = this.#runKept(apiPath);
+		if (kept !== undefined) return kept === null ? null : setFrom([kept.moduleID]);
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		if (!stack || stack.length === 0) {
 			return null;

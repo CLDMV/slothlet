@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:57:21-08:00 (1797717441)
+ *	@Last modified time: 2026-12-19T15:09:33-08:00 (1797721773)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,5 +55,64 @@ export function replaceMade() {
 export function deleteMade() {
 	return attempt(() => {
 		if (!delete self.p.store.made) throw new Error("NOT_DELETED");
+	});
+}
+
+/**
+ * Remove the last element of the node's array.
+ * @returns {string} What was removed, or the error code the removal was refused with.
+ * @example
+ * popList(); // "2"
+ */
+export function popList() {
+	return attempt(() => String(self.p.store.list.pop()));
+}
+
+/**
+ * Set an element of the node's array.
+ * @param {number} index - The element.
+ * @returns {string} `"done"`, or the error code the write was refused with.
+ * @example
+ * setListAt(1); // "done"
+ */
+export function setListAt(index) {
+	return attempt(() => {
+		self.p.store.list[index] = "peer";
+	});
+}
+
+/**
+ * Set the key `extra` of the node's data object.
+ * @returns {string} `"done"`, or the error code the write was refused with.
+ * @example
+ * setExtra(); // "done"
+ */
+export function setExtra() {
+	return attempt(() => {
+		self.p.store.data.extra = "peer";
+	});
+}
+
+/**
+ * Delete the key `extra` of the node's data object.
+ * @returns {string} `"done"`, or the error code the deletion was refused with.
+ * @example
+ * deleteExtra(); // "done"
+ */
+export function deleteExtra() {
+	return attempt(() => {
+		if (!delete self.p.store.data.extra) throw new Error("NOT_DELETED");
+	});
+}
+
+/**
+ * Replace the member the other module created on its own node.
+ * @returns {string} `"done"`, or the error code the write was refused with.
+ * @example
+ * replaceOwnMade(); // "LOOSE_SET_NOT_OWNED"
+ */
+export function replaceOwnMade() {
+	return attempt(() => {
+		self.q.maker.made = "peer";
 	});
 }

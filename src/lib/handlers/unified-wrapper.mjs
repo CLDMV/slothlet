@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:43-08:00 (1797702823)
+ *	@Last modified time: 2026-12-19T15:11:57-08:00 (1797721917)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -899,6 +899,26 @@ function refreshFrontStood(slothlet) {
  */
 function takeRunWrite(node, prop) {
 	return M.run.takeRunWrite(node, prop);
+}
+
+/**
+ * Forwards to the Run layer's `noteRunCreated`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function noteRunCreated(slothlet, apiPath, entry) {
+	return M.run.noteRunCreated(slothlet, apiPath, entry);
+}
+
+/**
+ * Forwards to the Run layer's `runCreatedOwner`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function runCreatedOwner(slothlet, apiPath) {
+	return M.run.runCreatedOwner(slothlet, apiPath);
 }
 
 /**
@@ -2248,6 +2268,8 @@ export function internals(consumer) {
 				selfModuleCeilings,
 				selfModuleReader,
 				takeRunWrite,
+				noteRunCreated,
+				runCreatedOwner,
 				asFrameworkOp,
 				asRunView,
 				asInstance,
@@ -2285,7 +2307,8 @@ export function internals(consumer) {
 			};
 		case "lib/handlers/ownership":
 			return {
-				resolveWrapper
+				resolveWrapper,
+				runCreatedOwner
 			};
 		case "lib/handlers/permission-manager":
 			return {

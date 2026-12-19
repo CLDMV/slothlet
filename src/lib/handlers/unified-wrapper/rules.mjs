@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:41-08:00 (1797702821)
+ *	@Last modified time: 2026-12-19T15:11:54-08:00 (1797721914)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -150,6 +150,7 @@ let trustedRootOwn,
 	hostChange,
 	asHostInstanceChange,
 	noteInstanceChange,
+	noteRunCreated,
 	runNodeAtPath,
 	heldMemberDescriptor,
 	noteMemberChange;
@@ -688,9 +689,12 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		// #1483), whoever deleted it — a module or the host — as a delete at the root does: nothing is left to own,
 		// so a module no longer reads what someone else puts where its creation was, and whoever creates the member
 		// anew creates it as their own.
+		// A full-isolation run's change is kept by the run, not made on the node (see takeRunWrite): so is the record.
+		const forRun = runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop;
 		if (valueOf === null) {
 			const removed = FunctionMethods.apply(trap, undefined, args);
-			if (removed) apiManager.forgetCreated(parts);
+			if (removed && forRun) noteRunCreated(slothlet, ArrayMethods.join(parts, "."), null);
+			else if (removed) apiManager.forgetCreated(parts);
 			return removed;
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
@@ -712,7 +716,9 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		} finally {
 			internal.adoptOwner = priorOwner;
 		}
-		if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored);
+		if (written && placed.created && forRun)
+			noteRunCreated(slothlet, ArrayMethods.join(parts, "."), { moduleID: placed.owner, value: stored });
+		else if (written && placed.created) apiManager.recordCreated(parts, placed.owner, stored);
 		return written;
 	};
 }
@@ -2766,6 +2772,7 @@ export function RulesLayer(Base) {
 					hostChange = methods.run.hostChange;
 					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
+					noteRunCreated = methods.run.noteRunCreated;
 					runNodeAtPath = methods.run.nodeAtPath;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					noteMemberChange = methods.traps.noteMemberChange;

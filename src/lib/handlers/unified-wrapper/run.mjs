@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:58:00-08:00 (1797703080)
+ *	@Last modified time: 2026-12-19T15:11:54-08:00 (1797721914)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1432,6 +1432,105 @@ function noteInstanceChange(slothlet, parts, trap, b, c) {
 }
 
 /**
+ * The runs whose created members an ownership read answers from, innermost first: the run the code running now is in
+ * and the runs it was opened in, each a full-isolation run that has no tree of its own yet. Their `self` keeps what it
+ * writes instead of writing the tree, so the record of a member one of them created is kept by the run too (see
+ * {@link noteRunCreated}). Reading stops at the first run that is not one: a run with a tree of its own reads the
+ * ownership of that tree, and a partial run's module code writes the instance.
+ * @param {object} slothlet - The instance.
+ * @returns {object[]} The run records.
+ * @private
+ */
+function createdRuns(slothlet) {
+	const runs = [];
+	for (let record = runningRecord(slothlet); record !== null && record !== undefined; record = record.parent ?? null) {
+		if (record.torn || (record.values !== null && record.values !== undefined) || !record[RUN_SELF]) break;
+		listPush(runs, record);
+	}
+	return runs;
+}
+
+/**
+ * Keep the record of a member a full-isolation run's `self` created, or deleted, while the run has no tree of its own
+ * (#1736): the write is kept by the run instead of being made on the tree (see {@link takeRunWrite}), so the record is
+ * kept by the run too, and ownership in the run answers as it would outside it (see {@link runCreatedOwner}). The run's
+ * tree, once it has one, records it (see {@link carryRunChanges}).
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The member's api path.
+ * @param {{moduleID: string, value: *}|null} entry - The creating module and the value written, or null for a deletion,
+ *   which drops only the record of a member module code created.
+ * @returns {void}
+ * @internal
+ */
+function noteRunCreated(slothlet, apiPath, entry) {
+	const record = createdRuns(slothlet)[0];
+	if (record === undefined) return;
+	// A deletion drops only the record of a member module code created, as outside a run (see ApiManager#forgetCreated):
+	// a member anything else contributed to keeps its record.
+	if (entry === null) {
+		const history = slothlet.handlers.ownership?.getPathHistory?.(apiPath) ?? [];
+		if (history.length === 0 || !ArrayMethods.every(history, (held) => held.source === "created")) return;
+	}
+	if (record.createdOwners === null || record.createdOwners === undefined) record.createdOwners = new Map();
+	// A path written again is moved to the end, so the order kept is the order of the last writes.
+	MapMethods.delete(record.createdOwners, apiPath);
+	MapMethods.set(record.createdOwners, apiPath, entry);
+}
+
+/**
+ * The record a full-isolation run that has no tree of its own keeps for a member its `self` created or deleted (see
+ * {@link noteRunCreated}), innermost run first: the creating module and the value written, null for a member the run
+ * deleted, or undefined when no run keeps one for the path and the tree's ownership answers.
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The member's api path.
+ * @returns {{moduleID: string, value: *}|null|undefined} The record.
+ * @internal
+ */
+function runCreatedOwner(slothlet, apiPath) {
+	const runs = createdRuns(slothlet);
+	for (let index = 0; index < runs.length; index++) {
+		const held = runs[index].createdOwners;
+		if (held !== null && held !== undefined && MapMethods.has(held, apiPath)) return MapMethods.get(held, apiPath);
+	}
+	return undefined;
+}
+
+/**
+ * Record in a run's new tree the members the run created, and drop the records of those it deleted, while it had no
+ * tree of its own (see {@link noteRunCreated}): the runs it was opened in first, then its own, in the order made. The
+ * run's own records are then the tree's, and the run stops keeping them.
+ * @param {object} slothlet - The instance.
+ * @param {object} record - The run's record.
+ * @param {function(function(): void): void} asBuild - Runs code as the build of the run's tree.
+ * @returns {void}
+ * @private
+ */
+function carryRunCreated(slothlet, record, asBuild) {
+	const lists = [];
+	for (let at = record; at !== null && at !== undefined; at = at.parent ?? null) {
+		const held = at.createdOwners;
+		if (held !== null && held !== undefined && MapMethods.size(held) > 0) listUnshift(lists, held);
+	}
+	record.createdOwners = null;
+	if (lists.length === 0) return;
+	asBuild(() =>
+		asRunView(() => {
+			const apiManager = slothlet.handlers.apiManager;
+			for (let index = 0; index < lists.length; index++) {
+				const entries = mapEntriesToArray(lists[index]);
+				for (let at = 0; at < entries.length; at++) {
+					const apiPath = entries[at][0];
+					const entry = entries[at][1];
+					const parts = splitText(apiPath, ".");
+					if (entry === null) apiManager.forgetCreated(parts);
+					else apiManager.recordCreated(parts, entry.moduleID, entry.value);
+				}
+			}
+		})
+	);
+}
+
+/**
  * Keep the host's change through `api` made in a run that reads the tree another run owns (the run it was opened in, at
  * any depth) and has no tree of its own: the change is made on that tree in place (see {@link hostChange}), and a tree
  * the run gets later is copied from it as of the run's start (see `Slothlet#outerStartOf`), which leaves the change out,
@@ -1543,15 +1642,43 @@ function carryRunChanges(slothlet, record, kind, asBuild, fromStart) {
 		const held = above.instanceChanges;
 		if (held !== null && held !== undefined) listUnshift(outer, held);
 	}
+	markCreatedChanges(slothlet, carried);
+	for (let index = 0; index < outer.length; index++) markCreatedChanges(slothlet, outer[index]);
 	const runSelf = record[RUN_SELF];
 	if (runSelf !== undefined && runSelf !== null) {
 		runSelf.adopted(kind, asBuild, carried, outer);
+		carryRunCreated(slothlet, record, asBuild);
 		return;
 	}
 	if (carried === null || carried.length === 0) return;
 	let merged = carried;
 	for (let index = 0; index < outer.length; index++) merged = mergeChanges(merged, outer[index]);
 	asBuild(() => asRunView(() => slothlet.handlers.apiManager.carryRunWrites(merged)));
+}
+
+/**
+ * Mark each change a run carries into its new tree from the instance (see {@link noteInstanceChange}) with the module
+ * the instance records as having created the member it wrote, when it records one (#1736): the tree records the member
+ * as that module's, as the instance does (see `ApiManager#carryRunWrites`), so ownership in the run answers as outside.
+ * @param {object} slothlet - The instance.
+ * @param {object[]|null} changes - The changes, or null.
+ * @returns {void}
+ * @private
+ */
+function markCreatedChanges(slothlet, changes) {
+	if (changes === null || changes === undefined || changes.length === 0) return;
+	const ownership = slothlet[INSTANCE_FIELD]("handlers")?.ownership ?? null;
+	if (ownership === null) return;
+	for (let index = 0; index < changes.length; index++) {
+		const change = changes[index];
+		if ((change.op !== "set" && change.op !== "define") || typeof change.prop !== "string" || change.created) continue;
+		const history = ownership.getPathHistory(ArrayMethods.join(concatLists(mapList(change.parts, String), [change.prop]), "."));
+		for (let at = history.length - 1; at >= 0; at--) {
+			if (history[at].source !== "created") continue;
+			change.created = history[at].moduleID;
+			break;
+		}
+	}
 }
 
 /**
@@ -7586,6 +7713,8 @@ export function RunLayer(Base) {
 					privateCallReceiverOf,
 					privateCallResult,
 					takeRunWrite,
+					noteRunCreated,
+					runCreatedOwner,
 					snapshotPrototype,
 					runningRecord,
 					runSelfAt,

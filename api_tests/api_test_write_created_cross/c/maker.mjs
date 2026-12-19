@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:57:22-08:00 (1797717442)
+ *	@Last modified time: 2026-12-19T15:09:34-08:00 (1797721774)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -108,5 +108,41 @@ export function replaceMade() {
 export function deleteMade() {
 	return attempt(() => {
 		if (!delete self.p.store.made) throw new Error("NOT_DELETED");
+	});
+}
+
+/**
+ * Add an element to the first module's array.
+ * @returns {string} `"done"`, or the error code the write was refused with.
+ * @example
+ * pushList(); // "done"
+ */
+export function pushList() {
+	return attempt(() => {
+		self.p.store.list.push(2);
+	});
+}
+
+/**
+ * Add the key `extra` to the first module's data object.
+ * @returns {string} `"done"`, or the error code the write was refused with.
+ * @example
+ * addExtra(); // "done"
+ */
+export function addExtra() {
+	return attempt(() => {
+		self.p.store.data.extra = 1;
+	});
+}
+
+/**
+ * Create the member `made` on this module's own node.
+ * @returns {string} `"done"`, or the error code the write was refused with.
+ * @example
+ * createOwn(); // "done"
+ */
+export function createOwn() {
+	return attempt(() => {
+		self.q.maker.made = 1;
 	});
 }
