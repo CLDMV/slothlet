@@ -32,7 +32,7 @@
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
-import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
+import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying, copySourceOf } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
@@ -3094,6 +3094,55 @@ function shownMembersUnchanged(cached, members) {
 }
 
 /**
+ * What an inspection's members hold for a member whose value is an ancestor node's own value (#1420): the ancestor
+ * node, so the render walking the node meets a node it has shown already and its own cycle detection marks the
+ * repeat, the way `stableShown` hands a node asked for twice the very object it is walking (#1275). The read hands
+ * such a member a fresh node below it (a plain object's member read stays a view at the path read, #1375), so a
+ * self-referring object assigned at the api root re-entered the hook at every step and a deep render never finished,
+ * where plain JS prints the cycle and an exported one already prints it — an eager adoption holds a cycle member
+ * unwrapped. Only a member handed as a plain (non-instance, non-proxy) node collapses; everything else is shown as
+ * the read hands it, and nothing but what the inspection shows changes.
+ * @param {object} wrapper - The node being inspected.
+ * @param {*} value - What the member read handed.
+ * @returns {*} The value to show.
+ * @private
+ *
+ * @example
+ * const o = { a: 1, kids: [] }; o.kids.push({ i, up: o }); api.r = o;
+ * util.inspect(api.r, { depth: 10 }); // `[Circular *1]` where `up` leads back, as the plain value prints
+ */
+function inspectMemberShown(wrapper, value) {
+	const childWrapper = resolveWrapper(value);
+	if (!childWrapper) return value;
+	const internal = childWrapper.____slothletInternal;
+	const source = internal.sourceValue ?? internal.impl;
+	// A plain data value only: a class instance's member read is the node it reads as already (#1375), and a Proxy's
+	// display is its own (#1285).
+	if (source === null || typeof source !== "object" || util.types.isProxy(source)) return value;
+	if (!Arrays.isArray(source)) {
+		const proto = Objects.getPrototypeOf(source);
+		if (proto !== null && proto !== Objects.prototype) return value;
+	}
+	const path = String(wrapper.____slothletInternal.apiPath ?? "");
+	if (path === "") return value;
+	const segments = splitText(path, ".");
+	for (let depth = segments.length - 1; depth > 0; depth--) {
+		const node = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segments, 0, depth), "."));
+		if (node === null) continue;
+		const ancestorInternal = node.____slothletInternal;
+		const impl = ancestorInternal?.impl;
+		// The original the ancestor's node was built from: a cloned node's impl is a copy, whose origin (#484) is the
+		// value the member's node was built from.
+		const original = copySourceOf(impl) ?? impl;
+		const underlying = impl === null || impl === undefined ? null : layerUnderlying(impl);
+		if (ancestorInternal?.sourceValue === source || original === source || underlying === source) {
+			return node.____slothletInternal.proxy;
+		}
+	}
+	return value;
+}
+
+/**
  * Whether a member of `members` shares a name with a key a function carries of its own (`prototype`, `name`,
  * `length`, `arguments`, `caller`), where the form cannot take the member without losing the function's own, and
  * the label and members are composed as base did instead (#1275).
@@ -3773,7 +3822,7 @@ export function ValuesLayer(Base) {
 						// An accessor is shown by its form, as `util.inspect` shows one, and not run: it is the module's code.
 						const descriptor = Reflect.getOwnPropertyDescriptor(node, key);
 						if (!descriptor?.enumerable) continue;
-						shown[key] = !("value" in descriptor) ? accessorLabel(descriptor) : node[key];
+						shown[key] = !("value" in descriptor) ? accessorLabel(descriptor) : inspectMemberShown(wrapper, node[key]);
 					} catch (error) {
 						if (error?.code !== "PERMISSION_DENIED") throw error;
 					}
