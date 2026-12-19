@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T01:29:08-08:00 (1797240548)
+ *	@Last modified time: 2026-12-19T12:52:00-08:00 (1797713520)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3936,9 +3936,10 @@ export class PermissionManager extends ComponentBase {
 		// explicit rule (allow or deny) has already decided, so a deny rule always wins over it. Applied
 		// after the cache, never stored in it: ownership moves with add/remove/reload without touching any
 		// rule, so the cached record stays the rules-only verdict and ownership is read live each time.
-		// A member the caller's module is about to create will be that module's own, and holds nothing of another module's
-		// to keep from it: the default policy alone does not refuse it, whether or not the owner grant is on. A rule that
-		// names the caller and the path still decides.
+		// A member the caller's module is about to create where its module owns the place it lands will be that module's
+		// own: the default policy alone does not refuse it, whether or not the owner grant is on. Created on another
+		// module's node, or at the api root by a module other than the root module (which owns the root), it is refused as
+		// writing an existing member there would be (#1552). A rule that names the caller and the path still decides.
 		if ((this.#owner || newMember) && !entry.allowed && entry.event === "permission:default") {
 			const moduleID = newMember ? this.#newMemberOwner(callerPath, targetPath) : this.#sharedOwner(callerPath, targetPath);
 			if (moduleID !== null) {
@@ -4134,8 +4135,10 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * The module that will own a member the caller's module is about to create at `targetPath`: the caller's own, as the
-	 * owner grant reads it, or null when the caller has no owner or the path is in the framework's reserved roots.
+	 * The module that will own a member the caller's module is about to create at `targetPath`, when that module owns the
+	 * place it lands: the nearest path at or above the target that has an owner is the caller's module's, and the api
+	 * root, which no entry records, is the root module's (#1552). Null when the caller has no owner, the place is another
+	 * module's, or the path is in the framework's reserved roots.
 	 *
 	 * @param {string|null} callerPath - Caller leaf's api path.
 	 * @param {string} targetPath - Api path of the member to be created.
@@ -4144,7 +4147,18 @@ export class PermissionManager extends ComponentBase {
 	 */
 	#newMemberOwner(callerPath, targetPath) {
 		if (SetMethods.has(FRAMEWORK_ROOTS, splitText(String(targetPath), ".", 1)[0])) return null;
-		return this.#callerOwner(callerPath);
+		const callerOwner = this.#callerOwner(callerPath);
+		if (callerOwner === null) return null;
+		const ownership = this.slothlet.handlers.ownership;
+		let path = String(targetPath);
+		let owner = ownership.getCurrentOwner(path)?.moduleID ?? null;
+		for (let cut = StringMethods.lastIndexOf(path, "."); owner === null && cut > 0; cut = StringMethods.lastIndexOf(path, ".")) {
+			path = StringMethods.slice(path, 0, cut);
+			owner = ownership.getCurrentOwner(path)?.moduleID ?? null;
+		}
+		if (this.#sameOwner(callerOwner, owner ?? this.slothlet.baseModuleID ?? null)) return callerOwner;
+		// Modules mounted at one point share it: a member created on the mount point itself lands in the caller's own.
+		return owner !== null && ownership.getModuleEndpoint?.(callerOwner) === path ? callerOwner : null;
 	}
 
 	/**

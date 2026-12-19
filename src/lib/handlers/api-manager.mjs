@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T02:01:08-08:00 (1797674468)
+ *	@Last modified time: 2026-12-19T12:51:58-08:00 (1797713518)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1568,6 +1568,26 @@ export class ApiManager extends ComponentBase {
 		const callerPath = String(writer.____slothletInternal?.apiPath ?? "");
 		const owner = callerPath ? (ownership.getCurrentOwner(callerPath)?.moduleID ?? null) : null;
 		return owner === null ? null : { owner, created: true };
+	}
+
+	/**
+	 * Who owns a member the host creates at `parts`: the root module, as it owns the members it loads, when nothing
+	 * owns the path yet and the member does not exist. Null for the framework's own roots, a member that exists or has an
+	 * owner, and an instance with no ownership registry.
+	 *
+	 * @param {string[]} parts - Segments of the api path written.
+	 * @returns {{owner: string, created: boolean}|null} The root module and `created: true`, or null.
+	 * @public
+	 *
+	 * @example
+	 * const placed = apiManager.hostWriteOwnerOf(["hostFn"]); // { owner: "base_…", created: true }
+	 */
+	hostWriteOwnerOf(parts) {
+		const ownership = this.slothlet.handlers.ownership;
+		const owner = this.slothlet.baseModuleID ?? null;
+		if (!ownership || owner === null || parts.length === 0 || SetMethods.has(FRAMEWORK_ROOT_SEGMENTS, parts[0])) return null;
+		if (ownership.getCurrentOwner(ArrayMethods.join(parts, ".")) !== null || this.#memberAt(parts).exists) return null;
+		return { owner, created: true };
 	}
 
 	/**

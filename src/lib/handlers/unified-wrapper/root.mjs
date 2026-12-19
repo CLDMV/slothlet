@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:28:38-08:00 (1797665318)
+ *	@Last modified time: 2026-12-19T12:52:04-08:00 (1797713524)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -935,13 +935,16 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	// (#1483): a definition through the runtime `self` or a root view lands here, its write checks already run (see
 	// `selfChangeTarget`), and records the creating module as its owner the way a top-level assignment through
 	// ApiManager#setOwnedProperty does (see ApiManager#writeOwnerOf, ApiManager#recordCreated). A definition the
-	// root view's reader itself made while no module executes records the reader (see `rootChangeWriter`). Host
-	// code, the build, the framework's own writes, and a member someone owns already record nothing.
-	const creator =
-		typeof prop === "string" && slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)
-			? rootChangeWriter(slothlet)
-			: null;
-	const placed = creator === null ? null : slothlet.handlers.apiManager.writeOwnerOf([prop], creator);
+	// root view's reader itself made while no module executes records the reader (see `rootChangeWriter`). One the
+	// host creates is the root module's, as the members the root module loads are (see ApiManager#hostWriteOwnerOf).
+	// The build, the framework's own writes, and a member someone owns already record nothing.
+	const recordable = typeof prop === "string" && slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
+	const creator = recordable ? rootChangeWriter(slothlet) : null;
+	const placed = !recordable
+		? null
+		: creator === null
+			? slothlet.handlers.apiManager.hostWriteOwnerOf([prop])
+			: slothlet.handlers.apiManager.writeOwnerOf([prop], creator);
 	if (!Reflect.defineProperty(api, prop, descriptor)) return false;
 	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, defined);
 	noteRootWrite(slothlet, api, prop, true);
@@ -953,11 +956,11 @@ function rootDefine(slothlet, target, prop, descriptor) {
 /**
  * The module a change to an api root member is recorded as made by: the module executing now, or null for the host.
  * Code the live runtime cannot attribute was refused by the write checks before it reached here (see
- * `selfChangeTarget`); it records nothing, as the host's own writes do. A definition a root view let through as its
+ * `selfChangeTarget`). A definition a root view let through as its
  * reader's own — the reader passed the view's write check while no module executes (see {@link selfRootView}) — is
  * recorded as that reader, as a set through the view records it (see ApiManager#setOwnedProperty): the view hands
- * the reader down here while its definition runs. A definition made outside any view context finds none, and
- * records nothing, as the host's own defines always have.
+ * the reader down here while its definition runs. A definition made outside any view context finds none: it is the
+ * host's, which the root module owns (see ApiManager#hostWriteOwnerOf).
  * @param {object} slothlet - The instance.
  * @returns {object|null} The executing module's wrapper, the root view's defining reader, or null for the host.
  * @private
@@ -995,8 +998,18 @@ function rootAssign(slothlet, target, prop, value) {
 	// A full-isolation run's `self` keeps what it writes on the root in its own record (see runWrite).
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) return runSink({ op: "set", value: stored });
+	// A member the host creates is the root module's, as the members the root module loads are; module code's own
+	// assignment records its creator where it is made (see ApiManager#setOwnedProperty).
+	const placed =
+		typeof prop === "string" &&
+		slothlet.____buildDepth === 0 &&
+		!MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) &&
+		rootChangeWriter(slothlet) === null
+			? slothlet.handlers.apiManager.hostWriteOwnerOf([prop])
+			: null;
 	const api = slothlet.api;
 	if (!Reflect.set(api, prop, stored)) return false;
+	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, value);
 	noteRootWrite(slothlet, api, prop, true);
 	return true;
 }
