@@ -244,8 +244,10 @@ describe.each(setups)("permission rules reach a lifted object as they reach the 
 
 			it.each(["ns", "ctl"])("as friend: %s reports the path it was reached at, in full", async (folder) => {
 				const answer = await api.friend.look(folder, key);
-				if (typeof answer !== "string" && answer.who !== null)
-					expect(answer.who).toBe(key === "ownProxy" ? `${folder}.${key}` : `${folder}.${key}.who`);
+				// The expected shape first: a read the rules leave alone answers the record, never the code of a
+				// refusal — a denied read fails here instead of passing the row silently.
+				expect(answer !== null && typeof answer === "object").toBe(true);
+				if (answer.who !== null) expect(answer.who).toBe(key === "ownProxy" ? `${folder}.${key}` : `${folder}.${key}.who`);
 			});
 
 			it.each(PAIR_FIELDS)("as friend (a reader the rules leave alone): %s answers as the reference does", async (field) => {
@@ -774,6 +776,34 @@ describe.each(setups)(
 				expect(acc.v).toBe(0);
 				const mod = await import(pathToFileURL(join(FIX, "layouts", "dup-getter", "h", "a.mjs")).href);
 				expect(mod.acc._v).toBe(0);
+			} finally {
+				await api.shutdown();
+			}
+		});
+	}
+);
+
+describe.each(setups)(
+	"a getter in a lifted-name collision reads as plain JS answers, with permissions on > $mode / $runtime",
+	({ mode, runtime }) => {
+		// The first file's `_v` is 0, the second's 1. Plain JS answers with the member the surviving getter
+		// reads as its own: the first file keeps the slot under merge (0), the second takes it under replace
+		// (1) — written out per collision mode, so a build that is refused cannot pass the row silently.
+		it.each([
+			["replace", 1],
+			["merge", 0]
+		])("collision mode %s answers %i", async (collision, expected) => {
+			const api = await slothlet({
+				base: join(FIX, "layouts", "dup-getter"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: { mode: "on", policy: "allow", rules: [] },
+				api: { collision }
+			});
+			try {
+				await api.h;
+				expect(api.h.acc.v).toBe(expected);
 			} finally {
 				await api.shutdown();
 			}
