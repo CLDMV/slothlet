@@ -48,6 +48,8 @@ import {
 	StringMethods,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -126,6 +128,28 @@ function isIndexable(value) {
  */
 function isLeafValue(value) {
 	return value !== undefined && (typeof value === "function" || typeof value !== "object" || value === null);
+}
+
+/**
+ * Make an ownership entry's `value` answer a node it no longer holds (see {@link OwnershipManager#unpinBelow}): the node
+ * while anything else holds it, then the plain value. Writing the value sets it as a plain field again.
+ * @param {object} entry - The entry.
+ * @param {object|Function} node - The node it recorded.
+ * @param {*} plain - The plain value the node held.
+ * @returns {void}
+ * @private
+ */
+function holdWeakly(entry, node, plain) {
+	const ref = new WeakRef(node);
+	Objects.defineProperty(entry, "value", {
+		__proto__: null,
+		configurable: true,
+		enumerable: true,
+		get: () => WeakRefMethods.deref(ref) ?? plain,
+		set: (value) => {
+			Objects.defineProperty(entry, "value", { __proto__: null, configurable: true, enumerable: true, writable: true, value });
+		}
+	});
 }
 
 /**
@@ -601,9 +625,11 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * Hold the values a module's entries below a path record as the plain values their nodes held, not as the nodes: a
-	 * reload that resets a lazy folder without loading it parks the nodes below it, which are released when nothing else
-	 * holds them, and the folder's next load records what it builds then. Read as a value, an entry answers the same.
+	 * Stop a module's entries below a path from holding their nodes: a reload that resets a lazy folder without loading it
+	 * parks the nodes below it, which are released when nothing else holds them, and the folder's next load records what
+	 * it builds then. Until then an entry answers the node while anything holds it, as it did before the reset (a
+	 * rollback restores it, its kind reads as the node's), and the plain value the node held once the node is gone.
+	 * Writing the entry's value sets it as before.
 	 * @param {string} apiPath - The folder's path; its own entries stay as they are.
 	 * @param {string} moduleID - The module whose entries are changed.
 	 * @returns {void}
@@ -620,8 +646,9 @@ export class OwnershipManager extends ComponentBase {
 			for (let ofIndex = 0; ofIndex < stack.length; ofIndex++) {
 				const entry = stack[ofIndex];
 				if (entry.moduleID !== moduleID) continue;
-				const wrapper = resolveWrapper(entry.value);
-				if (wrapper) entry.value = wrapper.____slothletInternal.impl;
+				const node = entry.value;
+				const wrapper = resolveWrapper(node);
+				if (wrapper) holdWeakly(entry, node, wrapper.____slothletInternal.impl);
 			}
 		}
 	}
