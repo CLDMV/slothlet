@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T21:27:31-08:00 (1797658051)
+ *	@Last modified time: 2026-12-18T22:34:48-08:00 (1797662088)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,18 +26,7 @@ import { t } from "#i18n";
 import { fileParts, util } from "#helpers/platform";
 import { sanitizePropertyName } from "#helpers/sanitize";
 import { isCompositionLayer, layerHeldKeys } from "#helpers/composition";
-import {
-	ArrayMethods,
-	Arrays,
-	Objects,
-	Reflect,
-	String,
-	StringMethods,
-	WeakSet,
-	WeakSetMethods,
-	listPush,
-	splitText
-} from "#helpers/intrinsics";
+import { ArrayMethods, Arrays, Objects, Reflect, String, StringMethods, WeakSet, WeakSetMethods, splitText } from "#helpers/intrinsics";
 
 /**
  * The instances that may close api structure (the creation option `api.mutations.freeze`). One writer, {@link allowStructureClose},
@@ -158,56 +147,62 @@ function holdsOtherValues(wrapper, resolveWrapper) {
 
 /**
  * The api path the file itself stands at: its path under the folder it was scanned from, folder by folder, with the
- * extension dropped and every name turned into the property name the api gives it. The folder comes as an absolute path
- * the file sits under, or as the relative path a lazy materialization names it by. Null when the file cannot be placed
- * under the folder, so the node's own file cannot be named.
+ * extension dropped and every name turned into the property name the api gives it (the instance's own sanitizer, so a
+ * configured naming rule reads the same on both sides). The folder comes as an absolute path the file sits under, or as
+ * the relative path a lazy materialization names it by. Null when the file cannot be placed under the folder, so the
+ * node's own file cannot be named.
  * @param {string} file - The file's filesystem path (or URL).
  * @param {string|null} sourceFolder - The folder the file was scanned from.
- * @param {string} apiPath - The node's api path, which names the folder before the file when the folder is the file's own.
+ * @param {string} apiPath - The node's api path, which carries the file's relative path as its tail when the scan served
+ *   a mount or an added folder, and names the folder before the file when the folder is the file's own.
+ * @param {object|null} sanitize - The instance's sanitize helper, whose naming the api's names follow.
  * @returns {string|null} The file's own api path, or null when it cannot be named.
  * @internal
  */
-function ownFilePath(file, sourceFolder, apiPath) {
-	if (typeof sourceFolder !== "string") return null;
+function ownFilePath(file, sourceFolder, apiPath, sanitize) {
+	if (typeof sourceFolder !== "string" || sourceFolder === "") return null;
+	const slashes = StringMethods.replace(file, /\\/g, "/");
 	const folder = StringMethods.replace(sourceFolder, /\\/g, "/");
+	const path = String(apiPath ?? "");
 	const { name } = fileParts(file);
 	let relative = null;
-	let dir = "";
-	if (folder !== "" && StringMethods.startsWith(file, sourceFolder)) {
-		relative = StringMethods.replace(StringMethods.slice(file, sourceFolder.length), /^[\\/]/, "");
+	let ownFolder = "";
+	if (StringMethods.startsWith(slashes, folder) && StringMethods.charAt(slashes, folder.length) === "/") {
+		relative = StringMethods.slice(slashes, folder.length + 1);
 	} else {
 		// A folder the scan named by the file's own folder (a lazy materialization's `lib`): the file's own path is the
 		// folder's name and the file's name under it. A deeper folder answers short, so the node's own file is not named
 		// and the node stays data, as it was.
-		dir = fileParts(sourceFolder).name;
-		if (dir !== "" && dir !== "." && StringMethods.endsWith(file, `/${dir}/${name}`)) relative = `${dir}/${name}`;
+		ownFolder = fileParts(folder).name;
+		if (ownFolder !== "" && ownFolder !== "." && StringMethods.endsWith(slashes, `/${ownFolder}/${name}`))
+			relative = `${ownFolder}/${name}`;
 	}
 	if (relative === null) return null;
-	const parts = splitText(StringMethods.replace(relative, /\\/g, "/"), "/");
+	const parts = splitText(relative, "/");
 	if (parts.length === 0) return null;
 	const last = parts.length - 1;
 	const { ext } = fileParts(file);
 	parts[last] = ext === "" ? parts[last] : StringMethods.slice(parts[last], 0, parts[last].length - ext.length);
-	// The folder the scan named may be the file's own folder, so the relative is the file's name alone: the api path
-	// then names the folder before it, and the file's own path keeps that segment when the path's segment before the
-	// file's name is the folder's own name.
-	if (parts.length === 1 && dir === "") {
-		const pathParts = splitText(String(apiPath ?? ""), ".");
-		const folderName = fileParts(folder === "" ? file : sourceFolder).name;
-		if (pathParts.length > 1 && pathParts[pathParts.length - 2] === sanitizePropertyName(folderName)) {
-			const names = [];
-			listPush(names, sanitizePropertyName(folderName));
-			listPush(names, sanitizePropertyName(parts[0]));
-			return ArrayMethods.join(names, ".");
-		}
+	if (parts.length > 1) {
+		// The relative carries folder segments: the file's own api path is the node's own path when the path carries it
+		// as its tail — the scan served the instance's base (the relative is the api path), or a mount or an added
+		// folder, whose api path is the mount's.
+		const dotted = ArrayMethods.join(parts, ".");
+		return path === dotted || StringMethods.endsWith(path, `.${dotted}`) ? path : null;
 	}
-	const names = [];
-	for (let index = 0; index < parts.length; index++) {
-		const name = sanitizePropertyName(parts[index]);
-		if (name === "") return null;
-		listPush(names, name);
+	// The relative is the file's name alone. Either the file sits directly in the folder the scan served and the path
+	// names it, or the folder the scan named is the file's own folder (a lazy materialization's): the path then names
+	// the folder before the file, and the file's own path is the whole path when that segment is the folder's own name
+	// and the file does not sit named after its folder (a file named after its folder keeps the answer it had, its own
+	// node's name read as a member's).
+	const pathParts = splitText(path, ".");
+	const nameOf = (part) => (sanitize ? sanitize.sanitizePropertyName(part) : sanitizePropertyName(part));
+	if (pathParts.length === 1) return pathParts[0] === nameOf(parts[0]) ? path : null;
+	if (ownFolder === "") {
+		const folderName = fileParts(folder).name;
+		if (pathParts[pathParts.length - 2] === nameOf(folderName) && parts[0] !== folderName) return path;
 	}
-	return ArrayMethods.join(names, ".");
+	return null;
 }
 
 /**
@@ -237,7 +232,7 @@ export function isStructureWrapper(wrapper, moduleObjectOf, isDataMemberNode, re
 		const head = Arrays.isArray(exportPath) ? exportPath[0] : null;
 		if (typeof file === "string") {
 			const path = String(internal.apiPath ?? "");
-			const own = ownFilePath(file, internal.sourceFolder, path);
+			const own = ownFilePath(file, internal.sourceFolder, path, wrapper.____slothlet?.helpers?.sanitize ?? null);
 			// The node's api path names the file itself — a member of the file's exports stands one or more segments
 			// below it, so its api path is never the file's own.
 			if (own !== null && path !== "" && path === own) {

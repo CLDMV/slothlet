@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T21:39:35-08:00 (1797658775)
+ *	@Last modified time: 2026-12-18T22:40:48-08:00 (1797662448)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -124,6 +124,23 @@ describe.each(CONFIGS)("a function a module exports is api structure with the op
 		expect(answer(() => Object[kind](api.lib.solo))).toBe(REFUSED);
 		expect(Object.isExtensible(api.lib.solo)).toBe(true);
 		expect(await api.lib.solo()).toBe("solo");
+	});
+
+	it.each(KINDS)("%s of a self-named file's own function below a nested folder is refused in lazy mode too", async (kind) => {
+		await load();
+		await api.lib.deep.thing;
+		expect(answer(() => Object[kind](api.lib.deep.thing))).toBe(REFUSED);
+		expect(Object.isExtensible(api.lib.deep.thing)).toBe(true);
+		expect(await api.lib.deep.thing()).toBe("thing");
+	});
+
+	it.each(KINDS)("%s of a self-named file's own function mounted below a two-segment mount is refused", async (kind) => {
+		api = await slothlet({ base: FIXTURE, mode: "eager", runtime: "async", silent: true });
+		await api.slothlet.api.add(["x", "lib"], FIXTURE);
+		await api.x.lib.solo;
+		expect(answer(() => Object[kind](api.x.lib.solo))).toBe(REFUSED);
+		expect(Object.isExtensible(api.x.lib.solo)).toBe(true);
+		expect(await api.x.lib.solo()).toBe("solo");
 	});
 
 	it("a function assigned to the api still closes", async () => {
