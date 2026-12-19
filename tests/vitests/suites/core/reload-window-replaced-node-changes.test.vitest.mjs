@@ -24,14 +24,17 @@
  * An add at a member that merges into what the host wrote there keeps what was written in it, and a `merge-replace` add
  * at a member merges each namespace it brings into the node there, so the changes made in that node stand, while a leaf
  * it brings onto a leaf replaces that leaf and the changes made in it. A leaf it brings onto a namespace merges into it, as
- * a namespace does, so the changes made in the namespace stand.
+ * a namespace does, so the changes made in the namespace stand. A folder whose only file flattens onto the node it is added
+ * at brings no member named after the file, so the changes made in a leaf of that name stand.
  *
  * Fixture (written at run time): `api/pair.mjs`, a module with two exports; `extra/pair.mjs`, a module with the same
  * exports and other answers, which the cases add as a namespace; `api/tree/first/deep.mjs` and `api/tree/first/leaf.mjs`,
  * a namespace and a leaf one level below a node; `deep/deep.mjs`, a module with another export of the same namespace;
  * `deep-leaf/`, the same with `leaf.mjs`, another leaf of the same name; `deep-fn/`, a `deep.mjs` with a default function
- * beside `other.mjs`; `deep-fn-named/`, the same with a named export beside the default; and `api/slow/slow.mjs`, which waits on
- * `globalThis[HOLD]` while it loads, when that is set, so a test holds a reload in the middle of building its new copy.
+ * beside `other.mjs`; `deep-fn-named/`, the same with a named export beside the default; `flat-leaf/`, a folder whose only
+ * file is `leaf.mjs`, with a default function and a named export, which flattens onto the node the folder is added at;
+ * `flat-leaf-default/`, the same with a default function only; `flat-leaf-cjs/`, the same as a CommonJS `leaf.cjs`; and
+ * `api/slow/slow.mjs`, which waits on `globalThis[HOLD]` while it loads, when that is set, so a test holds a reload in the middle of building its new copy.
  */
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -45,6 +48,9 @@ const DEEP = path.join(ROOT, "deep");
 const DEEP_LEAF = path.join(ROOT, "deep-leaf");
 const DEEP_FN = path.join(ROOT, "deep-fn");
 const DEEP_FN_NAMED = path.join(ROOT, "deep-fn-named");
+const FLAT_LEAF = path.join(ROOT, "flat-leaf");
+const FLAT_LEAF_DEFAULT = path.join(ROOT, "flat-leaf-default");
+const FLAT_LEAF_CJS = path.join(ROOT, "flat-leaf-cjs");
 const HOLD = Symbol.for("slothlet.test.reload-window-replaced-node-changes.hold");
 
 beforeAll(() => {
@@ -56,6 +62,9 @@ beforeAll(() => {
 	mkdirSync(DEEP_LEAF, { recursive: true });
 	mkdirSync(DEEP_FN, { recursive: true });
 	mkdirSync(DEEP_FN_NAMED, { recursive: true });
+	mkdirSync(FLAT_LEAF, { recursive: true });
+	mkdirSync(FLAT_LEAF_DEFAULT, { recursive: true });
+	mkdirSync(FLAT_LEAF_CJS, { recursive: true });
 	writeFileSync(path.join(BASE, "tree", "first", "deep.mjs"), 'export function y() {\n\treturn "y";\n}\n');
 	writeFileSync(path.join(BASE, "tree", "first", "leaf.mjs"), 'export function leaf() {\n\treturn "base leaf";\n}\n');
 	writeFileSync(path.join(DEEP, "deep.mjs"), 'export function z() {\n\treturn "z";\n}\n');
@@ -68,6 +77,15 @@ beforeAll(() => {
 		'export default function () {\n\treturn "fn";\n}\nexport function w() {\n\treturn "w";\n}\n'
 	);
 	writeFileSync(path.join(DEEP_FN_NAMED, "other.mjs"), 'export function other() {\n\treturn "other";\n}\n');
+	writeFileSync(
+		path.join(FLAT_LEAF, "leaf.mjs"),
+		'export default function () {\n\treturn "flat";\n}\nexport function n() {\n\treturn "n";\n}\n'
+	);
+	writeFileSync(path.join(FLAT_LEAF_DEFAULT, "leaf.mjs"), 'export default function () {\n\treturn "flat";\n}\n');
+	writeFileSync(
+		path.join(FLAT_LEAF_CJS, "leaf.cjs"),
+		'module.exports = function () {\n\treturn "flat";\n};\nmodule.exports.n = function () {\n\treturn "n";\n};\n'
+	);
 	writeFileSync(
 		path.join(BASE, "pair.mjs"),
 		'export function first() {\n\treturn "first";\n}\nexport function second() {\n\treturn "second";\n}\n'
@@ -463,6 +481,35 @@ async function changeDeep(api) {
 }
 
 /**
+ * Load `tree.first` and its `leaf`, and write `x` into the leaf.
+ * @param {object} api - The instance's api.
+ * @returns {Promise<void>}
+ */
+async function changeLeaf(api) {
+	await loadTree(api);
+	await api.tree.first.leaf;
+	api.tree.first.leaf.x = 3;
+}
+
+/**
+ * What `api.tree.first` reads as after a folder flattened onto it: what calling it answers ("object" when it cannot be
+ * called), what its `n` answers, what `leaf` answers, and its written `x`.
+ * @param {object} api - The instance's api.
+ * @returns {Promise<object>} The reading.
+ */
+async function readFlat(api) {
+	await loadTree(api);
+	const first = api.tree.first;
+	const leaf = first.leaf;
+	return {
+		first: typeof first === "function" ? first() : "object",
+		n: typeof first.n === "function" ? first.n() : "absent",
+		leaf: typeof leaf === "function" ? leaf() : leaf,
+		leafX: leaf?.x
+	};
+}
+
+/**
  * The cases of an add at a member: the changes made before it, the add, and what is read after them, which is the same
  * with no reload and while one builds.
  */
@@ -559,6 +606,36 @@ const MEMBER_CASES = [
 		},
 		read: readDeep,
 		expected: { deep: "object", x: 1, yx: 2, y: "y", z: "z", w: "absent" }
+	},
+	{
+		name: "a merge-replace add of a folder whose only file, named like a leaf changed in it, with a default function and a named export, flattens onto the node",
+		config: { api: { collision: { override: true } } },
+		change: changeLeaf,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", FLAT_LEAF, { collision: { mode: "merge-replace" } });
+		},
+		read: readFlat,
+		expected: { first: "flat", n: "n", leaf: "base leaf", leafX: 3 }
+	},
+	{
+		name: "a merge-replace add of a folder whose only file, named like a leaf changed in it, with a default function only, flattens onto the node",
+		config: { api: { collision: { override: true } } },
+		change: changeLeaf,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", FLAT_LEAF_DEFAULT, { collision: { mode: "merge-replace" } });
+		},
+		read: readFlat,
+		expected: { first: "flat", n: "absent", leaf: "base leaf", leafX: 3 }
+	},
+	{
+		name: "a merge-replace add of a folder whose only file, a CommonJS file named like a leaf changed in it, flattens onto the node",
+		config: { api: { collision: { override: true } } },
+		change: changeLeaf,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", FLAT_LEAF_CJS, { collision: { mode: "merge-replace" } });
+		},
+		read: readFlat,
+		expected: { first: "flat", n: "n", leaf: "base leaf", leafX: 3 }
 	},
 	{
 		name: "a merging add at a member the host wrote an object to",
