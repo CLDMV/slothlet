@@ -426,7 +426,9 @@ function runtimeTraps(contextManager, runtime) {
 			const { ctx, resolved, read } = asDefiner(prop);
 			if (read) return read.value;
 			if (!ctx) {
-||||||| parent of 4e71f6ecd (fix(runtime): a file's top level is refused self on every load, reload included)
+				// A file's own top level, while the file loads, runs before its leaves exist: it has no `self`, on a reload as
+				// on the first load (#1696). Setup that needs the api belongs in a lifecycle routine.
+				if (readAtLoadingTopLevel()) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 				refuseUnknown(prop);
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
