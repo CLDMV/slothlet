@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:58:59-08:00 (1797605939)
+ *	@Last modified time: 2026-12-18T23:21:06-08:00 (1797664866)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3843,6 +3843,69 @@ export function TrapsLayer(Base) {
 					// Keep this trap consistent with ownKeys: a key withheld there must not be describable
 					// here either, or `Object.keys()` and `Object.entries()` would disagree. Non-configurable
 					// own keys of the target are exempt (proxy invariant) — see ownKeysTrap.
+					// A wrap-on-set live view (#495) over an object that holds the member non-configurable holds it so on its shell too:
+					// the proxy's invariants are checked against the shell, so the member is described as the object describes it.
+					const liveHeld = wrapper.____slothletInternal.deferChildAdopt === true ? wrapper.____slothletInternal.impl : null;
+					if (
+						liveHeld !== null &&
+						liveHeld !== undefined &&
+						typeof liveHeld === "object" &&
+						!Arrays.isArray(liveHeld) &&
+						!util.types.isProxy(liveHeld) &&
+						!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+						!inRunTree(wrapper) &&
+						Reflect.isExtensible(target)
+					) {
+						const implHeld = Reflect.getOwnPropertyDescriptor(liveHeld, prop);
+						const shellHeld = implHeld === undefined || implHeld.configurable ? undefined : Reflect.getOwnPropertyDescriptor(target, prop);
+						// An object or a function the node holds fixed stays virtualized in every mode: the shell would hold it
+						// for every reader, whatever the rules say of the member, and a mode switched on later (from "disabled" too) could not
+						// take it back off (see rules.mjs shellValue).
+						const objectHeld =
+							implHeld !== undefined &&
+							"value" in implHeld &&
+							implHeld.value !== null &&
+							(typeof implHeld.value === "object" || typeof implHeld.value === "function");
+						if (!objectHeld && implHeld !== undefined && !implHeld.configurable && (shellHeld === undefined || shellHeld.configurable)) {
+							Reflect.defineProperty(
+								target,
+								prop,
+								"value" in implHeld
+									? {
+											__proto__: null,
+											value: shellValue(wrapper, prop),
+											writable: implHeld.writable,
+											enumerable: implHeld.enumerable,
+											configurable: false
+										}
+									: {
+											__proto__: null,
+											// The node's own accessor, which reads the member as the object does; the object's getter is never handed out.
+											// Both go through the node, which runs the object's accessor on the object (a private field it reads is the
+											// object's), the reader's identity attached to the getter as the array branch above attaches it.
+											get:
+												typeof implHeld.get === "function"
+													? (() => {
+															const node = wrapper.____slothletInternal.proxy;
+															// The live caller reads as itself; a call with no caller of its own is the host's.
+															return () => readAsReader(wrapper, prop, node[prop], capturedReader(wrapper));
+														})()
+													: undefined,
+											set:
+												typeof implHeld.set === "function"
+													? (() => {
+															const node = wrapper.____slothletInternal.proxy;
+															return (value) => {
+																node[prop] = value;
+															};
+														})()
+													: undefined,
+											enumerable: implHeld.enumerable,
+											configurable: false
+										}
+							);
+						}
+					}
 					let ownDesc = Objects.getOwnPropertyDescriptor(target, prop);
 					// A lazy folder that loaded as a namespace has no `length` or `name` of a function, as the eager node has none:
 					// its function target's own only stood in while it loaded. Nor has a folder still to load one whose removal is queued
