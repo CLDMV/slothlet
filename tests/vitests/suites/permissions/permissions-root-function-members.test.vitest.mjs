@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:39-08:00 (1795869159)
+ *	@Last modified time: 2026-12-19T06:21:51-08:00 (1797690111)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -73,7 +73,7 @@ const REFUSED = {
 	call: DENIED,
 	apply: DENIED,
 	bind: DENIED,
-	describePrototype: "none",
+	describePrototype: "described",
 	describeName: "described"
 };
 

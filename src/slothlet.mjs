@@ -4392,11 +4392,14 @@ class Slothlet {
 
 	/**
 	 * Drop the changes a `merge-replace` add replaced in the members its module brings into a node, read off what the
-	 * module owns below the node's path in the copy the replay built. A write or delete made at a brought member is not
-	 * made again. Where the module brings a leaf onto a leaf, the leaf that stood there is replaced, and the changes made
-	 * below it go with it. Where the module brings a namespace, or brings a leaf onto a namespace (another module holds
-	 * paths below the member), it merges into the node there, and the same rule runs on that node's members: the changes
-	 * made at the members the module does not bring stand.
+	 * module placed below the node's path in the copy the replay built: the paths it owns whose record holds the value the
+	 * add put there. A file a folder flattens onto the node it is added at (the folder's only file, whose default gives
+	 * the node its function) is recorded at the path named after the file with no value, as it put nothing there, so a
+	 * member of that name is not brought and keeps its changes. A write or delete made at a brought member is not made
+	 * again. Where the module brings a leaf onto a leaf, the leaf that stood there is replaced, and the changes made below
+	 * it go with it. Where the module brings a namespace, or brings a leaf onto a namespace (another module holds paths
+	 * below the member), it merges into the node there, and the same rule runs on that node's members: the changes made at
+	 * the members the module does not bring stand.
 	 * @param {{own: Map, changed?: Map, children: Map, after?: Set}} tree - The changes in the node.
 	 * @param {string} prefix - The node's api path with a trailing `.`.
 	 * @param {string[]} owned - The api paths the module owns.
@@ -4406,10 +4409,15 @@ class Slothlet {
 	 */
 	#dropChangesInBroughtMembers(tree, prefix, owned, moduleID) {
 		const brought = new Map();
+		const ownership = this.handlers.ownership;
 		for (let index = 0; index < owned.length; index++) {
 			if (!StringMethods.startsWith(owned[index], prefix)) continue;
+			const history = ownership.getPathHistory(owned[index]);
+			let placed = false;
+			for (let at = 0; at < history.length && !placed; at++) placed = history[at].moduleID === moduleID && history[at].value !== undefined;
+			if (!placed) continue;
 			const rest = splitText(StringMethods.slice(owned[index], prefix.length), ".");
-			// Whether the module brings a namespace at the member: it owns paths below it.
+			// Whether the module brings a namespace at the member: it placed paths below it.
 			MapMethods.set(brought, rest[0], MapMethods.get(brought, rest[0]) === true || rest.length > 1);
 		}
 		for (let index = 0, list = mapEntriesToArray(brought); index < list.length; index++) {
@@ -4420,7 +4428,7 @@ class Slothlet {
 			const below = MapMethods.get(tree.children, member);
 			if (below === undefined) continue;
 			// A leaf brought onto a namespace another module holds paths below merges into it, as a namespace does.
-			if (list[index][1] || this.handlers.ownership.othersOwnBelow(`${prefix}${member}`, moduleID))
+			if (list[index][1] || ownership.othersOwnBelow(`${prefix}${member}`, moduleID))
 				this.#dropChangesInBroughtMembers(below, `${prefix}${member}.`, owned, moduleID);
 			else MapMethods.delete(tree.children, member);
 		}

@@ -1874,6 +1874,23 @@ function createFramePlacer(candidates) {
 		return ArrayMethods.some(tagged, (set) => SetMethods.has(set, location));
 	};
 
+	// A lazy folder holding one file is indexed at the folder, not the file: its callable node (the file's default export) is
+	// a call of the chain no file matches, though the file's code runs in it (#1646). A call at the file's folder whose
+	// path every matched leaf's starts with is that module's node, and stands among the calls the file's frame is placed on.
+	const withFileModule = (matches, location) => {
+		const slash = StringMethods.lastIndexOf(location, "/");
+		if (slash <= 0) return matches;
+		const folder = entriesAt(StringMethods.slice(location, 0, slash));
+		if (!folder.length) return matches;
+		const paths = mapList(matches, (match) => String(match.currentWrapper.____slothletInternal.apiPath ?? ""));
+		const modules = keepAll(folder, (entry) => {
+			if (ArrayMethods.includes(matches, entry) || frameFamilyOf(entry) !== frameFamilyOf(matches[0])) return false;
+			const path = String(entry.currentWrapper.____slothletInternal.apiPath ?? "");
+			return path !== "" && ArrayMethods.every(paths, (other) => StringMethods.startsWith(other, path + "."));
+		});
+		return modules.length ? index.merged([matches, modules]) : matches;
+	};
+
 	const place = (frame) => {
 		const frameInstance = runtime_frameInstanceTag(frame.line);
 		// In Node slothlet loads every ES module of an instance under its tag, and knows its CommonJS files: an
@@ -1897,7 +1914,7 @@ function createFramePlacer(candidates) {
 			!isNode && !frameInstance && !frameModule && index.entriesAt(frame.path).length > 0 && !plainImportKnown(families, frame.path);
 		const copy = !untaggedAtRecordedLocation && runtime_leafFileCopyOf(frame) !== null;
 		const byFile = copy ? bareList() : index.fileMatches(frame.path, frameInstance, frameModule);
-		if (byFile.length) return { matches: byFile, byFile: true };
+		if (byFile.length) return { matches: withFileModule(byFile, frame.path), byFile: true };
 		const commonJSFamilies = frameInstance ? null : commonJSFamiliesAt(frame.path);
 		const frameFamilies = frameInstance ? setFrom([frameInstance]) : commonJSFamilies;
 		if (frameFamilies) {
@@ -2628,8 +2645,10 @@ function supplierChainCeiling(record) {
  * The first frame below slothlet's own decides, and it fails closed. The code is the leaf's own only when that
  * frame is placed on the leaf and on no other call of the chain. A frame placed on calls further up names the
  * nearest of them. Anything else — evaluated code (it names whatever source it likes), a frame no call can be
- * placed on, a frame the leaf shares with another call (a helper both import), instance code none of them
- * accounts for, or no frame at all — is taken to be the code of the call that made the leaf's. Whatever is
+ * placed on, instance code none of them accounts for, or no frame at all — is taken to be the code of the call that made the leaf's.
+ * A frame of a helper the leaf shares with another call (one both import) is the exception when it sits below the
+ * leaf's own code: the leaf called the helper, so the frame is skipped and the walk goes on to the frames further out,
+ * where any frame of another module still names that module. Whatever is
  * named runs with the leaf as its ceiling, so the answer can only narrow what the leaf may do, never widen it.
  *
  * A flagged call with a module above it is resolved as above. Any other call is read for another module's code
@@ -2771,10 +2790,26 @@ function resolveSupplier(record, capture = null) {
 					return AUTHORED;
 				return fallback;
 			}
-			const { matches } = placement;
+			// Several calls of the chain entered through the frame's own file (a runner that handed code to another of its own
+			// exports, which reached it again): the source says which export holds the frame, or its helper's caller, and
+			// that call is the one the code runs in (#1646). Code in no export's range keeps every call.
+			// A helper file the entry files import (a runner re-exported from outside the api tree) is read the same way: the
+			// source of the helper holds each export's function, so the export that holds the frame is the call it runs in.
+			const viaHelper = !placement.byFile && !placement.byModule && !placement.unverified && placement.matches.length > 1;
+			const matches =
+				(placement.byFile || viaHelper) && placement.matches.length > 1
+					? runtime_narrowMatches(placement.matches, frame, range, index, viaHelper)
+					: placement.matches;
+			// Frames cut short before the export that holds the frame cannot say which call it runs in: read a longer capture.
+			if (matches.length > 1 && (placement.byFile || viaHelper) && !complete) return undefined;
 			// Placed by its plain path alone (a module's folder, a CommonJS file): it is that file's code only when it runs
 			// the file's own source (#597).
 			if (placement.unverified && !runtime_runsFileSource(frame) && !runtime_runsRunnerTransform(frame)) return fallback;
+			// A helper both this call's file and another's import, running below the leaf's own code (its code called the
+			// helper, as `attempt(() => ...)` does), is called by the leaf: it is no other call's code, and the frames further
+			// out say who made the leaf's call.
+			// Skipped, not placed: the leaf called this helper, so the frames further out decide.
+			if (leafSeen && viaHelper && ArrayMethods.some(matches, (match) => match.currentWrapper === leaf)) continue;
 			if (matches.length === 1 && matches[0].currentWrapper === leaf) {
 				// Code of the leaf's file written inside another export (a closure a sibling leaf made), with no frame of the
 				// leaf's own code between: it may be what the caller handed in, so it runs as its definer under the leaf and
@@ -4678,6 +4713,57 @@ function runtime_narrowToLeaf(leaves, frame, outer = []) {
 	}
 	if (best) return [best];
 	return runtime_fileModuleOf(leaves);
+}
+
+/**
+ * The leaf whose function a frame of a helper file runs (#1646): the helper's source holds the functions the entry files
+ * re-export, so the innermost leaf whose function's text holds the frame, or whose text holds the frame of the helper's
+ * code that called it, is the one. Every leaf when none does: code outside every export's function is nobody's here.
+ * @param {Array<object>} leaves - The leaves the frame's file is placed on (the files that import it).
+ * @param {{path: string, line: string, key?: string|null, hash?: string|null}} frame - The frame.
+ * @param {Iterable<object>} outer - The frames further out, innermost first.
+ * @returns {Array<object>} The one leaf, or every leaf.
+ * @private
+ */
+function runtime_helperHolding(leaves, frame, outer) {
+	if (!frame?.lineNumber || !frame.columnNumber) return leaves;
+	const source = runtime_sourceOf(frame.path, frame);
+	if (!source) return leaves;
+	let best = runtime_leafHolding(leaves, source, frame);
+	if (!best) {
+		for (const further of framesOf(outer)) {
+			if (!runtime_sameFileFrame(further, frame)) break;
+			if ((best = runtime_leafHolding(leaves, source, further))) break;
+		}
+	}
+	return best ? [best] : leaves;
+}
+
+/**
+ * The call of a chain a frame of a file several of its calls entered through runs in (#1646): the calls' leaves are
+ * narrowed by the source ranges of their exports, as the leaves of a file are for a frame outside the chain (see
+ * {@link runtime_narrowToLeaf}). One leaf holding the frame, or the frame's helper's caller, is the one call it runs in;
+ * code outside every export's range, or a file whose source cannot be read, leaves every call.
+ * @param {Array<object>} matches - The chain's calls placed on the frame's file.
+ * @param {object} frame - The frame.
+ * @param {Iterable<object>|string} range - The frames of the call, innermost first.
+ * @param {number} index - Where the frame is in the range.
+ * @returns {Array<object>} The one call, or every call.
+ * @private
+ */
+function runtime_narrowMatches(matches, frame, range, index, helper = false) {
+	if (typeof range === "string") return matches;
+	const wrappers = mapList(matches, (match) => match.currentWrapper);
+	// Slothlet's own frames between the frame and the export that called it (a `run()` / `scope()` callback is entered
+	// through them) are not another file's code: the walk looks past them.
+	const outer = [];
+	for (const further of framesOf(runtime_framesAfter(range, index))) {
+		if (!isFrameworkPath(further.path)) listPush(outer, further);
+	}
+	const narrowed = helper ? runtime_helperHolding(wrappers, frame, outer) : runtime_narrowToLeaf(wrappers, frame, outer);
+	if (narrowed.length !== 1) return matches;
+	const found = keepAll(matches, (match) => match.currentWrapper === narrowed[0]);
+	return found.length === 1 ? found : matches;
 }
 
 /**

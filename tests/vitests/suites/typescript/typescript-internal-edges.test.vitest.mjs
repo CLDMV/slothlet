@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:08-08:00 (1795869188)
+ *	@Last modified time: 2026-12-19T09:36:03-08:00 (1797701763)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -94,9 +94,12 @@ describe("processors/typescript > the stale fallback-root sweep", () => {
 	});
 
 	it("leaves an entry alone when it is no directory of this user's by the time it is checked", async () => {
-		const stale = path.join(os.tmpdir(), `slothlet-${DEAD_PID}-cOv9Zq`);
+		const privateTmp = fs.mkdtempSync(path.join(os.tmpdir(), "slothlet-cov-private-tmp-"));
+		made.push(privateTmp);
+		previousTmp = process.env.TMPDIR ?? "";
+		process.env.TMPDIR = privateTmp;
+		const stale = path.join(privateTmp, `slothlet-${DEAD_PID}-cOv9Zq`);
 		fs.mkdirSync(stale, { recursive: true, mode: 0o700 });
-		made.push(stale);
 		const real = await import("node:fs");
 		const lstatSync = (target, ...rest) => {
 			if (String(target) === stale) return { isDirectory: () => true, uid: (process.getuid?.() ?? 0) + 1, mtimeMs: 0 };
