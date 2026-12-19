@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T04:59:53-08:00 (1796648393)
+ *	@Last modified time: 2026-12-19T06:19:08-08:00 (1797689948)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -97,6 +97,7 @@ beforeAll(async () => {
 			'\tssr: { resolve: { conditions: ["slothlet-dev"] } },',
 			"\ttest: {",
 			'\t\tinclude: ["test/**/*.test.mjs"],',
+			"\t\ttestTimeout: 170_000,",
 			'\t\texecArgv: ["--conditions=slothlet-dev"],',
 			"\t\tserver: {",
 			"\t\t\tdeps: process.env.SLOTHLET_INLINE",

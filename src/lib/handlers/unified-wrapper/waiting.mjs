@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T15:04:34-08:00 (1797635074)
+ *	@Last modified time: 2026-12-13T22:33:43-08:00 (1797230023)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -121,6 +121,9 @@ let trustedRootOwn,
 	STAND_IN_OWN_READS,
 	withRestartForwarding,
 	inspectSafe,
+	inspectShown,
+	registerInspectHook,
+	nodeAtPath,
 	resolveWrapper,
 	nodeBehind,
 	registerProxy,
@@ -685,7 +688,9 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		const changed = (before, after) => {
 			if (before === null || after === null) return before !== after;
 			if ("value" in before !== "value" in after) return true;
-			if (!("value" in before)) return true;
+			// An accessor stands or falls by its get and set: a set through one changes no member (it runs the setter),
+			// and a definition that keeps the same functions changes nothing to note (#1385).
+			if (!("value" in before)) return before.get !== after.get || before.set !== after.set;
 			return !Objects.is(behind(before.value), behind(after.value));
 		};
 		const noted =
@@ -736,6 +741,9 @@ export function WaitingLayer(Base) {
 					realClass = registered;
 					definitionBindsTarget = methods.values.definitionBindsTarget;
 					inspectSafe = methods.inspect.safe;
+					inspectShown = methods.inspect.shown;
+					registerInspectHook = methods.values.registerInspectHook;
+					nodeAtPath = methods.node.atPath;
 					isFixedOnTarget = methods.is.fixedOnTarget;
 					isFixedReadOnly = methods.is.fixedReadOnly;
 					isTerminalData = methods.is.terminalData;
@@ -903,6 +911,37 @@ export function WaitingLayer(Base) {
 				// Its `name` is writable, as a bound function's `length` and `name` are not, so that only a freeze makes the target
 				// read as frozen: a seal or a preventExtensions leaves it as it was (#653, see lockAsStandIn).
 				Reflect.defineProperty(waitingTarget, "name", { __proto__: null, writable: true });
+				// `util.inspect` reads a proxy's hook off its target, so the target carries the showing: once the node the
+				// stand-in stands for has loaded, the print is the node's own, as a read of the same path answers it (#1400);
+				// before that, the print is the empty waiting form, as it was.
+				Reflect.defineProperty(waitingTarget, util.inspect.custom, {
+					__proto__: null,
+					value: registerInspectHook(function (...args) {
+						const internal = wrapper.____slothletInternal;
+						if (internal.state.materialized && !internal.state.inFlight && internal.impl) {
+							let current = internal.proxy;
+							for (let ofIndex = 0, ofList = propChain; ofIndex < ofList.length; ofIndex++) {
+								const chainProp = ofList[ofIndex];
+								if (current === null || current === undefined) return {};
+								current = current[chainProp];
+							}
+							const shown = resolveWrapper(current);
+							if (shown !== null) return inspectShown(shown, args);
+						}
+						// A stand-in whose own wrapper has not loaded stands for the node at its path, which its reads
+						// answer once that node has loaded: so does its print (#1400). Still waiting, it shows the empty
+						// form, as it did.
+						const at = nodeAtPath(wrapper.____slothlet, standInPath(wrapper, propChain));
+						const atWrapper = at === null ? null : resolveWrapper(at);
+						if (atWrapper !== null && atWrapper !== wrapper && atWrapper.____slothletInternal.state?.materialized) {
+							return inspectShown(atWrapper, args);
+						}
+						return {};
+					}),
+					writable: false,
+					enumerable: false,
+					configurable: true
+				});
 				// Note: wrapper lookup is via the proxy registry (registerProxy below) - do NOT attach ____slothletInternal
 				// as an own property on waitingTarget; that was the attack vector we closed in step 2.
 
@@ -1019,7 +1058,18 @@ export function WaitingLayer(Base) {
 						if (!entry) return null;
 						folders = entry.folders;
 					}
-					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, self: internal.selfFile, folders };
+					// A removed node's own scan answers nothing (#1539): it stands in for a load that can never
+					// happen, and no invalidated wrapper holds a member, as eager's removed node — its impl gone
+					// — lists and holds none. The entries under it keep standing: the children of a removed node
+					// are not invalidated, and eager's retained-impl children keep listing their members.
+					if (propChain.length === 0) {
+						return {
+							names: internal.invalid ? null : internal.memberNames,
+							sole: internal.soleEntry,
+							self: internal.selfFile,
+							folders
+						};
+					}
 					return MapMethods.get(folders, propChain[propChain.length - 1]) ?? null;
 				};
 				// A definition completed the way defineProperty completes one (#1249 review): the fields it
@@ -1647,6 +1697,14 @@ export function WaitingLayer(Base) {
 									if (current === null || current === undefined) return undefined;
 									current = current[chainProp];
 								}
+								// A stand-in shows what the node it stands for shows (#1400): its print is the node's own, as a
+								// read of the same path answers it — never the empty target the stand-in wraps, which a print
+								// of the stand-in itself would show. The node's own showing answers to whoever is reading.
+								const shown = resolveWrapper(current);
+								if (shown !== null)
+									return function (...args) {
+										return inspectShown(shown, args);
+									};
 								return inspectSafe(current, [], wrapper.___inspectReaderIsModule(), wrapper.____slothlet);
 							}
 							// `impl` is always non-null when `state.materialized` is true; `materialized=true && !impl` is a structurally impossible state.
