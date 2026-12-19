@@ -475,10 +475,11 @@ export class ModesProcessor extends ComponentBase {
 			if (Reflect.getOwnPropertyDescriptor(composed, key)) {
 				// A member the file composed keeps the members a sibling file added beside it: the value is held on a layer that
 				// carries them, as eager's merge of the sibling's namespace into the member does, so a module's own Proxy or object
-				// is not handed on alone.
+				// is not handed on alone. A member whose node is the module's own node is the module referring to itself
+				// (`box.loop = box`): it stays as composed, so it still resolves to the module's own node.
 				const held = composed[key];
 				const child = resolveWrapper(moduleWrapper[key]);
-				if (child !== null && held !== null && (typeof held === "object" || typeof held === "function")) {
+				if (child !== null && child !== moduleWrapper && held !== null && (typeof held === "object" || typeof held === "function")) {
 					const added = filterList(
 						Objects.keys(child),
 						(name) => !isFrameworkReservedKey(name) && !SetMethods.has(unifiedWrapperOwn.UnifiedWrapper.INTERNAL_KEYS, name)
