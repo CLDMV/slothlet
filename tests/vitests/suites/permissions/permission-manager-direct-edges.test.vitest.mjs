@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:17-08:00 (1795869137)
+ *	@Last modified time: 2026-12-19T12:57:28-08:00 (1797713848)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -389,7 +389,7 @@ describe("PermissionManager > module privacy by ownership", () => {
 	});
 
 	it("a module creates no member in the framework's reserved roots by the owner grant", () => {
-		const ownership = ownershipOf({ "a.x": "mod_a" });
+		const ownership = ownershipOf({ "a.x": "mod_a", a: "mod_a" });
 		const manager = makeManager([], { owner: true }, { ownership });
 		expect(manager.enforceAccess("a.x", "a.fresh", "/m/a.mjs", null, null, null, { newMember: true })).toBe(true);
 		expect(manager.enforceAccess("a.x", "shutdown.fresh", "/m/a.mjs", null, null, null, { newMember: true })).toBe(false);

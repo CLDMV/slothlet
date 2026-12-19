@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T03:04:54-08:00 (1797419094)
+ *	@Last modified time: 2026-12-19T12:58:09-08:00 (1797713889)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -111,22 +111,22 @@ describe.each(CONFIGS)("members a module creates at the top of self — $mode / 
 		expect(withSuppressedSlothletErrorOutputSync(() => api.leaf.read("acc"))).toBe(1);
 	});
 
-	it("answers PERMISSION_DENIED when the host deletes a member the module defined and re-defines it", async () => {
+	it("lets the root module read what the host defines where its member was, as the root module's", async () => {
 		await load();
 		expect(api.leaf.defineAcc2()).toBe("done");
-		// The host takes the member the module created away and puts its own value where it was: nothing is left of
-		// the module's creation to own, so its read of what the host put there is refused.
+		// The host takes the member the module created away and puts its own value where it was: a member the host
+		// writes at the root is the root module's, so the owner grant lets the root module's leaf read it.
 		delete api.acc2;
 		Object.defineProperty(api, "acc2", { value: { v: 99 }, writable: true, enumerable: true, configurable: true });
-		expect(withSuppressedSlothletErrorOutputSync(() => api.leaf.read("acc2"))).toBe("PERMISSION_DENIED");
+		expect(withSuppressedSlothletErrorOutputSync(() => api.leaf.read("acc2"))).toBe(99);
 	});
 
-	it("answers PERMISSION_DENIED when the host deletes a member the module assigned and re-assigns it", async () => {
+	it("lets the root module read what the host assigns where its member was, as the root module's", async () => {
 		await load();
 		expect(api.leaf.assignMade2()).toBe("done");
 		delete api.made2;
 		api.made2 = { v: 98 };
-		expect(withSuppressedSlothletErrorOutputSync(() => api.leaf.read("made2"))).toBe("PERMISSION_DENIED");
+		expect(withSuppressedSlothletErrorOutputSync(() => api.leaf.read("made2"))).toBe(98);
 	});
 
 	it("drops the record of a member the module created on a node when the host deletes it", async () => {
@@ -167,7 +167,7 @@ describe.each(CONFIGS)("members a module creates at the top of self — $mode / 
 		expect(withSuppressedSlothletErrorOutputSync(() => api.hook.readAssigned())).toBe(4);
 	});
 
-	it("answers PERMISSION_DENIED when the host re-creates a member the hook view's handler deleted", async () => {
+	it("lets the root module's hook read what the host creates where its handler's member was, as the root module's", async () => {
 		await load(
 			{ ...DENY_OWNER, rules: [{ caller: "hook.**", target: "leaf.defineAcc:before", effect: "allow" }] },
 			{
@@ -176,9 +176,9 @@ describe.each(CONFIGS)("members a module creates at the top of self — $mode / 
 		);
 		expect(api.hook.armDel()).toBe("done");
 		// The handler defined `viewDel` at the top of the api it was handed and deleted it through the same view; the
-		// host then puts its own value where it was, which the hook's reader may not read.
+		// host then puts its own value where it was, which is the root module's, so the hook's reader reads it.
 		expect(api.leaf.defineAcc()).toBe("done");
 		api.viewDel = { v: 77 };
-		expect(withSuppressedSlothletErrorOutputSync(() => api.hook.readViewDel())).toBe("PERMISSION_DENIED");
+		expect(withSuppressedSlothletErrorOutputSync(() => api.hook.readViewDel())).toBe(77);
 	});
 });

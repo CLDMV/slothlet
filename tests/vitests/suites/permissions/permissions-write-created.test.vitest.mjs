@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T13:02:09-08:00 (1796072529)
+ *	@Last modified time: 2026-12-19T12:58:17-08:00 (1797713897)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -152,7 +152,7 @@ describe.each(CONFIGS)("writes beneath data, and members a module creates — $m
 	});
 
 	describe("a member a module creates is its own (#888)", () => {
-		it.each(["mount", "node", "own"])("the creator reads, replaces and deletes it, and another module may not: %s", async (where) => {
+		it.each(["mount", "own"])("the creator reads, replaces and deletes it, and another module may not: %s", async (where) => {
 			for (const kind of ["value", "fn", "obj"]) {
 				await load(DENY_OWNER);
 				const outcomes = withSuppressedSlothletErrorOutputSync(() => ({
@@ -198,7 +198,18 @@ describe.each(CONFIGS)("writes beneath data, and members a module creates — $m
 			expect(withSuppressedSlothletErrorOutputSync(() => api.p.maker.replaceMade("mount"))).toBe("PERMISSION_DENIED");
 		});
 
-		it.each(["mount", "node"])("removing the creator removes what it created, and keeps the other module's members: %s", async (where) => {
+		it("refuses a module creating a member on another module's node, and the node stays as it was", async () => {
+			for (const kind of ["value", "fn", "obj"]) {
+				await load(DENY_OWNER);
+				expect({ kind, create: withSuppressedSlothletErrorOutputSync(() => api.p.maker.create("node", kind)) }).toEqual({
+					kind,
+					create: "PERMISSION_DENIED"
+				});
+				expect(api.p.store.made).toBeUndefined();
+			}
+		});
+
+		it.each(["mount"])("removing the creator removes what it created, and keeps the other module's members: %s", async (where) => {
 			for (const kind of ["value", "fn", "obj"]) {
 				await load(DENY_OWNER);
 				expect(api.p.maker.create(where, kind)).toBe("done");
@@ -213,10 +224,10 @@ describe.each(CONFIGS)("writes beneath data, and members a module creates — $m
 
 		it("removes only the member a scoped removal names", async () => {
 			await load(DENY_OWNER);
-			api.p.maker.create("node", "value");
+			api.p.maker.create("own", "value");
 			api.p.maker.create("mount", "value");
-			expect(await api.slothlet.api.remove("p.store.made", "B")).toBe(true);
-			expect(api.p.store.made).toBeUndefined();
+			expect(await api.slothlet.api.remove("p.maker.made", "B")).toBe(true);
+			expect(api.p.maker.made).toBeUndefined();
 			expect(api.p.made).toBe(1);
 			expect(api.p.maker.readMade("mount")).toBe("1");
 		});

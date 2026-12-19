@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T01:44:25-08:00 (1797673465)
+ *	@Last modified time: 2026-12-19T12:58:09-08:00 (1797713889)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,8 +24,8 @@
  * own define and assign at the api root, and inside a full-isolation run, where the node is built before the run's
  * own record takes the write.
  *
- * Expected: no warning, and the member owned by the defining module like a `self.xb = …` write; a host write at the
- * root records no owner, as it always has.
+ * Expected: no warning, and the member owned by the defining module like a `self.xb = …` write; a member the host
+ * writes at the root is owned by the root module, as the members it loads are.
  *
  * Fixture: `api_tests/api_test_1632_root_define` — the base module is `api_test_1632_root_define/api`.
  */
@@ -113,8 +113,8 @@ describe.each(CONFIGS)("members a module defines at the top of self — $mode / 
 		api.hostFn = () => 7;
 		Object.defineProperty(api, "hostObj", { value: { v: 8 }, writable: true, enumerable: true, configurable: true });
 		expect(warningCodes().filter((code) => code === "WARNING_LIFECYCLE_HANDLER_ERROR")).toEqual([]);
-		// A host write at the root records no owner, as it always has.
-		expect(api.slothlet.diag.owner.get("hostFn")).toBeNull();
-		expect(api.slothlet.diag.owner.get("hostObj")).toBeNull();
+		// A member the host writes at the root is the root module's, as the members it loads are.
+		expect([...(api.slothlet.diag.owner.get("hostFn") ?? [])]).toContain("base_slothlet");
+		expect([...(api.slothlet.diag.owner.get("hostObj") ?? [])]).toContain("base_slothlet");
 	});
 });

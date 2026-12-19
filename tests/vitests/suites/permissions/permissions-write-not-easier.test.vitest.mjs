@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:46-08:00 (1795869166)
+ *	@Last modified time: 2026-12-19T12:58:17-08:00 (1797713897)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -125,7 +125,7 @@ describe.each(CONFIGS)("writing is never easier than accessing — $mode / $runt
 		});
 
 		it("lets the second module create members that do not exist yet, and replace its own", async () => {
-			for (const where of ["node", "mount", "own"]) {
+			for (const where of ["mount", "own"]) {
 				await load(DENY_OWNER);
 				expect(await api.p.intruder.add(where)).toBe("done");
 				await api.slothlet.shutdown();
@@ -355,13 +355,19 @@ describe.each(CONFIGS)("writing is never easier than accessing — $mode / $runt
 			for (const name of INSIDE_WRITES) expect([name, (await insideOnce({}, name)).outcome]).toEqual([name, "done"]);
 		});
 
-		it("still lets the second module create members on its own node, at the shared mount point, and on the first module's node", async () => {
-			for (const where of ["own", "mount", "node"]) {
+		it("still lets the second module create members on its own node and at the shared mount point", async () => {
+			for (const where of ["own", "mount"]) {
 				await load(DENY_OWNER);
 				expect([where, await api.p.intruder.add(where)]).toEqual([where, "done"]);
 				await api.slothlet.shutdown();
 				api = null;
 			}
+		});
+
+		it("refuses the second module creating a member on the first module's node, and the node stays as it was", async () => {
+			await load(DENY_OWNER);
+			expect(await withSuppressedSlothletErrorOutput(() => api.p.intruder.add("node"))).toBe("PERMISSION_DENIED");
+			expect(api.p.shared.extra).toBeUndefined();
 		});
 	});
 
