@@ -19,7 +19,8 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import slothlet from "@cldmv/slothlet";
 
 const FIXTURE = resolve("api_tests/api_test_proxy_member_merge");
@@ -35,10 +36,26 @@ const CONFIGS = [
 const load = (options, permissions) => slothlet({ ...options, ...(permissions === undefined ? {} : { permissions }) });
 
 let api;
+let scratch = null;
 afterEach(async () => {
 	await api?.shutdown?.();
 	api = null;
+	if (scratch !== null) rmSync(scratch, { recursive: true, force: true });
+	scratch = null;
 });
+
+// A copy of the fixture the test may edit: the shared fixture is never written.
+const copyFixture = () => {
+	const root = resolve("tmp", "proxy-member-after-drop");
+	mkdirSync(root, { recursive: true });
+	scratch = mkdtempSync(join(root, "run-"));
+	cpSync(FIXTURE, scratch, { recursive: true });
+	return scratch;
+};
+const editMember = (dir) => {
+	const file = join(dir, "pd", "pd.mjs");
+	writeFileSync(file, readFileSync(file, "utf8").replace("o: { k: 1 }", "o: { k: 2 }"));
+};
 
 describe.each(matrix)("a member made after the Proxy dropped it ($mode, $runtime)", ({ mode, runtime }) => {
 	it.each(CONFIGS)("an assigned value is listed and serialized (%s)", async (_label, permissions) => {
@@ -198,5 +215,36 @@ describe.each(matrix)("a member made after the Proxy dropped it ($mode, $runtime
 		await api.slothlet.api.add("a.b.c", resolve(FIXTURE, "d4"), { id: "m" });
 		await api.slothlet.api.remove("m");
 		expect("a" in api).toBe(false);
+	});
+	describe.each([
+		["api.reload", (a) => a.slothlet.api.reload()],
+		["full reload", (a) => a.slothlet.reload()]
+	])("a reload (%s) over a mount on a member the folder holds", (_kind, reload) => {
+		it.each(CONFIGS)("reads the value the file holds now and the remove leaves only that (%s)", async (_label, permissions) => {
+			const dir = copyFixture();
+			api = await load({ base: dir, mode, runtime, silent: true }, permissions);
+			await api.pd;
+			void api.pd.deep.l2.o;
+			await api.slothlet.api.add("pd.deep.l2.o", resolve(dir, "d4"), { id: "x" });
+			editMember(dir);
+			await reload(api);
+			expect(api.pd.deep.l2.o.k).toBe(2);
+			expect(Object.keys(api.pd.deep.l2.o).sort()).toEqual(["d4", "k", "l2"]);
+			await api.slothlet.api.remove("x");
+			expect(JSON.stringify(api.pd.deep.l2.o)).toBe('{"k":2}');
+		});
+	});
+
+	it.each(CONFIGS)("a path removal takes every mount on the node and leaves the folder's member (%s)", async (_label, permissions) => {
+		api = await load({ base: FIXTURE, mode, runtime, silent: true }, permissions);
+		await api.pd;
+		void api.pd.deep.l2.o;
+		await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"), { id: "m1" });
+		await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d3"), { id: "m2" });
+		expect(Object.keys(api.pd.deep.l2.o).sort()).toEqual(["d3", "d4", "k", "l2"]);
+		await api.slothlet.api.remove("pd.deep.l2.o");
+		expect(JSON.stringify(api.pd.deep.l2.o)).toBe('{"k":1}');
+		expect(Object.keys(api.pd.deep.l2.o).sort()).toEqual(["k"]);
+		expect(JSON.stringify(api.pd.deep.l2)).toBe('{"a":1,"o":{"k":1}}');
 	});
 });

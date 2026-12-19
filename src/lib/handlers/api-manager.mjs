@@ -3354,7 +3354,7 @@ export class ApiManager extends ComponentBase {
 		// merged into a node a read made is.
 		if (typeof options.moduleID === "string" && parentWrapper && parentWrapper.___holdsModuleProxy()) {
 			const mounted = resolveWrapper(readApiMember(parent, finalKey));
-			if (mounted !== null) this.#markMountedOver(mounted, options.moduleID);
+			if (mounted !== null) this.#markMountedOver(mounted, options.moduleID, false);
 		}
 		return true;
 	}
@@ -3365,11 +3365,23 @@ export class ApiManager extends ComponentBase {
 	 * A reload goes through the mount again under the same module, so it keeps the mark.
 	 * @param {object} node - The node's wrapper.
 	 * @param {*} moduleID - The module mounting.
+	 * @param {boolean} [heldBefore=true] - Whether the node was there before the mount (a node the mount made holds no member's own value).
 	 * @returns {void}
 	 * @private
 	 */
-	#markMountedOver(node, moduleID) {
-		node.____slothletInternal.mountedOver = true;
+	#markMountedOver(node, moduleID, heldBefore = true) {
+		const internal = node.____slothletInternal;
+		// What the node held when the first mount landed on it is the member's own value: it stays the node's own while
+		// any mount is on it, whichever module's layer a removal rolls the path back to.
+		if (
+			heldBefore &&
+			internal.mountedOver !== true &&
+			internal.impl !== null &&
+			(typeof internal.impl === "object" || typeof internal.impl === "function") &&
+			this.#heldByModuleProxy(node)
+		)
+			internal.heldImpl = internal.impl;
+		internal.mountedOver = true;
 		const markedPath = node.____slothletInternal.apiPath;
 		if (typeof markedPath !== "string") return;
 		let atPath = MapMethods.get(this.state.mountedOver, markedPath);
@@ -5827,10 +5839,44 @@ export class ApiManager extends ComponentBase {
 			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
 			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#removeApiComponentNow(pathOrModuleId, options));
 		} finally {
+			this.#restoreHeldImpls();
 			this.#clearMountedOver();
 			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
 			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
 			this.slothlet?._bumpFrontEpoch();
+		}
+	}
+
+	/**
+	 * Whether the node is a member a module's own Proxy holds on the node above it.
+	 * @param {object} node - The node's wrapper.
+	 * @returns {boolean} True when its parent holds a module's Proxy and the node is that parent's member.
+	 * @private
+	 */
+	#heldByModuleProxy(node) {
+		const nodePath = node.____slothletInternal.apiPath;
+		if (typeof nodePath !== "string") return false;
+		const parts = this.#modulePathParts(nodePath);
+		if (parts.length < 2) return false;
+		const parent = resolveWrapper(this.#memberAtPath(this.slothlet.api, copyList(parts, 0, -1)));
+		if (parent === null || !parent.___holdsModuleProxy()) return false;
+		const held = Reflect.getOwnPropertyDescriptor(parent, parts[parts.length - 1]);
+		return held !== undefined && "value" in held && resolveWrapper(held.value) === node;
+	}
+
+	/**
+	 * Put back, on every node a mount landed on, the value the node held before the first mount: a removal rolls a shared
+	 * path back to another module's layer, whose value is not the member's own.
+	 * @returns {void}
+	 * @private
+	 */
+	#restoreHeldImpls() {
+		for (let pathIndex = 0, pathList = mapEntriesToArray(this.state.mountedOver); pathIndex < pathList.length; pathIndex++) {
+			for (let nodeIndex = 0, nodeList = mapEntriesToArray(pathList[pathIndex][1]); nodeIndex < nodeList.length; nodeIndex++) {
+				const internal = nodeList[nodeIndex][0].____slothletInternal;
+				if (internal.invalid !== true && internal.heldImpl !== undefined && internal.impl !== internal.heldImpl)
+					internal.impl = internal.heldImpl;
+			}
 		}
 	}
 
@@ -5852,6 +5898,7 @@ export class ApiManager extends ComponentBase {
 					if (owners !== null && SetMethods.has(owners, ofList[ofIndex])) held = true;
 				if (held) continue;
 				ofNode[0].____slothletInternal.mountedOver = false;
+				ofNode[0].____slothletInternal.heldImpl = undefined;
 				MapMethods.delete(ofPath[1], ofNode[0]);
 				this.#returnToProxy(ofPath[0], ofNode[0]);
 			}
@@ -6180,6 +6227,14 @@ export class ApiManager extends ComponentBase {
 				}
 			}
 			if (mounters.length > 0) {
+				// Newest mount first, so each removal rolls the path back to the layer under it: taking the oldest first would
+				// clear the marks and history the later ones need and roll them back to nothing.
+				const layerOf = (id) => {
+					let at = -1;
+					for (let entryIndex = 0; entryIndex < history.length; entryIndex++) if (history[entryIndex].moduleID === id) at = entryIndex;
+					return at;
+				};
+				ArrayMethods.sort(mounters, (first, second) => layerOf(second) - layerOf(first));
 				let removedAny = false;
 				for (let ofIndex = 0; ofIndex < mounters.length; ofIndex++) {
 					const removedFrom = await this.removeApiComponent(mounters[ofIndex], {
@@ -7781,6 +7836,8 @@ export class ApiManager extends ComponentBase {
 	 *   stacks from before the rebuild (null when ownership tracking is off).
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement] - Other modules' mounts, and the ones that replaced what was there
 	 *   (from `_foreignPlacement`).
+	 * @param {?object} [scope.freshNode] - The rebuilt module's node at this level, which answers for the members a module's own
+	 *   Proxy holds (a member it lists only once it is read).
 	 * @returns {Promise<void>}
 	 * @private
 	 */
@@ -7789,13 +7846,19 @@ export class ApiManager extends ComponentBase {
 		apiPath,
 		implForReload,
 		moduleID,
-		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement }
+		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement, freshNode = null }
 	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
 		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return;
 		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) : null;
 		const freshContribution = implForReload;
+		// What the rebuilt contribution answers for the members a mount sits on: read before the key is filtered out below.
+		const heldFresh = new Map();
+		if (split !== null && setToArray(split.held).length > 0 && freshContribution !== null && typeof freshContribution === "object") {
+			for (const key of setValues(split.held))
+				MapMethods.set(heldFresh, key, freshNode !== null ? freshNode.____slothletInternal.impl?.[key] : freshContribution[key]);
+		}
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (implForReload is never null here — the caller checked the build).
 		if (split && (MapMethods.size(split.foreign) > 0 || MapMethods.size(split.shared) > 0) && typeof implForReload === "object") {
@@ -7856,6 +7919,8 @@ export class ApiManager extends ComponentBase {
 		wrapper.___setImpl(implForReload, moduleID, false, true);
 
 		if (split) this._reattachSetAsideChildren(wrapper, split);
+		for (const ofEntry of mapEntries(heldFresh))
+			await this.#refreshHeldNode(Reflect.getOwnPropertyDescriptor(wrapper, ofEntry[0])?.value, ofEntry[1]);
 		if (keepForeignCallable) {
 			wrapper.____slothletInternal.impl = previousImpl;
 			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
@@ -7877,13 +7942,58 @@ export class ApiManager extends ComponentBase {
 					reloadGroup,
 					previousApi: previousChild,
 					ownershipBefore,
-					placement
+					placement,
+					freshNode: resolveWrapper(freshContribution?.[key])
 				});
 			} finally {
 				child.____slothletInternal.state.collisionMode = originalCollisionMode;
 			}
 			this._restoreCustomProperties(descriptor.value, customProps);
 		}
+	}
+
+	/**
+	 * Give a node a mount sits on, which a reload keeps whole, the value the rebuilt Proxy now answers for its member: the
+	 * node's own members are re-read, and the members the mounts own stay.
+	 * @param {*} nodeValue - The node kept through the reload.
+	 * @param {*} fresh - What the rebuilt contribution answers for the member.
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	async #refreshHeldNode(nodeValue, fresh) {
+		const node = resolveWrapper(nodeValue);
+		if (node === null) return;
+		const internal = node.____slothletInternal;
+		const freshWrapper = resolveWrapper(fresh);
+		let nextImpl = fresh;
+		if (freshWrapper !== null) {
+			if (freshWrapper.____slothletInternal.mode === "lazy" && !freshWrapper.____slothletInternal.state.materialized) {
+				await freshWrapper.___materialize();
+			}
+			nextImpl = freshWrapper.____slothletInternal.impl;
+		}
+		if (nextImpl === null || (typeof nextImpl !== "object" && typeof nextImpl !== "function")) return;
+		const before = internal.heldImpl;
+		const mounters = [];
+		const marked = MapMethods.get(this.state.mountedOver, internal.apiPath);
+		if (marked !== undefined) {
+			const markers = MapMethods.get(marked, node);
+			if (markers !== undefined) for (const id of setValues(markers)) listPush(mounters, id);
+		}
+		// A member the old value held, which no mount owns, is read from the new value from here on.
+		if (before !== undefined && before !== null) {
+			for (let ofIndex = 0, ofList = Reflect.ownKeys(before); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				if (typeof key !== "string") continue;
+				const held = Reflect.getOwnPropertyDescriptor(node, key);
+				if (held === undefined) continue;
+				const child = resolveWrapper(held.value);
+				if (child !== null && ArrayMethods.includes(mounters, child.____slothletInternal.moduleID)) continue;
+				frameworkWrite(node, () => Reflect.deleteProperty(node, key));
+			}
+		}
+		internal.impl = nextImpl;
+		internal.heldImpl = nextImpl;
 	}
 
 	/**
@@ -8041,14 +8151,16 @@ export class ApiManager extends ComponentBase {
 	 * @param {{ held: Set<string>, mounts: string[] }} [placement] - Other modules' mounts, and the ones that replaced what was there. A
 	 *   child another module replaced is kept whole; a child with another module mounted inside it is
 	 *   rebuilt level by level (#530).
-	 * @returns {{ foreign: Map<string, PropertyDescriptor>, shared: Map<string, PropertyDescriptor>, keyOrder: string[] }}
+	 * @returns {{ foreign: Map<string, PropertyDescriptor>, shared: Map<string, PropertyDescriptor>, keyOrder: string[], held: Set<string> }}
 	 *   Children only other modules contribute (`foreign`), subfolders both sides contribute to
-	 *   (`shared`), and the namespace's key order before they were set aside.
+	 *   (`shared`), the namespace's key order before they were set aside, and the set-aside keys that are members a module's
+	 *   own Proxy holds with a mount on them (`held`).
 	 * @private
 	 */
 	_partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) {
 		const foreign = new Map();
 		const shared = new Map();
+		const held = new Set();
 		const ownership = this.slothlet.handlers.ownership;
 		const keyOrder = Objects.keys(wrapper);
 		for (let ofIndex = 0, ofList = keyOrder; ofIndex < ofList.length; ofIndex++) {
@@ -8057,12 +8169,18 @@ export class ApiManager extends ComponentBase {
 			// resolves to no wrapper here, so it stays where it is.
 			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
 			const child = resolveWrapper(descriptor.value);
-			if (!child || child.____slothletInternal.userAssigned) continue;
+			if (!child) continue;
+			if (child.____slothletInternal.userAssigned) {
+				// Left where it is, as every user-assigned node is: a node a mount sits on still takes the rebuilt member's value.
+				if (child.____slothletInternal.mountedOver === true && wrapper.___holdsModuleProxy()) SetMethods.add(held, key);
+				continue;
+			}
 			// A node a mount landed on a member a module's own Proxy holds keeps what it holds: the rebuilt Proxy answers
 			// for the member only once it is read, so rebuilding the node from it would leave out the members the Proxy
 			// held (as the node's own write does with the rules off).
 			if (child.____slothletInternal.mountedOver === true && wrapper.___holdsModuleProxy()) {
 				MapMethods.set(foreign, key, descriptor);
+				SetMethods.add(held, key);
 				Reflect.deleteProperty(wrapper, key);
 				continue;
 			}
@@ -8106,7 +8224,7 @@ export class ApiManager extends ComponentBase {
 			// not remove it either, and reattaching its identical descriptor is a no-op.
 			Reflect.deleteProperty(wrapper, key);
 		}
-		return { foreign, shared, keyOrder };
+		return { foreign, shared, keyOrder, held };
 	}
 
 	/**
