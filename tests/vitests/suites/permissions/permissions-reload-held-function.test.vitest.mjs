@@ -424,7 +424,7 @@ describe("a CommonJS copy's top level calling a function held from before the re
 });
 
 describe("a closure a file handed out, reached through a held function while a CommonJS reload runs", () => {
-	it.each(MATRIX)("is decided as the held function that reached it [$runtime/$mode]", async (entry) => {
+	it.each(MATRIX)("is decided as the file whose code it is (b) [$runtime/$mode]", async (entry) => {
 		const gate = { loads: 0, results: [], held: null };
 		globalThis[KEY] = gate;
 		const api = await boot(entry, "base", [
