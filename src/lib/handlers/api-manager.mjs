@@ -6752,6 +6752,10 @@ export class ApiManager extends ComponentBase {
 				freshWrapper.____slothletInternal.selfFile
 			);
 			freshWrapper.___invalidate();
+			// The folder is not loaded here: what its files contributed to routines goes with the copy the reload left, and its
+			// next load contributes what the files give then. The ownership records below it stop holding the parked nodes.
+			this.slothlet.handlers.routineManager?.forgetSubtree?.(path, moduleID);
+			this.slothlet.handlers.ownership?.unpinBelow?.(path, moduleID);
 			// A callable node loads whatever the files give it now: a namespace takes the shell a fresh load builds (#1449).
 			if (wrapper.____slothletInternal.isCallable) wrapper.____slothletInternal.downgradeOnLoad = true;
 		} else {
