@@ -5748,7 +5748,9 @@ const UNKNOWN_LOAD = Objects.freeze({ path: null, moduleID: null, paths: null })
  * that code and the access acts for the code that called it, as it does for code a file starts while it loads (see
  * {@link runtime_topLevelRunning}): the file's own code calling a package is the file's, and so is a package's code
  * resumed past an `await` the file's code is waiting on. The walk passes such frames, up to 1024 frames read; past them
- * nothing says whose access it is, and a load whose paths are not known is answered. Code of a leaf's file, or another
+ * nothing says whose access it is, and a load whose paths are not known is answered for code running in a load's own
+ * flow (see `Loader#inLoadFlow`); code in a flow of no load (the host's, while a load waits) is no load's, and null is
+ * answered. Code of a leaf's file, or another
  * instance's file, stops the walk, and so does a call slothlet entered (a leaf the host added, whose function may be a
  * package's): that code is not the file's top level. A helper file's function is code acting for its caller; only its
  * own top level, as it first evaluates, runs as the files importing it. The load is marked `fileLevel` when the frame
@@ -5783,7 +5785,9 @@ function runtime_loadingFileCalling(slothlet) {
 	const near = decide(runtime_captureFrames(48));
 	if (near !== undefined) return near;
 	const far = decide(runtime_captureFrames(FAR_FRAMES));
-	return far === undefined ? UNKNOWN_LOAD : far;
+	if (far !== undefined) return far;
+	// Code running in a flow of its own while a load waits (the host's, say) is no load's, however deep it goes.
+	return loader.inLoadFlow?.() === false ? null : UNKNOWN_LOAD;
 }
 
 /**

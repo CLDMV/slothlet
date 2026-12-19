@@ -37,7 +37,7 @@ import { DEFAULT_API_DEPTH } from "#helpers/defaults";
 // disk-scanning / CJS-loader methods are Node-only (browser mode uses #scanDirectoryBrowser /
 // #loadModuleBrowser over the manifest tree), so they reference the namespaces directly — null in a
 // browser, but those methods never run there, so no per-call guard is needed.
-import { fsp, path, url, createRequire, vm as NODE_VM, childProcess as NODE_CHILD_PROCESS } from "#helpers/platform";
+import { fsp, path, url, createRequire, vm as NODE_VM, childProcess as NODE_CHILD_PROCESS, AsyncLocalStorage } from "#helpers/platform";
 import { compilePattern } from "#helpers/pattern-matcher";
 import { isAwaitableThen, thenableExportError } from "#handlers/unified-wrapper";
 import { isFrameworkName } from "#helpers/reserved-keys";
@@ -96,6 +96,24 @@ const {
 } = instanceImportsInternals("lib/processors/loader");
 const { createModuleLoad } = framePlacementInternals("lib/processors/loader");
 
+/**
+ * The flow each file load runs in (see {@link Loader#loadModule}): a storage of the loader's own, apart from every
+ * context slothlet keeps, whose value in a flow is the load that flow belongs to. The file's top level and every
+ * continuation of it carry the load; code of the host's running in a flow of its own carries none. Null where the
+ * platform has no `AsyncLocalStorage` (a browser), and its `run` and `getStore` as slothlet loaded them.
+ * @type {{storage: object, run: Function, getStore: Function}|null}
+ * @private
+ */
+const LOAD_FLOWS =
+	typeof AsyncLocalStorage === "function" &&
+	typeof AsyncLocalStorage.prototype?.run === "function" &&
+	typeof AsyncLocalStorage.prototype?.getStore === "function"
+		? Objects.freeze({
+				storage: new AsyncLocalStorage(),
+				run: AsyncLocalStorage.prototype.run,
+				getStore: AsyncLocalStorage.prototype.getStore
+			})
+		: null;
 /**
  * Whether a file or folder name is hidden from the api scan by default: it starts with `.` or `__`
  * (docs/MODULE-STRUCTURE.md). This is the rule for entries on disk or in a manifest; it does not apply
@@ -616,7 +634,9 @@ export class Loader extends ComponentBase {
 		};
 		SetMethods.add(this.#loadingFiles, entry);
 		try {
-			return await this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
+			const load = () => this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
+			// The load runs in a flow of its own (see LOAD_FLOWS), which changes nothing the file's code sees.
+			return await (LOAD_FLOWS === null ? load() : Reflect.apply(LOAD_FLOWS.run, LOAD_FLOWS.storage, [entry, load]));
 		} finally {
 			SetMethods.delete(this.#loadingFiles, entry);
 		}
@@ -689,6 +709,21 @@ export class Loader extends ComponentBase {
 	loadingCommonJS() {
 		for (const entry of setValues(this.#loadingFiles)) if (entry.seal !== undefined) return true;
 		return false;
+	}
+
+	/**
+	 * Whether the code running now runs in the flow of a load of this loader's that is still running (see
+	 * {@link Loader#loadModule}): the load's own code and its continuations do, code that runs in a flow of its own (the
+	 * host's, say, while a load waits) does not. Null where the platform cannot tell flows apart.
+	 * @returns {boolean|null} Whether it does, or null.
+	 * @public
+	 * @example
+	 * loader.inLoadFlow(); // false outside any load
+	 */
+	inLoadFlow() {
+		if (LOAD_FLOWS === null) return null;
+		const load = Reflect.apply(LOAD_FLOWS.getStore, LOAD_FLOWS.storage, []);
+		return load !== undefined && SetMethods.has(this.#loadingFiles, load);
 	}
 
 	/**
