@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:58:59-08:00 (1797605939)
+ *	@Last modified time: 2026-12-18T13:27:23-08:00 (1797629243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4477,11 +4477,18 @@ export function TrapsLayer(Base) {
 						}
 						// A full-isolation run's `self` writing a node of the tree the run reads but does not own yet (see
 						// runWrite): every check above has passed, so the write is stored as the node would store it, in
-						// the run's own record instead of on the node. A member the node reports read-only, or a new key the
-						// module's object cannot take, refuses it as it would here.
+						// the run's own record instead of on the node. The run's own record decides what takes the write
+						// first (#1493): a member it holds writable — one the run made writable again, or wrote, or removed
+						// — takes it whatever the node reports, one it defined read-only, or as an accessor with no setter,
+						// refuses, and the node decides only for a member the record has nothing for (one it reports
+						// read-only refuses as it would here, #1493). A new key the module's object cannot take refuses it
+						// as it would here either way.
+						const pendingRunWrite = runShared.RUN_WRITE;
 						const runSink = takeRunWrite(wrapper, prop);
 						if (runSink !== null) {
-							if (!reportsWritable(wrapper, prop)) return false;
+							const recordWritable = pendingRunWrite.recordWritable;
+							if (recordWritable === false) return false;
+							if (recordWritable !== true && !reportsWritable(wrapper, prop)) return false;
 							const runModuleObject = moduleObjectOf(wrapper, prop);
 							if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
 							return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });

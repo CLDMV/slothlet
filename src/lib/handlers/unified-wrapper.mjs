@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
+ *	@Last modified time: 2026-12-18T13:27:23-08:00 (1797629243)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -871,6 +871,16 @@ function refreshFrontStood(slothlet) {
  */
 function takeRunWrite(node, prop) {
 	return M.run.takeRunWrite(node, prop);
+}
+
+/**
+ * Forwards to the Run layer's `pendingRunWriteRecord`: this file hands it out (see {@link internals}) before the chain
+ * may exist.
+ * @returns {boolean|undefined} What it returns.
+ * @internal
+ */
+function pendingRunWriteRecord(node, prop) {
+	return M.run.pendingRunWriteRecord(node, prop);
 }
 
 /**
@@ -2213,6 +2223,7 @@ export function internals(consumer) {
 				selfModuleCeilings,
 				selfModuleReader,
 				takeRunWrite,
+				pendingRunWriteRecord,
 				asFrameworkOp,
 				asRunView,
 				asInstance,

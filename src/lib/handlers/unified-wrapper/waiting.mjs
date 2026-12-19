@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:45:53-08:00 (1797054353)
+ *	@Last modified time: 2026-12-18T15:04:34-08:00 (1797635074)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -92,6 +92,7 @@ let trustedRootOwn,
 	unwrapSelfView,
 	assertOwnedWriteAt,
 	takeRunWrite,
+	pendingRunWriteRecord,
 	runningRecord,
 	checkpointHandout,
 	STAND_INS,
@@ -758,6 +759,7 @@ export function WaitingLayer(Base) {
 					checkpointHandout = methods.checkpoint.handout;
 					runningRecord = methods.run.runningRecord;
 					takeRunWrite = methods.run.takeRunWrite;
+					pendingRunWriteRecord = methods.run.pendingRunWriteRecord;
 					hasOwn = methods.has.own;
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
 					capturedView = methods.captured.view;
@@ -979,10 +981,16 @@ export function WaitingLayer(Base) {
 				const changeThroughStandIn = (op, prop, payload) => {
 					assertChange(prop);
 					// A full-isolation run's `self` changing a node that has not loaded yet (see runWrite): checked as above,
-					// and kept in the run's own record instead of being made on the node as it loads.
+					// and kept in the run's own record instead of being made on the node as it loads. A set the run's own
+					// record refuses (#1493) is refused here as the loaded node's set trap refuses it: a member the record
+					// holds read-only, or as an accessor with no setter, takes no write.
+					const recordWritable = op === "set" && typeof prop === "string" ? pendingRunWriteRecord(wrapper, prop) : undefined;
 					const runSink = takeRunWrite(wrapper, op === "setPrototypeOf" ? null : prop);
 					if (runSink !== null) {
-						if (op === "set") return runSink({ op: "set", value: unwrapSelfView(payload) });
+						if (op === "set") {
+							if (recordWritable === false) return false;
+							return runSink({ op: "set", value: unwrapSelfView(payload) });
+						}
 						if (op === "defineProperty") return runSink({ op: "define", descriptor: payload });
 						if (op === "deleteProperty") return runSink({ op: "delete" });
 						return runSink({ op: "prototype", prototype: payload });
