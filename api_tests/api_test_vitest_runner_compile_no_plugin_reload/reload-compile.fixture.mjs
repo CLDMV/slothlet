@@ -20,7 +20,7 @@
  * frozen before slothlet loads, so no two reloads' stamps differ by the clock. Prints what each config gave as one JSON line.
  *
  * - `repeat`: after vitest's runner compiled the loading file, a compile under the very name it compiled under.
- * - `renamed`: two reloads at once, which vitest compiles once; while the second load runs, a compile under the file's
+ * - `renamed`: two reloads at once, each compiled under a name of its own; while the second load runs, a compile under the file's
  *   name with the stamp dropped and a parameter added.
  * - `exact`: two reloads at once; while both loads run, a compile under the exact name the second load imports.
  * - `stamped`: two reloads at once; while both loads run, a compile under the second load's name with a parameter added.
