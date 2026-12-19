@@ -43,6 +43,7 @@ import {
 	Arrays,
 	Boolean,
 	concatLists,
+	copyList,
 	filterList,
 	FunctionMethods,
 	listPush,
@@ -1717,8 +1718,22 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 	// yet, which only data holds (#826).
 	const memberNode =
 		nodeAtPath(wrapper.____slothlet, targetPath) ?? (member !== null && typeof member === "object" ? resolveWrapper(member) : null);
-	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(member));
-	if (!isDataMemberNode(memberNode) && !unwrappedData) return false;
+	const plainMember = member !== null && typeof member === "object" && isCompositionLayer(member) ? layerUnderlying(member) : member;
+	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(plainMember));
+	// A node built under an object the host assigned is data, whatever flags its own construction left on it.
+	let underAssigned = false;
+	const standsForObject =
+		memberNode === null
+			? member !== null && typeof member === "object"
+			: !memberNode.____slothletInternal.isCallable && !isDataMemberNode(memberNode);
+	if (standsForObject) {
+		const segs = splitText(String(targetPath), ".");
+		for (let i = 1; i < segs.length && !underAssigned; i++) {
+			const above = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segs, 0, i), "."));
+			if (above !== null && holdsAssignedData(above)) underAssigned = true;
+		}
+	}
+	if (!isDataMemberNode(memberNode) && !underAssigned && !unwrappedData) return false;
 	const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
 	const beneath = readGateDecision(wrapper, probePath, callerOverride, kept, access);
 	if (beneath.allowed) return false;

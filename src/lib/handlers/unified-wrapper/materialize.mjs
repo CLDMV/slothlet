@@ -3673,6 +3673,7 @@ export function MaterializeLayer(Base) {
 						sourceFolder: childSourceFolder,
 						// Thread the cycle-guard set so a cycle spanning this parent → descendant is detected (#330).
 						__adoptVisited: visited,
+						__quiet: this.____slothletInternal.heldNode === true,
 						// Propagate lazy adoption down a wrap-on-set subtree so deep grafts never recurse (#329).
 						deferChildAdopt,
 						__position: position
@@ -3686,6 +3687,15 @@ export function MaterializeLayer(Base) {
 				// element its cached child fronts is still the one at that index (#602).
 				nestedWrapper.____slothletInternal.sourceValue = value;
 				nestedWrapper.____slothletInternal.instanceSource = false;
+				// A node standing for what a run held before the instance replaced it holds what that was, and so does every node below it.
+				if (this.____slothletInternal.heldNode === true) {
+					nestedWrapper.____slothletInternal.heldNode = true;
+					// It runs from the file the node above it does.
+					if (!nestedWrapper.____slothletInternal.filePath)
+						nestedWrapper.____slothletInternal.filePath = this.____slothletInternal.filePath;
+					if (!nestedWrapper.____slothletInternal.moduleID)
+						nestedWrapper.____slothletInternal.moduleID = this.____slothletInternal.moduleID;
+				}
 				// What an object assigned to the api after it was built holds is data, as the object is (#826).
 				if (WeakSetMethods.has(ASSIGNED_DATA, value) || holdsAssignedData(this)) nestedWrapper.____slothletInternal.assignedData = true;
 				// The module's own object, when the child is built from a copy of it: writes through the node reach it (#746).

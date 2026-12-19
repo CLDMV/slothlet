@@ -1359,6 +1359,7 @@ class UnifiedWrapper extends TrapsLayer(
 	 * @param {boolean} [options.selfFile=false] - Whether this wrapper's folder holds a file it composes as
 	 *   itself beside its other entries: a self-named or `addapi` file. What the folder loads as is then
 	 *   known only once it loads, so it lists the function form it stands in as before the load (#1293).
+	 * @param {boolean} [options.__quiet=false] - Internal: the node stands for what a run held, so it emits no event and registers no owner.
 	 * @param {WeakSet<object>|null} [options.__adoptVisited=null] - Internal: one-shot cycle-guard set
 	 *   threaded through the eager child-adoption recursion so a self-referential value cannot recurse
 	 *   forever (#330). Set only on nested wrappers built during a single adopt traversal; null for a
@@ -1404,6 +1405,7 @@ class UnifiedWrapper extends TrapsLayer(
 			// self-referential value cannot recurse forever (#330). Set only on nested wrappers
 			// built during a single adopt traversal; null for a normal (root / reload) construction.
 			__adoptVisited = null,
+			__quiet = false,
 			// Defer eager child adoption to first getTrap access (and propagate the deferral to
 			// descendants). Used for wrap-on-set of a user-assigned object so an arbitrarily deep
 			// runtime-grafted chain is wrapped one level per access instead of recursing synchronously
@@ -1598,7 +1600,7 @@ class UnifiedWrapper extends TrapsLayer(
 		// capture — safe here because this event never leaves the internal tier). The former second,
 		// raw-`impl` emit is gone: it existed only to hand out the unwrapped callable, which is exactly
 		// the leak #398 removes.
-		if (filePath && slothlet.handlers?.lifecycle) {
+		if (filePath && slothlet.handlers?.lifecycle && !__quiet && !(slothlet.____quietBuild > 0)) {
 			slothlet.handlers.lifecycle.emitInternal("impl:created", {
 				apiPath,
 				// wrapper is a frozen minimal object to avoid leaking the raw UnifiedWrapper
