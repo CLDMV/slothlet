@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:06:14-08:00 (1797703574)
+ *	@Last modified time: 2026-12-19T11:21:27-08:00 (1797708087)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -962,7 +962,16 @@ export class ApiManager extends ComponentBase {
 		// the set trap hands back, rather than a TypeError from this (strict) code whatever the caller's mode (#960).
 		// What the path holds before a node is put back, to tell a change from a write of the node over itself.
 		const priorHeld = isOwnNode ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
-		const written = Reflect.set(parent, finalKey, stored);
+		// A write at the top of the api reaches the root's placement (see ApiManager#placeRootMember), which leaves the owner
+		// of what it creates to this write: the writing module, recorded below, or no one for host code.
+		const previous = this.#ownedWrite;
+		this.#ownedWrite = parts.length === 1 ? { key: finalKey, writer: callerWrapper } : null;
+		let written;
+		try {
+			written = Reflect.set(parent, finalKey, stored);
+		} finally {
+			this.#ownedWrite = previous;
+		}
 		// A node put back where another value stood changes what the path holds, as a new value stored there does.
 		if (written && isOwnNode && priorHeld !== own && this.slothlet.handlers?.lifecycle) {
 			const metadata = this.slothlet.handlers.metadata.getSystemMetadata(own);
@@ -980,6 +989,50 @@ export class ApiManager extends ComponentBase {
 		}
 		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
 		return written;
+	}
+
+	/**
+	 * The top-level write {@link ApiManager#setOwnedProperty} is making right now, while it reaches the root's placement:
+	 * the placement leaves the owner of a member that write creates to it.
+	 * @type {{key: string, writer: object|null}|null}
+	 * @private
+	 */
+	#ownedWrite = null;
+
+	/**
+	 * The top-level write {@link ApiManager#setOwnedProperty} is making at `key` right now, if any.
+	 * @param {string} key - The root member's key.
+	 * @returns {{key: string, writer: object|null}|null} The write, or null.
+	 * @internal
+	 */
+	ownedWriteInFlight(key) {
+		const write = this.#ownedWrite;
+		return write !== null && write.key === key ? write : null;
+	}
+
+	/**
+	 * Place, replace or delete one member of the api root (#1717): the one synchronous path every change to a root member
+	 * takes, whatever route it came by — assignment, `Reflect.set`, `Object.assign`, `Object.defineProperty`,
+	 * `Object.defineProperties`, `Reflect.defineProperty`, `delete`, `Reflect.deleteProperty`, a module's `self`, a root
+	 * view, a run's `self`. It runs the write check once, builds the node an object or function is held as once, hands
+	 * the change to a full-isolation run's own record or makes it on the api object and the root's target together,
+	 * records the owner (the writing module; none yet for a member the host creates), the created member and
+	 * the reload record, and announces the member with `impl:created`, `impl:changed` or `impl:removed`
+	 * (`source: "runtime"`). It answers as the same change on a plain object: `false` where the root is closed or the
+	 * member read-only. Per instance: it acts on this instance's root only.
+	 * @param {string|symbol} prop - The member's key.
+	 * @param {{op: "set", value: *}|{op: "define", descriptor: PropertyDescriptor}|{op: "delete"}} change - The change.
+	 * @returns {boolean} Whether it was made.
+	 * @throws {SlothletError} What the write check throws for module code (`PERMISSION_DENIED`, `LOOSE_SET_NOT_OWNED`,
+	 *   `LOOSE_SET_UNATTRIBUTED`), and `PERMISSION_MEMBER_FIXED_OBJECT`.
+	 * @public
+	 *
+	 * @example
+	 * apiManager.placeRootMember("counter", { op: "set", value: 1 }); // true
+	 */
+	placeRootMember(prop, change) {
+		// The root is built on the instance's first load, and its traps are the callers: it is always there.
+		return this.slothlet.____rootPlacement(prop, change);
 	}
 
 	/**
