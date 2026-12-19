@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:58:59-08:00 (1797605939)
+ *	@Last modified time: 2026-12-19T01:23:17-08:00 (1797672197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4047,7 +4047,13 @@ export function TrapsLayer(Base) {
 						wrapper.____slothletInternal.impl &&
 						(typeof wrapper.____slothletInternal.impl === "object" || typeof wrapper.____slothletInternal.impl === "function")
 					) {
-						const implDescriptor = onImpl(wrapper, (impl) => (prop in impl ? Objects.getOwnPropertyDescriptor(impl, prop) : null));
+						// `in` answers the whole prototype chain, so a member an own descriptor does not hold (deleted from a
+						// function's own, or held only on the chain) still passes the `in` check while `getOwnPropertyDescriptor`
+						// answers undefined — the engine's own answer for a key that is not there. That undefined is the same
+						// absence the ternary's null holds, so it is held as null: the descriptors below see one absent value.
+						const implDescriptor = onImpl(wrapper, (impl) =>
+							prop in impl ? (Objects.getOwnPropertyDescriptor(impl, prop) ?? null) : null
+						);
 						// A member holding the module's code is described only to a caller that may call the node, as reading it
 						// is checked (#632).
 						if (implDescriptor !== null && redact && !asHeld && isCodeMemberWithheld(wrapper, implDescriptor, kept)) return undefined;
