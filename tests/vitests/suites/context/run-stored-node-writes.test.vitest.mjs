@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T00:20:02-08:00 (1797409202)
+ *	@Last modified time: 2026-12-19T14:10:08-08:00 (1797718208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,7 @@
  * the same writes made in a separate module call with the stored key handed over, and the same write made in a run
  * opened inside. Without the stored key the write stayed in the run already, as the control rows hold. The reference
  * is a node's view alone: a framework view (of a namespace object, a class's prototype, a function the root holds)
- * stored under the key keeps its writes in the run as itself, and the instance stays untouched (review round 1).
+ * stored under the key keeps its writes in the run as itself, and the instance stays untouched.
  *
  * Fixture: `api_tests/api_test_run_stored_node`.
  */
