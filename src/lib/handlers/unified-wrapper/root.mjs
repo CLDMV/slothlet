@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:11:50-08:00 (1797045110)
+ *	@Last modified time: 2026-12-18T22:40:01-08:00 (1797662401)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,6 +51,7 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+import { IN_BUILD } from "#helpers/flow-stores";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/root");
@@ -408,7 +409,10 @@ const ROOT_DELETES = new WeakMap();
  * @private
  */
 function noteRootWrite(slothlet, api, prop, written) {
-	const own = slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
+	// The build's own writes are the ones its flow makes: the instance-wide build depth is above zero across every
+	// file an eager build imports, and a change the host makes while it waits on one is the host's, not the build's
+	// (see `hostOnInstance` in the run layer, #1410).
+	const own = MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) || slothlet[IN_BUILD]?.() === true;
 	if (!written) {
 		const keys = WeakMapMethods.get(ROOT_WRITES, api);
 		if (keys !== undefined) SetMethods.delete(keys, prop);
@@ -721,7 +725,8 @@ function rootTakesKey(target, prop) {
  */
 function rootMemberNode(slothlet, prop, value) {
 	if (typeof prop !== "string" || SetMethods.has(SELF_FRAMEWORK_ROOTS, prop) || isFrameworkReservedKey(prop)) return null;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return null;
+	// As noteRootWrite decides: the build's own writes are the ones its flow makes (#1410).
+	if (MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) || slothlet[IN_BUILD]?.() === true) return null;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
 	const node = new UnifiedWrapper(slothlet, {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-18T22:40:02-08:00 (1797662402)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -67,7 +67,7 @@ import {
 } from "#helpers/intrinsics";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
-import { INSTANCE_FIELD } from "#helpers/flow-stores";
+import { IN_BUILD, INSTANCE_FIELD } from "#helpers/flow-stores";
 import { anyRunOpen, isRawRunView } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
@@ -668,7 +668,9 @@ function placingTrapOf(wrapper, trap, valueOf) {
 			typeof prop !== "string" ||
 			isFrameworkReservedKey(prop) ||
 			MapMethods.has(FRAMEWORK_WRITES, wrapper) ||
-			slothlet.____buildDepth > 0
+			// As the api root's records decide (see noteRootWrite in the root layer, #1410): the build's own writes are
+			// the ones its flow makes, and a write made while a build waits on a file is the writer's own.
+			slothlet[IN_BUILD]?.() === true
 		)
 			return FunctionMethods.apply(trap, undefined, args);
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);

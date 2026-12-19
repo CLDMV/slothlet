@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-18T22:40:36-08:00 (1797662436)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -181,7 +181,6 @@ const {
 	rootProxy,
 	treeWrites,
 	keepTreeWrites,
-	rootWrites,
 	checkpointLoaded,
 	carryRunChanges,
 	takeHandedBuiltins,
@@ -4308,18 +4307,6 @@ class Slothlet {
 	}
 
 	/**
-	 * What was written onto and deleted from a tree's root itself at runtime, for a reload to keep (#707, #1132): see
-	 * `rootWrites` in `handlers/unified-wrapper/root`. Unlike {@link Slothlet#runtimeWritesOf} it reads no node, so a
-	 * caller that only wants the root's records does not walk the tree.
-	 * @param {object|Function|null} root - The tree's root.
-	 * @returns {Array<Array<string|symbol|PropertyDescriptor|null>>} `[key, descriptor]` pairs.
-	 * @private
-	 */
-	#rootWritesOf(root) {
-		return rootWrites(root);
-	}
-
-	/**
 	 * Put the writes {@link Slothlet#runtimeWritesOf} kept back onto the nodes at the same keys of a reloaded tree's root
 	 * (#707). A lazy node holds them until it loads.
 	 * @param {object|Function|null} root - The reloaded tree's root.
@@ -4501,11 +4488,19 @@ class Slothlet {
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
 		// A change made at the api root while the reload built (a write past the capture the build starts with, module
 		// code the replaced tree left behind) sits in the replaced tree's root record; the new copy takes it at the
-		// swap (#1410), as the metadata calls taken at the swap do. Only the root's records are read, and nothing else:
-		// no node of the tree is walked, because a node the reload reused answers with the capture the apply above just
-		// put back on it, and putting that back again records the kept member as the state it was built with (#1291).
-		this.#keepRuntimeWrites(this.api, { nodes: new Map(), root: this.#rootWritesOf(replacedApi) });
-		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		// swap (#1410), as the metadata calls taken at the swap do. Only the root's records are applied, and nothing
+		// else: no node's records are put back, because a node the reload reused answers with the capture the apply
+		// above just put back on it, and putting that back again records the kept member as the state it was built
+		// with (#1291).
+		const replacedWrites = this.#runtimeWritesOf(replacedApi);
+		this.#keepRuntimeWrites(this.api, { nodes: new Map(), root: replacedWrites.root });
+		// A member created mid-build is in the replaced tree's records alone, so the owners of the members the reload
+		// keeps are read off those records too, along with the start capture's — the records are read, nothing is put
+		// back from them (see ApiManager#keepCreatedOwners).
+		this.handlers.apiManager?.keepCreatedOwners?.(
+			oldHandlers.ownership,
+			concatLists(this.#runtimeWritePaths(runtimeWrites), this.#runtimeWritePaths(replacedWrites))
+		);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
