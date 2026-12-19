@@ -71,6 +71,8 @@
 		"HINT_MODULE_THENABLE_NAME": "A member named then makes its namespace thenable: every await of the namespace would call it instead of resolving the namespace. Rename the file or folder.",
 		"API_MEMBER_THEN_RESERVED": "Cannot set a callable 'then' on '{path}': it would make that api node awaitable.",
 		"HINT_API_MEMBER_THEN_RESERVED": "A then method on an api node would be called by every await of the node instead of resolving it. A then holding data is fine. Use a different name for the method.",
+		"RUN_PROXY_WRITE_REFUSED": "Cannot change '{path}' inside an isolated run: it is a Proxy its module made, and a run cannot keep a copy of it. Call a function the module exports to change it; that change reaches the app.",
+		"HINT_RUN_PROXY_WRITE_REFUSED": "A run reads a module Proxy's members live, so a write through it cannot stay inside the run. Changing the member from outside the run, or calling a function the module exports from inside it, reaches the app.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Cannot define '{path}' read-only and non-configurable holding an object or function in one step while permissions are on: it would have to be handed out as it is, unchecked.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Assign the member first, then lock it: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "Module export '{name}' uses a reserved name and cannot be loaded.",
@@ -579,7 +581,9 @@
 		"PERMISSION_BASELINE_REASON_VITEST_PLUGIN_ABSENT": "running under vitest without slothlet's @cldmv/slothlet/vite plugin in the vitest config.",
 		"PERMISSION_BASELINE_REASON_ASYNC_CONTEXT_FRAME_OFF_REMOVE_FLAG": "Node's AsyncContextFrame is off, so Node keeps what an AsyncLocalStorage holds on async resources that module code can reach. Remove {flag} from Node's flags and from {env}.",
 		"INVALID_CONFIG_UNKNOWN_KEY": "Unknown key '{key}' in {where}. It is not an option slothlet v4 has. [{path|list}]",
-		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Check the key for a typo. Code written for slothlet v3 can be moved to the v4 names with npx @cldmv/slothlet-migrate."
+		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Check the key for a typo. Code written for slothlet v3 can be moved to the v4 names with npx @cldmv/slothlet-migrate.",
+		"API_DELEGATION_CYCLE_REFUSED": "Cannot change '{path}': the node fronts nodes fronting it again, past the depth a chain of nodes holding one another can be answered at. Change the member on the node that holds it.",
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "A node a module handed to another key fronts the node it came from, and each of those fronts its own value; a chain that returns to a node it already passed cannot be answered. Change the member where the node holds it."
 	},
 	"metadata": {
 		"code": "en-gb",

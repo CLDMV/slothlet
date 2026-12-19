@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T07:25:01-08:00 (1797089101)
+ *	@Last modified time: 2026-12-14T01:24:57-08:00 (1797240297)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -129,18 +129,12 @@ describe.each(matrix)("a write to a setter, as to a data member > $mode / $runti
 	 * @param {function(object, string, string): (string|null)} expected - The answer wanted for a member of a shape written by a
 	 *   route, null to only compare the setters with the data member.
 	 * @param {function(object, object, string[]): Promise<string>} flow - The flow.
-	 * @param {{routes?: string[], compare?: boolean, skipHeld?: function(object, string): boolean, only?: function(object, string, string): boolean}} [options] -
-	 *   The routes to write by, whether the setters are also compared with the data member, the members whose value is not read
-	 *   back after an allowed write, and the writes to run (every one by default).
+	 * @param {{routes?: string[], compare?: boolean, only?: function(object, string, string): boolean}} [options] -
+	 *   The routes to write by, whether the setters are also compared with the data member, and the writes to run (every one
+	 *   by default).
 	 * @returns {Promise<string[]>} A line for each answer that differs.
 	 */
-	const differences = async (
-		api,
-		who,
-		expected,
-		flow,
-		{ routes = ROUTES, compare = true, skipHeld = () => false, only = () => true } = {}
-	) => {
+	const differences = async (api, who, expected, flow, { routes = ROUTES, compare = true, only = () => true } = {}) => {
 		const out = [];
 		for (const shape of SHAPES) {
 			for (const route of routes) {
@@ -153,13 +147,7 @@ describe.each(matrix)("a write to a setter, as to a data member > $mode / $runti
 					if (want !== null && got.code !== want) out.push(`${shape.name} / ${member} / ${route}: got ${got.code}, want ${want}`);
 					if (want !== null && want !== "ok" && got.after !== 1 && got.after !== "unreadable")
 						out.push(`${shape.name} / ${member} / ${route}: refused but holds ${got.after}`);
-					if (
-						want === "ok" &&
-						!skipHeld(shape, member) &&
-						(route === "assign" || route === "reflect") &&
-						got.after !== 5 &&
-						got.after !== "unreadable"
-					)
+					if (want === "ok" && (route === "assign" || route === "reflect") && got.after !== 5 && got.after !== "unreadable")
 						out.push(`${shape.name} / ${member} / ${route}: allowed but holds ${got.after}`);
 				}
 				for (const member of MEMBERS) {
@@ -201,11 +189,7 @@ describe.each(matrix)("a write to a setter, as to a data member > $mode / $runti
 	const inFlow = async ({ rules, policy }, who, expected, flowName, { untouched = false, ...options } = {}) => {
 		const api = await boot(rules, policy);
 		try {
-			// An instance's inherited setter write does not show in the member it writes in a full run, or one the module opens (#1445),
-			// so the value read back is not held there; the answer of the write still is.
-			const skipHeld = (shape, member) =>
-				shape.instance && member !== "d" && flowName !== "none" && flowName !== "a partial run the host opens";
-			const found = await differences(api, who, expected, FLOWS[flowName], { skipHeld, ...options });
+			const found = await differences(api, who, expected, FLOWS[flowName], options);
 			if (untouched) found.push(...(await changed(api)));
 			return found.join("\n");
 		} finally {
@@ -293,11 +277,9 @@ describe.each(matrix)("a write to a setter, as to a data member > $mode / $runti
 				if (route === "define" && shape.instance) return holderRead;
 				return dataAnswer;
 			};
-			// An instance's setter assigned in a full run, or one the module opens, runs no setter: the run's copy takes an own data
-			// property and the write is answered ok (#1445). Plain JavaScript refuses it as it does outside a run.
+			// An instance's setter assigned in a full run, or one the module opens, runs the setter as it does outside a run:
+			// the write is refused without the right to call the object that holds it (#1445).
 			const assignsSetter = (shape, member, route) => shape.instance && member !== "d" && (route === "assign" || route === "reflect");
-			const held1445 = (flowName) =>
-				who.grant && !title.startsWith("an allow") && flowName !== "none" && flowName !== "a partial run the host opens";
 
 			describe.each(Object.keys(FLOWS))("%s", (flowName) => {
 				it("every write but a class instance's setter assigned", { timeout: 60000 }, async () => {
@@ -305,8 +287,7 @@ describe.each(matrix)("a write to a setter, as to a data member > $mode / $runti
 					expect(await inFlow({ rules, policy }, who, expected, flowName, { only, compare: false })).toBe("");
 				});
 
-				// #1445: the setter does not run in a full run or run.self, so the write is answered ok.
-				(held1445(flowName) ? it.fails : it)("a class instance's setter assigned", { timeout: 60000 }, async () => {
+				it("a class instance's setter assigned", { timeout: 60000 }, async () => {
 					expect(await inFlow({ rules, policy }, who, expected, flowName, { only: assignsSetter, compare: false })).toBe("");
 				});
 			});

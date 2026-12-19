@@ -71,6 +71,8 @@
 		"HINT_MODULE_THENABLE_NAME": "Un miembro llamado then hace que su espacio de nombres sea thenable: cada await del espacio de nombres lo llamaría en lugar de resolver el espacio de nombres. Cambia el nombre del archivo o la carpeta.",
 		"API_MEMBER_THEN_RESERVED": "No se puede asignar un 'then' invocable en '{path}': haría ese nodo de la API awaitable.",
 		"HINT_API_MEMBER_THEN_RESERVED": "Cada await del nodo llamaría a un método then de un nodo de la API en lugar de resolverlo. Un then que contiene datos no es problema. Usa otro nombre para el método.",
+		"RUN_PROXY_WRITE_REFUSED": "No se puede cambiar '{path}' dentro de una ejecución aislada: es un Proxy que creó su módulo, y una ejecución no puede conservar una copia. Llama a una función que el módulo exporte para cambiarlo; ese cambio llega a la app.",
+		"HINT_RUN_PROXY_WRITE_REFUSED": "Una ejecución lee los miembros del Proxy de un módulo en vivo, así que una escritura a través de él no puede quedarse dentro de la ejecución. Cambiar el miembro desde fuera de la ejecución, o llamar a una función exportada por el módulo, llega a la app.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "No se puede definir '{path}' como de solo lectura y no configurable con un objeto o una función en un solo paso mientras los permisos están activos: tendría que entregarse tal cual, sin comprobar.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Asigna primero el miembro y después bloquéalo: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "La exportación del módulo '{name}' usa un nombre reservado y no se puede cargar.",
@@ -579,7 +581,9 @@
 		"PERMISSION_BASELINE_REASON_VITEST_PLUGIN_ABSENT": "se ejecuta con vitest sin el plugin @cldmv/slothlet/vite de slothlet en la configuración de vitest.",
 		"PERMISSION_BASELINE_REASON_ASYNC_CONTEXT_FRAME_OFF_REMOVE_FLAG": "AsyncContextFrame de Node está desactivado, así que Node guarda lo que contiene un AsyncLocalStorage en recursos asíncronos que el código de un módulo puede alcanzar. Quite {flag} de las opciones de Node y de {env}.",
 		"INVALID_CONFIG_UNKNOWN_KEY": "Clave desconocida '{key}' en {where}. No es una opción que tenga slothlet v4. [{path|list}]",
-		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Revise si la clave tiene una errata. El código escrito para slothlet v3 se puede pasar a los nombres de v4 con npx @cldmv/slothlet-migrate."
+		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Revise si la clave tiene una errata. El código escrito para slothlet v3 se puede pasar a los nombres de v4 con npx @cldmv/slothlet-migrate.",
+		"API_DELEGATION_CYCLE_REFUSED": "No se puede cambiar '{path}': el nodo remite a nodos que vuelven a remitir a él, más allá de la profundidad a la que se puede resolver una cadena de nodos que se contienen entre sí. Cambia el miembro en el nodo que lo contiene.",
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "Un nodo que un módulo entregó bajo otra clave remite al nodo del que provino, y cada uno de ellos remite a su propio valor; una cadena que vuelve a un nodo ya recorrido no puede resolverse. Cambia el miembro donde el nodo lo contiene."
 	},
 	"metadata": {
 		"code": "es-es",

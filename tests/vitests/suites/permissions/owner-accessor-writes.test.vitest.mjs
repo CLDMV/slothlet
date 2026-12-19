@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T13:04:08-08:00 (1797195848)
+ *	@Last modified time: 2026-12-14T01:24:18-08:00 (1797240258)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -121,15 +121,8 @@ describe.each(matrix)("the owner grant covers a module's own accessor > $mode / 
 		}
 	);
 
-	it.each(["none", "partial"])("the data member an inherited accessor's setter wrote reads back in a %s flow", async (flowName) => {
-		await boot();
-		expect((await viaSetter(flowName)).deep).toBe(9);
-	});
-
-	// #1445: in a full run, or run.self, a class instance's inherited setter does not run. The write gives the run's copy an own
-	// data property, `store` stays 1, and plain JavaScript reads 9.
-	it.fails.each(["full", "self"])(
-		"the data member an inherited accessor's setter wrote reads back in a %s flow (#1445)",
+	it.each(["none", "partial", "full", "self"])(
+		"the data member an inherited accessor's setter wrote reads back in a %s flow",
 		async (flowName) => {
 			await boot();
 			expect((await viaSetter(flowName)).deep).toBe(9);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T02:00:00-08:00 (1796896800)
+ *	@Last modified time: 2026-12-13T23:14:48-08:00 (1797232488)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -240,18 +240,43 @@ describe.each(CONFIGS)("a nested view's writes, and a view used by any run ($mod
 		);
 
 		// A module's own Proxy is read as the view's run reads it (its `has` and `get` traps answer for that run); a change
-		// through its view stays in the run, so its change traps are not called.
+		// through its view is refused before the Proxy's change traps run: a run reads a Proxy's members live and cannot
+		// keep a copy of it (decided, #1394). The twin is not driven for this row: plain JavaScript has no framework
+		// refusal for it to answer the same, so the row asserts the slothlet leg directly.
 		it.each(vias)(
-			"H1: through the view of run %i a module Proxy's has and get asks run as that run, and a set, define and delete stay in the run's copy without calling the Proxy's set, define or delete traps",
-			(via) =>
-				same(trees, async (views) => {
+			"H1: through the view of run %i a module Proxy's has and get asks run as that run, and a set, define and delete are refused with RUN_PROXY_WRITE_REFUSED without calling the Proxy's set, define or delete traps",
+			async (via) => {
+				const got = await drive(await slothletEnv(NAMES), trees, (views) => {
+					// The log holds only what the runs' window asked: the env's boot reads its members as no run,
+					// and those asks are not this row's.
 					globalThis.r4log = [];
 					const data = views[via].data;
-					data.trapped.k = 2;
-					Object.defineProperty(data.trapped, "d", { value: 1, configurable: true });
-					delete data.trapped.k;
-					return settled(globalThis.r4log, NAMES[via]).asks;
-				})
+					const write = (make) => {
+						try {
+							make();
+							return "accepted";
+						} catch (error) {
+							return `refused ${error.code ?? error.name}`;
+						}
+					};
+					const refused = [
+						write(() => (data.trapped.k = 2)),
+						write(() => Object.defineProperty(data.trapped, "d", { value: 1, configurable: true })),
+						write(() => delete data.trapped.k)
+					];
+					const changeTraps = globalThis.r4log.filter(
+						(entry) => entry[0] === "set" || entry[0] === "defineProperty" || entry[0] === "deleteProperty"
+					).length;
+					return { asks: settled(globalThis.r4log, NAMES[via]).asks, refused, changeTraps };
+				});
+				expect(got.asks).toBe(true);
+				expect(got.refused).toEqual([
+					"refused RUN_PROXY_WRITE_REFUSED",
+					"refused RUN_PROXY_WRITE_REFUSED",
+					"refused RUN_PROXY_WRITE_REFUSED"
+				]);
+				expect(got.changeTraps).toBe(0);
+			}
 		);
 
 		it.each(vias)("H1: a define and a delete on a plain object through the view of run %i stay in that run", (via) =>
