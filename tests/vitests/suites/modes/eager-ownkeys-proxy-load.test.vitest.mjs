@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T08:05:38-08:00 (1797609938)
+ *	@Last modified time: 2026-12-18T19:28:27-08:00 (1797650907)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,11 +25,11 @@
  *
  * @module tests/vitests/suites/modes/eager-ownkeys-proxy-load
  */
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, afterAll } from "vitest";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { makeTestTmpDirSync } from "../../setup/test-fixtures-tmp.mjs";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
 
 /** One configuration per mode and runtime of the shared matrix. */
@@ -39,8 +39,8 @@ for (const entry of getMatrixConfigs()) {
 	if (!CONFIGS.some((c) => c.mode === mode && c.runtime === runtime)) CONFIGS.push({ mode, runtime });
 }
 
-/** The fixture base folder: a fresh folder of this run. */
-const BASE = fs.mkdtempSync(path.join(os.tmpdir(), "eager-ownkeys-proxy-"));
+/** The fixture base folder: a fresh folder of this run, removed in afterAll. */
+const BASE = makeTestTmpDirSync("eager-ownkeys-proxy-load");
 fs.mkdirSync(path.join(BASE, "data"), { recursive: true });
 fs.writeFileSync(
 	path.join(BASE, "data", "data.mjs"),
@@ -55,6 +55,10 @@ afterEach(async () => {
 		await api.slothlet.shutdown();
 		api = null;
 	}
+});
+
+afterAll(() => {
+	fs.rmSync(BASE, { recursive: true, force: true });
 });
 
 /**
@@ -101,6 +105,6 @@ describe("Eager load with a throwing ownKeys proxy in the export", () => {
 	it.each(CONFIGS)("$mode / $runtime: listing the export's own keys does not reach the proxy", async (config) => {
 		api = await slothlet(options(config));
 		const listing = await outcome(async () => Object.keys(await api.data));
-		expect(listing).toEqual({ value: expect.arrayContaining(["inner"]) });
+		expect(listing).toEqual({ value: ["inner"] });
 	});
 });
