@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T05:13:34-08:00 (1797686014)
+ *	@Last modified time: 2026-12-19T12:25:33-08:00 (1797711933)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -348,6 +348,15 @@ export class ApiManager extends ComponentBase {
 	 * @type {WeakSet<object>}
 	 */
 	#syncing = new WeakSet();
+
+	/**
+	 * Whether this api manager is replaying a reload's `add()` / `remove()` history onto the copy the reload builds. A
+	 * lazy node of that copy has not loaded yet, where the node the add first merged into had: a `merge-replace` add
+	 * loads such a node before it decides whether its function replaces the node or merges into it, so the replay
+	 * decides as the add did.
+	 * @type {boolean}
+	 */
+	replaying = false;
 
 	/**
 	 * The ids of the modules built under the current instance ID.
@@ -2600,6 +2609,16 @@ export class ApiManager extends ComponentBase {
 							existingChild !== childValue &&
 							!!nextChildWrapper.____slothletInternal.materializeFunc &&
 							!nextChildWrapper.____slothletInternal.state?.materialized;
+						// A replay loads the existing node first (see replaying): an unloaded node reads as no function, and
+						// would take the incoming one as a namespace does, keeping members the add dropped with the node.
+						const existingChildWrapper = resolveWrapper(existingChild);
+						if (
+							this.replaying &&
+							existingChild !== childValue &&
+							existingChildWrapper?.____slothletInternal.mode === "lazy" &&
+							!existingChildWrapper.____slothletInternal.state?.materialized
+						)
+							await existingChildWrapper.___materialize();
 						if (hasGrandChildren || nextIsDeferredNamespace) {
 							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
 						} else if (

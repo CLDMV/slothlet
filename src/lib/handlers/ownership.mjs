@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:47:25-08:00 (1797706045)
+ *	@Last modified time: 2026-12-19T12:25:36-08:00 (1797711936)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1428,25 +1428,6 @@ export class OwnershipManager extends ComponentBase {
 	 */
 	getModulePaths(moduleID) {
 		return setToArray(MapMethods.get(this.moduleToPath, moduleID));
-	}
-
-	/**
-	 * Whether a module other than `moduleID` holds a path below `apiPath` that is on the api: the member is a namespace
-	 * of theirs, not a leaf.
-	 * @param {string} apiPath - The member's api path.
-	 * @param {string} moduleID - The module left out.
-	 * @returns {boolean} True when another module holds a path below the member.
-	 * @public
-	 */
-	othersOwnBelow(apiPath, moduleID) {
-		const prefix = `${apiPath}.`;
-		for (let index = 0, list = mapEntriesToArray(this.pathToModule); index < list.length; index++) {
-			if (!StringMethods.startsWith(list[index][0], prefix)) continue;
-			for (let at = 0, stack = list[index][1]; at < stack.length; at++) {
-				if (stack[at].moduleID !== moduleID && !stack[at].shadowedBy) return true;
-			}
-		}
-		return false;
 	}
 
 	/**
