@@ -167,6 +167,7 @@ let trustedRootOwn,
 	viewAccessor,
 	unwrapSelfView,
 	FRAMEWORK_SERIALIZERS,
+	accessorAnswerView,
 	selfView,
 	builtinBehind,
 	selfDataView,
@@ -5427,6 +5428,32 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return wrapper !== null && wrapper.____slothletInternal.mode === "lazy" && wrapper.____slothletInternal.state?.materialized === false;
 		};
 		/**
+		 * What a read of a getter of the node hands the run (#1469): its answer, checked by the node's read gate for the
+		 * reader as the same value stored at the member would be. A terminal answer is gated as data at the member's path;
+		 * an object, array or function is handed out as its view at that path, whose members answer for the rules of their
+		 * own paths as a node's do, so the read of the getter itself is never refused for what it returns. The host is handed
+		 * the answer as the run hands it out.
+		 * @param {object|null} gate - The node's wrapper, or null when the view stands for none.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} answer - What the getter answered, as the run holds it.
+		 * @returns {*} What the run is handed.
+		 */
+		const getterAnswer = (gate, prop, answer) => {
+			if (gate) enforceRead(gate, prop, unwrapSelfView(answer));
+			const handed = handOut(prop, answer, local);
+			if (
+				gate === null ||
+				host ||
+				typeof prop !== "string" ||
+				handed === null ||
+				(typeof handed !== "object" && typeof handed !== "function") ||
+				isApiNode(handed) ||
+				WeakMapMethods.has(RUN_OF_VIEW, handed)
+			)
+				return handed;
+			return accessorAnswerView(gate, concatLists(splitText(String(gate.____slothletInternal.apiPath), "."), [prop]), handed);
+		};
+		/**
 		 * Read a member before the run has a tree of its own.
 		 * @param {string|symbol} prop - The member.
 		 * @param {*} receiver - The receiver of the read.
@@ -5581,8 +5608,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const accessor = atInstanceRoot ? null : viewAccessor(real, prop);
 			if (accessor !== null) {
 				const gate = nodeWrapperOf(real);
-				if (gate) enforceRead(gate, prop, undefined);
-				if (typeof accessor.get !== "function") return undefined;
+				if (typeof accessor.get !== "function") {
+					if (gate) enforceRead(gate, prop, undefined);
+					return undefined;
+				}
 				// A getter that answers its own receiver hands back the receiver, as plain JS does (see inheritedRead):
 				// handOut would make this run's view of it, and the reader holds that view already. The answer the
 				// handback wrapped stands for the receiver the getter ran on (see privateCallResult) — its own context
@@ -5590,7 +5619,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// the reader holds that receiver already, so it answers as the receiver whoever's view read it.
 				const got = runViewAccessor(accessor, accessor.get, receiver, []);
 				if (got === receiver || privateCallResult(got, receiver, receiver) === receiver) return receiver;
-				return handOut(prop, getterCopy(prop, got), local);
+				return getterAnswer(gate, prop, getterCopy(prop, got));
 			}
 			// What the instance changed since the run started reads as it was then. The read is made through the node all the
 			// same, so the node's own read gate decides it for the reader, against the rules the run holds.
@@ -5625,10 +5654,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// An accessor the node held then and the instance deleted since runs as it was then. A plain object it
 					// answers is the run's own copy of it (#1143), as one a getter still held answers.
 					const gate = nodeWrapperOf(real);
-					if (gate) enforceRead(gate, prop, undefined);
 					const getter = held.accessor.get;
-					if (typeof getter !== "function") return undefined;
-					return handOut(
+					if (typeof getter !== "function") {
+						if (gate) enforceRead(gate, prop, undefined);
+						return undefined;
+					}
+					return getterAnswer(
+						gate,
 						prop,
 						getterCopy(
 							prop,
@@ -5637,8 +5669,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								: slothlet._borrowers !== 0
 									? treeBorrow.outside(Reflect.apply, getter, receiver, [])
 									: Reflect.apply(getter, receiver, [])
-						),
-						local
+						)
 					);
 				} else if (!held.live) {
 					const live = throughRunView(() => Reflect.get(real, prop));
@@ -8195,6 +8226,7 @@ export function RunLayer(Base) {
 					unwrapSelfView = methods.views.unwrapSelfView;
 					behindMemberView = methods.views.behindMemberView;
 					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
+					accessorAnswerView = methods.views.accessorAnswerView;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
 					viewsShared = methods.views.viewsShared;
 					viewsShared.frontTarget = frontTargetNow;

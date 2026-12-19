@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T01:11:07-08:00 (1797585067)
+ *	@Last modified time: 2026-12-19T14:15:17-08:00 (1797718517)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,9 +28,10 @@
  * never becomes one, so the same rule on the getter's path protects nothing: a module the rules deny the getter
  * still reads and calls into the object it returns, and a rule naming only what is below the getter is ignored for
  * reads and calls the same way (writes under it are already refused). Expected: a rule on a getter's own path
- * protects what the getter returns, for reads, calls and writes, as it does for the same object stored as data —
- * the read of the getter itself answered the way a plain-data result is — while the host keeps getting the object
- * itself.
+ * holds what the getter returns to the rules exactly as it holds the same object stored as data — reads into it
+ * refused, a call of a function it holds decided at the function's own path, a write under it refused as not owned,
+ * and the read of the getter itself left alone, as a data member's node is read — while the host keeps getting the
+ * object itself.
  *
  * @module tests/vitests/suites/permissions/getter-result-deny
  */
@@ -94,15 +95,16 @@ describe.each(getMatrixConfigs({}))("getter result deny: a rule on the getter's 
 		expect(await api.user.writeDataS()).toEqual({ error: "LOOSE_SET_NOT_OWNED" });
 	});
 
-	it("a deny on the getter's path protects what the getter returns for reads and calls", async () => {
+	it("a deny on the getter's path protects reads into what the getter returns, as the data member's rule does", async () => {
 		await load(denyTarget("ns.n"));
 		expect(await api.user.readS()).toEqual(DENIED);
-		expect(await api.user.callFn()).toEqual(DENIED);
+		// A call of the function the result holds is a call of the function's own path, as it is for the data member.
+		expect(await api.user.callFn()).toEqual(ALLOWED.fn);
 	});
 
-	it("a deny on the getter's path refuses the module the read of the getter itself", async () => {
+	it("a deny on the getter's path leaves the module the read of the getter itself, as a data member's node is read", async () => {
 		await load(denyTarget("ns.n"));
-		expect(await api.user.readGetter()).toEqual(DENIED);
+		expect(await api.user.readGetter()).toEqual({ value: "object" });
 	});
 
 	it("a rule naming only what is below the getter protects reads and calls into the result", async () => {
@@ -111,9 +113,9 @@ describe.each(getMatrixConfigs({}))("getter result deny: a rule on the getter's 
 		expect(await api.user.callFn()).toEqual(DENIED);
 	});
 
-	it("a deny on the getter's path refuses a write under the result, as the data member's rule refuses one", async () => {
+	it("a write under the getter's result is refused as not owned, as a write under the data member is", async () => {
 		await load(denyTarget("ns.n"));
-		expect(await api.user.writeS()).toEqual(DENIED);
+		expect(await api.user.writeS()).toEqual({ error: "LOOSE_SET_NOT_OWNED" });
 	});
 
 	it("the host keeps getting the object itself while the module is denied", async () => {
@@ -123,14 +125,14 @@ describe.each(getMatrixConfigs({}))("getter result deny: a rule on the getter's 
 		expect(await api.user.readS()).toEqual(DENIED);
 	});
 
-	it("a full run denies the module the getter's result the same as the live caller", async () => {
+	it("a full run answers the module the getter's result as outside a run", async () => {
 		await load(denyTarget("ns.n"));
 		await api.slothlet.context.scope({
 			context: {},
 			isolation: "full",
 			fn: async () => {
 				expect(await api.user.readS()).toEqual(DENIED);
-				expect(await api.user.callFn()).toEqual(DENIED);
+				expect(await api.user.callFn()).toEqual(ALLOWED.fn);
 			}
 		});
 	});
