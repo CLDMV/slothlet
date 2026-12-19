@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-19T01:37:03-08:00 (1797673023)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1798,6 +1798,23 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.runPrototype = undefined;
 				}
 
+				// A member node made for what a module's own Proxy answered is the old Proxy's: a new value answers for the member
+				// itself, so the node goes and the next read asks the new value. A mount sits on its node and a value the host
+				// assigned is the host's: those stay.
+				const proxyAdopted = this.____slothletInternal.proxyAdopted;
+				if (proxyAdopted instanceof Map && this.____slothletInternal.impl !== newImpl && this.___holdsModuleProxy()) {
+					for (let index = 0, list = mapEntriesToArray(proxyAdopted); index < list.length; index++) {
+						const key = list[index][0];
+						const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
+						const node = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+						if (node !== null && (node.____slothletInternal.mountedOver === true || node.____slothletInternal.userAssigned === true))
+							continue;
+						MapMethods.delete(proxyAdopted, key);
+						if (descriptor !== undefined && "value" in descriptor && descriptor.value === list[index][1] && descriptor.configurable)
+							delete this[key];
+					}
+				}
+
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
 				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
 				try {
@@ -2441,7 +2458,11 @@ export function MaterializeLayer(Base) {
 						(this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key));
 					// A node a mount sits on that holds a member of a module's own Proxy is that member's node, which the reload builds
 					// again from the file, with the mount put on it again: it is no assigned value to carry over.
-					const proxyMember = child !== null && child.____slothletInternal.mountedOver === true && this.___holdsModuleProxy();
+					const proxyMember =
+						child !== null &&
+						child.____slothletInternal.userAssigned !== true &&
+						child.____slothletInternal.mountedOver === true &&
+						this.___holdsModuleProxy();
 					if (!moduleNode && assigned && !proxyMember) {
 						MapMethods.set(own, key, descriptor);
 						MapMethods.delete(changed, key);

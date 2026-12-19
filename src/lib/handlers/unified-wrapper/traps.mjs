@@ -2893,8 +2893,16 @@ export function TrapsLayer(Base) {
 							const current = wrapper.___readImplMember(prop);
 							const cachedNode = resolveWrapper(cachedDesc.value);
 							const cachedInternal = cachedNode?.____slothletInternal;
+							// A member a mount placed on a node it sits on is the mount's, whatever the value under the node holds at
+							// that key: an add places its content at its path.
+							const mountMember =
+								wrapperInternal.mountedOver === true &&
+								cachedInternal !== undefined &&
+								cachedInternal.moduleID != null &&
+								cachedInternal.moduleID !== wrapperInternal.moduleID;
 							const stale =
-								typeof cachedDesc.get === "function"
+								!mountMember &&
+								(typeof cachedDesc.get === "function"
 									? current !== null && (typeof current === "object" || typeof current === "function")
 									: cachedDesc.value !== current &&
 										cachedInternal?.impl !== current &&
@@ -2905,7 +2913,7 @@ export function TrapsLayer(Base) {
 										// cached element makes with the same record (#602). A cached node with no sourceValue
 										// recorded has none to agree with: it is stale whatever the member holds now, one set
 										// to undefined included.
-										(cachedInternal === undefined || !hasOwn(cachedInternal, "sourceValue") || cachedInternal.sourceValue !== current);
+										(cachedInternal === undefined || !hasOwn(cachedInternal, "sourceValue") || cachedInternal.sourceValue !== current));
 							if (stale) delete wrapper[prop];
 						}
 					}
@@ -5534,8 +5542,19 @@ export function TrapsLayer(Base) {
 						if (hasOwn(wrapper, prop) && Objects.getOwnPropertyDescriptor(wrapper, prop).configurable) delete wrapper[prop];
 						return true;
 					}
-					const deleteFrom = Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
-					if (!isInternal && !Arrays.isArray(backing) && isCompositionLayer(backing) && layerForwards(backing, prop)) {
+					if (
+=======
+					// The framework taking a mount's member off a node the mount sits on removes that member alone: the value under
+					// the node keeps what it holds at the key, which the member covered while it was mounted.
+					const ownChildInternal = isOwnMember ? resolveWrapper(childWrapper)?.____slothletInternal : undefined;
+					const mountMember =
+						MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+						wrapper.____slothletInternal.mountedOver === true &&
+						ownChildInternal !== undefined &&
+						ownChildInternal.moduleID != null &&
+						ownChildInternal.moduleID !== wrapper.____slothletInternal.moduleID;
+					const deleteFrom = mountMember ? null : Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
+					if (!mountMember && !isInternal && !Arrays.isArray(backing) && isCompositionLayer(backing) && layerForwards(backing, prop)) {
 						// A member a layer forwards from the value it composes over (a module's own Proxy) is the value's
 						// own: the removal reaches the value, as deleting the member from the value would (#746). Taken
 						// off the layer alone it would only be hidden there (see layerOver's deleteProperty), and a member
