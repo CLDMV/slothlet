@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:42-08:00 (1795869042)
+ *	@Last modified time: 2026-12-19T09:54:38-08:00 (1797702878)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -581,7 +581,7 @@ export class Config extends ComponentBase {
 	 * // => { add: false, remove: false, reload: false }
 	 */
 	normalizeMutations(mutations) {
-		const defaults = { add: true, remove: true, reload: true, permissions: true, events: true };
+		const defaults = { add: true, remove: true, reload: true, permissions: true, events: true, freeze: false };
 
 		// If mutations is not an object, use defaults
 		if (!mutations || typeof mutations !== "object") {
@@ -596,8 +596,24 @@ export class Config extends ComponentBase {
 			permissions: mutations.permissions === false ? false : true,
 			// Gates the runtime event-rule mutation surface (api.slothlet.event.rules.*), mirroring
 			// `permissions` for the call-rule surface (#407). Defaults to true.
-			events: mutations.events === false ? false : true
+			events: mutations.events === false ? false : true,
+			// Whether the api itself may be frozen, sealed or closed. Off unless it is exactly `true`; any other value
+			// that is not a boolean is refused, so it is never taken for "on" and never silently "off".
+			freeze: this.normalizeMutationsFreeze(mutations.freeze)
 		};
+	}
+
+	/**
+	 * Validate the `api.mutations.freeze` option.
+	 * @param {*} freeze - The option as given.
+	 * @returns {boolean} True only for `true`; false for `false`, `undefined` and `null`.
+	 * @throws {SlothletError} INVALID_CONFIG for any other value.
+	 * @private
+	 */
+	normalizeMutationsFreeze(freeze) {
+		if (freeze === undefined || freeze === null || freeze === false) return false;
+		if (freeze === true) return true;
+		throw new SlothletError("INVALID_CONFIG", { option: "api.mutations.freeze", value: String(freeze), expected: "boolean" });
 	}
 
 	/**
