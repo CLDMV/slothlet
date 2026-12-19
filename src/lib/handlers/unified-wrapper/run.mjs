@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:06:11-08:00 (1797717971)
+ *	@Last modified time: 2026-12-19T15:07:49-08:00 (1797721669)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4327,6 +4327,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// Each key it borrows with the epoch of the node the run's tree holds there.
 		epochs: new Map(),
 		parent: WeakMapMethods.get(RUN_OF_VIEW, parentSelf) ?? null,
+		// the changes that store a reference to a node under a key (see keep), in the order made
+		references: [],
 		record
 	};
 	/**
@@ -4404,11 +4406,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 */
 	const nodeOfView = (real) => (real === undefined ? run : (nodeWrapperOf(real) ?? real));
 	/**
-	 * The node of the instance a value stands for, when the value is one of its nodes or a view of one, of this run or of
-	 * a run this one is opened in (#1567, #1577, #1580): what a run storing the value under a key keeps a reference to.
-	 * Undefined for any other value: a framework view (of a namespace object, a prototype, a function the root holds)
-	 * reads through a real that is no node, and a node of a tree a run built of its own is that run's. A stand-in for a
-	 * node not loaded yet counts: it is the node, once loaded.
+	 * The node of this run's instance a value stands for, when the value is one of the instance's nodes or a view of one,
+	 * of this run or of a run this one is opened in (#1567, #1577, #1580): what a run storing the value under a key keeps
+	 * a reference to. Undefined for any other value: a framework view (of a namespace object, a prototype, a function the
+	 * root holds) reads through a real that is no node, a node of a tree a run built of its own is that run's, and a node
+	 * of another instance is stored as any other value is, so a change made through it reaches that instance, under that
+	 * instance's own rules, as one made through a plain object reaches the object. A stand-in for a node not loaded yet
+	 * counts: it is the node, once loaded.
 	 * @param {*} value - The value.
 	 * @returns {object|Function|undefined} The node.
 	 */
@@ -4419,7 +4423,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			real = unwrapSelfView(WeakMapMethods.get(RUN_VIEW_REALS, real));
 		if (!isApiNode(real)) return undefined;
 		const wrapper = nodeWrapperOf(real);
-		return wrapper === null || wrapper === undefined || inRunTree(wrapper) ? undefined : real;
+		// A node of another instance is that instance's, as any other value is (its own rules decide a change to it).
+		if (wrapper === null || wrapper === undefined || wrapper.____slothlet !== slothlet || inRunTree(wrapper)) return undefined;
+		return real;
 	};
 	// The nodes a walk of referenceView is resolving now: a key holding the node at its own path answers the node's view
 	// as any read there does, and never walks to itself again.
@@ -4443,17 +4449,152 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return undefined;
 		SetMethods.add(referenceWalks, wrapper);
 		try {
-			let at = viewAt([], parentSelf, false, isHost);
-			const segments = splitText(path, ".");
-			for (let index = 0; index < segments.length; index++) {
-				at = at[segments[index]];
-				if (at === null || (typeof at !== "object" && typeof at !== "function")) return undefined;
+			// The node at its own path, else at the key that holds it for the run since the run replaced or removed it there
+			// (see homeOf): every key holding it reads the same node, with the writes made through any of them.
+			const tried = [splitText(path, ".")];
+			const home = homeOf(wrapper);
+			if (home !== undefined) listPush(tried, home);
+			for (let attempt = 0; attempt < tried.length; attempt++) {
+				const segments = tried[attempt];
+				let at = viewAt([], parentSelf, false, isHost);
+				for (let index = 0; index < segments.length && at !== undefined; index++) {
+					at = at[segments[index]];
+					if (at === null || (typeof at !== "object" && typeof at !== "function")) at = undefined;
+				}
+				if (at === undefined) continue;
+				const held = referenceNodeOf(at);
+				if (held !== undefined && nodeWrapperOf(held) === wrapper) return at;
 			}
-			const held = referenceNodeOf(at);
-			return held !== undefined && nodeWrapperOf(held) === wrapper ? at : undefined;
+			return undefined;
 		} finally {
 			SetMethods.delete(referenceWalks, wrapper);
 		}
+	};
+	/**
+	 * The value a change keeps (a definition's value, an assignment's), or undefined for a removal.
+	 * @param {object} entry - The change.
+	 * @returns {*} The value.
+	 */
+	const valueOfEntry = (entry) => (entry.op === "define" ? entry.descriptor?.value : entry.op === "set" ? entry.value : undefined);
+	/**
+	 * Whether `key` is `base` or a key below it.
+	 * @param {string} key - The path key.
+	 * @param {string} base - The path key above.
+	 * @returns {boolean} Whether it is.
+	 */
+	const atOrBelow = (key, base) => key === base || StringMethods.startsWith(key, `${base}${RUN_PATH_SEPARATOR}`);
+	/**
+	 * Whether the change kept at a key is the one the run holds there now.
+	 * @param {object} entry - The change.
+	 * @returns {boolean} Whether it is.
+	 */
+	const liveEntry = (entry) => {
+		const members = MapMethods.get(run.entries, keyOf(entry.parts));
+		return members !== undefined && MapMethods.get(members, entry.prop) === entry;
+	};
+	/**
+	 * Whether the run's own changes leave a node at its own path (#1577): no change on the way replaced or removed it, or
+	 * one that did put the node there again (a key holding a reference to the node at that path).
+	 * @param {object|Function} wrapper - The node's wrapper.
+	 * @returns {boolean} Whether they do.
+	 */
+	const heldAtOwnPath = (wrapper) => {
+		const path = wrapper?.____slothletInternal?.apiPath;
+		if (typeof path !== "string" || path === "") return false;
+		const segments = splitText(path, ".");
+		for (let index = 0; index < segments.length; index++) {
+			const members = MapMethods.get(run.entries, keyOf(listCopy(segments, 0, index)));
+			const entry = members === undefined ? undefined : MapMethods.get(members, segments[index]);
+			if (entry === undefined) continue;
+			if (entry.reference !== true) return false;
+			const at = nodeWrapperOf(valueOfEntry(entry))?.____slothletInternal?.apiPath;
+			if (at !== ArrayMethods.join(listCopy(segments, 0, index + 1), ".")) return false;
+		}
+		return true;
+	};
+	/**
+	 * The key a node a run stored a reference to lives at for the run once its own path holds another value (#1577): the
+	 * first key, in the order the run stored them, that still holds the reference. Undefined when no key does.
+	 * @param {object|Function} wrapper - The node's wrapper.
+	 * @returns {string[]|undefined} The key's path.
+	 */
+	const homeOf = (wrapper) => {
+		const own = wrapper?.____slothletInternal?.apiPath;
+		for (let index = 0; index < run.references.length; index++) {
+			const entry = run.references[index];
+			if (!liveEntry(entry) || nodeWrapperOf(valueOfEntry(entry)) !== wrapper) continue;
+			const at = concatLists(entry.parts, [entry.prop]);
+			if (ArrayMethods.join(at, ".") !== own) return at;
+		}
+		return undefined;
+	};
+	/**
+	 * Where a node's changes in the run are kept: its own path while the run holds it there, else its home key.
+	 * @param {object|Function} wrapper - The node's wrapper.
+	 * @returns {string[]|undefined} The path.
+	 */
+	const locationOf = (wrapper) => (heldAtOwnPath(wrapper) ? splitText(wrapper.____slothletInternal.apiPath, ".") : homeOf(wrapper));
+	/**
+	 * The changes the run keeps at a path or below it, with the path below it each is kept at.
+	 * @param {string} base - The path key.
+	 * @returns {Array<{rest: string[], entry: object}>} The changes.
+	 */
+	const changesBelow = (base) => {
+		const out = [];
+		const pairs = mapEntriesToArray(run.entries);
+		const depth = base === "" ? 0 : splitText(base, RUN_PATH_SEPARATOR).length;
+		for (let index = 0; index < pairs.length; index++) {
+			if (!atOrBelow(pairs[index][0], base)) continue;
+			const members = mapEntriesToArray(pairs[index][1]);
+			for (let at = 0; at < members.length; at++) {
+				const entry = members[at][1];
+				listPush(out, { rest: listCopy(entry.parts, depth, entry.parts.length), entry });
+			}
+		}
+		return out;
+	};
+	/**
+	 * Drop the changes the run keeps at a path or below it: they were made on the value the path held before.
+	 * @param {string} base - The path key.
+	 * @returns {void}
+	 */
+	const dropBelow = (base) => {
+		const pairs = mapEntriesToArray(run.entries);
+		for (let index = 0; index < pairs.length; index++) {
+			const members = pairs[index][1];
+			if (!atOrBelow(pairs[index][0], base) || members.size === 0) continue;
+			// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
+			if (snap !== null) beforeChange(snap, members, shallowCopy);
+			MapMethods.clear(members);
+		}
+	};
+	/**
+	 * Put a change at a path, as {@link keep} does, without logging it again.
+	 * @param {string[]} parts - The path of the node changed.
+	 * @param {string|symbol} prop - The member.
+	 * @param {object} entry - The change.
+	 * @returns {object} The change, as kept.
+	 */
+	const place = (parts, prop, entry) => {
+		const key = keyOf(parts);
+		let members = MapMethods.get(run.entries, key);
+		if (members === undefined) {
+			members = new Map();
+			MapMethods.set(run.entries, key, members);
+		}
+		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
+		if (snap !== null) beforeChange(snap, members, shallowCopy);
+		MapMethods.set(members, prop, entry);
+		for (let index = 0; index < parts.length; index++) {
+			const above = keyOf(listCopy(parts, 0, index));
+			let names = MapMethods.get(run.below, above);
+			if (names === undefined) {
+				names = new Set();
+				MapMethods.set(run.below, above, names);
+			}
+			SetMethods.add(names, parts[index]);
+		}
+		return entry;
 	};
 	/**
 	 * The view that closed the node at a path in the run, when the run closed that node there: every view of the node
@@ -4480,25 +4621,57 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			parts = listCopy(change.parts, 0, change.parts.length - 1);
 			prop = change.parts[change.parts.length - 1];
 		}
-		const key = keyOf(parts);
-		let members = MapMethods.get(run.entries, key);
-		if (members === undefined) {
-			members = new Map();
-			MapMethods.set(run.entries, key, members);
-		}
 		const entry = { __proto__: null, ...change, parts, prop, tick: ++RUN_CHANGE_TICK };
-		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
-		if (snap !== null) beforeChange(snap, members, shallowCopy);
-		MapMethods.set(members, prop, entry);
-		listPush(run.log, entry);
-		for (let index = 0; index < parts.length; index++) {
-			const above = keyOf(listCopy(parts, 0, index));
-			let names = MapMethods.get(run.below, above);
-			if (names === undefined) {
-				names = new Set();
-				MapMethods.set(run.below, above, names);
+		// A change at a member replaces the value there (#1577): what the run kept at or below the member was made on the
+		// value it held before, so the new value reads none of it — as in plain JS, where the new object holds only its
+		// own members. A node the run stored a reference to under another key keeps those changes: they move to where the
+		// node lives for the run now (see locationOf), so every key holding it reads the node with what was written to it.
+		// A definition that changes only a member's attributes keeps its value: it replaces nothing.
+		const replacing = change.op !== "define" || "value" in change.descriptor || "get" in change.descriptor || "set" in change.descriptor;
+		const target = replacing && typeof prop === "string" ? keyOf(concatLists(parts, [prop])) : null;
+		const stored = entry.reference === true ? nodeWrapperOf(valueOfEntry(entry)) : null;
+		const moving = new Map();
+		if (target !== null) {
+			for (let index = 0; index < run.references.length; index++) {
+				const wrapper = nodeWrapperOf(valueOfEntry(run.references[index]));
+				if (wrapper !== null && wrapper !== undefined && !MapMethods.has(moving, wrapper))
+					MapMethods.set(moving, wrapper, locationOf(wrapper));
 			}
-			SetMethods.add(names, parts[index]);
+			if (stored !== null && stored !== undefined && !MapMethods.has(moving, stored)) MapMethods.set(moving, stored, locationOf(stored));
+		}
+		place(parts, prop, entry);
+		listPush(run.log, entry);
+		if (entry.reference === true) listPush(run.references, entry);
+		if (target !== null) {
+			const from = stored === null || stored === undefined ? undefined : MapMethods.get(moving, stored);
+			// The node the change stores is the one the member held already: nothing is replaced.
+			if (from === undefined || keyOf(from) !== target) {
+				const places = mapEntriesToArray(moving);
+				const kept = new Map();
+				const names = MapMethods.get(run.below, keyOf(parts));
+				if (names !== undefined && SetMethods.has(names, prop)) {
+					for (let index = 0; index < places.length; index++) {
+						const at = places[index][1];
+						if (at !== undefined && atOrBelow(keyOf(at), target)) MapMethods.set(kept, places[index][0], changesBelow(keyOf(at)));
+					}
+					dropBelow(target);
+				}
+				for (let index = 0; index < places.length; index++) {
+					const wrapper = places[index][0];
+					const at = places[index][1];
+					const now = locationOf(wrapper);
+					if (at === undefined || now === undefined || keyOf(at) === keyOf(now)) continue;
+					let changes = MapMethods.get(kept, wrapper);
+					if (changes === undefined) {
+						changes = changesBelow(keyOf(at));
+						dropBelow(keyOf(at));
+					}
+					for (let step = 0; step < changes.length; step++) {
+						const moved = { __proto__: null, ...changes[step].entry, parts: concatLists(now, changes[step].rest) };
+						place(moved.parts, moved.prop, moved);
+					}
+				}
+			}
 		}
 		const value = change.op === "define" ? change.descriptor.value : change.value;
 		// A reference to a node of the instance the run stored under a key (#1567, #1577, #1580) is kept as one: the key reads
@@ -5121,6 +5294,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				isApiNode(value) ||
 				(snap !== null && !childLocal && isLazyStandIn(unwrapSelfView(value)))
 			) {
+				// A node of another instance the run stored is that instance's, handed out as stored, as a plain object would be:
+				// a change made through it reaches that instance, under that instance's own rules.
+				if (childLocal && isApiNode(value)) {
+					const owner = nodeWrapperOf(value);
+					if (owner !== null && owner !== undefined && owner.____slothlet !== slothlet) return value;
+				}
 				// A node of the instance, or a view of one, that an object of the run's own holds is a reference to the node, as
 				// the run stored it there (#1577, #1580): the run's view of the node at its own path, never one the run holds. A
 				// node the run made itself (a value it wrote at the root, taken in as a node) stays the run's own.
