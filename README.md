@@ -221,7 +221,7 @@ The most-used options are summarized below. The complete reference — every opt
 | `permissions` | `object` | `undefined` | Path-based access control; see **[PERMISSIONS.md](https://github.com/CLDMV/slothlet/blob/master/docs/PERMISSIONS.md)**       |
 | `i18n`        | `object` | `{}`        | Language for translated error/debug messages — see **[I18N.md](https://github.com/CLDMV/slothlet/blob/master/docs/I18N.md)** |
 
-Also configurable: `depth`, `hidden` (globs hiding files/folders from the API), `debug`, `reference`, `sanitize`, `loader.materialize`, `api.collision`, `api.mutations`, `versioning.dispatcher`, `typescript`, plus diagnostics and lifecycle internals. All documented in **[CONFIGURATION.md](https://github.com/CLDMV/slothlet/blob/master/docs/CONFIGURATION.md)**.
+Also configurable: `depth`, `hidden` (globs hiding files/folders from the API), `debug`, `reference`, `sanitize`, `loader.materialize`, `api.collision`, `api.mutations` (including the experimental `freeze`, which allows freezing the api itself), `versioning.dispatcher`, `typescript`, plus diagnostics and lifecycle internals. All documented in **[CONFIGURATION.md](https://github.com/CLDMV/slothlet/blob/master/docs/CONFIGURATION.md)**.
 
 ---
 

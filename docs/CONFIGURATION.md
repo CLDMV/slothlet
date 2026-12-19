@@ -39,7 +39,8 @@ const api = await slothlet({
 			remove: true,
 			reload: true,
 			permissions: true,
-			events: true
+			events: true,
+			freeze: false // experimental: allow freezing, sealing or closing the api itself
 		}
 	},
 
@@ -321,20 +322,21 @@ See [METADATA.md](METADATA.md) for per-module collision mode overrides via metad
 
 ### `api.mutations`
 
-**Type**: `{ add?: boolean, remove?: boolean, reload?: boolean, permissions?: boolean, events?: boolean }`
-**Default**: `{ add: true, remove: true, reload: true, permissions: true, events: true }`
+**Type**: `{ add?: boolean, remove?: boolean, reload?: boolean, permissions?: boolean, events?: boolean, freeze?: boolean }`
+**Default**: `{ add: true, remove: true, reload: true, permissions: true, events: true, freeze: false }`
 
-Controls which runtime API mutation methods are available. Affects the `api.slothlet.api.*` (module mounting), `api.slothlet.permissions.*` (rule management), and `api.slothlet.event.rules.*` (event-rule management) mutation surfaces.
+Controls which runtime API mutation methods are available. `add`, `remove`, `reload`, `permissions` and `events` affect the `api.slothlet.api.*` (module mounting), `api.slothlet.permissions.*` (rule management), and `api.slothlet.event.rules.*` (event-rule management) mutation surfaces. `freeze` is different: it is not an `api.slothlet` call and it is off by default. It decides whether the api itself may be frozen, sealed or closed, see [Freezing the api](#freezing-the-api-experimental).
 
-| Property      | Default | Controls                                                                                              |
-| ------------- | ------- | ----------------------------------------------------------------------------------------------------- |
-| `add`         | `true`  | `api.slothlet.api.add()` - mount new API modules at runtime                                           |
-| `remove`      | `true`  | `api.slothlet.api.remove()` - unmount API modules at runtime                                          |
-| `reload`      | `true`  | `api.slothlet.api.reload()` - hot-reload a module or directory                                        |
-| `permissions` | `true`  | `api.slothlet.permissions.rules.add()` / `rules.remove()` - add or remove permission rules at runtime |
-| `events`      | `true`  | `api.slothlet.event.rules.add()` / `remove()` - add or remove event rules at runtime (host-only)      |
+| Property      | Default | Controls                                                                                                          |
+| ------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
+| `add`         | `true`  | `api.slothlet.api.add()` - mount new API modules at runtime                                                       |
+| `remove`      | `true`  | `api.slothlet.api.remove()` - unmount API modules at runtime                                                      |
+| `reload`      | `true`  | `api.slothlet.api.reload()` - hot-reload a module or directory                                                    |
+| `permissions` | `true`  | `api.slothlet.permissions.rules.add()` / `rules.remove()` - add or remove permission rules at runtime             |
+| `events`      | `true`  | `api.slothlet.event.rules.add()` / `remove()` - add or remove event rules at runtime (host-only)                  |
+| `freeze`      | `false` | Freezing, sealing or closing the api itself. Experimental, see [Freezing the api](#freezing-the-api-experimental) |
 
-Disable all mutations to create a locked, immutable API:
+Switch off all runtime changes made through `api.slothlet`:
 
 ```javascript
 const api = await slothlet({
@@ -344,6 +346,74 @@ const api = await slothlet({
 	}
 });
 ```
+
+### Freezing the api (experimental)
+
+**Option**: `api.mutations.freeze`
+**Type**: `boolean`
+**Default**: `false`
+
+By default the api itself cannot be closed. `Object.freeze`, `Object.seal` and `Object.preventExtensions` on the root, on a folder, on a file with several exports, on a folder that can also be called, or on a function a module exports as its own value (a lone default export, or the self-named file's own function) throw `API_STRUCTURE_CLOSE_REFUSED`, and so does defining a non-configurable member on one of them. This keeps the api open for what slothlet does with it: adding, removing and reloading modules.
+
+With `freeze: true` these calls are allowed:
+
+```javascript
+const api = await slothlet({
+	base: "./api",
+	api: { mutations: { freeze: true } }
+});
+
+Object.freeze(api.math); // a folder
+Object.freeze(api); // the root
+```
+
+A run's view of the api is the api too: closing a run's copy of the api — the root or a node of it — needs the option as well, whatever the run's isolation is. A node of the api that lazy mode has not loaded yet is structure to the run as to the instance: a file node below an unloaded folder refuses the close like the folder does, and a node that has never loaded counts as structure until it loads — the documented way with a lazy answer is to await the node first. A node that has loaded keeps answering as what it loaded as, also after a reload puts it back to unloaded.
+
+> **Warning:** Do not combine this option with permission rules you rely on. Once the api root is frozen, a permission rule that denies a module may not be applied: a folder that a module keeps from `self` and uses later, outside its own call, is checked as if the host used it. Runs with full isolation do not keep every closing to themselves either.
+
+This option is experimental and not fully supported. The problems listed below are known.
+
+**How it is set**
+
+- Only `true` turns it on. Any other value that is not a boolean throws `INVALID_CONFIG`, and `mutations: true` does not turn it on.
+- It is read once, when the instance is created, and holds for the life of that instance, across `reload()` and `restart()`. It cannot be changed later, and module code cannot turn it on.
+- Once it is on, module code can close the folders it is allowed to write. With the permission system off or disabled, that is every folder.
+
+**What does not depend on it**
+
+- Plain data the api holds (an object, an array, a class instance, a `Map`) can be frozen with the option on or off. On Node 26, `util.inspect` prints frozen plain data as `Proxy(...)` ([#1384](https://github.com/CLDMV/slothlet/issues/1384)).
+
+**What works**
+
+- Freezing, sealing and closing the root, and folders that have loaded, from the host.
+- `Object.isFrozen`, `Object.isSealed` and `Object.isExtensible` answer as they do for a plain object.
+- Reading members of a frozen folder is still checked against the permission rules of whoever reads it.
+
+**What to expect**
+
+- Once the root is closed, `reload()`, `restart()` and adding a new member to the root throw `API_ROOT_CLOSED`.
+- Adding a member below a closed node throws `API_NODE_CLOSED`, and nothing mounts.
+- A version dispatcher's node (several versions registered at one path) is refused closing with the option on or off: it answers for every version, so it cannot hold a closed object's invariants — with the option on the host gets the engine's `TypeError`.
+- Reloading a frozen folder puts a new, open folder at its path. A reference to the old one keeps the old members.
+- The member names of a closed folder are visible to every module, also names the rules would leave out of an open one.
+
+**Known problems**
+
+- After the root is frozen, a folder a module keeps from `self` is checked as the host's when it is used outside the module's call ([#1364](https://github.com/CLDMV/slothlet/issues/1364)).
+- After the root is frozen, a module's hook handler that reads a top-level folder can throw a `TypeError` ([#1265](https://github.com/CLDMV/slothlet/issues/1265)).
+- In lazy mode, closing a folder that has not loaded yet can throw, or the folder still takes changes ([#1259](https://github.com/CLDMV/slothlet/issues/1259), [#1357](https://github.com/CLDMV/slothlet/issues/1357)). Load it first: `await api.math`.
+- In lazy mode, defining a non-configurable member on a folder that has not loaded makes later reads throw ([#1264](https://github.com/CLDMV/slothlet/issues/1264)), and after a reload such a member can be reported as configurable ([#1290](https://github.com/CLDMV/slothlet/issues/1290)).
+- Some non-configurable definitions on a folder behave differently from a plain object ([#1266](https://github.com/CLDMV/slothlet/issues/1266)).
+- A write to a closed root throws the engine's own `TypeError`, without a slothlet error code ([#1330](https://github.com/CLDMV/slothlet/issues/1330)).
+- A full-isolation run's view of a closed node can mix open and closed answers: `Object.isFrozen` false while a member reads `writable: false` ([#1635](https://github.com/CLDMV/slothlet/issues/1635)).
+- A deny on one member of a frozen node can refuse `Object.keys`, `in` and JSON of the whole node ([#1636](https://github.com/CLDMV/slothlet/issues/1636)).
+- A denied member of a sealed node is described differently by a leaf, the host's partial view and a full view ([#1637](https://github.com/CLDMV/slothlet/issues/1637)).
+- A targeted reload of a sealed or frozen function node keeps the old function's `name` and `length` ([#1650](https://github.com/CLDMV/slothlet/issues/1650)).
+- A read-only member defined on an arrow or async function node is described as writable once the node is closed ([#1653](https://github.com/CLDMV/slothlet/issues/1653)).
+- Defining a getter on a member of a callable node (a function file with named exports) can throw a proxy invariant `TypeError`; after `preventExtensions` the member keeps acting as data ([#1654](https://github.com/CLDMV/slothlet/issues/1654)).
+- `defineProperty(prototype, { writable: false })` on a callable node makes `prototype` read `undefined` ([#1655](https://github.com/CLDMV/slothlet/issues/1655)).
+
+To keep modules from overwriting each other, use [`:write` rules](PERMISSIONS.md#write-permissions) instead. Keep the api out of state owned by a library that deep-freezes what it is given: with this option on, such a library freezes the api without an error.
 
 ---
 
