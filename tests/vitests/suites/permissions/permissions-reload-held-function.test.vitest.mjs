@@ -76,6 +76,28 @@ export function f() {
 }
 `;
 
+const PLAIN_JS_ESM = `import vm from "node:vm";
+export function f() {
+	try {
+		return vm.runInThisContext("1+1");
+	} catch {
+		return "refused";
+	}
+}
+`;
+
+const PLAIN_JS_CJS = `const vm = require("node:vm");
+module.exports = {
+	f() {
+		try {
+			return vm.runInThisContext("1+1");
+		} catch {
+			return "refused";
+		}
+	}
+};
+`;
+
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(ROOT, "win", "d2"), { recursive: true });
@@ -84,6 +106,14 @@ beforeAll(() => {
 	writeFileSync(path.join(ROOT, "base", "plain.mjs"), "export function p() {\n\treturn 1;\n}\n");
 	writeFileSync(path.join(ROOT, "win", "d2", "w.mjs"), GATED);
 	writeFileSync(path.join(ROOT, "mod", "d2", "evil.mjs"), PLAIN);
+	for (const [dir, source] of [
+		["jsesm", PLAIN_JS_ESM],
+		["jscjs", PLAIN_JS_CJS]
+	]) {
+		mkdirSync(path.join(ROOT, dir, "d2"), { recursive: true });
+		writeFileSync(path.join(ROOT, dir, "package.json"), "{}\n");
+		writeFileSync(path.join(ROOT, dir, "d2", "w.js"), source);
+	}
 });
 
 afterAll(() => {
@@ -151,6 +181,42 @@ describe("a rule on a bare file does not open its top level", () => {
 			await api.slothlet.api.reload("m.d2");
 			const after = await api.m.d2.evil.f();
 			expect({ before, after }).toEqual({ before: REFUSED, after: REFUSED });
+		} finally {
+			await api.shutdown();
+		}
+	});
+});
+
+describe("a function held from before a reload of a .js file, called while the reload is pending", () => {
+	const JS_MATRIX = [];
+	for (const entry of MATRIX) {
+		for (const dir of ["jsesm", "jscjs"]) JS_MATRIX.push({ ...entry, dir });
+	}
+	it.each(JS_MATRIX)("is never granted what its own rule denies [$runtime/$mode/$dir]", async (entry) => {
+		const api = await boot(entry, "base", [
+			{ caller: "w.d2.**", target: "capability:code", effect: "allow" },
+			{ caller: "w.d2.w.f", target: "capability:code", effect: "deny" }
+		]);
+		try {
+			await api.slothlet.api.add("w", path.join(ROOT, entry.dir), { id: "w" });
+			const held = api.w.d2.w.f;
+			expect(await held()).toBe(REFUSED);
+			let granted = 0;
+			let calls = 0;
+			for (let round = 0; round < 8; round++) {
+				let pending = true;
+				const reload = api.slothlet.api.reload("w.d2").finally(() => {
+					pending = false;
+				});
+				for (let tick = 0; pending && tick < 5000; tick++) {
+					await new Promise((resolve) => setImmediate(resolve));
+					calls++;
+					if ((await held()) !== REFUSED) granted++;
+				}
+				await reload;
+			}
+			expect(calls).toBeGreaterThan(0);
+			expect(granted).toBe(0);
 		} finally {
 			await api.shutdown();
 		}

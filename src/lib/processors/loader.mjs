@@ -642,7 +642,9 @@ export class Loader extends ComponentBase {
 		const stamp = location === null ? undefined : regExpStamp(location);
 		for (const entry of setValues(this.#loadingFiles)) {
 			if (entry.path !== path || (mount !== null && entry.moduleID !== mount)) continue;
-			if (stamp !== undefined && entry.url !== undefined && regExpStamp(entry.url) !== stamp) continue;
+			// A copy that has not named its URL yet has not started evaluating: no frame with a location is its top level.
+			if (location !== null && entry.url === undefined) continue;
+			if (stamp !== undefined && regExpStamp(entry.url) !== stamp) continue;
 			if (found) {
 				// Two loads of one file at once (a reload's own load and the load of the node it rebuilt) are one load to whatever runs as
 				// the file: they carry the same module and paths. Only loads that differ cannot be told apart.
@@ -734,7 +736,7 @@ export class Loader extends ComponentBase {
 			// Browser mode: filesystem paths and pathToFileURL are not available.
 			// Delegate to the callback the user supplied via config.loader.resolve.
 			if (this.slothlet.envTarget === "browser") {
-				return this.#loadModuleBrowser(filePath, instanceID, moduleID, cacheBust);
+				return this.#loadModuleBrowser(filePath, instanceID, moduleID, cacheBust, entry);
 			}
 
 			// CJS files must bypass the shared require() cache; query-param cache-busting
@@ -750,6 +752,8 @@ export class Loader extends ComponentBase {
 					MapMethods.set(this.#commonJSLoaded, `${filePath}\u0000${moduleID ?? ""}`, copied);
 					return copied;
 				}
+				// The load names its copy before its top level runs (see Loader#loadingFile).
+				if (entry) entry.url = url.pathToFileURL(filePath).href;
 				return this.#loadCJSIsolated(filePath, instanceID, moduleID, runSeal);
 			}
 
@@ -1703,7 +1707,7 @@ export class Loader extends ComponentBase {
 	 * // config.loader.resolve = ({ path }) => `https://cdn.example.com/api/${path}`;
 	 * await this.#loadModuleBrowser("auth.mjs");
 	 */
-	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null) {
+	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null, entry = null) {
 		// The manifest says which files each api file imports (see `generateManifest`), and a browser has no resolve
 		// hook to record the imports itself: feed the instance's import graph the file's edges, before any of its code
 		// runs — a copy its imports evaluate runs with them recorded (#1233).
@@ -1720,6 +1724,8 @@ export class Loader extends ComponentBase {
 		this.#rememberImportedURL(filePath, String(imported));
 		// The helper files a leaf imports carry no tag in a browser: the folder the leaf came from tells them a module's.
 		noteModuleRoot(String(specifier), filePath);
+		// The load names its copy before its top level runs (see Loader#loadingFile).
+		if (entry) entry.url = String(imported);
 		const module = await import(imported);
 		// The browser counterpart of the Node site's record check (#571 review, #1301): the resolution
 		// of a module whose own `then` is callable goes through that `then`, and what it hands back is
