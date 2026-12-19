@@ -734,6 +734,8 @@ executeBeforeHooks() → fn() → executeAfterHooks() → executeAlwaysHooks()
 
 All steps run synchronously in sequence; a synchronous target returns a plain value, exactly as if no hooks were attached.
 
+**A hand-written thenable from the target.** A synchronous target may return a hand-written thenable — an object with a `then` that is not a Promise. On both pipelines the caller then receives the object itself, as plain JavaScript would: its own members answer through a transparent view (its `then` is read and called at the caller's `await`, not during the call), and the after and always hooks are deferred with it — they run once the object's `then` settles at the `await`, with the settled value, in the caller's flow. A result nobody awaits never settles, so a call whose thenable is never awaited fires neither its after nor its always hooks.
+
 **Asynchronous pipeline** (an async target, or any async before/after handler attached):
 
 ```text

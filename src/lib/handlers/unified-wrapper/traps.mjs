@@ -27,7 +27,7 @@ import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
-import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
+import { settleThenable, isHookProcessed, failureSource, deferThenableHandout, isThenableShape } from "#handlers/hook-manager";
 import {
 	handOn,
 	ownThen,
@@ -3186,7 +3186,48 @@ export function TrapsLayer(Base) {
 							};
 							const ___waiting = new Promise((resolve, reject) => {
 								___waitingReject = reject;
-								const settle = (value) => handOn(value, () => ___waitingCell.outer, resolve, reject);
+								const settle = (value) => {
+									// A hand-written thenable the leaf returned is handed on as the object it is (#1369):
+									// the wait resolves with a view of it whose `then` runs at the caller's await, the
+									// code the leaf handed back running as the leaf's module there (#599) and the
+									// reactions its `then` calls back in the caller's flow (#726). A `then` that is a
+									// non-writable, non-configurable own property cannot be deferred, and is reacted
+									// to now, as before.
+									if (
+										value &&
+										typeof value === "object" &&
+										!util.types.isPromise(value) &&
+										!inherits(value, Promise) &&
+										isThenableShape(value)
+									) {
+										const ___contextManager = wrapper.____slothlet.contextManager;
+										const ___runAsLeaf = ___contextManager
+											? (fn) =>
+													___contextManager.runInContext(wrapper.____instanceID, fn, null, [], wrapper, true, false, null, null, false)
+											: null;
+										const ___callerFlow = ___contextManager ? ___contextManager.captureFlow(wrapper.____slothlet.instanceID) : null;
+										const ___runAsCaller = ___callerFlow ? (fn) => ___contextManager.runInFlow(___callerFlow, fn) : null;
+										const deferred = deferThenableHandout(
+											value,
+											(settled) => {
+												if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+												return settled;
+											},
+											(error) => {
+												if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+												throw error;
+											},
+											() => {},
+											___runAsLeaf,
+											___runAsCaller
+										);
+										if (deferred !== undefined) {
+											resolve(deferred);
+											return;
+										}
+									}
+									handOn(value, () => ___waitingCell.outer, resolve, reject);
+								};
 								const checkMaterialized = () => {
 									const ___slothlet = wrapper.____slothlet;
 									// The instance is gone for good (#1160): the teardown took the context the call would run
@@ -3356,12 +3397,11 @@ export function TrapsLayer(Base) {
 						// Check if result is a Promise (async function). A promise of the engine's own is reacted to with the language's
 						// `then`, as `await` reacts to it, so a `then` module code put on `Promise.prototype` never sees it.
 						const enginePromise = isEnginePromise(result);
-						// One read of `then` decides the call's thenability (#1341): the function read here is the one the
-						// settle below calls, so a returned thenable's `then` getter runs once per await, as plain JS's
-						// `await` runs it. An engine promise is reacted to through its own `then` instead, and never reads
-						// the result's.
-						const resultThen = enginePromise || !result || typeof result !== "object" ? undefined : result.then;
-						if (enginePromise || typeof resultThen === "function") {
+						// The result is classified without reading `then` (#1369): a `then` that is a getter runs when
+						// it is read, and plain JS reads it at the `await`. The deferred hand-out below reads it there,
+						// once per await, which keeps #1341's one-read rule; an engine promise is reacted to through
+						// its own `then` instead, and never reads the result's.
+						if (enginePromise || (result && typeof result === "object" && isThenableShape(result))) {
 							// Mark as async so finally block skips always hooks (we handle them in the promise chain)
 							isAsync = true;
 							// With no hook to run and no error to suppress, a reaction would hand on what the call settles with as it is.
@@ -3379,11 +3419,10 @@ export function TrapsLayer(Base) {
 								// queued promise, through the hand `___threadSink` threaded to it (#1254).
 								return result;
 							}
-							// Async result - attach hooks to Promise chain. A hand-written thenable is reacted to as `await`
-							// would, so a reaction that throws never surfaces at its own `then`'s call site.
-							// The reactions run as the call's caller, which the runtime resolved when the call was entered.
-							// A promise's reactions are slothlet's own, and what they hand on counts as handled whenever the file's
-							// promise does (#745): one of a module's class is reacted to through its own `then`, still as slothlet's.
+							// Async result - attach hooks to Promise chain. A promise's reactions are slothlet's own, and
+							// what they hand on counts as handled whenever the file's promise does (#745): one of a module's
+							// class is reacted to through its own `then`, still as slothlet's. The reactions run as the
+							// call's caller, which the runtime resolved when the call was entered.
 							// A deferred call's settlement: the derive settles the queued promise with the value itself and fulfils with a
 							// symbol, which the engine resolves without a read (#1254). The read the settlement makes runs in this job,
 							// pinned to the call's caller, as eager's last read does. It runs once the after and always hooks are done,
@@ -3394,65 +3433,35 @@ export function TrapsLayer(Base) {
 								___sink(fulfilled);
 								return SINK_SETTLED;
 							};
-							return (
-								enginePromise
-									? (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, pinnedResultThen)
-									: inherits(result, Promise) || util.types.isPromise(result)
-										? subclassDerive(result)
-										: (onFulfilled, onRejected) => settleThenable(result, onFulfilled, onRejected, resultThen)
-							)(
-								___settleThrough((resolvedResult) => {
-									try {
-										if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
-										// Execute after hooks synchronously with resolved value
-										if (hasHooks) {
-											let afterResult;
-											try {
-												afterResult = hookManager.executeAfterHooks(wrapperInternal.apiPath, resolvedResult, args, api, ctx);
-											} catch (error) {
-												hookReported = true;
-												throw error;
-											}
-											const finalResult = afterResult.modified ? afterResult.result : resolvedResult;
-											hookManager.executeAlwaysHooks(wrapperInternal.apiPath, args, finalResult, false, [], api, ctx);
-											return finalResult;
-										}
-										return resolvedResult;
-									} catch (error) {
-										// Error in after hook during async resolution
-										// If hasHooks were false we would have returned before any hooks ran; the catch is only entered when hasHooks=true.
-										/* v8 ignore else */
-										if (hasHooks) {
-											// A hook's failure, read from its record (see HookManager#failureOf), never in the caller's flow (#599).
-											const originalError = unwrapError(error);
-											const sourceInfo = failureSource({ type: "after", at: wrapper.____clock.now() }, hookManager.failureOf(error));
-											// The after chain reports its own hook's failure; this reports only what it did not.
-											if (!hookReported && !isHookProcessed(error)) {
-												hookManager.executeErrorHooks(wrapperInternal.apiPath, originalError, sourceInfo, args, api, ctx);
-											}
-											hookManager.executeAlwaysHooks(wrapperInternal.apiPath, args, undefined, true, [originalError], api, ctx);
-										}
-
-										// Check if errors should be suppressed
-										const suppressErrors = wrapper.____slothlet.config?.hook?.errors === "suppress";
-										if (suppressErrors) {
-											return undefined;
-										}
-
-										throw error;
-									}
-								}),
-								(error) => {
+							const fulfilledReaction = ___settleThrough((resolvedResult) => {
+								try {
 									if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
-									// Async function error, classified as the target before anything reads it (#599)
+									// Execute after hooks synchronously with resolved value
 									if (hasHooks) {
-										const failure = wrapper.___readTargetFailure(error);
-										const originalError = failure.originalError();
-										if (!isHookProcessed(error)) {
-											const sourceInfo = failureSource({ type: "function", at: wrapper.____clock.now() }, failure);
+										let afterResult;
+										try {
+											afterResult = hookManager.executeAfterHooks(wrapperInternal.apiPath, resolvedResult, args, api, ctx);
+										} catch (error) {
+											hookReported = true;
+											throw error;
+										}
+										const finalResult = afterResult.modified ? afterResult.result : resolvedResult;
+										hookManager.executeAlwaysHooks(wrapperInternal.apiPath, args, finalResult, false, [], api, ctx);
+										return finalResult;
+									}
+									return resolvedResult;
+								} catch (error) {
+									// Error in after hook during async resolution
+									// If hasHooks were false we would have returned before any hooks ran; the catch is only entered when hasHooks=true.
+									/* v8 ignore else */
+									if (hasHooks) {
+										// A hook's failure, read from its record (see HookManager#failureOf), never in the caller's flow (#599).
+										const originalError = unwrapError(error);
+										const sourceInfo = failureSource({ type: "after", at: wrapper.____clock.now() }, hookManager.failureOf(error));
+										// The after chain reports its own hook's failure; this reports only what it did not.
+										if (!hookReported && !isHookProcessed(error)) {
 											hookManager.executeErrorHooks(wrapperInternal.apiPath, originalError, sourceInfo, args, api, ctx);
 										}
-										// Always hooks execute for rejected promises
 										hookManager.executeAlwaysHooks(wrapperInternal.apiPath, args, undefined, true, [originalError], api, ctx);
 									}
 
@@ -3464,7 +3473,56 @@ export function TrapsLayer(Base) {
 
 									throw error;
 								}
-							);
+							});
+							const rejectedReaction = (error) => {
+								if (frontsBump) wrapper.____slothlet._bumpFrontEpoch();
+								// Async function error, classified as the target before anything reads it (#599)
+								if (hasHooks) {
+									const failure = wrapper.___readTargetFailure(error);
+									const originalError = failure.originalError();
+									if (!isHookProcessed(error)) {
+										const sourceInfo = failureSource({ type: "function", at: wrapper.____clock.now() }, failure);
+										hookManager.executeErrorHooks(wrapperInternal.apiPath, originalError, sourceInfo, args, api, ctx);
+									}
+									// Always hooks execute for rejected promises
+									hookManager.executeAlwaysHooks(wrapperInternal.apiPath, args, undefined, true, [originalError], api, ctx);
+								}
+
+								// Check if errors should be suppressed
+								const suppressErrors = wrapper.____slothlet.config?.hook?.errors === "suppress";
+								if (suppressErrors) {
+									return undefined;
+								}
+
+								throw error;
+							};
+							// A hand-written thenable the leaf returned is handed back as the object it is (#1369): the
+							// caller gets its own members, and its `then` — read and called at the await — runs the
+							// reactions then. A caller who contracted a Promise (a Promise result, engine or of a
+							// module's class) still gets a Promise, reacted to as before.
+							if (!enginePromise && !(inherits(result, Promise) || util.types.isPromise(result))) {
+								// The deferred react runs at the caller's await, outside the leaf's call: the code the
+								// leaf handed back runs as the leaf's module then, as it does inside the call (#599),
+								// and the reactions its `then` calls — the after and error hooks — run back in the
+								// caller's flow, as they did before the deferral (#726).
+								const ___contextManager = wrapper.____slothlet.contextManager;
+								const ___runAsLeaf = ___contextManager
+									? (fn) => ___contextManager.runInContext(wrapper.____instanceID, fn, null, [], wrapper, true, false, null, null, false)
+									: null;
+								const ___callerFlow = ___contextManager ? ___contextManager.captureFlow(wrapper.____slothlet.instanceID) : null;
+								const ___runAsCaller = ___callerFlow ? (fn) => ___contextManager.runInFlow(___callerFlow, fn) : null;
+								const deferred = deferThenableHandout(result, fulfilledReaction, rejectedReaction, () => {}, ___runAsLeaf, ___runAsCaller);
+								if (deferred !== undefined) return deferred;
+								// A `then` that is a non-writable, non-configurable own property cannot be deferred (a
+								// Proxy must answer it with its own value): react to it now, as before. This is the one
+								// read of `then` left on this path (#1341), and only for that thenable.
+								return settleThenable(result, fulfilledReaction, rejectedReaction, result.then);
+							}
+							return (
+								enginePromise
+									? (onFulfilled, onRejected) => ownDerive(result, onFulfilled, onRejected, pinnedResultThen)
+									: subclassDerive(result)
+							)(fulfilledReaction, rejectedReaction);
 						}
 
 						// Sync result - execute after hooks (can modify result)
