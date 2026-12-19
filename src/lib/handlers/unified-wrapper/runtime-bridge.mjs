@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:47-08:00 (1796113187)
+ *	@Last modified time: 2026-12-19T09:20:29-08:00 (1797700829)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -68,6 +68,7 @@ let trustedRootOwn,
 	RUNTIME_SELVES,
 	SELF_FRAMEWORK_ROOTS,
 	frameDefiner,
+	readAtLoadingTopLevel,
 	makerInstanceID,
 	readOnBehalf,
 	CROSSINGS,
@@ -321,6 +322,9 @@ function runtimeTraps(contextManager, runtime) {
 				// Code a file started while it loaded has a store of its own: without a module to run as, it has no `self`.
 				// Another instance's code running in that flow (a function an instance built by the loading file handed
 				// out) is not the load's: it is read as its definer, as with no store.
+				// A file's own top level, while the file loads, runs before its leaves exist: it has no `self`, on a reload as
+				// on the first load (#1696). Setup that needs the api belongs in a lifecycle routine.
+				if (readAtLoadingTopLevel()) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 				const read = selfReadAsDefiner(objectSelf, prop, loadingInstance());
 				if (read) return read.value;
 				refuseUnknown(prop);
@@ -452,6 +456,7 @@ function runtimeTraps(contextManager, runtime) {
 		const resolved = {};
 		const ctx = current(resolved);
 		if (!ctx) {
+			if (readAtLoadingTopLevel()) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			const read = selfReadAsDefiner(objectSelf, "", loadingInstance(), null, use);
 			if (read) return read.value;
 			refuseUnknown("");
@@ -592,6 +597,7 @@ export function RuntimeBridgeLayer(Base) {
 					RUNTIME_SELVES = methods.views.RUNTIME_SELVES;
 					SELF_FRAMEWORK_ROOTS = methods.views.SELF_FRAMEWORK_ROOTS;
 					frameDefiner = methods.uw.frameDefiner;
+					readAtLoadingTopLevel = methods.uw.runtime_readAtLoadingTopLevel;
 					makerInstanceID = methods.nodes.makerInstanceID;
 					readOnBehalf = methods.read.onBehalf;
 					CROSSINGS = methods.membrane.CROSSINGS;

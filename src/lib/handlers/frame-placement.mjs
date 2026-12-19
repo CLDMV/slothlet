@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T03:40:10-08:00 (1797421210)
+ *	@Last modified time: 2026-12-19T09:20:25-08:00 (1797700825)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4764,6 +4764,10 @@ function createModuleLoad(slothlet, filePath, moduleID) {
 		},
 		filePath,
 		moduleID: moduleID ?? null,
+		// Whether the file is still being evaluated: its top level runs before its leaves exist, so code reading `self`
+		// in the load's flow meanwhile has none, even where a node from an earlier load stands for the file (#1696). The
+		// loader clears it once the load settles; what the file started runs with `self` from then on.
+		evaluating: true,
 		// The context the instance runs in now: a reload moves it to a new ID once that ID's context is set up.
 		instanceID() {
 			const instance = ownerNow();
@@ -5604,6 +5608,23 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 		);
 	}
 	return null;
+}
+
+/**
+ * Whether the code running now is a file's own top level while the file loads (#1696): the innermost code that is not
+ * slothlet's or Node's is the copy of a file some running instance is loading (see {@link runtime_loadingFileRunning}).
+ * That code runs before the file's leaves exist, on a reload as on the first load, so it has no `self`, even where a
+ * node from an earlier load already stands at the file's path.
+ * @returns {boolean} True when it is.
+ * @internal
+ */
+function runtime_readAtLoadingTopLevel() {
+	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
+		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
+		if (!slothlet || !runtime_instanceRuns(slothlet) || slothlet.processors?.loader?.isLoading?.() !== true) continue;
+		if (runtime_loadingFileRunning(slothlet) !== null) return true;
+	}
+	return false;
 }
 
 /**
@@ -7333,6 +7354,7 @@ export function internals(consumer) {
 		runtime_orphanDefiner,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
+		runtime_readAtLoadingTopLevel,
 		setApiValueCheck,
 		setHandedOutCheck,
 		setHandedArguments,
