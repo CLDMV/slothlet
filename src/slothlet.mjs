@@ -4408,15 +4408,28 @@ class Slothlet {
 		// made through the api manager while it ran drops a member's write or delete: that is the framework's own write, which the
 		// trap does not note, and the module it mounted or took off is what stands.
 		const changedByOperation = new Set();
+		// The root members a remove(), or an add() that replaces what it lands on, took the node of while the reload ran: the
+		// changes made in the node that stood at the capture are not made in what stands there now.
+		const replacedByOperation = new Set();
+		const defaultAddMode = this.config.api.collision.mode.api;
 		for (let index = historyAtCapture; index < operationHistory.length; index++) {
 			const operation = operationHistory[index];
 			if (operation.type !== "add" && operation.type !== "remove") continue;
+			// An add's history entry always records its options; a remove's records none and always replaces.
+			const replaces =
+				operation.type === "remove" ||
+				!!operation.options.forceOverwrite ||
+				(operation.options.collisionMode || defaultAddMode) === "replace";
 			// Only an operation at the root member's own key drops its write or delete; one at a path below it (a nested add()) leaves it.
 			// A removal by moduleID carries the root members its module was mounted at.
 			if (Arrays.isArray(operation.keys)) {
-				for (let at = 0; at < operation.keys.length; at++) SetMethods.add(changedByOperation, operation.keys[at]);
+				for (let at = 0; at < operation.keys.length; at++) {
+					SetMethods.add(changedByOperation, operation.keys[at]);
+					if (replaces) SetMethods.add(replacedByOperation, operation.keys[at]);
+				}
 			} else if (typeof operation.apiPath === "string" && splitText(operation.apiPath, ".").length === 1) {
 				SetMethods.add(changedByOperation, operation.apiPath);
+				if (replaces) SetMethods.add(replacedByOperation, operation.apiPath);
 			}
 		}
 		runtimeWrites.root = filterList(
@@ -4427,6 +4440,10 @@ class Slothlet {
 		// by the swap, so the changes made in the one that stood at the capture are not made in it.
 		for (let index = 0, list = mapEntriesToArray(runtimeWrites.nodes); index < list.length; index++) {
 			const key = list[index][0];
+			if (SetMethods.has(replacedByOperation, key)) {
+				MapMethods.delete(runtimeWrites.nodes, key);
+				continue;
+			}
 			const seen = MapMethods.get(runtimeWrites.held, key);
 			const now = Reflect.getOwnPropertyDescriptor(replacedApi, key);
 			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)

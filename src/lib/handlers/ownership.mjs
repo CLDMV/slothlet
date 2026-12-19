@@ -1756,7 +1756,7 @@ export class OwnershipManager extends ComponentBase {
 				? undefined
 				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
 		if (!entry) return;
-		entry.value = snapshot.value;
+		restoreValue(entry, snapshot);
 		// The restored value is what is live at the path again, so the Proxy mark follows it (#1627): a candidate's
 		// overwrite could have set or cleared it, and the restore puts both back together. Unlike register()'s
 		// duplicate branch there is no value-less touch to respect — the restore overwrites the value outright, and
