@@ -1261,7 +1261,23 @@ export function internals(consumer) {
 			holdCapabilityCheck,
 			releaseCapabilityCheck
 		};
-	return { UNATTRIBUTED_READER };
+	return { UNATTRIBUTED_READER, loadingTopLevel };
+}
+
+/**
+ * The load of an instance's file whose own code is running now, before its leaves exist (a file's top level as it first
+ * loads, or as a reload reads it again): the code that makes an access then runs as the file's module path, as the
+ * loader reads it ahead of the build (#1716), whatever the flow it runs in names. Read only while the instance's loader
+ * is loading a file.
+ * @param {object} slothlet - The instance.
+ * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @internal
+ * @example
+ * loadingTopLevel(slothlet); // { path: "/app/api/sync.mjs", moduleID: null, paths: ["sync"] } while sync.mjs loads
+ */
+function loadingTopLevel(slothlet) {
+	if (slothlet?.processors?.loader?.isLoading?.() !== true) return null;
+	return runtime_loadingFileRunning(slothlet, null);
 }
 
 /**
