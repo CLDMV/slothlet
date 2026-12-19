@@ -581,6 +581,32 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Hold the values a module's entries below a path record as the plain values their nodes held, not as the nodes: a
+	 * reload that resets a lazy folder without loading it parks the nodes below it, which are released when nothing else
+	 * holds them, and the folder's next load records what it builds then. Read as a value, an entry answers the same.
+	 * @param {string} apiPath - The folder's path; its own entries stay as they are.
+	 * @param {string} moduleID - The module whose entries are changed.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.unpinBelow("ns", moduleID);
+	 */
+	unpinBelow(apiPath, moduleID) {
+		const prefix = `${apiPath}.`;
+		for (const ofEntry of mapEntries(this.pathToModule)) {
+			if (!StringMethods.startsWith(ofEntry[0], prefix)) continue;
+			const stack = ofEntry[1];
+			for (let ofIndex = 0; ofIndex < stack.length; ofIndex++) {
+				const entry = stack[ofIndex];
+				if (entry.moduleID !== moduleID) continue;
+				const wrapper = resolveWrapper(entry.value);
+				if (wrapper) entry.value = wrapper.____slothletInternal.impl;
+			}
+		}
+	}
+
+	/**
 	 * Record a module's mount endpoint (the apiPath it was loaded/added at).
 	 * This is the module's ownership root — the subtree it is allowed to write
 	 * to via `self.X = …`. Base modules use `"."`.

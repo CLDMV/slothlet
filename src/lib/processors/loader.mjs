@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:00:43-08:00 (1797040843)
+ *	@Last modified time: 2026-12-14T17:48:51-08:00 (1797299331)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,7 +79,9 @@ import {
 	StringMethods,
 	URL,
 	URLMethods,
-	URLSearchParamsMethods
+	URLSearchParamsMethods,
+	WeakMap,
+	WeakMapMethods
 } from "#helpers/intrinsics";
 const {
 	installInstanceImportHooks,
@@ -95,6 +97,16 @@ const {
 	refuseLeafEdge
 } = instanceImportsInternals("lib/processors/loader");
 const { createModuleLoad } = framePlacementInternals("lib/processors/loader");
+
+/**
+ * The seals of the stamped CommonJS loads of each instance (see {@link Loader#loadCJSIsolated}), held so their scripts
+ * stay known for as long as the instance. A run's reload builds its copy with loaders of its own, and the next reload in
+ * the run drops that copy: held by the loader, the seal would go with it, and the code that copy's leaves handed out
+ * would no longer be recognised while the run still holds it.
+ * @type {WeakMap<object, Array<{stamp: string}>>}
+ * @private
+ */
+const RELOAD_SEALS = new WeakMap();
 
 /**
  * Whether a file or folder name is hidden from the api scan by default: it starts with `.` or `__`
@@ -522,6 +534,22 @@ function ensureRuntimeLoaded() {
 	return runtimeLoading;
 }
 
+/**
+ * Whether two loads carry the same module paths.
+ * @param {ReadonlyArray<string>|null} a - The first load's paths.
+ * @param {ReadonlyArray<string>|null} b - The second load's paths.
+ * @returns {boolean} True when both are the same list, or both hold none.
+ * @private
+ * @example
+ * samePaths(["d1.d2.leaf"], ["d1.d2.leaf"]); // true
+ */
+function samePaths(a, b) {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return false;
+	return true;
+}
+
 export class Loader extends ComponentBase {
 	static slothletProperty = "loader";
 
@@ -595,7 +623,7 @@ export class Loader extends ComponentBase {
 		const entry = { path: toComparablePath(filePath), moduleID: moduleID ?? null, paths: paths ? Objects.freeze(copyList(paths)) : null };
 		SetMethods.add(this.#loadingFiles, entry);
 		try {
-			return await this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust);
+			return await this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
 		} finally {
 			SetMethods.delete(this.#loadingFiles, entry);
 		}
@@ -613,20 +641,48 @@ export class Loader extends ComponentBase {
 	 * runs as while it first loads, before any node stands for it (S4: the file's module path).
 	 * @param {string} path - The file, in comparable form.
 	 * @param {string|null} [mount=null] - The mount tag the code's location carries.
+	 * @param {string|null} [location=null] - The code's location: a load that imported the file under another reload stamp
+	 *   is not the copy this code belongs to (an earlier copy's function running during a reload).
+	 * @param {string|null|undefined} [scriptStamp=undefined] - For a frame running under a plain path (CommonJS), the reload stamp its script
+	 *   was sealed for (null when sealed for none); undefined when the script says nothing.
 	 * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null when the
 	 *   file is not loading, or when two loads of it cannot be told apart.
 	 * @public
 	 * @example
 	 * loader.loadingFile("/app/api/ext/render.mjs", "ext"); // { path, moduleID: "ext", paths: ["ext.render"] }
 	 */
-	loadingFile(path, mount = null) {
+	loadingFile(path, mount = null, location = null, scriptStamp = undefined) {
 		let found = null;
+		const stamp = location === null ? undefined : regExpStamp(location);
 		for (const entry of setValues(this.#loadingFiles)) {
 			if (entry.path !== path || (mount !== null && entry.moduleID !== mount)) continue;
-			if (found) return null;
+			// A copy that has not named its URL yet has not started evaluating: no frame with a location is its top level.
+			if (location !== null && entry.url === undefined) continue;
+			if (stamp !== undefined && regExpStamp(entry.url) !== stamp) continue;
+			// A CommonJS copy runs under its plain path, which carries no stamp: its script, sealed for the load, tells it.
+			if (stamp === undefined && scriptStamp !== undefined && entry.url !== undefined && (entry.seal?.stamp ?? null) !== scriptStamp)
+				continue;
+			if (found) {
+				// Two loads of one file at once (a reload's own load and the load of the node it rebuilt) are one load to whatever runs as
+				// the file: they carry the same module and paths. Only loads that differ cannot be told apart.
+				if (found.moduleID !== entry.moduleID || !samePaths(found.paths, entry.paths)) return null;
+				continue;
+			}
 			found = entry;
 		}
 		return found;
+	}
+
+	/**
+	 * Whether this loader is loading a CommonJS file now (see {@link Loader#loadingFile}).
+	 * @returns {boolean} True while one loads.
+	 * @public
+	 * @example
+	 * loader.loadingCommonJS(); // false
+	 */
+	loadingCommonJS() {
+		for (const entry of setValues(this.#loadingFiles)) if (entry.seal !== undefined) return true;
+		return false;
 	}
 
 	/**
@@ -664,7 +720,7 @@ export class Loader extends ComponentBase {
 	 * @returns {Promise<Object>} Loaded module.
 	 * @private
 	 */
-	async #loadModuleTracked(filePath, instanceID, moduleID, cacheBust = null) {
+	async #loadModuleTracked(filePath, instanceID, moduleID, cacheBust = null, entry = null) {
 		// A copy of a run's tree imports each file from the URL the copied tree did, so it uses the very module; a run's
 		// own reload or restart reads every file again (see Slothlet#buildCopy).
 		let copyFrom = null;
@@ -687,9 +743,9 @@ export class Loader extends ComponentBase {
 		// The file's top level runs as the file's module (#726): what it starts while it loads carries that identity.
 		const contextManager = this.slothlet.contextManager;
 		if (typeof contextManager?.runModuleLoad !== "function")
-			return this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal);
+			return this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal, entry);
 		return contextManager.runModuleLoad(createModuleLoad(this.slothlet, filePath, moduleID), () =>
-			this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal)
+			this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal, entry)
 		);
 	}
 
@@ -704,12 +760,12 @@ export class Loader extends ComponentBase {
 	 * @returns {Promise<Object>} Loaded module
 	 * @private
 	 */
-	async #loadModuleFile(filePath, instanceID, moduleID, cacheBust = null, copyFrom = null, runSeal = null) {
+	async #loadModuleFile(filePath, instanceID, moduleID, cacheBust = null, copyFrom = null, runSeal = null, entry = null) {
 		try {
 			// Browser mode: filesystem paths and pathToFileURL are not available.
 			// Delegate to the callback the user supplied via config.loader.resolve.
 			if (this.slothlet.envTarget === "browser") {
-				return this.#loadModuleBrowser(filePath, instanceID, moduleID, cacheBust);
+				return this.#loadModuleBrowser(filePath, instanceID, moduleID, cacheBust, entry);
 			}
 
 			// CJS files must bypass the shared require() cache; query-param cache-busting
@@ -725,7 +781,20 @@ export class Loader extends ComponentBase {
 					MapMethods.set(this.#commonJSLoaded, `${filePath}\u0000${moduleID ?? ""}`, copied);
 					return copied;
 				}
-				return this.#loadCJSIsolated(filePath, instanceID, moduleID, runSeal);
+				// The load names its copy before its top level runs (see Loader#loadingFile).
+				// A stamped load seals the copy's script with the stamp, so its frames are told from an earlier copy's; the seal is
+				// held for as long as the instance, as the script it seals stays one of the copies the instance ran.
+				const seal = runSeal ?? (cacheBust ? { stamp: String(cacheBust) } : null);
+				if (seal !== null && seal !== runSeal) {
+					let held = WeakMapMethods.get(RELOAD_SEALS, this.slothlet);
+					if (held === undefined) WeakMapMethods.set(RELOAD_SEALS, this.slothlet, (held = []));
+					listPush(held, seal);
+				}
+				if (entry) {
+					entry.url = url.pathToFileURL(filePath).href;
+					entry.seal = seal;
+				}
+				return this.#loadCJSIsolated(filePath, instanceID, moduleID, seal);
 			}
 
 			// Relative helpers a leaf imports must follow the leaf's per-instance query (#518): the
@@ -923,6 +992,8 @@ export class Loader extends ComponentBase {
 			MapMethods.set(byMount, moduleID ?? "", String(moduleUrl));
 			this.#importedLocationList = null;
 			this.#rememberImportedURL(filePath, String(moduleUrl), moduleID ?? null);
+			// The load now says which copy of the file it evaluates (see Loader#loadingFile).
+			if (entry) entry.url = String(moduleUrl);
 			// What the file imports is a module's, whichever loader evaluates it and however a require names it.
 			noteModuleFile(filePath);
 			noteModuleFile(String(moduleUrl));
@@ -1676,7 +1747,7 @@ export class Loader extends ComponentBase {
 	 * // config.loader.resolve = ({ path }) => `https://cdn.example.com/api/${path}`;
 	 * await this.#loadModuleBrowser("auth.mjs");
 	 */
-	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null) {
+	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null, entry = null) {
 		// The manifest says which files each api file imports (see `generateManifest`), and a browser has no resolve
 		// hook to record the imports itself: feed the instance's import graph the file's edges, before any of its code
 		// runs — a copy its imports evaluate runs with them recorded (#1233).
@@ -1693,6 +1764,8 @@ export class Loader extends ComponentBase {
 		this.#rememberImportedURL(filePath, String(imported));
 		// The helper files a leaf imports carry no tag in a browser: the folder the leaf came from tells them a module's.
 		noteModuleRoot(String(specifier), filePath);
+		// The load names its copy before its top level runs (see Loader#loadingFile).
+		if (entry) entry.url = String(imported);
 		const module = await import(imported);
 		// The browser counterpart of the Node site's record check (#571 review, #1301): the resolution
 		// of a module whose own `then` is callable goes through that `then`, and what it hands back is
@@ -1943,4 +2016,16 @@ export class Loader extends ComponentBase {
 
 		return exports;
 	}
+}
+
+/**
+ * The reload stamp a module URL carries, null for the file's first load, and undefined for a location that names no
+ * instance copy (a plain path, which says nothing of which load it belongs to).
+ * @param {string} location - A module URL or a frame's location.
+ * @returns {string|null|undefined} The stamp.
+ * @private
+ */
+function regExpStamp(location) {
+	if (!RegExpMethods.exec(/[?&]slothlet_instance=/, location)) return undefined;
+	return RegExpMethods.exec(/[?&]_reload=([^&#:)\s]+)/, location)?.[1] ?? null;
 }
