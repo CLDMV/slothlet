@@ -65,4 +65,32 @@ describe.each(matrix)("a member made after the Proxy dropped it ($mode, $runtime
 		expect(Object.keys(api.pd.deep.l2)).toEqual(["a", "o"]);
 		expect(Object.keys(JSON.parse(JSON.stringify(api.pd.deep.l2)))).toEqual(["a", "o"]);
 	});
+
+	it.each([
+		["no rules", NO_RULES],
+		["rules", RULES]
+	])("a mount that was removed before the drop leaves no member listed (%s)", async (_label, permissions) => {
+		api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions });
+		await api.pd;
+		void api.pd.deep.l2.o;
+		const id = await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"));
+		await api.slothlet.api.remove(typeof id === "string" ? id : "pd.deep.l2.o");
+		api.pd.ctl.drop("o");
+		expect(Object.keys(api.pd.deep.l2)).toEqual(["a"]);
+		expect(JSON.stringify(api.pd.deep.l2)).toBe(JSON.stringify({ a: 1 }));
+	});
+
+	it.each([
+		["no rules", NO_RULES],
+		["rules", RULES]
+	])("a mount removed after the drop leaves no member listed (%s)", async (_label, permissions) => {
+		api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions });
+		await api.pd;
+		void api.pd.deep.l2.o;
+		api.pd.ctl.drop("o");
+		const id = await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"));
+		await api.slothlet.api.remove(typeof id === "string" ? id : "pd.deep.l2.o");
+		expect(Object.keys(api.pd.deep.l2)).toEqual(["a"]);
+		expect(JSON.stringify(api.pd.deep.l2)).toBe(JSON.stringify({ a: 1 }));
+	});
 });
