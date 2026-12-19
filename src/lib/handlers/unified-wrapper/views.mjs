@@ -4223,6 +4223,70 @@ export function ViewsLayer(Base) {
 			}
 
 			/**
+			 * The node a class instance stands for when it comes back through the code it is `this` of (#625): an instance a
+			 * method or getter of a node received as its receiver is handed back as the node, whose own rules decide every
+			 * access through it and whose identity the reader holds. The echo is the node the call was made on and no other:
+			 * another export, another instance or another run registered its own for the instance (#1448). Undefined for any
+			 * other value — an instance the module made is its own code's to hand out (#328), and a value that fronts no
+			 * registered instance stands for nothing.
+			 *
+			 * @param {*} value - What the module's code returned.
+			 * @returns {object|undefined} The node, or undefined.
+			 * @private
+			 */
+			___instanceEchoNode(value) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/views", import.meta.url);
+				if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
+				let at = unwrapSelfView(behindMemberView(value));
+				at = runtime_unwrapClassInstance(at);
+				// The value the node the call was made on itself fronts, which its own code answers as its receiver
+				// (`return this` in a getter): the node, as the read of it answers. Decided first, so an echo another
+				// call registered for the same instance never stands for this node's own. The live runtime hands the
+				// instance back and the read's own cycle check maps it to the node; a handback that is already the
+				// node's wrap of it answers the same node.
+				const impl = this.____slothletInternal?.impl;
+				if (impl !== null && impl !== undefined && (at === impl || at === layerUnderlying(impl)))
+					return this.____slothletInternal?.proxy ?? this;
+				// An echo the map holds for the instance (the node a method of it answered as its receiver, #625) stands
+				// for the node the call was made on only when it is that node: this wrapper itself, or the node holding
+				// the member the call ran. Every call of every instance and run registers its own receiver for the
+				// instance, and the last registration wins, so an unscoped echo answers a node of another export, another
+				// instance or another run tree (#1448). While a run is open the call's own reader holds the answer (a run's
+				// view reads as its run does), so the registered echo is let go and the caller's own path answers.
+				if (anyRunOpen()) return undefined;
+				const echo = WeakMapMethods.get(SELF_INSTANCE_NODES, at);
+				if (echo !== undefined && this.___echoIsOwnNode(echo)) return echo;
+				// The wrapper instance an accessor run on the wrapper answers as (`this` is the wrapper, no proxy): the
+				// value it fronts is the instance the echo was registered for. Held to the node the call was made on,
+				// as the echo above is.
+				const wrapper = resolveWrapper(at);
+				const held = wrapper === null || wrapper === at ? undefined : wrapper.____slothletInternal?.impl;
+				if (held === undefined || held === null) return undefined;
+				const heldEcho = WeakMapMethods.get(SELF_INSTANCE_NODES, runtime_unwrapClassInstance(held));
+				if (heldEcho !== undefined && this.___echoIsOwnNode(heldEcho)) return heldEcho;
+				return undefined;
+			}
+
+			/**
+			 * Whether `echo` is the node the call being answered was made on: this wrapper itself (a getter's read runs
+			 * on its node), or the node holding the member the call ran (a method read from its holder). The holder is
+			 * read from this wrapper's own tree, so an echo of another instance's or another run's node never passes.
+			 * @param {object} echo - The node the map registered for the instance.
+			 * @returns {boolean} True when the echo is the node the call was made on.
+			 * @private
+			 */
+			___echoIsOwnNode(echo) {
+				if (echo === this) return true;
+				const path = this.____slothletInternal?.apiPath;
+				if (typeof path !== "string" || !StringMethods.includes(path, ".")) return false;
+				const holder = nodeAtPath(this.____slothlet, StringMethods.slice(path, 0, StringMethods.lastIndexOf(path, ".")));
+				if (holder === null || holder === undefined) return false;
+				// The echo is the node as the receiver held it (its proxy); the holder is read as the wrapper. Both
+				// forms are the same node.
+				return echo === holder || echo === holder.____slothletInternal?.proxy;
+			}
+
+			/**
 			 * Whether the node holds `prop`, a symbol, as a member the module put there (adopted onto the wrapper, or
 			 * still on the value), read through a child wrapper like a string-keyed one. Symbols the value inherits, such as an array's
 			 * `Symbol.iterator`, are not members.

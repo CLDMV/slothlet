@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:58:59-08:00 (1797605939)
+ *	@Last modified time: 2026-12-18T23:26:12-08:00 (1797665172)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -120,6 +120,7 @@ let reservedKeysOwn,
 	SELF_INSTANCE_NODES,
 	unwrapSelfView,
 	selfModuleReader,
+	selfModuleCeilings,
 	selfIsMethodNode,
 	INTRINSIC_HAS_INSTANCE,
 	inherits,
@@ -540,6 +541,60 @@ function liveReceiver(thisArg, methodNode) {
 	// The value stands for its node when it comes back through `self` (#625).
 	if (thisArgIsOwnIdentity) WeakMapMethods.set(SELF_INSTANCE_NODES, thisArgImpl, unwrapSelfView(thisArg));
 	return effective;
+}
+
+/**
+ * Whether the code running now may read every member of a node without the rules refusing any: true with the
+ * permission system off, for the host, and for a caller (and each call it supplies code to)
+ * no rule could refuse a read beneath the node's path.
+ * @param {object} slothlet - The instance.
+ * @param {object} node - The node's wrapper.
+ * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making, if any.
+ * @returns {boolean} True when the node may be replaced by its instance for this caller.
+ * @private
+ */
+function callerReadsUnrestricted(slothlet, node, kept) {
+	const permissionManager = slothlet.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled?.()) return true;
+	const reader = selfModuleReader(slothlet) ?? kept?.reader ?? null;
+	if (reader === null) return true;
+	const readerInternal = reader.____slothletInternal;
+	// Code the live runtime could not attribute is held to the rules as any caller is, with no module to name.
+	if (!readerInternal) return false;
+	const nodePath = String(node.____slothletInternal.apiPath ?? "");
+	const callers = concatLists([reader], selfModuleCeilings(slothlet, reader));
+	for (let i = 0; i < callers.length; i++) {
+		const internal = callers[i].____slothletInternal;
+		if (permissionManager.readMayRefuseBeneath(String(internal.apiPath ?? ""), nodePath)) return false;
+	}
+	return true;
+}
+
+/**
+ * The arguments of a method that runs on a class instance, with each node that fronts that same instance (its own echo
+ * node, say) replaced by the instance, as a call in plain JS hands it over. The list is copied only when one is replaced.
+ * With the permission system on, a node is replaced only for a caller the rules could not refuse a read of the node's
+ * members (the host, or a caller with no deny beneath the node): the instance itself would
+ * hand a refused caller the members the node holds back.
+ * @param {Array<*>} args - The arguments.
+ * @param {*} receiver - What the method runs on.
+ * @param {object} slothlet - The instance.
+ * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making, if any.
+ * @returns {Array<*>} The arguments the method gets.
+ * @private
+ */
+function instanceForOwnNode(args, receiver, slothlet, kept) {
+	let out = args;
+	for (let index = 0; index < args.length; index++) {
+		const arg = args[index];
+		if (arg === null || (typeof arg !== "object" && typeof arg !== "function")) continue;
+		const node = resolveWrapper(unwrapSelfView(arg));
+		if (node?.____slothletInternal?.impl !== receiver) continue;
+		if (!callerReadsUnrestricted(slothlet, node, kept)) continue;
+		if (out === args) out = listCopy(args);
+		out[index] = receiver;
+	}
+	return out;
 }
 
 /**
@@ -1695,6 +1750,7 @@ export function TrapsLayer(Base) {
 					readsEngineProto = methods.views.readsEngineProto;
 					selfIsMethodNode = methods.self.isMethodNode;
 					selfModuleReader = methods.self.moduleReader;
+					selfModuleCeilings = methods.self.moduleCeilings;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					isRunViewReceiver = methods.run.isRunViewReceiver;
 					privateCallReceiverOf = methods.run.privateCallReceiverOf;
@@ -2928,6 +2984,9 @@ export function TrapsLayer(Base) {
 					// read and write the instance's own state through `this`, so it gets the instance too (#590).
 					// An ordinary `thisArg`, or one not one of our wrappers, passes through unchanged.
 					const effectiveThisArg = liveReceiver(thisArg, wrapper);
+					// A node of the instance the method runs on, handed to it as an argument, is the instance itself, as it is in plain
+					// JS: the method reads its `#private` fields off it.
+					if (effectiveThisArg !== thisArg) args = instanceForOwnNode(args, effectiveThisArg, wrapper.____slothlet, kept);
 
 					// Permission enforcement: check before hooks or function execution.
 					// Only applies to inter-module calls (caller context exists); external calls

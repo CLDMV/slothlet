@@ -184,6 +184,8 @@ To restore the old fail-open behavior for absent-caller calls, set `permissions.
 
 **Class-instance methods are enforced as their creating module.** When a module returns a class instance, calls to that instance's methods are attributed to the module that created it — so an instance method's `self.*` calls are gated identically to that module's plain functions.
 
+**A method passed its own node receives the instance.** When a method of an instance is passed its own node, it receives the instance itself, as in plain JS, if the caller may read that node in full: permissions off or disabled, the host, or a caller no rule could refuse a read beneath the node. A caller refused a read beneath the node passes a node that stays a node. Whatever the method then hands on, such as the instance passed to a callback or to another module's function like `fn(this)`, is the instance's module handing out its own instance.
+
 ---
 
 ## Runtime choice & the permission boundary
