@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T21:45:53-08:00 (1797054353)
+ *	@Last modified time: 2026-12-18T02:26:05-08:00 (1797589565)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -99,6 +99,7 @@ let trustedRootOwn,
 	takeCapturedAccess,
 	withKeptAccessorRead,
 	enforceRead,
+	enforceReadByPath,
 	isTerminalData,
 	readOnBehalf,
 	enforceCodeMember,
@@ -750,6 +751,7 @@ export function WaitingLayer(Base) {
 					canDefine = methods.rules.canDefine;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;
+					enforceReadByPath = methods.rules.enforceReadByPath;
 					hostRunDefiner = methods.rules.hostRunDefiner;
 					onImpl = methods.rules.onImpl;
 					readOnBehalf = methods.read.onBehalf;
@@ -1398,14 +1400,20 @@ export function WaitingLayer(Base) {
 										/* v8 ignore if */
 										if (!current) return undefined;
 
-										// If current wrapper's ____impl is a custom proxy, delegate remaining chain
+										// If current wrapper's ____impl is a custom proxy, delegate remaining chain. A member the
+										// node holds as its own (one the rules denied once and now hold as their node, #1494) is
+										// the node's member first: the chain goes on through it, as the node's reads do.
 										if (
 											current.____slothletInternal.impl &&
 											typeof current.____slothletInternal.impl === "object" &&
-											util.types.isProxy(current.____slothletInternal.impl)
+											util.types.isProxy(current.____slothletInternal.impl) &&
+											!hasOwn(current, chainProp)
 										) {
-											// Delegate this chainProp and all remaining to custom proxy. The first read runs the module's
-											// trap, read for the reader the chain was read by as a call of the node, as getTrap reads it (#632).
+											// Delegate this chainProp and all remaining to custom proxy. The member's path decides the
+											// read before the Proxy is touched: a read the rules deny is refused without running the
+											// module's get (or getOwnPropertyDescriptor), whatever the member's value type (#1494).
+											// The chain's remaining hops run as plain reads of what the Proxy handed back, as eager's do.
+											enforceReadByPath(current, chainProp, __readGateCaller);
 											let result = readOnBehalf(__readGateCaller ?? null, () => {
 												const read = current.___readImplMember(chainProp);
 												enforceCodeMember(current, layerMethodOriginal(read) ?? read);

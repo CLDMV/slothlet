@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:58:59-08:00 (1797605939)
+ *	@Last modified time: 2026-12-19T01:23:17-08:00 (1797672197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -149,6 +149,8 @@ let reservedKeysOwn,
 	beginAccess,
 	endAccess,
 	enforceRead,
+	enforceReadByPath,
+	readDeniedByPath,
 	WRAPPER_ANSWERED_PROPS,
 	GET_TRAP_ALLOWED_INTERNALS,
 	valueHoldsName,
@@ -407,6 +409,17 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 	let copy = null;
 	// The copy keeps the object's prototype, so a `toJSON` it inherits still serializes it.
 	const own = () => (copy ??= Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
+	// A member read for the snapshot that the rules deny the reader is left out, as a value the reader may not
+	// read is (#1494): the read of it is refused, and what the reader may not read serializes as nothing.
+	const nodeMemberRead = (key) => {
+		try {
+			return node[key];
+		} catch (error) {
+			if (error?.code !== "PERMISSION_DENIED") throw error;
+			delete own()[key];
+			return undefined;
+		}
+	};
 	for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
 		const value = data[key];
@@ -417,11 +430,11 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 			// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
 			delete own()[key];
 		} else if (Arrays.isArray(value)) {
-			own()[key] = node[key];
+			own()[key] = nodeMemberRead(key);
 		} else if (serializesItself(value)) {
 			own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
 		} else {
-			const redacted = redactSerialized(wrapper, value, targetPath, node[key], seen, callerOverride, kept);
+			const redacted = redactSerialized(wrapper, value, targetPath, nodeMemberRead(key), seen, callerOverride, kept);
 			if (redacted !== value) own()[key] = redacted;
 		}
 	}
@@ -1657,6 +1670,8 @@ export function TrapsLayer(Base) {
 					canDefine = methods.rules.canDefine;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;
+					enforceReadByPath = methods.rules.enforceReadByPath;
+					readDeniedByPath = methods.rules.readDeniedByPath;
 					fixedDescriptor = methods.rules.fixedDescriptor;
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
@@ -2560,6 +2575,10 @@ export function TrapsLayer(Base) {
 						// If ____impl is a custom Proxy, delegate property access directly to it
 						// Custom proxies handle their own property access logic (array indices, computed properties, etc.)
 						if (!arrayElement && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
+							// The member's path decides the read before the Proxy is touched: a read the rules deny is
+							// refused without running the module's get (or getOwnPropertyDescriptor), whatever the member's
+							// value type (#1494). An allowed read delegates as it does.
+							enforceReadByPath(wrapper, prop, undefined, kept, access);
 							// A module's own Proxy answers as that module, whoever reads it (#597). What it hands out is not a node of its
 							// own, so the module's code among it — a method of a class instance behind a composition layer — is checked
 							// as a call of the node before it is handed out (#632).
@@ -2680,8 +2699,10 @@ export function TrapsLayer(Base) {
 							apiPath: wrapperInternal.apiPath
 						});
 
-						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
+						// If ____impl is already set and is a custom proxy, delegate even during inFlight. The member's
+						// path decides the read first, as every read of the module's Proxy does (#1494).
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
+							enforceReadByPath(wrapper, prop, undefined, kept, access);
 							return wrapper.___readImplMember(prop);
 						}
 						return wrapper.___createWaitingProxy([prop]);
@@ -2697,7 +2718,9 @@ export function TrapsLayer(Base) {
 					) {
 						// Return the value directly - don't wrap it
 						// This preserves custom proxy behavior for array access, computed properties, etc.
-						// A module's own Proxy answers as that module, whoever reads it (#597).
+						// A module's own Proxy answers as that module, whoever reads it (#597). The member's path
+						// decides the read first, as every read of the module's Proxy does (#1494).
+						enforceReadByPath(wrapper, prop, undefined, kept, access);
 						return wrapper.___readImplMember(prop);
 					}
 
@@ -3705,6 +3728,36 @@ export function TrapsLayer(Base) {
 				 * @description
 				 * Provides descriptors for target (wrapper), impl properties, filtering internals.
 				 */
+				/**
+				 * Hold a member of the module's own Proxy the rules deny the reader as its node, as the plain twin's member
+				 * is held: the node stands at the member's path, so the listing, the description and every read beneath it
+				 * are decided there (#1494). The node is created from the member's value as the module's Proxy holds it, and
+				 * held live, so the module's own object stays what the node answers. Null when the member is not one this
+				 * holds: its read allowed, its value a value as it is, or a node already standing for it.
+				 * @param {string|symbol} prop - The member's key.
+				 * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making (#661).
+				 * @param {object|null} access - The access the listing or description is part of.
+				 * @returns {object|null} The member's node, or null when none is held.
+				 * @private
+				 */
+				const deniedMemberNode = (prop, kept, access) => {
+					if (!readDeniedByPath(wrapper, prop, undefined, kept, access)) return null;
+					const impl = wrapper.____slothletInternal.impl;
+					if (hasOwn(wrapper, prop) || !impl || typeof impl !== "object" || !util.types.isProxy(impl)) return null;
+					const held = onImpl(wrapper, (holder) => (prop in holder ? Objects.getOwnPropertyDescriptor(holder, prop) : null));
+					if (held === null || !("value" in held) || isTerminalData(held.value)) return null;
+					const node = wrapper.___createChildWrapper(prop, held.value, null, true);
+					if (node === null || node === undefined) return null;
+					Objects.defineProperty(wrapper, prop, {
+						__proto__: null,
+						value: node,
+						writable: false,
+						enumerable: true,
+						configurable: true
+					});
+					return node;
+				};
+
 				const getOwnPropertyDescriptorTrap = (target, prop, redact = true, access = null) => {
 					// The engine's check of a definition a view just made reads the node's fixed members ungated (#625).
 					const engineCheck = takeInvariantRead(wrapper, prop);
@@ -3720,6 +3773,24 @@ export function TrapsLayer(Base) {
 					// A view asking for this member as it is held (describeAsHeld): taken now, for this read only.
 					const asHeld = rulesShared.describingAsHeld?.wrapper === wrapper && rulesShared.describingAsHeld.prop === prop;
 					if (asHeld) rulesShared.describingAsHeld = null;
+					// A member the rules deny the reader is decided by its path before the node is described as it is held:
+					// the read of it asks for the member as held, and describing it would run a module's own Proxy's
+					// getOwnPropertyDescriptor — the module's code — for a read the rules deny (#1494). The member as held is
+					// answered without the module, holding nothing: the read itself is refused by the read gate, as the path
+					// decides it, and a description asked as one is described through the member's node.
+					if (
+						asHeld &&
+						redact &&
+						// A sealed node's members are answered from its shell (see the sealed branch): the engine forbids a
+						// description of a key the shell does not hold, so the path's answer runs only where the node is open.
+						Reflect.isExtensible(target) &&
+						!isFixedOnTarget(target, prop) &&
+						// The read's own gate decided and audited this refusal already (one denial is one event); this
+						// re-decision only answers the member as held, without the module, so it is decided silently.
+						readDeniedByPath(wrapper, prop, undefined, kept, access, true)
+					) {
+						return { __proto__: null, value: undefined, writable: true, enumerable: true, configurable: true };
+					}
 					if (
 						wrapper.____slothletInternal.mode === "lazy" &&
 						!wrapper.____slothletInternal.state.materialized &&
@@ -3978,7 +4049,13 @@ export function TrapsLayer(Base) {
 						wrapper.____slothletInternal.impl &&
 						(typeof wrapper.____slothletInternal.impl === "object" || typeof wrapper.____slothletInternal.impl === "function")
 					) {
-						const implDescriptor = onImpl(wrapper, (impl) => (prop in impl ? Objects.getOwnPropertyDescriptor(impl, prop) : null));
+						// `in` answers the whole prototype chain, so a member an own descriptor does not hold (deleted from a
+						// function's own, or held only on the chain) still passes the `in` check while `getOwnPropertyDescriptor`
+						// answers undefined — the engine's own answer for a key that is not there. That undefined is the same
+						// absence the ternary's null holds, so it is held as null: the descriptors below see one absent value.
+						const implDescriptor = onImpl(wrapper, (impl) =>
+							prop in impl ? (Objects.getOwnPropertyDescriptor(impl, prop) ?? null) : null
+						);
 						// A member holding the module's code is described only to a caller that may call the node, as reading it
 						// is checked (#632).
 						if (implDescriptor !== null && redact && !asHeld && isCodeMemberWithheld(wrapper, implDescriptor, kept)) return undefined;
@@ -4016,6 +4093,22 @@ export function TrapsLayer(Base) {
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
+						// A member of the module's own Proxy the rules deny the reader is described as the plain twin's member is:
+						// the descriptor holds the member as its node, so what the reader reaches into is gated at the member's
+						// path (#1494). A member holding a value as it is (a built-in the reader reads as one value) is described
+						// as it is, and the engine's own checks and a view's held descriptions are the member as it is.
+						if (
+							implDescriptor !== null &&
+							"value" in implDescriptor &&
+							redact &&
+							!asHeld &&
+							!engineCheck &&
+							util.types.isProxy(wrapper.____slothletInternal.impl) &&
+							!isTerminalData(implDescriptor.value)
+						) {
+							const deniedNode = deniedMemberNode(prop, kept, access);
+							if (deniedNode !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: deniedNode });
+						}
 						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
 					}
 
@@ -4257,6 +4350,11 @@ export function TrapsLayer(Base) {
 						for (const key of setValues(keys)) {
 							const targetDesc = Objects.getOwnPropertyDescriptor(target, key);
 							if (targetDesc && !targetDesc.configurable) continue;
+							// A member of the module's own Proxy the rules deny is held as its node before the listing
+							// decides the key, as the plain twin's member is: what the listing leaves out, and what a
+							// read beneath the member answers, are decided at the member's path, where the node
+							// stands (#1494).
+							deniedMemberNode(key, kept, access);
 							if (isReadRedacted(wrapper, key, kept, access, true)) SetMethods.delete(keys, key);
 						}
 					}
