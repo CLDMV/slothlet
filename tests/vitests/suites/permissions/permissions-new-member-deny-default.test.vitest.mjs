@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:57:57-08:00 (1797713877)
+ *	@Last modified time: 2026-12-19T14:15:53-08:00 (1797718553)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,8 +24,14 @@
  * reaches no further: it covers creating only under the writer's own paths. An allow rule for the writer at the path
  * lets the create through.
  *
+ * Modules mounted at one point share it. Two modules whose files merge into one node each create on that node, and a
+ * module mounted at several points creates on each of them, while a module mounted elsewhere is still refused there.
+ *
  * Fixture: `api_tests/api_test_1552_new_member` — the root module is `api/` (`act.mjs` → `self.act.*`), and the host
- * mounts `other/` at `data` (`box.mjs` → `self.data.box`, holding `a`; `writer.mjs` → `self.data.writer.*`).
+ * mounts `other/` at `data` (`box.mjs` → `self.data.box`, holding `a`; `writer.mjs` → `self.data.writer.*`). For the
+ * shared mounts, `merged/a/` and `merged/b/` each ship a `store.mjs` (`makeA`, `makeB`; `merged/a/writer.mjs` creates on
+ * `m.store` from outside it), and `twice/maker.mjs`
+ * creates on the node at a dotted path of `self`.
  */
 import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
@@ -36,6 +42,9 @@ import { withSuppressedSlothletErrorOutput, withSuppressedSlothletErrorOutputSyn
 const FIXTURE = path.resolve(__dirname, "../../../../api_tests/api_test_1552_new_member");
 const BASE = path.join(FIXTURE, "api");
 const OTHER = path.join(FIXTURE, "other");
+const MERGED_A = path.join(FIXTURE, "merged", "a");
+const MERGED_B = path.join(FIXTURE, "merged", "b");
+const TWICE = path.join(FIXTURE, "twice");
 
 const CONFIGS = [
 	{ mode: "eager", runtime: "async" },
@@ -165,6 +174,133 @@ describe.each(CONFIGS)("new members under a deny default — $mode / $runtime", 
 				expect(Object.hasOwn(api.data.box, `rb_${route}`)).toBe(false);
 				expect(Object.hasOwn(api, `rw_${route}`)).toBe(false);
 			}
+		});
+	});
+
+	describe.each(POLICIES)("modules sharing a mount point, $label", ({ permissions }) => {
+		/**
+		 * Load the root module, then mount `merged/a` as `A2` and `merged/b` as `B2` at `m`, so their `store.mjs` files
+		 * merge into one node, `m.store`, and mount `twice/` as `C` at `n`.
+		 * @returns {Promise<object>} The composed api.
+		 */
+		async function loadMerged() {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
+			await api.slothlet.api.add("m", MERGED_A, { id: "A2" });
+			await api.slothlet.api.add("m", MERGED_B, { id: "B2" });
+			await api.slothlet.api.add("n", TWICE, { id: "C" });
+			return api;
+		}
+
+		/**
+		 * Load the root module, then mount `twice/` as `B` at `p`, `merged/a` as `A` at `p` after it, and `B` again at `r`.
+		 * @returns {Promise<object>} The composed api.
+		 */
+		async function loadTwice() {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
+			await api.slothlet.api.add("p", TWICE, { id: "B" });
+			await api.slothlet.api.add("p", MERGED_A, { id: "A" });
+			await api.slothlet.api.add("r", TWICE, { id: "B" });
+			return api;
+		}
+
+		/**
+		 * Create a member by every route and value through one call, and report each outcome with whether the member is
+		 * there afterwards, as the host reads it.
+		 * @param {function(string, string, *): *} make - Creates `key` by a route with a value.
+		 * @param {function(): object} holder - The host's read of the node.
+		 * @param {string} prefix - A prefix keeping each key apart.
+		 * @returns {Array<{route: string, kind: string, outcome: *, present: boolean}>} One entry per route and value.
+		 */
+		function makeAll(make, holder, prefix) {
+			const out = [];
+			for (const route of ROUTES) {
+				for (const [kind, value] of VALUES) {
+					const key = `${prefix}_${route}_${kind}`;
+					const outcome = withSuppressedSlothletErrorOutputSync(() => make(route, key, value));
+					out.push({ route, kind, outcome, present: Object.hasOwn(holder(), key) });
+				}
+			}
+			return out;
+		}
+
+		it("lets each module whose file merged into a node create members on that node by every route, from that file or another", async () => {
+			await loadMerged();
+			expect(
+				makeAll(
+					(route, key, value) => api.m.store.makeA(route, key, value),
+					() => api.m.store,
+					"a"
+				)
+			).toEqual(every("done", true));
+			expect(
+				makeAll(
+					(route, key, value) => api.m.store.makeB(route, key, value),
+					() => api.m.store,
+					"b"
+				)
+			).toEqual(every("done", true));
+			expect(
+				makeAll(
+					(route, key, value) => api.m.writer.onStore(route, key, value),
+					() => api.m.store,
+					"w"
+				)
+			).toEqual(every("done", true));
+		});
+
+		it("refuses a module mounted elsewhere creating a member on the merged node, and the node stays as it was", async () => {
+			await loadMerged();
+			expect(
+				makeAll(
+					(route, key, value) => api.n.maker.create("m.store", route, key, value),
+					() => api.m.store,
+					"c"
+				)
+			).toEqual(every("LOOSE_SET_NOT_OWNED", false));
+		});
+
+		it("lets a module mounted at two points create members on each mount point by every route", async () => {
+			await loadTwice();
+			expect(
+				makeAll(
+					(route, key, value) => api.p.maker.create("p", route, key, value),
+					() => api.p,
+					"p"
+				)
+			).toEqual(every("done", true));
+			expect(
+				makeAll(
+					(route, key, value) => api.r.maker.create("r", route, key, value),
+					() => api.r,
+					"r"
+				)
+			).toEqual(every("done", true));
+		});
+
+		it("refuses a module mounted at two points creating a member on a node of the module it shares only one point with", async () => {
+			await loadTwice();
+			expect(
+				makeAll(
+					(route, key, value) => api.r.maker.create("p.store", route, key, value),
+					() => api.p.store,
+					"s"
+				)
+			).toEqual(every("PERMISSION_DENIED", false));
+		});
+
+		it("refuses a module mounted at the api root creating a root member, which the root module owns, by every route", async () => {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
+			await api.slothlet.api.add("", TWICE, { id: "X" });
+			expect(
+				makeAll(
+					(route, key, value) => api.maker.create("", route, key, value),
+					() => api,
+					"x"
+				)
+			).toEqual(every("PERMISSION_DENIED", false));
 		});
 	});
 
