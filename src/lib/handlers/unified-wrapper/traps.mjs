@@ -5311,7 +5311,7 @@ export function TrapsLayer(Base) {
 						return filterList(keys, (key) => !runTreeHides(wrapper, key) || isFixedOnTarget(target, key));
 					},
 					// What a module's write stores is owned by the module owning the member, or by the writer for one it creates.
-					set: placingTrap(wrapper, setTrap, (args) => args[2], "set"),
+					set: placingTrap(wrapper, setTrap, (args) => args[2]),
 					// A callable `then` is refused here, as in the set trap. A callable node's target is a bare function shell
 					// while its members live on the wrapper, so a definition lands on the wrapper, where reads find
 					// it; the shell takes it too only when the proxy invariants bind it there (a non-configurable
@@ -5517,11 +5517,10 @@ export function TrapsLayer(Base) {
 							if (heldNode !== null || definedBeforeLoad()) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
 							return true;
 						},
-						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE),
-						"define"
+						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE)
 					),
 					// A member a module created at runtime is no one's once deleted.
-					deleteProperty: placingTrap(wrapper, deletePropertyTrap, null, "delete"),
+					deleteProperty: placingTrap(wrapper, deletePropertyTrap, null),
 					// Array-targeted wrappers expose Array.prototype so array methods and `instanceof Array`
 					// resolve. Generalized beyond arrays for a wrap-on-set/add() GRAFTED subtree (#340,
 					// gated on `deferChildAdopt` — the same flag that marks that whole subtree), AND for any
