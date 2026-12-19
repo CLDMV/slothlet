@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T22:35:16-08:00 (1797143716)
+ *	@Last modified time: 2026-12-19T12:03:34-08:00 (1797710614)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -345,4 +345,15 @@ export async function thisAt(segments, member, how) {
 	} catch (error) {
 		return error.constructor.name;
 	}
+}
+
+/**
+ * Read a member of a node inside a run this module opens.
+ * @param {"full"|"partial"} isolation - The run's isolation.
+ * @param {Array<string>} segments - The node's path.
+ * @param {string} member - The member to read.
+ * @returns {Promise<*>} What the read answered, or the error's name.
+ */
+export async function readInRun(isolation, segments, member) {
+	return self.slothlet.context.scope({ context: {}, isolation, fn: () => readAt(segments, member) });
 }

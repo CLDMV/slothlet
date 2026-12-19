@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-19T12:10:46-08:00 (1797711046)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2825,10 +2825,11 @@ export function TrapsLayer(Base) {
 							// of a member a node inherits, and the module's code among it is checked as a call of the node before
 							// it is handed out (#632).
 							const proxied = wrapper.___readImplMember(prop);
-							// The read is not gated here — the route never gated it, and what the Proxy hands out is read
-							// as the module's own read of it (#597) — while a member holding the module's code is checked
-							// as a call of the node before it is handed out (#632), as this route always did.
-							return layerMemberOut(wrapper, prop, proxied, kept, access, true, false);
+							// The read is gated before anything is handed out, as the eager node's own member is: in lazy mode
+							// the first read of a member reaches this route before any read has made a node of it, and a data
+							// member read here answered where the member's rules refuse it. A member holding the module's code
+							// is checked as a call of the node before it is handed out too (#632).
+							return layerMemberOut(wrapper, prop, proxied, kept, access, true);
 						}
 
 						// For regular objects/functions, check wrapper children or ____impl properties
@@ -2921,7 +2922,7 @@ export function TrapsLayer(Base) {
 
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
-							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true, false);
+							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true);
 						}
 						return wrapper.___createWaitingProxy([prop]);
 					}
@@ -2936,7 +2937,7 @@ export function TrapsLayer(Base) {
 					) {
 						// A module's own Proxy answers as that module, whoever reads it (#597); a member the composition
 						// layer hands out is made a node of, as the get trap's own delegation answers it above.
-						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true, false);
+						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true);
 					}
 
 					// Check if the property exists on impl before caching
