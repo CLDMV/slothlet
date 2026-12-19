@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T21:54:58-08:00 (1797227698)
+ *	@Last modified time: 2026-12-18T18:08:58-08:00 (1797646138)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3752,6 +3752,8 @@ class Slothlet {
 			this.config = restartConfig;
 		}
 		await this._initializeComponents();
+		// A nested run's copy asks the copied tree's loader what a reload left (#1453); that loader asks its own source in turn.
+		if (kind === "copy") this.processors?.loader?.copiedFrom?.(view.processors?.loader);
 		if (restartConfig !== null) this.config = this.helpers.config.transformConfig(restartConfig);
 		const handlers = this.handlers;
 		const oldHandlers = view.handlers;

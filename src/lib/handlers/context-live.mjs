@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:30-08:00 (1797102030)
+ *	@Last modified time: 2026-12-18T18:08:31-08:00 (1797646111)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1647,6 +1647,9 @@ export class LiveContextManager {
 		// Code no suspended call accounts for is refused the same way, and says so: a node a module kept, which knows
 		// that module, answers for it (#661), where a tie between calls stays refused.
 		if (resolved === UNACCOUNTED) {
+			// The store's resting flow can be a module's own: a call a run() or scope() it opened made, still suspended, leaves
+			// the next call the same code running, and that code is the flow's, not unaccounted (#1633).
+			if (this.#runsAsBaseline(store)) return this.#baselineIdentity(store);
 			return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true };
 		}
 		if (resolved) return this.#entryIdentity(resolved, read.capture);
@@ -1714,6 +1717,42 @@ export class LiveContextManager {
 			MapMethods.set(sources, entry.family, source);
 		}
 		return stackHoldsInstanceCode(mapValuesToArray(sources));
+	}
+
+	/**
+	 * Whether the code running now is the code of a module that is the store's resting flow: a `run()` / `scope()` a module
+	 * call opened rests as that call, and its callback is that call's own code while other calls it made are suspended. The
+	 * stack is read the way a suspended call's is, against that call alone, so code that is no one's stays refused (#1633).
+	 * @param {object} store - Instance context store.
+	 * @returns {boolean} True when the stack places the running code on the resting module's own file.
+	 * @private
+	 */
+	#runsAsBaseline(store) {
+		const baseline = this.#baselineFor(store);
+		if (!baseline) return false;
+		let own = store.__baselineCall;
+		if (!own || own.wrapper !== baseline) {
+			own = {
+				wrapper: baseline,
+				calls: setFrom([
+					{
+						...describeCall(baseline),
+						store,
+						family: store.parentInstanceID ?? store.instanceID,
+						builtUnder: baseline.____slothletInternal?.builtUnder ?? null,
+						currentWrapper: baseline,
+						// A run opened inside a call that was handed code keeps that call's record, so code resumed in the run
+						// is held to what it was handed, as a suspended call's is (#917).
+						record: store.record?.wrapper === baseline ? store.record : null,
+						callerWrapper: store.callerWrapper,
+						callerCeiling: null
+					}
+				])
+			};
+			store.__baselineCall = own;
+		}
+		const resolved = this.#resolveSuspendedFromStack(own.calls);
+		return !!resolved && typeof resolved === "object" && !resolved.tied;
 	}
 
 	/**

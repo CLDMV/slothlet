@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:00:43-08:00 (1797040843)
+ *	@Last modified time: 2026-12-18T18:08:56-08:00 (1797646136)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -890,7 +890,7 @@ export class Loader extends ComponentBase {
 				// A file a reload of its module came after the copied tree's import of it is imported under the reload's stamp, which
 				// is the URL the copied tree's own load takes (#1302): the copied tree's import is of the file as it was.
 				const copiedStamp = copyFrom?.reloadStampOf?.(filePath, moduleID ?? null) ?? null;
-				const copiedUrls = copiedStamp === null ? copyFrom?.importedLocationsFor?.(filePath, moduleID ?? null, true) : null;
+				const copiedUrls = copiedStamp === null ? copyFrom?.copiedLocationsFor?.(filePath, moduleID ?? null) : null;
 				const copiedUrl = copiedUrls && SetMethods.size(copiedUrls) === 1 ? setToArray(copiedUrls)[0] : null;
 				if (copiedStamp !== null) cacheBust ??= copiedStamp;
 				// Cache bust using instanceID to prevent cross-instance pollution
@@ -1732,6 +1732,38 @@ export class Loader extends ComponentBase {
 		MapMethods.set(this.#reloads, `${moduleID ?? ""}`, { stamp, seq: ++this.#seq });
 	}
 
+	/** @type {Loader|null} The loader of the tree this loader's tree was copied from, when it is a run's copy. @private */
+	#copySource = null;
+
+	/**
+	 * Note the loader of the tree this loader's tree is a copy of (#1453): what this loader did not import or record, it
+	 * answers as that loader does.
+	 * @param {Loader|null|undefined} source - The copied tree's loader.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * loader.copiedFrom(liveLoader);
+	 */
+	copiedFrom(source) {
+		this.#copySource = source && source !== this ? source : null;
+	}
+
+	/**
+	 * The locations the copied tree imported a file from: this loader's own, else those of the loader it was copied from,
+	 * up the chain of nested runs.
+	 * @param {string} filePath - The path the file was loaded as.
+	 * @param {string|null} moduleID - The module the file is loaded for.
+	 * @returns {Set<string>|undefined} The locations, or undefined when none imported the file.
+	 * @public
+	 *
+	 * @example
+	 * loader.copiedLocationsFor("/app/api/ns/a.mjs", "base");
+	 */
+	copiedLocationsFor(filePath, moduleID) {
+		return this.importedLocationsFor(filePath, moduleID, true) ?? this.#copySource?.copiedLocationsFor?.(filePath, moduleID);
+	}
+
 	/**
 	 * The stamp a reload of the file's module will import it under, when the reload came after this loader's import of
 	 * the file (or the file was never imported here).
@@ -1745,7 +1777,13 @@ export class Loader extends ComponentBase {
 	 */
 	reloadStampOf(filePath, moduleID) {
 		const reload = MapMethods.get(this.#reloads, `${moduleID ?? ""}`);
-		if (reload === undefined) return null;
+		// Only the live loader records a reload (#1453): a copy's loader that holds no record asks the loader of the tree it
+		// was copied from, so a run nested in a run reads the file as the reload left it.
+		if (reload === undefined) {
+			// A copy's tree that imported the file already reads it as it did: only one that never imported it asks.
+			if (MapMethods.has(this.#importSeqs, `${filePath}\u0000${moduleID ?? ""}`)) return null;
+			return this.#copySource?.reloadStampOf?.(filePath, moduleID) ?? null;
+		}
 		const imported = MapMethods.get(this.#importSeqs, `${filePath}\u0000${moduleID ?? ""}`);
 		return imported === undefined || imported < reload.seq ? reload.stamp : null;
 	}
