@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T08:05:38-08:00 (1797609938)
+ *	@Last modified time: 2026-12-18T19:28:26-08:00 (1797650906)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1895,6 +1895,12 @@ export function holdsApiMembers(node) {
 	for (let ofIndex = 0; ofIndex < keys.length; ofIndex++) if (!isFrameworkReservedKey(keys[ofIndex])) return true;
 	const impl = wrapper.____slothletInternal.impl;
 	if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
+	// A module's own Proxy runs its traps on every listing of it (#597): deciding whether such an impl
+	// holds a member by listing it ran the module's ownKeys trap, and a remove that had already taken
+	// the member off the api rejected with the trap's error (#1546). A node fronting one is left to
+	// its traps, as in plain JavaScript: it holds whatever the module's code answers, so the caller
+	// keeps it.
+	if (isModuleProxy(impl)) return true;
 	return M.rules.onImpl(wrapper, (held) =>
 		ArrayMethods.some(Objects.keys(held), (key) => !SetMethods.has(reservedKeysOwn.IMPL_METADATA_KEYS, key))
 	);
