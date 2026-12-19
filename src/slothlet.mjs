@@ -196,7 +196,7 @@ const trustedRootOwn = trustedRootInternals("slothlet");
 const { initI18n } = translationsInternals("slothlet");
 const { setApiContextChecker } = eventemitterContextInternals("slothlet");
 const { holdPatches, releasePatches, retainPatches } = patchSystemInternals("slothlet");
-const { claimInstanceScope, setInstanceSelfKind, closeInstanceSelf } = instanceImportsInternals("slothlet");
+const { claimInstanceScope, setInstanceSelfKind, renewInstanceSelf, closeInstanceSelf } = instanceImportsInternals("slothlet");
 const {
 	forgetInstanceScripts,
 	generationRecords,
@@ -1951,7 +1951,11 @@ class Slothlet {
 		// A reload: the copy the instance has keeps answering calls while the new one builds, and its code is the same base
 		// module's. The fresh ownership records the base module's mount now, so that code is not taken for a removed
 		// module's until the build records it again.
-		if (preservedInstanceID && this.boundApi) this.handlers.ownership?.setModuleEndpoint(baseModuleId, ".");
+		if (preservedInstanceID && this.boundApi) {
+			this.handlers.ownership?.setModuleEndpoint(baseModuleId, ".");
+			// The files the build loads are given a `self` made for the root it builds.
+			renewInstanceSelf(this.instanceID);
+		}
 
 		// Build raw API (with context manager and instance ID for unified wrapper)
 		// UnifiedWrapper handles context binding internally - no separate wrapper needed!
