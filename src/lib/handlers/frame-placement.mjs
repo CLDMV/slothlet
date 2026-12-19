@@ -5664,6 +5664,11 @@ function runtime_holdDetachedJob(definer, frames) {
 	const slothlet = (definer.wrapper ?? definer.leaves[0]).____slothlet;
 	// Only a runtime that says it cannot carry a call into a flow it started (the live runtime) needs it.
 	if (slothlet?.contextManager?.carriesFlowCaller !== false || !runtime_checksPermissions(slothlet)) return definer;
+	// A flow the host started itself (its own call into the api, awaited in its own code) stays the host's: the
+	// hooks carry that past the awaits, where the stack cannot — a reaction that resumes with no awaiting frame
+	// below it would otherwise read as one any module could have started (docs/PERMISSIONS.md, "A flow no call
+	// waits for").
+	if (slothlet.contextManager.runningFlowHostStarted?.() === true) return definer;
 	// The module call that started the flow, where the runtime could record it (Node's promise hooks): it holds the
 	// flow whoever awaits it, as the async runtime's store does.
 	const starter = slothlet.contextManager.runningFlowStarter?.() ?? null;

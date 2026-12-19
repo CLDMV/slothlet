@@ -273,8 +273,9 @@ class Adopt {
  * A promise's record of the flow it was made in: the store id the active-instance field named, and with permissions on
  * the call it was created in, while it ran synchronously or in a flow such a promise's reaction ran: the flow's starter.
  * A promise made in a `run()` / `scope()` flow also holds that flow's store, so its jobs run in the flow after the
- * `run()` has returned, for as long as the promise lives (see {@link LiveContextManager#reopenFlowStore}).
- * @typedef {string|null|{flow: string|null, starter: object|null, store?: object, generation?: object}} PromiseFlowRecord
+ * `run()` has returned, for as long as the promise lives (see {@link LiveContextManager#reopenFlowStore}). A promise
+ * made in a flow the host started carries `hostStarted` (see {@link LiveContextManager#runningFlowHostStarted}).
+ * @typedef {string|null|{flow: string|null, starter: object|null, store?: object, generation?: object, hostStarted?: boolean}} PromiseFlowRecord
  * @private
  */
 
@@ -301,7 +302,7 @@ function promiseFlowStamp() {
 		 * Record a promise's flow.
 		 * @param {Promise<*>} promise - The promise, as the engine makes it.
 		 * @param {PromiseFlowRecord} record - Its flow, or its flow with its starter and, for a `run()` / `scope()`
-		 *   flow, its store.
+		 *   flow, its store, or its flow marked as one the host started.
 		 */
 		constructor(promise, record) {
 			super(promise);
@@ -971,6 +972,16 @@ export class LiveContextManager {
 	#runningStarter = null;
 
 	/**
+	 * Whether the flow whose promise reaction is running is one the host started: a promise made inside a call
+	 * slothlet entered as the host carries the mark, and so does every promise made in a reaction of one, so the
+	 * mark travels down the flow's await chain. Code of the instance picking up in such a flow stays the host's
+	 * (see {@link LiveContextManager#runningFlowHostStarted}): the hooks carry the answer the stack cannot, for a
+	 * reaction that runs with no awaiting frame below it.
+	 * @type {boolean}
+	 */
+	#runningHostFlow = false;
+
+	/**
 	 * The load's generation whose counted promise a reaction of it runs in, for the promises the reaction makes (see
 	 * `countPromise`): set from the stamp the reaction's promise carries, and put back when the job ends.
 	 * @type {object|null}
@@ -1077,6 +1088,19 @@ export class LiveContextManager {
 	}
 
 	/**
+	 * Whether the flow whose promise reaction is running is one the host started: its own call into the api, awaited
+	 * in its own code, or a reaction of such a call. The promise hooks carry the answer past the awaits, where the
+	 * stack cannot — a reaction that resumes with no awaiting frame below it (docs/PERMISSIONS.md, "A flow no call
+	 * waits for": a flow the host started itself stays the host's). True only where the hooks stamp the mark, so a
+	 * flow whose starter was never told stays as it was.
+	 * @returns {boolean} True when the running reaction is the host's own flow's.
+	 * @internal
+	 */
+	runningFlowHostStarted() {
+		return this.#runningHostFlow;
+	}
+
+	/**
 	 * Count a live instance, installing the engine's promise hooks for the first (Node; a browser has none). Each promise
 	 * records the flow it was made in, the store the active-instance field names then, and each of its jobs runs in that
 	 * flow: a `run()` / `scope()` waiting at an `await` picks up in its own store whichever flow was entered last, and
@@ -1155,10 +1179,18 @@ export class LiveContextManager {
 						return;
 					}
 					let starter = manager.#runningStarter;
+					// A promise made inside a call slothlet entered as the host is one of the host's own flow, and so is
+					// one made in a reaction of such a promise: the mark travels down the flow's await chain, and code
+					// picking up in the flow stays the host's (see runningFlowHostStarted). A promise a module's call
+					// made synchronously inside it is that call's, and its starter wins.
+					let hostStarted = manager.#runningHostFlow;
 					if (manager.#syncDepth > 0) {
 						const entered = MapMethods.get(manager.instances, flow)?.__enteredCalls;
 						const top = entered?.[entered.length - 1];
-						if (top === HOST_ENTRY || top === UNATTRIBUTED_ENTRY) starter = null;
+						if (top === HOST_ENTRY) {
+							starter = null;
+							hostStarted = true;
+						} else if (top === UNATTRIBUTED_ENTRY) starter = null;
 						else if (top?.wrapper) starter = top;
 					}
 					if (starter) {
@@ -1167,6 +1199,10 @@ export class LiveContextManager {
 						// The record's starter is the call's record, whose wrapper leads back to the instance. The promise's
 						// own settled hook reduces the record to the flow once the promise settles, so a promise the engine
 						// keeps after that — the one a module was loaded with, in Node's load cache — carries the flow only.
+					} else if (hostStarted && held === undefined && counted === null) {
+						// The host's own flow, told apart from one code runs as no module in (a load's), whose work stays
+						// held to every module of the instance.
+						promiseFlow.stamp(promise, { flow, starter: null, hostStarted: true });
 					} else
 						promiseFlow.stamp(
 							promise,
@@ -1187,6 +1223,7 @@ export class LiveContextManager {
 					// A promise made before the hooks were installed carries no flow: the field is left as it is.
 					if (record === undefined) {
 						manager.#runningStarter = null;
+						manager.#runningHostFlow = false;
 						manager.#countingGeneration = null;
 						return;
 					}
@@ -1196,16 +1233,20 @@ export class LiveContextManager {
 							manager.#jobReopened[manager.#jobDepth - 1] = record.store;
 						manager.#activeID = manager.#flowIfOpen(record.flow);
 						manager.#runningStarter = record.starter;
+						// A reaction of a promise made in a flow the host started is one of the host's own (see init).
+						manager.#runningHostFlow = record.hostStarted === true;
 						// A reaction of a promise counted toward a load's generation counts toward the same generation (see init).
 						manager.#countingGeneration = record.generation ?? null;
 					} else {
 						manager.#activeID = manager.#flowIfOpen(record);
 						manager.#runningStarter = null;
+						manager.#runningHostFlow = false;
 						manager.#countingGeneration = null;
 					}
 				},
 				after() {
 					manager.#runningStarter = null;
+					manager.#runningHostFlow = false;
 					if (manager.#jobDepth > 0) {
 						// The flow the job ran inside may have been an instance that shut down while the job ran: what the job
 						// returns to then has no store, as on the async runtime.
@@ -1246,6 +1287,7 @@ export class LiveContextManager {
 		this.#stopFlowHooks = null;
 		this.#countRunWork(false);
 		this.#runningStarter = null;
+		this.#runningHostFlow = false;
 		// The last job's `before` may have left a counted generation inherited: it is no one's once the hooks are gone.
 		this.#countingGeneration = null;
 		// Released from inside a promise job: that job's `after` no longer runs, so nothing is left counted for it.
@@ -1295,7 +1337,10 @@ export class LiveContextManager {
 	 */
 	#releaseFlowStarters() {
 		this.#flowStarterInstances = Math.max(0, this.#flowStarterInstances - 1);
-		if (this.#flowStarterInstances === 0) this.#runningStarter = null;
+		if (this.#flowStarterInstances === 0) {
+			this.#runningStarter = null;
+			this.#runningHostFlow = false;
+		}
 	}
 
 	/**
