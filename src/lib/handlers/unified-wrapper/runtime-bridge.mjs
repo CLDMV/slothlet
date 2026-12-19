@@ -385,22 +385,16 @@ function runtimeTraps(contextManager, runtime) {
 			return Reflect.defineProperty(target, prop, descriptor);
 		},
 		// `self` keeps its prototype and stays extensible: it is shared, so neither change could be confined to
-		// one instance. The change is refused, after the rule for `self` as a whole has been applied. A kept `self`
-		// used where no call runs refuses as a definition there does: no instance is known there, so the instance's
-		// option cannot apply.
+		// one instance. The change is refused, after the rule for `self` as a whole has been applied.
 		setPrototypeOf() {
 			const ctx = current(null);
-			if (!ctx) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
-			selfChangeTarget(ctx, null);
+			if (ctx) selfChangeTarget(ctx, null);
 			return false;
 		},
 		preventExtensions() {
 			const ctx = current(null);
-			// A kept `self` used where no call runs closes nothing and answers as a definition there does. No instance is known
-			// there, so the instance's option cannot apply.
-			if (!ctx) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
-			selfChangeTarget(ctx, null);
-			if (Reflect.isExtensible(ctx.self)) refuseStructureClose(ctx.slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_SELF", "");
+			if (ctx) selfChangeTarget(ctx, null);
+			if (ctx && Reflect.isExtensible(ctx.self)) refuseStructureClose(ctx.slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_SELF", "");
 			return false;
 		},
 		set(_, prop, value) {

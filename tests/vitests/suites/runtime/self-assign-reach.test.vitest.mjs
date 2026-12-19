@@ -457,8 +457,8 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 			}).toEqual({
 				remove: "CONTEXT_NOT_ACTIVE_SELF",
 				define: "CONTEXT_NOT_ACTIVE_SELF",
-				setPrototypeOf: "CONTEXT_NOT_ACTIVE_SELF",
-				preventExtensions: "CONTEXT_NOT_ACTIVE_SELF"
+				setPrototypeOf: "TypeError",
+				preventExtensions: "TypeError"
 			});
 		});
 	});
