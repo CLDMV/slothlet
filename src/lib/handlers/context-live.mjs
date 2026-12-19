@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-17T22:11:54-08:00 (1797574314)
+ *	@Last modified time: 2026-12-19T07:38:50-08:00 (1797694730)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1650,11 +1650,15 @@ export class LiveContextManager {
 		}
 		// Code no suspended call accounts for is refused the same way, and says so: a node a module kept, which knows
 		// that module, answers for it (#661), where a tie between calls stays refused.
-		if (resolved === UNACCOUNTED) {
+		if (resolved === UNACCOUNTED || resolved?.orphan) {
 			// The store's resting flow can be a module's own: a call a run() or scope() it opened made, still suspended, leaves
 			// the next call the same code running, and that code is the flow's, not unaccounted (#1633).
+			// The definer answer for code no suspended call accounts for (#1455) is asked after this: a run a call opened
+			// rests as that call, so code that call was handed and that picks up in the run is held to it, and the record
+			// it carries keeps the chain a callback handed further down is told by (#1646).
 			if (this.#runsAsBaseline(store)) return this.#baselineIdentity(store);
-			return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true };
+			if (resolved === UNACCOUNTED)
+				return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true };
 		}
 		if (resolved) return this.#entryIdentity(resolved, read.capture);
 
