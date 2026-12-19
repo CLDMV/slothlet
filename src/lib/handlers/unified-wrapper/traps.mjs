@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-19T14:33:23-08:00 (1797719603)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2752,6 +2752,30 @@ export function TrapsLayer(Base) {
 							if (isCompositionLayer(wrapperInternal.impl) && layerForwards(wrapperInternal.impl, prop) && isClassInstance(proxied)) {
 								const cycle = nodeInCycle(wrapper, proxied);
 								if (cycle !== null) return cycle.___createProxy();
+							}
+							// A method of that instance its class gives it is a node of its own, as it is on a node with no layer:
+							// its calls run as the node's, so an instance it returns comes back as the node the method was read
+							// from (#1448), not the raw instance, while the method still runs on the instance itself.
+							if (
+								typeof proxied === "function" &&
+								isCompositionLayer(wrapperInternal.impl) &&
+								layerForwards(wrapperInternal.impl, prop) &&
+								layerMethodOriginal(proxied) !== undefined
+							) {
+								const underlying = layerUnderlying(wrapperInternal.impl);
+								// Only the module's own code: a method the instance inherits from the engine or from a class
+								// Node ships (an emitter's `listenerCount`) stays as the layer hands it, as before.
+								if (
+									isClassInstance(underlying) &&
+									!hasOwn(underlying, prop) &&
+									!inheritedEngineMember(underlying, prop, proxied) &&
+									memberHoldsCode(layerMethodOriginal(proxied), searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet))
+								) {
+									const held = inheritedMemberNode(wrapper, prop, proxied);
+									if (held !== undefined) return held;
+									const method = wrapper.___createChildWrapper(prop, proxied, null, wrapperInternal.deferChildAdopt);
+									if (method) return keepInheritedMemberNode(wrapper, prop, proxied, method);
+								}
 							}
 							// A layer hands a method of the value under it out bound to that value: the method is what decides, so
 							// a built-in's (a Map's `get`) is the language's, not the module's.

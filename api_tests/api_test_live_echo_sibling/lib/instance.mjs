@@ -7,21 +7,29 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T04:19:25-08:00 (1797423565)
+ *	@Last modified time: 2026-12-19T14:29:34-08:00 (1797719374)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview The class instance the fixture's module exports twice, with the members the echo rows read.
+ * @fileoverview The class the fixture's modules export instances of, with the members the echo rows read: `me` and
+ * `self()` answer `this`, `store` is the member a deny rule names, and `secret()` reads a private field.
  */
-class Box {
+export class Box {
+	#secret = 42;
 	constructor() {
 		this.store = 1;
 	}
 	get me() {
 		return this;
+	}
+	self() {
+		return this;
+	}
+	secret() {
+		return this.#secret;
 	}
 }
 
