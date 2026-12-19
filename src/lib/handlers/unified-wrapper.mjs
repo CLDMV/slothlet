@@ -1635,12 +1635,15 @@ class UnifiedWrapper extends TrapsLayer(
 			// A Proxy's keys are its traps' to answer (#1546): listing them here runs the module's own
 			// trap while the load composes, and the load fails with the trap's error. Adoption leaves a
 			// Proxy's members to its traps too (see ___adoptImplChildren), so there is nothing of it to
-			// enumerate for the log line; the enumeration is skipped for any Proxy impl, in both modes.
+			// enumerate for the log line. The skip is the framework's module-Proxy check, the predicate
+			// the wrapper's own code tells a module's Proxy by (see nodeHarborsCode): a raw
+			// `util.types.isProxy` answers false in a browser, which left the enumeration running the
+			// trap there with debug.wrapper on.
 			const logConstructorKeys =
 				(wrapperDebugEnabled || this.____config?.debug?.wrapper) &&
 				apiPath &&
 				(apiPath === "config" || StringMethods.startsWith(apiPath, "config.")) &&
-				!util.types.isProxy(initialImpl);
+				!isModuleProxy(initialImpl);
 			if (logConstructorKeys) {
 				const implKeys = Objects.keys(initialImpl || {});
 				this.____slothlet.debug("wrapper", {
