@@ -74,6 +74,7 @@ let trustedRootOwn,
 	RUNTIME_SELVES,
 	SELF_FRAMEWORK_ROOTS,
 	frameDefiner,
+	readAtLoadingTopLevel,
 	makerInstanceID,
 	readOnBehalf,
 	CROSSINGS,
@@ -425,6 +426,7 @@ function runtimeTraps(contextManager, runtime) {
 			const { ctx, resolved, read } = asDefiner(prop);
 			if (read) return read.value;
 			if (!ctx) {
+||||||| parent of 4e71f6ecd (fix(runtime): a file's top level is refused self on every load, reload included)
 				refuseUnknown(prop);
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
@@ -553,6 +555,7 @@ function runtimeTraps(contextManager, runtime) {
 		const resolved = {};
 		const ctx = current(resolved);
 		if (!ctx) {
+			if (readAtLoadingTopLevel()) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			const read = selfReadAsDefiner(objectSelf, "", loadingInstance(), null, use);
 			if (read) return read.value;
 			refuseUnknown("");
@@ -701,6 +704,7 @@ export function RuntimeBridgeLayer(Base) {
 					RUNTIME_SELVES = methods.views.RUNTIME_SELVES;
 					SELF_FRAMEWORK_ROOTS = methods.views.SELF_FRAMEWORK_ROOTS;
 					frameDefiner = methods.uw.frameDefiner;
+					readAtLoadingTopLevel = methods.uw.runtime_readAtLoadingTopLevel;
 					makerInstanceID = methods.nodes.makerInstanceID;
 					readOnBehalf = methods.read.onBehalf;
 					CROSSINGS = methods.membrane.CROSSINGS;

@@ -5197,7 +5197,6 @@ function createModuleLoad(slothlet, filePath, moduleID, reload = null) {
 		filePath,
 		moduleID: moduleID ?? null,
 		// The stamp this load's import was made under (a reload's), or null: tells two loads of one file apart.
-		reload: reload === null || reload === undefined ? null : String(reload),
 		// The context the instance runs in now: a reload moves it to a new ID once that ID's context is set up.
 		instanceID() {
 			const instance = ownerNow();
@@ -6795,6 +6794,23 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 		);
 	}
 	return null;
+}
+
+/**
+ * Whether the code running now is a file's own top level while the file loads (#1696): the innermost code that is not
+ * slothlet's or Node's is the copy of a file some running instance is loading (see {@link runtime_loadingFileRunning}).
+ * That code runs before the file's leaves exist, on a reload as on the first load, so it has no `self`, even where a
+ * node from an earlier load already stands at the file's path.
+ * @returns {boolean} True when it is.
+ * @internal
+ */
+function runtime_readAtLoadingTopLevel() {
+	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
+		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
+		if (!slothlet || !runtime_instanceRuns(slothlet) || slothlet.processors?.loader?.isLoading?.() !== true) continue;
+		if (runtime_loadingFileRunning(slothlet) !== null) return true;
+	}
+	return false;
 }
 
 /**
@@ -8725,6 +8741,7 @@ export function internals(consumer) {
 		runtime_orphanDefiner,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
+		runtime_readAtLoadingTopLevel,
 		setApiValueCheck,
 		setHandedOutCheck,
 		setHandedArguments,
