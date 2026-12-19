@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T03:04:54-08:00 (1797419094)
+ *	@Last modified time: 2026-12-18T23:28:38-08:00 (1797665318)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,6 +51,7 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+import { HOST_IN_RELOAD } from "#helpers/flow-stores";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/root");
@@ -409,7 +410,8 @@ const ROOT_DELETES = new WeakMap();
  * @private
  */
 function noteRootWrite(slothlet, api, prop, written) {
-	const own = slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
+	// A change the host makes while a full reload builds the new copy is the host's, not the build's, though the build is running.
+	const own = (slothlet.____buildDepth > 0 && slothlet[HOST_IN_RELOAD]?.() !== true) || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
 	if (!written) {
 		const keys = WeakMapMethods.get(ROOT_WRITES, api);
 		if (keys !== undefined) SetMethods.delete(keys, prop);
@@ -489,14 +491,17 @@ function rootWrites(api) {
  * `___runtimeWrites` in `unified-wrapper/materialize`), by the root's keys. A member written onto the root that holds
  * a node is kept as that member, not walked.
  * @param {object|Function|null} root - The tree's root.
- * @returns {{nodes: Map<string, object>, root: Array<Array<*>>}} The changes in the root's nodes, by key, and the
- *   members written onto or deleted from the root itself.
+ * @param {boolean} [rootOnly] - Read only the members written onto and deleted from the root itself, not the nodes below.
+ * @returns {{nodes: Map<string, object>, held: Map<string, PropertyDescriptor|undefined>, root: Array<Array<*>>}} The changes in
+ *   the root's nodes, by key, what the root held at each of those keys, and the members written onto or deleted from the
+ *   root itself.
  * @internal
  */
-function treeWrites(root) {
+function treeWrites(root, rootOnly = false) {
 	const nodes = new Map();
-	const writes = { nodes, root: rootWrites(root) };
-	if (root === null || root === undefined) return writes;
+	const held = new Map();
+	const writes = { nodes, held, root: rootWrites(root) };
+	if (root === null || root === undefined || rootOnly) return writes;
 	for (let index = 0, keys = Objects.keys(root); index < keys.length; index++) {
 		const key = keys[index];
 		if (key === "slothlet" || key === "shutdown" || key === "destroy") continue;
@@ -509,7 +514,10 @@ function treeWrites(root) {
 		const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 		if (wrapper === null || wrapper.____slothletInternal?.userAssigned === true) continue;
 		const below = wrapper.___runtimeWrites?.() ?? null;
-		if (below !== null) MapMethods.set(nodes, key, below);
+		if (below === null) continue;
+		MapMethods.set(nodes, key, below);
+		// What the root held at the key when the changes were read, for a reload to tell a node it replaced from the one they were made on.
+		MapMethods.set(held, key, Reflect.getOwnPropertyDescriptor(root, key));
 	}
 	return writes;
 }
