@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:35:41-08:00 (1797705341)
+ *	@Last modified time: 2026-12-19T12:30:17-08:00 (1797712217)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,8 +19,10 @@
  * or an allow rule on that path, refused under a deny rule on it, and not reached by a rule on the file's leaves alone.
  * The same holds on both runtimes, eager and lazy, for a call into a leaf of another module and of the file's own
  * module, and for a call made after a top-level `await`. A package's code, a host file's or a lib file's between the
- * file's code and the call acts for the file's code (past 1024 frames of it the call is refused); code the top level
- * hands a leaf runs under that leaf's call as well, and a leaf's own function it hands over is checked for its path.
+ * file's code and the call acts for the file's code, after an `await` in it too (past 1024 frames of it the call is
+ * refused); a leaf it calls runs as itself, a leaf the host added included, and so does a lib file's function a leaf
+ * runs. Code the top level hands a leaf runs under that leaf's call as well, and a leaf's own function or an api node
+ * it hands over is checked for its path. Another instance's copy of the file is never decided as this instance's load.
  *
  * @description
  * Fixture (written at run time): the base holds `secret.mjs` (`get()` returns "S"). A module mounted at `mnt` holds
@@ -35,6 +37,8 @@
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 
@@ -86,6 +90,52 @@ function ruleSets(target, value) {
 		{ name: "a deny rule on its leaves alone", rules: [{ caller: "mnt.q.w.*", target, effect: "deny" }], expected: value }
 	];
 }
+
+/**
+ * The lib-file cases, run in a Node process of their own: for each rule set, a leaf `bx.x` and the file both import
+ * `lib/shared.mjs`, whose `h()` calls `secret.get` through the host's api; the file's top level calls `bx.x()`, then
+ * `h()`, and logs each answer (or the error's code and the caller it names).
+ * @type {string}
+ */
+const LIB_CHILD = [
+	`import path from "node:path";`,
+	`import { mkdirSync, rmSync, writeFileSync } from "node:fs";`,
+	`import slothlet from "@cldmv/slothlet";`,
+	`const [root, runtime, mode, sets] = JSON.parse(process.argv[process.argv.length - 1]);`,
+	`const named = "const named = (error) => \`\${error?.code ?? String(error)}:\${/caller '([^']*)'/.exec(String(error?.message))?.[1] ?? null}\`;";`,
+	`const result = [];`,
+	`for (const rules of sets) {`,
+	`\trmSync(root, { recursive: true, force: true });`,
+	`\tfor (const folder of ["api", "lib", "mnt/q"]) mkdirSync(path.join(root, folder), { recursive: true });`,
+	`\twriteFileSync(path.join(root, "api", "secret.mjs"), 'export function get() {\\n\\treturn "S";\\n}\\n');`,
+	`\twriteFileSync(path.join(root, "lib", "shared.mjs"), "export function h() {\\n\\treturn globalThis.__libHost.secret.get();\\n}\\n");`,
+	`\twriteFileSync(path.join(root, "api", "bx.mjs"), 'import { h } from "../lib/shared.mjs";\\nexport function x() {\\n\\treturn h();\\n}\\n');`,
+	`\twriteFileSync(`,
+	`\t\tpath.join(root, "mnt", "q", "w.mjs"),`,
+	`\t\t[`,
+	`\t\t\t'import { h } from "../../lib/shared.mjs";',`,
+	`\t\t\tnamed,`,
+	`\t\t\t"try {\\n\\tglobalThis.__libLog.push(await globalThis.__libHost.bx.x());\\n} catch (error) {\\n\\tglobalThis.__libLog.push(named(error));\\n}",`,
+	`\t\t\t"try {\\n\\tglobalThis.__libLog.push(await h());\\n} catch (error) {\\n\\tglobalThis.__libLog.push(named(error));\\n}",`,
+	`\t\t\t"export function f() {\\n\\treturn true;\\n}",`,
+	`\t\t\t""`,
+	`\t\t].join("\\n")`,
+	`\t);`,
+	`\tglobalThis.__libLog = [];`,
+	`\tconst api = await slothlet({ base: path.join(root, "api"), runtime, mode, silent: true, permissions: { mode: "on", rules } });`,
+	`\tglobalThis.__libHost = api;`,
+	`\ttry {`,
+	`\t\tawait api.slothlet.api.add("mnt", path.join(root, "mnt"), { id: "mnt-mod" });`,
+	`\t\tawait api.mnt.q.w.f();`,
+	`\t} finally {`,
+	`\t\tawait api.slothlet.shutdown();`,
+	`\t}`,
+	`\tresult.push(globalThis.__libLog);`,
+	`}`,
+	`rmSync(root, { recursive: true, force: true });`,
+	`process.stdout.write("RESULT " + JSON.stringify(result) + "\\n");`,
+	``
+].join("\n");
 
 const rows = [];
 for (const runtime of ["async", "live"]) {
@@ -181,6 +231,10 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 				`export function relay() {`,
 				`\treturn ${call};`,
 				`}`,
+				`export async function later() {`,
+				`\tawait null;`,
+				`\treturn ${call};`,
+				`}`,
 				`export function deep(depth) {`,
 				`\treturn depth > 0 ? deep(depth - 1) : ${call};`,
 				`}`,
@@ -197,31 +251,82 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 					JSON.stringify({ name, version: "1.0.0", type: "module", exports: "./index.mjs" })
 				);
 			}
-			writeFileSync(path.join(ROOT, "node_modules", "rvpkg", "index.mjs"), `export function relay() {\n\treturn ${call};\n}\n`);
+			writeFileSync(
+				path.join(ROOT, "node_modules", "rvpkg", "index.mjs"),
+				`export function relay() {\n\treturn ${call};\n}\nexport async function later() {\n\tawait null;\n\treturn ${call};\n}\n`
+			);
 			writeFileSync(
 				path.join(ROOT, "node_modules", "rvpkg2", "index.mjs"),
-				`import { relay as inner } from "rvpkg";\nexport function relay() {\n\treturn inner();\n}\n`
+				[
+					`import { relay as inner, later as innerLater } from "rvpkg";`,
+					`export function relay() {`,
+					`\treturn inner();`,
+					`}`,
+					`export async function later() {`,
+					`\tawait null;`,
+					`\treturn await innerLater();`,
+					`}`,
+					``
+				].join("\n")
 			);
 			globalThis[RELAY] = await import(pathToFileURL(path.join(ROOT, "host", "relay.mjs")).href);
 		}
 
 		const routes = [
-			{ name: "a host file", head: [], call: `globalThis.${RELAY}.relay()` },
-			{ name: "a lib file it imports", head: [`import { relay } from "../../lib/relay.mjs";`], call: `relay()` },
-			{ name: "a package", head: [`import { relay } from "rvpkg";`], call: `relay()` },
-			{ name: "two packages", head: [`import { relay } from "rvpkg2";`], call: `relay()` }
+			{ name: "a host file", head: [], call: `globalThis.${RELAY}.relay()`, later: `globalThis.${RELAY}.later()` },
+			{ name: "a lib file it imports", head: [`import { relay, later } from "../../lib/relay.mjs";`], call: `relay()`, later: `later()` },
+			{ name: "a package", head: [`import { relay, later } from "rvpkg";`], call: `relay()`, later: `later()` },
+			{ name: "two packages", head: [`import { relay, later } from "rvpkg2";`], call: `relay()`, later: `later()` }
 		];
 		const sets = [
 			{ name: "no rule", rules: [], expected: "S" },
 			{ name: "a deny rule on mnt.**", rules: [{ caller: "mnt.**", target: "secret.**", effect: "deny" }], expected: DENIED }
 		];
-		describe.each(routes)("$name", ({ head, call }) => {
+		describe.each(routes)("$name", ({ head, call, later }) => {
 			it.each(sets)("is decided as the file's module path, $name", async ({ rules, expected }) => {
 				await writeRelays();
 				await build([...head, topLevel([`answer = await ${call};`])].join("\n"), rules);
 				expect(await api.mnt.q.w.f()).toBe(true);
 				expect(globalThis[LOG]).toEqual([expected]);
 			});
+
+			// The code resumed past an `await` in the package's (or host file's) function is still the file's call: the
+			// file's top level is the code waiting on it.
+			it.each(sets)("is decided as the file's module path when that code awaits first, $name", async ({ rules, expected }) => {
+				await writeRelays();
+				await build([...head, topLevel([`answer = await ${later};`])].join("\n"), rules);
+				expect(await api.mnt.q.w.f()).toBe(true);
+				expect(globalThis[LOG]).toEqual([expected]);
+			});
+		});
+
+		it.each(sets)("a leaf the host added as an object runs as itself, $name", async ({ rules }) => {
+			await writeRelays();
+			writeFileSync(FILE, topLevel([`answer = await globalThis.${HOST}.hrec.apply();`]));
+			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", rules } });
+			globalThis[HOST] = api;
+			await api.slothlet.api.add("hrec", { apply: () => globalThis[HOST].secret.get() });
+			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG]).toEqual(["S"]);
+		});
+
+		// The package's file is a CommonJS one, loaded by Node's own `require` as the host's code loads an installed package.
+		it.each(sets)("a leaf the host added whose function is a package's runs as itself, $name", async ({ rules }) => {
+			await writeRelays();
+			mkdirSync(path.join(ROOT, "node_modules", "rvcjs"), { recursive: true });
+			writeFileSync(
+				path.join(ROOT, "node_modules", "rvcjs", "index.js"),
+				`exports.relay = function relay() {\n\treturn globalThis.${HOST}.secret.get();\n};\n`
+			);
+			const { relay } = createRequire(import.meta.url)(path.join(ROOT, "node_modules", "rvcjs", "index.js"));
+			writeFileSync(FILE, topLevel([`answer = await globalThis.${HOST}.pkrec.relay();`]));
+			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", rules } });
+			globalThis[HOST] = api;
+			await api.slothlet.api.add("pkrec", { relay });
+			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG]).toEqual(["S"]);
 		});
 
 		it("is refused past 1024 frames of such code, whatever the rules", async () => {
@@ -273,5 +378,104 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 			expect(await api.mnt.q.w.f()).toBe(true);
 			expect(globalThis[LOG]).toEqual([DENIED]);
 		});
+
+		// A leaf that reads `self.holder.get` and hands it to `relay2.run` is held to `holder.get` for it; the file is held
+		// to it the same way for the node it reads through the host's api and hands over.
+		it.each([
+			{ name: "no rule", rules: [], expected: "H" },
+			{ name: "a deny rule on mnt.**", rules: [{ caller: "mnt.**", target: "holder.**", effect: "deny" }], expected: DENIED }
+		])("an api node handed over is checked for the file's module path, $name", async ({ rules, expected }) => {
+			writeFileSync(path.join(BASE, "holder.mjs"), `export function get() {\n\treturn "H";\n}\n`);
+			await build(topLevel([`answer = await globalThis.${HOST}.relay2.run(globalThis.${HOST}.holder.get);`]), rules);
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG]).toEqual([expected]);
+		});
+	});
+
+	// Vitest's module runner loads files past the hooks that keep slothlet's record of which api files import a lib file,
+	// so these cases run in a Node process of their own, where the record is kept as in any host.
+	describe("through a lib file a leaf imports as well", () => {
+		// First the file's call into the leaf, which runs the lib file's function as the leaf; then the file's own call
+		// into the lib file's function, which is the file's.
+		it("its function runs as whoever called it", () => {
+			const sets = [
+				{ rules: [], expected: ["S", "S"] },
+				{ rules: [{ caller: "mnt.**", target: "secret.**", effect: "deny" }], expected: ["S", DENIED] },
+				{ rules: [{ caller: "bx.**", target: "secret.**", effect: "deny" }], expected: ["PERMISSION_DENIED:bx.x", "S"] }
+			];
+			const root = path.join(ROOT, `lib-${runtime}-${mode}`);
+			const child = spawnSync(
+				process.execPath,
+				[
+					"--conditions=slothlet-dev",
+					"--input-type=module",
+					"-e",
+					LIB_CHILD,
+					JSON.stringify([root, runtime, mode, sets.map((set) => set.rules)])
+				],
+				{ cwd: process.cwd(), encoding: "utf8", timeout: 120000 }
+			);
+			const line = String(child.stdout)
+				.split("\n")
+				.find((text) => text.startsWith("RESULT "));
+			if (!line) throw new Error(`no result: ${child.stderr}`);
+			expect(JSON.parse(line.slice("RESULT ".length))).toEqual(sets.map((set) => set.expected));
+		});
+	});
+
+	// Another instance loads its own copy of the file, with the same module id, while this instance's load of it waits:
+	// that copy's call into this instance's api is not this instance's load, and this instance's rule on the file's
+	// module path does not decide it.
+	it("another instance's copy of the file is not decided as this instance's load", async () => {
+		writeFileSync(
+			FILE,
+			[
+				`if (!globalThis.${HELD}) {`,
+				`\tglobalThis.${HELD} = true;`,
+				`\tglobalThis.${RELAY}.parked();`,
+				`\tawait globalThis.${RELAY}.gate;`,
+				`} else {`,
+				`\ttry {`,
+				`\t\tglobalThis.${LOG}.push(await globalThis.${HOST}.secret.get());`,
+				`\t} catch (error) {`,
+				`\t\tglobalThis.${LOG}.push(\`\${error.code}:\${/caller '([^']*)'/.exec(String(error?.message))?.[1] ?? null}\`);`,
+				`\t}`,
+				`}`,
+				`export function f() {`,
+				`\treturn true;`,
+				`}`,
+				``
+			].join("\n")
+		);
+		let open;
+		let parked;
+		const waiting = new Promise((resolve) => (parked = resolve));
+		globalThis[RELAY] = { parked, gate: new Promise((resolve) => (open = resolve)) };
+		api = await slothlet({
+			base: BASE,
+			runtime,
+			mode,
+			silent: true,
+			permissions: { mode: "on", rules: [{ caller: "mnt.**", target: "secret.**", effect: "deny" }] }
+		});
+		globalThis[HOST] = api;
+		const other = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", rules: [] } });
+		try {
+			let first;
+			if (mode === "eager") first = api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			else {
+				await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+				first = api.mnt.q.w.f();
+			}
+			await waiting;
+			await other.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			expect(await other.mnt.q.w.f()).toBe(true);
+			open();
+			await first;
+		} finally {
+			open();
+			await other.slothlet.shutdown();
+		}
+		expect(globalThis[LOG]).toEqual(["S"]);
 	});
 });

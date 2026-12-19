@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T11:39:06-08:00 (1797709146)
+ *	@Last modified time: 2026-12-19T12:24:54-08:00 (1797711894)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5693,13 +5693,19 @@ function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers
 
 /**
  * The load of an instance's file a frame's code is the top level of (see {@link runtime_loadingFileRunning}), or null.
+ * Another instance's copy of a file is never this instance's load, whatever module id it carries.
  * @param {object} slothlet - The instance.
  * @param {object} loader - The instance's loader.
  * @param {{path: string, line: string, hash?: string|null, key?: string|null}} frame - The frame.
+ * @param {boolean} [helperTopLevelOnly=false] - Count a helper file's frame only while it runs the helper's own top
+ *   level (see {@link runtime_frameIsFileLevel}), not a function of the helper's.
  * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
  * @private
  */
-function runtime_frameLoad(slothlet, loader, frame) {
+function runtime_frameLoad(slothlet, loader, frame, helperTopLevelOnly = false) {
+	const tag = runtime_frameInstanceTag(frame.line);
+	// Another instance's copy of the file, which may carry the same module id: never this instance's load.
+	if (tag !== null && tag !== slothlet.instanceID) return null;
 	const mount = runtime_frameModuleTag(frame.line);
 	// A CommonJS frame carries no stamp in its location: its script, sealed for its load, tells the copy.
 	let scriptStamp;
@@ -5707,10 +5713,26 @@ function runtime_frameLoad(slothlet, loader, frame) {
 		const script = loadedScriptLookup(frame.key, frame.hash);
 		if (script.has && !script.helper) scriptStamp = script.stamp ?? null;
 	}
-	return (
-		loader.loadingFile(frame.path, mount, frame.line, scriptStamp) ??
-		(runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path) : null)
-	);
+	const load = loader.loadingFile(frame.path, mount, frame.line, scriptStamp);
+	if (load !== null || tag === null) return load;
+	// A helper's function, run by whoever called it, is not its file evaluating (see runtime_frameIsFileLevel).
+	if (helperTopLevelOnly && runtime_frameIsFileLevel(frame) === false) return null;
+	return runtime_loadingHelper(slothlet, frame.path);
+}
+
+/**
+ * Whether a frame runs its file's own top-level code rather than a function of the file's: V8 names no function for
+ * a module's top level, and puts its enclosing position at the start of the file, on its first line (column 1, or no
+ * column where a module runner compiled the file inside a function of its own). Null when the frame carries no
+ * enclosing position (a stack read as text), and it cannot be told.
+ * @param {{head: string, enclosingLine?: number|null, enclosingColumn?: number|null}} frame - The frame.
+ * @returns {boolean|null} Whether it does, or null.
+ * @private
+ */
+function runtime_frameIsFileLevel(frame) {
+	if (!frame.enclosingLine) return null;
+	if (RegExpMethods.exec(/^at (?:async )?$/, frame.head) === null) return false;
+	return frame.enclosingLine === 1 && (!frame.enclosingColumn || frame.enclosingColumn === 1);
 }
 
 /**
@@ -5725,28 +5747,34 @@ const UNKNOWN_LOAD = Objects.freeze({ path: null, moduleID: null, paths: null })
  * The load of an instance's file whose own top-level code makes the access running now (#1716): as
  * {@link runtime_loadingFileRunning} reads it, except that a package's code, a host file's or a helper file's between
  * that code and the access acts for the code that called it, as it does for code a file starts while it loads (see
- * {@link runtime_topLevelRunning}): the file's own code calling a package is the file's. The walk passes such frames,
- * up to 1024 frames read; past them nothing says whose access it is, and a load whose paths are not known is answered.
- * Code of a leaf's file, or another instance's file, stops the walk: that code is not the file's top level.
+ * {@link runtime_topLevelRunning}): the file's own code calling a package is the file's, and so is a package's code
+ * resumed past an `await` the file's code is waiting on. The walk passes such frames, up to 1024 frames read; past them
+ * nothing says whose access it is, and a load whose paths are not known is answered. Code of a leaf's file, or another
+ * instance's file, stops the walk, and so does a call slothlet entered (a leaf the host added, whose function may be a
+ * package's): that code is not the file's top level. A helper file's function is code acting for its caller; only its
+ * own top level, as it first evaluates, runs as the files importing it. The load is marked `fileLevel` when the frame
+ * found runs the file's own top-level code, which no call it was handed to is running.
  * @param {object} slothlet - The instance.
- * @returns {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @returns {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null, fileLevel?: true}|null} The
+ *   load, or null.
  * @internal
  */
 function runtime_loadingFileCalling(slothlet) {
 	const loader = slothlet?.processors?.loader;
 	if (typeof loader?.loadingFile !== "function") return null;
 	const decide = (frames) => {
-		// Whether a package's or a host file's frame was passed.
-		let passed = false;
 		for (const frame of framesOf(frames)) {
-			if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
+			if (isFrameworkPath(frame.path)) {
+				// A call slothlet entered is running: the code above it is that call's, not the file's top level.
+				if (frame.enter) return null;
+				continue;
+			}
+			if (StringMethods.startsWith(frame.path, "node:")) continue;
 			if (frame.evaluated || isForeignScript(frame)) return null;
-			// A frame the engine shows for a function waiting past an `await` is not the caller of the code above it.
-			if (passed && frame.async) return null;
-			const load = runtime_frameLoad(slothlet, loader, frame);
-			if (load !== null) return load;
+			const load = runtime_frameLoad(slothlet, loader, frame, true);
+			// The file's own top level made the access: no call it was handed to is running it.
+			if (load !== null) return runtime_frameIsFileLevel(frame) === true ? { ...load, fileLevel: true } : load;
 			if (!runtime_actsForCaller(slothlet, frame)) return null;
-			passed = true;
 		}
 		return frames.truncated ? undefined : null;
 	};

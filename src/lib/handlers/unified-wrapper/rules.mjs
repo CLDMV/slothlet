@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:41-08:00 (1797702821)
+ *	@Last modified time: 2026-12-19T12:24:59-08:00 (1797711899)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1929,8 +1929,8 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
  * Enforce a call made by a file's own top-level code as the file loads (#1716): every path the file's top level can
  * run as has to be allowed (the file's own path, and its folder's for the only file of a folder that can still take it);
  * a load whose paths are not known is refused. As for any caller (#597), a leaf's own function the call is handed is
- * checked for those paths as though the file called it, and code the file handed a leaf runs under that leaf's call:
- * the leaf, and every call of its ceiling, has to allow the access too.
+ * checked for those paths as though the file called it, and so is an api node it hands over as an argument; code the
+ * file handed a leaf runs under that leaf's call: the leaf, and every call of its ceiling, has to allow the access too.
  *
  * @param {object} wrapper - The target UnifiedWrapper being called or constructed.
  * @param {object} permissionManager - The instance's PermissionManager.
@@ -1968,10 +1968,35 @@ function enforceLoadCall(wrapper, permissionManager, load, decision, targetPath,
 				enforceCallAs(leaf, permissionManager, ceilings[i], leafPath, runtimeContext, leafMeta, false);
 		}
 	}
+	// An api node handed over as an argument is code the file hands down: the file has to be allowed to call it, as a
+	// leaf that read it through `self` and handed it on is held to it when it runs (#1716).
+	const count = callArgs?.length ?? 0;
+	for (let a = 0; a < count; a++) {
+		const node = handedApiNode(callArgs[a], wrapper.____slothlet);
+		if (node === null) continue;
+		const nodePath = String(node.____slothletInternal.apiPath ?? "");
+		const nodeMeta = { args: [], target: nodePath };
+		for (let i = 0; i < paths.length; i++) check(paths[i], nodePath, node.____slothletInternal.filePath ?? null, nodeMeta);
+	}
 	const targetFilePath = wrapper.____slothletInternal.filePath ?? null;
 	for (let i = 0; i < paths.length; i++) check(paths[i], targetPath, targetFilePath, callMeta);
 	for (let i = 0; i < ceilings.length; i++)
 		enforceCallAs(wrapper, permissionManager, ceilings[i], targetPath, runtimeContext, callMeta, false);
+}
+
+/**
+ * The api node of an instance's an argument is, when it is a callable node read out of the api (see
+ * {@link enforceLoadCall}), or null.
+ * @param {*} value - The argument.
+ * @param {object} slothlet - The instance.
+ * @returns {object|null} The node's wrapper, or null.
+ * @private
+ */
+function handedApiNode(value, slothlet) {
+	if (typeof value !== "function") return null;
+	const node = resolveWrapper(value);
+	if (node === null || node.____slothlet !== slothlet || !WeakSetMethods.has(trustedRootOwn.genuineWrappers, node)) return null;
+	return node;
 }
 
 /**
@@ -1985,6 +2010,8 @@ function enforceLoadCall(wrapper, permissionManager, load, decision, targetPath,
  * @private
  */
 function loadCallCeilings(load, decision) {
+	// The file's own top-level code runs inside no call it was handed to, whatever caller the flow names for it.
+	if (load.fileLevel === true) return [];
 	let named = [];
 	if (decision.verdict === "enforce") named = concatLists([decision.callerWrapper], decision.ceilings ?? []);
 	else if (decision.identity?.unaccounted && decision.identity.inCallOf) named = [decision.identity.inCallOf];
