@@ -81,6 +81,7 @@ const bindHere = (instanceID, assign) => bindInstanceSelf(import.meta.url, insta
 const {
 	objectSelf,
 	callableSelf,
+	makeCallable,
 	context: contextProxy
 } = runtimeTraps(asyncRuntime, {
 	current: () => {
@@ -189,9 +190,14 @@ for (let ofIndex = 0, ofList = [objectSelf, callableSelf, context]; ofIndex < of
 	markSlothletProxy(proxy);
 }
 // Each instance's files get the form of `self` its api root takes (#803).
-registerSelfForms(import.meta.url, ownNamespace, { object: objectSelf, callable: callableSelf }, (form) => {
-	self = form;
-});
+registerSelfForms(
+	import.meta.url,
+	ownNamespace,
+	{ object: objectSelf, callable: callableSelf, makeCallable: () => markSlothletProxy(makeCallable()) },
+	(form) => {
+		self = form;
+	}
+);
 
 // One runtime per process: a second loader asked for this file is given this module (#760).
 registerOwnModule(import.meta.url, ownNamespace);

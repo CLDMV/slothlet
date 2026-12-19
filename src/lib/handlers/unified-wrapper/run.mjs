@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:21:06-08:00 (1797664866)
+ *	@Last modified time: 2026-12-19T09:58:00-08:00 (1797703080)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3826,12 +3826,13 @@ function runViewShell(shell, parentSelf) {
  * over a stand-in reads that member through its own views once the node has loaded, so a getter on the path runs once
  * (see `makeRunSelf` in `handlers/unified-wrapper/run`). A change queued through a stand-in that the node refused fails it, as
  * awaiting the stand-in does.
- * @param {object} standIn - The stand-in.
+ * @param {object} standIn - The stand-in, or a view of it a reader was handed (a run view has been unwrapped by the caller;
+ *   `self`'s and a captured view stand for the node through their own registries, which {@link nodeWrapperOf} reads).
  * @returns {Promise<void>} Settles once the node has loaded.
  * @internal
  */
 async function loadStandIn(standIn) {
-	const wrapper = resolveWrapper(standIn);
+	const wrapper = nodeWrapperOf(standIn);
 	if (wrapper === null) return;
 	if (!wrapper.____slothletInternal.state.materialized) await wrapper.___materialize();
 	const refused = takeRefusedChange(wrapper, WeakMapMethods.get(WAITING_CHAINS, standIn) ?? []);
@@ -5237,10 +5238,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const inheritedRead = (prop, from, receiver) => {
 			const instance = privateCallReceiverOf(receiver);
-			const got = from === null ? undefined : Reflect.get(from, prop, instance === null ? receiver : instance);
-			const value = instance !== null && got === instance ? receiver : got;
+			const thisArg = instance === null ? receiver : instance;
+			const got = from === null ? undefined : Reflect.get(from, prop, thisArg);
+			const value = got === thisArg ? receiver : got;
 			const gate = typeof prop === "string" ? nodeWrapperOf(real) : null;
 			if (gate) enforceRead(gate, prop, value);
+			// A getter that answers its own receiver hands back the receiver, as plain JS does, never this run's view of it: a run
+			// opened in this one reads through this view with the instance as the receiver, and answers its own view for it.
+			if (got === thisArg && value !== null && typeof value === "object" && !isApiNode(value)) return value;
 			if (value !== null && typeof value === "object" && !isApiNode(value)) return handOutRaw(snap, value);
 			return handOut(prop, value, local);
 		};
