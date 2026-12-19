@@ -2766,6 +2766,30 @@ export function TrapsLayer(Base) {
 								const cycle = nodeInCycle(wrapper, proxied);
 								if (cycle !== null) return cycle.___createProxy();
 							}
+							// A method of that instance its class gives it is a node of its own, as it is on a node with no layer:
+							// its calls run as the node's, so an instance it returns comes back as the node the method was read
+							// from (#1448), not the raw instance, while the method still runs on the instance itself.
+							if (
+								typeof proxied === "function" &&
+								isCompositionLayer(wrapperInternal.impl) &&
+								layerForwards(wrapperInternal.impl, prop) &&
+								layerMethodOriginal(proxied) !== undefined
+							) {
+								const underlying = layerUnderlying(wrapperInternal.impl);
+								// Only the module's own code: a method the instance inherits from the engine or from a class
+								// Node ships (an emitter's `listenerCount`) stays as the layer hands it, as before.
+								if (
+									isClassInstance(underlying) &&
+									!hasOwn(underlying, prop) &&
+									!inheritedEngineMember(underlying, prop, proxied) &&
+									memberHoldsCode(layerMethodOriginal(proxied), searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet))
+								) {
+									const held = inheritedMemberNode(wrapper, prop, proxied);
+									if (held !== undefined) return held;
+									const method = wrapper.___createChildWrapper(prop, proxied, null, wrapperInternal.deferChildAdopt);
+									if (method) return keepInheritedMemberNode(wrapper, prop, proxied, method);
+								}
+							}
 							// A layer hands a method of the value under it out bound to that value: the method is what decides, so
 							// a built-in's (a Map's `get`) is the language's, not the module's.
 							enforceCodeMember(wrapper, layerMethodOriginal(proxied) ?? proxied, kept);
