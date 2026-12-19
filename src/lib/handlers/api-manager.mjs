@@ -7203,6 +7203,12 @@ export class ApiManager extends ComponentBase {
 					}
 					if (entry.op === "define") {
 						const descriptor = { __proto__: null, ...entry.descriptor };
+						// A definition that changed attributes only leaves the member the tree holds as it is.
+						if (entry.attributesOnly === true) {
+							delete descriptor.value;
+							delete descriptor.get;
+							delete descriptor.set;
+						}
 						if ("value" in descriptor) descriptor.value = value = carried(descriptor.value);
 						Reflect.defineProperty(parent, key, descriptor);
 						return;

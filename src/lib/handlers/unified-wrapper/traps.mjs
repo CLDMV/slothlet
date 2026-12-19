@@ -5460,17 +5460,54 @@ export function TrapsLayer(Base) {
 							const bindsTarget = definitionBindsTarget(target, wrapper, prop, descriptor);
 							// A partial definition binding the shell (`{ configurable: false }`) keeps the member as it is: the shell
 							// takes the rest of its descriptor from the member, its value as the node holds it (#603 review).
-							let shellDescriptor = descriptor;
-							if (bindsTarget && !hasOwn(target, prop) && !("get" in descriptor) && !("set" in descriptor)) {
+							// The shell takes the accessor's functions as the caller wrote them: the engine checks the definition against the
+							// target, and a half the caller names must be the one the target holds.
+							let shellDescriptor = "get" in raw || "set" in raw ? raw : descriptor;
+							if (bindsTarget && !hasOwn(target, prop)) {
 								const member = getOwnPropertyDescriptorTrap(target, prop, false);
-								if (member && "value" in member) {
+								// The shell takes the functions as the caller wrote them: the engine checks the definition against the target,
+								// and a half the caller names must be the one the target holds.
+								const asAccessor = "get" in raw || "set" in raw;
+								const asData = "value" in raw || "writable" in raw;
+								if (member && "value" in member && !asAccessor) {
 									shellDescriptor = {
 										__proto__: null,
 										value: shellValue(wrapper, prop),
 										writable: true,
 										enumerable: member.enumerable,
 										configurable: member.configurable,
-										...descriptor
+										...raw
+									};
+								} else if (member && "value" in member) {
+									// A data member made an accessor keeps its enumerable and configurable, and no half the definition leaves out.
+									shellDescriptor = {
+										__proto__: null,
+										get: undefined,
+										set: undefined,
+										enumerable: member.enumerable,
+										configurable: member.configurable,
+										...raw
+									};
+								} else if (member && !asData) {
+									// An accessor as the node holds it keeps the halves and the enumerability the definition leaves out
+									// (#1379): the halves it names are the caller's, the rest come from the member.
+									shellDescriptor = {
+										__proto__: null,
+										get: member.get,
+										set: member.set,
+										enumerable: member.enumerable,
+										configurable: member.configurable,
+										...raw
+									};
+								} else if (member && !asAccessor) {
+									// An accessor made data keeps its enumerable and configurable, and is read-only unless it says otherwise.
+									shellDescriptor = {
+										__proto__: null,
+										value: undefined,
+										writable: false,
+										enumerable: member.enumerable,
+										configurable: member.configurable,
+										...raw
 									};
 								}
 							}
