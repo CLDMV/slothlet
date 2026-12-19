@@ -116,6 +116,7 @@ module.exports = {
 `;
 
 
+
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(ROOT, "win", "d2"), { recursive: true });
@@ -179,10 +180,17 @@ describe("a function held from before a reload while the reload's top level wait
 				const held = api.w.d2.w.f;
 				expect(await held()).toBe(REFUSED);
 				const reload = api.slothlet.api.reload("w.d2");
+				// A lazy tree evaluates the file on the first read after the reload, not during it.
+				let read = null;
+				if (entry.mode === "lazy") {
+					await reload;
+					read = api.w.d2.w.g();
+				}
 				await gate.arrived;
 				const during = held();
 				gate.open();
 				await reload;
+				await read;
 				expect(await during).toBe(REFUSED);
 				expect(await api.w.d2.w.g()).toBe(2);
 				expect(await held()).toBe(REFUSED);
