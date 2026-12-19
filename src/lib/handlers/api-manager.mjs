@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:00:47-08:00 (1797717647)
+ *	@Last modified time: 2026-12-19T15:18:52-08:00 (1797722332)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -276,6 +276,21 @@ const MOUNTED_BY = Symbol("mountedBy");
  * @private
  */
 const ADD_PLACED_KEYS = Symbol("addPlacedKeys");
+
+/**
+ * Whether an `api.add`'s history record places the api root's member at `key`, or a path below it (see
+ * ApiManager#holdsAddMount).
+ * @param {object} entry - The add's history record.
+ * @param {string} key - The root member's key.
+ * @returns {boolean} Whether it does.
+ * @private
+ */
+function addPlaces(entry, key) {
+	const apiPath = String(entry.apiPath);
+	if (apiPath === key || StringMethods.startsWith(apiPath, `${key}.`)) return true;
+	const placedKeys = entry[ADD_PLACED_KEYS];
+	return placedKeys !== undefined && ArrayMethods.includes(placedKeys, key);
+}
 
 /**
  * One change a full-isolation run's `self` kept before the run had a tree of its own (see `makeRunSelf` in
@@ -1031,22 +1046,40 @@ export class ApiManager extends ComponentBase {
 	 * Whether the api root's member at `key` is a path an add placed, or holds one below it: a delete of that key takes
 	 * the module's value off the api while the module stays registered (#1720). An add places the path it is recorded at
 	 * and, for an add whose members land elsewhere, the root keys it placed them under: each key an add at the root put
-	 * on the root, and a versioned add's version tag. A member the host or module code put on the root at runtime is no
-	 * add's, whatever it holds (an alias of an added node) and whoever made it (an added module's own code).
+	 * on the root (as its last load placed them, a reload's included), and a versioned add's version tag. A member the
+	 * host or module code put on the root at runtime is no add's, whatever it holds (an alias of an added node) and
+	 * whoever made it (an added module's own code).
 	 * @param {string} key - The root member's key.
+	 * @param {string|null} [holder] - When the key was written at runtime: the module of the node it holds now (`null`
+	 *   for a value no module's node holds). Only an add of that module still holds the key then; the add whose node the
+	 *   write replaced holds nothing there.
 	 * @returns {boolean} Whether an add placed it, or a path below it.
 	 * @internal
 	 */
-	holdsAddMount(key) {
-		const below = `${key}.`;
+	holdsAddMount(key, holder) {
 		for (let ofIndex = 0, ofList = this._historyState().addHistory; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			const apiPath = String(entry.apiPath);
-			if (apiPath === key || StringMethods.startsWith(apiPath, below)) return true;
-			const placedKeys = entry[ADD_PLACED_KEYS];
-			if (placedKeys !== undefined && ArrayMethods.includes(placedKeys, key)) return true;
+			if (holder !== undefined && entry.moduleID !== holder) continue;
+			if (addPlaces(entry, key)) return true;
 		}
 		return false;
+	}
+
+	/**
+	 * The module of the add that placed the api root's member at `key` (see {@link ApiManager#holdsAddMount}), the latest
+	 * when several did, or null: the module a runtime change to the member reports when no owner is recorded at the key
+	 * (the keys an add at the root puts on the root).
+	 * @param {string} key - The root member's key.
+	 * @returns {string|null} The add's module id, or null.
+	 * @internal
+	 */
+	addModuleAt(key) {
+		const list = this._historyState().addHistory;
+		for (let index = list.length - 1; index >= 0; index--) {
+			const entry = list[index];
+			if (String(entry.apiPath) === key || ArrayMethods.includes(entry[ADD_PLACED_KEYS] ?? [], key)) return entry.moduleID ?? null;
+		}
+		return null;
 	}
 
 	/**
@@ -5252,6 +5285,16 @@ export class ApiManager extends ComponentBase {
 		let recordedAdd = null;
 		let recordedOperation = null;
 		if (anyAssignmentSucceeded && this.slothlet.handlers.ownership) {
+			// The root keys the add placed its members under, when not at the path it is recorded at: each key an add at the
+			// root put on the root, and a versioned add's version tag (see holdsAddMount). The history record and the
+			// operation a reload replays share the one list, which each replay refreshes with the keys it placed: a key the
+			// folder of an add at the root gains before a reload is one the add placed from then on.
+			const placedKeys = parts.length === 0 ? setToArray(rootSucceededKeys) : effectiveParts !== parts ? [effectiveParts[0]] : [];
+			const replayedKeys = restOptions[ADD_PLACED_KEYS];
+			if (restOptions.recordHistory === false && Arrays.isArray(replayedKeys)) {
+				replayedKeys.length = 0;
+				for (let ofIndex = 0; ofIndex < placedKeys.length; ofIndex++) listPush(replayedKeys, placedKeys[ofIndex]);
+			}
 			if (restOptions.recordHistory !== false) {
 				// For a synthetic / in-memory add there is no file to re-read: record the ORIGINAL inline
 				// value (the function / export map / `{exports,...}` object the caller passed) as folderPath
@@ -5271,12 +5314,17 @@ export class ApiManager extends ComponentBase {
 				recordedAdd = {
 					apiPath: historyPath,
 					folderPath: historyFolderPath,
-					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
+					options: {
+						...restOptions,
+						metadata,
+						moduleID,
+						[PERMISSION_RULE_LAYERS]: ruleLayers,
+						[MOUNTED_BY]: mountedBy,
+						[ADD_PLACED_KEYS]: placedKeys
+					},
 					moduleID,
 					versionConfig: versionConfig || null,
-					// The root keys the add placed its members under, when not at the path it is recorded at: each key an
-					// add at the root put on the root, and a versioned add's version tag (see holdsAddMount).
-					[ADD_PLACED_KEYS]: parts.length === 0 ? setToArray(rootSucceededKeys) : effectiveParts !== parts ? [effectiveParts[0]] : []
+					[ADD_PLACED_KEYS]: placedKeys
 				};
 				listPush(history.addHistory, recordedAdd);
 
@@ -5287,7 +5335,14 @@ export class ApiManager extends ComponentBase {
 					type: "add",
 					apiPath: historyPath,
 					folderPath: historyFolderPath,
-					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
+					options: {
+						...restOptions,
+						metadata,
+						moduleID,
+						[PERMISSION_RULE_LAYERS]: ruleLayers,
+						[MOUNTED_BY]: mountedBy,
+						[ADD_PLACED_KEYS]: placedKeys
+					},
 					moduleID,
 					versionConfig: versionConfig || null
 				};

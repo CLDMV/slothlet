@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:22:11-08:00 (1797711731)
+ *	@Last modified time: 2026-12-19T15:19:11-08:00 (1797722351)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1311,7 +1311,9 @@ class Slothlet {
 
 			this.handlers.lifecycle.subscribe("impl:removed", (data) => {
 				// Clean up user metadata for the removed impl, keyed by its root segment. The payload's `path` is the
-				// removed member's api path as segments.
+				// removed member's api path as segments. A member deleted at runtime from a key an add placed, after code
+				// wrote over the add's node there, takes nothing of the add's: the add stays registered with its metadata.
+				if (data.source === "runtime" && this.handlers.apiManager.holdsAddMount(data.path[0])) return;
 				this.handlers.metadata.removeUserMetadataByApiPath(data.path[0]);
 			});
 		}

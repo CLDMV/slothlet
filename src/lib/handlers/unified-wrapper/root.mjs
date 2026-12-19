@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:00:51-08:00 (1797717651)
+ *	@Last modified time: 2026-12-19T15:18:55-08:00 (1797722335)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -402,6 +402,13 @@ const ROOT_WRITES = new WeakMap();
  * @private
  */
 const ROOT_DELETES = new WeakMap();
+
+/**
+ * No keys: what {@link ROOT_WRITES} answers for an api object nothing was written into.
+ * @type {Set<string|symbol>}
+ * @private
+ */
+const EMPTY_KEYS = new Set();
 
 /**
  * Note a member written onto an api root at runtime, or one removed from it (see {@link ROOT_WRITES}).
@@ -1241,19 +1248,32 @@ function deleteRootMember(slothlet, target, api, prop) {
 	if (runSink !== null) return runSink({ op: "delete" });
 	const held = Reflect.getOwnPropertyDescriptor(api, prop);
 	const own = isOwnRootWrite(slothlet);
+	const apiManager = slothlet.handlers.apiManager;
 	// A deleted member is announced with what it held: its value, or an accessor's getter (its setter when it has none),
 	// never called. Seam M: until the mount-delete refusal (#1719) lands, a delete of a key an add placed (see
 	// ApiManager#holdsAddMount) leaves the module registered, so it is not announced: the subscribers that act on
 	// impl:removed (user metadata, routines) would drop records of a module still mounted.
-	const announce =
+	const heard =
 		held !== undefined &&
 		typeof prop === "string" &&
 		!SetMethods.has(SELF_FRAMEWORK_ROOTS, prop) &&
 		!own &&
-		slothlet.handlers.lifecycle?.hears("impl:removed") === true &&
-		!slothlet.handlers.apiManager.holdsAddMount(prop);
+		slothlet.handlers.lifecycle?.hears("impl:removed") === true;
+	const placedKey = heard && apiManager.holdsAddMount(prop);
+	// A key an add placed holds the add's node only until code writes another value over it: once the host or module
+	// code has written the key at runtime and it holds what that write put there, the key holds no add's mount, and its
+	// delete is announced as any member's is. A merge that placed the add's members into a node someone else owns leaves
+	// that node at the key, so only a runtime write decides it.
+	const writtenModule = "value" in (held ?? {}) ? (resolveWrapper(held.value)?.____slothletInternal?.moduleID ?? null) : null;
+	const replaced =
+		placedKey && SetMethods.has(WeakMapMethods.get(ROOT_WRITES, api) ?? EMPTY_KEYS, prop) && !apiManager.holdsAddMount(prop, writtenModule);
+	const announce = heard && (!placedKey || replaced);
 	const removed = !announce ? undefined : "value" in held ? held.value : (held.get ?? held.set);
-	const owner = announce ? (slothlet.handlers.ownership?.getCurrentOwner(prop)?.moduleID ?? null) : null;
+	// What replaced an add's node is the module of what was written: the writing module's node names it, and the host's
+	// value names none. The add's module, still registered, is not named, so the subscribers that act on impl:removed
+	// keep its user metadata and routines. #1717 seam: D4 (a member the host writes is the root module's, #1690) names the
+	// root module for the host's value here.
+	const owner = !announce ? null : replaced ? writtenModule : (slothlet.handlers.ownership?.getCurrentOwner(prop)?.moduleID ?? null);
 	if (!Reflect.deleteProperty(api, prop)) return false;
 	noteRootWrite(slothlet, api, prop, false);
 	// A member deleted drops the record of it when it was one module code created (see ApiManager#forgetCreated; #1483),
@@ -1284,8 +1304,16 @@ function deleteRootMember(slothlet, target, api, prop) {
  */
 function emitRootMember(slothlet, event, prop, value, writerModule) {
 	const lifecycle = slothlet.handlers.lifecycle;
+	// A key an add at the root put on the root has no owner recorded at it: the add's module is the member's, as the owner
+	// recorded at a plain or versioned add's key is. #1717 seam: D4 (#1690) makes a member the host writes the root
+	// module's; until then a replaced add's key keeps reporting the add.
 	const module =
-		event === "impl:removed" ? writerModule : (slothlet.handlers.ownership?.getCurrentOwner(prop)?.moduleID ?? writerModule ?? null);
+		event === "impl:removed"
+			? writerModule
+			: (slothlet.handlers.ownership?.getCurrentOwner(prop)?.moduleID ??
+				slothlet.handlers.apiManager.addModuleAt(prop) ??
+				writerModule ??
+				null);
 	const node = resolveWrapper(value) !== null ? value : null;
 	// Fire-and-forget: emit() isolates its handlers' errors and never rejects.
 	void lifecycle.emit(event, { path: [prop], impl: value, source: "runtime", module, file: null, folder: null }, { impl: node });
