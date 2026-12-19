@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T22:34:48-08:00 (1797662088)
+ *	@Last modified time: 2026-12-19T01:21:53-08:00 (1797672113)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,18 @@ import { t } from "#i18n";
 import { fileParts, util } from "#helpers/platform";
 import { sanitizePropertyName } from "#helpers/sanitize";
 import { isCompositionLayer, layerHeldKeys } from "#helpers/composition";
-import { ArrayMethods, Arrays, Objects, Reflect, String, StringMethods, WeakSet, WeakSetMethods, splitText } from "#helpers/intrinsics";
+import {
+	ArrayMethods,
+	Arrays,
+	Objects,
+	Reflect,
+	String,
+	StringMethods,
+	WeakSet,
+	WeakSetMethods,
+	mapList,
+	splitText
+} from "#helpers/intrinsics";
 
 /**
  * The instances that may close api structure (the creation option `api.mutations.freeze`). One writer, {@link allowStructureClose},
@@ -183,11 +194,14 @@ function ownFilePath(file, sourceFolder, apiPath, sanitize) {
 	const last = parts.length - 1;
 	const { ext } = fileParts(file);
 	parts[last] = ext === "" ? parts[last] : StringMethods.slice(parts[last], 0, parts[last].length - ext.length);
+	const nameOf = (part) => (sanitize ? sanitize.sanitizePropertyName(part) : sanitizePropertyName(part));
 	if (parts.length > 1) {
 		// The relative carries folder segments: the file's own api path is the node's own path when the path carries it
 		// as its tail — the scan served the instance's base (the relative is the api path), or a mount or an added
-		// folder, whose api path is the mount's.
-		const dotted = ArrayMethods.join(parts, ".");
+		// folder, whose api path is the mount's. Every segment is named as the api names it — the same sanitization the
+		// scan applies to the names it lays the api path out with — so a folder or file whose name on disk is not the
+		// identifier the api gives it matches the path the same way an identifier-clean name does.
+		const dotted = ArrayMethods.join(mapList(parts, nameOf), ".");
 		return path === dotted || StringMethods.endsWith(path, `.${dotted}`) ? path : null;
 	}
 	// The relative is the file's name alone. Either the file sits directly in the folder the scan served and the path
@@ -196,7 +210,6 @@ function ownFilePath(file, sourceFolder, apiPath, sanitize) {
 	// and the file does not sit named after its folder (a file named after its folder keeps the answer it had, its own
 	// node's name read as a member's).
 	const pathParts = splitText(path, ".");
-	const nameOf = (part) => (sanitize ? sanitize.sanitizePropertyName(part) : sanitizePropertyName(part));
 	if (pathParts.length === 1) return pathParts[0] === nameOf(parts[0]) ? path : null;
 	if (ownFolder === "") {
 		const folderName = fileParts(folder).name;

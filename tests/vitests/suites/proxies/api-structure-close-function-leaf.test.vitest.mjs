@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T22:40:48-08:00 (1797662448)
+ *	@Last modified time: 2026-12-19T01:25:56-08:00 (1797672356)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -133,6 +133,17 @@ describe.each(CONFIGS)("a function a module exports is api structure with the op
 		expect(Object.isExtensible(api.lib.deep.thing)).toBe(true);
 		expect(await api.lib.deep.thing()).toBe("thing");
 	});
+
+	it.each(KINDS)(
+		"%s of a self-named file's own function under a hyphenated folder is refused: the folder is named as the api names it",
+		async (kind) => {
+			await load();
+			await api.userData.getUser;
+			expect(answer(() => Object[kind](api.userData.getUser))).toBe(REFUSED);
+			expect(Object.isExtensible(api.userData.getUser)).toBe(true);
+			expect(await api.userData.getUser()).toBe("getUser");
+		}
+	);
 
 	it.each(KINDS)("%s of a self-named file's own function mounted below a two-segment mount is refused", async (kind) => {
 		api = await slothlet({ base: FIXTURE, mode: "eager", runtime: "async", silent: true });
