@@ -3817,12 +3817,13 @@ function runViewShell(shell, parentSelf) {
  * over a stand-in reads that member through its own views once the node has loaded, so a getter on the path runs once
  * (see `makeRunSelf` in `handlers/unified-wrapper/run`). A change queued through a stand-in that the node refused fails it, as
  * awaiting the stand-in does.
- * @param {object} standIn - The stand-in.
+ * @param {object} standIn - The stand-in, or a view of it a reader was handed (a run view has been unwrapped by the caller;
+ *   `self`'s and a captured view stand for the node through their own registries, which {@link nodeWrapperOf} reads).
  * @returns {Promise<void>} Settles once the node has loaded.
  * @internal
  */
 async function loadStandIn(standIn) {
-	const wrapper = resolveWrapper(standIn);
+	const wrapper = nodeWrapperOf(standIn);
 	if (wrapper === null) return;
 	if (!wrapper.____slothletInternal.state.materialized) await wrapper.___materialize();
 	const refused = takeRefusedChange(wrapper, WeakMapMethods.get(WAITING_CHAINS, standIn) ?? []);
