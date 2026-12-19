@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T00:00:00-08:00 (1797667200)
+ *	@Last modified time: 2026-12-19T15:13:16-08:00 (1797721996)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,10 @@
  * @fileoverview A node a run stores under a key, at the root or below it, a view of the node or the node itself, is a
  * reference to that node inside the run, as it is in plain JS: the key and the node's own path read the same value and
  * the same changes, a change made through either stays in the run, and a change made through the key is judged at the
- * node's path (#1567, #1577, #1580). Once the run ends the instance is as it was.
+ * node's path (#1567, #1577, #1580). A value the run puts at the node's path later replaces the node there only: a
+ * key that stored the node keeps it, with the writes made through the key, and the new value reads none of them. A node
+ * of another instance is stored as any other value is, so a write through it reaches that instance. Once the run ends
+ * the instance is as it was.
  *
  * Fixture: `api_tests/api_test_run_stored_node_reference`.
  */
@@ -37,6 +40,15 @@ const CONFIGS = [
 	{ mode: "eager", runtime: "live" },
 	{ mode: "lazy", runtime: "live" }
 ];
+
+/**
+ * A plain-JS twin of the fixture's values, laid out as the api holds them: the answer a run's view has to give.
+ * @returns {object} The twin.
+ */
+function plain() {
+	const made = makeValues();
+	return { data: { box: made.box }, twin: { a: made.a }, writer: {} };
+}
 
 /**
  * Permissions with one deny for a caller.
@@ -233,6 +245,211 @@ describe.each(CONFIGS)("a node stored under a key in a run is a reference to it 
 		});
 	});
 
+	describe("a value that replaces the node at its path", () => {
+		/**
+		 * Run the steps in a run and on the plain-JS twin.
+		 * @param {function(object): *} steps - The steps.
+		 * @returns {Promise<Array<*>>} The run's answer and the twin's.
+		 */
+		async function both(steps) {
+			return [await api.slothlet.context.run.self({}, steps), steps(plain())];
+		}
+
+		it("a key that stored the node keeps answering as it, with the writes made through the key", async () => {
+			await load();
+			const [seen, twin] = await both((v) => {
+				v.x = v.data.box;
+				v.x.inner.n = 5;
+				v.data.box = { inner: { n: 42 } };
+				return [v.x.inner.n, v.data.box.inner.n];
+			});
+			expect(twin).toEqual([5, 42]);
+			expect(seen).toEqual(twin);
+			await unchanged();
+		});
+
+		it("the new value reads none of the writes made below the path before", async () => {
+			await load();
+			const [seen, twin] = await both((v) => {
+				v.data.box.inner.n = 5;
+				v.data.box = { inner: { n: 42 } };
+				return v.data.box.inner.n;
+			});
+			expect(twin).toBe(42);
+			expect(seen).toBe(twin);
+			await unchanged();
+		});
+
+		it("the new value holds none of the members added at the path before", async () => {
+			await load();
+			const [seen, twin] = await both((v) => {
+				v.data.box.top = 3;
+				v.data.box = { inner: { n: 42 } };
+				return ["top" in v.data.box, v.data.box.top];
+			});
+			expect(twin).toEqual([false, undefined]);
+			expect(seen).toEqual(twin);
+			await unchanged();
+		});
+
+		it("a write through the key after the replace reaches the old node, not the new value", async () => {
+			await load();
+			const [seen, twin] = await both((v) => {
+				v.x = v.data.box;
+				v.data.box = { inner: { n: 42 } };
+				v.x.inner.n = 7;
+				return [v.x.inner.n, v.data.box.inner.n];
+			});
+			expect(twin).toEqual([7, 42]);
+			expect(seen).toEqual(twin);
+			await unchanged();
+		});
+
+		it("a key keeps the node when the run replaces a node above it", async () => {
+			await load();
+			const [seen, twin] = await both((v) => {
+				v.x = v.data.box;
+				v.x.inner.n = 5;
+				v.data = { box: { inner: { n: 42 } } };
+				return [v.x.inner.n, v.data.box.inner.n];
+			});
+			expect(twin).toEqual([5, 42]);
+			expect(seen).toEqual(twin);
+			await unchanged();
+		});
+
+		it("two keys that stored the node are the same node after the replace", async () => {
+			await load();
+			const [seen, twin] = await both((v) => {
+				v.x = v.data.box;
+				v.y = v.data.box;
+				v.x.inner.n = 5;
+				v.data.box = { inner: { n: 42 } };
+				v.y.inner.n += 1;
+				return [v.x.inner.n, v.y.inner.n, v.x === v.y];
+			});
+			expect(twin).toEqual([6, 6, true]);
+			expect(seen).toEqual(twin);
+			await unchanged();
+		});
+
+		it("another key keeps the node once the first key that stored it is replaced", async () => {
+			await load();
+			const [seen, twin] = await both((v) => {
+				v.x = v.data.box;
+				v.data.y = v.data.box;
+				v.x.inner.n = 5;
+				v.data.box = { inner: { n: 42 } };
+				v.x = 0;
+				return [v.data.y.inner.n, v.x];
+			});
+			expect(twin).toEqual([5, 0]);
+			expect(seen).toEqual(twin);
+			await unchanged();
+		});
+
+		it("the node stored back at its path reads the writes made through the key", async () => {
+			await load();
+			const [seen, twin] = await both((v) => {
+				v.x = v.data.box;
+				v.x.inner.n = 5;
+				v.data.box = { inner: { n: 42 } };
+				v.data.box.inner.n = 43;
+				v.data.box = v.x;
+				return [v.data.box.inner.n, v.data.box === v.x];
+			});
+			expect(twin).toEqual([5, true]);
+			expect(seen).toEqual(twin);
+			await unchanged();
+		});
+
+		it("a key of a run opened inside a run keeps the node after that run replaces it", async () => {
+			await load();
+			const steps = (w) => {
+				w.x = w.data.box;
+				w.x.inner.n = 5;
+				w.data.box = { inner: { n: 42 } };
+				return [w.x.inner.n, w.data.box.inner.n];
+			};
+			const seen = await api.slothlet.context.run.self({}, () => api.slothlet.context.run.self({}, steps));
+			const twin = steps(plain());
+			expect(twin).toEqual([5, 42]);
+			expect(seen).toEqual(twin);
+			await unchanged();
+		});
+	});
+
+	describe("a node of another instance stored in a run", () => {
+		let other;
+
+		afterEach(async () => {
+			if (other?.slothlet?.shutdown) await other.slothlet.shutdown();
+			other = null;
+		});
+
+		/**
+		 * Load a second instance of the fixture.
+		 * @returns {Promise<object>} Its api.
+		 */
+		async function loadOther() {
+			other = await slothlet({ base: BASE, mode, runtime, silent: true });
+			await other.data.raw();
+			return other;
+		}
+
+		it("a write below it through the run's own key reaches that instance", async () => {
+			await load();
+			await loadOther();
+			const steps = (v, box) => {
+				v.y = box;
+				v.y.inner.n = 5;
+				return v.y.inner.n;
+			};
+			const seen = await api.slothlet.context.run.self({}, (v) => steps(v, other.data.box));
+			const peer = plain();
+			const twin = steps(plain(), peer.data.box);
+			expect(twin).toBe(5);
+			expect(seen).toBe(twin);
+			expect(await other.data.raw()).toBe(JSON.stringify(peer.data.box));
+			await unchanged();
+		});
+
+		it("under a key of a node it is the node itself, and a write below it reaches that instance", async () => {
+			await load();
+			await loadOther();
+			const steps = (v, box) => {
+				v.data.y = box;
+				v.data.y.inner.n = 6;
+				return [v.data.y.inner.n, v.data.y === box];
+			};
+			const seen = await api.slothlet.context.run.self({}, (v) => steps(v, other.data.box));
+			const peer = plain();
+			const twin = steps(plain(), peer.data.box);
+			expect(twin).toEqual([6, true]);
+			expect(seen).toEqual(twin);
+			expect(await other.data.raw()).toBe(JSON.stringify(peer.data.box));
+			await unchanged();
+		});
+
+		it("under a key of an object the run made it is the node itself, and a write below it reaches that instance", async () => {
+			await load();
+			await loadOther();
+			const steps = (v, box) => {
+				v.ns = {};
+				v.ns.y = box;
+				v.ns.y.inner.n = 7;
+				return [v.ns.y.inner.n, v.ns.y === box];
+			};
+			const seen = await api.slothlet.context.run.self({}, (v) => steps(v, other.data.box));
+			const peer = plain();
+			const twin = steps(plain(), peer.data.box);
+			expect(twin).toEqual([7, true]);
+			expect(seen).toEqual(twin);
+			expect(await other.data.raw()).toBe(JSON.stringify(peer.data.box));
+			await unchanged();
+		});
+	});
+
 	describe("a node stored as itself", () => {
 		it("a node read from the api and stored under the run's own key is the node", async () => {
 			await load();
@@ -342,6 +559,30 @@ describe.each(CONFIGS)("a node stored under a key in a run is a reference to it 
 			});
 			expect(seen.direct).toEqual({ ok: false, code: "PERMISSION_DENIED" });
 			expect(seen.stored).toEqual({ ok: false, code: "PERMISSION_DENIED" });
+		});
+
+		it("a module refused writes below a node is refused them through a key that holds the node after the run replaced it", async () => {
+			await load({ permissions: denying("writer.**", "data.**:write") });
+			const seen = await api.slothlet.context.run.self({}, (v) => {
+				v.x = v.data.box;
+				v.data.box = { inner: { n: 42 } };
+				return api.writer.touch(v);
+			});
+			expect(seen.stored).toEqual({ ok: false, code: "PERMISSION_DENIED" });
+			expect(seen.removed).toEqual({ ok: false, code: "PERMISSION_DENIED" });
+			await unchanged();
+		});
+
+		it("a module refused writes below a node is refused them through a key that holds the node after the run removed it", async () => {
+			await load({ permissions: denying("writer.**", "data.**:write") });
+			const seen = await api.slothlet.context.run.self({}, (v) => {
+				v.x = v.data.box;
+				delete v.data.box;
+				return api.writer.touch(v);
+			});
+			expect(seen.stored).toEqual({ ok: false, code: "PERMISSION_DENIED" });
+			expect(seen.removed).toEqual({ ok: false, code: "PERMISSION_DENIED" });
+			await unchanged();
 		});
 
 		it("a module refused writes on a node it stored as itself is refused the write and the removal", async () => {

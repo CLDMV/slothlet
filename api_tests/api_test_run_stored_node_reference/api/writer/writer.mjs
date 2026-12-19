@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T00:00:00-08:00 (1797667200)
+ *	@Last modified time: 2026-12-19T15:01:59-08:00 (1797721319)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,5 +147,20 @@ export async function peek(v) {
 	return {
 		direct: await attempt(() => v.data.box.inner.n),
 		stored: await attempt(() => v.x.inner.n)
+	};
+}
+
+/**
+ * Write and remove members through the key `x` a run stored the data node under, through the run's view it is handed.
+ * @param {object} v - The run's view.
+ * @returns {Promise<{stored: object, removed: object}>} What each step did.
+ */
+export async function touch(v) {
+	return {
+		stored: await attempt(() => {
+			v.x.top = 3;
+			return v.x.top;
+		}),
+		removed: await attempt(() => delete v.x.inner)
 	};
 }
