@@ -27,7 +27,10 @@
  *
  * Eager refuses every denied read with `PERMISSION_DENIED` and answers no descriptor value for a denied member.
  * Lazy, once the folder the read loads has loaded, answers the same: the read and the descriptor are refused
- * wherever the rule denies the member, once the folder has loaded and before.
+ * wherever the rule denies the member, once the folder has loaded and before. The module's own Proxy answers the
+ * same routes as the plain folder does: a denied read of it runs none of its traps, and the four routes a denied
+ * member can leak through — the awaited read, the descriptor's value reached into, and the container as
+ * JSON.stringify and util.inspect show it — answer on the Proxy as they answer on the plain folder.
  *
  * @module tests/vitests/suites/permissions/lazy-loaded-deny-read
  */
@@ -58,6 +61,22 @@ const DENY_RULES = [
 
 /** The refusal a denied read is answered with. */
 const REFUSED = { error: "PERMISSION_DENIED" };
+
+/** What each denied route answers once the folder has loaded, on the plain folder and on the module's Proxy alike. */
+const DENIED_ROUTES = {
+	str: {
+		read: REFUSED,
+		describe: { value: "undescribed" },
+		stringify: { text: false },
+		inspect: { text: false }
+	},
+	box: {
+		read: REFUSED,
+		describe: { value: "gated:PERMISSION_DENIED" },
+		stringify: { text: false },
+		inspect: { text: false }
+	}
+};
 
 /** What each denied read answers once the folder the read loads has loaded. */
 const EXPECTED_READS = {
@@ -111,5 +130,18 @@ describe.each(getMatrixConfigs())("lazy loaded folder: a deny on a member answer
 	it("answers no descriptor value for a denied member once the folder has loaded", async () => {
 		await load();
 		expect(await api.reader.describeAll()).toEqual(EXPECTED_DESCRIBES);
+	});
+
+	it("runs none of the Proxy's traps for a denied read of it, whatever the member holds", async () => {
+		await load();
+		const outcome = await api.reader.pxyDeniedTrapLog();
+		expect(outcome.read).toEqual(REFUSED);
+		expect(outcome.log.filter((entry) => entry === "get:str" || entry === "gopd:str")).toEqual([]);
+	});
+
+	it("answers the four denied routes on the module's Proxy as the plain folder answers them", async () => {
+		await load();
+		expect(await api.reader.deniedFolderRoutes()).toEqual(DENIED_ROUTES);
+		expect(await api.reader.deniedProxyRoutes()).toEqual(DENIED_ROUTES);
 	});
 });
