@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T10:01:54-08:00 (1797271314)
+ *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1507,6 +1507,8 @@ export function MaterializeLayer(Base) {
 				defineProxyInspect(wrapper, target);
 				const newProxy = enrollFront(target, withRestartForwarding(internal.proxyHandler, wrapper), () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
+				// The node's closing is the new target's: a freeze or a seal after this goes to it.
+				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				// A callable node keeps its callable proxy through a reset; the lazy proxy a settle kept is not taken back (#811).
@@ -1544,7 +1546,14 @@ export function MaterializeLayer(Base) {
 				const oldTraps = internal.lazyProxyTraps;
 				const handler = internal.lazyProxyHandler;
 				// Kept so a reload that resets the node to unloaded can give it its lazy proxy back (see ___unsettleLazyProxy).
-				const lazy = { proxy: oldProxy, handler, traps: oldTraps, ownTraps: { ...oldTraps }, isCallableLocked: internal.isCallableLocked };
+				const lazy = {
+					proxy: oldProxy,
+					handler,
+					traps: oldTraps,
+					ownTraps: { ...oldTraps },
+					isCallableLocked: internal.isCallableLocked,
+					target: WeakMapMethods.get(NODE_TARGETS, wrapper)
+				};
 				internal.lazyProxyHandler = null;
 				internal.lazyProxyTraps = null;
 				internal.isCallableLocked = true;
@@ -1556,6 +1565,8 @@ export function MaterializeLayer(Base) {
 				const traps = withRestartForwarding(handler, wrapper);
 				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
+				// The node's closing is the new target's: a freeze or a seal after this goes to it.
+				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
 				registerProxy(newProxy, wrapper);
 				// Indexed at its file once the file is known (#1182), as at the materialization above: a node settled here
@@ -1597,6 +1608,7 @@ export function MaterializeLayer(Base) {
 				Objects.assign(settled.traps, settled.ownTraps);
 				forwardHandlerTo(settled.settledTraps, () => internal.proxy, wrapper);
 				internal.proxy = settled.proxy;
+				if (settled.target !== undefined) WeakMapMethods.set(NODE_TARGETS, wrapper, settled.target);
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				internal.lazyProxyHandler = settled.handler;

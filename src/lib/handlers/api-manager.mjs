@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T19:56:12-08:00 (1797134172)
+ *	@Last modified time: 2026-12-18T13:34:54-08:00 (1797629694)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1059,6 +1059,33 @@ export class ApiManager extends ComponentBase {
 				throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(path) });
 			}
 		};
+		// A deny with the write suffix on an object a module holds covers the writes into it, as a `.**:write` deny
+		// does (#1471): with no write rule deciding the member's own path, the write is refused when the write rules
+		// refuse an object member of a module's data above it that holds the value the member is written into — a
+		// named export the tree stores raw (whose node is built on read), or the node the read gate calls an object
+		// member of a module's data (`dataMember`, the same test a read beneath the path is held to, #1598). A folder,
+		// a file's own node and a file's default export are not, so their own rules decide a write to a member of
+		// them, as a deny on the exact path of a file does not cover what is beneath it.
+		if (parts.length >= 2 && permissionManager.decideWrite(callerPath, targetPath, runtimeContext) === null) {
+			for (let end = parts.length - 1; end >= 1; end--) {
+				const ancestorParts = copyList(parts, 0, end);
+				const ancestorAt = this.#memberAt(ancestorParts);
+				const ancestorNode = resolveWrapper(ancestorAt.value);
+				const ancestor = ArrayMethods.join(ancestorParts, ".");
+				const ancestorHoldsData =
+					ancestorNode !== null
+						? dataReadOptions(this.slothlet).dataMember(ancestor)
+						: ancestorAt.exists &&
+							!ancestorAt.accessor &&
+							ancestorAt.value !== null &&
+							typeof ancestorAt.value === "object" &&
+							(Arrays.isArray(ancestorAt.value) || this.#isPlainObject(ancestorAt.value));
+				if (!ancestorHoldsData) continue;
+				if (permissionManager.decideWrite(callerPath, ancestor, runtimeContext) === "deny") {
+					throw new this.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(`${ancestor}:write`) });
+				}
+			}
+		}
 		// A member held as an accessor takes a write under the rules of its own path, as a data member does: a deny that takes
 		// the member's access away (no suffix, `:read`, `:access`, `:full`) refuses it, and a `:call` deny does not.
 		if (accessor) return check(targetPath, filePath, false, true);

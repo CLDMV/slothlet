@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T18:04:26-08:00 (1797300266)
+ *	@Last modified time: 2026-12-16T03:04:53-08:00 (1797419093)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2472,6 +2472,35 @@ const SELF_FRAMEWORK_ROOTS = setFrom(["slothlet", "shutdown", "destroy"]);
 const SELF_ROOT_VIEWS = new WeakMap();
 
 /**
+ * The reader a root view ({@link selfRootView}) is defining a member for right now, when the definition is the
+ * reader's own: it passed the view's write check while no module executes ({@link selfRootWriter} answered it as
+ * the writer). Set only while the view's definition runs, and read by the root define it lands in (see
+ * `rootChangeWriter`), which then records the reader as the member's owner, as a set through the view records it
+ * (see ApiManager#setOwnedProperty). A definition made outside any root view finds it null and records nothing, as
+ * the host's own defines always have.
+ * @type {object|null}
+ * @private
+ */
+let ROOT_VIEW_DEFINE_READER = null;
+
+/**
+ * The reader a root view of the instance given is defining a member for right now (see
+ * {@link ROOT_VIEW_DEFINE_READER}). The slot is one for every instance, so a reader recorded for another
+ * instance's define answers null here: a definition this instance's root define lands in is never recorded as
+ * another instance's reader's.
+ * @param {object} slothlet - Instance the definition landed in.
+ * @returns {object|null} The reader, or null.
+ * @private
+ *
+ * @example
+ * const reader = rootViewDefineReader(slothlet); // the defining reader, or null
+ */
+function rootViewDefineReader(slothlet) {
+	const reader = ROOT_VIEW_DEFINE_READER;
+	return reader !== null && reader.____slothlet === slothlet ? reader : null;
+}
+
+/**
  * Who a change made through a root view at `parts` is made as: the module executing now, the host
  * (`null`) inside a `run()` / `scope()` it opened, or else the reader the view belongs to, when that reader
  * owns the path. Code the live runtime cannot attribute is refused, as it is through a node's view.
@@ -2548,6 +2577,7 @@ function selfRootView(slothlet, reader) {
 		if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(parts, writer);
 		// A reserved name is refused whoever changes it, as an assignment to it is.
 		if (SetMethods.has(SELF_FRAMEWORK_ROOTS, prop)) slothlet.handlers.apiManager.normalizeApiPath([prop]);
+		return writer;
 	};
 	// A brand call on the view goes to the root's own record: the root never holds a built-in data object.
 	const view = delegateFront(
@@ -2578,11 +2608,23 @@ function selfRootView(slothlet, reader) {
 				return slothlet.handlers.apiManager.setOwnedProperty(prop, value, selfRootWriter(slothlet, reader, [prop]));
 			},
 			defineProperty(target, prop, descriptor) {
-				assertChange(prop);
+				const writer = assertChange(prop);
 				// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
 				const absorbed = absorbsFrameworkName(target, prop, descriptor);
 				if (absorbed !== undefined) return absorbed;
 				if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
+				// A definition the reader itself makes — a hook's handler defining at the top of the api it was handed while
+				// no module executes — is the reader's, as a set through the view records it (#1483): the root define the
+				// definition lands in reads the reader here, where one made outside any view records nothing.
+				if (writer === reader) {
+					const previous = ROOT_VIEW_DEFINE_READER;
+					ROOT_VIEW_DEFINE_READER = reader;
+					try {
+						return Reflect.defineProperty(target, prop, descriptor);
+					} finally {
+						ROOT_VIEW_DEFINE_READER = previous;
+					}
+				}
 				return Reflect.defineProperty(target, prop, descriptor);
 			},
 			deleteProperty(target, prop) {
@@ -4089,6 +4131,7 @@ export function ViewsLayer(Base) {
 					frameworkView: selfFrameworkView,
 					changeTarget: selfChangeTarget,
 					rootView: selfRootView,
+					rootViewWriter: rootViewDefineReader,
 					hookHandler: selfHookHandler,
 					readAsDefiner: selfReadAsDefiner,
 					hasInstance: selfHasInstance
