@@ -59,7 +59,7 @@ These documents ensure that changes to API generation logic maintain consistency
 - Follow existing code style throughout the file you are editing
 - Use meaningful variable and function names
 - Add JSDoc comments for all new functions and methods
-- All JS files in `src/` must include the standard file header (see any existing `src/` file)
+- All JS files must include the standard file header, maintained by `npm run fix:headers` — never hand-copy a header from another file: the tool fills `@Date`, `@Author`, and the `@Last modified` fields from git and the run's identity, so a copied header misattributes authorship and drops fields
 - Ensure TypeScript declaration types are accurate when modifying public APIs — and note that JSDoc `@param`/`@returns` types must parse under **both** tsc and jsdoc2md, so prefer Closure-style function types (`function(T): R`) over TypeScript arrow types with function-typed parameters
 - Commit messages must follow [Conventional Commits](https://www.conventionalcommits.org/) format
 

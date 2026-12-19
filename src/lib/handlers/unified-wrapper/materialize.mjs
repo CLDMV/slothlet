@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T17:48:21-08:00 (1797299301)
+ *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,6 +53,7 @@ import {
 	setToArray,
 	splitText,
 	String,
+	TypeError,
 	WeakMap,
 	WeakRef,
 	WeakRefMethods,
@@ -83,6 +84,7 @@ let trustedRootOwn,
 	dataKind,
 	snapshotBarrier,
 	PENDING_CHANGES,
+	NODE_TARGETS,
 	dropRefusedChanges,
 	ASSIGNED_DATA,
 	holdsAssignedData,
@@ -454,6 +456,359 @@ function keepsItsObject(value, raw = value) {
 }
 
 /**
+ * The writes carried to a loaded node, less every member the node has written or changed itself since, at any depth
+ * (#1486): what the node wrote since stands, as the later write.
+ * @param {object} carried - The writes the node the writes came from held (the shape `___runtimeWrites()` answers).
+ * @param {object|null} current - The writes the loaded node holds, or null when it records none.
+ * @param {object|null} node - The loaded node, raw wrapper, whose own members show an accessor defined on it.
+ * @returns {object} The writes to carry.
+ * @private
+ *
+ * @example
+ * const kept = withoutWrittenSince(carried, node.___runtimeWrites(), node);
+ */
+function withoutWrittenSince(carried, current, node) {
+	// A node with no write of its own recorded can still hold an accessor defined on it.
+	current ??= { own: new Map(), changed: new Map(), children: new Map() };
+	// A member the node holds as an accessor was defined on it since, and counts as written.
+	const written = (key) => {
+		if (MapMethods.has(current.own, key) || (current.changed && MapMethods.has(current.changed, key))) return true;
+		const descriptor = node ? Reflect.getOwnPropertyDescriptor(node, key) : undefined;
+		return descriptor !== undefined && ("get" in descriptor || "set" in descriptor);
+	};
+	const below = (key) => (current.children != null ? MapMethods.get(current.children, key) : undefined);
+	const sift = (map) => {
+		const kept = new Map();
+		if (map == null) return kept;
+		for (let index = 0, list = mapEntriesToArray(map); index < list.length; index++) {
+			if (!written(list[index][0])) MapMethods.set(kept, list[index][0], list[index][1]);
+		}
+		return kept;
+	};
+	const own = sift(carried.own);
+	const changed = sift(carried.changed);
+	const children = new Map();
+	if (carried.children != null) {
+		for (let index = 0, list = mapEntriesToArray(carried.children); index < list.length; index++) {
+			const key = list[index][0];
+			// The node wrote the member itself since: what was carried below it belongs to the member it replaced.
+			if (written(key)) continue;
+			const held = below(key) ?? null;
+			const descriptor = node ? Reflect.getOwnPropertyDescriptor(node, key) : undefined;
+			const childNode = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+			MapMethods.set(children, key, withoutWrittenSince(list[index][1], held, childNode));
+		}
+	}
+	return { ...carried, own, changed, children };
+}
+
+/**
+ * The journal of the writes made through nodes while a re-point waits for a load to end (#1486): each write that took
+ * effect, with the node it was made on and whether the member was there before. It is kept only while a re-point waits.
+ * @param {object} slothlet - The instance.
+ * @returns {{list: Array<object>, open: number, replaying: boolean}} The journal, opened once more.
+ * @private
+ *
+ * @example
+ * const from = openJournal(slothlet).list.length;
+ */
+function openJournal(slothlet) {
+	slothlet.____writeJournal ??= { list: [], open: 0, replaying: false };
+	slothlet.____writeJournal.open++;
+	return slothlet.____writeJournal;
+}
+
+/**
+ * Close one opening of the journal; the last one empties it (#1486).
+ * @param {object} slothlet - The instance.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * closeJournal(slothlet);
+ */
+function closeJournal(slothlet) {
+	const journal = slothlet.____writeJournal;
+	if (journal == null) return;
+	journal.open--;
+	if (journal.open <= 0) journal.list.length = 0;
+}
+
+/**
+ * The re-point a node takes once its load ends (#1486): opens the journal from now, so the writes made on the nodes that
+ * replaced it are known when the writes carried to them go on.
+ * @param {object} top - The node still loading.
+ * @param {*} topValue - The value it is held as.
+ * @returns {function(boolean=): boolean} Runs the re-point, with `carry` false when the load failed.
+ * @private
+ *
+ * @example
+ * top.____slothletInternal.repointAfterLoad = repointWhenLoaded(top, topValue);
+ */
+function repointWhenLoaded(top, topValue) {
+	const slothlet = top.____slothlet;
+	const from = openJournal(slothlet).list.length;
+	return (carry = true) => {
+		try {
+			return repointTree(top, topValue, true, carry, from);
+		} finally {
+			closeJournal(slothlet);
+		}
+	};
+}
+
+/**
+ * Hand what a node holds to the node now at its api path in the live tree (#1486), found through the nodes' own members so
+ * nothing loads. Below the deepest node found that is not loaded the writes wait where the reload keeps them for a node that
+ * has not loaded, under the names left on the path, and go onto it when it does.
+ * @param {object} wrapper - A node's raw wrapper.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * carryWritesToPath(oldRaw);
+ */
+function carryWritesToPath(wrapper, from = 0) {
+	const writes = wrapper.___runtimeWrites();
+	if (writes === null) return;
+	// The api root has no wrapper of its own: the walk starts on the object it is.
+	let node = wrapper.____slothlet.api;
+	const segments = filterList(splitText(String(wrapper.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "");
+	let found = 0;
+	for (; found < segments.length; found++) {
+		const descriptor = Objects.getOwnPropertyDescriptor(node, segments[found]);
+		const next = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+		if (next === null) break;
+		node = next;
+	}
+	if (found === 0 || node === wrapper) return;
+	let carried = writes;
+	for (let index = segments.length - 1; index >= found; index--) {
+		const children = new Map();
+		MapMethods.set(children, segments[index], carried);
+		carried = { own: new Map(), changed: new Map(), children, after: new Set() };
+	}
+	// A node already loaded keeps what was written on it since the reload: the carried writes were made before them (#1486).
+	let replay = null;
+	const journal = wrapper.____slothlet.____writeJournal ?? null;
+	if (found === segments.length && !(node.____slothletInternal.mode === "lazy" && !node.____slothletInternal.state.materialized)) {
+		carried = withoutWrittenSince(carried, node.___runtimeWrites(), node);
+		if (journal !== null) replay = writesToReplay(node, carried, journal.list, from);
+	}
+	const refused = [];
+	const priorReplaying = journal?.replaying === true;
+	if (journal !== null) journal.replaying = true;
+	try {
+		node.___keepRuntimeWrites(carried, refused);
+		for (let index = 0; index < refused.length; index++) refuseCarriedWrite(refused[index].node, refused[index].key);
+		if (replay !== null) replayWrites(node, replay);
+	} finally {
+		if (journal !== null) journal.replaying = priorReplaying;
+	}
+}
+
+/**
+ * Report a carried write the node it goes onto refuses (#1486): the node at its path was closed (frozen, sealed, or made
+ * non-extensible) after the write was queued and before the load it waited on ended, or the member refused a write made
+ * on the successor again. It is reported with a warning, so it is not dropped silently. No await rejects for it: the node
+ * has loaded, so no stand-in is left to carry the refusal.
+ * @param {object} node - The raw wrapper that refused the write.
+ * @param {string|symbol} key - The member.
+ * @param {string} [operation] - The operation refused: set, define or delete.
+ * @param {*} [cause] - The error the member threw, when it threw.
+ * @param {Array<string>|null} [below=null] - The path from the node to the object that refused, for a write made again on the
+ *   successor after the reload; null for a write carried across it.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * refuseCarriedWrite(xRaw, "z", "set"); // WARNING_LAZY_WRITE_REFUSED for m.q.w.x.z
+ * refuseCarriedWrite(wRaw, "y", "set", undefined, ["x"]); // for m.q.w.x.y, a write made after the reload
+ */
+function refuseCarriedWrite(node, key, operation = "set", cause = undefined, below = null) {
+	const base = filterList(splitText(String(node.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "");
+	const path = below === null ? base : concatLists(base, below);
+	if (typeof key !== "symbol") listPush(path, String(key));
+	new node.____SlothletWarning(
+		"WARNING_LAZY_WRITE_REFUSED",
+		{ key: below === null ? "WARNING_LAZY_WRITE_REFUSED_CARRIED" : "WARNING_LAZY_WRITE_REFUSED_REPLAYED", path, operation },
+		cause === undefined ? {} : { cause }
+	);
+}
+
+/**
+ * The value a write puts in place, as the caller handed it: an object or function assigned through a node is held as a
+ * node over the caller's own value (wrap-on-set, #329), and a write replayed through a node lands that value, as the
+ * first write did.
+ * @param {*} value - A member's value as a node answers it.
+ * @returns {*} The value to write.
+ * @private
+ *
+ * @example
+ * assignedValue(node.x); // the caller's own object when `node.x` is a node over it, else the value as it is
+ */
+function assignedValue(value) {
+	const raw = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+	return raw !== null && raw.____slothletInternal.userAssigned === true && raw.____slothletInternal.deferChildAdopt
+		? raw.____slothletInternal.impl
+		: value;
+}
+
+/**
+ * The writes made on the nodes that replaced a reloaded node, while the reload waited for a load to end (#1486), that the
+ * carried writes go on under, as the operations to make again after them, read from the journal: a write below a
+ * carried member lands on the member the carried writes put in place, as it would have had it been made after them; a
+ * member the node newly made at the top (one that was not there) stands after the carried members, as the code made it.
+ * @param {object} node - The loaded node's raw wrapper.
+ * @param {object} carried - The writes that are carried to it.
+ * @param {Array<object>} list - The journal's entries.
+ * @param {number} from - Where in the journal the waiting re-point began.
+ * @returns {Array<{path: Array<string>, key: (string|symbol), kind: string, value?: *, descriptor?: PropertyDescriptor, reorder: boolean}>}
+ *   The operations, in the order they were made.
+ * @private
+ *
+ * @example
+ * const replay = writesToReplay(node, carried, journal.list, from); // [{ path: ["x"], key: "y", kind: "set", value: "B", reorder: false }]
+ */
+function writesToReplay(node, carried, list, from) {
+	const ops = [];
+	const base = filterList(splitText(String(node.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "");
+	const holds = (level, key) =>
+		MapMethods.has(level.own, key) ||
+		(level.changed != null && MapMethods.has(level.changed, key)) ||
+		(level.children != null && MapMethods.has(level.children, key));
+	const holdsAny = (level) =>
+		level.own.size > 0 || (level.changed != null && level.changed.size > 0) || (level.children != null && level.children.size > 0);
+	for (let index = from; index < list.length; index++) {
+		const entry = list[index];
+		const holder = entry.wrapper;
+		// A write made on a node of the tree that was replaced belongs to nothing at the path.
+		if (holder.____slothletInternal.repointed === true) continue;
+		const apiSegments = filterList(splitText(String(holder.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "");
+		if (apiSegments.length < base.length) continue;
+		let within = true;
+		for (let step = 0; step < base.length; step++) if (apiSegments[step] !== base[step]) within = false;
+		if (!within) continue;
+		const path = [];
+		for (let step = base.length; step < apiSegments.length; step++) listPush(path, apiSegments[step]);
+		// Only a write made on a node the successor tree holds is replayed: one made on a node of a run's own tree, or of any copy,
+		// does not reach the holder by walking the node's members.
+		let reached = node;
+		for (let step = 0; step < path.length && reached !== null; step++) {
+			const descriptor = Reflect.getOwnPropertyDescriptor(reached, path[step]);
+			reached = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+		}
+		if (reached !== holder) continue;
+		// Walk the carried writes along the path: through the nodes they were made below (children), to the node the write was made
+		// on, or to a member they put in place (an object the code assigned), under which the write lands on that object.
+		let level = carried;
+		let below = false;
+		let carriedPath = true;
+		for (let step = 0; step < path.length && carriedPath && !below; step++) {
+			if (level.children != null && MapMethods.has(level.children, path[step])) level = MapMethods.get(level.children, path[step]);
+			else if (holds(level, path[step])) below = true;
+			else carriedPath = false;
+		}
+		if (!carriedPath) continue;
+		const op = { path, key: entry.key, kind: entry.kind, reorder: false };
+		if (entry.kind === "define") op.descriptor = entry.descriptor;
+		else if (entry.kind === "set") op.value = entry.value;
+		if (below) {
+			listPush(ops, op);
+			continue;
+		}
+		// A member the node newly made, taking a primitive, stands after the members the carried writes put on it. One that was
+		// there, an accessor, an object (taking it off would end the node it is held as) and a deletion stay as they are.
+		const plain = (value) => value === null || (typeof value !== "object" && typeof value !== "function");
+		const primitive = entry.kind === "set" && plain(entry.value);
+		// A member newly defined (a value, or an accessor) goes the same way.
+		const defined = entry.kind === "define" && (!("value" in entry.descriptor) || plain(entry.descriptor.value));
+		if ((primitive || defined) && entry.existed === false && holdsAny(level) && !holds(level, entry.key)) {
+			op.reorder = true;
+			listPush(ops, op);
+		}
+	}
+	return ops;
+}
+
+/**
+ * Whether a member can be taken off an object and put back to stand last: not when the object is a proxy (taking it off would
+ * run the module's trap), takes no new member (it could not be put back), holds the member fixed, or holds it as an accessor
+ * (taking it off would drop the caller's own accessor instead of running its setter).
+ * @param {object} target - The member's holder as the node answers it.
+ * @param {string|symbol} key - The member.
+ * @param {boolean} [accessorOk=false] - Whether a member held as an accessor may be taken off: true for one the node's own code
+ *   newly defined and is put back by the same definition, never for a member of the caller's object.
+ * @returns {boolean} True when it can be taken off and put back.
+ * @private
+ *
+ * @example
+ * if (canTakeOff(target, "s")) Reflect.deleteProperty(target, "s");
+ */
+function canTakeOff(target, key, accessorOk = false) {
+	const raw = resolveWrapper(target);
+	const impl = raw === null ? target : raw.____slothletInternal.impl;
+	if (impl !== null && impl !== undefined && (typeof impl === "object" || typeof impl === "function") && util.types.isProxy(impl))
+		return false;
+	if (!Reflect.isExtensible(target)) return false;
+	const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+	return descriptor === undefined || (descriptor.configurable === true && ("value" in descriptor || accessorOk));
+}
+
+/**
+ * Make the writes `writesToReplay` found again, through the node, after the carried writes (#1486): plain JS order, the
+ * write made last stands. Each goes through the member put in place as an assignment, definition or deletion made on
+ * it, so it lands where that same write would have, on the caller's own object, through its own setter where it holds
+ * one. A write the member refuses, by answering false or by throwing, is reported with a warning, since the write was
+ * made before the reload and cannot throw where it was made.
+ * @param {object} node - The loaded node's raw wrapper.
+ * @param {Array<object>} ops - The operations.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * replayWrites(node, replay);
+ */
+function replayWrites(node, ops) {
+	const top = node.____slothletInternal.proxy ?? node;
+	for (let index = 0; index < ops.length; index++) {
+		const op = ops[index];
+		let done = false;
+		let cause;
+		// The walk to the member and the write are one step: either can run code of the caller's object (a getter, a Proxy trap), and
+		// one that throws is reported and left, and the writes after it still go on.
+		try {
+			let target = top;
+			// Read as a plain assignment reads each member on its way (`get`), so a getter or a trap runs as it would there. A walk that
+			// runs out on a member that is not there fails as plain JS fails at that write: refused with a warning, not dropped.
+			for (let step = 0; step < op.path.length; step++) {
+				if (target === undefined || target === null)
+					throw new TypeError(`Cannot read properties of ${target} (reading '${String(op.path[step])}')`);
+				target = typeof target === "object" || typeof target === "function" ? Reflect.get(target, op.path[step]) : undefined;
+			}
+			if (target === undefined || target === null) throw new TypeError(`Cannot set properties of ${target} (setting '${String(op.key)}')`);
+			if (typeof target !== "object" && typeof target !== "function")
+				throw new TypeError(`Cannot create property '${String(op.key)}' on ${typeof target} '${String(target)}'`);
+			if (op.reorder === true) {
+				if (!canTakeOff(target, op.key, op.kind === "define")) continue;
+				Reflect.deleteProperty(target, op.key);
+			}
+			if (op.kind === "delete") done = Reflect.deleteProperty(target, op.key);
+			else if (op.kind === "set") done = Reflect.set(target, op.key, assignedValue(op.value));
+			else
+				done = Reflect.defineProperty(
+					target,
+					op.key,
+					"value" in op.descriptor ? { __proto__: null, ...op.descriptor, value: assignedValue(op.descriptor.value) } : op.descriptor
+				);
+		} catch (error) {
+			cause = error;
+		}
+		if (done !== true) refuseCarriedWrite(node, op.key, op.kind, cause, op.path);
+	}
+}
+
+/**
  * Re-point a node a fresh build still scans, and every node below it (#1302): the whole subtree forwards to the nodes
  * at their paths in the tree that replaced it, not the top alone — a kept reference to a node deep in it reads the
  * fresh file's answer, wherever the reload re-pointed from. The top takes what an invalidation takes — the records
@@ -467,14 +822,26 @@ function keepsItsObject(value, raw = value) {
  * nothing below it is: a node the walk meets that is one is skipped with everything under it.
  * @param {object} top - The subtree's top, raw wrapper.
  * @param {object} [topValue=top] - The top as it is held (the proxy).
+ * @param {boolean} [afterLoad=false] - True when the re-point was waiting for the top's load to end and runs now: the top is
+ *   not deferred again, and what the load left on it can be carried.
+ * @param {boolean} [carry=true] - Whether to carry what the top holds to the node now at its path; false after a failed load.
+ * @param {number} [from=0] - Where in the write journal the waiting re-point began: the writes made since are made again on
+ *   what the carried writes put in place.
  * @returns {boolean} False when the top keeps its object and nothing was re-pointed.
  * @private
  *
  * @example
  * repointTree(childRaw, child);
+ * repointTree(childRaw, child, true, true, from); // the load ended; carry what it left to the successor
  */
-function repointTree(top, topValue = top) {
+function repointTree(top, topValue = top, afterLoad = false, carry = true, from = 0) {
 	if (keepsItsObject(topValue, top)) return false;
+	// A node still loading is left alone while it does (#1486): the changes queued on it replay on it when its load ends, and
+	// the re-point follows then, so the refusals they leave stand and a reference held to the node follows the successor.
+	if (!afterLoad && top.____slothletInternal.state?.inFlight === true) {
+		top.____slothletInternal.repointAfterLoad = repointWhenLoaded(top, topValue);
+		return true;
+	}
 	releaseModuleObjectNodes(top);
 	releaseLeafFileRefs(top);
 	// The count first: a re-pointed node never loads again, and the tracker takes nothing of one once it is marked (#1302).
@@ -482,8 +849,11 @@ function repointTree(top, topValue = top) {
 	top.____slothletInternal.pendingChanges = null;
 	const pending = WeakMapMethods.get(PENDING_CHANGES, top.____slothlet);
 	if (pending != null) SetMethods.delete(pending, top);
-	top.____slothletInternal.changeGeneration++;
-	dropRefusedChanges(top);
+	// The refusals a load left stand when the node was re-pointed after it (#1486).
+	if (!afterLoad) {
+		top.____slothletInternal.changeGeneration++;
+		dropRefusedChanges(top);
+	}
 	if (top.____slothletInternal.repointed !== true) top.____slothletInternal.repointedEpoch = top.____slothletInternal.epoch;
 	top.____slothletInternal.epoch = -1;
 	top.____slothletInternal.repointed = true;
@@ -501,6 +871,11 @@ function repointTree(top, topValue = top) {
 			SetMethods.add(seen, child);
 			// A node that keeps its object keeps what hangs below it too: nothing of that subtree is re-pointed.
 			if (keepsItsObject(descriptor.value, child)) continue;
+			// A node below that is still loading is re-pointed once its own load ends, as the top would be (#1486).
+			if (child.____slothletInternal.state?.inFlight === true) {
+				child.____slothletInternal.repointAfterLoad = repointWhenLoaded(child, descriptor.value);
+				continue;
+			}
 			child.___trackLazyLoad("discard");
 			if (child.____slothletInternal.repointed !== true) child.____slothletInternal.repointedEpoch = child.____slothletInternal.epoch;
 			child.____slothletInternal.epoch = -1;
@@ -510,6 +885,9 @@ function repointTree(top, topValue = top) {
 		}
 	};
 	walk(top);
+	// What the load left on a node that was re-pointed once it ended goes to the node at its path, the changes queued on it among
+	// them, as a reload keeps what was written onto the nodes it replaces (#707, #1486).
+	if (afterLoad && carry) carryWritesToPath(top, from);
 	return true;
 }
 
@@ -629,6 +1007,7 @@ export function MaterializeLayer(Base) {
 					membrane = methods.membrane.membrane;
 					PENDING_CHANGES = methods.waiting.PENDING_CHANGES;
 					dropRefusedChanges = methods.waiting.dropRefusedChanges;
+					NODE_TARGETS = methods.nodes.NODE_TARGETS;
 					createNamedProxyTarget = methods.uw.createNamedProxyTarget;
 					hasThenMember = methods.has.thenMember;
 					isAwaitableThen = methods.is.awaitableThen;
@@ -1202,6 +1581,8 @@ export function MaterializeLayer(Base) {
 				internal.proxy = newProxy;
 				internal.shellHandler = internal.proxyHandler;
 				internal.shellTraps = newTraps;
+				// The node's closing is the new target's: a freeze or a seal after this goes to it.
+				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				// A callable node keeps its callable proxy through a reset; the lazy proxy a settle kept is not taken back (#811).
@@ -1326,7 +1707,14 @@ export function MaterializeLayer(Base) {
 				const oldTraps = internal.lazyProxyTraps;
 				const handler = internal.lazyProxyHandler;
 				// Kept so a reload that resets the node to unloaded can give it its lazy proxy back (see ___unsettleLazyProxy).
-				const lazy = { proxy: oldProxy, handler, traps: oldTraps, ownTraps: { ...oldTraps }, isCallableLocked: internal.isCallableLocked };
+				const lazy = {
+					proxy: oldProxy,
+					handler,
+					traps: oldTraps,
+					ownTraps: { ...oldTraps },
+					isCallableLocked: internal.isCallableLocked,
+					target: WeakMapMethods.get(NODE_TARGETS, wrapper)
+				};
 				internal.lazyProxyHandler = null;
 				internal.lazyProxyTraps = null;
 				internal.isCallableLocked = true;
@@ -1354,6 +1742,8 @@ export function MaterializeLayer(Base) {
 				internal.proxy = newProxy;
 				internal.shellHandler = handler;
 				internal.shellTraps = traps;
+				// The node's closing is the new target's: a freeze or a seal after this goes to it.
+				WeakMapMethods.set(NODE_TARGETS, wrapper, reuse ? kept.target : target);
 				if (!reuse && isArrayValue) adoptArrayIntegrity(wrapper);
 				if (!reuse) registerProxy(newProxy, wrapper);
 				// Indexed at its file once the file is known (#1182), as at the materialization above: a node settled here
@@ -1394,6 +1784,7 @@ export function MaterializeLayer(Base) {
 				if (settled === null) return;
 				// The settled proxy waits for the next load of this node (see ___settleLazyProxy).
 				internal.settledKept = {
+					target: WeakMapMethods.get(NODE_TARGETS, wrapper),
 					proxy: settled.settledProxy,
 					traps: settled.settledTraps,
 					own: settled.settledOwn,
@@ -1402,6 +1793,7 @@ export function MaterializeLayer(Base) {
 				Objects.assign(settled.traps, settled.ownTraps);
 				forwardHandlerTo(settled.settledTraps, () => internal.proxy, wrapper);
 				internal.proxy = settled.proxy;
+				if (settled.target !== undefined) WeakMapMethods.set(NODE_TARGETS, wrapper, settled.target);
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				internal.lazyProxyHandler = settled.handler;
@@ -1851,7 +2243,6 @@ export function MaterializeLayer(Base) {
 								if (anyRunOpen()) checkpointLoaded(this);
 								// Changes made through stand-ins for it while it loaded, now that it has (#653).
 								replayStandInChanges(this, changeGeneration);
-
 								if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
 									this.____slothlet.debug("wrapper", {
 										key: "DEBUG_MODE_MATERIALIZE_COMPLETE",
@@ -1878,9 +2269,27 @@ export function MaterializeLayer(Base) {
 									? undefined
 									: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
 							}
-							// CRITICAL: Always clear inFlight flag and promise reference
+							// A re-point waiting for this load is spent whether the load ended or failed (#1486): after a failed load it runs with
+							// nothing to carry, so a reference held to the node still follows the node now at its path.
+							const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
+							this.____slothletInternal.repointAfterLoad = null;
+							// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
 							this.____slothletInternal.state.inFlight = false;
 							this.____slothletInternal.materializationPromise = null;
+							// A reload that replaced this node while it loaded re-points it now that its changes have replayed and the flags are
+							// clear (#1486). After a failed load it runs with nothing to carry. A failure of the re-point is reported, not thrown:
+							// the load itself ended.
+							if (waitingRepoint !== null) {
+								try {
+									waitingRepoint(this.____slothletInternal.state.materialized === true);
+								} catch (error) {
+									new this.____SlothletWarning(
+										"WARNING_LAZY_REPOINT_FAILED",
+										{ path: filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "") },
+										{ cause: error }
+									);
+								}
+							}
 						}
 					},
 					this
@@ -2278,10 +2687,12 @@ export function MaterializeLayer(Base) {
 			 * until it does. A member written over one of the module's own keeps the written value, as in eager mode. The
 			 * nodes below that the module no longer has take theirs with them.
 			 * @param {{own: Map<string|symbol, PropertyDescriptor>, children: Map<string|symbol, object>}|null} writes - The members.
+			 * @param {Array<{node: object, key: string|symbol}>|null} [refused=null] - Where to put a member a node closed since the
+			 *   write was made refuses (a node that takes no new member), with the node that refused it; null leaves it out without a word.
 			 * @returns {void}
 			 * @private
 			 */
-			___keepRuntimeWrites(writes) {
+			___keepRuntimeWrites(writes, refused = null) {
 				if (writes === null || this.____slothletInternal.invalid) return;
 				if (this.____slothletInternal.mode === "lazy" && !this.____slothletInternal.state.materialized) {
 					const kept = this.____slothletInternal.keptWrites;
@@ -2318,7 +2729,15 @@ export function MaterializeLayer(Base) {
 					const current = Reflect.getOwnPropertyDescriptor(this, key);
 					if (current !== undefined && !current.configurable) continue;
 					if (entry[1].configurable && (current === undefined || SetMethods.has(writes.after, key))) SetMethods.add(placeLast, key);
-					Reflect.defineProperty(this, key, entry[1]);
+					// A node closed since the write was made takes no new member (#1486): the write is not the node's, and is no
+					// assigned key of it. The carry reports it (see refuseCarriedWrite).
+					const target = WeakMapMethods.get(NODE_TARGETS, this);
+					const closed = target !== undefined && target !== this && !Reflect.isExtensible(target) && !hasOwn(target, key);
+					if (closed || !Reflect.defineProperty(this, key, entry[1])) {
+						SetMethods.delete(placeLast, key);
+						if (refused !== null) listPush(refused, { node: this, key });
+						continue;
+					}
 					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
 						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
 				}
@@ -2334,7 +2753,7 @@ export function MaterializeLayer(Base) {
 					const descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
 					const value = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
-					if (child !== null && child.____slothlet === this.____slothlet) child.___keepRuntimeWrites(entry[1]);
+					if (child !== null && child.____slothlet === this.____slothlet) child.___keepRuntimeWrites(entry[1], refused);
 				}
 			}
 

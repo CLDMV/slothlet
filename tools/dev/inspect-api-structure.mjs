@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T21:45:20-08:00 (1796795120)
+ *	@Last modified time: 2026-12-16T01:38:38-08:00 (1797413918)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -66,6 +66,42 @@ import util from "node:util";
 // Loaded with a dynamic import once ensureDevEnvFlags() has respawned with the dev conditions,
 // so it resolves to src/.
 let slothlet;
+
+/**
+ * How many floating rejections the inspection has survived. A module's background work — an `import()`
+ * its top level does not wait for, a promise nothing holds — can reject after the load that started it
+ * has closed, and nothing in the inspection awaits it. Left to Node's default the rejection is an
+ * uncaught exception that kills the child whenever it happens to settle, and the structure comparison
+ * then reads a crash instead of the api's behavior. Watching `unhandledRejection` keeps the child
+ * alive: it completes its report, states every rejection it survived on the stderr the comparison
+ * reads, and fails the exit code — a survived-and-reported rejection is a failure of the inspected
+ * api's behavior, never a pass. Rejections the inspection itself holds (a load that throws, a
+ * materialize walk) never reach this watcher.
+ * @type {number}
+ */
+let survivedRejections = 0;
+
+process.on("unhandledRejection", (reason) => {
+	survivedRejections += 1;
+	console.error(
+		chalk.red(
+			`❌ [FLOATING_REJECTION] the inspection survived ${survivedRejections} floating rejection(s), latest: ${
+				reason instanceof Error ? reason.message : String(reason)
+			}`
+		)
+	);
+	process.exitCode = 1;
+});
+
+/**
+ * An uncaught exception cannot be survived the way a floating rejection can, but its end is stated:
+ * the monitor fires before the crash handlers, so the stderr names what ended the inspection instead
+ * of leaving only Node's stack dump for the comparison to read.
+ * @returns {void}
+ */
+process.on("uncaughtExceptionMonitor", (error) => {
+	console.error(chalk.red(`❌ [UNCAUGHT_EXCEPTION] the inspection ended on: ${error instanceof Error ? error.message : String(error)}`));
+});
 
 /**
  * Ensure slothlet dev conditions are set for V3.
@@ -376,6 +412,11 @@ function watchLoadPending(promise) {
  * what eager builds. An unloaded lazy node is a thenable function proxy, and awaiting it loads it; a
  * loaded node is not thenable. A node that fails to load (a module refused at load, say) throws here,
  * as eager's load does, and is reported as the api's load error.
+ *
+ * Only lazy nodes are walked. A lazy node is always a function proxy, and what a file builds when it loads is
+ * reported as `mode: "eager"` and holds no lazy node, so the walk never enumerates or reads a file's members. Eager
+ * mode runs no walk, so a module whose own code sees its members read (a Proxy's traps, a getter that counts) must
+ * not be read here either, or lazy mode reports reads eager mode never made.
  * @param {any} api - The API object to load.
  * @returns {Promise<void>}
  * @internal
@@ -396,9 +437,18 @@ async function forceMaterializeLazyFolders(api) {
 			} catch {
 				continue;
 			}
-			if (child === null || (typeof child !== "object" && typeof child !== "function") || seen.has(child)) continue;
+			if (typeof child !== "function" || seen.has(child)) continue;
 			seen.add(child);
-			if (typeof child === "function" && typeof child.then === "function") child = await child;
+			// The report of an unloaded node is read without touching the module; a node it reports as not lazy holds
+			// nothing to load and is left unread.
+			let report;
+			try {
+				report = nodeOf ? nodeOf(child) : undefined;
+			} catch {
+				report = undefined;
+			}
+			if (report !== undefined && report.mode !== "lazy") continue;
+			if (typeof child.then === "function") child = await child;
 			if (child !== null && (typeof child === "object" || typeof child === "function")) await load(child, false, depth + 1);
 		}
 	};

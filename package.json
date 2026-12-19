@@ -258,7 +258,7 @@
 		"coverage:file": "node tools/coverage/coverage-file.mjs",
 		"coverage:all": "npm run coverage && npm run coverage:analyze",
 		"ci:coverage": "npm run coverage",
-		"test": "npm run test:pre-build",
+		"test": "node tests/test-conditional.mjs",
 		"test:pre-build": "node tests/test-conditional.mjs",
 		"test:post-build": "npm run test:types",
 		"test:complete": "node tests/test-conditional.mjs && npm run test:post-build",
@@ -428,7 +428,7 @@
 	"devDependencies": {
 		"@cldmv/configs": "^1.7.1",
 		"@cldmv/fix-headers": "^2.6.4",
-		"@cldmv/vitest-runner": "^2.1.0",
+		"@cldmv/vitest-runner": "^2.2.2",
 		"@eslint/css": "^2.0.1",
 		"@eslint/js": "^10.0.1",
 		"@eslint/json": "^2.0.1",
