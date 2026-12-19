@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-19T13:51:35-08:00 (1797717095)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2988,7 +2988,7 @@ export function TrapsLayer(Base) {
 					// real, complete object. A class instance is never depleted either (#589), and its methods
 					// read and write the instance's own state through `this`, so it gets the instance too (#590).
 					// An ordinary `thisArg`, or one not one of our wrappers, passes through unchanged.
-					const effectiveThisArg = liveReceiver(thisArg, wrapper);
+					let effectiveThisArg = liveReceiver(thisArg, wrapper);
 					// A node of the instance the method runs on, handed to it as an argument, is the instance itself, as it is in plain
 					// JS: the method reads its `#private` fields off it.
 					if (effectiveThisArg !== thisArg) args = instanceForOwnNode(args, effectiveThisArg, wrapper.____slothlet, kept);
@@ -3009,6 +3009,11 @@ export function TrapsLayer(Base) {
 						const ___principalGate = enforcePermission(wrapper, args, true, kept, ___entry, ___handed, thisArg);
 						if (___principalGate) {
 							return wrapper.___runAfterPrincipalGate(___principalGate, () => applyTrap(target, thisArg, args, true, ___entry));
+						}
+						// A receiver a file's top-level code hands over as it loads is held to the file (see enforcePermission).
+						if (Objects.hasOwn(___entry, "heldThis")) {
+							if (effectiveThisArg === thisArg) effectiveThisArg = ___entry.heldThis;
+							Reflect.deleteProperty(___entry, "heldThis");
 						}
 					}
 					const ___entryIdentity = ___entry?.identity ? ___entry : null;
@@ -5133,7 +5138,8 @@ export function TrapsLayer(Base) {
 					// Permission enforcement parity with applyTrap: gate `new proxy(args)` the same
 					// way function calls are gated, before any materialization or construction.
 					// Constructor args are threaded for resource-scoped conditions (#455).
-					enforcePermission(wrapper, args, false, kept);
+					// The entry is taken only for what a file's top-level code hands over as it loads (see enforcePermission).
+					enforcePermission(wrapper, args, false, kept, {});
 
 					// Lazy mode: start materialization if not already in flight.
 					// Fire-and-forget — rejection suppressed to avoid unhandled-rejection event.

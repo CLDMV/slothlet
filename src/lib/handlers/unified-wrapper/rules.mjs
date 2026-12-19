@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:24:59-08:00 (1797711899)
+ *	@Last modified time: 2026-12-19T13:51:35-08:00 (1797717095)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -134,6 +134,8 @@ let trustedRootOwn,
 	rootGate,
 	capturedViewShadows,
 	capturedView,
+	capturedViewSet,
+	capturedViewTargets,
 	isRestartStale,
 	isArrayIndex,
 	SlothletTypeError,
@@ -1876,7 +1878,7 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 	// the host, where a call made through the host's api names no module).
 	const load = loadingTopLevel(wrapper.____slothlet);
 	if (load !== null) {
-		enforceLoadCall(wrapper, permissionManager, load, decision, targetPath, callMeta, thisArg, callArgs);
+		enforceLoadCall(wrapper, permissionManager, load, decision, targetPath, callMeta, thisArg, callArgs, resolved);
 		return;
 	}
 	if (decision.verdict === "allow") {
@@ -1929,8 +1931,9 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
  * Enforce a call made by a file's own top-level code as the file loads (#1716): every path the file's top level can
  * run as has to be allowed (the file's own path, and its folder's for the only file of a folder that can still take it);
  * a load whose paths are not known is refused. As for any caller (#597), a leaf's own function the call is handed is
- * checked for those paths as though the file called it, and so is an api node it hands over as an argument; code the
- * file handed a leaf runs under that leaf's call: the leaf, and every call of its ceiling, has to allow the access too.
+ * checked for those paths as though the file called it; code the file handed a leaf runs under that leaf's call: the
+ * leaf, and every call of its ceiling, has to allow the access too. An api node the file hands over reaches the call
+ * held to the file (see {@link loadHeldValue}): a call made through it, whenever it is made, is checked for those paths.
  *
  * @param {object} wrapper - The target UnifiedWrapper being called or constructed.
  * @param {object} permissionManager - The instance's PermissionManager.
@@ -1940,13 +1943,16 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
  * @param {string} targetPath - The target's api path.
  * @param {PermissionCallMeta} callMeta - `{ args, target }` of the gated call.
  * @param {*} thisArg - The call's receiver.
- * @param {Array<*>} callArgs - The call's arguments.
+ * @param {Array<*>} callArgs - The call's arguments: the list the call is made with, given the held views in place.
+ * @param {object|null} [holding=null] - The entry of a call that takes what the file hands over held to it: its
+ *   receiver, when held, is put on it as `heldThis`; null for a check whose arguments the call is not made with, which
+ *   holds nothing.
  * @returns {void}
  * @throws {SlothletError} PERMISSION_DENIED when a path or a call the access runs under is denied, or the load's paths
  *   are not known.
  * @private
  */
-function enforceLoadCall(wrapper, permissionManager, load, decision, targetPath, callMeta, thisArg, callArgs) {
+function enforceLoadCall(wrapper, permissionManager, load, decision, targetPath, callMeta, thisArg, callArgs, holding = null) {
 	const paths = load.paths;
 	if (!paths?.length) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(targetPath) });
 	const runtimeContext = decision.ctx?.context ?? null;
@@ -1968,35 +1974,237 @@ function enforceLoadCall(wrapper, permissionManager, load, decision, targetPath,
 				enforceCallAs(leaf, permissionManager, ceilings[i], leafPath, runtimeContext, leafMeta, false);
 		}
 	}
-	// An api node handed over as an argument is code the file hands down: the file has to be allowed to call it, as a
-	// leaf that read it through `self` and handed it on is held to it when it runs (#1716).
-	const count = callArgs?.length ?? 0;
-	for (let a = 0; a < count; a++) {
-		const node = handedApiNode(callArgs[a], wrapper.____slothlet);
-		if (node === null) continue;
-		const nodePath = String(node.____slothletInternal.apiPath ?? "");
-		const nodeMeta = { args: [], target: nodePath };
-		for (let i = 0; i < paths.length; i++) check(paths[i], nodePath, node.____slothletInternal.filePath ?? null, nodeMeta);
-	}
 	const targetFilePath = wrapper.____slothletInternal.filePath ?? null;
 	for (let i = 0; i < paths.length; i++) check(paths[i], targetPath, targetFilePath, callMeta);
 	for (let i = 0; i < ceilings.length; i++)
 		enforceCallAs(wrapper, permissionManager, ceilings[i], targetPath, runtimeContext, callMeta, false);
+	// An api node the file hands over, as an argument or the receiver or held in plain data the call is handed, reaches
+	// the call held to the file: a call made through it later is checked for the file's paths, as a node a leaf read
+	// through `self` is checked for that leaf, and storing it or handing it on is not (#1716).
+	if (holding === null) return;
+	const holder = loadHolder(wrapper.____slothlet, permissionManager, load, ceilings);
+	const depth = searchDepth(wrapper.____slothlet);
+	const budget = searchBudget(wrapper.____slothlet);
+	const receiver = loadHeldValue(thisArg, holder, depth, budget);
+	if (receiver !== thisArg) holding.heldThis = receiver;
+	const count = callArgs?.length ?? 0;
+	for (let a = 0; a < count; a++) {
+		const value = callArgs[a];
+		const held = loadHeldValue(value, holder, depth, budget);
+		if (held !== value) callArgs[a] = held;
+	}
 }
 
 /**
- * The api node of an instance's an argument is, when it is a callable node read out of the api (see
- * {@link enforceLoadCall}), or null.
- * @param {*} value - The argument.
+ * The file a node {@link loadHeldValue} holds is held to: its load's paths and file, and the calls its top-level code
+ * ran under when it handed the node over.
+ * @param {object} slothlet - The instance.
+ * @param {object} permissionManager - The instance's PermissionManager.
+ * @param {{path: string|null, paths: ReadonlyArray<string>}} load - The file's load.
+ * @param {ReadonlyArray<object>} ceilings - The calls (see {@link loadCallCeilings}).
+ * @returns {{slothlet: object, permissionManager: object, path: string|null, paths: ReadonlyArray<string>, ceilings: ReadonlyArray<object>, key: string|null}}
+ *   The holder; `key` names it for the views kept per value, null when it carries calls (no view is kept for it then).
+ * @private
+ */
+function loadHolder(slothlet, permissionManager, load, ceilings) {
+	const paths = Objects.freeze(copyList(load.paths));
+	const key = ceilings.length ? null : `${load.path ?? ""}\u0000${ArrayMethods.join(paths, "\u0000")}`;
+	return Objects.freeze({ slothlet, permissionManager, path: load.path ?? null, paths, ceilings: Objects.freeze(copyList(ceilings)), key });
+}
+
+/**
+ * The views {@link loadHeldValue} made, per value and holder key, so a value handed over twice is the same view.
+ * @type {WeakMap<object, Map<string, object>>}
+ * @private
+ */
+const LOAD_HELD_VIEWS = new WeakMap();
+
+/**
+ * A view made for a value and a holder, or the one made before.
+ * @param {object} value - The value.
+ * @param {{key: string|null}} holder - The holder.
+ * @param {function(): object} make - Makes the view.
+ * @returns {object} The view.
+ * @private
+ */
+function loadHeldView(value, holder, make) {
+	if (holder.key === null) return make();
+	let views = WeakMapMethods.get(LOAD_HELD_VIEWS, value);
+	const existing = views === undefined ? undefined : MapMethods.get(views, holder.key);
+	if (existing !== undefined) return existing;
+	const view = make();
+	if (views === undefined) WeakMapMethods.set(LOAD_HELD_VIEWS, value, (views = new Map()));
+	MapMethods.set(views, holder.key, view);
+	return view;
+}
+
+/**
+ * The api node of the holder's instance a value is, or a leaf's view of (see {@link loadHeldValue}), or null.
+ * @param {*} value - The value.
  * @param {object} slothlet - The instance.
  * @returns {object|null} The node's wrapper, or null.
  * @private
  */
-function handedApiNode(value, slothlet) {
-	if (typeof value !== "function") return null;
-	const node = resolveWrapper(value);
-	if (node === null || node.____slothlet !== slothlet || !WeakSetMethods.has(trustedRootOwn.genuineWrappers, node)) return null;
+function loadHeldNodeOf(value, slothlet) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
+	// A leaf's view of a node (what a member read in a leaf's call gives) stands for the node it views.
+	const node = resolveWrapper(value) ?? resolveWrapper(WeakMapMethods.get(capturedViewTargets, value) ?? null);
+	if (node === null || node === undefined || node.____slothlet !== slothlet || !WeakSetMethods.has(trustedRootOwn.genuineWrappers, node))
+		return null;
 	return node;
+}
+
+/**
+ * Whether a member of an object has to be read as the object holds it (a Proxy's invariant): a fixed data member.
+ * @param {object} target - The object.
+ * @param {PropertyKey} prop - The member.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function loadHeldFixed(target, prop) {
+	const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+	return descriptor !== undefined && descriptor.configurable === false && descriptor.writable !== true;
+}
+
+/**
+ * A value a file's top-level code hands over as it loads (see {@link enforceLoadCall}), as the call it is handed to
+ * gets it: an api node of the instance's as a view of the node held to the file; a plain array or object holding such a
+ * node, within the instance's `permissions.search` (as {@link handedLeafFunctions} searches), as a view reading each one
+ * that way (a frozen one as a frozen copy holding the views); anything else as it is. Nothing of the file's code runs:
+ * a Proxy is not looked into and an accessor is not read.
+ * @param {*} value - The value.
+ * @param {object} holder - The file (see {@link loadHolder}).
+ * @param {number} depth - Levels of objects still searched, this one included.
+ * @param {{remaining: number}} budget - Members still searched.
+ * @returns {*} What the call gets.
+ * @private
+ */
+function loadHeldValue(value, holder, depth, budget) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	const node = loadHeldNodeOf(value, holder.slothlet);
+	if (node !== null) return loadHeldView(value, holder, () => loadHeldNodeView(value, node, holder));
+	if (typeof value === "function" || depth <= 0 || budget.remaining <= 0 || !isNode || util.types.isProxy(value)) return value;
+	if (WeakSetMethods.has(capturedViewSet, value) || isSlothletValue(value)) return value;
+	try {
+		const prototype = Objects.getPrototypeOf(value);
+		if (prototype !== Objects.prototype && prototype !== Arrays.prototype && prototype !== null) return value;
+		if (prototype === Arrays.prototype && Arrays.isArray(value) && value.length > budget.remaining) return value;
+		const keys = Reflect.ownKeys(value);
+		budget.remaining -= keys.length;
+		if (budget.remaining < 0) return value;
+		let holds = false;
+		for (let k = 0; k < keys.length && !holds; k++) {
+			const descriptor = Reflect.getOwnPropertyDescriptor(value, keys[k]);
+			if (!descriptor || !Objects.hasOwn(descriptor, "value")) continue;
+			if (loadHeldValue(descriptor.value, holder, depth - 1, budget) !== descriptor.value) holds = true;
+		}
+		if (!holds) return value;
+		return loadHeldView(value, holder, () =>
+			Objects.isFrozen(value) ? loadHeldCopy(value, holder, depth) : loadHeldDataView(value, holder, depth)
+		);
+	} catch {
+		// An exotic object that refuses to be read holds nothing that can be found without running its code.
+		return value;
+	}
+}
+
+/**
+ * A frozen array or object holding api nodes, as {@link loadHeldValue} hands it over: a frozen copy holding each member
+ * as that reads it (a frozen object's members can be read only as it holds them).
+ * @param {object} value - The value.
+ * @param {object} holder - The file.
+ * @param {number} depth - Levels of objects searched, this one included.
+ * @returns {object} The copy.
+ * @private
+ */
+function loadHeldCopy(value, holder, depth) {
+	const copy = Arrays.isArray(value) ? [] : Objects.create(Objects.getPrototypeOf(value));
+	const budget = searchBudget(holder.slothlet);
+	const keys = Reflect.ownKeys(value);
+	for (let k = 0; k < keys.length; k++) {
+		const descriptor = Reflect.getOwnPropertyDescriptor(value, keys[k]);
+		if (descriptor && Objects.hasOwn(descriptor, "value") && keys[k] !== "length")
+			descriptor.value = loadHeldValue(descriptor.value, holder, depth - 1, budget);
+		Reflect.defineProperty(copy, keys[k], descriptor);
+	}
+	return Objects.freeze(copy);
+}
+
+/**
+ * An array or object holding api nodes, as {@link loadHeldValue} hands it over: a view reading each member as that
+ * reads it, as the value holds it when read; writes go to the value.
+ * @param {object} value - The value.
+ * @param {object} holder - The file.
+ * @param {number} depth - Levels of objects searched, this one included.
+ * @returns {object} The view.
+ * @private
+ */
+function loadHeldDataView(value, holder, depth) {
+	const inward = (target, prop, member) =>
+		loadHeldFixed(target, prop) ? member : loadHeldValue(member, holder, depth - 1, searchBudget(holder.slothlet));
+	const view = new NativeProxy(value, {
+		get: (target, prop, receiver) => inward(target, prop, Reflect.get(target, prop, receiver === view ? target : receiver)),
+		getOwnPropertyDescriptor: (target, prop) => {
+			const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+			if (!descriptor || !Objects.hasOwn(descriptor, "value") || loadHeldFixed(target, prop)) return descriptor;
+			return { __proto__: null, ...descriptor, value: loadHeldValue(descriptor.value, holder, depth - 1, searchBudget(holder.slothlet)) };
+		}
+	});
+	return view;
+}
+
+/**
+ * An api node a file's top-level code handed over, as {@link loadHeldValue} hands it over: a view of the node that
+ * checks every call and construction made through it for the file's paths, and for the calls the file's code ran under
+ * when it handed the node over, before the node decides it for whoever makes it. A member node read through the view
+ * is held the same way; anything else reads, writes and describes as the node does.
+ * @param {object} value - The node, as the file held it.
+ * @param {object} node - The node's wrapper.
+ * @param {object} holder - The file.
+ * @returns {object} The view.
+ * @private
+ */
+function loadHeldNodeView(value, node, holder) {
+	const nodePath = String(node.____slothletInternal.apiPath ?? "");
+	const check = (args) => {
+		const permissionManager = holder.permissionManager;
+		if (!permissionManager?.isEnabled?.()) return;
+		const meta = { args, target: nodePath };
+		const runtimeContext = holder.slothlet.contextManager?.tryGetContext?.(holder.slothlet.instanceID)?.context ?? null;
+		const filePath = node.____slothletInternal.filePath ?? null;
+		for (let i = 0; i < holder.paths.length; i++) {
+			if (!permissionManager.enforceAccess(holder.paths[i], nodePath, holder.path, filePath, runtimeContext, meta)) {
+				throw new node.____SlothletError("PERMISSION_DENIED", { caller: holder.paths[i], target: segmentsOf(nodePath) });
+			}
+		}
+		for (let i = 0; i < holder.ceilings.length; i++)
+			enforceCallAs(node, permissionManager, holder.ceilings[i], nodePath, runtimeContext, meta, false);
+	};
+	const member = (target, prop, found) => {
+		if (loadHeldFixed(target, prop)) return found;
+		const child = loadHeldNodeOf(found, holder.slothlet);
+		return child === null ? found : loadHeldView(found, holder, () => loadHeldNodeView(found, child, holder));
+	};
+	const view = new NativeProxy(value, {
+		apply: (target, thisArg, args) => {
+			check(args);
+			return Reflect.apply(target, thisArg === view ? target : thisArg, args);
+		},
+		construct: (target, args, newTarget) => {
+			check(args);
+			return Reflect.construct(target, args, newTarget === view ? target : newTarget);
+		},
+		get: (target, prop, receiver) => member(target, prop, Reflect.get(target, prop, receiver === view ? target : receiver)),
+		getOwnPropertyDescriptor: (target, prop) => {
+			const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+			if (!descriptor || !Objects.hasOwn(descriptor, "value")) return descriptor;
+			const value = member(target, prop, descriptor.value);
+			return value === descriptor.value ? descriptor : { __proto__: null, ...descriptor, value };
+		}
+	});
+	// Like a node, the view carries none of the file's code: handed on, it is slothlet's own value.
+	WeakSetMethods.add(capturedViewSet, view);
+	return view;
 }
 
 /**
@@ -2848,6 +3056,8 @@ export function RulesLayer(Base) {
 					PROTOTYPE_HANDLE_READER = methods.views.PROTOTYPE_HANDLE_READER;
 					RUN_VIEWS = methods.views.RUN_VIEWS;
 					capturedView = methods.captured.view;
+					capturedViewSet = methods.captured.viewSet;
+					capturedViewTargets = methods.captured.viewTargets;
 					functionOf = methods.function.of;
 					selfModuleCeilings = methods.self.moduleCeilings;
 					selfWriteHasStanding = methods.self.writeHasStanding;

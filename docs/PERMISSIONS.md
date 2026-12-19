@@ -543,6 +543,29 @@ Which path that is follows from how the file becomes part of the api (see [API-R
 
 The `caller` a `PERMISSION_DENIED` error names is that path. The table holds as well when a root file's default function makes `api` itself callable.
 
+**A call the file's top level makes as the file loads** runs as the file's module path too, whatever api it is made through (the host's api kept on a global, say). A leaf it calls runs as that leaf, as any call does.
+
+- **A package's code, a host file's or a helper file's** between the file's top level and the call acts for the file: the file calling a package that calls the api is the file's call, and so is that package's code resumed after an `await` the file is waiting on.
+- **Past 1024 frames of such code** nothing says whose call it is, and the call is refused. The error names no caller (`caller` is `null`).
+- **A call the host makes while the load waits** (the file's top level is suspended on an `await`) is the host's, however deep its code goes. Only a call made in the load's own flow is read as the file's.
+- **An api node the top level hands over** is held to the file. That covers a node passed as an argument, a node used as the receiver, and a node inside a plain array or object the call is handed, searched as far as `permissions.search` reaches. Handing it over and storing it are allowed, as in plain JavaScript. A call made through it later, by the leaf it was handed to or by any code that leaf hands it on to, has to be allowed for the file's module path, as well as for whoever makes the call. A node a leaf reads through `self` and hands on is held to that leaf in the same way.
+- **After a full reload** the instance's files load again. A function an earlier load of the same file kept (on a global, say) is code of the build the reload replaced: a call it makes while the file loads again is refused.
+
+```javascript
+// mnt/q/w.mjs (module path "mnt.q.w"), loaded under { caller: "mnt.q.w", target: "secret.**", effect: "deny" }
+const api = globalThis.app;
+
+await api.store.keep({ fn: api.secret.get }); // allowed: keep only stores the box
+await api.secret.get(); // refused: the file's own call
+```
+
+```javascript
+// store.mjs
+let held;
+export const keep = (box) => (held = box);
+export const fire = () => held.fn(); // api.store.fire() is refused: the node is held to "mnt.q.w"
+```
+
 **A helper file's code.** A helper file is a file an api file imports that is no api file itself (`api/sync.mjs` importing `../lib/queue.mjs`). It has no leaf and no path of its own, so its code runs for the api code that uses it:
 
 - **Called by a leaf's code**, it runs as that leaf, as a function written outside every export of the leaf's own file does. Called by the file-level code of an api file, it runs as that file's module.
