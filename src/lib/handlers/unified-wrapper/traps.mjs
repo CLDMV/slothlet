@@ -686,10 +686,13 @@ function isMadeByNoModule(value) {
  *   read: the host closes a node by walking its descriptors (`Object.freeze`, `sealShell`), and the descriptor route
  *   reports the member as it is held, as it did before the layer made members nodes, with a member holding the
  *   module's code withheld and a member's value gated when it is read.
+ * @param {boolean} [held=false] - Whether a view asks for the member as it is held (see
+ *   {@link UnifiedWrapper#___describeAsHeld}): nothing is checked, as the eager node's member is described to it, since the
+ *   read the view makes next is gated, and the call of what it hands out when the call is made.
  * @returns {*} The value to hand out.
  * @private
  */
-function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkCode = false, gate = true) {
+function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkCode = false, gate = true, held = false) {
 	if (value === undefined) return undefined;
 	const impl = wrapper.____slothletInternal.impl;
 	// The read is gated before anything is handed out, as the ordinary path gates a member's read before it
@@ -761,7 +764,7 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	// above gates at call instead, as the get route's adopted member does: the node is handed out as a read,
 	// and the call of what it hands out gates when the call is made — the same answer whichever route reads
 	// it, so a description and a read of one member do not disagree.
-	enforceCodeMember(wrapper, original ?? value, kept);
+	if (!held) enforceCodeMember(wrapper, original ?? value, kept);
 	wrapper.___checkpointCodeHandout(value);
 	// A member a module's own Proxy answers is handed out as itself (#597) — but while the permission system is off no
 	// stand-in records the handout, so a call of the member never runs as the module's and `metadata.caller()` inside it
@@ -2994,9 +2997,11 @@ export function TrapsLayer(Base) {
 							const proxied = wrapper.___readImplMember(prop);
 							// The read is gated before anything is handed out, as the eager node's own member is: in lazy mode
 							// the first read of a member reaches this route before any read has made a node of it, and a data
-							// member read here answered where the member's rules refuse it. A member holding the module's code
-							// is checked as a call of the node before it is handed out too (#632).
-							return layerMemberOut(wrapper, prop, proxied, kept, access, true);
+							// member read here answered where the member's rules refuse it. A member the composition layer
+							// holds is made a node of and its call gates when it runs, as the eager node's adopted member
+							// does, so the first read of a method answers the node there too; a member of a module's own
+							// Proxy is checked as a call of the node before it is handed out (#632).
+							return layerMemberOut(wrapper, prop, proxied, kept, access, isModuleProxy(wrapperInternal.impl));
 						}
 
 						// For regular objects/functions, check wrapper children or ____impl properties
@@ -3089,7 +3094,7 @@ export function TrapsLayer(Base) {
 
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
-							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true);
+							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, isModuleProxy(wrapperInternal.impl));
 						}
 						return wrapper.___createWaitingProxy([prop]);
 					}
@@ -3104,7 +3109,7 @@ export function TrapsLayer(Base) {
 					) {
 						// A module's own Proxy answers as that module, whoever reads it (#597); a member the composition
 						// layer hands out is made a node of, as the get trap's own delegation answers it above.
-						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true);
+						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, isModuleProxy(wrapperInternal.impl));
 					}
 
 					// Check if the property exists on impl before caching
@@ -4565,9 +4570,11 @@ export function TrapsLayer(Base) {
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
 						// A data member the composition layer hands out is described holding its node, as a read answers
 						// it: what the descriptor's value holds is read under the rules when it is read, not when the
-						// description is taken — the host closes a node by walking its descriptors.
+						// description is taken — the host closes a node by walking its descriptors. A view asking for the
+						// member as it is held (a run's view reading it) is handed the node unchecked, as the eager node's
+						// adopted member is: the read that follows is gated, and the call of the node when it runs.
 						if (implDescriptor != null && "value" in implDescriptor) {
-							const handed = layerMemberOut(wrapper, prop, implDescriptor.value, kept, access, true, false);
+							const handed = layerMemberOut(wrapper, prop, implDescriptor.value, kept, access, !asHeld, false, asHeld);
 							if (handed !== implDescriptor.value) {
 								return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: handed });
 							}
