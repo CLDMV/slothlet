@@ -87,7 +87,7 @@ Emitted when a module implementation is first placed on the composed api — dur
 
 Every api path a lifecycle event reports is a segments array; join it (`data.path.join(".")`) for the dotted form.
 
-`impl:created` is also emitted when a member is created on the api root at runtime: an assignment, `Object.defineProperty`, `Object.defineProperties`, `Reflect.set`, `Reflect.defineProperty`, `Object.assign`, `__defineGetter__` / `__defineSetter__`, a module's `self` or a root view. That event carries `source: "runtime"`, `file: null` and `folder: null`, and `module` is the module that owns the member once it is written (the writing module for module code, `null` for a member the host creates). `impl` is the value stored: the node an object or function is held as, or the primitive. For an accessor member, `impl` is its getter function, or its setter when it has no getter; the accessor is never called to fill it in.
+`impl:created` is also emitted when a member is created on the api root at runtime: an assignment, `Object.defineProperty`, `Object.defineProperties`, `Reflect.set`, `Reflect.defineProperty`, `Object.assign`, `__defineGetter__` / `__defineSetter__`, a module's `self` or a root view. That event carries `source: "runtime"`, `file: null` and `folder: null`, and `module` is the module that owns the member once it is written (the writing module for module code, `null` for a member the host creates). `impl` is the value stored: the node an object or function is held as, or the primitive; a definition that creates the member without naming a value or an accessor (`{ enumerable: true, configurable: true }`) creates it holding `undefined`, as on a plain object, and is announced with `impl: undefined`. For an accessor member, `impl` is its getter function, or its setter when it has no getter, as the member holds them once the definition stands (a `{ set }` definition over a getter reports the getter); the accessor is never called to fill it in.
 
 ```javascript
 api.slothlet.lifecycle.on("impl:created", (data) => console.log(data.path, data.source));
@@ -99,9 +99,10 @@ Nothing is emitted for:
 
 - a write into a member's own objects (`api.config.port = 81` changes `config`, not the root);
 - a write that is refused (a permission rule throws, or the language answers `false` for a closed root or a read-only member);
-- a definition that only changes a member's attributes (`Object.seal`, `Object.freeze`, `{ enumerable: false }`);
+- a definition that only changes the attributes of a member that is already there (`Object.seal`, `Object.freeze`, `{ enumerable: false }`);
 - an assignment to an accessor member, which runs its setter and replaces nothing;
 - a name with the framework's prefix, and the framework's own root names;
+- a symbol key (`api[Symbol.for("tag")] = 1`);
 - a write a full-isolation `run()` makes, which stays in that run's own view and leaves the instance's tree as it was.
 
 > The **raw, unwrapped** `impl` field was removed in v3.16.x (#398): it exposed the module's raw callable, which a subscriber could invoke outside slothlet's enforced boundary. v3.18.0 (#433) restores `impl` as a stable public field carrying the **wrapped** callable, and drops the reserved internal `wrapper.____impl` handle from the **public** event entirely — read `data.impl` for the leaf's (wrapped) implementation; there is no public `wrapper` to reach into. (The internal tier still carries `wrapper` for the framework's own ownership / metadata / routine subscribers.) The event also fires only for the leaf actually placed on the tree, so a registry keyed off it no longer records a contribution that a later merge discards.

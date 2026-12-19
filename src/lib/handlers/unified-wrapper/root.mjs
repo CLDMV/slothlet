@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:21:40-08:00 (1797711700)
+ *	@Last modified time: 2026-12-19T13:01:12-08:00 (1797714072)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -979,7 +979,8 @@ function refusesFixedPrototype(fixed, descriptor, current) {
 	if (fixed === undefined || fixed.configurable) return false;
 	if (descriptor.configurable === true || descriptor.enumerable === true || "get" in descriptor || "set" in descriptor) return true;
 	if (fixed.writable) return false;
-	return descriptor.writable === true || ("value" in descriptor && !Objects.is(descriptor.value, current));
+	// The value read back from the root is the stand-in the target holds for it (see rootShellDescriptor): it is the same value.
+	return descriptor.writable === true || ("value" in descriptor && !Objects.is(behindPinnedCode(descriptor.value), current));
 }
 
 /**
@@ -1026,26 +1027,25 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// 1. The write check, once. #1717 seam: #1552 (a member that does not exist yet, judged in
 	// PermissionManager#resolveAccess) and D5 (a create-only level) are decided inside it.
 	assertRootChange(slothlet, prop);
-	assertRootChange(slothlet, prop);
-	// Whether the root's target holds the member's `prototype` fixed by this definition (a function root's own), kept
-	// for the target step at the end (#1652).
-	let fixedPrototype = false;
-	if (op === "delete") return deleteRootMember(slothlet, target, api, prop);
+	// A change the root refuses pins nothing: the function root's own `prototype` is fixed once the change is allowed.
+	if (op !== "set") fixRootPrototype(slothlet, target, prop);
+	// The root function's own `prototype`, fixed on the target, refuses a removal, as a function's does (#1652).
+	if (op === "delete")
+		return prop === "prototype" && fixedPrototypeOf(slothlet, target) !== undefined ? false : deleteRootMember(slothlet, target, api, prop);
+	// The root function's own `prototype`, fixed on the target, refuses what a function's refuses (#1652).
+	const fixedHeld = op === "define" && prop === "prototype" ? fixedPrototypeOf(slothlet, target) : undefined;
+	// The current value is read only for that member: reading any other would run an accessor member's getter.
+	if (fixedHeld !== undefined && refusesFixedPrototype(fixedHeld, descriptor, Reflect.get(api, prop))) return false;
+	// A read-only one (a class's) takes no definition the check above let through: what is left changes nothing.
+	// A root that holds no fixed `prototype` on its target (a class's, described configurable) cannot be made non-configurable.
+	if (fixedHeld !== undefined && !fixedHeld.writable) {
+		return !(descriptor.configurable === false && Reflect.getOwnPropertyDescriptor(target, prop)?.configurable !== false);
+	}
+	const fixedPrototype = fixedHeld !== undefined && Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false;
 	// 2. A name with the framework's prefix is absorbed as a node's change absorbs it (see absorbsFrameworkName).
 	if (op === "set") {
 		if (isFrameworkMemberName(prop)) return true;
 	} else {
-		// A change the root refuses pins nothing: the function root's own `prototype` is fixed once the change is allowed.
-		fixRootPrototype(slothlet, target, prop);
-		// The root function's own `prototype`, fixed on the target, refuses what a function's refuses (#1652).
-		const fixedHeld = prop === "prototype" ? fixedPrototypeOf(slothlet, target) : undefined;
-		if (refusesFixedPrototype(fixedHeld, descriptor, Reflect.get(api, prop))) return false;
-		// A read-only one (a class's) takes no definition the check above let through: what is left changes nothing.
-		// A root that holds no fixed `prototype` on its target (a class's, described configurable) cannot be made non-configurable.
-		if (fixedHeld !== undefined && !fixedHeld.writable) {
-			return !(descriptor.configurable === false && Reflect.getOwnPropertyDescriptor(target, prop)?.configurable !== false);
-		}
-		fixedPrototype = fixedHeld !== undefined && Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false;
 		const absorbed = absorbsFrameworkName(target, prop, descriptor);
 		if (absorbed !== undefined) return absorbed;
 	}
@@ -1097,9 +1097,13 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// an accessor member runs its setter and replaces nothing, as on a plain object. Looked up only when a subscriber
 	// would hear it.
 	const before = named && !own && heardRootChange(slothlet) ? Reflect.getOwnPropertyDescriptor(api, prop) : null;
+	// A definition that creates the member is announced whatever it describes: a generic one ({ enumerable: true }) places
+	// the member holding undefined, as on a plain object.
 	const announce =
 		before !== null &&
-		(op === "set" ? before === undefined || "value" in before : "value" in descriptor || "get" in descriptor || "set" in descriptor);
+		(op === "set"
+			? before === undefined || "value" in before
+			: before === undefined || "value" in descriptor || "get" in descriptor || "set" in descriptor);
 	// 6. The owner. A member module code defines at the top of the api is its own once the definition stands (#1483): a
 	// definition through the runtime `self` or a root view lands here, its write checks already run (see
 	// `selfChangeTarget`), and records the creating module as its owner the way a top-level assignment through
@@ -1120,20 +1124,13 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// writer, through ApiManager#hostWriteOwnerOf once #1690 lands.
 	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value);
 	noteRootWrite(slothlet, api, prop, true);
-	if (op === "define") {
-		const held = Reflect.getOwnPropertyDescriptor(api, prop);
-		if (
-			!(held.configurable && Reflect.isExtensible(target)) &&
-			!Reflect.defineProperty(target, prop, rootShellDescriptor(held, slothlet, prop))
-		)
-			return false;
-	}
-	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (D2). An
-	// accessor member is reported by its getter (its setter when it has none), which is never called.
+	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (D2). A
+	// definition is reported by what the member holds after it: its value, or an accessor's getter (its setter when it has
+	// none), which is never called, whichever half the definition named.
 	if (announce) {
 		const owned = apiManager.ownedWriteInFlight(prop);
 		const writerModule = (owned?.writer ?? writer)?.____slothletInternal?.moduleID ?? null;
-		const impl = op === "set" || "value" in descriptor ? stored : (descriptor.get ?? descriptor.set);
+		const impl = op === "set" ? stored : "value" in held ? held.value : (held.get ?? held.set);
 		emitRootMember(slothlet, before === undefined ? "impl:created" : "impl:changed", prop, impl, writerModule);
 	}
 	return true;
@@ -1171,9 +1168,9 @@ function deleteRootMember(slothlet, target, api, prop) {
 	const held = Reflect.getOwnPropertyDescriptor(api, prop);
 	const own = isOwnRootWrite(slothlet);
 	// A deleted member is announced with what it held: its value, or an accessor's getter (its setter when it has none),
-	// never called. Seam M (#1720): a delete of an add's mount, or of a key holding one, leaves the module registered
-	// while what a removal does for it is decided, so it is not announced: the subscribers that act on impl:removed
-	// (user metadata, routines) would drop records of a module still mounted.
+	// never called. Seam M: until the mount-delete refusal (#1719) lands, a delete of an add's mount, or of a key holding
+	// one, leaves the module registered, so it is not announced: the subscribers that act on impl:removed (user metadata,
+	// routines) would drop records of a module still mounted.
 	const announce =
 		held !== undefined &&
 		typeof prop === "string" &&

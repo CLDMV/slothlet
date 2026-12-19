@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:21:32-08:00 (1797711692)
+ *	@Last modified time: 2026-12-19T13:01:08-08:00 (1797714068)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1020,16 +1020,30 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Whether the api root's member at `key` is an add's mount, or holds one below it: a delete of that key takes the
-	 * module's value off the api while the module stays registered (#1720).
+	 * module's value off the api while the module stays registered (#1720). An add's mount is where it was asked to land
+	 * or, for an add whose members land elsewhere (an add at the root, a versioned add under its version tag), the member
+	 * a module that is still added built, or any path at or under the key such a module owns.
 	 * @param {string} key - The root member's key.
 	 * @returns {boolean} Whether an add is mounted at or under it.
 	 * @internal
 	 */
 	holdsAddMount(key) {
 		const below = `${key}.`;
+		const holds = (path) => path === key || StringMethods.startsWith(path, below);
+		const ownership = this.slothlet.handlers.ownership;
+		const held = this.slothlet.api ? Reflect.getOwnPropertyDescriptor(this.slothlet.api, key) : undefined;
+		const value = held !== undefined && "value" in held ? held.value : null;
+		const builtBy =
+			value !== null && (typeof value === "object" || typeof value === "function")
+				? (resolveWrapper(value)?.____slothletInternal?.moduleID ?? null)
+				: null;
 		for (let ofIndex = 0, ofList = this._historyState().addHistory; ofIndex < ofList.length; ofIndex++) {
-			const mounted = String(ofList[ofIndex].apiPath);
-			if (mounted === key || StringMethods.startsWith(mounted, below)) return true;
+			const entry = ofList[ofIndex];
+			if (holds(String(entry.apiPath)) || (builtBy !== null && entry.moduleID === builtBy)) return true;
+			if (ownership === undefined || entry.moduleID === undefined || entry.moduleID === null) continue;
+			for (let pathIndex = 0, paths = ownership.getModulePaths(entry.moduleID); pathIndex < paths.length; pathIndex++) {
+				if (holds(String(paths[pathIndex]))) return true;
+			}
 		}
 		return false;
 	}

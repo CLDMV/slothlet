@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:27:42-08:00 (1797712062)
+ *	@Last modified time: 2026-12-19T13:05:56-08:00 (1797714356)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -301,8 +301,8 @@ describe.each(MATRIX)(
 			expect(seen).toEqual([{ event: "impl:created", impl: expect.any(Function) }]);
 		});
 
-		// Seam M (#1720): what a delete of an add mount does is open; until it is decided, deleting the mount's key announces
-		// nothing, so the subscribers that act on impl:removed leave the still-registered module's records alone.
+		// Seam M: until the mount-delete refusal (#1719) lands, deleting the mount's key announces nothing, so the
+		// subscribers that act on impl:removed leave the still-registered module's records alone.
 		it("deleting an add mount's key, or a key holding one, fires no impl:removed", async () => {
 			await load();
 			await api.slothlet.api.add("deep.mount", path.join(FIXTURE, "other2"));

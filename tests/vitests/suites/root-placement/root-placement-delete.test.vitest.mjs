@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T11:27:07-08:00 (1797708427)
+ *	@Last modified time: 2026-12-19T13:05:55-08:00 (1797714355)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -95,7 +95,7 @@ describe.each(MATRIX)("deleting root members — $mode / $runtime / permissions 
 	});
 
 	// Step 1b (#1717 design §3, D3.1): remove(path) of a member written at runtime.
-	it.fails("api.slothlet.api.remove(path) removes a member the host wrote at runtime (step 1b)", async () => {
+	it.fails("api.slothlet.api.remove(path) removes a member the host wrote at runtime (#1717 step 1b)", async () => {
 		await load();
 		api.hostObj = { v: 8 };
 		await api.slothlet.api.remove("hostObj");
