@@ -1,0 +1,104 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/context/self-json-snapshot.test.vitest.mjs
+ *	@Date: 2026-11-30T09:08:47-08:00 (1796058527)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-11-30T09:17:27-08:00 (1796059047)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview `JSON.stringify(self)` from module code: errors JSON would throw, and members the reader is refused.
+ * @description
+ * A member whose `toJSON`, `toJSON` lookup or array element throws makes `JSON.stringify(self)` throw that error, as
+ * `JSON.stringify` does on the plain values. A member the reader is refused is left out, never thrown for (#803). Non-enumerable members and the values JSON leaves out are left out as JSON
+ * leaves them. `self.toJSON()` called with no key gives the same data.
+ * @module tests/vitests/suites/context/self-json-snapshot
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import slothlet from "@cldmv/slothlet";
+
+const ROOT = resolve("api_tests/api_test_self_json");
+
+const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
+
+let api;
+afterEach(async () => {
+	await api?.shutdown?.();
+	api = null;
+});
+
+/**
+ * Load the probe as the root module and mount one scenario module at `x`.
+ * @param {string} scenario - The scenario folder.
+ * @param {object} config - Mode, runtime and permissions.
+ * @returns {Promise<object>} The api.
+ */
+async function mount(scenario, config) {
+	const loaded = await slothlet({ base: join(ROOT, "host"), silent: true, ...config });
+	await loaded.slothlet.api.add("x", join(ROOT, scenario), { id: "x" });
+	await loaded.x;
+	return loaded;
+}
+
+/**
+ * What `JSON.stringify` gives on the scenario's plain values where the mount puts them, `x.<scenario>`.
+ * @param {string} scenario - The scenario folder.
+ * @returns {Promise<{text: string}|{error: string, message: string}>} The outcome.
+ */
+async function plainOutcome(scenario) {
+	const ns = await import(`${pathToFileURL(join(ROOT, scenario, `${scenario}.mjs`)).href}?plain=${Date.now()}`);
+	try {
+		return { text: JSON.stringify({ x: { [scenario]: { ...ns } } }) };
+	} catch (error) {
+		return { error: error.name, message: error.message };
+	}
+}
+
+describe.each(matrix)("JSON.stringify(self) ($mode, $runtime)", ({ mode, runtime }) => {
+	it.each(["tojson", "getter", "element"])("a %s that throws makes it throw that error, as JSON does", async (scenario) => {
+		api = await mount(scenario, { mode, runtime });
+		const plain = await plainOutcome(scenario);
+		expect(plain).toHaveProperty("error");
+		expect(await api.probe.json()).toEqual(plain);
+	});
+
+	it("non-enumerable members, undefined and functions are left out as JSON leaves them out", async () => {
+		api = await mount("hidden", { mode, runtime });
+		const { text } = await api.probe.json();
+		expect(JSON.parse(text).x).toEqual(JSON.parse((await plainOutcome("hidden")).text).x);
+	});
+
+	it("self.toJSON() with no key gives the same data", async () => {
+		api = await mount("hidden", { mode, runtime });
+		const { text } = await api.probe.json();
+		expect(await api.probe.direct()).toBe(text);
+	});
+
+	it("members the reader is refused are left out", async () => {
+		api = await mount("guarded", {
+			mode,
+			runtime,
+			permissions: {
+				policy: "allow",
+				rules: [
+					{ caller: "probe.**", target: "x.guarded.secret", effect: "deny" },
+					{ caller: "probe.**", target: "x.guarded.marked.toJSON", effect: "deny" }
+				]
+			}
+		});
+		const { text } = await api.probe.json();
+		const x = JSON.parse(text).x.guarded;
+		expect(x.open).toEqual({ a: 1 });
+		expect(x).not.toHaveProperty("secret");
+	});
+});

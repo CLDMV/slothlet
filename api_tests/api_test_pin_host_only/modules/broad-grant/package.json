@@ -1,0 +1,8 @@
+{
+	"name": "@local/broad-grant",
+	"version": "0.1.0",
+	"description": "Test fixture: a slothlet module whose manifest declares a rule on the caller-identity utilities.",
+	"peerDependencies": {
+		"@cldmv/slothlet": "*"
+	}
+}
