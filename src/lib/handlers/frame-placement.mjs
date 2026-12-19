@@ -1544,6 +1544,10 @@ function describeCall(wrapper) {
 	if (sourceFile !== undefined) {
 		locations ??= new Set();
 		SetMethods.add(locations, toComparablePath(sourceFile));
+		// The file's other spelling when a symlink makes it differ: a frame names the file the loader resolved, as
+		// registerLeafFile records both spellings for the file's readers (#1480).
+		const realSourceFile = runtime_realComparablePath(sourceFile);
+		if (realSourceFile) SetMethods.add(locations, realSourceFile);
 	}
 	const description = {
 		filePath,
