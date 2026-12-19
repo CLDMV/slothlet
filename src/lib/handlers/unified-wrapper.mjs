@@ -339,7 +339,12 @@ setHandedOutCheck(
 			WeakMapMethods.has(RUN_INSTANCE_VIEWS, value) ||
 			// A view handed back to the caller that handed it is already the caller's (#1122).
 			isCallerView(value) ||
-			isPrototypeHandle(value))
+			isPrototypeHandle(value) ||
+			// A node of the api is handed out as it is: its own traps decide every access and run its calls as the
+			// node's module, so a class instance it fronts comes back as the node (#1448) and the context managers
+			// hand it on unwrapped. The context wrapper (#328) around it would take a call's receiver one the node's
+			// own checks cannot resolve, and a `#private` method would not find its fields (#1510).
+			isSlothletValue(value))
 );
 
 // A crossing view of the class prototype guard stands for the value too: what the caller handed is what is looked into.
@@ -756,6 +761,7 @@ let isPrototypeHandle,
 	nodeHarborsCode,
 	registeredWrapper,
 	isRegisteredProxy,
+	isSlothletValue,
 	FRAMEWORK_VIEW_TARGETS,
 	prototypeChain,
 	isPosition,
@@ -1302,6 +1308,7 @@ class UnifiedWrapper extends TrapsLayer(
 			implToAdopt = methods.impl.toAdopt;
 			registeredWrapper = methods.values.registeredWrapper;
 			isRegisteredProxy = methods.is.registeredProxy;
+			isSlothletValue = methods.is.slothletValue;
 			FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 			isModuleProxy = methods.is.moduleProxy;
 			prototypeChain = methods.prototype.chain;

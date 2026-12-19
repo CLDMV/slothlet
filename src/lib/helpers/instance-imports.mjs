@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T23:06:08-08:00 (1796799968)
+ *	@Last modified time: 2026-12-18T23:41:10-08:00 (1797666070)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1300,6 +1300,13 @@ const SELF_FORMS = new Map();
 const SELF_KINDS = new Map();
 
 /**
+ * The callable forms of `self` made for each instance, by runtime file URL (see {@link ownCallableSelf}).
+ * @type {Map<string, Map<string, Function>>}
+ * @private
+ */
+const SELF_OWN_CALLABLES = new Map();
+
+/**
  * The setters of the `self` bindings each instance's files were given, by instance ID, then by runtime file URL
  * (#803): each is called again when the instance's form is set.
  * @type {Map<string, Map<string, Set<function(object): void>>>}
@@ -1391,6 +1398,25 @@ function closedSelfForm(form, target) {
 }
 
 /**
+ * The callable form of `self` one instance's files are given for a runtime file: made for the instance, so what is pinned
+ * on its target (a `prototype` it holds fixed) never reaches another instance's `self`. Kept until the instance's root is
+ * built again (see {@link setInstanceSelfKind}), which gives it a new one.
+ * @param {string} instanceID - The instance.
+ * @param {string} url - The runtime file's URL.
+ * @param {{callable: Function, makeCallable?: function(): Function}} forms - The forms the runtime file made.
+ * @returns {Function} The callable form.
+ * @private
+ */
+function ownCallableSelf(instanceID, url, forms) {
+	if (typeof forms.makeCallable !== "function") return forms.callable;
+	let byURL = MapMethods.get(SELF_OWN_CALLABLES, instanceID);
+	if (!byURL) MapMethods.set(SELF_OWN_CALLABLES, instanceID, (byURL = new Map()));
+	let own = MapMethods.get(byURL, url);
+	if (own === undefined) MapMethods.set(byURL, url, (own = forms.makeCallable()));
+	return own;
+}
+
+/**
  * The form of `self` an instance's files are given for one runtime file now: its closed form once its root is closed
  * (see {@link closeInstanceSelf}), and otherwise the form of its kind of root.
  * @param {string} instanceID - The instance.
@@ -1401,7 +1427,7 @@ function closedSelfForm(form, target) {
 function instanceSelfForm(instanceID, url) {
 	const forms = MapMethods.get(SELF_FORMS, url);
 	if (!forms) return undefined;
-	const form = MapMethods.get(SELF_KINDS, instanceID) ? forms.callable : forms.object;
+	const form = MapMethods.get(SELF_KINDS, instanceID) ? ownCallableSelf(instanceID, url, forms) : forms.object;
 	const closed = MapMethods.get(SELF_CLOSED, instanceID);
 	if (!closed) return form;
 	let made = MapMethods.get(closed.forms, url);
@@ -1445,7 +1471,7 @@ function closeInstanceSelf(instanceID, target) {
  */
 function registerSelfForms(url, namespace, forms, bind) {
 	if (MapMethods.has(SELF_FORMS, url)) return;
-	const entry = Objects.freeze({ object: forms.object, callable: forms.callable, bind });
+	const entry = Objects.freeze({ object: forms.object, callable: forms.callable, makeCallable: forms.makeCallable, bind });
 	MapMethods.set(SELF_FORMS, url, entry);
 	MapMethods.set(SELF_FORMS, namespace, entry);
 	bind(sharedSelfCallable() ? entry.callable : entry.object);
@@ -1459,6 +1485,18 @@ function registerSelfForms(url, namespace, forms, bind) {
  */
 function callableSelfOf(namespace) {
 	return MapMethods.get(SELF_FORMS, namespace)?.callable ?? null;
+}
+
+/**
+ * A callable form of `self` made anew for the runtime entry file with this namespace (#803), or null: one of its own
+ * target, so what it pins there reaches no other form.
+ * @param {object} namespace - The runtime file's namespace.
+ * @returns {Function|null} The new form.
+ * @internal
+ */
+function makeCallableSelfOf(namespace) {
+	const make = MapMethods.get(SELF_FORMS, namespace)?.makeCallable;
+	return typeof make === "function" ? make() : null;
 }
 
 /**
@@ -1503,6 +1541,7 @@ function setInstanceSelfKind(instanceID, callable) {
 	if (typeof instanceID !== "string") return;
 	if (callable === null) {
 		MapMethods.delete(SELF_KINDS, instanceID);
+		MapMethods.delete(SELF_OWN_CALLABLES, instanceID);
 		MapMethods.delete(SELF_BINDINGS, instanceID);
 		if (isKeeper()) forgetSelfImportersHere(instanceID);
 		else sharedState().forgetSelfImporters(instanceID);
@@ -1515,8 +1554,21 @@ function setInstanceSelfKind(instanceID, callable) {
 	const kind = Boolean(callable);
 	if (MapMethods.get(SELF_KINDS, instanceID) === kind) return;
 	MapMethods.set(SELF_KINDS, instanceID, kind);
+	// The forms made for the root before are the old root's.
+	MapMethods.delete(SELF_OWN_CALLABLES, instanceID);
 	// A root closed before its kind changed is closed no more once the api is built again.
 	MapMethods.delete(SELF_CLOSED, instanceID);
+	rebindInstanceSelf(instanceID);
+}
+
+/**
+ * Give every `self` binding of an instance's files the form it takes now, and the runtime files' own `self` exports the
+ * form they follow (see {@link sharedSelfCallable}).
+ * @param {string} instanceID - The instance.
+ * @returns {void}
+ * @private
+ */
+function rebindInstanceSelf(instanceID) {
 	for (const ofEntry of mapEntries(MapMethods.get(SELF_BINDINGS, instanceID))) {
 		const url = ofEntry[0],
 			setters = ofEntry[1];
@@ -1524,6 +1576,22 @@ function setInstanceSelfKind(instanceID, callable) {
 		if (form) for (const set of setValues(setters)) set(form);
 	}
 	rebindSharedSelf();
+}
+
+/**
+ * The api root of an instance is built again in place (a reload): the function root's `self` its files are given is made
+ * anew, so a `prototype` held for the root before holds nothing for the root after (a reload to another class). Called
+ * once, as the build starts and before any of its files load; every other call to set the form leaves the forms made.
+ * @param {string} instanceID - The instance.
+ * @returns {void}
+ * @internal
+ */
+function renewInstanceSelf(instanceID) {
+	if (typeof instanceID !== "string" || !MapMethods.get(SELF_KINDS, instanceID)) return;
+	MapMethods.delete(SELF_OWN_CALLABLES, instanceID);
+	const closed = MapMethods.get(SELF_CLOSED, instanceID);
+	if (closed) closed.forms = new Map();
+	rebindInstanceSelf(instanceID);
 }
 
 /**
@@ -5925,11 +5993,13 @@ export function internals(consumer) {
 		registerOwnModule,
 		registerSelfForms,
 		callableSelfOf,
+		makeCallableSelfOf,
 		bindInstanceSelf,
 		closeInstanceSelf,
 		moduleSelfForm,
 		SELF_BIND_KEY,
 		setInstanceSelfKind,
+		renewInstanceSelf,
 		defaultExportLooksCallable,
 		requireInInstance,
 		scriptKeyInstance,
