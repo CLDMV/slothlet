@@ -3104,8 +3104,6 @@ export class ApiManager extends ComponentBase {
 	 * Delete a value at a path and prune empty parents.
 	 * @param {function|object} root - API root object.
 	 * @param {string[]} parts - Path segments.
-	 * @param {number} [keep=0] - How many leading segments name nodes that stay whatever they hold: the path of a node the
-	 *   removal rolls back to another owner is one, and so is everything above it.
 	 * @returns {Promise<boolean>} True when a value was deleted.
 	 * @private
 	 *
@@ -3115,7 +3113,7 @@ export class ApiManager extends ComponentBase {
 	 * @example
 	 * const deleted = await await this.deletePath(api, ["plugins", "tools"]);
 	 */
-	async deletePath(root, parts, keep = 0) {
+	async deletePath(root, parts) {
 		let current = root;
 		const stack = [];
 		const walked = [];
@@ -3272,7 +3270,7 @@ export class ApiManager extends ComponentBase {
 			}
 			return false;
 		};
-		for (let i = stack.length - 1; i >= keep; i -= 1) {
+		for (let i = stack.length - 1; i >= 0; i -= 1) {
 			const { parent, key } = stack[i];
 			// The node itself, and whether it still holds anything, as the node holds it: never a listing made through the
 			// view a module's read hands back, which hides what that module may not read and, in the live runtime, reads
@@ -5863,6 +5861,31 @@ export class ApiManager extends ComponentBase {
 			// An apiPath with a moduleID is resolved only through the ownership handler, and getPathHistory always returns
 			// an array, so the empty-array fallback is unreachable.
 			const history = /* v8 ignore next */ this.slothlet.handlers.ownership?.getPathHistory?.(normalizedPath) || [];
+			// A path a mount landed on a node a module's own Proxy holds is undone for the module that mounted there,
+			// whichever module the path now answers to: removing the owner's share instead would leave the mount's members.
+			const markedNodes = MapMethods.get(this.state.mountedOver, normalizedPath);
+			const mounters = [];
+			if (markedNodes !== undefined) {
+				for (let nodeIndex = 0, nodeList = mapEntriesToArray(markedNodes); nodeIndex < nodeList.length; nodeIndex++) {
+					for (let ofIndex = 0, ofList = setToArray(nodeList[nodeIndex][1]); ofIndex < ofList.length; ofIndex++) {
+						const mounter = ofList[ofIndex];
+						if (!ArrayMethods.includes(mounters, mounter) && ArrayMethods.some(history, (entry) => entry.moduleID === mounter))
+							listPush(mounters, mounter);
+					}
+				}
+			}
+			if (mounters.length > 0) {
+				let removedAny = false;
+				for (let ofIndex = 0; ofIndex < mounters.length; ofIndex++) {
+					const removedFrom = await this.removeApiComponent(mounters[ofIndex], {
+						...options,
+						scopedApiPath: normalizedPath,
+						writer: null
+					});
+					removedAny = removedAny || removedFrom;
+				}
+				return removedAny;
+			}
 			// A path another module also holds is reverted to it: the current owner's nodes at and under the path are
 			// detached as remove(moduleID, apiPath) detaches them, so its own members go and the shared ones show the
 			// earlier owner's values again. Reverting the path's own value alone left the removed layer's members live.
@@ -6073,16 +6096,8 @@ export class ApiManager extends ComponentBase {
 				// it, which is deleted too: deleting the member itself would change the module's own object, which code
 				// outside the api may still hold.
 				if (this.#heldByRemovedNode(parts, removedSet)) continue;
-				// A node the removal rolls back to another owner is that owner's again, and what it holds is restored below:
-				// emptied of this module's members it is not an empty namespace, and neither is anything above it.
-				let keepSegments = 0;
-				for (let rollbackIndex = 0, rollbackList = pathsToRollback; rollbackIndex < rollbackList.length; rollbackIndex++) {
-					const rolledBack = rollbackList[rollbackIndex].apiPath;
-					if (StringMethods.startsWith(removedPath, `${rolledBack}.`))
-						keepSegments = Math.max(keepSegments, splitText(rolledBack, ".").length);
-				}
-				await this.deletePath(this.slothlet.api, parts, keepSegments);
-				await this.deletePath(this.slothlet.boundApi, parts, keepSegments);
+				await this.deletePath(this.slothlet.api, parts);
+				await this.deletePath(this.slothlet.boundApi, parts);
 				// A mount of another module inside a removed container (an empty one: nothing of it was left there) is gone
 				// with it (#625).
 				this.#releaseMountsUnder(removedPath, recordHistory);
@@ -7732,6 +7747,14 @@ export class ApiManager extends ComponentBase {
 			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
 			const child = resolveWrapper(descriptor.value);
 			if (!child || child.____slothletInternal.userAssigned) continue;
+			// A node a mount landed on a member a module's own Proxy holds keeps what it holds: the rebuilt Proxy answers
+			// for the member only once it is read, so rebuilding the node from it would leave out the members the Proxy
+			// held (as the node's own write does with the rules off).
+			if (child.____slothletInternal.mountedOver === true && wrapper.___holdsModuleProxy()) {
+				MapMethods.set(foreign, key, descriptor);
+				Reflect.deleteProperty(wrapper, key);
+				continue;
+			}
 			const childPath = `${apiPath}.${key}`;
 			if (placement == null ? undefined : SetMethods.has(placement.held, childPath)) {
 				// Another module replaced this child and still holds it: keep its content as that add left it.
