@@ -2811,7 +2811,8 @@ export class AsyncContextManager {
 		if (!store) return undefined;
 		const identity = this.#identityOf(store);
 		// Code no call accounts for (#597): no caller, unresolved, as the live manager answers it.
-		if (identity.unaccounted) return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true };
+		if (identity.unaccounted)
+			return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true, inCallOf: identity.inCallOf };
 		// Code a file started while it loaded whose module cannot be found: no caller, and not the host.
 		if (identity.unresolved) return { currentWrapper: null, callerWrapper: null, unresolved: true };
 		const record = this.#recordOf(store);
@@ -2858,7 +2859,8 @@ export class AsyncContextManager {
 		// module (#597, #661), as the live manager answers it.
 		// Code that is accounted for and refused (a leaf's own function entered by a caller that may not call it).
 		if (supplier?.refused) return { currentWrapper: null, unresolved: true };
-		if (supplier?.unaccounted) return { currentWrapper: null, unresolved: true, unaccounted: true };
+		// The call it runs inside comes with it, as the live manager answers it.
+		if (supplier?.unaccounted) return { currentWrapper: null, unresolved: true, unaccounted: true, inCallOf: record.wrapper };
 		if (supplier) return { currentWrapper: supplier.wrapper, ceiling: supplier.ceiling };
 		return { currentWrapper: record.wrapper, ceiling: record.ceiling ?? undefined };
 	}

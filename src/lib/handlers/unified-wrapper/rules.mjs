@@ -71,6 +71,7 @@ import { INSTANCE_FIELD } from "#helpers/flow-stores";
 import { anyRunOpen, isRawRunView } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
+import { toComparablePath } from "#handlers/frame-placement";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules");
@@ -1829,7 +1830,7 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 	// the host, where a call made through the host's api names no module).
 	const load = loadingTopLevel(wrapper.____slothlet);
 	if (load !== null) {
-		enforceLoadCall(wrapper, permissionManager, load, targetPath, decision.ctx?.context ?? null, callMeta);
+		enforceLoadCall(wrapper, permissionManager, load, decision, targetPath, callMeta, thisArg, callArgs);
 		return;
 	}
 	if (decision.verdict === "allow") {
@@ -1881,27 +1882,81 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 /**
  * Enforce a call made by a file's own top-level code as the file loads (#1716): every path the file's top level can
  * run as has to be allowed (the file's own path, and its folder's for the only file of a folder that can still take it);
- * a load whose paths are not known is refused.
+ * a load whose paths are not known is refused. As for any caller (#597), a leaf's own function the call is handed is
+ * checked for those paths as though the file called it, and code the file handed a leaf runs under that leaf's call:
+ * the leaf, and every call of its ceiling, has to allow the access too.
  *
  * @param {object} wrapper - The target UnifiedWrapper being called or constructed.
  * @param {object} permissionManager - The instance's PermissionManager.
- * @param {{path: string, paths: ReadonlyArray<string>|null}} load - The file's load (see `Loader#loadingFile`).
+ * @param {{path: string|null, paths: ReadonlyArray<string>|null}} load - The file's load (see `Loader#loadingFile`).
+ * @param {{verdict: string, callerWrapper?: object, ceilings?: ReadonlyArray<object>, ctx?: object, identity?: object}} decision -
+ *   The caller the flow names (see {@link resolveEnforcedCaller}).
  * @param {string} targetPath - The target's api path.
- * @param {object|null} runtimeContext - The flow's per-request context.
  * @param {PermissionCallMeta} callMeta - `{ args, target }` of the gated call.
+ * @param {*} thisArg - The call's receiver.
+ * @param {Array<*>} callArgs - The call's arguments.
  * @returns {void}
- * @throws {SlothletError} PERMISSION_DENIED when a path is denied, or the load's paths are not known.
+ * @throws {SlothletError} PERMISSION_DENIED when a path or a call the access runs under is denied, or the load's paths
+ *   are not known.
  * @private
  */
-function enforceLoadCall(wrapper, permissionManager, load, targetPath, runtimeContext, callMeta) {
+function enforceLoadCall(wrapper, permissionManager, load, decision, targetPath, callMeta, thisArg, callArgs) {
 	const paths = load.paths;
 	if (!paths?.length) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(targetPath) });
-	const targetFilePath = wrapper.____slothletInternal.filePath ?? null;
-	for (let i = 0; i < paths.length; i++) {
-		if (!permissionManager.enforceAccess(paths[i], targetPath, load.path, targetFilePath, runtimeContext, callMeta)) {
-			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: paths[i], target: segmentsOf(targetPath) });
+	const runtimeContext = decision.ctx?.context ?? null;
+	const check = (callerPath, path, filePath, meta) => {
+		if (!permissionManager.enforceAccess(callerPath, path, load.path, filePath, runtimeContext, meta)) {
+			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(path) });
+		}
+	};
+	const ceilings = loadCallCeilings(load, decision);
+	// A leaf's own function handed over as a value is gated for the file as though it had called it (#597).
+	const handed = handedLeafFunctions(thisArg, callArgs, wrapper.____slothlet);
+	if (handed) {
+		for (let h = 0; h < handed.length; h++) {
+			const leaf = handed[h];
+			const leafPath = leaf.____slothletInternal.apiPath;
+			const leafMeta = { args: [], target: leafPath };
+			for (let i = 0; i < paths.length; i++) check(paths[i], leafPath, leaf.____slothletInternal.filePath ?? null, leafMeta);
+			for (let i = 0; i < ceilings.length; i++)
+				enforceCallAs(leaf, permissionManager, ceilings[i], leafPath, runtimeContext, leafMeta, false);
 		}
 	}
+	const targetFilePath = wrapper.____slothletInternal.filePath ?? null;
+	for (let i = 0; i < paths.length; i++) check(paths[i], targetPath, targetFilePath, callMeta);
+	for (let i = 0; i < ceilings.length; i++)
+		enforceCallAs(wrapper, permissionManager, ceilings[i], targetPath, runtimeContext, callMeta, false);
+}
+
+/**
+ * The calls a file's top-level access runs under (see {@link enforceLoadCall}): the leaf whose call the flow is in, when
+ * the file's code was handed to it, and the calls of its ceiling. A node built from the loading file itself (a reload's
+ * earlier node) stands for the file, whose paths are checked already, and is left out.
+ * @param {{path: string|null, paths: ReadonlyArray<string>|null}} load - The file's load.
+ * @param {{verdict: string, callerWrapper?: object, ceilings?: ReadonlyArray<object>, identity?: object}} decision - The
+ *   caller the flow names.
+ * @returns {Array<object>} The calls.
+ * @private
+ */
+function loadCallCeilings(load, decision) {
+	let named = [];
+	if (decision.verdict === "enforce") named = concatLists([decision.callerWrapper], decision.ceilings ?? []);
+	else if (decision.identity?.unaccounted && decision.identity.inCallOf) named = [decision.identity.inCallOf];
+	const ceilings = [];
+	for (let i = 0; i < named.length; i++) {
+		const node = named[i];
+		if (!node || !WeakSetMethods.has(trustedRootOwn.genuineWrappers, node)) continue;
+		const internal = node.____slothletInternal;
+		const nodePath = String(internal?.apiPath ?? "");
+		const ownFile = load.path !== null && internal?.filePath != null && toComparablePath(internal.filePath) === toComparablePath(load.path);
+		let ownPath = false;
+		for (let p = 0; p < load.paths.length; p++) {
+			const path = load.paths[p];
+			if (nodePath === path || StringMethods.startsWith(nodePath, `${path}.`)) ownPath = true;
+		}
+		if (!ownFile && !ownPath && !ArrayMethods.includes(ceilings, node)) listPush(ceilings, node);
+	}
+	return ceilings;
 }
 
 /**

@@ -18,7 +18,9 @@
  * file's module path (docs/PERMISSIONS.md, "File-level code has its own permission path"; #1716): allowed with no rule
  * or an allow rule on that path, refused under a deny rule on it, and not reached by a rule on the file's leaves alone.
  * The same holds on both runtimes, eager and lazy, for a call into a leaf of another module and of the file's own
- * module, and for a call made after a top-level `await`.
+ * module, and for a call made after a top-level `await`. A package's code, a host file's or a lib file's between the
+ * file's code and the call acts for the file's code (past 1024 frames of it the call is refused); code the top level
+ * hands a leaf runs under that leaf's call as well, and a leaf's own function it hands over is checked for its path.
  *
  * @description
  * Fixture (written at run time): the base holds `secret.mjs` (`get()` returns "S"). A module mounted at `mnt` holds
@@ -32,6 +34,7 @@
 
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 
@@ -41,6 +44,8 @@ const MOUNT = path.join(ROOT, "mnt");
 const FILE = path.join(MOUNT, "q", "w.mjs");
 const LOG = "__slothletTopLevelCallLog";
 const HOST = "__slothletTopLevelCallHost";
+const RELAY = "__slothletTopLevelCallRelay";
+const HELD = "__slothletTopLevelCallHeld";
 
 /**
  * Builds the source of `q/w.mjs`: its top level runs `lines` to set `answer`, then logs it.
@@ -104,6 +109,8 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 		api = null;
 		delete globalThis[HOST];
 		delete globalThis[LOG];
+		delete globalThis[RELAY];
+		delete globalThis[HELD];
 		rmSync(ROOT, { recursive: true, force: true });
 	});
 
@@ -160,5 +167,111 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 		await build(topLevel([`answer = await globalThis.${HOST}.relay.get();`]), [{ caller: "mnt.q.w", target: "secret.**", effect: "deny" }]);
 		expect(await api.mnt.q.w.f()).toBe(true);
 		expect(globalThis[LOG]).toEqual(["S"]);
+	});
+
+	describe("through a package's or a host file's code", () => {
+		/**
+		 * Writes the host file, the lib file and the packages the file's top level calls through: each ends in a call to
+		 * `secret.get` through the host's api. The host file is loaded by the host and kept on a global.
+		 * @returns {Promise<void>}
+		 */
+		async function writeRelays() {
+			const call = `globalThis.${HOST}.secret.get()`;
+			const relay = [
+				`export function relay() {`,
+				`\treturn ${call};`,
+				`}`,
+				`export function deep(depth) {`,
+				`\treturn depth > 0 ? deep(depth - 1) : ${call};`,
+				`}`,
+				``
+			].join("\n");
+			for (const folder of ["host", "lib"]) {
+				mkdirSync(path.join(ROOT, folder), { recursive: true });
+				writeFileSync(path.join(ROOT, folder, "relay.mjs"), relay);
+			}
+			for (const name of ["rvpkg", "rvpkg2"]) {
+				mkdirSync(path.join(ROOT, "node_modules", name), { recursive: true });
+				writeFileSync(
+					path.join(ROOT, "node_modules", name, "package.json"),
+					JSON.stringify({ name, version: "1.0.0", type: "module", exports: "./index.mjs" })
+				);
+			}
+			writeFileSync(path.join(ROOT, "node_modules", "rvpkg", "index.mjs"), `export function relay() {\n\treturn ${call};\n}\n`);
+			writeFileSync(
+				path.join(ROOT, "node_modules", "rvpkg2", "index.mjs"),
+				`import { relay as inner } from "rvpkg";\nexport function relay() {\n\treturn inner();\n}\n`
+			);
+			globalThis[RELAY] = await import(pathToFileURL(path.join(ROOT, "host", "relay.mjs")).href);
+		}
+
+		const routes = [
+			{ name: "a host file", head: [], call: `globalThis.${RELAY}.relay()` },
+			{ name: "a lib file it imports", head: [`import { relay } from "../../lib/relay.mjs";`], call: `relay()` },
+			{ name: "a package", head: [`import { relay } from "rvpkg";`], call: `relay()` },
+			{ name: "two packages", head: [`import { relay } from "rvpkg2";`], call: `relay()` }
+		];
+		const sets = [
+			{ name: "no rule", rules: [], expected: "S" },
+			{ name: "a deny rule on mnt.**", rules: [{ caller: "mnt.**", target: "secret.**", effect: "deny" }], expected: DENIED }
+		];
+		describe.each(routes)("$name", ({ head, call }) => {
+			it.each(sets)("is decided as the file's module path, $name", async ({ rules, expected }) => {
+				await writeRelays();
+				await build([...head, topLevel([`answer = await ${call};`])].join("\n"), rules);
+				expect(await api.mnt.q.w.f()).toBe(true);
+				expect(globalThis[LOG]).toEqual([expected]);
+			});
+		});
+
+		it("is refused past 1024 frames of such code, whatever the rules", async () => {
+			await writeRelays();
+			await build(topLevel([`answer = await globalThis.${RELAY}.deep(1100);`]), []);
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG]).toEqual(["PERMISSION_DENIED:null"]);
+		});
+	});
+
+	describe("code the top level hands to a leaf", () => {
+		beforeEach(() => {
+			writeFileSync(path.join(BASE, "relay2.mjs"), `export function run(fn) {\n\treturn fn();\n}\n`);
+		});
+
+		const sets = [
+			{ name: "no rule", rules: [], expected: "S" },
+			{ name: "a deny rule on mnt.**", rules: [{ caller: "mnt.**", target: "secret.**", effect: "deny" }], expected: DENIED },
+			{
+				name: "a deny rule on the leaf it runs inside",
+				rules: [{ caller: "relay2.**", target: "secret.**", effect: "deny" }],
+				expected: "PERMISSION_DENIED:relay2.run"
+			}
+		];
+		it.each(sets)("runs as the file's module path under the leaf it runs inside, $name", async ({ rules, expected }) => {
+			await build(topLevel([`answer = await globalThis.${HOST}.relay2.run(() => globalThis.${HOST}.secret.get());`]), rules);
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG]).toEqual([expected]);
+		});
+
+		it("a leaf's own function handed over is checked for the file's module path", async () => {
+			writeFileSync(
+				path.join(BASE, "holder.mjs"),
+				[
+					`export function get() {`,
+					`\treturn "H";`,
+					`}`,
+					`export function share() {`,
+					`\tglobalThis.${HELD} = get;`,
+					`\treturn true;`,
+					`}`,
+					``
+				].join("\n")
+			);
+			await build(
+				topLevel([`await globalThis.${HOST}.holder.share();`, `answer = await globalThis.${HOST}.relay2.run(globalThis.${HELD});`]),
+				[{ caller: "mnt.q.w", target: "holder.get", effect: "deny" }]
+			);
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG]).toEqual([DENIED]);
+		});
 	});
 });

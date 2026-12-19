@@ -5595,19 +5595,89 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 	for (const frame of framesOf(runtime_captureFrames(24))) {
 		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) return null;
-		const mount = runtime_frameModuleTag(frame.line);
-		// A CommonJS frame carries no stamp in its location: its script, sealed for its load, tells the copy.
-		let scriptStamp;
-		if (frame.hash && frame.key && runtime_frameInstanceTag(frame.line) === null) {
-			const script = loadedScriptLookup(frame.key, frame.hash);
-			if (script.has && !script.helper) scriptStamp = script.stamp ?? null;
-		}
-		return (
-			loader.loadingFile(frame.path, mount, frame.line, scriptStamp) ??
-			(runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path) : null)
-		);
+		return runtime_frameLoad(slothlet, loader, frame);
 	}
 	return null;
+}
+
+/**
+ * The load of an instance's file a frame's code is the top level of (see {@link runtime_loadingFileRunning}), or null.
+ * @param {object} slothlet - The instance.
+ * @param {object} loader - The instance's loader.
+ * @param {{path: string, line: string, hash?: string|null, key?: string|null}} frame - The frame.
+ * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @private
+ */
+function runtime_frameLoad(slothlet, loader, frame) {
+	const mount = runtime_frameModuleTag(frame.line);
+	// A CommonJS frame carries no stamp in its location: its script, sealed for its load, tells the copy.
+	let scriptStamp;
+	if (frame.hash && frame.key && runtime_frameInstanceTag(frame.line) === null) {
+		const script = loadedScriptLookup(frame.key, frame.hash);
+		if (script.has && !script.helper) scriptStamp = script.stamp ?? null;
+	}
+	return (
+		loader.loadingFile(frame.path, mount, frame.line, scriptStamp) ??
+		(runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path) : null)
+	);
+}
+
+/**
+ * What {@link runtime_loadingFileCalling} answers when the frames of packages and host files go on past the frames it
+ * reads: a load whose paths are not known, which every access is refused for.
+ * @type {Readonly<{path: null, moduleID: null, paths: null}>}
+ * @private
+ */
+const UNKNOWN_LOAD = Objects.freeze({ path: null, moduleID: null, paths: null });
+
+/**
+ * The load of an instance's file whose own top-level code makes the access running now (#1716): as
+ * {@link runtime_loadingFileRunning} reads it, except that a package's code, a host file's or a helper file's between
+ * that code and the access acts for the code that called it, as it does for code a file starts while it loads (see
+ * {@link runtime_topLevelRunning}): the file's own code calling a package is the file's. The walk passes such frames,
+ * up to 1024 frames read; past them nothing says whose access it is, and a load whose paths are not known is answered.
+ * Code of a leaf's file, or another instance's file, stops the walk: that code is not the file's top level.
+ * @param {object} slothlet - The instance.
+ * @returns {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @internal
+ */
+function runtime_loadingFileCalling(slothlet) {
+	const loader = slothlet?.processors?.loader;
+	if (typeof loader?.loadingFile !== "function") return null;
+	const decide = (frames) => {
+		// Whether a package's or a host file's frame was passed.
+		let passed = false;
+		for (const frame of framesOf(frames)) {
+			if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
+			if (frame.evaluated || isForeignScript(frame)) return null;
+			// A frame the engine shows for a function waiting past an `await` is not the caller of the code above it.
+			if (passed && frame.async) return null;
+			const load = runtime_frameLoad(slothlet, loader, frame);
+			if (load !== null) return load;
+			if (!runtime_actsForCaller(slothlet, frame)) return null;
+			passed = true;
+		}
+		return frames.truncated ? undefined : null;
+	};
+	const near = decide(runtime_captureFrames(48));
+	if (near !== undefined) return near;
+	const far = decide(runtime_captureFrames(FAR_FRAMES));
+	return far === undefined ? UNKNOWN_LOAD : far;
+}
+
+/**
+ * Whether a frame's code acts for the code that called it (see {@link runtime_loadingFileCalling}): a helper file of the
+ * instance's (one an api file imports, whose code runs for whoever called it), or a package's or a host file's (no
+ * instance tags its file, and no running instance built a leaf from it).
+ * @param {object} slothlet - The instance.
+ * @param {{path: string, line: string}} frame - The frame.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function runtime_actsForCaller(slothlet, frame) {
+	if (runtime_leavesAt(slothlet, frame).length) return false;
+	if (runtime_helperOwner(frame, slothlet)) return true;
+	return runtime_frameInstanceTag(frame.line) === null && !runtime_isInstanceFile(frame.path);
 }
 
 /**
@@ -7353,6 +7423,7 @@ export function internals(consumer) {
 		runtime_frameInstanceTag,
 		runtime_orphanDefiner,
 		runtime_loadingFileRunning,
+		runtime_loadingFileCalling,
 		runtime_loadingHelper,
 		runtime_readAtLoadingTopLevel,
 		setApiValueCheck,
@@ -7464,6 +7535,8 @@ const guarded_dropLeafFileReferences = guardInternal(dropLeafFileReferences, "dr
 const guarded_releaseLeafFileRefs = guardInternal(releaseLeafFileRefs, "releaseLeafFileRefs", import.meta.url);
 /** @type {typeof runtime_loadingFileRunning} */
 const guarded_runtime_loadingFileRunning = guardInternal(runtime_loadingFileRunning, "runtime_loadingFileRunning", import.meta.url);
+/** @type {typeof runtime_loadingFileCalling} */
+const guarded_runtime_loadingFileCalling = guardInternal(runtime_loadingFileCalling, "runtime_loadingFileCalling", import.meta.url);
 /** @type {typeof runtime_acceptedRegistryPath} */
 const guarded_runtime_acceptedRegistryPath = guardInternal(runtime_acceptedRegistryPath, "runtime_acceptedRegistryPath", import.meta.url);
 /** @type {typeof runtime_codeWritersOnStack} */
@@ -7504,5 +7577,6 @@ export {
 	guarded_releaseLeafFileRefs as releaseLeafFileRefs,
 	guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath,
 	guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack,
-	guarded_runtime_loadingFileRunning as runtime_loadingFileRunning
+	guarded_runtime_loadingFileRunning as runtime_loadingFileRunning,
+	guarded_runtime_loadingFileCalling as runtime_loadingFileCalling
 };
