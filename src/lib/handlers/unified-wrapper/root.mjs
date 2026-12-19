@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:01:12-08:00 (1797714072)
+ *	@Last modified time: 2026-12-19T14:00:51-08:00 (1797717651)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -984,6 +984,56 @@ function refusesFixedPrototype(fixed, descriptor, current) {
 }
 
 /**
+ * The value a definition names for a member the api root holds fixed, as the member holds it: the stand-in the target
+ * holds for the member's value (see {@link rootShellDescriptor}), read back from the root, names that value (#1737).
+ * Any other value, and any value for a member not fixed, is itself.
+ * @param {*} value - The value the definition names.
+ * @param {PropertyDescriptor|undefined} fixed - The api object's own descriptor of the member when it is non-configurable.
+ * @returns {*} The value the definition names.
+ * @private
+ */
+function heldValueNamed(value, fixed) {
+	if (fixed === undefined || !("value" in fixed) || value === fixed.value) return value;
+	return Objects.is(behindPinnedCode(value), fixed.value) ? fixed.value : value;
+}
+
+/**
+ * Whether a definition is one a non-configurable member refuses, as `Object.defineProperty` refuses it on a plain
+ * object: made configurable, its enumerability changed, turned from a value into an accessor, or, once read-only,
+ * made writable or given another value (#1737).
+ * @param {PropertyDescriptor|undefined} fixed - The api object's own descriptor of the member when it is non-configurable.
+ * @param {PropertyDescriptor} descriptor - The definition, its value as the member holds it (see {@link heldValueNamed}).
+ * @returns {boolean} Whether it is refused.
+ * @private
+ */
+function refusedByFixedMember(fixed, descriptor) {
+	if (fixed === undefined) return false;
+	if (descriptor.configurable === true || ("enumerable" in descriptor && !descriptor.enumerable !== !fixed.enumerable)) return true;
+	if (!("value" in fixed)) return "value" in descriptor || "writable" in descriptor;
+	if ("get" in descriptor || "set" in descriptor) return true;
+	if (fixed.writable) return false;
+	return descriptor.writable === true || ("value" in descriptor && !Objects.is(descriptor.value, fixed.value));
+}
+
+/**
+ * The descriptor the root's target holds for a member a definition fixes, holding the very value the definition named
+ * where it named the code the target would otherwise hold a stand-in for: the language requires a fixed member to be
+ * reported as defined, so a stand-in for a value the definition named is a value it refuses (#1737). A stand-in the
+ * definition itself named (the value read back), a definition naming no value, and any member left writable or
+ * configurable keep the descriptor as it is.
+ * @param {PropertyDescriptor} shell - The descriptor the target would hold (see {@link rootShellDescriptor}).
+ * @param {PropertyDescriptor} defined - The definition as the root's trap was handed it.
+ * @returns {PropertyDescriptor} The descriptor the target holds.
+ * @private
+ */
+function shellHoldingNamed(shell, defined) {
+	if (!("value" in defined) || shell.configurable !== false || shell.writable !== false || !("value" in shell)) return shell;
+	const named = defined.value;
+	if (shell.value === named || behindPinnedCode(shell.value) !== named) return shell;
+	return { __proto__: null, ...shell, value: named };
+}
+
+/**
  * Whether a change to the api root is the framework's own or the build's, which no rule checks and nothing records: a
  * change the host makes while a full reload builds the new copy is the host's, though the build is running.
  * @param {object} slothlet - The instance.
@@ -1051,10 +1101,15 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	}
 	// What the change stores, a view `self` handed out unwrapped to the node it stands for, taken before the node the root
 	// holds it as is made: the record of a created member keeps the value itself (see ApiManager#recordCreated).
+	// A fixed member's value read back from the root is the stand-in the target holds for it (see rootShellDescriptor): a
+	// definition naming it names the value the member holds, as a function's own member read back is that member (#1737).
 	let value;
+	let fixedCurrent;
 	if (op === "set") value = unwrapStoredView(change.value);
 	else if ("value" in descriptor) {
-		descriptor = { __proto__: null, ...descriptor, value: unwrapStoredView(descriptor.value) };
+		fixedCurrent = Reflect.getOwnPropertyDescriptor(api, prop);
+		if (fixedCurrent !== undefined && fixedCurrent.configurable) fixedCurrent = undefined;
+		descriptor = { __proto__: null, ...descriptor, value: heldValueNamed(unwrapStoredView(descriptor.value), fixedCurrent) };
 		value = descriptor.value;
 	}
 	// 3. What the language refuses: a key only the target holds (its inspect hook) is the target's own; a closed root takes
@@ -1068,20 +1123,28 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	if (op === "set") {
 		// A node's proxy a write hands in that was made for this very path (the api manager stores a member it
 		// just wrapped through this trap) is the member's own node: stored as it is. A node's proxy of another
-		// path (`api.held = api.m.def`) is held as a node fronting it (#1394).
+		// path (`api.held = api.m.def`) is held as a node fronting it (#1394 round 3).
 		const arriving = resolveWrapper(value);
 		const ownNode = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
 		stored = ownNode ? value : (rootMemberNode(slothlet, prop, value) ?? value);
 	} else if ("value" in descriptor) {
+		// A fixed member takes no definition that would change it, as on a plain object: answered before the rule below,
+		// which judges only a definition the member could take (#1737).
+		if (refusedByFixedMember(fixedCurrent, descriptor)) return false;
 		const current = Reflect.getOwnPropertyDescriptor(api, prop);
-		const configurable = "configurable" in descriptor ? descriptor.configurable : (current?.configurable ?? false);
+		// A member the target holds fixed (the root function's own `prototype`) stays fixed whatever the api object says.
+		const configurable =
+			Reflect.getOwnPropertyDescriptor(target, prop)?.configurable !== false &&
+			("configurable" in descriptor ? descriptor.configurable : (current?.configurable ?? false));
 		const writable = "writable" in descriptor ? descriptor.writable : current && "value" in current ? current.writable : false;
-		if (!configurable && !writable) refuseFixedObjectDefinition(slothlet, "", prop, descriptor.value);
+		// The value a fixed member already holds, named again, fixes nothing new: judged as a definition naming none.
+		const unchanged = fixedCurrent !== undefined && "value" in fixedCurrent && Objects.is(fixedCurrent.value, value);
+		if (!configurable && !writable && !unchanged) refuseFixedObjectDefinition(slothlet, "", prop, value);
 		// A node's proxy a definition hands in that was made for this very path is the member's own node: held as
-		// it is. A node's proxy of another path is held as a node fronting it (#1394).
-		const arriving = resolveWrapper(descriptor.value);
+		// it is. A node's proxy of another path is held as a node fronting it (#1394 round 3).
+		const arriving = resolveWrapper(value);
 		const own = arriving !== null && typeof prop === "string" && arriving.____slothletInternal.apiPath === prop;
-		const node = (configurable || writable) && !own ? rootMemberNode(slothlet, prop, descriptor.value) : null;
+		const node = (configurable || writable) && !own ? rootMemberNode(slothlet, prop, value) : null;
 		if (node !== null) descriptor = { __proto__: null, ...descriptor, value: node };
 		stored = descriptor.value;
 	}
@@ -1118,7 +1181,18 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// member once the root is closed).
 	if (op === "set") {
 		if (!Reflect.set(api, prop, stored)) return false;
-	} else if (!Reflect.defineProperty(api, prop, descriptor)) return false;
+	} else {
+		if (!Reflect.defineProperty(api, prop, descriptor)) return false;
+		held = Reflect.getOwnPropertyDescriptor(api, prop);
+		if (fixedPrototype) {
+			const shell = rootShellDescriptor({ __proto__: null, ...held, configurable: false }, slothlet, prop, target);
+			if (!Reflect.defineProperty(target, prop, shellHoldingNamed(shell, change.descriptor))) return false;
+		} else if (
+			!(held.configurable && Reflect.isExtensible(target)) &&
+			!Reflect.defineProperty(target, prop, shellHoldingNamed(rootShellDescriptor(held, slothlet, prop, target), change.descriptor))
+		)
+			return false;
+	}
 	// 8. The created-member record and the reload record.
 	// #1717 seam: D4 (a member the host creates is the root module's) records the root module here for a create with no
 	// writer, through ApiManager#hostWriteOwnerOf once #1690 lands.
