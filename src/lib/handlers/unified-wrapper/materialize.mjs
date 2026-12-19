@@ -1180,8 +1180,12 @@ export function MaterializeLayer(Base) {
 			 * @static
 			 * @private
 			 */
-			static _extractFullImpl(wrapper, readMember = null) {
+			static _extractFullImpl(wrapper, readMember = null, seen = new WeakMap()) {
 				if (!wrapper) return null;
+				// A value reaching itself again (a cycle, #1519) answers the object already built for this node,
+				// so the result keeps the cycle as the plain value does and JSON.stringify throws the native TypeError.
+				const extractFullImpl_prior = WeakMapMethods.get(seen, wrapper);
+				if (extractFullImpl_prior !== undefined) return extractFullImpl_prior;
 
 				const impl = wrapper.____slothletInternal.impl;
 
@@ -1213,6 +1217,7 @@ export function MaterializeLayer(Base) {
 					const extractFullImpl_layer = copyForComposition(impl, {
 						addsMembers: Arrays.isArray(impl) && extractFullImpl_hasMembers
 					});
+					WeakMapMethods.set(seen, wrapper, extractFullImpl_layer);
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
 						if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key) || Reflect.getOwnPropertyDescriptor(extractFullImpl_layer, key)) continue;
@@ -1220,7 +1225,7 @@ export function MaterializeLayer(Base) {
 						holdMember(
 							extractFullImpl_layer,
 							key,
-							extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW) : wrapper[key]
+							extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, null, seen) : wrapper[key]
 						);
 					}
 					return extractFullImpl_layer;
@@ -1232,11 +1237,12 @@ export function MaterializeLayer(Base) {
 				// the node's checks), where reading it off the emptied impl ran it on an object missing every adopted member.
 				if (readMember) {
 					const serialized = {};
+					WeakMapMethods.set(seen, wrapper, serialized);
 					const take = (key, holder) => {
 						const held = Objects.getOwnPropertyDescriptor(holder, key);
 						if ("value" in held && holder === wrapper) {
 							const child = resolveWrapper(held.value);
-							serialized[key] = child ? UnifiedWrapper._extractFullImpl(child, readMember) : held.value;
+							serialized[key] = child ? UnifiedWrapper._extractFullImpl(child, readMember, seen) : held.value;
 							return;
 						}
 						if ("value" in held) {
@@ -1246,7 +1252,7 @@ export function MaterializeLayer(Base) {
 						const read = readMember(wrapper, key);
 						if (read.withheld) return;
 						const answered = resolveWrapper(read.value);
-						serialized[key] = answered ? UnifiedWrapper._extractFullImpl(answered, readMember) : read.value;
+						serialized[key] = answered ? UnifiedWrapper._extractFullImpl(answered, readMember, seen) : read.value;
 					};
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
@@ -1261,6 +1267,7 @@ export function MaterializeLayer(Base) {
 
 				// For objects, reconstruct by merging remaining ____impl keys with adopted children
 				const extractFullImpl_result = {};
+				WeakMapMethods.set(seen, wrapper, extractFullImpl_result);
 				// A node rebuilt from the reconstruction fronts the module's object this one does (#746).
 				if (wrapper.____slothletInternal.moduleObject)
 					WeakMapMethods.set(RECONSTRUCTED_FROM, extractFullImpl_result, wrapper.____slothletInternal.moduleObject);
@@ -1307,7 +1314,7 @@ export function MaterializeLayer(Base) {
 					const _extractChildW = resolveWrapper(extractFullImpl_child);
 					if (_extractChildW) {
 						// Recursively extract from child wrapper (handles nested depletion)
-						extractFullImpl_result[key] = UnifiedWrapper._extractFullImpl(_extractChildW);
+						extractFullImpl_result[key] = UnifiedWrapper._extractFullImpl(_extractChildW, null, seen);
 					} else {
 						extractFullImpl_result[key] = extractFullImpl_child;
 					}
