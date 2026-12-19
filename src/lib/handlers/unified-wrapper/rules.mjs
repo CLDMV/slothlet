@@ -1225,15 +1225,17 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
  *   {@link resolveEnforcedCaller}).
  * @param {object|null} [access] - The access the read is part of (see {@link beginAccess}).
+ * @param {boolean} [silent=false] - Decide without emitting the denial's audit event, for a re-decision of a read the
+ *   read gate itself already decided and audited (one denial is one event).
  * @returns {boolean} True when the rules deny the reader the member.
  * @private
  */
-function readDeniedByPath(wrapper, prop, callerOverride, kept = null, access = null) {
+function readDeniedByPath(wrapper, prop, callerOverride, kept = null, access = null, silent = false) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
 	// A function's own `name` and `length` are read as plain JS reads them, whatever the rules say of the function.
 	if (isBuiltinFunctionMember(wrapper, prop)) return false;
-	return !readGateDecision(wrapper, memberPathOf(wrapper, prop), callerOverride, kept, access).allowed;
+	return !readGateDecision(wrapper, memberPathOf(wrapper, prop), callerOverride, kept, access, null, "read", silent).allowed;
 }
 
 /**
@@ -1257,9 +1259,14 @@ function readDeniedByPath(wrapper, prop, callerOverride, kept = null, access = n
  * @private
  */
 function enforceReadByPath(wrapper, prop, callerOverride, kept = null, access = null) {
-	if (!readDeniedByPath(wrapper, prop, callerOverride, kept, access)) return;
+	const pm = wrapper.____slothlet.handlers?.permissionManager;
+	// Cheap short-circuit first: skip all classification work when gating is off.
+	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return;
+	// A function's own `name` and `length` are read as plain JS reads them, whatever the rules say of the function.
+	if (isBuiltinFunctionMember(wrapper, prop)) return;
 	const targetPath = memberPathOf(wrapper, prop);
 	const decision = readGateDecision(wrapper, targetPath, callerOverride, kept, access);
+	if (decision.allowed) return;
 	throw new wrapper.____SlothletError("PERMISSION_DENIED", {
 		caller: decision.caller,
 		target: segmentsOf(targetPath)
@@ -1272,8 +1279,9 @@ function enforceReadByPath(wrapper, prop, callerOverride, kept = null, access = 
  * getTrap reads use the live context; the waiting-proxy resolver passes an explicit caller
  * (the context store, or null) captured when the proxy was created. Fail closed on an absent
  * or forged caller inside an active context; host-initiated reads stay allowed via
- * trusted-root. Routed through `enforceAccess` (not the silent `checkAccess`) so every denial
- * — including one that only redacts a key from enumeration — emits `permission:denied`.
+ * trusted-root. Routed through `enforceAccess` (not the silent `checkAccess`) so a denial — including one that only
+ * redacts a key from enumeration — emits `permission:denied`; with `silent` set, the decision is still made through
+ * `enforceAccess`, but the event it decides is not emitted.
  *
  * @param {object} wrapper - Parent UnifiedWrapper whose property is being read.
  * @param {string} targetPath - Fully-qualified api path of the value being read.
@@ -1285,10 +1293,22 @@ function enforceReadByPath(wrapper, prop, callerOverride, kept = null, access = 
  *   when the read is answered after the access that made it has ended (see {@link pinReader}).
  * @param {"read"|"call"} [operation="read"] - The operation decided, by the rules whose access level covers it: a
  *   read, or the call running a getter is.
+ * @param {boolean} [silent=false] - Decide without emitting the audit event the decision carries — not only a denial's;
+ *   an allowed decision that would record a bypass or owner-allow is silenced too — for a re-decision of a read the
+ *   read gate itself already decided and audited (one decision is one event).
  * @returns {{allowed: boolean, caller: string|null}} Verdict and the resolved caller path.
  * @private
  */
-function readGateDecision(wrapper, targetPath, callerOverride, kept = null, access = null, pinned = null, operation = "read") {
+function readGateDecision(
+	wrapper,
+	targetPath,
+	callerOverride,
+	kept = null,
+	access = null,
+	pinned = null,
+	operation = "read",
+	silent = false
+) {
 	// #283: slothlet's OWN reserved marker keys (____isVersionDispatcher/____logicalPath) are framework
 	// machinery, not a consumer's module-private member. When they are carried by a branded
 	// framework-internal wrapper (a version dispatcher, or a wrapper it merged into), exempt reads of
@@ -1325,12 +1345,12 @@ function readGateDecision(wrapper, targetPath, callerOverride, kept = null, acce
 	if (wrapper.____slothlet.handlers.apiManager.isRemovedCaller(callerWrapper)) {
 		return { allowed: false, caller: String(callerWrapper.____slothletInternal.apiPath ?? "") };
 	}
-	let verdict = readGateFor(wrapper, targetPath, callerWrapper, ctx, operation);
+	let verdict = readGateFor(wrapper, targetPath, callerWrapper, ctx, operation, silent);
 	// Both the supplier of the code reading and every call of its ceiling have to be allowed (#597).
 	for (let i = 0; i < ceilings.length; i++) {
 		const ceiling = ceilings[i];
 		if (!verdict.allowed) return verdict;
-		verdict = readGateFor(wrapper, targetPath, ceiling, ctx, operation);
+		verdict = readGateFor(wrapper, targetPath, ceiling, ctx, operation, silent);
 	}
 	return verdict;
 }
@@ -1342,10 +1362,12 @@ function readGateDecision(wrapper, targetPath, callerOverride, kept = null, acce
  * @param {object} callerWrapper - The caller to check.
  * @param {object|null} ctx - The caller's context store.
  * @param {"read"|"call"} [operation="read"] - The operation decided (see {@link readGateDecision}).
+ * @param {boolean} [silent=false] - Decide without emitting the audit event the decision carries (see
+ *   {@link readGateDecision}).
  * @returns {{allowed: boolean, caller: string|null}} Verdict and the caller's path.
  * @private
  */
-function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read") {
+function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read", silent = false) {
 	// The ?./?? fallbacks are defensive — apiPath/filePath are always set on live wrappers.
 	/* v8 ignore start */
 	const callerPath = callerWrapper.____slothletInternal?.apiPath ?? "";
@@ -1356,6 +1378,7 @@ function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read"
 	// `ctx.context ?? null` — the `?? null` fallback is defensive; the contextManager
 	// always supplies a `.context` (at minimum `{}`), so the null branch is unreachable
 	// in practice, parallel to the v8-ignored defensives above.
+	const options = operation === "read" ? dataReadOptions(wrapper.____slothlet) : null;
 	const allowed = wrapper.____slothlet.handlers.permissionManager.enforceAccess(
 		callerPath,
 		targetPath,
@@ -1364,7 +1387,7 @@ function readGateFor(wrapper, targetPath, callerWrapper, ctx, operation = "read"
 		/* v8 ignore next */
 		ctx.context ?? null,
 		null,
-		operation === "read" ? dataReadOptions(wrapper.____slothlet) : null
+		silent ? { __proto__: null, ...options, silent: true } : options
 	);
 	return { allowed, caller: callerPath };
 }

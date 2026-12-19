@@ -2136,6 +2136,10 @@ export class PermissionManager extends ComponentBase {
 	 * @param {ReadonlyArray<string>} [options.via] - Origin marker added to the audit payload: the method path as segments
 	 *   (`via: ["slothlet", "permissions", "global", "check", "call"]`), so an
 	 *   audit consumer can tell a query from the gate of a real call.
+	 * @param {boolean} [options.silent=false] - Decide without emitting the audit event the decision carries — not only
+	 *   the denial's: an allowed decision that would record a self-bypass, private-module-bypass or owner-allow is
+	 *   silenced too — for a re-decision of a read the read gate itself already decided and audited (the as-held answer
+	 *   of the read's own refusal), so the read is decided once and one decision is one event.
 	 * @param {boolean} [options.newMember=false] - The target is a member a module is about to create, which will be the
 	 *   caller's own once written: the default policy alone does not refuse it (a matching rule still decides). A
 	 *   private (underscore-prefixed) member belongs to the node that holds it, so module privacy refuses creating one on
@@ -2193,7 +2197,7 @@ export class PermissionManager extends ComponentBase {
 		if (result.event) {
 			// The decision record may be the cached entry itself — spread rather than mutate it.
 			const via = Arrays.isArray(options?.via) ? copyList(options.via) : null;
-			this.#emitAuditEvent(result.event, via ? { ...result.payload, via } : result.payload);
+			if (options?.silent !== true) this.#emitAuditEvent(result.event, via ? { ...result.payload, via } : result.payload);
 		}
 		return result.allowed;
 	}

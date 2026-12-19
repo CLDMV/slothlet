@@ -3785,7 +3785,9 @@ export function TrapsLayer(Base) {
 						// description of a key the shell does not hold, so the path's answer runs only where the node is open.
 						Reflect.isExtensible(target) &&
 						!isFixedOnTarget(target, prop) &&
-						readDeniedByPath(wrapper, prop, undefined, kept, access)
+						// The read's own gate decided and audited this refusal already (one denial is one event); this
+						// re-decision only answers the member as held, without the module, so it is decided silently.
+						readDeniedByPath(wrapper, prop, undefined, kept, access, true)
 					) {
 						return { __proto__: null, value: undefined, writable: true, enumerable: true, configurable: true };
 					}
