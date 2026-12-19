@@ -28,7 +28,7 @@ import { treeBorrow } from "#helpers/tree-borrow";
 import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
-import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
+import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
 import { failureRecord, rememberFailure, rememberedFailure, unwrapThrown } from "#handlers/hook-manager";
@@ -186,6 +186,7 @@ let trustedRootOwn,
 	reconcileMade,
 	gateDecision,
 	uncross,
+	behindMemberView,
 	runtime_unwrapClassInstance,
 	STAND_IN_RECORDS,
 	RUN_INSTANCE_VIEWS,
@@ -4768,9 +4769,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// (named as the framework names the node, by the symbol's text), so the run reads it as an owned key's node (#936).
 				if (member && borrowedHere() && (isApiNode(value) || WeakMapMethods.has(RUN_OF_VIEW, value)))
 					return viewAt(concatLists(parts, [String(prop)]), value, childLocal || WeakSetMethods.has(run.local, value), host);
-				// A symbol-keyed method (`Symbol.toPrimitive`, `Symbol.iterator`) runs for the view's run as a string-keyed one
-				// does, whoever calls it: the language calls it on the view (#1277).
-				if (typeof value === "function" && !host && !runsNoModuleCode(value)) return actingFunction(record, value);
+				if (typeof value === "function" && !runsNoModuleCode(value)) {
+					// A symbol-keyed method of the value under a composition layer is handed out by the layer bound to that
+					// value, and the bound form ignores every receiver and runs on the instance itself, where what it writes
+					// reaches past the run (#1538): the run's view hands the method itself out, as it does a string-keyed one,
+					// so a call runs on the view the reader holds. A member the run stored keeps the form it was stored in.
+					const original = childLocal ? undefined : layerMethodOriginal(behindMemberView(uncross(value)));
+					if (original !== undefined) return runViewFunction(original);
+					// A symbol-keyed method (`Symbol.toPrimitive`, `Symbol.iterator`) runs for the view's run as a string-keyed
+					// one does, whoever calls it: the language calls it on the view (#1277).
+					if (!host) return actingFunction(record, value);
+				}
 				return value;
 			}
 			if (atRoot && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) return value;
@@ -4836,7 +4845,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (atRoot && !WeakSetMethods.has(run.local, value) && Reflect.getOwnPropertyDescriptor(real, prop) !== undefined) {
 				return frameworkViewAt([prop], value, true);
 			}
-			return runViewFunction(value);
+			// A method of the value under a composition layer (a class instance or built-in a module's file defaults to, with
+			// named exports beside it) is handed out by the layer bound to that value: called as the reader calls it, it runs
+			// on the instance itself, where what it writes reaches past the run (#1538). The run's view hands out the method
+			// itself, so a call runs on the view the reader holds — what it reads is what the run reads, and what it writes
+			// stays in the run, as a method of a node that fronts the value directly does — and what it returns, `this`
+			// included, is the view. A member a reader's crossing or member view hands over is taken to what it stands over
+			// first. A member the run stored keeps the form it was stored in.
+			const bare = behindMemberView(uncross(value));
+			const original = childLocal ? undefined : layerMethodOriginal(bare);
+			return runViewFunction(original !== undefined ? original : value);
 		};
 		/**
 		 * What a member getter's answer becomes for the run, when it is a plain object or an array of the instance's (#1143):
@@ -7136,6 +7154,7 @@ export function RunLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
 					unwrapSelfView = methods.views.unwrapSelfView;
+					behindMemberView = methods.views.behindMemberView;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
 					viewsShared = methods.views.viewsShared;
 					viewsShared.frontTarget = frontTargetNow;
