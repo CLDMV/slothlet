@@ -122,6 +122,7 @@ let reservedKeysOwn,
 	SELF_INSTANCE_NODES,
 	unwrapSelfView,
 	selfModuleReader,
+	selfModuleCeilings,
 	selfIsMethodNode,
 	INTRINSIC_HAS_INSTANCE,
 	inherits,
@@ -542,6 +543,60 @@ function liveReceiver(thisArg, methodNode) {
 	// The value stands for its node when it comes back through `self` (#625).
 	if (thisArgIsOwnIdentity) WeakMapMethods.set(SELF_INSTANCE_NODES, thisArgImpl, unwrapSelfView(thisArg));
 	return effective;
+}
+
+/**
+ * Whether the code running now may read every member of a node without the rules refusing any: true with the
+ * permission system off, for the host, and for a caller (and each call it supplies code to)
+ * no rule could refuse a read beneath the node's path.
+ * @param {object} slothlet - The instance.
+ * @param {object} node - The node's wrapper.
+ * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making, if any.
+ * @returns {boolean} True when the node may be replaced by its instance for this caller.
+ * @private
+ */
+function callerReadsUnrestricted(slothlet, node, kept) {
+	const permissionManager = slothlet.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled?.()) return true;
+	const reader = selfModuleReader(slothlet) ?? kept?.reader ?? null;
+	if (reader === null) return true;
+	const readerInternal = reader.____slothletInternal;
+	// Code the live runtime could not attribute is held to the rules as any caller is, with no module to name.
+	if (!readerInternal) return false;
+	const nodePath = String(node.____slothletInternal.apiPath ?? "");
+	const callers = concatLists([reader], selfModuleCeilings(slothlet, reader));
+	for (let i = 0; i < callers.length; i++) {
+		const internal = callers[i].____slothletInternal;
+		if (permissionManager.readMayRefuseBeneath(String(internal.apiPath ?? ""), nodePath)) return false;
+	}
+	return true;
+}
+
+/**
+ * The arguments of a method that runs on a class instance, with each node that fronts that same instance (its own echo
+ * node, say) replaced by the instance, as a call in plain JS hands it over. The list is copied only when one is replaced.
+ * With the permission system on, a node is replaced only for a caller the rules could not refuse a read of the node's
+ * members (the host, or a caller with no deny beneath the node): the instance itself would
+ * hand a refused caller the members the node holds back.
+ * @param {Array<*>} args - The arguments.
+ * @param {*} receiver - What the method runs on.
+ * @param {object} slothlet - The instance.
+ * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making, if any.
+ * @returns {Array<*>} The arguments the method gets.
+ * @private
+ */
+function instanceForOwnNode(args, receiver, slothlet, kept) {
+	let out = args;
+	for (let index = 0; index < args.length; index++) {
+		const arg = args[index];
+		if (arg === null || (typeof arg !== "object" && typeof arg !== "function")) continue;
+		const node = resolveWrapper(unwrapSelfView(arg));
+		if (node?.____slothletInternal?.impl !== receiver) continue;
+		if (!callerReadsUnrestricted(slothlet, node, kept)) continue;
+		if (out === args) out = listCopy(args);
+		out[index] = receiver;
+	}
+	return out;
 }
 
 /**
@@ -1698,6 +1753,7 @@ export function TrapsLayer(Base) {
 					readsEngineProto = methods.views.readsEngineProto;
 					selfIsMethodNode = methods.self.isMethodNode;
 					selfModuleReader = methods.self.moduleReader;
+					selfModuleCeilings = methods.self.moduleCeilings;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					isRunViewReceiver = methods.run.isRunViewReceiver;
 					privateCallReceiverOf = methods.run.privateCallReceiverOf;
@@ -2936,6 +2992,9 @@ export function TrapsLayer(Base) {
 					// read and write the instance's own state through `this`, so it gets the instance too (#590).
 					// An ordinary `thisArg`, or one not one of our wrappers, passes through unchanged.
 					const effectiveThisArg = liveReceiver(thisArg, wrapper);
+					// A node of the instance the method runs on, handed to it as an argument, is the instance itself, as it is in plain
+					// JS: the method reads its `#private` fields off it.
+					if (effectiveThisArg !== thisArg) args = instanceForOwnNode(args, effectiveThisArg, wrapper.____slothlet, kept);
 
 					// Permission enforcement: check before hooks or function execution.
 					// Only applies to inter-module calls (caller context exists); external calls
@@ -4782,6 +4841,19 @@ export function TrapsLayer(Base) {
 					return true;
 				};
 
+				// A class's own `prototype` is read-only and not configurable, and a definition of a node that would make it
+				// configurable or enumerable, an accessor, writable or another value is refused, as a class refuses it (#1652).
+				const refusesClassPrototype = (prop, descriptor) => {
+					if (prop !== "prototype") return false;
+					const fn = functionOf(wrapper.____slothletInternal.impl);
+					if (fn === null) return false;
+					const base = isCompositionLayer(fn) && layerForwards(fn, prop) ? layerUnderlying(fn) : fn;
+					const held = Objects.getOwnPropertyDescriptor(base, prop);
+					if (held === undefined || held.configurable || !("value" in held) || held.writable) return false;
+					if (descriptor.configurable === true || descriptor.enumerable === true || "get" in descriptor || "set" in descriptor) return true;
+					return descriptor.writable === true || ("value" in descriptor && !Objects.is(descriptor.value, held.value));
+				};
+
 				// A function's own `prototype` is fixed on the shell when the node first describes it (see the description trap), so a
 				// definition or removal of it made before any description is decided as it is after: the description runs first, for
 				// the node's own sake, and the engine's check then finds the member fixed.
@@ -5348,7 +5420,12 @@ export function TrapsLayer(Base) {
 									: {
 											__proto__: null,
 											value: shellValue(wrapper, key),
-											writable: Arrays.isArray(target) || (functionOwnKey && key !== "prototype") ? descriptor.writable !== false : true,
+											// A member of a function node defined read-only stays read-only once the node is closed, as it is on a function
+											// (#1653); a function's own `prototype` is the one writable key a class node documents.
+											writable:
+												Arrays.isArray(target) || (typeof target === "function" && !(functionOwnKey && key === "prototype"))
+													? descriptor.writable !== false
+													: true,
 											enumerable: descriptor.enumerable,
 											configurable: !(functionOwnKey && key === "prototype")
 										}
@@ -5488,6 +5565,7 @@ export function TrapsLayer(Base) {
 								(!("configurable" in descriptor) &&
 									Reflect.getOwnPropertyDescriptor(target, prop) === undefined &&
 									(target === wrapper || Reflect.getOwnPropertyDescriptor(wrapper, prop) === undefined));
+							if (refusesClassPrototype(prop, descriptor)) return false;
 							// A view `self` handed out stands for its node: the node is what is defined (#625).
 							if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 							// An object defined after the api was built is data, as one assigned is (#826).

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T22:21:08-08:00 (1796624468)
+ *	@Last modified time: 2026-12-16T00:17:30-08:00 (1797409050)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2143,10 +2143,26 @@ export class AsyncContextManager {
 					// error contract pinned by sync-leaf-error-propagation (#252).
 					if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
 						return ownDerive(result, (value) =>
-							this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost, held, args)
+							this.#wrapClassInstanceResult(
+								attributed(value),
+								instanceID,
+								executionStore.currentWrapper,
+								callerIsHost,
+								held,
+								args,
+								attribute
+							)
 						);
 					}
-					return this.#wrapClassInstanceResult(attributed(result), instanceID, executionStore.currentWrapper, callerIsHost, held, args);
+					return this.#wrapClassInstanceResult(
+						attributed(result),
+						instanceID,
+						executionStore.currentWrapper,
+						callerIsHost,
+						held,
+						args,
+						attribute
+					);
 				} catch (error) {
 					// Rethrow framework errors directly so they propagate with their original code.
 					// rawErrors also opts out non-SlothletError throws so framework callbacks keep
@@ -2175,10 +2191,18 @@ export class AsyncContextManager {
 				// error contract pinned by sync-leaf-error-propagation (#252).
 				if (inheritsFrom(result, Promise) || IS_PROMISE(result)) {
 					return ownDerive(result, (value) =>
-						this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost, held, args)
+						this.#wrapClassInstanceResult(attributed(value), instanceID, executionStore.currentWrapper, callerIsHost, held, args, attribute)
 					);
 				}
-				return this.#wrapClassInstanceResult(attributed(result), instanceID, executionStore.currentWrapper, callerIsHost, held, args);
+				return this.#wrapClassInstanceResult(
+					attributed(result),
+					instanceID,
+					executionStore.currentWrapper,
+					callerIsHost,
+					held,
+					args,
+					attribute
+				);
 			} catch (error) {
 				// Rethrow framework errors directly so they propagate with their original code.
 				// rawErrors also opts out non-SlothletError throws so framework callbacks keep
@@ -2209,9 +2233,13 @@ export class AsyncContextManager {
 	 *   permission system did not compute it for the call.
 	 * @param {ArrayLike<*>|null} [args=null] - The call's arguments, from which the caller-held set is read when `held`
 	 *   is null (see {@link callerHeldCode}).
+	 * @param {boolean} [attribute=false] - Whether the call's result is handed out as its module's: true for a leaf's
+	 *   own call, whose result is decided above and below instead; false otherwise — a read (a getter's run), whose
+	 *   receiver echo (#1448) is answered here, and the framework's callback runs too (the lifecycle-hook cascade in
+	 *   routine-manager.mjs, pinned hooks, event subscribers), which arrive with the default.
 	 * @returns {*} A context-preserving proxy for a class instance, otherwise `value` unchanged.
 	 */
-	#wrapClassInstanceResult(value, instanceID, currentWrapper, callerIsHost = false, held = null, args = null) {
+	#wrapClassInstanceResult(value, instanceID, currentWrapper, callerIsHost = false, held = null, args = null, attribute = false) {
 		// A prototype of a module's class is no instance (#667): the host is handed the object itself, as the live runtime
 		// hands it, its handle included; a module gets it as it was handed on, the object itself or its handle.
 		if (currentWrapper && value !== null && typeof value === "object" && isHostPrototype(currentWrapper, value))
@@ -2240,6 +2268,16 @@ export class AsyncContextManager {
 						if (behind !== form && behind === value) return form;
 					}
 				}
+			}
+			// A class instance a node holds, handed back by its own getter as its receiver (#625): it comes back as the
+			// node, whose own rules decide every access through it, so the reader's identity with the node holds as it
+			// does in the live runtime and as plain JavaScript answers it (#1448). A method's result is no read's: the
+			// live runtime hands it back as the instance itself with the permission system off, so its private fields
+			// survive (#597, #625), and the async runtime hands it as it handed it before (#328). An instance the module
+			// made is its own to hand out (#328) and is wrapped below.
+			if (currentWrapper && !attribute) {
+				const echoed = currentWrapper.___instanceEchoNode(value);
+				if (echoed !== undefined) return echoed;
 			}
 			// Otherwise 3.23.0's context wrapper (#328): each method runs as its creator, under the caller running it as its
 			// ceiling, so it grants nothing (#726).
