@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:21:06-08:00 (1797664866)
+ *	@Last modified time: 2026-12-19T11:01:14-08:00 (1797706874)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6754,8 +6754,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										try {
 											read = readMember(prop, view);
 										} catch (error) {
-											if (error?.code === "PERMISSION_DENIED") return undefined;
-											throw error;
+											if (error?.code !== "PERMISSION_DENIED") throw error;
+											// A member a module's own Proxy answers is refused as the node refuses its description, where the read is (#632):
+											// leaving it out would answer it as absent.
+											nodeWrapperOf(real)?.___checkProxyRead(prop);
+											return undefined;
 										}
 										return {
 											__proto__: null,
