@@ -1168,9 +1168,9 @@ function deleteRootMember(slothlet, target, api, prop) {
 	const held = Reflect.getOwnPropertyDescriptor(api, prop);
 	const own = isOwnRootWrite(slothlet);
 	// A deleted member is announced with what it held: its value, or an accessor's getter (its setter when it has none),
-	// never called. Seam M: until the mount-delete refusal (#1719) lands, a delete of an add's mount, or of a key holding
-	// one, leaves the module registered, so it is not announced: the subscribers that act on impl:removed (user metadata,
-	// routines) would drop records of a module still mounted.
+	// never called. Seam M: until the mount-delete refusal (#1719) lands, a delete of a key an add placed (see
+	// ApiManager#holdsAddMount) leaves the module registered, so it is not announced: the subscribers that act on
+	// impl:removed (user metadata, routines) would drop records of a module still mounted.
 	const announce =
 		held !== undefined &&
 		typeof prop === "string" &&

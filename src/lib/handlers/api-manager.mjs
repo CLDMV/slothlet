@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:01:08-08:00 (1797714068)
+ *	@Last modified time: 2026-12-19T14:00:47-08:00 (1797717647)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -267,6 +267,15 @@ const PERMISSION_RULE_LAYERS = Symbol("permissionRuleLayers");
  * @private
  */
 const MOUNTED_BY = Symbol("mountedBy");
+
+/**
+ * Where an `api.add`'s history record keeps the root keys it placed its members under when they did not land at the
+ * path it is recorded at (an add at the root, a versioned add), so a delete of such a key is told apart from a delete of
+ * a member placed at runtime (see ApiManager#holdsAddMount).
+ * @type {symbol}
+ * @private
+ */
+const ADD_PLACED_KEYS = Symbol("addPlacedKeys");
 
 /**
  * One change a full-isolation run's `self` kept before the run had a tree of its own (see `makeRunSelf` in
@@ -1019,31 +1028,23 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether the api root's member at `key` is an add's mount, or holds one below it: a delete of that key takes the
-	 * module's value off the api while the module stays registered (#1720). An add's mount is where it was asked to land
-	 * or, for an add whose members land elsewhere (an add at the root, a versioned add under its version tag), the member
-	 * a module that is still added built, or any path at or under the key such a module owns.
+	 * Whether the api root's member at `key` is a path an add placed, or holds one below it: a delete of that key takes
+	 * the module's value off the api while the module stays registered (#1720). An add places the path it is recorded at
+	 * and, for an add whose members land elsewhere, the root keys it placed them under: each key an add at the root put
+	 * on the root, and a versioned add's version tag. A member the host or module code put on the root at runtime is no
+	 * add's, whatever it holds (an alias of an added node) and whoever made it (an added module's own code).
 	 * @param {string} key - The root member's key.
-	 * @returns {boolean} Whether an add is mounted at or under it.
+	 * @returns {boolean} Whether an add placed it, or a path below it.
 	 * @internal
 	 */
 	holdsAddMount(key) {
 		const below = `${key}.`;
-		const holds = (path) => path === key || StringMethods.startsWith(path, below);
-		const ownership = this.slothlet.handlers.ownership;
-		const held = this.slothlet.api ? Reflect.getOwnPropertyDescriptor(this.slothlet.api, key) : undefined;
-		const value = held !== undefined && "value" in held ? held.value : null;
-		const builtBy =
-			value !== null && (typeof value === "object" || typeof value === "function")
-				? (resolveWrapper(value)?.____slothletInternal?.moduleID ?? null)
-				: null;
 		for (let ofIndex = 0, ofList = this._historyState().addHistory; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			if (holds(String(entry.apiPath)) || (builtBy !== null && entry.moduleID === builtBy)) return true;
-			if (ownership === undefined || entry.moduleID === undefined || entry.moduleID === null) continue;
-			for (let pathIndex = 0, paths = ownership.getModulePaths(entry.moduleID); pathIndex < paths.length; pathIndex++) {
-				if (holds(String(paths[pathIndex]))) return true;
-			}
+			const apiPath = String(entry.apiPath);
+			if (apiPath === key || StringMethods.startsWith(apiPath, below)) return true;
+			const placedKeys = entry[ADD_PLACED_KEYS];
+			if (placedKeys !== undefined && ArrayMethods.includes(placedKeys, key)) return true;
 		}
 		return false;
 	}
@@ -5272,7 +5273,10 @@ export class ApiManager extends ComponentBase {
 					folderPath: historyFolderPath,
 					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
 					moduleID,
-					versionConfig: versionConfig || null
+					versionConfig: versionConfig || null,
+					// The root keys the add placed its members under, when not at the path it is recorded at: each key an
+					// add at the root put on the root, and a versioned add's version tag (see holdsAddMount).
+					[ADD_PLACED_KEYS]: parts.length === 0 ? setToArray(rootSucceededKeys) : effectiveParts !== parts ? [effectiveParts[0]] : []
 				};
 				listPush(history.addHistory, recordedAdd);
 

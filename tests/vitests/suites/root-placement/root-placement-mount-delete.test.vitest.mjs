@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:05:56-08:00 (1797714356)
+ *	@Last modified time: 2026-12-19T14:08:55-08:00 (1797718135)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,7 +48,7 @@ describe.each(MATRIX)("deleting an add mount — $mode / $runtime / permissions 
 		return api;
 	}
 
-	it.fails("a later add and remove at the path does not bring a deleted mount back (the mount-delete refusal (#1719))", async () => {
+	it.fails("a later add and remove at the path does not bring a deleted mount back (the mount-delete refusal, #1719)", async () => {
 		await load();
 		delete api.other;
 		await api.slothlet.api.add("other", path.join(FIXTURE, "other2"), { id: "other2" });
@@ -57,7 +57,7 @@ describe.each(MATRIX)("deleting an add mount — $mode / $runtime / permissions 
 		expect("other" in api).toBe(false);
 	});
 
-	it.fails("fires impl:removed for the mount's paths (the mount-delete refusal (#1719))", async () => {
+	it.fails("fires impl:removed for the mount's paths (the mount-delete refusal, #1719)", async () => {
 		await load();
 		const removed = [];
 		api.slothlet.lifecycle.on("impl:removed", (data) => removed.push(data.path.join(".")));
@@ -65,14 +65,14 @@ describe.each(MATRIX)("deleting an add mount — $mode / $runtime / permissions 
 		expect(removed).toEqual(expect.arrayContaining(["other.tools", "other.box"]));
 	});
 
-	it.fails("a function of the deleted mount held from before no longer runs (the mount-delete refusal (#1719))", async () => {
+	it.fails("a function of the deleted mount held from before no longer runs (the mount-delete refusal, #1719)", async () => {
 		await load();
 		const ping = api.other.tools.ping;
 		delete api.other;
 		expect(() => ping()).toThrow();
 	});
 
-	it.fails("a removal after the delete leaves nothing of the module registered (the mount-delete refusal (#1719))", async () => {
+	it.fails("a removal after the delete leaves nothing of the module registered (the mount-delete refusal, #1719)", async () => {
 		await load();
 		delete api.other;
 		expect(await api.slothlet.api.remove("other")).toBe(false);

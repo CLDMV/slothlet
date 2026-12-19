@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T11:27:07-08:00 (1797708427)
+ *	@Last modified time: 2026-12-19T14:08:54-08:00 (1797718134)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,14 +51,14 @@ describe.each(MATRIX)("a fixed accessor on the api root — $mode / $runtime", (
 	}
 
 	for (const route of Object.keys(DEFINE)) {
-		it.fails(`refuses it by ${route} with permissions on, and nothing lands (pending D1's code)`, async () => {
+		it.fails(`refuses it by ${route} with permissions on, and nothing lands (pending D1's code, #1597)`, async () => {
 			await load({ mode: "on", policy: "allow" });
 			expect(() => DEFINE[route](api, "fixedAcc", FIXED)).toThrow(TypeError);
 			expect("fixedAcc" in api).toBe(false);
 		});
 	}
 
-	it.fails("refuses it in Object.defineProperties alongside a configurable one, and neither lands (pending D1's code)", async () => {
+	it.fails("refuses it in Object.defineProperties alongside a configurable one, and neither lands (pending D1's code, #1597)", async () => {
 		await load({ mode: "on", policy: "allow" });
 		expect(() =>
 			Object.defineProperties(api, { fixedAcc: FIXED, plain: { value: 1, writable: true, enumerable: true, configurable: true } })
