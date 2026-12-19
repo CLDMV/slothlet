@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-19T01:37:21-08:00 (1797673041)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4321,6 +4321,56 @@ class Slothlet {
 	}
 
 	/**
+	 * Take out of what a reload keeps (see {@link Slothlet#runtimeWritesOf}) the values the host assigned that a mount
+	 * landed on, with the members the mounts put on them left off: the mounts replay onto them, and put those back.
+	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - What the reload keeps, changed in place.
+	 * @returns {{nodes: Map<string, object>, root: Array<Array<*>>}} The values taken, in the same shape.
+	 * @private
+	 */
+	#takeMountedAssignments(writes) {
+		const take = (tree) => {
+			let taken = null;
+			for (let index = 0, list = mapEntriesToArray(tree.own); index < list.length; index++) {
+				const key = list[index][0];
+				const descriptor = list[index][1];
+				const node = descriptor !== null && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+				if (node === null || node.____slothletInternal.userAssigned !== true || node.____slothletInternal.mountedOver !== true) continue;
+				// The members the mounts put on the value: nodes of another module than the value's own.
+				for (let memberIndex = 0, members = Objects.keys(node); memberIndex < members.length; memberIndex++) {
+					const member = Objects.getOwnPropertyDescriptor(node, members[memberIndex]);
+					const memberNode = member !== undefined && "value" in member ? resolveWrapper(member.value) : null;
+					if (
+						memberNode !== null &&
+						memberNode.____slothletInternal.userAssigned !== true &&
+						memberNode.____slothletInternal.moduleID != null &&
+						memberNode.____slothletInternal.moduleID !== node.____slothletInternal.moduleID &&
+						member.configurable
+					)
+						Reflect.deleteProperty(node, members[memberIndex]);
+				}
+				node.____slothletInternal.mountedOver = false;
+				taken ??= { own: new Map(), changed: new Map(), children: new Map(), after: new Set() };
+				MapMethods.set(taken.own, key, descriptor);
+				MapMethods.delete(tree.own, key);
+				if (tree.after) SetMethods.delete(tree.after, key);
+			}
+			for (let index = 0, list = mapEntriesToArray(tree.children); index < list.length; index++) {
+				const below = take(list[index][1]);
+				if (below === null) continue;
+				taken ??= { own: new Map(), changed: new Map(), children: new Map(), after: new Set() };
+				MapMethods.set(taken.children, list[index][0], below);
+			}
+			return taken;
+		};
+		const nodes = new Map();
+		for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
+			const taken = take(list[index][1]);
+			if (taken !== null) MapMethods.set(nodes, list[index][0], taken);
+		}
+		return { nodes, root: [] };
+	}
+
+	/**
 	 * The api paths of the members a reload keeps (see {@link Slothlet#runtimeWritesOf}).
 	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
 	 * @returns {string[]} Their paths.
@@ -4450,6 +4500,17 @@ class Slothlet {
 		//    while the new copy builds (a call made before the reload, a timer or listener it set), and is answered there as
 		//    the module it is (see the live context manager's tryGetContext).
 
+		// 6b. A value the host assigned that a mount then landed on goes back before the mounts replay, so each replayed
+		//     mount lands on it as the first one did, and removing the mount leaves the value the host assigned.
+		const runtimeWritePaths = this.#runtimeWritePaths(runtimeWrites);
+		const mountedAssignments = this.#takeMountedAssignments(runtimeWrites);
+		this.#keepRuntimeWrites(this.api, mountedAssignments);
+		this.handlers.apiManager?.keepMountedOwners?.(
+			oldHandlers.ownership,
+			oldApiState?.mountedOver ?? null,
+			this.#runtimeWritePaths(mountedAssignments)
+		);
+
 		// 7. Replay operation history in chronological order. With a window, that is everything the instance's api manager
 		//    recorded, read until nothing new is left, so an add(), remove() or rule change a call made while this reload
 		//    ran (which reached that api manager) comes along. Without one, the build carried the history's permission
@@ -4488,7 +4549,7 @@ class Slothlet {
 		// What was written onto the tree's nodes at runtime goes back onto the reloaded tree's nodes at the same paths, over
 		// what the modules export there, as a reload by path keeps it (#707). Only restart() drops it.
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
-		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, runtimeWritePaths);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
