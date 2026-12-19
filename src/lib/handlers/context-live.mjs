@@ -1190,8 +1190,17 @@ export class LiveContextManager {
 						if (top === HOST_ENTRY) {
 							starter = null;
 							hostStarted = true;
-						} else if (top === UNATTRIBUTED_ENTRY) starter = null;
-						else if (top?.wrapper) starter = top;
+						} else if (top === UNATTRIBUTED_ENTRY) {
+							// Code runs as no module here (a build, or a load-pinned listener whose owner is not known
+							// yet): what it makes is its own work, not the host's flow it inherited, so the hold to every
+							// module keeps applying to what its promises start.
+							starter = null;
+							hostStarted = false;
+						} else if (top === null) {
+							// An identity unresolved where the flow was captured (runInFlow): the entry is a looked-through
+							// one, never the host's, and the inherited mark does not travel into it.
+							hostStarted = false;
+						} else if (top?.wrapper) starter = top;
 					}
 					if (starter) {
 						const record = { flow, starter, store: held, generation: counted };
