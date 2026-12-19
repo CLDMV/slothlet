@@ -4001,6 +4001,125 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * The post-mount pending-materialization drain of {@link ApiManager#addApiComponentNow}: collect the lazy
+	 * mounts whose materialization is still in flight under the path just mounted and wait for them, so metadata
+	 * registration and an immediate remove() see them settled. It runs as the framework's own bookkeeping walk
+	 * (see the call there): its reads are marked as bookkeeping reads, so a member a module's own Proxy answers
+	 * is not refused as a call by the walk that carries no caller (#1548). Code the answers themselves run
+	 * resolves its own caller and is checked as its.
+	 * @param {string[]} effectiveParts - The mount path as placed (a versioned add's first segment is its tag).
+	 * @param {string[]} rootKeys - The keys a root-level add merged at the root.
+	 * @param {string} apiPath - The mount path as normalized, for the drain's debug line.
+	 * @returns {Promise<void>} Once every pending materialization has settled.
+	 * @private
+	 */
+	async #drainPendingMaterializations(effectiveParts, rootKeys, apiPath) {
+		const pendingMaterializations = [];
+		const seenWrappers = new Set();
+
+		// Helper to recursively find wrappers with pending materialization
+		const collectPendingMaterializations = (obj, depth = 0) => {
+			// Allow function-typed values through: a lazy UnifiedWrapper proxy is `typeof === "function"`
+			// until it materializes, so excluding functions would skip every lazy wrapper and its pending
+			// materializationPromise — making this drain a no-op in exactly the mode (lazy) it exists for.
+			// Matches Slothlet._drainInFlightLoads.
+			const objType = typeof obj;
+			if (!obj || (objType !== "object" && objType !== "function") || depth > 10) return;
+			// Skip version dispatcher proxies — accessing their routing properties would
+			// prematurely invoke user discriminator functions during setup, before all
+			// versions are registered. Dispatchers have no pending materializations anyway.
+			// Detect by the module-private brand, never by reading `.____isVersionDispatcher`: that
+			// read is a `__`-private access that the permission gate denies on ANY gated data node
+			// (e.g. a `manifest.activationEvents` array) under `private.host: deny` (#287).
+			if (isFrameworkInternal(obj)) return;
+
+			const wrapper = resolveWrapper(obj);
+			if (wrapper) {
+				// Skip if we've already processed this wrapper (avoid infinite recursion)
+				if (SetMethods.has(seenWrappers, wrapper)) return;
+				SetMethods.add(seenWrappers, wrapper);
+
+				// Check if materialization is in-flight
+				// A lazy mount can still be materializing in the background.
+				if (wrapper.____slothletInternal.materializationPromise) {
+					listPush(pendingMaterializations, wrapper.____slothletInternal.materializationPromise);
+				}
+
+				// Check wrapper child properties for nested wrappers that might be materializing
+				const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
+				for (let ofIndex = 0, ofList = childKeys; ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					collectPendingMaterializations(dataMemberOf(wrapper, key), depth + 1);
+				}
+				// Walked the raw wrapper's children; do NOT also walk the proxy below — `Object.keys()` on a
+				// lazy, function-typed proxy triggers its ownKeys trap, which calls `___materialize()` and
+				// would eagerly materialize the very wrappers lazy mode defers. Matches _drainInFlightLoads,
+				// which returns after the wrapper branch for the same reason.
+				return;
+			}
+
+			// Non-wrapper value (plain object/array/function): recurse into its own child properties.
+			for (let ofIndex = 0, ofList = Objects.keys(obj); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				// Defensive: a module's member named `____slothletInternal` (in an object, an array or a function) is never
+				// adopted (the framework-name filter in unified-wrapper/materialize.mjs drops every `___` / `____` member), so
+				// no value walked here lists it.
+				/* v8 ignore else */
+				if (key !== "____slothletInternal") {
+					collectPendingMaterializations(dataMemberOf(obj, key), depth + 1);
+				}
+			}
+		};
+
+		// Collect from the actual API path where we just added
+		// This ensures we catch any fire-and-forget materializations that were triggered.
+		// Use effectiveParts (the actual mount path) — for versioned adds this is e.g. ["v1","auth"];
+		// for non-versioned adds effectiveParts === parts, so both cases are handled correctly.
+		if (effectiveParts.length === 0) {
+			// Root level - check each key we just added. Use rootKeys (the keys actually merged at
+			// root) rather than Object.keys(newApi): for a synthetic add newApi holds only the
+			// placeholder key, so iterating it would skip the real root wrappers and miss their
+			// in-flight materializations in lazy mode (#136 review).
+			for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				// A falsy root member (a primitive 0 / "") has nothing to materialize.
+				if (this.slothlet.api[key]) {
+					collectPendingMaterializations(this.slothlet.api[key]);
+				}
+			}
+		} else {
+			// Nested path - check the container we just modified
+			let current = this.slothlet.api;
+			for (let ofIndex = 0, ofList = effectiveParts; ofIndex < ofList.length; ofIndex++) {
+				const part = ofList[ofIndex];
+				// A part with nothing at it ends the walk at the container reached so far.
+				if (current && current[part]) {
+					current = current[part];
+				} else {
+					break;
+				}
+			}
+			// When all parts resolve, current is always truthy; the falsy fallback is unreachable.
+			/* v8 ignore else */
+			if (current) {
+				collectPendingMaterializations(current);
+			}
+		}
+
+		// Wait for all pending materializations to complete
+		if (pendingMaterializations.length > 0) {
+			if (this.____config.debug?.api) {
+				this.slothlet.debug("api", {
+					key: "DEBUG_MODE_AWAITING_PENDING_MATERIALIZATIONS",
+					count: pendingMaterializations.length,
+					apiPath
+				});
+			}
+			await promiseAll(pendingMaterializations);
+		}
+	}
+
+	/**
 	 * The body of {@link ApiManager#addApiComponent}.
 	 * @private
 	 */
@@ -4813,110 +4932,11 @@ export class ApiManager extends ComponentBase {
 		// 1. Metadata may not be fully registered for nested children
 		// 2. Immediate remove() calls may not clean up all metadata
 		// 3. Tests may see inconsistent state
+		// The drain is the framework's own bookkeeping walk: its reads are marked as bookkeeping reads
+		// (see readApiMember), so a member a module's own Proxy answers is not refused as a call by the
+		// walk that carries no caller (#1548). Code the answers themselves run resolves its own caller.
 		if (anyAssignmentSucceeded) {
-			const pendingMaterializations = [];
-			const seenWrappers = new Set();
-
-			// Helper to recursively find wrappers with pending materialization
-			const collectPendingMaterializations = (obj, depth = 0) => {
-				// Allow function-typed values through: a lazy UnifiedWrapper proxy is `typeof === "function"`
-				// until it materializes, so excluding functions would skip every lazy wrapper and its pending
-				// materializationPromise — making this drain a no-op in exactly the mode (lazy) it exists for.
-				// Matches Slothlet._drainInFlightLoads.
-				const objType = typeof obj;
-				if (!obj || (objType !== "object" && objType !== "function") || depth > 10) return;
-				// Skip version dispatcher proxies — accessing their routing properties would
-				// prematurely invoke user discriminator functions during setup, before all
-				// versions are registered. Dispatchers have no pending materializations anyway.
-				// Detect by the module-private brand, never by reading `.____isVersionDispatcher`: that
-				// read is a `__`-private access that the permission gate denies on ANY gated data node
-				// (e.g. a `manifest.activationEvents` array) under `private.host: deny` (#287).
-				if (isFrameworkInternal(obj)) return;
-
-				const wrapper = resolveWrapper(obj);
-				if (wrapper) {
-					// Skip if we've already processed this wrapper (avoid infinite recursion)
-					if (SetMethods.has(seenWrappers, wrapper)) return;
-					SetMethods.add(seenWrappers, wrapper);
-
-					// Check if materialization is in-flight
-					// A lazy mount can still be materializing in the background.
-					if (wrapper.____slothletInternal.materializationPromise) {
-						listPush(pendingMaterializations, wrapper.____slothletInternal.materializationPromise);
-					}
-
-					// Check wrapper child properties for nested wrappers that might be materializing
-					const childKeys = filterList(Objects.keys(wrapper), (k) => !isFrameworkReservedKey(k));
-					for (let ofIndex = 0, ofList = childKeys; ofIndex < ofList.length; ofIndex++) {
-						const key = ofList[ofIndex];
-						collectPendingMaterializations(dataMemberOf(wrapper, key), depth + 1);
-					}
-					// Walked the raw wrapper's children; do NOT also walk the proxy below — `Object.keys()` on a
-					// lazy, function-typed proxy triggers its ownKeys trap, which calls `___materialize()` and
-					// would eagerly materialize the very wrappers lazy mode defers. Matches _drainInFlightLoads,
-					// which returns after the wrapper branch for the same reason.
-					return;
-				}
-
-				// Non-wrapper value (plain object/array/function): recurse into its own child properties.
-				for (let ofIndex = 0, ofList = Objects.keys(obj); ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					// Defensive: a module's member named `____slothletInternal` (in an object, an array or a function) is never
-					// adopted (the framework-name filter in unified-wrapper/materialize.mjs drops every `___` / `____` member), so
-					// no value walked here lists it.
-					/* v8 ignore else */
-					if (key !== "____slothletInternal") {
-						collectPendingMaterializations(dataMemberOf(obj, key), depth + 1);
-					}
-				}
-			};
-
-			// Collect from the actual API path where we just added
-			// This ensures we catch any fire-and-forget materializations that were triggered.
-			// Use effectiveParts (the actual mount path) — for versioned adds this is e.g. ["v1","auth"];
-			// for non-versioned adds effectiveParts === parts, so both cases are handled correctly.
-			if (effectiveParts.length === 0) {
-				// Root level - check each key we just added. Use rootKeys (the keys actually merged at
-				// root) rather than Object.keys(newApi): for a synthetic add newApi holds only the
-				// placeholder key, so iterating it would skip the real root wrappers and miss their
-				// in-flight materializations in lazy mode (#136 review).
-				for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					// A falsy root member (a primitive 0 / "") has nothing to materialize.
-					if (this.slothlet.api[key]) {
-						collectPendingMaterializations(this.slothlet.api[key]);
-					}
-				}
-			} else {
-				// Nested path - check the container we just modified
-				let current = this.slothlet.api;
-				for (let ofIndex = 0, ofList = effectiveParts; ofIndex < ofList.length; ofIndex++) {
-					const part = ofList[ofIndex];
-					// A part with nothing at it ends the walk at the container reached so far.
-					if (current && current[part]) {
-						current = current[part];
-					} else {
-						break;
-					}
-				}
-				// When all parts resolve, current is always truthy; the falsy fallback is unreachable.
-				/* v8 ignore else */
-				if (current) {
-					collectPendingMaterializations(current);
-				}
-			}
-
-			// Wait for all pending materializations to complete
-			if (pendingMaterializations.length > 0) {
-				if (this.____config.debug?.api) {
-					this.slothlet.debug("api", {
-						key: "DEBUG_MODE_AWAITING_PENDING_MATERIALIZATIONS",
-						count: pendingMaterializations.length,
-						apiPath: normalizedPath
-					});
-				}
-				await promiseAll(pendingMaterializations);
-			}
+			await unifiedWrapperOwn.asBookRead(() => this.#drainPendingMaterializations(effectiveParts, rootKeys, normalizedPath));
 		}
 
 		// Only register user metadata if the API was actually set (not skipped due to collision)
