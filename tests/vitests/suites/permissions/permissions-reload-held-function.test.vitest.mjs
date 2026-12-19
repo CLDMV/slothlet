@@ -424,7 +424,7 @@ describe("a CommonJS copy's top level calling a function held from before the re
 });
 
 describe("a closure a file handed out, reached through a held function while a CommonJS reload runs", () => {
-	it.each(MATRIX)("is decided as the file whose code it is (b) [$runtime/$mode]", async (entry) => {
+	it.each(MATRIX)("is decided as the file whose code it is (b), with a's call as its ceiling [$runtime/$mode]", async (entry) => {
 		const gate = { loads: 0, results: [], held: null };
 		globalThis[KEY] = gate;
 		const api = await boot(entry, "base", [
@@ -434,10 +434,10 @@ describe("a closure a file handed out, reached through a held function while a C
 		try {
 			await api.slothlet.api.add("hand", path.join(ROOT, "hand"), { id: "hand" });
 			gate.held = api.hand.d2.a.run;
-			// The closure is decided as the file whose code it is (b, which is allowed), through a held function of a (denied), at
-			// rest and while another file's CommonJS reload runs.
+			// The closure is decided as the file whose code it is (b, which is allowed), under the leaf whose call it runs inside (a,
+			// which is denied): refused through a held function of a, at rest and while another file's CommonJS reload runs.
 			const atRest = await gate.held();
-			expect(atRest).toBe(2);
+			expect(atRest).toBe(REFUSED);
 			for (let round = 0; round < 3; round++) {
 				await api.slothlet.api.reload("hand.d2");
 				await api.hand.d2.a.run();
