@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T02:39:55-08:00 (1797071995)
+ *	@Last modified time: 2026-12-16T03:40:10-08:00 (1797421210)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4191,6 +4191,42 @@ function runtime_authorAnswer(record, frame, outer = []) {
 }
 
 /**
+ * The definer of code of the instance that no call on the stack accounts for, picking up in a job of its own (a then
+ * getter the engine runs while it resolves a call's promise, #1455): the leaf its file was built for, or, for a helper
+ * file's code, the modules whose api files import the helper — the author answer's definer, without the call it runs
+ * inside (the job has no call of its own; the async runtime's ambient there names no module). Null when neither names
+ * anyone, or the frame does not run the file's own source.
+ * @param {{wrapper: object}} record - A call of the instance (any genuine wrapper of it, for the instance and nothing
+ *   else).
+ * @param {{path: string, line: string}} frame - The code's frame.
+ * @returns {{wrapper: object, ceiling: object|ReadonlyArray<object>}|null} The definer, with several authors among its
+ *   ceiling.
+ * @internal
+ */
+export function runtime_orphanDefiner(record, frame) {
+	const slothlet = record?.wrapper?.____slothlet ?? null;
+	if (!slothlet) return null;
+	// Only a file's own source is its author's: code compiled under its name by someone is no one's (#597). Under vite,
+	// the code its runner evaluated for the file (#714).
+	if (!runtime_runsFileSource(frame) && !runtime_runsRunnerTransform(frame)) return null;
+	// Another copy of a file the instance loaded under its tag, which a package or the host imported itself: no leaf's
+	// code, as frame placement reads it (see createFramePlacer).
+	if (runtime_untaggedInstanceCopy(slothlet, frame)) return null;
+	const authors = runtime_narrowToLeaf(runtime_leavesAt(slothlet, frame), frame, []);
+	// No leaf was built from the file: a helper file's own code is the code of the modules importing the helper.
+	if (!authors.length) {
+		const helper = runtime_helperOwner(frame, slothlet);
+		if (!helper) return null;
+		const modules = runtime_helperModules(helper);
+		const first = modules[0];
+		if (!first) return null;
+		return { wrapper: first, ceiling: copyList(modules, 1) };
+	}
+	if (authors.length === 1) return { wrapper: authors[0], ceiling: null };
+	return { wrapper: authors[0], ceiling: copyList(authors, 1) };
+}
+
+/**
  * Whether a frame runs in an untagged copy of a file an instance loaded under its tag. In Node slothlet loads every ES
  * module of an instance under its tag and knows its CommonJS files, so an untagged frame at such a file is another
  * copy of it, a package's or the host's own import: code no call accounts for, and no leaf's (see
@@ -7287,6 +7323,7 @@ export function internals(consumer) {
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,
 		runtime_frameInstanceTag,
+		runtime_orphanDefiner,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
 		setApiValueCheck,

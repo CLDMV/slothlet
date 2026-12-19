@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-16T05:04:35-08:00 (1797426275)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -302,7 +302,11 @@ function refuseWriteWithoutStanding(slothlet, owner, reader, prop) {
 	if (owner && typeof prop === "string") listPush(parts, prop);
 	// With the system off only a change to the framework's own is checked (its keys on the node); disabled, none.
 	// The host's reader goes through either way, so its write skips the frame read standing may make.
-	if (!slothlet.handlers.apiManager.writeChecked(parts) || reader === HOST_READER || selfWriteHasStanding(slothlet)) return;
+	if (!slothlet.handlers.apiManager.writeChecked(parts) || reader === HOST_READER) return;
+	// A job of the engine's no call accounts for (a then getter the engine runs while it resolves one, #1455) writes
+	// with no standing of its own, as the async runtime's ambient for the job names no module: held to the reader.
+	// `selfWriteHasStanding` holds the job apart itself, so the identity is read once here.
+	if (selfWriteHasStanding(slothlet)) return;
 	if (reader !== UNATTRIBUTED_READER && owner) {
 		// Held to the reader, the write meets the reader's write rules as well as its ownership (#625).
 		if (slothlet.handlers.apiManager.mayWrite(parts, reader)) return slothlet.handlers.apiManager.assertOwnedWrite(parts, reader);
@@ -428,8 +432,11 @@ function frameworkViewOf(member, slothlet, reader, path) {
 		if (identity?.unresolved) {
 			throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 		}
-		if (identity?.currentWrapper) return identity.currentWrapper;
-		if (selfWriteHasStanding(slothlet)) return null;
+		// A change a job of the engine's makes, which no call accounts for (a then getter run while one resolves,
+		// #1455): no standing of its own, as the async runtime's ambient for the job names no module — made as the
+		// reader, not as the definer the job's answer names.
+		if (identity?.currentWrapper && !identity.record?.orphanJob) return identity.currentWrapper;
+		if (selfWriteHasStanding(slothlet, identity)) return null;
 		if (reader === UNATTRIBUTED_READER) {
 			throw new slothlet.SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 		}

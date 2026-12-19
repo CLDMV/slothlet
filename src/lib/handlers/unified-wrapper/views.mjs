@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T03:04:53-08:00 (1797419093)
+ *	@Last modified time: 2026-12-16T05:04:35-08:00 (1797426275)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -460,14 +460,22 @@ function hostFlowRunsModuleCode(slothlet, hostFlowInstanceID) {
  * out that the host calls, or a callback of its own given the flow's async context) is the module's, as a `self`
  * read in the flow is (see {@link selfReadAsDefiner}): it is held to the view's reader, never to the host.
  *
+ * A job of the engine's that no call accounts for (a then getter the engine runs while it resolves one, #1455) has
+ * no standing of its own either, whatever its answer names: the async runtime's ambient for such a job names no
+ * module, so its writes are held to the reader.
+ *
  * @param {object} slothlet - Instance the node belongs to.
+ * @param {object} [identity] - The caller identity, when the caller has one in hand and this test need not read it
+ *   again (as `contextManager.getCallerIdentity(instanceID)` answers it).
  * @returns {boolean} Whether the write stands on the code running now.
  * @private
  */
-function selfWriteHasStanding(slothlet) {
-	const contextManager = slothlet.contextManager;
-	const identity = contextManager?.getCallerIdentity?.(slothlet.instanceID);
+function selfWriteHasStanding(slothlet, identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)) {
+	// A job of the engine's that no call accounts for answers with a wrapper (its definer), which would read as a
+	// module executing: held apart first (#1455).
+	if (identity?.record?.orphanJob) return false;
 	if (identity?.currentWrapper || identity?.unresolved) return true;
+	const contextManager = slothlet.contextManager;
 	const store = contextManager?.tryGetContext?.(slothlet.instanceID);
 	// A run's store put back for work the run left behind (see `reopenFlowStore` in context-live) is no flow the host
 	// has open: the work keeps the run's context, never its standing.
@@ -2485,17 +2493,27 @@ function selfRootWriter(slothlet, reader, parts) {
 		if (identity?.unresolved) {
 			throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 		}
-		if (identity?.currentWrapper) return identity.currentWrapper;
+		// A change a job of the engine's makes, which no call accounts for (a then getter run while one resolves,
+		// #1455): no standing of its own, as the async runtime's ambient for the job names no module — recorded as the
+		// reader's, not as the definer its answer names.
+		if (identity?.currentWrapper && !identity.record?.orphanJob) return identity.currentWrapper;
 		// The readers' own checks first: each answers as standing would, without the frame read standing may make.
-		if (reader === HOST_READER || reader === UNATTRIBUTED_READER || reader === SEALED_SHELL_READER || selfWriteHasStanding(slothlet))
+		if (
+			reader === HOST_READER ||
+			reader === UNATTRIBUTED_READER ||
+			reader === SEALED_SHELL_READER ||
+			selfWriteHasStanding(slothlet, identity)
+		)
 			return null;
 		return reader;
 	}
 	if (identity?.unresolved) {
 		throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 	}
-	if (identity?.currentWrapper) return identity.currentWrapper;
-	if (reader === HOST_READER || reader === SEALED_SHELL_READER || selfWriteHasStanding(slothlet)) return null;
+	// A change a job of the engine's makes, which no call accounts for (a then getter run while one resolves, #1455):
+	// no standing of its own, as the async runtime's ambient for the job names no module — held to the reader instead.
+	if (identity?.currentWrapper && !identity.record?.orphanJob) return identity.currentWrapper;
+	if (reader === HOST_READER || reader === SEALED_SHELL_READER || selfWriteHasStanding(slothlet, identity)) return null;
 	if (reader !== UNATTRIBUTED_READER && slothlet.handlers.apiManager.mayWrite(parts, reader)) return reader;
 	throw new slothlet.SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 }
