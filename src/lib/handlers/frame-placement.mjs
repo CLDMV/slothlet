@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T02:39:55-08:00 (1797071995)
+ *	@Last modified time: 2026-12-18T03:29:49-08:00 (1797593389)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1536,6 +1536,19 @@ function describeCall(wrapper) {
 	const apiPath = /* v8 ignore next */ internal?.apiPath ?? "";
 	const cached = WeakMapMethods.get(DESCRIPTIONS, wrapper);
 	if (cached && cached.impl === impl && cached.filePath === filePath) return cached.description;
+	// A lazy folder's node keeps the folder as its own path while its code runs from the file it was written in
+	// (see registerLeafFile): a frame in that file is the node's own code, and places on its calls, as eager
+	// mode's file match places a frame in the node's file (#1282, #1480).
+	const sourceFile = WeakMapMethods.get(LEAF_SOURCE_FILES, wrapper);
+	let locations = runtime_importedLocations(wrapper, filePath);
+	if (sourceFile !== undefined) {
+		locations ??= new Set();
+		SetMethods.add(locations, toComparablePath(sourceFile));
+		// The file's other spelling when a symlink makes it differ: a frame names the file the loader resolved, as
+		// registerLeafFile records both spellings for the file's readers (#1480).
+		const realSourceFile = runtime_realComparablePath(sourceFile);
+		if (realSourceFile) SetMethods.add(locations, realSourceFile);
+	}
 	const description = {
 		filePath,
 		// The same file as a stack frame spells it, compared by the resolver (relative to the manifest root
@@ -1544,8 +1557,9 @@ function describeCall(wrapper) {
 		// The file's real path when a symlink makes it differ, as a Node stack frame names it.
 		realComparablePath: runtime_realComparablePath(filePath),
 		// The URL this mount's copy of the file was imported from, which need not end in its path (a browser
-		// resolver's `blob:` / `data:` URL, a TypeScript leaf's compiled copy).
-		locations: runtime_importedLocations(wrapper, filePath),
+		// resolver's `blob:` / `data:` URL, a TypeScript leaf's compiled copy), and the file a lazy folder's
+		// node was written in when that is another file.
+		locations,
 		// Owning module, so a frame in any file of that module can be attributed to this call.
 		/* v8 ignore next */
 		moduleID: internal?.moduleID ?? null,
@@ -5650,6 +5664,11 @@ function runtime_holdDetachedJob(definer, frames) {
 	const slothlet = (definer.wrapper ?? definer.leaves[0]).____slothlet;
 	// Only a runtime that says it cannot carry a call into a flow it started (the live runtime) needs it.
 	if (slothlet?.contextManager?.carriesFlowCaller !== false || !runtime_checksPermissions(slothlet)) return definer;
+	// A flow the host started itself (its own call into the api, awaited in its own code) stays the host's: the
+	// hooks carry that past the awaits, where the stack cannot — a reaction that resumes with no awaiting frame
+	// below it would otherwise read as one any module could have started (docs/PERMISSIONS.md, "A flow no call
+	// waits for").
+	if (slothlet.contextManager.runningFlowHostStarted?.() === true) return definer;
 	// The module call that started the flow, where the runtime could record it (Node's promise hooks): it holds the
 	// flow whoever awaits it, as the async runtime's store does.
 	const starter = slothlet.contextManager.runningFlowStarter?.() ?? null;
