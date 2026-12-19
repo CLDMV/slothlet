@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
+ *	@Last modified time: 2026-12-19T09:53:43-08:00 (1797702823)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -338,7 +338,12 @@ setHandedOutCheck(
 			WeakMapMethods.has(RUN_INSTANCE_VIEWS, value) ||
 			// A view handed back to the caller that handed it is already the caller's (#1122).
 			isCallerView(value) ||
-			isPrototypeHandle(value))
+			isPrototypeHandle(value) ||
+			// A node of the api is handed out as it is: its own traps decide every access and run its calls as the
+			// node's module, so a class instance it fronts comes back as the node (#1448) and the context managers
+			// hand it on unwrapped. The context wrapper (#328) around it would take a call's receiver one the node's
+			// own checks cannot resolve, and a `#private` method would not find its fields (#1510).
+			isSlothletValue(value))
 );
 
 // A crossing view of the class prototype guard stands for the value too: what the caller handed is what is looked into.
@@ -755,6 +760,7 @@ let isPrototypeHandle,
 	nodeHarborsCode,
 	registeredWrapper,
 	isRegisteredProxy,
+	isSlothletValue,
 	FRAMEWORK_VIEW_TARGETS,
 	prototypeChain,
 	isPosition,
@@ -790,6 +796,15 @@ function dataReadOptions(slothlet) {
 }
 
 /**
+ * Forwards to the Values layer's `is.terminalData`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function isTerminalData(value) {
+	return M.is.terminalData(value);
+}
+
+/**
  * Forwards to the Rules layer's `eventPayloadFor`: this file hands it out (see {@link internals}) before the chain may exist.
  * @returns {*} What it returns.
  * @internal
@@ -814,6 +829,19 @@ function frameworkViewCaller(slothlet) {
  */
 function frameworkWrite(node, write) {
 	return M.framework.write(node, write);
+}
+
+/**
+ * Forwards to the Rules layer's `asBookRead`: this file hands it out (see {@link internals}) before the chain may exist.
+ * Marks a read as the framework's own bookkeeping read (see {@link readApiMember}), so an accessor it runs in a node
+ * backed by a module's own Proxy is not refused as a call by the walk that carries no caller (#1548).
+ * @template T
+ * @param {function(): T} read - The read.
+ * @returns {T} What it read.
+ * @internal
+ */
+function asBookRead(read) {
+	return M.rules.asBookRead(read);
 }
 
 /**
@@ -1060,8 +1088,8 @@ function unwrapSelfView(value) {
  * @returns {*} What it returns.
  * @internal
  */
-function treeWrites(root) {
-	return M.root.treeWrites(root);
+function treeWrites(root, rootOnly) {
+	return M.root.treeWrites(root, rootOnly);
 }
 
 /**
@@ -1278,6 +1306,7 @@ class UnifiedWrapper extends TrapsLayer(
 			implToAdopt = methods.impl.toAdopt;
 			registeredWrapper = methods.values.registeredWrapper;
 			isRegisteredProxy = methods.is.registeredProxy;
+			isSlothletValue = methods.is.slothletValue;
 			FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 			isModuleProxy = methods.is.moduleProxy;
 			prototypeChain = methods.prototype.chain;
@@ -1359,6 +1388,7 @@ class UnifiedWrapper extends TrapsLayer(
 	 * @param {boolean} [options.selfFile=false] - Whether this wrapper's folder holds a file it composes as
 	 *   itself beside its other entries: a self-named or `addapi` file. What the folder loads as is then
 	 *   known only once it loads, so it lists the function form it stands in as before the load (#1293).
+	 * @param {boolean} [options.__quiet=false] - Internal: the node stands for what a run held, so it emits no event and registers no owner.
 	 * @param {WeakSet<object>|null} [options.__adoptVisited=null] - Internal: one-shot cycle-guard set
 	 *   threaded through the eager child-adoption recursion so a self-referential value cannot recurse
 	 *   forever (#330). Set only on nested wrappers built during a single adopt traversal; null for a
@@ -1404,6 +1434,7 @@ class UnifiedWrapper extends TrapsLayer(
 			// self-referential value cannot recurse forever (#330). Set only on nested wrappers
 			// built during a single adopt traversal; null for a normal (root / reload) construction.
 			__adoptVisited = null,
+			__quiet = false,
 			// Defer eager child adoption to first getTrap access (and propagate the deferral to
 			// descendants). Used for wrap-on-set of a user-assigned object so an arbitrarily deep
 			// runtime-grafted chain is wrapped one level per access instead of recursing synchronously
@@ -1598,7 +1629,7 @@ class UnifiedWrapper extends TrapsLayer(
 		// capture — safe here because this event never leaves the internal tier). The former second,
 		// raw-`impl` emit is gone: it existed only to hand out the unwrapped callable, which is exactly
 		// the leak #398 removes.
-		if (filePath && slothlet.handlers?.lifecycle) {
+		if (filePath && slothlet.handlers?.lifecycle && !__quiet && !(slothlet.____quietBuild > 0)) {
 			slothlet.handlers.lifecycle.emitInternal("impl:created", {
 				apiPath,
 				// wrapper is a frozen minimal object to avoid leaking the raw UnifiedWrapper
@@ -1862,8 +1893,10 @@ export function readApiMember(container, key) {
 	// The framework reads its own tree, often while a module's call is executing (that module's own
 	// `api.add`), and works on the node itself: a read under a module's identity hands back that module's
 	// captured view, which is not the node, so the mount would merge the node into itself and write to it
-	// as that module (#625).
-	const member = container[key];
+	// as that module (#625). A bookkeeping read of a node backed by a module's own Proxy runs the module's
+	// traps — module code; the walk that made the read is not a call by an unknown caller, so the run is
+	// not gated as one (#1548). Code the traps themselves run resolves its own caller and stays gated.
+	const member = asBookRead(() => container[key]);
 	return (
 		(member !== null && (typeof member === "object" || typeof member === "function") && WeakMapMethods.get(capturedViewTargets, member)) ||
 		member
@@ -2208,7 +2241,9 @@ export function internals(consumer) {
 				pruneDeadLeafRefs: pruneDeadLeafReferences,
 				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf,
 				dataReadOptions,
+				isTerminalData,
 				frameworkWrite,
+				asBookRead,
 				nodeBehind,
 				selfModuleCeilings,
 				selfModuleReader,

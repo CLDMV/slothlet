@@ -18,6 +18,12 @@ import { self } from "@cldmv/slothlet/runtime";
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * Tell the test this call has run to its own `await`, from where it is suspended until its timer settles.
+ * @returns {void}
+ */
+const suspended = () => globalThis[Symbol.for("slothlet.test.apart.suspended")]?.();
+
+/**
  * The identity the check used inside this module's own leaf, as the context manager resolved it: the module and path
  * of the leaf running, or the refusal the identity read gave.
  * @returns {string} The identity.
@@ -50,6 +56,7 @@ async function deniedRead() {
  * @returns {Promise<object>} The identity and the read's outcome.
  */
 export async function direct() {
+	suspended();
 	await pause(60);
 	return { identity: who(), denied: await deniedRead() };
 }
@@ -67,6 +74,7 @@ export async function micro() {
 			out = { identity: who(), denied: await deniedRead() };
 		});
 	}, 60);
+	suspended();
 	await pause(120);
 	return out;
 }
