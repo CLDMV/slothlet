@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T06:43:30-08:00 (1797259410)
+ *	@Last modified time: 2026-12-19T14:09:19-08:00 (1797718159)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1340,6 +1340,34 @@ function isPrivateFunctionMember(wrapper, prop, value) {
 }
 
 /**
+ * The api paths at which a getter of a node answered a plain object or array a module read through `self`, per
+ * instance (#1469): each is an object member of the module's data, as the same object stored there would be a node
+ * holding it, so a deny naming the path exactly covers what the object holds (see {@link isDataMemberAt}).
+ * @type {WeakMap<object, Set<string>>}
+ * @private
+ */
+const ACCESSOR_ANSWER_PATHS = new WeakMap();
+
+/** The empty set {@link isDataMemberAt} asks for an instance no getter answered an object in. @type {ReadonlySet<string>} @private */
+const NO_ACCESSOR_ANSWER_PATHS = new Set();
+
+/**
+ * Note that a getter answered a plain object or array at `apiPath` (see {@link ACCESSOR_ANSWER_PATHS}).
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The path.
+ * @returns {void}
+ * @private
+ */
+function noteAccessorAnswer(slothlet, apiPath) {
+	let paths = WeakMapMethods.get(ACCESSOR_ANSWER_PATHS, slothlet);
+	if (paths === undefined) {
+		paths = new Set();
+		WeakMapMethods.set(ACCESSOR_ANSWER_PATHS, slothlet, paths);
+	}
+	SetMethods.add(paths, apiPath);
+}
+
+/**
  * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
  * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
@@ -1349,6 +1377,8 @@ function isPrivateFunctionMember(wrapper, prop, value) {
  * @private
  */
 function isDataMemberAt(slothlet, apiPath) {
+	// An object a getter answered at the path is the data a node there would hold (#1469).
+	if (SetMethods.has(WeakMapMethods.get(ACCESSOR_ANSWER_PATHS, slothlet) ?? NO_ACCESSOR_ANSWER_PATHS, apiPath)) return true;
 	const node = nodeAtPath(slothlet, apiPath);
 	if (isDataMemberNode(node)) return true;
 	if (node !== null) {
@@ -3662,6 +3692,7 @@ export function ValuesLayer(Base) {
 					NODE_VALUE_OFS,
 					frontedDataMember,
 					dataReadOptions,
+					noteAccessorAnswer,
 					ASSIGNED_DATA,
 					valueHoldsName,
 					ownsPrototype,
