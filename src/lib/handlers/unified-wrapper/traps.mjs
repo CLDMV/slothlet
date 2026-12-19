@@ -26,7 +26,7 @@ import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper"
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
-import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
+import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
 import {
@@ -5223,7 +5223,18 @@ export function TrapsLayer(Base) {
 						ownChildInternal.moduleID != null &&
 						ownChildInternal.moduleID !== wrapper.____slothletInternal.moduleID;
 					const deleteFrom = mountMember ? null : Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
-					if (
+					if (!mountMember && !isInternal && !Arrays.isArray(backing) && isCompositionLayer(backing) && layerForwards(backing, prop)) {
+						// A member a layer forwards from the value it composes over (a module's own Proxy) is the value's
+						// own: the removal reaches the value, as deleting the member from the value would (#746). Taken
+						// off the layer alone it would only be hidden there (see layerOver's deleteProperty), and a member
+						// the module's code adds back on the value would stay hidden from the node (#1554). A framework
+						// key is never the value's own: it hides on the layer, as the paths beside this one leave it. A
+						// mount's member the framework takes off is the mount's alone, and leaves the value as it is. The
+						// value's own delete trap answers, as plain JS answers a delete through a Proxy: it runs for a
+						// member the value does not hold as well, and a trap that refuses turns the strict delete into
+						// the same TypeError. No has ask runs first: plain JS asks has for nothing on the way.
+						if (!Reflect.deleteProperty(layerUnderlying(backing), prop)) return false;
+					} else if (
 						deleteFrom &&
 						(typeof deleteFrom === "object" || typeof deleteFrom === "function") &&
 						prop in deleteFrom &&

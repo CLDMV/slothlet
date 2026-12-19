@@ -1340,6 +1340,34 @@ function isPrivateFunctionMember(wrapper, prop, value) {
 }
 
 /**
+ * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
+ * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
+ * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The path.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function isDataMemberAt(slothlet, apiPath) {
+	const node = nodeAtPath(slothlet, apiPath);
+	// A member the walk resolved to the value its holder keeps, which no read has made a node of yet (a composition
+	// layer's member before its first read): a read hands a node of it out and the node fronts this value, so the
+	// member is data when the value is. A function member is a callable node, never a data one.
+	if (node !== null && resolveWrapper(node) === null) return typeof node !== "function" && !isTerminalData(node);
+	if (isDataMemberNode(node)) return true;
+	if (node !== null) {
+		const held = node.____slothletInternal;
+		if (held.isCallable || held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
+	}
+	const segments = splitText(String(apiPath), ".");
+	for (let length = segments.length - 1; length >= 1; length--) {
+		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
+		if (above !== null && holdsAssignedData(above)) return true;
+	}
+	return false;
+}
+
+/**
  * The enforcement options of a read of data, per instance: they ask the permission manager for the read (the rules
  * whose level covers it), and tell it which paths above the target are object members of a module's data, so a deny
  * naming one of them exactly covers what it holds.
@@ -1359,16 +1387,7 @@ function dataReadOptions(slothlet) {
 	if (options === undefined) {
 		options = Objects.freeze({
 			operation: "read",
-			dataMember: (apiPath) => {
-				const node = nodeAtPath(slothlet, apiPath);
-				if (node === null) return false;
-				// A member the walk resolved to the value its holder keeps, which no read has made a node of yet
-				// (a composition layer's member before its first read): a read hands a node of it out and the node
-				// fronts this value, so the member is data when the value is. A function member is a callable
-				// node, never a data one.
-				if (resolveWrapper(node) === null) return typeof node !== "function" && !isTerminalData(node);
-				return isDataMemberNode(node);
-			}
+			dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath)
 		});
 		WeakMapMethods.set(DATA_READ_OPTIONS, slothlet, options);
 	}

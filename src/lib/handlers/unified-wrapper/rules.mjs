@@ -43,6 +43,7 @@ import {
 	Arrays,
 	Boolean,
 	concatLists,
+	copyList,
 	filterList,
 	FunctionMethods,
 	listPush,
@@ -1779,14 +1780,28 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 	// yet, which only data holds (#826).
 	const memberNode =
 		nodeAtPath(wrapper.____slothlet, targetPath) ?? (member !== null && typeof member === "object" ? resolveWrapper(member) : null);
-	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(member));
+	const plainMember = member !== null && typeof member === "object" && isCompositionLayer(member) ? layerUnderlying(member) : member;
+	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(plainMember));
 	// A member the walk resolved to the value its holder keeps, which no read has made a node of yet (a
 	// composition layer's member before its first read): a read hands a node of it out and the node fronts this
 	// value, so the member is data when the value is. A function member is a callable node, never a data one.
 	const memberIsData =
 		memberNode !== null &&
 		(resolveWrapper(memberNode) !== null ? isDataMemberNode(memberNode) : typeof memberNode !== "function" && !isTerminalData(memberNode));
-	if (!memberIsData && !unwrappedData) return false;
+	// A node built under an object the host assigned is data, whatever flags its own construction left on it.
+	let underAssigned = false;
+	const standsForObject =
+		memberNode === null
+			? member !== null && typeof member === "object"
+			: !memberIsData && resolveWrapper(memberNode) !== null && !memberNode.____slothletInternal.isCallable;
+	if (standsForObject) {
+		const segs = splitText(String(targetPath), ".");
+		for (let i = 1; i < segs.length && !underAssigned; i++) {
+			const above = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segs, 0, i), "."));
+			if (above !== null && holdsAssignedData(above)) underAssigned = true;
+		}
+	}
+	if (!memberIsData && !underAssigned && !unwrappedData) return false;
 	const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
 	const beneath = readGateDecision(wrapper, probePath, callerOverride, kept, access);
 	if (beneath.allowed) return false;
