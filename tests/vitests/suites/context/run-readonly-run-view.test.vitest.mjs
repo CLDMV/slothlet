@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T15:04:34-08:00 (1797635074)
+ *	@Last modified time: 2026-12-18T21:21:41-08:00 (1797657701)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,6 +86,40 @@ const defineAndWrite = (flow, api, path, descriptor, value, preDescriptor) =>
 		const defined = await api.m.def(path, descriptor);
 		const wrote = await api.m.set(path, value);
 		return { defined, outcome: wrote.outcome, seen: wrote.seen };
+	});
+
+/**
+ * Set a member on `self` inside a flow, define it naming no value, then assign to it: the set, the definition and
+ * the assignment all run as module code of the flow.
+ * @param {Function} flow - The flow taking the function.
+ * @param {object} api - The instance.
+ * @param {string[]} path - The member's path.
+ * @param {*} initial - The value the set makes.
+ * @param {object} descriptor - The definition module code makes.
+ * @param {*} value - The value assigned.
+ * @returns {Promise<{seeded: string, defined: string, outcome: string, seen: *}>} What the flow made.
+ */
+const setThenDefineThenWrite = (flow, api, path, initial, descriptor, value) =>
+	flow(api, async () => {
+		const seeded = await api.m.set(path, initial);
+		const defined = await api.m.def(path, descriptor);
+		const wrote = await api.m.set(path, value);
+		return { seeded: seeded.outcome, defined, outcome: wrote.outcome, seen: wrote.seen };
+	});
+
+/**
+ * Define a member on `self` inside a flow, then read it: the definition and the read both run as module code of
+ * the flow.
+ * @param {Function} flow - The flow taking the function.
+ * @param {object} api - The instance.
+ * @param {string[]} path - The member's path.
+ * @param {object} descriptor - The definition module code makes.
+ * @returns {Promise<{defined: string, seen: *}>} What the flow made.
+ */
+const defineThenRead = (flow, api, path, descriptor) =>
+	flow(api, async () => {
+		const defined = await api.m.def(path, descriptor);
+		return { defined, seen: await api.m.read(path) };
 	});
 
 beforeAll(() => {
@@ -598,3 +632,131 @@ describe.each(CONFIGS)(
 		);
 	}
 );
+
+describe.each(CONFIGS)("Context > a member the run defines naming no writability refuses a write (#1493) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	// Plain JavaScript: a definition that names no `writable` on a member that does not exist yet makes it
+	// read-only, so the assignment after it refuses with a TypeError, and the member reads the value the
+	// definition gave. The record's every change for the member is then a definition that names no writability
+	// of its own, and the member was not the content's to begin with.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["n"]],
+			[flowName, "namespace", ["ns", "n"]]
+		])
+	)(
+		"in the %s flow, the assignment to the %s member the run defined with a value only throws a TypeError",
+		async (flowName, _shape, memberPath) => {
+			const made = await defineAndWrite(FLOWS[flowName], api, memberPath, { value: 1, configurable: true, enumerable: true }, 9);
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(1);
+		}
+	);
+
+	// The same definition on a member the content held when the run started keeps the member's writability, so
+	// the assignment still takes, as it does on a plain object.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["x"]],
+			[flowName, "namespace", ["ns", "x"]]
+		])
+	)(
+		"in the %s flow, the assignment to the %s member the run defined with an attribute only takes the write",
+		async (flowName, _shape, memberPath) => {
+			const made = await defineAndWrite(FLOWS[flowName], api, memberPath, { enumerable: false }, 9);
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+		}
+	);
+
+	it("the instance holds none of the members the run defined", async () => {
+		expect(api.n).toBeUndefined();
+		expect(api.ns.n).toBeUndefined();
+		expect(api.x).toBe(1);
+		expect(api.ns.x).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)("Context > a definition naming no value keeps the value the member reads (#1493) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	// Plain JavaScript: a definition that names no `value` keeps the member's value, so a member the run set
+	// reads what the set made it, and the assignment the definition made read-only refuses with a TypeError.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["w"]],
+			[flowName, "namespace", ["ns", "x"]]
+		])
+	)(
+		"in the %s flow, the %s member the run set and then defined without a value reads the set's value",
+		async (flowName, _shape, memberPath) => {
+			const made = await setThenDefineThenWrite(FLOWS[flowName], api, memberPath, 5, { writable: false }, 9);
+			expect(made.seeded).toBe("ok");
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(5);
+		}
+	);
+
+	// The same definition naming an attribute only keeps the value and the writability, so the next assignment
+	// takes, as it does on a plain object.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["w"]],
+			[flowName, "namespace", ["ns", "x"]]
+		])
+	)(
+		"in the %s flow, the %s member the run set and then defined with an attribute only keeps the set's value and takes the next write",
+		async (flowName, _shape, memberPath) => {
+			const made = await setThenDefineThenWrite(FLOWS[flowName], api, memberPath, 5, { enumerable: false }, 9);
+			expect(made.seeded).toBe("ok");
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+		}
+	);
+
+	// A definition that names no value on a member the content held keeps the content's value too.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["x"]],
+			[flowName, "namespace", ["ns", "x"]]
+		])
+	)(
+		"in the %s flow, the %s member the node held and the run defined without a value reads the node's value",
+		async (flowName, _shape, memberPath) => {
+			const made = await defineThenRead(FLOWS[flowName], api, memberPath, { writable: false });
+			expect(made.defined).toBe("ok");
+			expect(made.seen).toBe(1);
+		}
+	);
+
+	it("the instance keeps the members as it holds them after the definitions", async () => {
+		expect(api.w).toBe(1);
+		expect(api.x).toBe(1);
+		expect(api.ns.x).toBe(1);
+	});
+});
