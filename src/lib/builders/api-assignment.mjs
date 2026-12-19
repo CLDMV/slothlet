@@ -746,11 +746,15 @@ export class ApiAssignment extends ComponentBase {
 							}
 							unifiedWrapperOwn.UnifiedWrapper._copyMember(valueWrapper, existingWrapper, key);
 						} else {
-							const child = valueWrapper[key];
+							// The descriptor, not a read: a read would run the member's getter, and a getter run during
+							// the collision is refused with permissions on — nobody the rules can name is reading it,
+							// so its own member read fails closed (`layouts/dup-getter`'s pair of accessors). The lazy
+							// branch above already reads descriptors for the same reason.
+							const child = Objects.getOwnPropertyDescriptor(valueWrapper, key)?.value;
 							// Merge mode, key exists - recursive merge for nested wrappers
 							// Example: existing math has {add, multiply, divide}, new math has {power, sqrt, modulo}
 							// → merge adds power, sqrt, modulo into existing math wrapper
-							const existingChild = existingWrapper[key];
+							const existingChild = Objects.getOwnPropertyDescriptor(existingWrapper, key)?.value;
 							const existingChildWrapper = resolveWrapper(existingChild);
 							const newChildWrapper = resolveWrapper(child);
 							// Not both wrappers when the shared key holds a data member on either side.
