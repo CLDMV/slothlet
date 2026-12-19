@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:58:59-08:00 (1797605939)
+ *	@Last modified time: 2026-12-18T20:17:01-08:00 (1797653821)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -134,6 +134,7 @@ let reservedKeysOwn,
 	NO_STORED_VALUE,
 	placingTrap,
 	assertOwnedWrite,
+	assertNodeSetterWrite,
 	rulesShared,
 	runShared,
 	takeRunWrite,
@@ -933,6 +934,9 @@ function writeModuleObject(wrapper, object, prop, value) {
 	}
 	if ("value" in held) return held.writable === true && Reflect.defineProperty(object, prop, { __proto__: null, value });
 	if (typeof held.set !== "function") return false;
+	// The setter runs with the module's object as its receiver, whose write no trap of the node's sees: held to the
+	// node's own standing as well (#1516), as the setter the node adopted is.
+	assertNodeSetterWrite(wrapper, prop);
 	wrapper.___runAccessor(held.set, object, [value]);
 	return true;
 }
@@ -1138,6 +1142,9 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	if (own !== undefined && !("value" in own)) {
 		if (typeof own.set !== "function") return false;
 		assertOwnedWrite(wrapper, prop);
+		// The setter runs with the receiver as `this`, whose write no trap of the node's sees: held to the node's
+		// own standing as well (#1516).
+		assertNodeSetterWrite(wrapper, prop);
 		FunctionMethods.call(own.set, receiver, value);
 		return true;
 	}
@@ -1151,6 +1158,9 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	if (accessor && accessor.proxy !== true) {
 		if (typeof accessor.descriptor.set !== "function") return false;
 		assertOwnedWrite(wrapper, prop);
+		// The setter runs with the receiver as `this`, whose write no trap of the node's sees: held to the node's
+		// own standing as well (#1516).
+		assertNodeSetterWrite(wrapper, prop);
 		wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
 		return true;
 	}
@@ -1653,6 +1663,7 @@ export function TrapsLayer(Base) {
 					rulesShared = methods.rules.rulesShared;
 					arrayKeyHolder = methods.rules.arrayKeyHolder;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
+					assertNodeSetterWrite = methods.rules.assertNodeSetterWrite;
 					bindCapturedIdentity = methods.rules.bindCapturedIdentity;
 					canDefine = methods.rules.canDefine;
 					enforceCodeMember = methods.rules.enforceCodeMember;
@@ -4471,6 +4482,9 @@ export function TrapsLayer(Base) {
 							originalAccessor(ownAccessor).get === ownAccessor.get;
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared) {
 							if (!ownAccessor.set) return false;
+							// The setter runs with the node as its receiver: a write it makes of its own is no trap of the node's,
+							// so the node's own standing decides it as well (#1516), as the host answers as module code does.
+							assertNodeSetterWrite(wrapper, prop);
 							landed();
 							FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
 							return true;

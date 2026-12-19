@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-18T01:05:58-08:00 (1797584758)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -793,6 +793,42 @@ function assertOwnedWriteAt(wrapper, parts) {
 	for (let actIndex = 0; actIndex < ACTING_FOR.length; actIndex++) {
 		const actor = ACTING_FOR[actIndex];
 		if (actor !== caller && actor.____slothlet === slothlet) assertReaderWrite(slothlet, actor, caller, parts);
+	}
+}
+
+/**
+ * Hold a write a node-held setter makes to the rules on the member's own path, as the node's own (#1516).
+ *
+ * A setter the node holds runs as the node (see `___runAccessor`): where its receiver is the node itself, the write
+ * it makes (`this.x = …`) re-enters the node's own traps and is decided there, as the node's. Where its receiver is
+ * not the node — an object that inherits from it, or the value a class instance's prototype carries the setter on —
+ * the write lands on that receiver and no trap of the node's sees it, so the node's standing decides it here, on the
+ * member's own path. A write a module makes was already held to that module's rules (see `assertOwnedWrite`); the
+ * node's standing is judged besides it, as the node's own writes are judged wherever its code runs. A write the
+ * framework makes itself ({@link frameworkWrite}) is not the node's, and is exempt here as {@link assertOwnedWrite}
+ * exempts it.
+ *
+ * @param {object} wrapper - The node's wrapper holding the setter.
+ * @param {string|symbol} prop - The member the setter backs.
+ * @returns {void}
+ * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the node the member's path.
+ * @private
+ */
+function assertNodeSetterWrite(wrapper, prop) {
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
+	const internal = wrapper.____slothletInternal;
+	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled()) return;
+	const parts = filterList(splitText(String(internal.apiPath), "."), Boolean);
+	if (typeof prop === "string") listPush(parts, prop);
+	const targetPath = ArrayMethods.join(parts, ".");
+	const runtimeContext = wrapper.____slothlet.contextManager?.tryGetContext?.(wrapper.____slothlet.instanceID)?.context ?? null;
+	const decision = permissionManager.decideWrite(String(internal.apiPath), targetPath, runtimeContext);
+	if (decision === "deny") {
+		throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+			caller: String(internal.apiPath),
+			target: segmentsOf(`${targetPath}:write`)
+		});
 	}
 }
 
@@ -2628,6 +2664,7 @@ export function RulesLayer(Base) {
 					placingTrap,
 					assertOwnedWrite,
 					assertOwnedWriteAt,
+					assertNodeSetterWrite,
 					enforceCallAtPath,
 					rulesShared,
 					takeCapturedAccess,
@@ -2967,6 +3004,9 @@ export function RulesLayer(Base) {
 				if (accessor?.proxy) return wrapper.___runAccessor(() => Reflect.set(impl, prop, value), undefined, []);
 				if (!accessor) return Reflect.set(impl, prop, value);
 				if (typeof accessor.descriptor.set !== "function") return false;
+				// The setter runs with the impl as its receiver, whose write no trap of the node's sees: held to the
+				// node's own standing as well (#1516).
+				assertNodeSetterWrite(wrapper, prop);
 				wrapper.___runAccessor(accessor.descriptor.set, accessor.receiver, [value]);
 				return true;
 			}
