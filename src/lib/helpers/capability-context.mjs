@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T01:52:17-08:00 (1796118737)
+ *	@Last modified time: 2026-12-19T08:38:16-08:00 (1797698296)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -75,6 +75,7 @@ import {
 import { readStack, stackSites } from "#helpers/stack-read";
 import { isOwnTopLevelOf, ownBindingsRefusal, internals as instanceImportsInternals } from "#helpers/instance-imports";
 import { toComparablePath, internals as framePlacementInternals } from "#handlers/frame-placement";
+import { identityCeilings } from "#handlers/trusted-root";
 const { fileNodes, frameDefiner, runtime_codeWritersOnStack, runtime_loadingFileRunning, runtime_loadingHelper } =
 	framePlacementInternals("lib/helpers/capability-context");
 
@@ -926,6 +927,14 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 		}
 	}
 	permissionManager.assertCapability(caller, name, route);
+	// Code a leaf wrote running inside another leaf's call (a closure it handed out, run by that call's code) has the
+	// call it runs inside as its ceiling, as for any access: each of those leaves has to be allowed too, also when both
+	// are leaves of one module.
+	if (identity?.currentWrapper && caller === identity.currentWrapper) {
+		for (let i = 0, ceilings = identityCeilings(identity); i < ceilings.length; i++) {
+			permissionManager.assertCapability(ceilings[i], name, route);
+		}
+	}
 	// Opened for the caller: compiling under the name of a real file outside its own folder is still refused, since the
 	// code would be placed as that file's (a package's, another module's, the host's).
 	if (filename === null || caller === null || caller === UNATTRIBUTED_READER) return;
