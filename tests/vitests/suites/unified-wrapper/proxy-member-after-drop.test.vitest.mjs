@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T20:36:58-08:00 (1797655018)
+ *	@Last modified time: 2026-12-18T23:00:11-08:00 (1797663611)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -73,8 +73,8 @@ describe.each(matrix)("a member made after the Proxy dropped it ($mode, $runtime
 		api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions });
 		await api.pd;
 		void api.pd.deep.l2.o;
-		const id = await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"));
-		await api.slothlet.api.remove(typeof id === "string" ? id : "pd.deep.l2.o");
+		await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"), { id: "m" });
+		await api.slothlet.api.remove("m");
 		api.pd.ctl.drop("o");
 		expect(Object.keys(api.pd.deep.l2)).toEqual(["a"]);
 		expect(JSON.stringify(api.pd.deep.l2)).toBe(JSON.stringify({ a: 1 }));
@@ -88,9 +88,52 @@ describe.each(matrix)("a member made after the Proxy dropped it ($mode, $runtime
 		await api.pd;
 		void api.pd.deep.l2.o;
 		api.pd.ctl.drop("o");
-		const id = await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"));
-		await api.slothlet.api.remove(typeof id === "string" ? id : "pd.deep.l2.o");
+		await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"), { id: "m" });
+		await api.slothlet.api.remove("m");
 		expect(Object.keys(api.pd.deep.l2)).toEqual(["a"]);
 		expect(JSON.stringify(api.pd.deep.l2)).toBe(JSON.stringify({ a: 1 }));
+	});
+
+	it.each([
+		["no rules", NO_RULES],
+		["rules", RULES]
+	])("a node two mounts share stays listed while either is mounted (%s)", async (_label, permissions) => {
+		for (const [first, second] of [
+			["x", "y"],
+			["y", "x"]
+		]) {
+			api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions });
+			await api.pd;
+			void api.pd.deep.l2.o;
+			api.pd.ctl.drop("o");
+			await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"), { id: "x" });
+			await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d3"), { id: "y" });
+			await api.slothlet.api.remove(first);
+			expect(Object.keys(api.pd.deep.l2)).toEqual(["a", "o"]);
+			expect(Object.keys(JSON.parse(JSON.stringify(api.pd.deep.l2)))).toEqual(["a", "o"]);
+			await api.slothlet.api.remove(second);
+			api.pd.ctl.drop("o");
+			expect(Object.keys(api.pd.deep.l2)).toEqual(["a"]);
+			await api.shutdown();
+		}
+	});
+
+	it.each([
+		["no rules", NO_RULES],
+		["rules", RULES]
+	])("a mount removed from one path while its module keeps another leaves no member listed (%s)", async (_label, permissions) => {
+		for (const removal of ["scoped", "path"]) {
+			api = await slothlet({ base: FIXTURE, mode, runtime, silent: true, permissions });
+			await api.pd;
+			void api.pd.deep.l2.o;
+			await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"), { id: "m" });
+			await api.slothlet.api.add("zz", resolve(FIXTURE, "d4"), { id: "m" });
+			if (removal === "scoped") await api.slothlet.api.remove("pd.deep.l2.o", "m");
+			else await api.slothlet.api.remove("pd.deep.l2.o");
+			api.pd.ctl.drop("o");
+			expect(Object.keys(api.pd.deep.l2)).toEqual(["a"]);
+			expect(JSON.stringify(api.pd.deep.l2)).toBe(JSON.stringify({ a: 1 }));
+			await api.shutdown();
+		}
 	});
 });
