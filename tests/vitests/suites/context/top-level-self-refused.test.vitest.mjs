@@ -619,12 +619,9 @@ describe.each(rows)(
 			rmSync(HELPER_ROOT, { recursive: true, force: true });
 		});
 
-		// #1716: on the async runtime with the permission system on, the top level's own call is refused before the leaf
-		// runs. Once #1716 is fixed this row flips from `it.fails` to a plain `it`.
-		const leafCall = runtime === "async" && permissions.mode === "on" ? it.fails : it;
-
-		// The deny rule is on `mnt.**`: the leaf's path is `viahelper.read`, so its read is allowed under every config.
-		leafCall("a leaf the top level calls reads its own self through the helper the file also imports", () => {
+		// The deny rule is on `mnt.**`: the leaf's path is `viahelper.read`, so its read is allowed under every config, and
+		// the top level's call of the leaf is decided as the file's module path, which no rule here refuses (#1716).
+		it("a leaf the top level calls reads its own self through the helper the file also imports", () => {
 			expect(result.leaf).toEqual(["S"]);
 		});
 
