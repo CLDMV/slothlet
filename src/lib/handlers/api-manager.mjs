@@ -6145,18 +6145,24 @@ export class ApiManager extends ComponentBase {
 			if (recordHistory && pathsToDelete.length > 0) {
 				// A removal by moduleID that kept another module mounted below it replays by that moduleID, so a reload
 				// keeps that module too (#625); otherwise it replays as the removal of its mount root, as before.
+				// `keys` names where the module was mounted (a root member, or a dotted path for a deeper mount), which a reload reads to tell what the removal took off.
 				listPush(this.state.operationHistory, {
 					type: "remove",
 					apiPath:
 						!isRootMount && (moduleMounts.length > 1 || this.#hasLiveForeignContent(mountRoot, moduleIDKey))
 							? moduleIDKey
-							: mountRoot || splitText(pathsToDelete[0], ".")[0]
+							: mountRoot || splitText(pathsToDelete[0], ".")[0],
+					keys: mountRoot ? [mountRoot] : filterList(pathsToDelete, (path) => splitText(path, ".").length === 1)
 				});
 			} else if (recordHistory && (ownerlessLoaded || pathsToRollback.length > 0)) {
 				// Nothing of it is on the api to name by path (every path it held went back to the module it covered, as
 				// after a forced add over another module's path), so a reload replays the removal by its moduleID.
 				// Without this the reload re-adds it over that module again.
-				listPush(this.state.operationHistory, { type: "remove", apiPath: moduleIDKey });
+				listPush(this.state.operationHistory, {
+					type: "remove",
+					apiPath: moduleIDKey,
+					keys: mountRoot ? [mountRoot] : filterList(pathsToDelete, (path) => splitText(path, ".").length === 1)
+				});
 			}
 			// The removal named a path that matched this module by its id's prefix — remove("guest.mine")
 			// for a module mounted as "guest.mine_<hash>": what the path holds is removed too, as

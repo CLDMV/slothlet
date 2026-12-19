@@ -1060,8 +1060,8 @@ function unwrapSelfView(value) {
  * @returns {*} What it returns.
  * @internal
  */
-function treeWrites(root) {
-	return M.root.treeWrites(root);
+function treeWrites(root, rootOnly) {
+	return M.root.treeWrites(root, rootOnly);
 }
 
 /**
