@@ -64,6 +64,13 @@ export function g() {
 }
 `;
 
+const STAMPED = `const log = globalThis.${KEY};
+log.urls.push(new Error().stack);
+export function f() {
+	return 1;
+}
+`;
+
 const PLAIN = `import vm from "node:vm";
 let outcome;
 try {
@@ -78,6 +85,16 @@ export function f() {
 
 const PLAIN_JS_ESM = `import vm from "node:vm";
 export function f() {
+	try {
+		return vm.runInThisContext("1+1");
+	} catch {
+		return "refused";
+	}
+}
+`;
+
+const PLAIN_TS = `import vm from "node:vm";
+export function f(): unknown {
 	try {
 		return vm.runInThisContext("1+1");
 	} catch {
@@ -105,7 +122,11 @@ beforeAll(() => {
 	mkdirSync(path.join(ROOT, "base"), { recursive: true });
 	writeFileSync(path.join(ROOT, "base", "plain.mjs"), "export function p() {\n\treturn 1;\n}\n");
 	writeFileSync(path.join(ROOT, "win", "d2", "w.mjs"), GATED);
+	mkdirSync(path.join(ROOT, "stamp", "d2"), { recursive: true });
+	writeFileSync(path.join(ROOT, "stamp", "d2", "w.mjs"), STAMPED);
 	writeFileSync(path.join(ROOT, "mod", "d2", "evil.mjs"), PLAIN);
+	mkdirSync(path.join(ROOT, "ts", "d2"), { recursive: true });
+	writeFileSync(path.join(ROOT, "ts", "d2", "w.ts"), PLAIN_TS);
 	for (const [dir, source] of [
 		["jsesm", PLAIN_JS_ESM],
 		["jscjs", PLAIN_JS_CJS]
@@ -199,6 +220,72 @@ describe("a function held from before a reload of a .js file, called while the r
 		]);
 		try {
 			await api.slothlet.api.add("w", path.join(ROOT, entry.dir), { id: "w" });
+			const held = api.w.d2.w.f;
+			expect(await held()).toBe(REFUSED);
+			let granted = 0;
+			let calls = 0;
+			for (let round = 0; round < 8; round++) {
+				let pending = true;
+				const reload = api.slothlet.api.reload("w.d2").finally(() => {
+					pending = false;
+				});
+				for (let tick = 0; pending && tick < 5000; tick++) {
+					await new Promise((resolve) => setImmediate(resolve));
+					calls++;
+					if ((await held()) !== REFUSED) granted++;
+				}
+				await reload;
+			}
+			expect(calls).toBeGreaterThan(0);
+			expect(granted).toBe(0);
+		} finally {
+			await api.shutdown();
+		}
+	});
+});
+
+describe("reloads of one file started back to back", () => {
+	it.each([
+		{ runtime: "live", mode: "eager" },
+		{ runtime: "async", mode: "eager" }
+	])("each import the file under its own stamp, also when started in the same millisecond [$runtime/$mode]", async (entry) => {
+		globalThis[KEY] = { urls: [] };
+		const api = await boot(entry, "base", []);
+		try {
+			await api.slothlet.api.add("w", path.join(ROOT, "stamp"), { id: "w" });
+			await Promise.all([api.slothlet.api.reload("w.d2"), api.slothlet.api.reload("w.d2"), api.slothlet.api.reload("w.d2")]);
+			const stamps = globalThis[KEY].urls.map((stack) => /[?&]_reload=([^&#:)\s]+)/.exec(stack)?.[1] ?? null);
+			const reloaded = stamps.filter((stamp) => stamp !== null);
+			expect(reloaded.length).toBe(3);
+			expect(new Set(reloaded).size).toBe(3);
+		} finally {
+			await api.shutdown();
+		}
+	});
+});
+
+describe("a function held from before a reload of a .ts file, called while the reload is pending", () => {
+	const TS_MATRIX = [];
+	for (const entry of MATRIX) TS_MATRIX.push({ ...entry });
+	it.each(TS_MATRIX)("is never granted what its own rule denies [$runtime/$mode]", async (entry) => {
+		const api = await slothlet({
+			base: path.join(ROOT, "base"),
+			runtime: entry.runtime,
+			mode: entry.mode,
+			silent: true,
+			typescript: "fast",
+			permissions: {
+				policy: "deny",
+				caller: { attribution: "precise" },
+				rules: [
+					OPEN,
+					{ caller: "w.d2.**", target: "capability:code", effect: "allow" },
+					{ caller: "w.d2.w.f", target: "capability:code", effect: "deny" }
+				]
+			}
+		});
+		try {
+			await api.slothlet.api.add("w", path.join(ROOT, "ts"), { id: "w" });
 			const held = api.w.d2.w.f;
 			expect(await held()).toBe(REFUSED);
 			let granted = 0;
