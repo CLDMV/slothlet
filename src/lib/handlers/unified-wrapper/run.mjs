@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:58:00-08:00 (1797703080)
+ *	@Last modified time: 2026-12-19T15:25:58-08:00 (1797722758)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4623,20 +4623,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return names !== undefined && SetMethods.has(names, prop);
 		};
 		/**
-		 * The value a member the run's latest definition names no value of its own keeps (#1493): the last change
-		 * before the definition that named one — the value a set made, or a definition's — as a definition that
-		 * names no `value` keeps a member's value on a plain object. {@link RECORD_KEPT_GONE} when a deletion stands
-		 * before any value in the chain: the definition made the member anew, which plain JavaScript makes with the
-		 * value undefined. {@link RECORD_KEPT_CONTENT} when the record holds nothing for the member before the
-		 * definition: the content's value answers, which the member's own read makes.
+		 * The change a member the run's latest definition names no value of its own keeps (#1493): the last change
+		 * before the definition that named one — a set's, or a definition's — as a definition that names no `value`
+		 * keeps a member's value on a plain object. The step is returned as it was made, its `op` with the value a
+		 * set made (`{op:"set", value}`) or the fields a definition named (`{op:"define", descriptor}`), so a
+		 * descriptor reads the member as both left it. {@link RECORD_KEPT_GONE} when a deletion stands before any
+		 * value in the chain — or a definition naming an accessor half does: the member became an accessor, and a
+		 * later definition over an accessor answers the value undefined, plain JavaScript resetting it as it makes
+		 * the member data again — so the definition made the member anew, which plain JavaScript makes with the
+		 * value undefined.
+		 * {@link RECORD_KEPT_CONTENT} when the record holds nothing for the member before the definition: the
+		 * content's value answers, which the member's own read makes.
 		 * @param {object} entry - The member's latest change (see `own`).
 		 * @returns {object} What the member reads.
 		 */
 		const keptValueOf = (entry) => {
 			for (let step = entry.prior; step !== undefined; step = step.prior) {
 				if (step.op === "delete") return RECORD_KEPT_GONE;
-				if (step.op === "set") return { value: step.value };
-				if ("value" in step.descriptor) return { value: step.descriptor.value };
+				if (step.op === "set") return { op: "set", value: step.value };
+				if ("get" in step.descriptor || "set" in step.descriptor) return RECORD_KEPT_GONE;
+				if ("value" in step.descriptor) return { op: "define", descriptor: step.descriptor };
 			}
 			return RECORD_KEPT_CONTENT;
 		};
@@ -4645,22 +4651,27 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * ended as across the record's changes for it, the way plain JavaScript's own `[[GetOwnProperty]]` does for a
 		 * member a script defined on, set on or deleted from the object. True when the member takes a write — a
 		 * definition with `writable: true`, a value the run set (which took, or the record kept none of it), or a
-		 * removal the run made (the member is gone, so an assignment makes it anew) — false when it refuses one — a
-		 * definition read-only, or as an accessor with no setter, or a chain of definitions that name no writability
-		 * ending on a member the content held nothing for when the run started (the record's first definition for it
-		 * made it, and plain JavaScript's definition that names no `writable` on a member that does not exist yet
-		 * makes it read-only) — and undefined when the record has nothing for the member, or its last definition that
-		 * names no writability came over a member the content held, the node (or the instance's root) deciding then
-		 * as it does outside a run.
+		 * removal the run made as the member's latest change (the member is gone, so an assignment makes it anew) —
+		 * false when it refuses one — a definition read-only, or as an accessor with no setter, a removal the walk
+		 * meets below a definition (a definition naming no writability over a member a deletion had left gone made
+		 * the member anew, and plain JavaScript's definition that names no `writable` on a member that does not
+		 * exist makes it read-only), or a chain of definitions that name no writability ending on a member the
+		 * content held nothing for when the run started (the record's first definition for it made it, which plain
+		 * JavaScript makes read-only the same way) — and undefined when the record has nothing for the member, or
+		 * its last definition that names no writability came over a member the content held, the node (or the
+		 * instance's root) deciding then as it does outside a run.
 		 * @param {string|symbol} prop - The member.
 		 * @returns {boolean|undefined} Whether the record holds the member writable.
 		 */
 		const recordWritableOf = (prop) => {
 			// A definition naming neither `writable` nor an accessor half (`{ value: 5 }`, `{ enumerable: false }`)
 			// leaves the member's writability as the changes before it left it, so the walk continues to those (a
-			// definition naming an accessor half, or a `writable`, decides; a value set or a removal ends it).
+			// definition naming an accessor half, or a `writable`, decides; a value set ends it, and a removal ends
+			// it as the member's latest change — a deletion below the definitions means the latest one made the
+			// member anew, which plain JavaScript makes read-only).
 			let defined = false;
 			for (let entry = own(prop); entry !== undefined; entry = entry.prior) {
+				if (entry.op === "delete") return defined ? false : true;
 				defined = true;
 				if (entry.op !== "define") return true;
 				const descriptor = entry.descriptor;
@@ -5507,14 +5518,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// A definition naming neither a value nor an accessor half keeps the member's value as the changes
 					// before it left it (#1493): the last one that named a value — a set's, or a definition's — as a
 					// definition that names no `value` keeps a member's value on a plain object. A deletion before the
-					// definition left the member gone, so the definition made it anew, which plain JavaScript makes with
-					// the value undefined. Nothing before the definition named a value when the record held nothing for
-					// the member at all: the content's value answers, which the member's own read below makes.
+					// definition left the member gone, and so did a definition naming an accessor half (plain JavaScript
+					// resets the value as it makes the member data again), so the definition made it anew, which plain
+					// JavaScript makes with the value undefined. Nothing before the definition named a value when the
+					// record held nothing for the member at all: the content's value answers, which the member's own read
+					// below makes.
 					const kept = keptValueOf(entry);
 					if (kept === RECORD_KEPT_CONTENT) {
 						// The content's value answers: the read continues to it.
 					} else {
-						const value = kept === RECORD_KEPT_GONE ? undefined : kept.value;
+						const value = kept === RECORD_KEPT_GONE ? undefined : kept.op === "set" ? kept.value : kept.descriptor.value;
 						gateShadow(prop, value);
 						return handOut(prop, value, true);
 					}
@@ -5877,7 +5890,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// whose chain the receiver's own chain ends in (#1445, see instanceNodeOf).
 				const effective = instanceNodeOf(real);
 				// An accessor the run defined is the run's own, which the node holds nothing of: its setter runs on the view.
-				if (recorded !== undefined && recorded.op === "define" && !("value" in recorded.descriptor)) {
+				// A definition that names neither a value nor an accessor half is not one: it keeps the member's value and
+				// writability as the changes before it left them (#1493), so the write is decided as any data write is.
+				if (
+					recorded !== undefined &&
+					recorded.op === "define" &&
+					!("value" in recorded.descriptor) &&
+					("get" in recorded.descriptor || "set" in recorded.descriptor)
+				) {
 					if (typeof recorded.descriptor.set !== "function") return false;
 					mayWriteSetter(prop, payload);
 					runSetter(recorded.descriptor.set, view, payload);
