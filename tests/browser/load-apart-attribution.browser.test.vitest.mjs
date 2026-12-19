@@ -60,8 +60,13 @@ describe("browser: attribution while a load runs apart", () => {
 	 * @returns {Promise<{read: Promise<object>, load: Promise<string>}>} The call's promise and the load's.
 	 */
 	const during = async (api, call) => {
+		// The fixture's call tells us when it has run to its own `await`, so the load starts after that, not after a guessed pause.
+		const suspended = new Promise((resolve) => {
+			globalThis[Symbol.for("slothlet.test.apart.suspended")] = resolve;
+		});
 		const read = call();
-		await new Promise((resolve) => setTimeout(resolve, 10));
+		await suspended;
+		delete globalThis[Symbol.for("slothlet.test.apart.suspended")];
 		// Reading a member starts the load; the read itself waits for it, so the flight is live from here.
 		const load = api.y.value;
 		return { read, load };

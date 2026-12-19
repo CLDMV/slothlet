@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:30-08:00 (1797102030)
+ *	@Last modified time: 2026-12-19T07:38:50-08:00 (1797694730)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -114,6 +114,7 @@ const {
 	ownReceiver,
 	runningOutsideFlow,
 	runtime_captureFrames,
+	runtime_orphanDefiner,
 	runtime_frameInstanceTag,
 	runtime_captureBudget,
 	stackHoldsInstanceCode,
@@ -1455,8 +1456,11 @@ export class LiveContextManager {
 		if (resolved?.tied)
 			resolved = SetMethods.size(setFrom(mapList(resolved.tied, (entry) => entry.store))) === 1 ? resolved.tied[0] : AMBIGUOUS;
 		// Code several instances' calls account for could be any of them: the field would pick one of them at
-		// random, so no instance is active and the access is refused.
-		if (resolved === AMBIGUOUS || resolved === UNACCOUNTED) return SetMethods.size(families) > 1 ? null : raw;
+		// random, so no instance is active and the access is refused. A job of the engine's own that no call accounts
+		// for (a then getter the engine runs while it resolves one, #1455) answers with its definer and no store: no
+		// instance is active for it either, so it is refused the same way rather than read as whichever store the
+		// field names.
+		if (resolved === AMBIGUOUS || resolved === UNACCOUNTED || resolved?.orphan) return SetMethods.size(families) > 1 ? null : raw;
 		if (!resolved) return raw;
 		// The field names a run()/scope() store of the resolved instance: that flow's own store wins.
 		if (resolved.family === rawFamily && raw !== rawFamily) return raw;
@@ -1646,8 +1650,15 @@ export class LiveContextManager {
 		}
 		// Code no suspended call accounts for is refused the same way, and says so: a node a module kept, which knows
 		// that module, answers for it (#661), where a tie between calls stays refused.
-		if (resolved === UNACCOUNTED) {
-			return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true };
+		if (resolved === UNACCOUNTED || resolved?.orphan) {
+			// The store's resting flow can be a module's own: a call a run() or scope() it opened made, still suspended, leaves
+			// the next call the same code running, and that code is the flow's, not unaccounted (#1633).
+			// The definer answer for code no suspended call accounts for (#1455) is asked after this: a run a call opened
+			// rests as that call, so code that call was handed and that picks up in the run is held to it, and the record
+			// it carries keeps the chain a callback handed further down is told by (#1646).
+			if (this.#runsAsBaseline(store)) return this.#baselineIdentity(store);
+			if (resolved === UNACCOUNTED)
+				return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true };
 		}
 		if (resolved) return this.#entryIdentity(resolved, read.capture);
 
@@ -1714,6 +1725,42 @@ export class LiveContextManager {
 			MapMethods.set(sources, entry.family, source);
 		}
 		return stackHoldsInstanceCode(mapValuesToArray(sources));
+	}
+
+	/**
+	 * Whether the code running now is the code of a module that is the store's resting flow: a `run()` / `scope()` a module
+	 * call opened rests as that call, and its callback is that call's own code while other calls it made are suspended. The
+	 * stack is read the way a suspended call's is, against that call alone, so code that is no one's stays refused (#1633).
+	 * @param {object} store - Instance context store.
+	 * @returns {boolean} True when the stack places the running code on the resting module's own file.
+	 * @private
+	 */
+	#runsAsBaseline(store) {
+		const baseline = this.#baselineFor(store);
+		if (!baseline) return false;
+		let own = store.__baselineCall;
+		if (!own || own.wrapper !== baseline) {
+			own = {
+				wrapper: baseline,
+				calls: setFrom([
+					{
+						...describeCall(baseline),
+						store,
+						family: store.parentInstanceID ?? store.instanceID,
+						builtUnder: baseline.____slothletInternal?.builtUnder ?? null,
+						currentWrapper: baseline,
+						// A run opened inside a call that was handed code keeps that call's record, so code resumed in the run
+						// is held to what it was handed, as a suspended call's is (#917).
+						record: store.record?.wrapper === baseline ? store.record : null,
+						callerWrapper: store.callerWrapper,
+						callerCeiling: null
+					}
+				])
+			};
+			store.__baselineCall = own;
+		}
+		const resolved = this.#resolveSuspendedFromStack(own.calls);
+		return !!resolved && typeof resolved === "object" && !resolved.tied;
 	}
 
 	/**
@@ -1875,13 +1922,15 @@ export class LiveContextManager {
 			if (entered[index] === HOST_ENTRY) return { wrapper: null, inFlight };
 			if (entered[index] === UNATTRIBUTED_ENTRY) return { wrapper: null, inFlight, ambiguous: true };
 			if (entered[index]) {
-				// Code a caller handed the entered call registers as that caller, under the call's ceiling (#597).
+				// Code a caller handed the entered call registers as that caller, under the call's ceiling (#597): the call
+				// executing is what the registration belongs to, whoever wrote the code that registers — a then getter the
+				// engine runs while it resolves the call's promise registers for the call it resolves (#1455).
 				const identity = this.#recordIdentity(entered[index], null, null);
 				if (identity.unresolved) return { wrapper: null, inFlight, ambiguous: true };
 				// The file's own code in a flow its load started registers for that load again, as the async runtime's store
 				// for the load carries on (see runModuleLoad).
 				const loading = entered[index].topLevel && identity.currentWrapper === entered[index].wrapper ? entered[index].loading : null;
-				return { wrapper: identity.currentWrapper, ceiling: identity.ceiling ?? null, inFlight, loading };
+				return { wrapper: entered[index].wrapper, ceiling: identity.ceiling ?? null, inFlight, loading };
 			}
 		}
 		if (SetMethods.size(suspended) === 0) {
@@ -1891,7 +1940,8 @@ export class LiveContextManager {
 		}
 		const resolved = this.#resolveSuspendedFromStack(suspended);
 		// One of several calls, the stack not saying which, is no one call to pin to: left unpinned too.
-		if (resolved === AMBIGUOUS || resolved === UNACCOUNTED || resolved?.tied) return { wrapper: null, inFlight, ambiguous: true };
+		if (resolved === AMBIGUOUS || resolved === UNACCOUNTED || resolved?.tied || resolved?.orphan)
+			return { wrapper: null, inFlight, ambiguous: true };
 		// Code running as no module registers as no one, never as the host (#597).
 		if (!resolved) return this.#unattributedOnStack(suspended) ? { wrapper: null, inFlight, ambiguous: true } : { wrapper: null, inFlight };
 		if (resolved.unattributed) return { wrapper: null, inFlight, ambiguous: true };
@@ -2189,6 +2239,45 @@ export class LiveContextManager {
 			// as the async runtime's store has it. With no waiting call handed a function, it is code no call accounts for.
 			const handed = filterList(setToArray(waiting), (entry) => entry.record?.handed === true);
 			if (handed.length) return handed.length === 1 ? handed[0] : { tied: handed };
+			// Code of the instance no call accounts for, picking up in a job of its own (a then getter the engine runs
+			// while it resolves a call's promise, #1455): its definer answers, under no caller — the leaf its file was
+			// built for, or a helper file's importing modules, as the code's frames tell it (#597's author answer). The
+			// async runtime's ambient for such a job names no module, and the code is held to its definer alone; the
+			// registration resolver keeps it unattributable (see #registrationIdentity, which reads the same stack
+			// without a waiting set). The definer answers for the job's own code: the outermost frame placed, the
+			// function the job started in — the frames inside it are helpers it called, and their definers stay in the
+			// answer's ceiling (#597). The answer reads frames, and frame-read answers are a provenance concern (#597's
+			// author answers live under provenance): with the permission system off, or provenance off, code no call
+			// accounts for is refused, as it is without this answer.
+			const orphanEntry = setToArray(waiting)[0] ?? null;
+			const orphanRecord = orphanEntry?.record ?? null;
+			if (
+				orphanRecord?.wrapper &&
+				orphanEntry.store?.slothlet?.handlers?.permissionManager?.isEnabled?.() &&
+				orphanEntry.store?.slothlet?.config?.permissions?.caller?.provenance !== false
+			) {
+				let first = null;
+				let ceiling = null;
+				let told = true;
+				for (let ofIndex = running.length - 1; ofIndex >= 0; ofIndex--) {
+					const answer = runtime_orphanDefiner({ wrapper: orphanRecord.wrapper }, running[ofIndex].frame);
+					if (!answer) {
+						told = false;
+						break;
+					}
+					if (first === null) {
+						first = answer.wrapper;
+						ceiling = answer.ceiling ?? null;
+					} else ceiling = Reflect.apply(combineCeilings, undefined, concatLists([ceiling], [answer.wrapper, answer.ceiling ?? null]));
+				}
+				if (told && first !== null)
+					return {
+						currentWrapper: first,
+						callerWrapper: null,
+						record: { wrapper: first, parent: null, flagged: false, ceiling, orphanJob: true },
+						orphan: true
+					};
+			}
 			return UNACCOUNTED;
 		}
 		if (oneCall(agreed)) return agreed[0];
@@ -2357,7 +2446,10 @@ export class LiveContextManager {
 		 */
 		const carryFlow = (listener, flowStore) => {
 			const flowID = flowStore.instanceID;
-			if (this.#pinSource === false) this.#pinSource = { instanceID: flowID, wrapper: null, ceiling: null, loading: null };
+			// A resource made in this flow keeps the store itself, so its scope can still tell the flow's family once the
+			// run has returned and the store has left the instances (see scopeSource).
+			if (this.#pinSource === false) this.#pinSource = { instanceID: flowID, wrapper: null, ceiling: null, loading: null, flowStore };
+			else if (this.#pinSource !== null && this.#pinSource.instanceID === flowID) this.#pinSource.flowStore = flowStore;
 			const ofRun = !!flowStore.parentInstanceID;
 			return function slothlet_flowCarriedListener(...args) {
 				const manager = liveContextManagerRef;
@@ -2671,8 +2763,15 @@ export class LiveContextManager {
 			}
 		}
 		const store = instanceID === null ? undefined : MapMethods.get(this.instances, instanceID);
-		const family = store ? (store.parentInstanceID ?? store.instanceID) : null;
-		if (family === null) return { owners, family, kept: true };
+		let family = store ? (store.parentInstanceID ?? store.instanceID) : null;
+		if (family === null) {
+			// The store is gone because its `run()` / `scope()` has returned (a run removes its store when its callback
+			// settles): the resource keeps the store it was made in, so the flow's family is still resolvable, and the
+			// scope is told by the frames exactly as while the run was open — the maker's own code keeps the pin, anyone
+			// else's runs as whatever was running where the resource was used (see returnedFlowFamily).
+			family = source?.flowStore ? this.#returnedFlowFamily(instanceID, source.flowStore) : null;
+			if (family === null) return { owners, family, kept: true };
+		}
 		let answer;
 		this.#tellingScope = true;
 		try {
@@ -2684,6 +2783,31 @@ export class LiveContextManager {
 			this.#tellingScope = false;
 		}
 		return { owners, family, kept: answer === null || !answer.outside };
+	}
+
+	/**
+	 * The family a resource's pin belongs to when the `run()` / `scope()` store the resource was made in has left the
+	 * instances because that run has returned: the instance the store belongs to, resolved as reopenFlowStore resolves
+	 * it for the work the run left behind. Null when the instance is gone — the pin then stands, as for any callback
+	 * that outlives its instance.
+	 * @param {string} instanceID - The store id the pin names.
+	 * @param {object} flowStore - The store the resource was made in (see {@link LiveContextManager#scopeSource}).
+	 * @returns {string|null} The family, or null.
+	 * @private
+	 */
+	#returnedFlowFamily(instanceID, flowStore) {
+		const parent = flowStore.parentInstanceID;
+		if (parent && MapMethods.has(this.instances, parent)) return parent;
+		// A reload or restart since gave the instance a new ID; the store names the instance it holds as its `slothlet`,
+		// under the ID that instance has now (see reopenFlowStore).
+		const owner = flowStore.slothlet;
+		const current = owner !== null && typeof owner === "object" ? owner.instanceID : undefined;
+		if (typeof current === "string" && MapMethods.has(this.instances, current)) return current;
+		// A removed `run()` / `scope()` store of a live instance whose base the store's own fields do not name (see
+		// removedRunBase).
+		const base = this.#removedRunBase(instanceID);
+		if (base !== instanceID && MapMethods.has(this.instances, base)) return base;
+		return null;
 	}
 
 	/**

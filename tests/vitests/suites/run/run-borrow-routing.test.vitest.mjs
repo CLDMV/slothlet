@@ -119,9 +119,10 @@ async function scenario(cfg, variant, sc) {
 	}
 }
 
-// A run's copy is let go once the run's work has settled; wait for it, bounded.
-const settled = async (api) => {
-	for (let attempt = 0; attempt < 100 && treeBorrowCounts(api).borrowers !== 0; attempt++)
+// A run's copy is let go once the run's work has settled, on a later idle macrotask; wait for the borrower count to reach
+// `borrowers` (none by default), bounded, instead of guessing a delay.
+const settled = async (api, borrowers = 0) => {
+	for (let attempt = 0; attempt < 100 && treeBorrowCounts(api).borrowers !== borrowers; attempt++)
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	return treeBorrowCounts(api);
 };
@@ -960,8 +961,8 @@ describe("the registry of borrowed keys (#936, stage 1a)", () => {
 					states.push(treeBorrowCounts(api));
 					await view.calls.setSelfN(3);
 				});
-				await new Promise((resolve) => setTimeout(resolve, 50));
-				states.push(treeBorrowCounts(api));
+				// The second run's copy goes on an idle macrotask after its work settled: wait for the registry to show it let go.
+				states.push(await settled(api, 1));
 				releaseFirst();
 				expect(await first).toBe(1);
 				states.push(await settled(api));

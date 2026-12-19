@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1213,9 +1213,22 @@ export function MaterializeLayer(Base) {
 					const extractFullImpl_layer = copyForComposition(impl, {
 						addsMembers: Arrays.isArray(impl) && extractFullImpl_hasMembers
 					});
+					// A member the wrapper holds of its own is the node's state — a write or definition made through
+					// the node — and a read of the node answers it before the value under it. Over a layer that only
+					// forwards the value's members (a module's own Proxy), the value's descriptor for the same key must
+					// not take its place in the serialization (#1554): the copy is held the member the node answers.
+					// An array keeps the older rule: a wrapper-own key beside its elements is a cache the copy already
+					// answers, not a member of the node's own.
+					const extractFullImpl_layerHeld = Arrays.isArray(impl) ? null : setFrom(layerHeldKeys(extractFullImpl_layer));
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
-						if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key) || Reflect.getOwnPropertyDescriptor(extractFullImpl_layer, key)) continue;
+						if (
+							SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key) ||
+							(extractFullImpl_layerHeld !== null
+								? SetMethods.has(extractFullImpl_layerHeld, key)
+								: Reflect.getOwnPropertyDescriptor(extractFullImpl_layer, key))
+						)
+							continue;
 						const extractFullImpl_layerChildW = resolveWrapper(wrapper[key]);
 						holdMember(
 							extractFullImpl_layer,
@@ -1500,6 +1513,8 @@ export function MaterializeLayer(Base) {
 				defineProxyInspect(wrapper, target);
 				const newProxy = enrollFront(target, withRestartForwarding(internal.proxyHandler, wrapper), () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
+				// The node's closing is the new target's: a freeze or a seal after this goes to it.
+				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				// A callable node keeps its callable proxy through a reset; the lazy proxy a settle kept is not taken back (#811).
@@ -1537,7 +1552,14 @@ export function MaterializeLayer(Base) {
 				const oldTraps = internal.lazyProxyTraps;
 				const handler = internal.lazyProxyHandler;
 				// Kept so a reload that resets the node to unloaded can give it its lazy proxy back (see ___unsettleLazyProxy).
-				const lazy = { proxy: oldProxy, handler, traps: oldTraps, ownTraps: { ...oldTraps }, isCallableLocked: internal.isCallableLocked };
+				const lazy = {
+					proxy: oldProxy,
+					handler,
+					traps: oldTraps,
+					ownTraps: { ...oldTraps },
+					isCallableLocked: internal.isCallableLocked,
+					target: WeakMapMethods.get(NODE_TARGETS, wrapper)
+				};
 				internal.lazyProxyHandler = null;
 				internal.lazyProxyTraps = null;
 				internal.isCallableLocked = true;
@@ -1549,6 +1571,8 @@ export function MaterializeLayer(Base) {
 				const traps = withRestartForwarding(handler, wrapper);
 				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
+				// The node's closing is the new target's: a freeze or a seal after this goes to it.
+				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
 				registerProxy(newProxy, wrapper);
 				// Indexed at its file once the file is known (#1182), as at the materialization above: a node settled here
@@ -1590,6 +1614,7 @@ export function MaterializeLayer(Base) {
 				Objects.assign(settled.traps, settled.ownTraps);
 				forwardHandlerTo(settled.settledTraps, () => internal.proxy, wrapper);
 				internal.proxy = settled.proxy;
+				if (settled.target !== undefined) WeakMapMethods.set(NODE_TARGETS, wrapper, settled.target);
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				internal.lazyProxyHandler = settled.handler;
@@ -2402,8 +2427,10 @@ export function MaterializeLayer(Base) {
 			/**
 			 * A member code changed at runtime, as the node holds it now, for a reload to keep (#1132): its descriptor, null
 			 * when the node no longer holds it, or undefined when there is nothing to keep for it here. An array node's
-			 * element or `length` is its array's. A node below (a module's) carries its own writes, and an accessor stays as
-			 * the module's file has it. A member the module's value holds is left to the module.
+			 * element or `length` is its array's. A node below (a module's) carries its own writes. An accessor definition
+			 * code made at runtime is kept as the node holds it — its `get` and `set`, `enumerable` and `configurable`
+			 * (#1385); an accessor the module's file has is noted and unnoted at the capture, never kept, so only a runtime definition
+			 * reaches here as one. A member the module's value holds is left to the module.
 			 * @param {string|symbol} key - The member.
 			 * @returns {PropertyDescriptor|null|undefined} What to keep.
 			 * @private
@@ -2417,7 +2444,9 @@ export function MaterializeLayer(Base) {
 				if (array !== null && (key === "length" || isPosition(key))) return Reflect.getOwnPropertyDescriptor(array, key) ?? null;
 				const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
 				if (descriptor !== undefined) {
-					if (!("value" in descriptor)) return undefined;
+					// An accessor definition stands as a value definition does: noted when code made it at runtime, kept with
+					// the functions it was made with (#1385).
+					if (!("value" in descriptor)) return descriptor;
 					const value = descriptor.value;
 					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 					if (child !== null && child.____slothlet === this.____slothlet && child.____slothletInternal.userAssigned !== true)
@@ -3661,6 +3690,7 @@ export function MaterializeLayer(Base) {
 						sourceFolder: childSourceFolder,
 						// Thread the cycle-guard set so a cycle spanning this parent → descendant is detected (#330).
 						__adoptVisited: visited,
+						__quiet: this.____slothletInternal.heldNode === true,
 						// Propagate lazy adoption down a wrap-on-set subtree so deep grafts never recurse (#329).
 						deferChildAdopt,
 						__position: position
@@ -3674,6 +3704,15 @@ export function MaterializeLayer(Base) {
 				// element its cached child fronts is still the one at that index (#602).
 				nestedWrapper.____slothletInternal.sourceValue = value;
 				nestedWrapper.____slothletInternal.instanceSource = false;
+				// A node standing for what a run held before the instance replaced it holds what that was, and so does every node below it.
+				if (this.____slothletInternal.heldNode === true) {
+					nestedWrapper.____slothletInternal.heldNode = true;
+					// It runs from the file the node above it does.
+					if (!nestedWrapper.____slothletInternal.filePath)
+						nestedWrapper.____slothletInternal.filePath = this.____slothletInternal.filePath;
+					if (!nestedWrapper.____slothletInternal.moduleID)
+						nestedWrapper.____slothletInternal.moduleID = this.____slothletInternal.moduleID;
+				}
 				// What an object assigned to the api after it was built holds is data, as the object is (#826).
 				if (WeakSetMethods.has(ASSIGNED_DATA, value) || holdsAssignedData(this)) nestedWrapper.____slothletInternal.assignedData = true;
 				// The module's own object, when the child is built from a copy of it: writes through the node reach it (#746).
