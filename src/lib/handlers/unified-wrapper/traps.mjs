@@ -4287,7 +4287,13 @@ export function TrapsLayer(Base) {
 						wrapper.____slothletInternal.impl &&
 						(typeof wrapper.____slothletInternal.impl === "object" || typeof wrapper.____slothletInternal.impl === "function")
 					) {
-						let implDescriptor = onImpl(wrapper, (impl) => (prop in impl ? Objects.getOwnPropertyDescriptor(impl, prop) : null));
+						// `in` answers the whole prototype chain, so a member an own descriptor does not hold (deleted from a
+						// function's own, or held only on the chain) still passes the `in` check while `getOwnPropertyDescriptor`
+						// answers undefined — the engine's own answer for a key that is not there. That undefined is the same
+						// absence the ternary's null holds, so it is held as null: the descriptors below see one absent value.
+						let implDescriptor = onImpl(wrapper, (impl) =>
+							prop in impl ? (Objects.getOwnPropertyDescriptor(impl, prop) ?? null) : null
+						);
 						// A layer reports every member it forwards configurable, as it must; a function's own `prototype`, which the
 						// function holds writable and not configurable, is described as the function holds it (#1644).
 						if (implDescriptor !== null && prop === "prototype" && implDescriptor.configurable && "value" in implDescriptor) {
