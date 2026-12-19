@@ -1206,6 +1206,62 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
 }
 
 /**
+ * Whether the read gate denies a member by its path alone, whatever the member's value is.
+ *
+ * @description
+ * A member of a module's own Proxy is read through the module's traps (#632), so a read of one would run the Proxy's
+ * `get` before any value the gate could see existed. The read is decided from the member's path instead — the same
+ * decision the read gate makes, made without the value, so a denied read is refused before the Proxy is touched and
+ * an object member the rules deny covers what is inside it as the plain-folder twin's does (#1494).
+ * @param {object} wrapper - Parent UnifiedWrapper whose property is being decided.
+ * @param {string|symbol} prop - Property name being decided.
+ * @param {{currentWrapper: object, context: object}|null} [callerOverride] - Explicit caller context (see
+ *   {@link enforceRead}).
+ * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
+ *   {@link resolveEnforcedCaller}).
+ * @param {object|null} [access] - The access the read is part of (see {@link beginAccess}).
+ * @returns {boolean} True when the rules deny the reader the member.
+ * @private
+ */
+function readDeniedByPath(wrapper, prop, callerOverride, kept = null, access = null) {
+	const pm = wrapper.____slothlet.handlers?.permissionManager;
+	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
+	// A function's own `name` and `length` are read as plain JS reads them, whatever the rules say of the function.
+	if (isBuiltinFunctionMember(wrapper, prop)) return false;
+	return !readGateDecision(wrapper, memberPathOf(wrapper, prop), callerOverride, kept, access).allowed;
+}
+
+/**
+ * Refuse a member read the rules deny, decided by the member's path alone, before the member is read.
+ *
+ * @description
+ * The read gate of {@link enforceRead} decides from the value a read answers, so a member read through a module's own
+ * Proxy would run the module's `get` first. This gate decides from the member's path instead, so the same refusal is
+ * made before the read — whatever the member's value type, and with none of the Proxy's traps run for it (#1494).
+ * Allowed reads are untouched, and a function's own `name` and `length` read as plain JS reads them, as every read
+ * gate has.
+ * @param {object} wrapper - Parent UnifiedWrapper whose property is being read.
+ * @param {string|symbol} prop - Property name being read.
+ * @param {{currentWrapper: object, context: object}|null} [callerOverride] - Explicit caller context (see
+ *   {@link enforceRead}).
+ * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
+ *   {@link resolveEnforcedCaller}).
+ * @param {object|null} [access] - The access the read is part of (see {@link beginAccess}).
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when the rules deny the read.
+ * @private
+ */
+function enforceReadByPath(wrapper, prop, callerOverride, kept = null, access = null) {
+	if (!readDeniedByPath(wrapper, prop, callerOverride, kept, access)) return;
+	const targetPath = memberPathOf(wrapper, prop);
+	const decision = readGateDecision(wrapper, targetPath, callerOverride, kept, access);
+	throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+		caller: decision.caller,
+		target: segmentsOf(targetPath)
+	});
+}
+
+/**
  * Resolve the read-gate verdict for `targetPath`, emitting the usual audit events.
  *
  * getTrap reads use the live context; the waiting-proxy resolver passes an explicit caller
@@ -2634,6 +2690,8 @@ export function RulesLayer(Base) {
 					resolveEnforcedCaller,
 					enforceNodeReportRead,
 					enforceRead,
+					readDeniedByPath,
+					enforceReadByPath,
 					enforceCodeMember,
 					pinnedCodeMember,
 					onImpl,
