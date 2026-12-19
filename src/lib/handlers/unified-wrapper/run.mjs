@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T00:23:28-08:00 (1797582208)
+ *	@Last modified time: 2026-12-18T16:56:06-08:00 (1797641766)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5375,6 +5375,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const accessor = viewAccessor(real, prop);
 				if (accessor !== null) {
 					if (typeof accessor.set !== "function") return false;
+					// The setter runs with the view as `this`: a write it makes of its own is no trap of the node's, so the
+					// node's own standing decides it as well (#1516), as the host answers as module code does.
+					assertNodeSetterWrite(accessor.wrapper, prop);
 					mayWriteSetter(prop, payload);
 					runViewAccessor(accessor, accessor.set, view, [payload]);
 					return true;

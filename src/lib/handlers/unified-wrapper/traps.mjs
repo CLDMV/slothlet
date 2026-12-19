@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T00:23:28-08:00 (1797582208)
+ *	@Last modified time: 2026-12-18T16:56:07-08:00 (1797641767)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4427,6 +4427,9 @@ export function TrapsLayer(Base) {
 							originalAccessor(ownAccessor).get === ownAccessor.get;
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared) {
 							if (!ownAccessor.set) return false;
+							// The setter runs with the node as its receiver: a write it makes of its own is no trap of the node's,
+							// so the node's own standing decides it as well (#1516), as the host answers as module code does.
+							assertNodeSetterWrite(wrapper, prop);
 							landed();
 							FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
 							return true;
