@@ -182,6 +182,38 @@ function nodeWrapperOf(value) {
 const NODE_TARGETS = new WeakMap();
 
 /**
+ * The instances a `slothlet.node()` path resolution is walking on, with the walk's depth: the reads the walk makes
+ * answer what slothlet already knows and start no load (#1533).
+ * @type {WeakMap<object, number>}
+ * @private
+ */
+const REPORT_WALKS = new WeakMap();
+
+/**
+ * Whether a `slothlet.node()` path resolution is walking on the instance now: the reads it makes must start no load
+ * (#1533). Read without running any trap.
+ * @param {object} slothlet - The instance.
+ * @returns {boolean} True inside such a walk.
+ * @internal
+ */
+function inReportWalk(slothlet) {
+	return slothlet !== null && slothlet !== undefined && WeakMapMethods.has(REPORT_WALKS, slothlet);
+}
+
+/**
+ * Open or close a `slothlet.node()` path resolution on the instance, around the walk (#1533).
+ * @param {object} slothlet - The instance.
+ * @param {number} delta - +1 to open the walk, -1 to close it.
+ * @returns {void}
+ * @internal
+ */
+function stepReportWalk(slothlet, delta) {
+	const held = (WeakMapMethods.get(REPORT_WALKS, slothlet) ?? 0) + delta;
+	if (held > 0) WeakMapMethods.set(REPORT_WALKS, slothlet, held);
+	else WeakMapMethods.delete(REPORT_WALKS, slothlet);
+}
+
+/**
  * Whether a node takes new members now: its proxy target is open. Read without running any trap.
  * @param {*} node - The node's wrapper, or the node as read.
  * @returns {boolean} True while it does (or when it cannot be told).
@@ -333,10 +365,17 @@ function nodeReport(slothlet, target) {
 		if (segments.length === 0) return undefined;
 		let current = slothlet.api;
 		let parent = null;
-		for (let i = 0; i < segments.length; i++) {
-			if (current === null || current === undefined || (typeof current !== "object" && typeof current !== "function")) return undefined;
-			parent = current;
-			current = current[segments[i]];
+		// The walk reads the live api; the reads it makes start no load (#1533): a node report describes what
+		// slothlet already knows, so nothing it walks through materializes under it.
+		stepReportWalk(slothlet, 1);
+		try {
+			for (let i = 0; i < segments.length; i++) {
+				if (current === null || current === undefined || (typeof current !== "object" && typeof current !== "function")) return undefined;
+				parent = current;
+				current = current[segments[i]];
+			}
+		} finally {
+			stepReportWalk(slothlet, -1);
 		}
 		if (current === undefined) return undefined;
 		// A path that reaches plain data is reported as data of the node holding it.
@@ -2002,6 +2041,8 @@ export function NodesLayer(Base) {
 					report: nodeReport,
 					primitive: nodePrimitive,
 					atPath: nodeAtPath,
+					reportWalkActive: inReportWalk,
+					reportWalkStep: stepReportWalk,
 					refOf: nodeRefOf,
 					inCycle: nodeInCycle,
 					harborsCode: nodeHarborsCode,

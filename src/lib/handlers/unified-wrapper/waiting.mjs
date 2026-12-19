@@ -124,6 +124,7 @@ let trustedRootOwn,
 	resolveWrapper,
 	nodeBehind,
 	registerProxy,
+	reportWalkActive,
 	isWrapper,
 	isClassInstance,
 	inherits,
@@ -742,6 +743,7 @@ export function WaitingLayer(Base) {
 					liveThis = methods.nodes.liveThis;
 					makerOf = methods.nodes.makerOf;
 					nodeBehind = methods.node.behind;
+					reportWalkActive = methods.node.reportWalkActive;
 					STAND_IN_UNLOADED = methods.nodes.STAND_IN_UNLOADED;
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					withKeptAccessorRead = methods.rules.withKeptAccessorRead;
@@ -1599,11 +1601,14 @@ export function WaitingLayer(Base) {
 						}
 
 						// Trigger materialization if needed (fire-and-forget)
-						// This ensures lazy wrappers start loading when accessed
+						// This ensures lazy wrappers start loading when accessed — never inside a `slothlet.node()` path
+						// resolution: its reads start no load (#1533), and a path of three or more segments reaches this
+						// trigger through the waiting proxy an unmaterialized parent's get trap handed the walk back.
 						if (
 							wrapper.____slothletInternal.mode === "lazy" &&
 							!wrapper.____slothletInternal.state.materialized &&
-							!wrapper.____slothletInternal.state.inFlight
+							!wrapper.____slothletInternal.state.inFlight &&
+							!reportWalkActive(wrapper.____slothlet)
 						) {
 							// Silently catch errors — callers that explicitly await ___materialize() will
 							// observe the rejection; this fire-and-forget path must never produce an
@@ -1791,12 +1796,16 @@ export function WaitingLayer(Base) {
 
 						// CRITICAL FIX #2: For collision-merged lazy folders, trigger materialization immediately
 						// This ensures folder children are available on wrapper before returning
-						// Without this, folder properties remain as waiting proxies instead of being accessible
+						// Without this, folder properties remain as waiting proxies instead of being accessible —
+						// but never inside a `slothlet.node()` path resolution: its reads start no load (#1533), and
+						// the merge-replace build sets `needsImmediateChildAdoption` without triggering the load
+						// itself, so this trigger is the one a report walk of such a folder would meet.
 						if (
 							wrapper.____slothletInternal.needsImmediateChildAdoption &&
 							wrapper.____slothletInternal.materializeFunc &&
 							!wrapper.____slothletInternal.state.materialized &&
-							!wrapper.____slothletInternal.state.inFlight
+							!wrapper.____slothletInternal.state.inFlight &&
+							!reportWalkActive(wrapper.____slothlet)
 						) {
 							wrapper.____slothlet.debug("wrapper", {
 								key: "DEBUG_MODE_WAITING_GET_IMMEDIATE_MAT",
@@ -1809,7 +1818,7 @@ export function WaitingLayer(Base) {
 							ownThen(wrapper.___materialize(), undefined, (err) => {
 								wrapper.____slothlet.debug("wrapper", {
 									key: "DEBUG_MODE_WAITING_GET_IMMEDIATE_MAT_ERROR",
-									apiPath: wrapper.apiPath,
+									apiPath: wrapper.____slothletInternal.apiPath,
 									error: err.message
 								});
 							});
