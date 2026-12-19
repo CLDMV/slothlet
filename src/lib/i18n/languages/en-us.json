@@ -116,7 +116,7 @@
 		"LOOSE_SET_NOT_OWNED": "Module {caller} is not allowed to write to {path}. A module may only write under its own apiPath; use api.slothlet.api.add() to register at a different path.",
 		"HINT_LOOSE_SET_NOT_OWNED": "A module owning apiPath \"P\" may write only under \"P.*\". To register code at a different namespace, call api.slothlet.api.add() instead.",
 		"API_STRUCTURE_CLOSE_REFUSED": "{where} refused at '{path}': slothlet does not let the api structure be frozen, sealed or closed. Freeze your own data instead.",
-		"HINT_API_STRUCTURE_CLOSE_REFUSED": "The api's structure (its root, the namespaces slothlet builds from folders and files) stays open so slothlet can add, remove and reload members. Data and functions a module exports can still be frozen. An instance created with api.mutations.freeze set to true allows closing it (experimental).",
+		"HINT_API_STRUCTURE_CLOSE_REFUSED": "The api's structure (its root, the namespaces slothlet builds from folders and files) stays open so slothlet can add, remove and reload members. Data a module exports can still be frozen. An instance created with api.mutations.freeze set to true allows closing it (experimental).",
 		"API_ROOT_CLOSED": "The api root is sealed, frozen or closed to new members, so {operation} cannot rebuild it.",
 		"HINT_API_ROOT_CLOSED": "A closed api root keeps the members it holds, as a closed object does. Reload a member with api.slothlet.api.reload(), or close the members you want fixed instead of the root.",
 		"API_NODE_CLOSED": "The member at {path} is frozen, sealed or closed to new members, so {operation} cannot mount anything below it.",

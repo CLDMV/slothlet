@@ -1,0 +1,138 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/proxies/api-structure-close-function-leaf.test.vitest.mjs
+ *	@Date: 2026-12-18T18:26:00-08:00 (1797647160)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-18T19:28:55-08:00 (1797650935)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A function a module exports is an api leaf, not plain data: with the option off, closing it — a lone
+ * default-exported function file node (a function, an arrow, an async function, a generator, a class) — throws
+ * `API_STRUCTURE_CLOSE_REFUSED`, as closing any other api node does, and so does defining a non-configurable member on
+ * it. The plain data the api holds (an object, an array, a `Map`, a class instance) still closes, as does a function
+ * member a file's exports hold, a function inside a data value, and a function assigned to the api. The option on
+ * closes a function leaf as the option always has.
+ * @module tests/vitests/suites/proxies/api-structure-close-function-leaf
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import { resolve } from "node:path";
+import slothlet from "@cldmv/slothlet";
+
+const FIXTURE = resolve("api_tests/api_test_1464_function_leaf");
+const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
+const KINDS = ["freeze", "seal", "preventExtensions"];
+const REFUSED = "API_STRUCTURE_CLOSE_REFUSED";
+const FUNCTION_LEAVES = ["fn", "arrow", "asyncfn", "genfn", "cls"];
+const CALLS = {
+	fn: async (node) => await node(),
+	arrow: async (node) => await node(),
+	asyncfn: async (node) => await node(),
+	genfn: async (node) => (await node().next()).value,
+	cls: async (node) => new node().who()
+};
+const DATA = [
+	["an object file", "obj", (node) => Object.isFrozen(node)],
+	["an array file", "arr", (node) => Object.isFrozen(node)],
+	["a Map file", "map", (node) => Object.isFrozen(node)],
+	["a class-instance file", "inst", (node) => Object.isFrozen(node)]
+];
+
+/**
+ * What a change answers: `ok`, or the code (or name and message) of what it threw.
+ * @param {Function} change - The change.
+ * @returns {string} The answer.
+ */
+const answer = (change) => {
+	try {
+		change();
+		return "ok";
+	} catch (error) {
+		return error.code ?? `${error.constructor.name}: ${error.message}`;
+	}
+};
+
+describe.each(CONFIGS)("a function a module exports is api structure with the option off ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	/** Load the instance; in lazy mode the rows await their node before asking, the await-first rule the lazy answers follow. */
+	const load = async () => {
+		api = await slothlet({ base: FIXTURE, mode, runtime, silent: true });
+	};
+
+	it.each(FUNCTION_LEAVES.flatMap((name) => KINDS.map((kind) => [name, kind])))(
+		"%s: %s is refused, and the node stays extensible and callable",
+		async (name, kind) => {
+			await load();
+			await api[name];
+			expect(answer(() => Object[kind](api[name]))).toBe(REFUSED);
+			expect(Object.isExtensible(api[name])).toBe(true);
+			expect(await CALLS[name](api[name])).toBe(name);
+		}
+	);
+
+	it.each(FUNCTION_LEAVES)("%s: a non-configurable definition is refused, and the member is not fixed", async (name) => {
+		await load();
+		await api[name];
+		expect(answer(() => Object.defineProperty(api[name], "q", { value: 1, configurable: false }))).toBe(REFUSED);
+		expect("q" in api[name]).toBe(false);
+	});
+
+	it.each(DATA)("%s still closes", async (_label, name, closed) => {
+		await load();
+		await api[name];
+		expect(answer(() => Object.freeze(api[name]))).toBe("ok");
+		expect(closed(api[name])).toBe(true);
+	});
+
+	it("a function member a file's exports hold still closes, and so does one inside a data value", async () => {
+		await load();
+		await api.multi;
+		await api.data;
+		expect(answer(() => Object.freeze(api.multi.helper))).toBe("ok");
+		expect(Object.isFrozen(api.multi.helper)).toBe(true);
+		expect(answer(() => Object.freeze(api.data.handler))).toBe("ok");
+		expect(Object.isFrozen(api.data.handler)).toBe(true);
+		expect(await api.multi.helper()).toBe("helper");
+		expect(await api.data.handler()).toBe("handler");
+	});
+
+	it("a function assigned to the api still closes", async () => {
+		await load();
+		api.f = function assigned() {
+			return "assigned";
+		};
+		expect(answer(() => Object.freeze(api.f))).toBe("ok");
+		expect(Object.isFrozen(api.f)).toBe(true);
+		expect(await api.f()).toBe("assigned");
+	});
+});
+
+describe("the option on closes a function leaf as it always has", () => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet?.shutdown?.();
+		api = null;
+	});
+
+	it.each(KINDS)("%s is taken", async (kind) => {
+		api = await slothlet({ base: FIXTURE, mode: "eager", runtime: "async", silent: true, api: { mutations: { freeze: true } } });
+		expect(answer(() => Object[kind](api.fn))).toBe("ok");
+		expect(Object.isExtensible(api.fn)).toBe(false);
+		expect(await api.fn()).toBe("fn");
+	});
+});

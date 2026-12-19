@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T18:08:37-08:00 (1797646117)
+ *	@Last modified time: 2026-12-18T19:25:11-08:00 (1797650711)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -546,10 +546,18 @@ function standInIsStructure(wrapper, propChain) {
 	if (!refusesStructureClose(wrapper.____slothlet)) return false;
 	const internal = wrapper.____slothletInternal;
 	// A stand-in for a node that has not loaded: the node itself is structure until it loads, so closing it is refused at
-	// once; what a chain below it reaches is not known yet, so that closing is queued, and the load judges it where it
-	// lands, refusing it with WARNING_LAZY_WRITE_REFUSED if it lands on structure.
+	// once. A chain below it is the layout's to name before anything loads: a path the tree's scan named — a folder, or
+	// a file node — is structure now, refused at once as eager refuses it; a path below one (a member of what a file
+	// exports) is not, and that closing stays queued for the load to judge where it lands, refusing it with
+	// WARNING_LAZY_WRITE_REFUSED if it lands on structure. Nothing the layout answers with is read: no load starts (see
+	// Ownership#isTreePath).
 	if (internal.invalid) return true;
-	if (!internal.state.materialized) return propChain.length === 0;
+	if (!internal.state.materialized) {
+		if (propChain.length === 0) return true;
+		const ownership = wrapper.____slothlet.handlers?.ownership;
+		if (ownership === undefined) return false;
+		return ownership.isTreePath(standInPath(wrapper, propChain));
+	}
 	let current = wrapper;
 	for (let index = 0; index < propChain.length; index++) {
 		let descriptor;

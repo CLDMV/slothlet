@@ -116,7 +116,7 @@
 		"LOOSE_SET_NOT_OWNED": "O módulo {caller} não pode escrever em {path}. Um módulo só pode escrever sob seu próprio apiPath; use api.slothlet.api.add() para registrar em outro caminho.",
 		"HINT_LOOSE_SET_NOT_OWNED": "Um módulo cujo apiPath é \"P\" só pode escrever sob \"P.*\". Para registrar código em outro namespace, chame api.slothlet.api.add().",
 		"API_STRUCTURE_CLOSE_REFUSED": "{where} recusado em '{path}': o slothlet não permite congelar, selar ou fechar a estrutura da api. Congele seus próprios dados em vez disso.",
-		"HINT_API_STRUCTURE_CLOSE_REFUSED": "A estrutura da api (sua raiz, os namespaces que o slothlet monta a partir de pastas e arquivos) permanece aberta para que o slothlet possa adicionar, remover e recarregar membros. Dados e funções que um módulo exporta ainda podem ser congelados. Uma instância criada com api.mutations.freeze em true permite fechá-la (experimental).",
+		"HINT_API_STRUCTURE_CLOSE_REFUSED": "A estrutura da api (sua raiz, os namespaces que o slothlet monta a partir de pastas e arquivos) permanece aberta para que o slothlet possa adicionar, remover e recarregar membros. Dados que um módulo exporta ainda podem ser congelados. Uma instância criada com api.mutations.freeze em true permite fechá-la (experimental).",
 		"API_ROOT_CLOSED": "A raiz da api está selada, congelada ou fechada a novos membros, então {operation} não pode reconstruí-la.",
 		"HINT_API_ROOT_CLOSED": "Uma raiz de api fechada mantém os membros que contém, como um objeto fechado. Recarregue um membro com api.slothlet.api.reload(), ou feche os membros que deseja fixar em vez da raiz.",
 		"API_NODE_CLOSED": "O membro em {path} está congelado, selado ou fechado a novos membros, então {operation} não pode montar nada abaixo dele.",

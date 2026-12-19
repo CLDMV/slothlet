@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-18T19:25:09-08:00 (1797650709)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1766,9 +1766,8 @@ export function MaterializeLayer(Base) {
 				if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 					registerLeafFile(this);
 				// What the load found (#1464): the run asks the layout about this node while it is unloaded, and the
-				// record answers as the loaded node does — a data file node, or a function that is the node alone, is
-				// closable as the loaded node is; a folder that holds more than one value is not. Only a path the
-				// layout names is recorded.
+				// record answers as the loaded node does — a data file node closes as data does, and a function a
+				// module exports is structure, closed only with the option. Only a path the layout names is recorded.
 				this.____slothlet.handlers?.ownership?.recordLayoutKind(
 					this.____slothletInternal.apiPath,
 					isStructureWrapper(this, moduleObjectOf, isDataMemberNode, resolveWrapper)
@@ -2002,9 +2001,9 @@ export function MaterializeLayer(Base) {
 								if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 									registerLeafFile(this);
 								// What the load found (#1464): the run asks the layout about this node while it is unloaded,
-								// and the record answers as the loaded node does — a data file node, or a function that is
-								// the node alone, is closable as the loaded node is; a folder that holds more than one value
-								// is not. Only a path the layout names is recorded.
+								// and the record answers as the loaded node does — a data file node closes as data does, and
+								// a function a module exports is structure, closed only with the option. Only a path the
+								// layout names is recorded.
 								this.____slothlet.handlers?.ownership?.recordLayoutKind(
 									this.____slothletInternal.apiPath,
 									isStructureWrapper(this, moduleObjectOf, isDataMemberNode, resolveWrapper)

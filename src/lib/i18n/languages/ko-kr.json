@@ -116,7 +116,7 @@
 		"LOOSE_SET_NOT_OWNED": "모듈 {caller}은(는) {path}에 쓸 수 없습니다. 모듈은 자신의 apiPath 아래에서만 쓸 수 있습니다. 다른 경로에 등록하려면 api.slothlet.api.add()를 사용하세요.",
 		"HINT_LOOSE_SET_NOT_OWNED": "apiPath가 \"P\"인 모듈은 \"P.*\" 아래에만 쓸 수 있습니다. 다른 네임스페이스에 코드를 등록하려면 api.slothlet.api.add()를 호출하세요.",
 		"API_STRUCTURE_CLOSE_REFUSED": "'{path}'에서 {where}이(가) 거부되었습니다: slothlet은 api 구조를 동결, 봉인 또는 닫는 것을 허용하지 않습니다. 대신 자신의 데이터를 동결하세요.",
-		"HINT_API_STRUCTURE_CLOSE_REFUSED": "api 구조(루트, slothlet이 폴더와 파일로 만드는 네임스페이스)는 slothlet이 멤버를 추가, 제거, 다시 로드할 수 있도록 열린 상태로 유지됩니다. 모듈이 내보내는 데이터와 함수는 여전히 동결할 수 있습니다. api.mutations.freeze를 true로 만든 인스턴스에서는 닫을 수 있습니다(실험적).",
+		"HINT_API_STRUCTURE_CLOSE_REFUSED": "api 구조(루트, slothlet이 폴더와 파일로 만드는 네임스페이스)는 slothlet이 멤버를 추가, 제거, 다시 로드할 수 있도록 열린 상태로 유지됩니다. 모듈이 내보내는 데이터는 여전히 동결할 수 있습니다. api.mutations.freeze를 true로 만든 인스턴스에서는 닫을 수 있습니다(실험적).",
 		"API_ROOT_CLOSED": "api 루트가 봉인, 동결되었거나 새 멤버에 닫혀 있어 {operation}(으)로 다시 구성할 수 없습니다.",
 		"HINT_API_ROOT_CLOSED": "닫힌 api 루트는 닫힌 객체처럼 가진 멤버를 그대로 유지합니다. api.slothlet.api.reload()로 멤버를 다시 로드하거나, 루트 대신 고정할 멤버를 닫으세요.",
 		"API_NODE_CLOSED": "{path}의 멤버가 동결, 봉인되었거나 새 멤버에 닫혀 있어 {operation}(으)로 그 아래에 아무것도 마운트할 수 없습니다.",

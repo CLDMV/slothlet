@@ -116,7 +116,7 @@
 		"LOOSE_SET_NOT_OWNED": "モジュール {caller} は {path} に書き込めません。モジュールは自身の apiPath 配下にのみ書き込めます。別のパスに登録するには api.slothlet.api.add() を使用してください。",
 		"HINT_LOOSE_SET_NOT_OWNED": "apiPath が \"P\" のモジュールは \"P.*\" の下にのみ書き込めます。別の名前空間にコードを登録するには api.slothlet.api.add() を呼び出してください。",
 		"API_STRUCTURE_CLOSE_REFUSED": "'{path}' での{where}は拒否されました: slothlet は api の構造を凍結、封印、または閉じることを許可しません。代わりに自分のデータを凍結してください。",
-		"HINT_API_STRUCTURE_CLOSE_REFUSED": "api の構造(ルート、slothlet がフォルダーとファイルから組み立てる名前空間)は、slothlet がメンバーを追加、削除、再読み込みできるよう開いたままです。モジュールがエクスポートするデータと関数は引き続き凍結できます。 api.mutations.freeze を true にして作成したインスタンスでは閉じることができます（実験的）。",
+		"HINT_API_STRUCTURE_CLOSE_REFUSED": "api の構造(ルート、slothlet がフォルダーとファイルから組み立てる名前空間)は、slothlet がメンバーを追加、削除、再読み込みできるよう開いたままです。モジュールがエクスポートするデータは引き続き凍結できます。 api.mutations.freeze を true にして作成したインスタンスでは閉じることができます（実験的）。",
 		"API_ROOT_CLOSED": "api のルートが封印、凍結、または新しいメンバーに対して閉じられているため、{operation} で再構築できません。",
 		"HINT_API_ROOT_CLOSED": "閉じた api ルートは、閉じたオブジェクトと同じく保持しているメンバーをそのまま保ちます。api.slothlet.api.reload() でメンバーを再読み込みするか、ルートではなく固定したいメンバーを閉じてください。",
 		"API_NODE_CLOSED": "{path} のメンバーは凍結、封印、または新しいメンバーに対して閉じられているため、{operation} ではその下に何もマウントできません。",

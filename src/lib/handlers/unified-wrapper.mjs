@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T22:55:34-08:00 (1797317734)
+ *	@Last modified time: 2026-12-18T19:25:11-08:00 (1797650711)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1667,9 +1667,9 @@ class UnifiedWrapper extends TrapsLayer(
 		}
 
 		// What a node built with its value at construction is (#1464): an eager node, or a file node its folder's
-		// load built, answers the run's layout ask as the loaded node does — a data file node, or a function that is
-		// the node alone, is closable as the loaded node is; a folder that holds more than one value is not. Only a
-		// path the layout names is recorded, so an instance whose build named no layout records nothing.
+		// load built, answers the run's layout ask as the loaded node does — a data file node closes as data does,
+		// and a function a module exports is structure, closed only with the option. Only a path the layout names is
+		// recorded, so an instance whose build named no layout records nothing.
 		if (initialImpl !== null) {
 			this.____slothlet.handlers?.ownership?.recordLayoutKind(
 				apiPath,

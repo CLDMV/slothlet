@@ -353,7 +353,7 @@ const api = await slothlet({
 **Type**: `boolean`
 **Default**: `false`
 
-By default the api itself cannot be closed. `Object.freeze`, `Object.seal` and `Object.preventExtensions` on the root, on a folder, on a file with several exports or on a folder that can also be called throw `API_STRUCTURE_CLOSE_REFUSED`, and so does defining a non-configurable member on one of them. This keeps the api open for what slothlet does with it: adding, removing and reloading modules.
+By default the api itself cannot be closed. `Object.freeze`, `Object.seal` and `Object.preventExtensions` on the root, on a folder, on a file with several exports, on a folder that can also be called, or on a function a module exports throw `API_STRUCTURE_CLOSE_REFUSED`, and so does defining a non-configurable member on one of them. This keeps the api open for what slothlet does with it: adding, removing and reloading modules.
 
 With `freeze: true` these calls are allowed:
 
@@ -371,7 +371,7 @@ A run's view of the api is the api too: closing a run's copy of the api — the 
 
 > **Warning:** Do not combine this option with permission rules you rely on. Once the api root is frozen, a permission rule that denies a module may not be applied: a folder that a module keeps from `self` and uses later, outside its own call, is checked as if the host used it. Runs with full isolation do not keep every closing to themselves either.
 
-This option is experimental and not fully supported. The problems listed below are known and are not being actively fixed.
+This option is experimental and not fully supported. The problems listed below are known.
 
 **How it is set**
 
@@ -381,8 +381,7 @@ This option is experimental and not fully supported. The problems listed below a
 
 **What does not depend on it**
 
-- Plain data and functions that a module exports (an object, an array, a class instance, a `Map`, a function) can be frozen with the option on or off. On Node 26, `util.inspect` prints frozen plain data as `Proxy(...)` ([#1384](https://github.com/CLDMV/slothlet/issues/1384)).
-- `api.slothlet` closes as on any object, with the option on or off; the option decides the closing of the api root and its nodes only.
+- Plain data the api holds (an object, an array, a class instance, a `Map`) can be frozen with the option on or off. On Node 26, `util.inspect` prints frozen plain data as `Proxy(...)` ([#1384](https://github.com/CLDMV/slothlet/issues/1384)).
 
 **What works**
 
@@ -406,7 +405,13 @@ This option is experimental and not fully supported. The problems listed below a
 - In lazy mode, defining a non-configurable member on a folder that has not loaded makes later reads throw ([#1264](https://github.com/CLDMV/slothlet/issues/1264)), and after a reload such a member can be reported as configurable ([#1290](https://github.com/CLDMV/slothlet/issues/1290)).
 - Some non-configurable definitions on a folder behave differently from a plain object ([#1266](https://github.com/CLDMV/slothlet/issues/1266)).
 - A write to a closed root throws the engine's own `TypeError`, without a slothlet error code ([#1330](https://github.com/CLDMV/slothlet/issues/1330)).
-- In a run with full isolation, closing something through a reference kept from before the run closes it on the instance, and in a run inside another run a closing through `self` can be lost ([#1386](https://github.com/CLDMV/slothlet/issues/1386)).
+- A full-isolation run's view of a closed node can mix open and closed answers: `Object.isFrozen` false while a member reads `writable: false` ([#1635](https://github.com/CLDMV/slothlet/issues/1635)).
+- A deny on one member of a frozen node can refuse `Object.keys`, `in` and JSON of the whole node ([#1636](https://github.com/CLDMV/slothlet/issues/1636)).
+- A denied member of a sealed node is described differently by a leaf, the host's partial view and a full view ([#1637](https://github.com/CLDMV/slothlet/issues/1637)).
+- A targeted reload of a sealed or frozen function node keeps the old function's `name` and `length` ([#1650](https://github.com/CLDMV/slothlet/issues/1650)).
+- A read-only member defined on an arrow or async function node is described as writable once the node is closed ([#1653](https://github.com/CLDMV/slothlet/issues/1653)).
+- Defining a getter on a member of a callable node (a function file with named exports) can throw a proxy invariant `TypeError`; after `preventExtensions` the member keeps acting as data ([#1654](https://github.com/CLDMV/slothlet/issues/1654)).
+- `defineProperty(prototype, { writable: false })` on a callable node makes `prototype` read `undefined` ([#1655](https://github.com/CLDMV/slothlet/issues/1655)).
 
 To keep modules from overwriting each other, use [`:write` rules](PERMISSIONS.md#write-permissions) instead. Keep the api out of state owned by a library that deep-freezes what it is given: with this option on, such a library freezes the api without an error.
 

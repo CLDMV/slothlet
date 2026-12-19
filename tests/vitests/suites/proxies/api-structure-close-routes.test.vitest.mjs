@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:24-08:00 (1797102024)
+ *	@Last modified time: 2026-12-18T19:28:57-08:00 (1797650937)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,6 +44,13 @@ const FIXED_DEFINITIONS = [
 	"reflectDefineFixed"
 ];
 const EXISTING_DEFINITIONS = ["defineExisting", "definePropertiesExisting", "reflectDefineExisting"];
+// What closing `self` itself answers outside any call, with the permission system off: the engine refuses the change
+// (a closing trap answered false, so the call throws its `TypeError`, and `Reflect.preventExtensions` answers false).
+const OUTSIDE_CLOSE_ANSWERS = {
+	freeze: /^TypeError/,
+	seal: /^TypeError/,
+	preventExtensions: /^TypeError/
+};
 const HOST_ROUTES = {
 	freeze: (target) => Object.freeze(target),
 	seal: (target) => Object.seal(target),
@@ -157,9 +164,16 @@ describe.each(CONFIGS)("closing the api by every route ($mode, $runtime)", ({ mo
 				await keep();
 				const outside = await api.keeper.handle(source, route);
 				const seen = await answer(() => outside());
-				// With the permission system on, a function a module leaves for the host is that module's whoever calls it, so `self` is still active there.
-				if (source === "self") expect(seen).toBe(permissions ? "API_STRUCTURE_CLOSE_REFUSED" : "CONTEXT_NOT_ACTIVE_SELF");
-				else expect(seen).toMatch(/^[A-Z_]+$/);
+				// With the permission system on, a function a module leaves for the host is that module's whoever calls it, so
+				// `self` is still active there and the closing meets the api's refusal. With it off, no call runs where the host
+				// calls the function: no instance is known there, so a definition is refused with CONTEXT_NOT_ACTIVE_SELF, and a
+				// closing of `self` itself is refused by the engine (the trap answers false).
+				if (source === "self") {
+					if (permissions) expect(seen).toBe("API_STRUCTURE_CLOSE_REFUSED");
+					else if (route === "reflectPreventExtensions") expect(seen).toBe(false);
+					else if (route in OUTSIDE_CLOSE_ANSWERS) expect(seen).toMatch(OUTSIDE_CLOSE_ANSWERS[route]);
+					else expect(seen).toBe("CONTEXT_NOT_ACTIVE_SELF");
+				} else expect(seen).toMatch(/^[A-Z_]+$/);
 				stillOpen();
 			});
 

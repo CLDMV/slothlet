@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T18:08:32-08:00 (1797646112)
+ *	@Last modified time: 2026-12-18T19:25:08-08:00 (1797650708)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1334,8 +1334,8 @@ export class OwnershipManager extends ComponentBase {
 	 * build named, or a mount put on the tree, whose node exists whether or not it has loaded. A path below a file
 	 * node (a member of what it exports) is not one: it exists only once the file loads and its value holds it.
 	 * Answers from the layout alone: no module loads, no code runs. A node whose first load has recorded what it is
-	 * answers as that (a data file node, or a lone function, is closable as on the loaded node); one that has not
-	 * counts as structure until it loads, as a folder does.
+	 * answers as that (a data file node closes as data does; a function a module exports is structure, closed only
+	 * with the option); one that has not counts as structure until it loads, as a folder does.
 	 * @param {string} apiPath - The dotted api path.
 	 * @returns {boolean} Whether the tree knows the path as its own.
 	 * @public

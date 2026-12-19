@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T21:55:01-08:00 (1797227701)
+ *	@Last modified time: 2026-12-18T19:25:18-08:00 (1797650718)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,16 +15,17 @@
 
 /**
  * @fileoverview Refusals of changes to api structure: a closing of the api root or one of its nodes is refused unless the
- * instance may close it (the creation option `api.mutations.freeze`); the data and functions a module exports stay
- * closable either way, and `api.slothlet` closes as on any object.
+ * instance may close it (the creation option `api.mutations.freeze`); a function a module exports is api structure with
+ * them, so it closes only with the option, while the plain data the api holds (an object, an array, a class instance, a
+ * `Map`) closes either way, and `api.slothlet` closes as on any object.
  * @module @cldmv/slothlet/helpers/structure-close
  * @internal
  */
 import { SlothletError } from "#errors";
 import { t } from "#i18n";
-import { util } from "#helpers/platform";
+import { fileParts, util } from "#helpers/platform";
 import { isCompositionLayer, layerHeldKeys } from "#helpers/composition";
-import { ArrayMethods, Arrays, Objects, Reflect, String, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
+import { ArrayMethods, Arrays, Objects, Reflect, String, StringMethods, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
 
 /**
  * The instances that may close api structure (the creation option `api.mutations.freeze`). One writer, {@link allowStructureClose},
@@ -144,8 +145,11 @@ function holdsOtherValues(wrapper, resolveWrapper) {
 }
 
 /**
- * Whether a node is api structure (a composed namespace, or a node not loaded yet) rather than data.
- * A function or class that is the node's only value is data; a callable folder (something composed onto the function) is structure.
+ * Whether a node is api structure (a composed namespace, a node not loaded yet, or a function a module exports) rather
+ * than data.
+ * A function or class that is the node's only value is structure: the function a module exports is an api leaf, not
+ * plain data, so it closes only with the option. A member a file's exports hold (a named export, or a member of a
+ * default export), and a function the api was handed (assigned to it, or held inside a value), is data of that value.
  * @param {object} wrapper - The node's wrapper.
  * @param {Function} moduleObjectOf - nodes.mjs moduleObjectOf.
  * @param {Function} [isDataMemberNode] - values.mjs isDataMemberNode.
@@ -156,10 +160,25 @@ export function isStructureWrapper(wrapper, moduleObjectOf, isDataMemberNode, re
 	const internal = wrapper.____slothletInternal;
 	const impl = internal.impl;
 	if (internal.mode === "lazy" && !internal.state?.materialized) return true;
-	// A function is data when the node is that function alone; a folder that can also be called (a function default
-	// with named exports, other files or folders composed onto it) is composed of more than one value: structure.
-	if (typeof impl === "function")
+	if (typeof impl === "function") {
+		// The node is the file's own value: its api path names the file (a self-named file, or a default export standing
+		// at its file's own path), or the file is the folder's only entry and composes as the folder (the composition
+		// the load's single-file branch builds, whose export is the folder's value). The function a module exports is an
+		// api leaf, not plain data: structure, as a folder is.
+		const file = internal.filePath;
+		if (typeof file === "string") {
+			const { name, ext } = fileParts(file);
+			const base = ext === "" ? name : StringMethods.slice(name, 0, name.length - ext.length);
+			const path = String(internal.apiPath ?? "");
+			const segment = StringMethods.slice(path, StringMethods.lastIndexOf(path, ".") + 1);
+			if (segment === base) return true;
+			if (isCompositionLayer(impl) && layerHeldKeys(impl).length === 0 && internal.exportPath?.[0] === "default") return true;
+		}
+		// A folder that can also be called (a function default with named exports, other files or folders composed onto
+		// it) is composed of more than one value: structure. Everything else a function node stands for is data of that
+		// value.
 		return (isCompositionLayer(impl) && layerHeldKeys(impl).length > 0) || holdsOtherValues(wrapper, resolveWrapper);
+	}
 	if (impl === null || impl === undefined) return true;
 	if (typeof impl !== "object") return false;
 	// A value assigned to the api (`api.o = { … }`) is not built from a file: it is data.

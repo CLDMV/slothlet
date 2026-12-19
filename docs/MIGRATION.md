@@ -64,7 +64,7 @@ The built-in rule that hides `.`-prefixed and `__`-prefixed files and folders is
 
 ### The api cannot be frozen, sealed or closed by default
 
-`Object.freeze`, `Object.seal` and `Object.preventExtensions` on the api root, on a folder, on a file with several exports or on a folder that can also be called throw `API_STRUCTURE_CLOSE_REFUSED`, and so does defining a non-configurable member on one of them. Plain data and functions a module exports can still be closed, and `api.slothlet` closes as on any object. An experimental creation option, `api.mutations.freeze: true`, gives back the earlier behaviour; it is off by default. See [Freezing the api](CONFIGURATION.md#freezing-the-api-experimental).
+`Object.freeze`, `Object.seal` and `Object.preventExtensions` on the api root, on a folder, on a file with several exports, on a folder that can also be called, or on a function a module exports throw `API_STRUCTURE_CLOSE_REFUSED`, and so does defining a non-configurable member on one of them. Plain data the api holds (an object, an array, a class instance, a `Map`) can still be closed. An experimental creation option, `api.mutations.freeze: true`, gives back the earlier behaviour; it is off by default. See [Freezing the api](CONFIGURATION.md#freezing-the-api-experimental).
 
 ### `instance.id`
 
