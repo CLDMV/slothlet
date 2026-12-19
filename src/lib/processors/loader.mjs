@@ -652,16 +652,20 @@ export class Loader extends ComponentBase {
 	 * runs as while it first loads, before any node stands for it (S4: the file's module path).
 	 * @param {string} path - The file, in comparable form.
 	 * @param {string|null} [mount=null] - The mount tag the code's location carries.
+	 * @param {string|null} [location=null] - The code's location: a load that imported the file under another reload stamp
+	 *   is not the copy this code belongs to (an earlier copy's function running during a reload).
 	 * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null when the
 	 *   file is not loading, or when two loads of it cannot be told apart.
 	 * @public
 	 * @example
 	 * loader.loadingFile("/app/api/ext/render.mjs", "ext"); // { path, moduleID: "ext", paths: ["ext.render"] }
 	 */
-	loadingFile(path, mount = null) {
+	loadingFile(path, mount = null, location = null) {
 		let found = null;
+		const stamp = location === null ? undefined : regExpStamp(location);
 		for (const entry of setValues(this.#loadingFiles)) {
 			if (entry.path !== path || (mount !== null && entry.moduleID !== mount)) continue;
+			if (stamp !== undefined && entry.url !== undefined && regExpStamp(entry.url) !== stamp) continue;
 			if (found) {
 				// Two loads of one file at once (a reload's own load and the load of the node it rebuilt) are one load to whatever runs as
 				// the file: they carry the same module and paths. Only loads that differ cannot be told apart.
@@ -2002,4 +2006,16 @@ export class Loader extends ComponentBase {
 
 		return exports;
 	}
+}
+
+/**
+ * The reload stamp a module URL carries, null for the file's first load, and undefined for a location that names no
+ * instance copy (a plain path, which says nothing of which load it belongs to).
+ * @param {string} location - A module URL or a frame's location.
+ * @returns {string|null|undefined} The stamp.
+ * @private
+ */
+function regExpStamp(location) {
+	if (!RegExpMethods.exec(/[?&]slothlet_instance=/, location)) return undefined;
+	return RegExpMethods.exec(/[?&]_reload=([^&#:)\s]+)/, location)?.[1] ?? null;
 }

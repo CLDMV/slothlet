@@ -1187,7 +1187,6 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 	}
 	// A file of the instance's linking an import: its own code, whatever the stack says (nothing of the file's runs yet).
 	if (caller === null && moduleFile !== null) caller = UNATTRIBUTED_READER;
-<<<<<<< HEAD
 	// A call being asked may put its own question once the code calling is known to be one this check decides for: the
 	// signal a kill call carries and a binding name, read as they are given.
 	// It answers the capability and route to refuse with, or that this call is not one the question is about — nothing
@@ -1200,13 +1199,10 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 		askedName = found.name;
 		asked = found.route;
 	}
-||||||| parent of b92857a08 (fix(permissions): a file's top-level code after a reload runs as its module path, and overlapping reloads of a folder each get their one compile (#1527))
-=======
 	// The top-level code of a file the loader is reading runs as the file's module path, as on its first load, also when nodes
 	// of an earlier load of the file still stand (a reload that keeps the nodes it rebuilds): none of them is the code running.
 	if (caller !== null && caller !== UNATTRIBUTED_READER && moduleFile === null && runtime_loadingFileRunning(slothlet, null)?.paths?.length)
 		caller = UNATTRIBUTED_READER;
->>>>>>> b92857a08 (fix(permissions): a file's top-level code after a reload runs as its module path, and overlapping reloads of a folder each get their one compile (#1527))
 	// A file's own top-level code as it first loads, or an import it links, before any node stands for it: decided as the
 	// file's module path (S4), as the loader reads it ahead of the build. Code that names no file loading (a helper's top
 	// level, code no load accounts for) stays refused.
