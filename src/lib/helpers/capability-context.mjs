@@ -891,8 +891,19 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 	if (caller === null && moduleFile !== null) caller = UNATTRIBUTED_READER;
 	// The top-level code of a file the loader is reading runs as the file's module path, as on its first load, also when nodes
 	// of an earlier load of the file still stand (a reload that keeps the nodes it rebuilds): none of them is the code running.
-	if (caller !== null && caller !== UNATTRIBUTED_READER && moduleFile === null && runtime_loadingFileRunning(slothlet, null)?.paths?.length)
-		caller = UNATTRIBUTED_READER;
+	if (caller !== null && caller !== UNATTRIBUTED_READER && moduleFile === null) {
+		if (runtime_loadingFileRunning(slothlet, null)?.paths?.length) caller = UNATTRIBUTED_READER;
+		else {
+			// A function an earlier copy of a CommonJS file handed out, called while a load of the file runs (as the new copy's top
+			// level does): its frame says which leaf the code is, where the load's flow names the module.
+			const loader = slothlet.processors?.loader;
+			const definer =
+				typeof loader?.loadingCommonJS === "function" && loader.loadingCommonJS()
+					? frameDefiner(contextManager?.runningInstanceID?.() ?? null)
+					: null;
+			if (definer?.wrapper && definer.wrapper.____slothlet === slothlet) caller = definer.wrapper;
+		}
+	}
 	// A file's own top-level code as it first loads, or an import it links, before any node stands for it: decided as the
 	// file's module path (S4), as the loader reads it ahead of the build. Code that names no file loading (a helper's top
 	// level, code no load accounts for) stays refused.

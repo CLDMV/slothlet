@@ -625,19 +625,28 @@ export class Loader extends ComponentBase {
 	#loadingFiles = new Set();
 
 	/**
+	 * The seals of the stamped CommonJS loads (see {@link Loader#loadCJSIsolated}), held so their scripts stay known.
+	 * @type {Array<{stamp: string}>}
+	 * @private
+	 */
+	#reloadSeals = [];
+
+	/**
 	 * A file this loader is loading now, by its comparable path and the mount its URL names: what its top-level code
 	 * runs as while it first loads, before any node stands for it (S4: the file's module path).
 	 * @param {string} path - The file, in comparable form.
 	 * @param {string|null} [mount=null] - The mount tag the code's location carries.
 	 * @param {string|null} [location=null] - The code's location: a load that imported the file under another reload stamp
 	 *   is not the copy this code belongs to (an earlier copy's function running during a reload).
+	 * @param {string|null|undefined} [scriptStamp=undefined] - For a frame running under a plain path (CommonJS), the reload stamp its script
+	 *   was sealed for (null when sealed for none); undefined when the script says nothing.
 	 * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null when the
 	 *   file is not loading, or when two loads of it cannot be told apart.
 	 * @public
 	 * @example
 	 * loader.loadingFile("/app/api/ext/render.mjs", "ext"); // { path, moduleID: "ext", paths: ["ext.render"] }
 	 */
-	loadingFile(path, mount = null, location = null) {
+	loadingFile(path, mount = null, location = null, scriptStamp = undefined) {
 		let found = null;
 		const stamp = location === null ? undefined : regExpStamp(location);
 		for (const entry of setValues(this.#loadingFiles)) {
@@ -645,6 +654,9 @@ export class Loader extends ComponentBase {
 			// A copy that has not named its URL yet has not started evaluating: no frame with a location is its top level.
 			if (location !== null && entry.url === undefined) continue;
 			if (stamp !== undefined && regExpStamp(entry.url) !== stamp) continue;
+			// A CommonJS copy runs under its plain path, which carries no stamp: its script, sealed for the load, tells it.
+			if (stamp === undefined && scriptStamp !== undefined && entry.url !== undefined && (entry.seal?.stamp ?? null) !== scriptStamp)
+				continue;
 			if (found) {
 				// Two loads of one file at once (a reload's own load and the load of the node it rebuilt) are one load to whatever runs as
 				// the file: they carry the same module and paths. Only loads that differ cannot be told apart.
@@ -654,6 +666,18 @@ export class Loader extends ComponentBase {
 			found = entry;
 		}
 		return found;
+	}
+
+	/**
+	 * Whether this loader is loading a CommonJS file now (see {@link Loader#loadingFile}).
+	 * @returns {boolean} True while one loads.
+	 * @public
+	 * @example
+	 * loader.loadingCommonJS(); // false
+	 */
+	loadingCommonJS() {
+		for (const entry of setValues(this.#loadingFiles)) if (entry.seal !== undefined) return true;
+		return false;
 	}
 
 	/**
@@ -753,8 +777,15 @@ export class Loader extends ComponentBase {
 					return copied;
 				}
 				// The load names its copy before its top level runs (see Loader#loadingFile).
-				if (entry) entry.url = url.pathToFileURL(filePath).href;
-				return this.#loadCJSIsolated(filePath, instanceID, moduleID, runSeal);
+				// A stamped load seals the copy's script with the stamp, so its frames are told from an earlier copy's; the seal is
+				// held for as long as the loader, as the script it seals stays one of the copies the instance ran.
+				const seal = runSeal ?? (cacheBust ? { stamp: String(cacheBust) } : null);
+				if (seal !== null && seal !== runSeal) listPush(this.#reloadSeals, seal);
+				if (entry) {
+					entry.url = url.pathToFileURL(filePath).href;
+					entry.seal = seal;
+				}
+				return this.#loadCJSIsolated(filePath, instanceID, moduleID, seal);
 			}
 
 			// Relative helpers a leaf imports must follow the leaf's per-instance query (#518): the

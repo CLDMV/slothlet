@@ -116,6 +116,19 @@ export class ApiCacheManager extends ComponentBase {
 	}
 
 	/**
+	 * The next import stamp, one source for every reload and re-add of the instance, so no two share one.
+	 * @returns {number} A stamp greater than every one handed out before.
+	 * @example
+	 * cacheManager.nextStamp(); // 1797580800000
+	 */
+	nextStamp() {
+		const now = Dates.now();
+		const stamp = now > this.lastReloadStamp ? now : this.lastReloadStamp + 1;
+		this.lastReloadStamp = stamp;
+		return stamp;
+	}
+
+	/**
 	 * Store cache entry for moduleID
 	 * @param {string} moduleID - Module identifier
 	 * @param {CacheEntry} entry - Cache entry with api tree and rebuild parameters
@@ -485,9 +498,7 @@ export class ApiCacheManager extends ComponentBase {
 		const file = entry.file ?? null;
 		// The rebuild's stamp is noted on the loader before it builds: a lazy file of the module that loads later imports
 		// under it, and a copy of a tree made in between loads it the same (#1302).
-		const now = Dates.now();
-		const stamp = now > this.lastReloadStamp ? now : this.lastReloadStamp + 1;
-		this.lastReloadStamp = stamp;
+		const stamp = this.nextStamp();
 		this.slothlet.processors?.loader?.noteReload?.(moduleID, stamp);
 		const freshApi = await this.slothlet.builders.builder.buildAPI({
 			dir: file ? file.dir : entry.folderPath,

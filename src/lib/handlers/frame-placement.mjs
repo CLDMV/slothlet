@@ -5556,8 +5556,14 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) return null;
 		const mount = runtime_frameModuleTag(frame.line);
+		// A CommonJS frame carries no stamp in its location: its script, sealed for its load, tells the copy.
+		let scriptStamp;
+		if (frame.hash && frame.key && runtime_frameInstanceTag(frame.line) === null) {
+			const script = loadedScriptLookup(frame.key, frame.hash);
+			if (script.has && !script.helper) scriptStamp = script.stamp ?? null;
+		}
 		return (
-			loader.loadingFile(frame.path, mount, frame.line) ??
+			loader.loadingFile(frame.path, mount, frame.line, scriptStamp) ??
 			(runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path) : null)
 		);
 	}

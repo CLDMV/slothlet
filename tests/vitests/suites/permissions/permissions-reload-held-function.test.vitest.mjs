@@ -115,11 +115,37 @@ module.exports = {
 };
 `;
 
+const TOP_CALL = (body) => `const vm = require("node:vm");
+const gate = globalThis.${KEY};
+gate.loads++;
+if (gate.loads > 1 && gate.held) gate.results.push(gate.held());
+${body}
+`;
+
+const CJS_BODY = `module.exports = {
+	f() {
+		try {
+			return vm.runInThisContext("1+1");
+		} catch {
+			return "refused";
+		}
+	}
+};`;
+
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(ROOT, "win", "d2"), { recursive: true });
 	mkdirSync(path.join(ROOT, "mod", "d2"), { recursive: true });
 	mkdirSync(path.join(ROOT, "base"), { recursive: true });
+	for (const [dir, file] of [
+		["cjsext", "w.cjs"],
+		["cjsjs", "w.js"]
+	]) {
+		mkdirSync(path.join(ROOT, dir, "d2"), { recursive: true });
+		writeFileSync(path.join(ROOT, dir, "package.json"), "{}\n");
+		writeFileSync(path.join(ROOT, dir, "d2", file), TOP_CALL(CJS_BODY));
+	}
+
 	writeFileSync(path.join(ROOT, "base", "plain.mjs"), "export function p() {\n\treturn 1;\n}\n");
 	writeFileSync(path.join(ROOT, "win", "d2", "w.mjs"), GATED);
 	mkdirSync(path.join(ROOT, "stamp", "d2"), { recursive: true });
@@ -304,6 +330,57 @@ describe("a function held from before a reload of a .ts file, called while the r
 			}
 			expect(calls).toBeGreaterThan(0);
 			expect(granted).toBe(0);
+		} finally {
+			await api.shutdown();
+		}
+	});
+});
+
+describe("a CommonJS copy's top level calling a function held from before the reload", () => {
+	const CJS_MATRIX = [];
+	for (const entry of MATRIX) {
+		for (const dir of ["cjsext"]) CJS_MATRIX.push({ ...entry, dir });
+	}
+	it.each(CJS_MATRIX)("the held function stays refused every time [$runtime/$mode/$dir]", async (entry) => {
+		const gate = { loads: 0, results: [], held: null };
+		globalThis[KEY] = gate;
+		const api = await boot(entry, "base", [
+			{ caller: "w.d2.**", target: "capability:code", effect: "allow" },
+			{ caller: "w.d2.w.f", target: "capability:code", effect: "deny" }
+		]);
+		try {
+			await api.slothlet.api.add("w", path.join(ROOT, entry.dir), { id: "w" });
+			gate.held = api.w.d2.w.f;
+			expect(await gate.held()).toBe(REFUSED);
+			for (let round = 0; round < 3; round++) {
+				await api.slothlet.api.reload("w.d2");
+				await api.w.d2.w.f();
+			}
+			const results = await Promise.all(gate.results);
+			expect(results.length).toBeGreaterThan(0);
+			expect(results).toEqual(results.map(() => REFUSED));
+		} finally {
+			await api.shutdown();
+		}
+	});
+});
+
+describe("a reload, a remove and a re-add in a row", () => {
+	it("each import the file under its own stamp [live/eager]", async () => {
+		globalThis[KEY] = { urls: [] };
+		const api = await boot({ runtime: "live", mode: "eager" }, "base", []);
+		try {
+			await api.slothlet.api.add("w", path.join(ROOT, "stamp"), { id: "w" });
+			for (let round = 0; round < 5; round++) {
+				await api.slothlet.api.reload("w.d2");
+				await api.slothlet.api.remove("w");
+				await api.slothlet.api.add("w", path.join(ROOT, "stamp"), { id: "w" });
+			}
+			const reloaded = globalThis[KEY].urls
+				.map((stack) => /[?&]_reload=([^&#:)\s]+)/.exec(stack)?.[1] ?? null)
+				.filter((stamp) => stamp !== null);
+			expect(reloaded.length).toBe(10);
+			expect(new Set(reloaded).size).toBe(10);
 		} finally {
 			await api.shutdown();
 		}

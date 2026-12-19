@@ -66,7 +66,6 @@ import {
 	Boolean,
 	concatLists,
 	copyList,
-	Dates,
 	filterList,
 	FunctionMethods,
 	listPush,
@@ -343,13 +342,6 @@ export class ApiManager extends ComponentBase {
 	#builtModules = { instanceID: null, ids: new Set() };
 
 	/**
-	 * The last stamp a re-add was given, so two re-adds within one millisecond still differ.
-	 * @type {number}
-	 * @private
-	 */
-	#lastReAddStamp = 0;
-
-	/**
 	 * The existing nodes {@link ApiManager#syncWrapper} is merging into right now. A node that holds itself, or a node
 	 * above it, as a member (a function's `fn.me = fn`) is reached again through that member while it is being merged.
 	 * @type {WeakSet<object>}
@@ -381,9 +373,7 @@ export class ApiManager extends ComponentBase {
 		const id = splitText(String(moduleID), MODULE_ID_SEPARATOR)[0];
 		if (!SetMethods.has(this.#builtModuleIDs(), id)) return null;
 		if (this.slothlet.handlers.ownership.getModuleMounts(moduleID).length > 0) return null;
-		const now = Dates.now();
-		this.#lastReAddStamp = now > this.#lastReAddStamp ? now : this.#lastReAddStamp + 1;
-		return this.#lastReAddStamp;
+		return this.slothlet.handlers.apiCacheManager.nextStamp();
 	}
 
 	/**
