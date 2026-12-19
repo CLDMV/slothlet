@@ -741,8 +741,21 @@ function runnerCompilesLoad(slothlet, filename) {
 		return typeof loader?.isLoading === "function" && loader.isLoading();
 	}
 	if (RegExpMethods.exec(/[?&]slothlet_instance=([^&#]+)/, filename)?.[1] !== String(slothlet.instanceID)) return false;
-	const load = runtime_loadingFileRunning(slothlet, filename);
-	if (load === null || WeakSetMethods.has(RUNNER_COMPILED_LOADS, load)) return false;
+	const found = runtime_loadingFileRunning(slothlet, filename);
+	if (found === null) return false;
+	// Loads of one file that overlap (two reloads of its folder) each have one compile: the allowance is kept per load, so the
+	// first load of the file that has not compiled yet takes this compile.
+	const loads = slothlet?.processors?.loader?.loadsOfFile?.(toComparablePath(filename)) ?? [];
+	let load = null;
+	for (let index = 0; index < loads.length; index++) {
+		const entry = loads[index];
+		if (entry.moduleID === found.moduleID && !WeakSetMethods.has(RUNNER_COMPILED_LOADS, entry)) {
+			load = entry;
+			break;
+		}
+	}
+	if (load === null && loads.length === 0 && !WeakSetMethods.has(RUNNER_COMPILED_LOADS, found)) load = found;
+	if (load === null) return false;
 	WeakSetMethods.add(RUNNER_COMPILED_LOADS, load);
 	return true;
 }
@@ -876,6 +889,10 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 	}
 	// A file of the instance's linking an import: its own code, whatever the stack says (nothing of the file's runs yet).
 	if (caller === null && moduleFile !== null) caller = UNATTRIBUTED_READER;
+	// The top-level code of a file the loader is reading runs as the file's module path, as on its first load, also when nodes
+	// of an earlier load of the file still stand (a reload that keeps the nodes it rebuilds): none of them is the code running.
+	if (caller !== null && caller !== UNATTRIBUTED_READER && moduleFile === null && runtime_loadingFileRunning(slothlet, null)?.paths?.length)
+		caller = UNATTRIBUTED_READER;
 	// A file's own top-level code as it first loads, or an import it links, before any node stands for it: decided as the
 	// file's module path (S4), as the loader reads it ahead of the build. Code that names no file loading (a helper's top
 	// level, code no load accounts for) stays refused.
