@@ -2992,10 +2992,6 @@ export function TrapsLayer(Base) {
 							// of a member a node inherits, and the module's code among it is checked as a call of the node before
 							// it is handed out (#632).
 							const proxied = wrapper.___readImplMember(prop);
-							// as the module's own read of it (#597) — while a member holding the module's code is checked
-							// as a call of the node before it is handed out (#632), as this route always did.
-							return layerMemberOut(wrapper, prop, proxied, kept, access, true, false);
-=======
 							// The read is gated before anything is handed out, as the eager node's own member is: in lazy mode
 							// the first read of a member reaches this route before any read has made a node of it, and a data
 							// member read here answered where the member's rules refuse it. A member holding the module's code
@@ -3093,7 +3089,6 @@ export function TrapsLayer(Base) {
 
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
-=======
 							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true);
 						}
 						return wrapper.___createWaitingProxy([prop]);

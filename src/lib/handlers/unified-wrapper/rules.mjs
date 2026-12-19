@@ -1497,14 +1497,15 @@ function checkAccessorCall(wrapper, args, given = null) {
 	// Running it is calling the module's code, so the reader has to be allowed to call the node, as a call through
 	// `self` is checked (a reader completed on behalf of is checked as that reader). A read through a module's own
 	// Proxy runs its traps, so it is checked the same way (docs/PERMISSIONS.md, #632). A bookkeeping read of the
-	// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
-	// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
-	// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
-	const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
-	if (!bookRead) {
-		if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
-		else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
-	}
+	// framework's own (see {@link asBookRead}), and a write of its own to the node (see {@link frameworkWrite}: a
+	// mount landing under a module's own Proxy runs the Proxy's `set` trap), run in no caller's context by design
+	// (#597): the add that made them is not a call by an unknown caller, so their own accessor run is not gated. A
+	// caller a suspended flow names stays checked, as does the code the accessor itself runs (its own reads resolve
+	// it and are gated as its).
+	const bookRead = (bookReadDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper)) && !reader?.unresolved && !reader?.currentWrapper;
+	if (bookRead) return;
+	if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
+	else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 }
 
 /**
@@ -2955,6 +2956,7 @@ export function RulesLayer(Base) {
 					selfModuleCeilings = methods.self.moduleCeilings;
 					selfWriteHasStanding = methods.self.writeHasStanding;
 					SELF_FRAMEWORK_ROOTS = methods.views.SELF_FRAMEWORK_ROOTS;
+					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					ANY_MEMBER_SEGMENT = methods.membrane.ANY_MEMBER_SEGMENT;
 					CROSSINGS = methods.membrane.CROSSINGS;
 					asOneModule = methods.membrane.asOneModule;
@@ -3041,20 +3043,6 @@ export function RulesLayer(Base) {
 					return wrapper.____slothlet._borrowers !== 0
 						? treeBorrow.outside(Reflect.apply, accessor, thisArg, args)
 						: Reflect.apply(accessor, thisArg, args);
-				}
-				// Code no call accounts for reads only through a node a module kept, as that module (#661).
-				let kept = null;
-				if (accessorReader === undefined && reader?.unresolved && reader.unaccounted) {
-					if (keptAccessorRead?.wrapper === wrapper) {
-						kept = keptAccessorRead;
-						keptAccessorRead = null;
-					} else kept = takeCapturedAccess(wrapper);
-				}
-				if (reader?.unresolved && !kept) {
-					throw new wrapper.____SlothletError("PERMISSION_DENIED", {
-						caller: null,
-						target: segmentsOf(wrapper.____slothletInternal.apiPath)
-					});
 				}
 				checkAccessorCall(wrapper, args);
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
