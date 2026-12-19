@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T08:47:00-08:00 (1797698820)
+ *	@Last modified time: 2026-12-19T09:20:34-08:00 (1797700834)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,8 @@
  * @fileoverview The changes written into a node before a full reload, and an add() or remove() of that node while the
  * reload builds. A forced add (`collision: { force: true }`) replaces the node it lands on, as a remove and an add do, so
  * the changes made in the node it replaced do not reach the added module. A merging add keeps the node, so its changes
- * stand. Each case is checked twice: once with no reload, which gives the plain answer, and once with the same steps
+ * stand, and so does the removal of a module merged into it, which takes its share off the node. An add at a member of
+ * the node replaces that member only, so the changes made to the node's other members stand. Each case is checked twice: once with no reload, which gives the plain answer, and once with the same steps
  * made while a reload builds, which must give the same answer.
  *
  * Fixture (written at run time): `api/pair.mjs`, a module with two exports; `extra/pair.mjs`, a module with the same
@@ -115,8 +116,10 @@ function added() {
 }
 
 /**
- * The cases: the steps made at `pair` after `api.pair.note = "written"` and `delete api.pair.second`, what `note` and
- * `second` read after them with no reload, and any more config the instance needs.
+ * The cases: the steps made at `pair` after `api.pair.note = "written"`, `api.pair.first.x = 1` and
+ * `delete api.pair.second`, what `note`, `second` and `first.x` read after them with no reload, and any more config the
+ * instance needs. A case with no `second` does not read it: a merged namespace removed by id leaves a member there that
+ * cannot be called. A case with no `firstX` does not read it.
  */
 const CASES = [
 	{
@@ -179,6 +182,111 @@ const CASES = [
 		},
 		note: undefined,
 		second: "absent"
+	},
+	{
+		name: "a merging add of a function with an id and its removal by id",
+		steps: async (api) => {
+			await api.slothlet.api.add("pair", added, { id: "m1" });
+			await api.slothlet.api.remove("m1");
+		},
+		note: "written",
+		second: "absent",
+		firstX: 1
+	},
+	{
+		name: "a merging add of a function with an id and its removal from the path by id",
+		steps: async (api) => {
+			await api.slothlet.api.add("pair", added, { id: "m1" });
+			await api.slothlet.api.remove("pair", "m1");
+		},
+		note: "written",
+		second: "absent",
+		firstX: 1
+	},
+	{
+		name: "a merging add of a namespace with an id and its removal by id",
+		steps: async (api) => {
+			await api.slothlet.api.add("pair", EXTRA, { id: "m1" });
+			await api.slothlet.api.remove("m1");
+		},
+		note: "written",
+		firstX: 1
+	},
+	{
+		name: "a merging add of a namespace with an id and its removal from the path by id",
+		steps: async (api) => {
+			await api.slothlet.api.add("pair", EXTRA, { id: "m1" });
+			await api.slothlet.api.remove("pair", "m1");
+		},
+		note: "written",
+		firstX: 1
+	},
+	{
+		name: "a forced add of a function at a member of the node",
+		steps: async (api) => {
+			await api.slothlet.api.add("pair.first", added, { collision: { force: true } });
+		},
+		note: "written",
+		second: "absent",
+		firstX: undefined
+	},
+	{
+		name: "a forced add of a function at the deleted member",
+		steps: async (api) => {
+			await api.slothlet.api.add("pair.second", added, { collision: { force: true } });
+		},
+		note: "written",
+		second: "added",
+		firstX: 1
+	},
+	{
+		name: "a merge-replace add of a namespace",
+		config: { api: { collision: { override: true } } },
+		steps: async (api) => {
+			await api.slothlet.api.add("pair", EXTRA, { collision: { mode: "merge-replace" } });
+		},
+		note: "written",
+		second: "added second",
+		firstX: undefined
+	},
+	{
+		name: "an add of a function with replace as the config's mode",
+		config: { api: { collision: { mode: { api: "replace" } } } },
+		steps: async (api) => {
+			await api.slothlet.api.add("pair", added);
+		},
+		note: undefined,
+		second: "absent",
+		firstX: undefined
+	},
+	{
+		name: "an add of a function with replace as the string shorthand",
+		config: { api: { collision: { override: true } } },
+		steps: async (api) => {
+			await api.slothlet.api.add("pair", added, { collision: "replace" });
+		},
+		note: undefined,
+		second: "absent",
+		firstX: undefined
+	},
+	{
+		name: "a forced add of a namespace in merge mode",
+		steps: async (api) => {
+			await api.slothlet.api.add("pair", EXTRA, { collision: { mode: "merge", force: true } });
+		},
+		note: undefined,
+		second: "added second",
+		firstX: undefined
+	},
+	{
+		name: "a forced add of a function and a merging add of a namespace",
+		steps: async (api) => {
+			await api.slothlet.api.add("pair", added, { collision: { force: true } });
+			await api.slothlet.api.add("pair", EXTRA);
+		},
+		note: undefined,
+		second: "added second",
+		firstX: undefined
 	}
 ];
 
@@ -208,14 +316,27 @@ describe.each([
 	}
 
 	/**
-	 * Write `note` into `pair` and delete its `second`.
+	 * Write `note` into `pair` and `x` into its `first`, and delete its `second`.
 	 * @param {object} api - The instance's api.
 	 * @returns {Promise<void>}
 	 */
 	async function change(api) {
 		await api.pair;
 		api.pair.note = "written";
+		api.pair.first.x = 1;
 		delete api.pair.second;
+	}
+
+	/**
+	 * Check what a case reads after its steps.
+	 * @param {object} api - The instance's api.
+	 * @param {object} testCase - The case.
+	 * @returns {void}
+	 */
+	function check(api, testCase) {
+		expect(api.pair.note).toBe(testCase.note);
+		if ("second" in testCase) expect(readSecond(api)).toBe(testCase.second);
+		if ("firstX" in testCase) expect(api.pair.first?.x).toBe(testCase.firstX);
 	}
 
 	for (let index = 0; index < CASES.length; index++) {
@@ -226,8 +347,7 @@ describe.each([
 			try {
 				await change(api);
 				await testCase.steps(api);
-				expect(api.pair.note).toBe(testCase.note);
-				expect(readSecond(api)).toBe(testCase.second);
+				check(api, testCase);
 			} finally {
 				await api.slothlet.shutdown();
 			}
@@ -242,8 +362,7 @@ describe.each([
 				await testCase.steps(api);
 				hold.release();
 				await hold.reloading;
-				expect(api.pair.note).toBe(testCase.note);
-				expect(readSecond(api)).toBe(testCase.second);
+				check(api, testCase);
 			} finally {
 				hold?.release();
 				await hold?.reloading.catch(() => {});

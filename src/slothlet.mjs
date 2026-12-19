@@ -4232,6 +4232,49 @@ class Slothlet {
 	}
 
 	/**
+	 * Drop the changes a reload keeps (see {@link Slothlet#runtimeWritesOf}) that an add() made while the reload ran put a
+	 * module over. An add at a member of a node puts the module at that member: a write or delete made there before is not
+	 * made again, and a replacing add (`replace`, or a forced add) takes the changes made below the member with it too, as
+	 * the member it replaced held them. A `merge-replace` add replaces each member its module brings that the node held,
+	 * and keeps the node's others. The node's other members keep theirs. An add at a root member is read by the caller.
+	 * @param {Map<string, object>} nodes - The changes in the root's nodes, by key.
+	 * @param {{apiPath: string, moduleID: string}} operation - The add's history entry.
+	 * @param {string} addMode - The collision mode the add ran with.
+	 * @returns {void}
+	 * @private
+	 */
+	#dropChangesAnAddReplaced(nodes, operation, addMode) {
+		const parts = splitText(operation.apiPath, ".");
+		let tree = MapMethods.get(nodes, parts[0]);
+		for (let at = 1; at < parts.length - 1 && tree !== undefined; at++) tree = MapMethods.get(tree.children, parts[at]);
+		if (tree === undefined) return;
+		if (parts.length > 1) {
+			const member = parts[parts.length - 1];
+			MapMethods.delete(tree.own, member);
+			if (tree.changed) MapMethods.delete(tree.changed, member);
+			if (tree.after) SetMethods.delete(tree.after, member);
+			if (addMode === "replace") MapMethods.delete(tree.children, member);
+			if (addMode !== "merge-replace") return;
+			tree = MapMethods.get(tree.children, member);
+			if (tree === undefined) return;
+		}
+		if (addMode !== "merge-replace") return;
+		// The members the module brings, read off what it owns below the path in the copy the replay built.
+		const prefix = `${operation.apiPath}.`;
+		// An add's history entry always records its moduleID, which the replay re-adds the module under; a module a later
+		// remove() took off owns nothing, and drops nothing.
+		const owned = this.handlers.ownership.getModulePaths(operation.moduleID);
+		for (let index = 0; index < owned.length; index++) {
+			if (!StringMethods.startsWith(owned[index], prefix)) continue;
+			const member = splitText(StringMethods.slice(owned[index], prefix.length), ".")[0];
+			MapMethods.delete(tree.own, member);
+			if (tree.changed) MapMethods.delete(tree.changed, member);
+			if (tree.after) SetMethods.delete(tree.after, member);
+			MapMethods.delete(tree.children, member);
+		}
+	}
+
+	/**
 	 * The api paths of the members a reload keeps (see {@link Slothlet#runtimeWritesOf}).
 	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
 	 * @returns {string[]} Their paths.
@@ -4408,29 +4451,28 @@ class Slothlet {
 		// made through the api manager while it ran drops a member's write or delete: that is the framework's own write, which the
 		// trap does not note, and the module it mounted or took off is what stands.
 		const changedByOperation = new Set();
-		// The root members a remove(), or an add() that replaces what it lands on, took the node of while the reload ran: the
-		// changes made in the node that stood at the capture are not made in what stands there now.
+		// The root members an add() that replaces what it lands on took the node of while the reload ran: the changes made in the
+		// node that stood at the capture are not made in what stands there now. A remove() is not read here: one that takes its
+		// share off a node another module also holds reverts that node and keeps it, and one that took the node off left the
+		// root without it, or holding another node, which the check below reads from the tree.
 		const replacedByOperation = new Set();
 		const defaultAddMode = this.config.api.collision.mode.api;
 		for (let index = historyAtCapture; index < operationHistory.length; index++) {
 			const operation = operationHistory[index];
 			if (operation.type !== "add" && operation.type !== "remove") continue;
-			// An add's history entry always records its options; a remove's records none and always replaces.
-			const replaces =
-				operation.type === "remove" ||
-				!!operation.options.forceOverwrite ||
-				(operation.options.collisionMode || defaultAddMode) === "replace";
+			// An add's history entry always records its options, with the per-call collision options the config locks left out.
+			const addMode =
+				operation.type !== "add" ? null : operation.options.forceOverwrite ? "replace" : operation.options.collisionMode || defaultAddMode;
 			// Only an operation at the root member's own key drops its write or delete; one at a path below it (a nested add()) leaves it.
 			// A removal by moduleID carries the root members its module was mounted at.
 			if (Arrays.isArray(operation.keys)) {
-				for (let at = 0; at < operation.keys.length; at++) {
-					SetMethods.add(changedByOperation, operation.keys[at]);
-					if (replaces) SetMethods.add(replacedByOperation, operation.keys[at]);
-				}
+				for (let at = 0; at < operation.keys.length; at++) SetMethods.add(changedByOperation, operation.keys[at]);
 			} else if (typeof operation.apiPath === "string" && splitText(operation.apiPath, ".").length === 1) {
 				SetMethods.add(changedByOperation, operation.apiPath);
-				if (replaces) SetMethods.add(replacedByOperation, operation.apiPath);
+				if (addMode === "replace") SetMethods.add(replacedByOperation, operation.apiPath);
 			}
+			if (addMode !== null && typeof operation.apiPath === "string")
+				this.#dropChangesAnAddReplaced(runtimeWrites.nodes, operation, addMode);
 		}
 		runtimeWrites.root = filterList(
 			this.#runtimeWritesOf(replacedApi, true).root,
