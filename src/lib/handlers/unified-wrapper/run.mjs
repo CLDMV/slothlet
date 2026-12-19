@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T14:04:51-08:00 (1797199491)
+ *	@Last modified time: 2026-12-18T13:46:16-08:00 (1797630376)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -182,6 +182,7 @@ let trustedRootOwn,
 	WAITING_CHAINS,
 	isWrapper,
 	originalAccessor,
+	reportsWritable,
 	reconcileMade,
 	gateDecision,
 	uncross,
@@ -380,11 +381,15 @@ function captureNode(wrapper) {
 		let value = described.value;
 		const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 		if (child !== null && child.___holdsValue()) value = child.___heldValue();
+		// A member the node's own store holds read-only (`writable: false` on the wrapper) is the node's own
+		// representation of one it takes a write for: the member reads as writable data unless the node holds it
+		// genuinely read-only (asked through the node, or read-only in what the node stands for), as the node
+		// answers a write at it (#1398). A member fixed read-only keeps the fixing.
 		MapMethods.set(members, key, {
 			__proto__: null,
 			value,
 			enumerable: described.enumerable === true,
-			writable: described.writable !== false,
+			writable: described.writable !== false || reportsWritable(wrapper, key),
 			configurable: described.configurable !== false
 		});
 	};
@@ -4473,7 +4478,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return undefined;
 			// A module's own Proxy answers for itself: its members are read live, as captureNode leaves them.
 			if (util.types.isProxy(impl) && !isCompositionLayer(impl)) return handed(Reflect.getOwnPropertyDescriptor(real, prop));
-			return handed(Reflect.getOwnPropertyDescriptor(layerUnderlying(impl), prop));
+			// A node that holds its members as children of its own (a folder's) keeps them on the node, which answers
+			// for the attributes its closing gave them.
+			const held = Reflect.getOwnPropertyDescriptor(layerUnderlying(impl), prop);
+			const given = handed(held === undefined ? Reflect.getOwnPropertyDescriptor(real, prop) : held);
+			// A member the host closed on the node itself (a callable node's length, name, prototype, a member of its
+			// own) is fixed there, though the content under it was never closed: it takes the attributes the node holds
+			// it with and keeps the value the content gives.
+			if (held !== undefined && given !== undefined) {
+				const fixed = Reflect.getOwnPropertyDescriptor(real, prop);
+				if (fixed !== undefined && fixed.configurable === false) {
+					given.configurable = false;
+					if ("value" in given && "value" in fixed) given.writable = fixed.writable;
+				}
+			}
+			return given;
 		};
 		/**
 		 * Whether the run holds `prop` itself: a member it wrote, a namespace below it, its copy of an array's.
@@ -4538,23 +4557,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * Whether the content the view reads stood closed as of the run's start (#1166): a node of the instance's whose
 		 * saved version holds it closed, or one the instance has not changed since, which stands closed now as it did then
 		 * — a node the instance closed after the run started does not close it, for the run reads it as it was then. A node
-		 * the run wrote, the root, an outer run's view and a stand-in for a node not loaded yet answer open. Asked once:
+		 * the run wrote, the root and a stand-in for a node not loaded yet answer open; an outer run's view answers as it does. Asked once:
 		 * the answer at a run's start does not change (a closing cannot be taken back, and a version the instance saves
 		 * later holds the state the live read saw).
 		 * @returns {boolean} True when the content stood closed.
 		 */
 		const contentClosed = () => {
 			if (contentShut !== null) return contentShut;
-			if (
-				local ||
-				real === undefined ||
-				real === null ||
-				atInstanceRoot ||
-				viewForked() ||
-				WeakMapMethods.has(RUN_OF_VIEW, real) ||
-				isLazyStandIn(unwrapSelfView(real))
-			)
+			if (local || real === undefined || real === null || atInstanceRoot || viewForked() || isLazyStandIn(unwrapSelfView(real)))
 				return false;
+			// An outer run's view answers closed once it does, as the node stood when this run opened on it.
+			if (WeakMapMethods.has(RUN_OF_VIEW, real)) return (contentShut = !Reflect.isExtensible(real));
 			const version = snapshotOf();
 			if (version !== null) return (contentShut = version.extensible === false);
 			// Unchanged since the run started: the content now is what it held then. A node of the instance's takes the
@@ -7099,6 +7112,7 @@ export function RunLayer(Base) {
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
 					originalAccessor = methods.nodes.originalAccessor;
+					reportsWritable = methods.nodes.reportsWritable;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
 					holdsDataKind = methods.holds.dataKind;

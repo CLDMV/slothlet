@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T11:00:30-08:00 (1797102030)
+ *	@Last modified time: 2026-12-17T22:11:54-08:00 (1797574314)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1701,6 +1701,9 @@ export class LiveContextManager {
 		// Code no suspended call accounts for is refused the same way, and says so: a node a module kept, which knows
 		// that module, answers for it (#661), where a tie between calls stays refused.
 		if (resolved === UNACCOUNTED) {
+			// The store's resting flow can be a module's own: a call a run() or scope() it opened made, still suspended, leaves
+			// the next call the same code running, and that code is the flow's, not unaccounted (#1633).
+			if (this.#runsAsBaseline(store)) return this.#baselineIdentity(store);
 			return { currentWrapper: null, callerWrapper: store.callerWrapper, unresolved: true, unaccounted: true };
 		}
 		if (resolved) return this.#entryIdentity(resolved, read.capture);
@@ -1768,6 +1771,42 @@ export class LiveContextManager {
 			MapMethods.set(sources, entry.family, source);
 		}
 		return stackHoldsInstanceCode(mapValuesToArray(sources));
+	}
+
+	/**
+	 * Whether the code running now is the code of a module that is the store's resting flow: a `run()` / `scope()` a module
+	 * call opened rests as that call, and its callback is that call's own code while other calls it made are suspended. The
+	 * stack is read the way a suspended call's is, against that call alone, so code that is no one's stays refused (#1633).
+	 * @param {object} store - Instance context store.
+	 * @returns {boolean} True when the stack places the running code on the resting module's own file.
+	 * @private
+	 */
+	#runsAsBaseline(store) {
+		const baseline = this.#baselineFor(store);
+		if (!baseline) return false;
+		let own = store.__baselineCall;
+		if (!own || own.wrapper !== baseline) {
+			own = {
+				wrapper: baseline,
+				calls: setFrom([
+					{
+						...describeCall(baseline),
+						store,
+						family: store.parentInstanceID ?? store.instanceID,
+						builtUnder: baseline.____slothletInternal?.builtUnder ?? null,
+						currentWrapper: baseline,
+						// A run opened inside a call that was handed code keeps that call's record, so code resumed in the run
+						// is held to what it was handed, as a suspended call's is (#917).
+						record: store.record?.wrapper === baseline ? store.record : null,
+						callerWrapper: store.callerWrapper,
+						callerCeiling: null
+					}
+				])
+			};
+			store.__baselineCall = own;
+		}
+		const resolved = this.#resolveSuspendedFromStack(own.calls);
+		return !!resolved && typeof resolved === "object" && !resolved.tied;
 	}
 
 	/**
@@ -2411,7 +2450,10 @@ export class LiveContextManager {
 		 */
 		const carryFlow = (listener, flowStore) => {
 			const flowID = flowStore.instanceID;
-			if (this.#pinSource === false) this.#pinSource = { instanceID: flowID, wrapper: null, ceiling: null, loading: null };
+			// A resource made in this flow keeps the store itself, so its scope can still tell the flow's family once the
+			// run has returned and the store has left the instances (see scopeSource).
+			if (this.#pinSource === false) this.#pinSource = { instanceID: flowID, wrapper: null, ceiling: null, loading: null, flowStore };
+			else if (this.#pinSource !== null && this.#pinSource.instanceID === flowID) this.#pinSource.flowStore = flowStore;
 			const ofRun = !!flowStore.parentInstanceID;
 			return function slothlet_flowCarriedListener(...args) {
 				const manager = liveContextManagerRef;
@@ -2725,8 +2767,15 @@ export class LiveContextManager {
 			}
 		}
 		const store = instanceID === null ? undefined : MapMethods.get(this.instances, instanceID);
-		const family = store ? (store.parentInstanceID ?? store.instanceID) : null;
-		if (family === null) return { owners, family, kept: true };
+		let family = store ? (store.parentInstanceID ?? store.instanceID) : null;
+		if (family === null) {
+			// The store is gone because its `run()` / `scope()` has returned (a run removes its store when its callback
+			// settles): the resource keeps the store it was made in, so the flow's family is still resolvable, and the
+			// scope is told by the frames exactly as while the run was open — the maker's own code keeps the pin, anyone
+			// else's runs as whatever was running where the resource was used (see returnedFlowFamily).
+			family = source?.flowStore ? this.#returnedFlowFamily(instanceID, source.flowStore) : null;
+			if (family === null) return { owners, family, kept: true };
+		}
 		let answer;
 		this.#tellingScope = true;
 		try {
@@ -2738,6 +2787,31 @@ export class LiveContextManager {
 			this.#tellingScope = false;
 		}
 		return { owners, family, kept: answer === null || !answer.outside };
+	}
+
+	/**
+	 * The family a resource's pin belongs to when the `run()` / `scope()` store the resource was made in has left the
+	 * instances because that run has returned: the instance the store belongs to, resolved as reopenFlowStore resolves
+	 * it for the work the run left behind. Null when the instance is gone — the pin then stands, as for any callback
+	 * that outlives its instance.
+	 * @param {string} instanceID - The store id the pin names.
+	 * @param {object} flowStore - The store the resource was made in (see {@link LiveContextManager#scopeSource}).
+	 * @returns {string|null} The family, or null.
+	 * @private
+	 */
+	#returnedFlowFamily(instanceID, flowStore) {
+		const parent = flowStore.parentInstanceID;
+		if (parent && MapMethods.has(this.instances, parent)) return parent;
+		// A reload or restart since gave the instance a new ID; the store names the instance it holds as its `slothlet`,
+		// under the ID that instance has now (see reopenFlowStore).
+		const owner = flowStore.slothlet;
+		const current = owner !== null && typeof owner === "object" ? owner.instanceID : undefined;
+		if (typeof current === "string" && MapMethods.has(this.instances, current)) return current;
+		// A removed `run()` / `scope()` store of a live instance whose base the store's own fields do not name (see
+		// removedRunBase).
+		const base = this.#removedRunBase(instanceID);
+		if (base !== instanceID && MapMethods.has(this.instances, base)) return base;
+		return null;
 	}
 
 	/**
