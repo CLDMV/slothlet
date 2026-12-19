@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T03:58:24-08:00 (1797681504)
+ *	@Last modified time: 2026-12-19T10:31:54-08:00 (1797705114)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -77,7 +77,7 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules")
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/rules");
-const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
+const { UNATTRIBUTED_READER, loadingTopLevel } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -1824,6 +1824,14 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 		resolved.store = decision.ctx ?? null;
 		resolved.identity = decision.identity;
 	}
+	// A file's own top-level code, as the file loads, makes the call: decided as the file's module path, as the loader
+	// reads it ahead of the build (#1716), whatever the flow names (no one, where the file's node does not exist yet, or
+	// the host, where a call made through the host's api names no module).
+	const load = loadingTopLevel(wrapper.____slothlet);
+	if (load !== null) {
+		enforceLoadCall(wrapper, permissionManager, load, targetPath, decision.ctx?.context ?? null, callMeta);
+		return;
+	}
 	if (decision.verdict === "allow") {
 		// Host-initiated, normally exempt — but a module-private target still routes through
 		// enforcement so the `permissions.private.host` policy applies and is audited (#260).
@@ -1868,6 +1876,32 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 			: enforceCallAs(wrapper, permissionManager, ceiling, targetPath, runtimeContext, callMeta, promote);
 	}
 	return gate;
+}
+
+/**
+ * Enforce a call made by a file's own top-level code as the file loads (#1716): every path the file's top level can
+ * run as has to be allowed (the file's own path, and its folder's for the only file of a folder that can still take it);
+ * a load whose paths are not known is refused.
+ *
+ * @param {object} wrapper - The target UnifiedWrapper being called or constructed.
+ * @param {object} permissionManager - The instance's PermissionManager.
+ * @param {{path: string, paths: ReadonlyArray<string>|null}} load - The file's load (see `Loader#loadingFile`).
+ * @param {string} targetPath - The target's api path.
+ * @param {object|null} runtimeContext - The flow's per-request context.
+ * @param {PermissionCallMeta} callMeta - `{ args, target }` of the gated call.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when a path is denied, or the load's paths are not known.
+ * @private
+ */
+function enforceLoadCall(wrapper, permissionManager, load, targetPath, runtimeContext, callMeta) {
+	const paths = load.paths;
+	if (!paths?.length) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(targetPath) });
+	const targetFilePath = wrapper.____slothletInternal.filePath ?? null;
+	for (let i = 0; i < paths.length; i++) {
+		if (!permissionManager.enforceAccess(paths[i], targetPath, load.path, targetFilePath, runtimeContext, callMeta)) {
+			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: paths[i], target: segmentsOf(targetPath) });
+		}
+	}
 }
 
 /**

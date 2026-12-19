@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:04:18-08:00 (1797703458)
+ *	@Last modified time: 2026-12-19T10:33:32-08:00 (1797705212)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -330,30 +330,24 @@ describe.each(rows)(
 			expect(await api.mnt.q.w.f()).toBe(true);
 		}
 
-		// On the async runtime with the permission system on, the top level's own call is refused before the leaf runs:
-		// while the file first loads its module's node does not exist yet, and the load's store runs as no one
-		// (PERMISSION_DENIED, caller null), where the file's module path is the caller the docs name. These rows then
-		// flip from `it.fails` to a plain `it`.
-		const leafCall = runtime === "async" && permissions.mode === "on" ? it.fails : it;
-
-		leafCall("a leaf of a file not loaded yet, called through the host's api, reads its own self", async () => {
+		it("a leaf of a file not loaded yet, called through the host's api, reads its own self", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.read();`]));
 			expect(globalThis[LOG]).toEqual(["S"]);
 		});
 
-		leafCall("a leaf of a file already loaded, called through the host's api, reads its own self", async () => {
+		it("a leaf of a file already loaded, called through the host's api, reads its own self", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.read();`]), {
 				before: async (host) => expect(await host.viaself.read()).toBe("S")
 			});
 			expect(globalThis[LOG]).toEqual(["S"]);
 		});
 
-		leafCall("a leaf that awaits before it reads self keeps its own self", async () => {
+		it("a leaf that awaits before it reads self keeps its own self", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.later();`]));
 			expect(globalThis[LOG]).toEqual(["S"]);
 		});
 
-		leafCall("a leaf that awaits before it reads self keeps its own self, its file already loaded", async () => {
+		it("a leaf that awaits before it reads self keeps its own self, its file already loaded", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.later();`]), {
 				before: async (host) => expect(await host.viaself.later()).toBe("S")
 			});
@@ -385,7 +379,7 @@ describe.each(rows)(
 			expect(await finished).toBe(call);
 		});
 
-		leafCall("a leaf of a file already loaded, called while the file reloads, reads its own self", async () => {
+		it("a leaf of a file already loaded, called while the file reloads, reads its own self", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.read();`]));
 			await api.slothlet.api.reload("mnt.q.w");
 			expect(await api.mnt.q.w.f()).toBe(true);
