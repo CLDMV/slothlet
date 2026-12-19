@@ -162,6 +162,7 @@ let trustedRootOwn,
 	resolveWrapper,
 	viewAccessor,
 	unwrapSelfView,
+	FRAMEWORK_SERIALIZERS,
 	selfView,
 	builtinBehind,
 	selfDataView,
@@ -347,6 +348,52 @@ function asUserCode(slothlet, fn) {
  * @private
  */
 const SNAPSHOT_LIVE_MEMBER = Objects.freeze({ __proto__: null, live: true });
+
+/**
+ * Whether neither the node nor anything it holds has changed on the instance since the run's start: each node and each
+ * object below it is read by its descriptors against the snapshot's saved versions, and none has one. An accessor, a
+ * Proxy the module holds, or a tree too large to look through in one pass answers false (the caller then reads the
+ * node through the run's view).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {object} snap - The run's snapshot.
+ * @returns {boolean} True when nothing below it changed.
+ * @private
+ */
+function subtreeAsStarted(wrapper, snap) {
+	const seen = new Set();
+	const work = [wrapper.____slothletInternal.proxy];
+	SetMethods.add(seen, work[0]);
+	const take = (holder) => {
+		const keys = Reflect.ownKeys(holder);
+		for (let index = 0; index < keys.length; index++) {
+			if (typeof keys[index] === "string" && isFrameworkReservedKey(keys[index])) continue;
+			const described = Reflect.getOwnPropertyDescriptor(holder, keys[index]);
+			if (described === undefined) continue;
+			if (!("value" in described)) return false;
+			const value = described.value;
+			if (value !== null && (typeof value === "object" || typeof value === "function") && !SetMethods.has(seen, value)) {
+				SetMethods.add(seen, value);
+				listPush(work, value);
+			}
+		}
+		return true;
+	};
+	for (let steps = 0; work.length > 0; steps++) {
+		if (steps > 20000) return false;
+		const item = ArrayMethods.pop(work);
+		const held = resolveWrapper(item);
+		if (held !== null) {
+			if (versionAt(snap.instance, held, snap.base) !== CURRENT) return false;
+			if (!take(held)) return false;
+			const object = inRunTree(held) ? null : moduleObjectOf(held);
+			if (object !== null && !util.types.isProxy(object) && !take(object)) return false;
+			continue;
+		}
+		if (util.types.isProxy(item) || versionAt(snap.instance, item, snap.base) !== CURRENT) return false;
+		if (typeof item !== "function" && !take(item)) return false;
+	}
+	return true;
+}
 
 /**
  * What a node holds now, as a run that started before its next change reads it (see `helpers/run-snapshot`): each
@@ -3660,6 +3707,22 @@ function isArrayIndexKey(prop) {
 const RUN_OF_VIEW = new WeakMap();
 
 /**
+ * The `toJSON` functions a run's view hands out for itself (#1367): a view's own answer read through another view is told
+ * from the node's framework serializer by being in here.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const VIEW_SERIALIZERS = new WeakSet();
+
+/**
+ * The result a run's view hands `JSON.stringify` (see `viewToJSON`), by the node it reads through: every view of one node
+ * hands the same result object, so a node that holds itself meets its own result again and JSON throws as plain JS does.
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const VIEW_SHAPES = new WeakMap();
+
+/**
  * Functions read through a run's views, as handed out (see {@link runViewFunction}).
  * @type {WeakMap<Function, Function>}
  * @private
@@ -6018,12 +6081,58 @@ function makeRunSelf(slothlet, parentSelf, record) {
 												: typeof held.get === "function"
 													? Reflect.apply(held.get, on, [])
 													: undefined;
+								// The node of the run's own tree answers its framework serializer for what the run's tree holds, which leaves out
+								// what an outer run wrote in its own tree (#1367): the view walks itself, as an unforked one does.
+								if (prop === "toJSON" && !host && own(prop) === undefined) {
+									let raw;
+									try {
+										const wrapper = nodeWrapperOf(node);
+										raw = wrapper === null ? undefined : Reflect.get(wrapper.____slothletInternal.proxy, prop);
+									} catch {
+										raw = undefined;
+									}
+									if (
+										(typeof raw === "function" && WeakMapMethods.has(FRAMEWORK_SERIALIZERS, raw)) ||
+										(typeof value === "function" && WeakSetMethods.has(VIEW_SERIALIZERS, value))
+									)
+										return viewToJSON;
+								}
 								if (on === receiver && value === receiver) return value;
 								// A member of the root is handed to a reader as `self` hands it, as before the run had a tree of its own: a
 								// view keeping who read it, also for a run opened in this one, which reads it through this view.
 								if (parts.length === 0 && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop))
 									return forkedHandOut(prop, selfView(value));
 								return forkedHandOut(prop, value);
+							}
+							if (prop === "toJSON" && !host && real !== null && real !== undefined) {
+								const answer = readMember(prop, receiver);
+								// A `toJSON` the run wrote or deleted on the node is the run's own, and is handed out as it is.
+								if (own(prop) !== undefined) return answer;
+								// The view reads through the node as its reader is handed it (a captured view), whose own `toJSON` answer
+								// is wrapped for its reader, so the node's own answer tells the framework serializer from a module's own
+								// `toJSON`: it is read off the node's proxy. The framework one rebuilds the instance's impl tree, so it
+								// leaves the run's writes out (#1367) - the view answers its own walk of itself instead. A module's own
+								// `toJSON` is the module's code and is handed out as it is. What an outer run's view answers for itself is
+								// the outer view's walk, so it is answered by this view's own.
+								// What the outer run's view hands out for its own walk is read off that view itself: the reader is handed it wrapped.
+								if (WeakMapMethods.has(RUN_OF_VIEW, real)) {
+									let upstream;
+									try {
+										upstream = Reflect.get(real, prop);
+									} catch {
+										upstream = undefined;
+									}
+									if (typeof upstream === "function" && WeakSetMethods.has(VIEW_SERIALIZERS, upstream)) return viewToJSON;
+								}
+								let raw;
+								try {
+									const wrapper = nodeWrapperOf(real);
+									raw = wrapper === null ? undefined : Reflect.get(wrapper.____slothletInternal.proxy, prop);
+								} catch {
+									raw = undefined;
+								}
+								if (typeof raw === "function" && WeakMapMethods.has(FRAMEWORK_SERIALIZERS, raw)) return viewToJSON;
+								return answer;
 							}
 							return readMember(prop, receiver);
 						},
@@ -6350,6 +6459,74 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				runRoute
 			)
 		);
+		/**
+		 * Whether the run has changed nothing the view reads at this node or below it, and the instance has changed nothing a
+		 * run reads since this one started: the node's own serializer then answers what the view holds (#1367).
+		 * @returns {boolean} True when nothing differs.
+		 */
+		const untouched = () => {
+			if (snap === null || snap.closed || snap.parent !== null || run.forked || atInstanceRoot || local) return false;
+			if (snap.copyList.length !== 0) return false;
+			const held = nodeWrapperOf(real);
+			if (held === null || !subtreeAsStarted(held, snap)) return false;
+			const under = `${key}${RUN_PATH_SEPARATOR}`;
+			const helds = [run.entries, run.below, run.protos, run.closes, run.arrays, run.synthetic, run.nsEntries];
+			for (let index = 0; index < helds.length; index++) {
+				for (const name of mapKeys(helds[index])) if (key === "" || name === key || StringMethods.startsWith(name, under)) return false;
+			}
+			return run.nsLog.length === 0;
+		};
+		// The result the view hands JSON, one per node: the JSON algorithm walks it as it walks any object, so a member that
+		// holds a node, a class instance or a date serializes as that value does, and a node that holds itself throws as plain
+		// JS does (the same result object is met again). Each call fills it again.
+		const shapeOf = () => {
+			const holder = nodeWrapperOf(real) ?? (real !== null && (typeof real === "object" || typeof real === "function") ? real : view);
+			let found = WeakMapMethods.get(VIEW_SHAPES, holder);
+			if (found === undefined) {
+				found = arrayView ? [] : { __proto__: null };
+				WeakMapMethods.set(VIEW_SHAPES, holder, found);
+			}
+			return found;
+		};
+		/**
+		 * What `JSON.stringify` calls on the view of a node inside the run (#1367): the members the view reports, as the
+		 * run reads them. The node's own serializer rebuilds the instance's impl tree, which leaves the run's writes out;
+		 * only the node's framework serializer is replaced by it - a module's own `toJSON` is the module's code and is
+		 * handed out as it is. While the run has changed nothing here the node's own serializer answers. A member this
+		 * reader may not read is left out, as the node's serializer leaves one out.
+		 * @returns {string|object|undefined} What the JSON reader serializes.
+		 */
+		const viewToJSON = function () {
+			if (untouched()) {
+				// The node's framework serializer answers it, as it does outside a run.
+				const wrapper = nodeWrapperOf(real);
+				const raw = wrapper === null ? undefined : Reflect.get(wrapper.____slothletInternal.proxy, "toJSON");
+				if (typeof raw === "function" && WeakMapMethods.has(FRAMEWORK_SERIALIZERS, raw)) return raw();
+			}
+			// A callable node serializes as the function it is: the reader's JSON leaves a function member out.
+			if (callable) return undefined;
+			if (arrayView) {
+				const shape = shapeOf();
+				shape.length = 0;
+				for (let index = 0, length = view.length; index < length; index++) listPush(shape, view[index]);
+				return shape;
+			}
+			const shape = shapeOf();
+			const old = Reflect.ownKeys(shape);
+			for (let index = 0; index < old.length; index++) Reflect.deleteProperty(shape, old[index]);
+			const names = Objects.keys(view);
+			for (let index = 0; index < names.length; index++) {
+				try {
+					shape[names[index]] = view[names[index]];
+				} catch (error) {
+					// A member this reader may not read is left out, as the node's serializer leaves one out.
+					if (error?.code === "PERMISSION_DENIED") continue;
+					throw error;
+				}
+			}
+			return shape;
+		};
+		WeakSetMethods.add(VIEW_SERIALIZERS, viewToJSON);
 		WeakMapMethods.set(RUN_VIEW_REALS, view, real);
 		WeakMapMethods.set(RUN_OF_VIEW, view, run);
 		WeakMapMethods.set(RUN_VIEW_NODE_CHANGES, view, (op, prototype, sink) => (forked() ? false : nodeChange(op, prototype, sink)));
@@ -7136,6 +7313,7 @@ export function RunLayer(Base) {
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
 					unwrapSelfView = methods.views.unwrapSelfView;
+					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
 					viewsShared = methods.views.viewsShared;
 					viewsShared.frontTarget = frontTargetNow;
