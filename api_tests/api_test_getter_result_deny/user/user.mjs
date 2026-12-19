@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T01:11:00-08:00 (1797585060)
+ *	@Last modified time: 2026-12-19T13:59:49-08:00 (1797717589)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,8 +45,8 @@ export const readS = () => attempt(() => self.ns.n.s);
 /** A call of the function the getter's result holds. */
 export const callFn = () => attempt(() => self.ns.n.fn());
 
-/** A read of the getter itself: what reading `self.ns.n` answers a denied caller. */
-export const readGetter = () => attempt(() => self.ns.n);
+/** A read of the getter itself: what kind of value reading `self.ns.n` answers the module. */
+export const readGetter = () => attempt(() => typeof self.ns.n);
 
 /** A write under the object the getter returns. */
 export const writeS = () =>
