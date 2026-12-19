@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T01:25:58-08:00 (1797672358)
+ *	@Last modified time: 2026-12-19T01:42:17-08:00 (1797673337)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,8 +23,8 @@
  * — a node nothing has loaded counts as structure until its first load records what it is (the await-first rule). A
  * close BELOW an unloaded folder is refused at the call too when the layout names the path: through a partial view or a
  * reference kept from before the run the stand-in refuses it as the instance does, and the node stays open. A member of
- * what a file exports is the one closing that stays queued for the load, where the load refuses it, reports it, and
- * leaves the node open. A node that has loaded answers as what its
+ * what a file exports is the one closing that stays queued for the load, and the load takes it. A node that has loaded
+ * answers as what its
  * load found, after a reload too: a self-named function leaf and a member of a file's exports close on the run's copy, as
  * they do in eager, where the load is done at boot. Data below an unloaded file is not structure to a run at all, whatever
  * the file turns out to hold: in a full isolation the run's own copy of it takes the close or the fixed definition, and
