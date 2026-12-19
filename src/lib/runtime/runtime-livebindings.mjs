@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T23:27:04-08:00 (1796801224)
+ *	@Last modified time: 2026-12-18T23:02:38-08:00 (1797663758)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -174,6 +174,7 @@ const bindHere = (instanceID, assign) => bindInstanceSelf(import.meta.url, insta
 const {
 	objectSelf,
 	callableSelf,
+	makeCallable,
 	context: contextProxy
 } = runtimeTraps(liveRuntime, {
 	current: (resolved) => runtime_resolveExecutingContext(resolved),
@@ -277,9 +278,14 @@ for (let ofIndex = 0, ofList = [objectSelf, callableSelf, context]; ofIndex < of
 	markSlothletProxy(proxy);
 }
 // Each instance's files get the form of `self` its api root takes (#803).
-registerSelfForms(import.meta.url, ownNamespace, { object: objectSelf, callable: callableSelf }, (form) => {
-	self = form;
-});
+registerSelfForms(
+	import.meta.url,
+	ownNamespace,
+	{ object: objectSelf, callable: callableSelf, makeCallable: () => markSlothletProxy(makeCallable()) },
+	(form) => {
+		self = form;
+	}
+);
 
 // One runtime per process: a second loader asked for this file is given this module (#760).
 registerOwnModule(import.meta.url, ownNamespace);

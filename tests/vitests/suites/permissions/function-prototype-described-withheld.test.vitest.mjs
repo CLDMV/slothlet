@@ -29,10 +29,7 @@
  * `{ value: undefined, writable: true, enumerable: false, configurable: false }`: every attribute as the function holds
  * it, the value withheld. Reading the member and deleting it stay refused, and the node keeps it. The description is the
  * same whether the reader asks first or the host described the member before it.
- *
- * At the api root the reader's `self` is one front every instance shares, which reports each member configurable to
- * every reader, so the root's description is checked on its value, `writable` and `enumerable`, and its `configurable`
- * answers as the root's description to the host does.
+
  * @module tests/vitests/suites/permissions/function-prototype-described-withheld
  */
 
@@ -49,19 +46,6 @@ const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
 );
 
 const plain = Object.getOwnPropertyDescriptor(plainRoot, "prototype");
-
-/**
- * What a description reports, without `configurable` at the api root (see the module description).
- * @param {object|string} described - What `reader.describe` answered.
- * @param {string} at - Where it was asked.
- * @returns {object|string} The answer to compare.
- */
-const shown = (described, at) => {
-	if (at !== "" || typeof described !== "object") return described;
-	const rest = { ...described };
-	delete rest.configurable;
-	return rest;
-};
 
 /** The description a reader refused the node gets: the plain function's attributes, the value withheld. */
 const WITHHELD = {
@@ -98,7 +82,7 @@ describe.each(CONFIGS)("a function node's own prototype, described to a reader r
 
 	it.each(["", "zz"])("is described with the value withheld when the reader asks first (at %j)", async (at) => {
 		await build();
-		expect(shown(await api.reader.describe(at), at)).toEqual(shown(WITHHELD, at));
+		expect(await api.reader.describe(at)).toEqual(WITHHELD);
 	});
 
 	it.each(["", "zz"])("is described the same once the host has described it (at %j)", async (at) => {
@@ -106,20 +90,14 @@ describe.each(CONFIGS)("a function node's own prototype, described to a reader r
 		const node = at === "" ? api : api[at];
 		const held = Object.getOwnPropertyDescriptor(node, "prototype");
 		expect(typeof held.value).toBe("object");
-		expect(held).toMatchObject({ writable: true, enumerable: false });
-		expect(shown(await api.reader.describe(at), at)).toEqual(shown(WITHHELD, at));
-	});
-
-	it("at the api root, configurable answers as the root's description to the host does", async () => {
-		await build();
-		const described = await api.reader.describe("");
-		expect(described.configurable).toBe(Object.getOwnPropertyDescriptor(api, "prototype").configurable);
+		expect(held).toMatchObject({ writable: true, enumerable: false, configurable: false });
+		expect(await api.reader.describe(at)).toEqual(WITHHELD);
 	});
 
 	it.each(["", "zz"])("is described the same on a second ask (at %j)", async (at) => {
 		await build();
 		await api.reader.describe(at);
-		expect(shown(await api.reader.describe(at), at)).toEqual(shown(WITHHELD, at));
+		expect(await api.reader.describe(at)).toEqual(WITHHELD);
 	});
 
 	it.each(["", "zz"])("reading it stays refused, before and after it is described (at %j)", async (at) => {
