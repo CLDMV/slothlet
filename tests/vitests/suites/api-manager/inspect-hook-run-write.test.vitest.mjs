@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/api-manager/inspect-hook-run-write.test.vitest.mjs
- *	@Date: 2026-12-14T00:00:00-08:00 (1797148800)
+ *	@Date: 2026-12-14T00:00:00-08:00 (1797235200)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T00:00:00-08:00 (1797148800)
+ *	@Last modified time: 2026-12-14T20:55:50-08:00 (1797310550)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,8 +22,8 @@
  * after the run, reads the value as it was. A class with a `#private` field gets what its method call gets, one that writes
  * and then reads a `#private` field included, and a `#private` hook that returns `this` hands back the run's view, not the
  * instance. The hook of a URL and of a Headers is called without throwing and leaves the value as it was. The method call
- * is made on a fresh instance for comparison. Eager and lazy, async and live, permissions off and on. A print through a run's view and a module's print inside a run are not asserted
- * here (#1542, #1543).
+ * is made on a fresh instance for comparison. Eager and lazy, async and live, permissions off and on. A print through a
+ * run's view and a module's print inside a run are not asserted here (#1542, #1543).
  */
 
 import util from "node:util";
