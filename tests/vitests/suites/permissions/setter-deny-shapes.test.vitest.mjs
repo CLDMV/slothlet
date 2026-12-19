@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T01:24:57-08:00 (1797240297)
+ *	@Last modified time: 2026-12-19T10:12:14-08:00 (1797703934)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,8 +28,10 @@
  * deny with no suffix, `:read`, `:access`, `:write` or `:full` on the member's path, and a `:call` deny leaves it alone; a
  * module without a write grant is held to ownership first (`LOOSE_SET_NOT_OWNED`) unless the deny is itself a write rule
  * (`:write`, `:full`). The data member `d` answers the same for each rule, so every row also checks the setters against it.
- * A refused write changes nothing: not the object in the flow it ran in, and not the instance. Every flow boots its own api,
- * so no flow sees what another wrote or deleted.
+ * Deleting a member that holds a getter is held to the call rules of the object that holds it too, in a run as outside one
+ * (#1624): in a full run the host opens, or one the module opens itself, the delete is refused where the caller may not
+ * call the holder. A refused write changes nothing: not the object in the flow it ran in, and not the instance. Every flow
+ * boots its own api, so no flow sees what another wrote or deleted.
  *
  * The flows: none, a full run opened by the host, a partial run opened by the host, and a run the module opens itself
  * (`self.slothlet.context.run.self`).
@@ -189,7 +191,13 @@ describe.each(matrix)("a write to a setter, as to a data member > $mode / $runti
 	const inFlow = async ({ rules, policy }, who, expected, flowName, { untouched = false, ...options } = {}) => {
 		const api = await boot(rules, policy);
 		try {
-			const found = await differences(api, who, expected, FLOWS[flowName], options);
+			const found = await differences(
+				api,
+				who,
+				(shape, member, route) => expected(shape, member, route, flowName),
+				FLOWS[flowName],
+				options
+			);
 			if (untouched) found.push(...(await changed(api)));
 			return found.join("\n");
 		} finally {
@@ -271,10 +279,16 @@ describe.each(matrix)("a write to a setter, as to a data member > $mode / $runti
 						? DENIED
 						: "ok";
 			const holderRead = who.grant && !title.startsWith("an allow") ? "ok" : DENIED;
-			const expected = (shape, member, route) => {
+			const expected = (shape, member, route, flowName) => {
 				if (member === "d" || whoName === "guest without a write grant") return dataAnswer;
 				if (route === "assign" || route === "reflect") return DENIED;
 				if (route === "define" && shape.instance) return holderRead;
+				if (
+					route === "delete" &&
+					member === "sx" &&
+					(flowName === "a full run the host opens" || flowName === "a run the module opens itself")
+				)
+					return DENIED;
 				return dataAnswer;
 			};
 			// An instance's setter assigned in a full run, or one the module opens, runs the setter as it does outside a run:
