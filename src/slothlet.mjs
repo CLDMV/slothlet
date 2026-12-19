@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:03:41-08:00 (1797703421)
+ *	@Last modified time: 2026-12-19T10:47:56-08:00 (1797706076)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4351,8 +4351,8 @@ class Slothlet {
 	 * write or delete made there before is not made again, and the changes made below the member go with the node it
 	 * replaced. Any other add at a member merges into what stands there, or mounts where nothing does: only a deletion
 	 * made at the member is dropped, as the module now stands there, and a written value the add merged into keeps its
-	 * changes. A `merge-replace` add also replaces each member its module brings (see
-	 * {@link Slothlet#dropChangesInBroughtMembers}). The node's other members keep theirs. An add at a root member is read
+	 * changes. A `merge-replace` add also drops the changes made at each member its module brings, and below a leaf it
+	 * brings onto a leaf (see {@link Slothlet#dropChangesInBroughtMembers}). The node's other members keep theirs. An add at a root member is read
 	 * by the caller.
 	 * @param {Map<string, object>} nodes - The changes in the root's nodes, by key.
 	 * @param {{apiPath: string, moduleID: string}} operation - The add's history entry.
@@ -4382,22 +4382,29 @@ class Slothlet {
 		if (addMode !== "merge-replace") return;
 		// An add's history entry always records its moduleID, which the replay re-adds the module under; a module a later
 		// remove() took off owns nothing, and drops nothing.
-		this.#dropChangesInBroughtMembers(tree, `${operation.apiPath}.`, this.handlers.ownership.getModulePaths(operation.moduleID));
+		this.#dropChangesInBroughtMembers(
+			tree,
+			`${operation.apiPath}.`,
+			this.handlers.ownership.getModulePaths(operation.moduleID),
+			operation.moduleID
+		);
 	}
 
 	/**
 	 * Drop the changes a `merge-replace` add replaced in the members its module brings into a node, read off what the
 	 * module owns below the node's path in the copy the replay built. A write or delete made at a brought member is not
-	 * made again. Where the module brings a leaf, the node that stood there is replaced, and the changes made below it go
-	 * with it. Where the module brings a namespace, it merges into the node there, and the same rule runs on that node's
-	 * members: the changes made at the members the module does not bring stand.
+	 * made again. Where the module brings a leaf onto a leaf, the leaf that stood there is replaced, and the changes made
+	 * below it go with it. Where the module brings a namespace, or brings a leaf onto a namespace (another module holds
+	 * paths below the member), it merges into the node there, and the same rule runs on that node's members: the changes
+	 * made at the members the module does not bring stand.
 	 * @param {{own: Map, changed?: Map, children: Map, after?: Set}} tree - The changes in the node.
 	 * @param {string} prefix - The node's api path with a trailing `.`.
 	 * @param {string[]} owned - The api paths the module owns.
+	 * @param {string} moduleID - The module's ID.
 	 * @returns {void}
 	 * @private
 	 */
-	#dropChangesInBroughtMembers(tree, prefix, owned) {
+	#dropChangesInBroughtMembers(tree, prefix, owned, moduleID) {
 		const brought = new Map();
 		for (let index = 0; index < owned.length; index++) {
 			if (!StringMethods.startsWith(owned[index], prefix)) continue;
@@ -4412,7 +4419,9 @@ class Slothlet {
 			if (tree.after) SetMethods.delete(tree.after, member);
 			const below = MapMethods.get(tree.children, member);
 			if (below === undefined) continue;
-			if (list[index][1]) this.#dropChangesInBroughtMembers(below, `${prefix}${member}.`, owned);
+			// A leaf brought onto a namespace another module holds paths below merges into it, as a namespace does.
+			if (list[index][1] || this.handlers.ownership.othersOwnBelow(`${prefix}${member}`, moduleID))
+				this.#dropChangesInBroughtMembers(below, `${prefix}${member}.`, owned, moduleID);
 			else MapMethods.delete(tree.children, member);
 		}
 	}
