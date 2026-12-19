@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:34:54-08:00 (1797629694)
+ *	@Last modified time: 2026-12-18T20:56:16-08:00 (1797656176)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -922,7 +922,13 @@ export class ApiManager extends ComponentBase {
 		// they get the same hook / permission / lifecycle treatment that
 		// `api.slothlet.api.add()`-loaded modules get. Primitives stored verbatim.
 		let stored = value;
-		const isWrappable = typeof value === "function" || (value !== null && typeof value === "object");
+		// A node written back to its own path is that node, as the same object is on an object: wrapping it in a node of its own
+		// would nest it one level deeper for every such write, and the write meets what a write of any other value meets (a
+		// member that cannot be written, a closed parent, the record of a run).
+		const own = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		const isOwnNode =
+			own !== null && own.____slothletInternal?.apiPath === ArrayMethods.join(parts, ".") && own.____slothlet === this.slothlet;
+		const isWrappable = !isOwnNode && (typeof value === "function" || (value !== null && typeof value === "object"));
 		if (isWrappable) {
 			const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 				mode: this.____config.mode,
@@ -950,7 +956,24 @@ export class ApiManager extends ComponentBase {
 		});
 		// The parent answers the write as an object does: a closed parent or a read-only member refuses it with false, which
 		// the set trap hands back, rather than a TypeError from this (strict) code whatever the caller's mode (#960).
+		// What the path holds before a node is put back, to tell a change from a write of the node over itself.
+		const priorHeld = isOwnNode ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
 		const written = Reflect.set(parent, finalKey, stored);
+		// A node put back where another value stood changes what the path holds, as a new value stored there does.
+		if (written && isOwnNode && priorHeld !== own && this.slothlet.handlers?.lifecycle) {
+			const metadata = this.slothlet.handlers.metadata.getSystemMetadata(own);
+			this.slothlet.handlers.lifecycle.emitInternal("impl:changed", {
+				apiPath: own.____slothletInternal.apiPath,
+				wrapper: Objects.freeze({ ____impl: own.____slothletInternal.impl }),
+				____wrapperRef: own,
+				source: "hot-reload",
+				moduleID: callerModuleID || metadata?.baseModuleID || null,
+				filePath: metadata?.filePath,
+				exportPath: own.____slothletInternal.exportPath ?? null,
+				memberExportPaths: own.____slothletInternal.memberExportPaths ?? null,
+				sourceFolder: metadata?.sourceFolder
+			});
+		}
 		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
 		return written;
 	}

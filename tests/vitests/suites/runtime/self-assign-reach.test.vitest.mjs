@@ -255,7 +255,7 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 			withSuppressedSlothletErrorOutputSync(() => {
 				expect(() => {
 					api.guest.x.keptElement.hostNote = 1;
-				}).toThrow(/CONTEXT_NOT_ACTIVE_SELF/);
+				}).toThrow(/LOOSE_SET_NOT_OWNED/);
 			});
 			api.victim.v.shelf[0].hostNote = 1;
 			expect(api.victim.v.shelf[0].hostNote).toBe(1);
