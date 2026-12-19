@@ -1662,9 +1662,12 @@ function hasOwnMember(wrapper, prop) {
 	const internal = wrapper.____slothletInternal;
 	// The folder's entry names only stand in for members that are not composed yet: once the wrapper
 	// has loaded, its own members are the truth, so a member removed later stops counting (#571 review).
+	// A removed node holds none either (#1539): the scan stands in for a load that can never happen, and
+	// no invalidated wrapper holds a member, as eager's removed node does not.
 	if (
 		internal.mode === "lazy" &&
 		!internal.state.materialized &&
+		!internal.invalid &&
 		(internal.memberNames ? SetMethods.has(internal.memberNames, prop) : false)
 	)
 		return true;

@@ -1011,7 +1011,18 @@ export function WaitingLayer(Base) {
 						if (!entry) return null;
 						folders = entry.folders;
 					}
-					if (propChain.length === 0) return { names: internal.memberNames, sole: internal.soleEntry, self: internal.selfFile, folders };
+					// A removed node's own scan answers nothing (#1539): it stands in for a load that can never
+					// happen, and no invalidated wrapper holds a member, as eager's removed node — its impl gone
+					// — lists and holds none. The entries under it keep standing: the children of a removed node
+					// are not invalidated, and eager's retained-impl children keep listing their members.
+					if (propChain.length === 0) {
+						return {
+							names: internal.invalid ? null : internal.memberNames,
+							sole: internal.soleEntry,
+							self: internal.selfFile,
+							folders
+						};
+					}
 					return MapMethods.get(folders, propChain[propChain.length - 1]) ?? null;
 				};
 				// A definition completed the way defineProperty completes one (#1249 review): the fields it

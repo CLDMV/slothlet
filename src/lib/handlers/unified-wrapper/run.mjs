@@ -5021,8 +5021,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				real !== null &&
 				real !== undefined &&
 				(isLazyStandIn(unwrapSelfView(real)) || unloadedLazyNode(real))
-			)
-				return standInThen;
+			) {
+				// A node a remove() invalidated never loads: ___materialize returns at once for an invalid wrapper, so the
+				// load the `then` promises never settles it, and the view the re-read hands back wraps the same node —
+				// awaiting reads its `then` again, and again, until the heap is gone (#1539). The `then` answers as the
+				// removed node does, as eager's materialized node answers it.
+				const standInWrapper = resolveWrapper(unwrapSelfView(real));
+				if (standInWrapper === null || standInWrapper.____slothletInternal.invalid !== true) return standInThen;
+			}
 			if (arrayView) {
 				const copy = arrayCopy();
 				if (copyAnswers(copy, prop)) {
