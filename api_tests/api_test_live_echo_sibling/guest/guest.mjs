@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:29:34-08:00 (1797719374)
+ *	@Last modified time: 2026-12-19T15:23:47-08:00 (1797722627)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,12 +24,36 @@ const attempt = (fn) => {
 	}
 };
 
-/** Reads the box module's default export as this module: its echo, its `store` directly and through the echo. */
-export function probe() {
-	const box = self.box;
+/**
+ * Reads a module's default export as this module: its echo from a getter and from a method, its `store` directly and
+ * through the echo.
+ * @param {string} [name] - The module: `box` (beside a named export) or `alone` (the default alone in its file).
+ * @returns {object} The answers.
+ */
+export function probe(name = "box") {
+	const box = self[name];
 	return {
 		me: box.me === box,
+		self: attempt(() => box.self() === box),
 		store: attempt(() => box.store),
 		throughThis: attempt(() => box.me.store)
+	};
+}
+
+/**
+ * Reads a twin box (`lay` beside a named export, `nolay` alone in its file) as this module: what each member that
+ * returns `this` answers, whether it is the node, and what a second instance's private field reads.
+ * @param {string} which - `lay` or `nolay`.
+ * @returns {object} The answers.
+ */
+export function twin(which) {
+	const b = self[which].box;
+	return {
+		me: attempt(() => b.me === b),
+		self: attempt(() => b.self() === b),
+		inherited: attempt(() => b.inherited() === b),
+		ownFn: attempt(() => b.ownFn() === b),
+		secret: attempt(() => b.self().secret()),
+		sib: attempt(() => b.sib().secret())
 	};
 }
