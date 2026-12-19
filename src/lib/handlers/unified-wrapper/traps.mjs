@@ -69,6 +69,7 @@ import {
 	StringMethods,
 	Symbol,
 	TypeError,
+	WeakMap,
 	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods,
@@ -1556,6 +1557,9 @@ function adoptDefinedAccessor(wrapper, descriptor) {
 	return result;
 }
 
+// The function each closed callable shell last took its `length` and `name` from, so a reload that swaps it is noticed (#1634).
+const CLOSED_SHELL_IMPL = new WeakMap();
+
 /**
  * The getters a node holding a class instance keeps for a member written through it, which only read the member off the
  * instance (see the set trap): the member is the instance's, and is described as the instance holds it (#971).
@@ -2275,6 +2279,36 @@ export function TrapsLayer(Base) {
 						!wrapper.___symbolOnImpl(prop)
 					)
 						return undefined;
+					// A closed function node's own `length` and `name` are read from the shell that holds them, as a sealed or frozen
+					// one already is: a definition of either lands there and reads back (#1634).
+					if (
+						(prop === "length" || prop === "name") &&
+						!memberShadowsWrapperProp &&
+						typeof target === "function" &&
+						!Reflect.isExtensible(target)
+					) {
+						let closedKey = Reflect.getOwnPropertyDescriptor(target, prop);
+						// A node closed with preventExtensions holds them configurable: a reload that swapped the function since
+						// the node was closed refreshes them from the new one, as a seal or freeze cannot (#1634).
+						if (
+							closedKey !== undefined &&
+							closedKey.configurable === true &&
+							"value" in closedKey &&
+							WeakMapMethods.get(CLOSED_SHELL_IMPL, target) !== wrapperInternal.impl
+						) {
+							WeakMapMethods.set(CLOSED_SHELL_IMPL, target, wrapperInternal.impl);
+							const keysToRefresh = ["length", "name"];
+							for (let at = 0; at < keysToRefresh.length; at++) {
+								const key = keysToRefresh[at];
+								const held = Reflect.getOwnPropertyDescriptor(target, key);
+								if (held !== undefined && held.configurable === true && "value" in held && held.writable === false) {
+									Reflect.defineProperty(target, key, { __proto__: null, ...held, value: shellValue(wrapper, key) });
+								}
+							}
+							closedKey = Reflect.getOwnPropertyDescriptor(target, prop);
+						}
+						if (closedKey !== undefined && "value" in closedKey) return closedKey.value;
+					}
 					if (prop === "length" && !memberShadowsWrapperProp) {
 						// Return actual function length from impl
 						const impl = wrapperInternal.impl;
@@ -4330,6 +4364,12 @@ export function TrapsLayer(Base) {
 					// A member fixed read-only on a frozen shell takes no write, as on a frozen object: refused before the node's
 					// own state changes, so a read of it still answers what the shell holds (#667).
 					if (!Arrays.isArray(target) && isFixedReadOnly(target, prop)) return false;
+					// A closed function node holds its own `length` and `name` read-only yet configurable, so a write is refused
+					// as the function refuses it, before the node's own state changes (#1634).
+					if (typeof target === "function" && !Reflect.isExtensible(target)) {
+						const held = Reflect.getOwnPropertyDescriptor(target, prop);
+						if (held !== undefined && "value" in held && held.writable === false) return false;
+					}
 					// A callable `then` would make the node awaitable (#571), so assigning one is refused; a `then`
 					// holding data is an ordinary member and reads back.
 					if (prop === "then" && isAwaitableThen({ value })) {
@@ -5112,6 +5152,14 @@ export function TrapsLayer(Base) {
 							// a writable one is not pinned, and reads keep going through the node. An accessor the module's
 							// array holds stays an accessor that reads and writes through the node.
 							// So does an accessor of a module's own object the node fronts, as freezing the object keeps it one (#757).
+							// A function node's own `length`, `name` and `prototype` keep the attributes a function holds them with when it is
+							// closed: the first two stay read-only and configurable, `prototype` stays writable
+							// (a class node's documented shape) and is not configurable (#1634).
+							const functionOwnKey =
+								typeof target === "function" &&
+								(key === "length" || key === "name" || key === "prototype") &&
+								"value" in descriptor &&
+								!hasOwnMember(wrapper, key);
 							const isArrayAccessor = (Arrays.isArray(target) || frontsModuleObject) && !("value" in descriptor);
 							// Any other node's accessor, one a module exported or one defined on the node, stays the accessor it is, as
 							// closing an object keeps its getters and setters (#970): the halves the node describes, which run as the
@@ -5150,13 +5198,14 @@ export function TrapsLayer(Base) {
 									: {
 											__proto__: null,
 											value: shellValue(wrapper, key),
-											writable: Arrays.isArray(target) ? descriptor.writable !== false : true,
+											writable: Arrays.isArray(target) || (functionOwnKey && key !== "prototype") ? descriptor.writable !== false : true,
 											enumerable: descriptor.enumerable,
-											configurable: true
+											configurable: !(functionOwnKey && key === "prototype")
 										}
 							);
 						}
 					}
+					if (typeof target === "function") WeakMapMethods.set(CLOSED_SHELL_IMPL, target, wrapper.____slothletInternal.impl);
 					return Reflect.preventExtensions(target);
 				};
 
