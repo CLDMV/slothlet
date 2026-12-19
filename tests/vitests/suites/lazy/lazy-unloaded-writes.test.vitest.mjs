@@ -738,12 +738,22 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 					// api as it is by then: below a node `a` that loaded, through a stand-in for `a.deep`.
 					api.relay.a.w.obj.s = 1;
 					let held;
-					globalThis[RELAY] = () => (held = api.relay.a.deep.t.getterOnly);
+					let replayed;
+					const replay = new Promise((resolve) => {
+						replayed = resolve;
+					});
+					globalThis[RELAY] = () => {
+						held = api.relay.a.deep.t.getterOnly;
+						replayed();
+						return held;
+					};
 					if (reloadPath) await api.slothlet.api.reload(reloadPath);
 					delete globalThis[GATE];
 					open();
 					await api.relay.a;
-					await new Promise((resolve) => setTimeout(resolve, 50));
+					// The setter has made its write through `held` once the replay has called the hook: the hook
+					// returns the node and the setter writes to it in the same call, before this await resumes.
+					await replay;
 					delete globalThis[RELAY];
 					expect(await settled(held)).toBe("LAZY_WRITE_REFUSED");
 				}
