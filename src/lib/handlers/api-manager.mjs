@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:34:54-08:00 (1797629694)
+ *	@Last modified time: 2026-12-18T22:55:04-08:00 (1797663304)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -322,7 +322,7 @@ export class ApiManager extends ComponentBase {
 			// #3: overriding moduleID → the first module's exclusive child wrappers a cross-module
 			// `replace` shadowed off the live surface, kept so removing the overrider restores its FULL mount.
 			replaceShadows: new Map(),
-			// moduleID → the nodes its mount marked `mountedOver`, so removing the module clears the mark.
+			// apiPath → node → the modules whose mount marked it `mountedOver`, so the mark clears once none of them owns that path.
 			mountedOver: new Map()
 		};
 		/**
@@ -2195,16 +2195,22 @@ export class ApiManager extends ComponentBase {
 		}
 
 		// A node a module's own Proxy answered for, once a mount lands on it, is the mount's too: it is listed whatever the Proxy lists.
-		// The mark lasts as long as the module that set it is mounted: removing the module clears it (see #clearMountedOver).
+		// The mark lasts as long as a module that mounted on the node still owns its path: removals clear it (see #clearMountedOver).
 		// A reload goes through here too, under the same module, so it keeps the mark.
 		existingWrapper.____slothletInternal.mountedOver = true;
-		if (typeof moduleID === "string") {
-			let marked = MapMethods.get(this.state.mountedOver, moduleID);
-			if (marked === undefined) {
-				marked = new Set();
-				MapMethods.set(this.state.mountedOver, moduleID, marked);
+		const markedPath = existingWrapper.____slothletInternal.apiPath;
+		if (typeof moduleID === "string" && typeof markedPath === "string") {
+			let atPath = MapMethods.get(this.state.mountedOver, markedPath);
+			if (atPath === undefined) {
+				atPath = new Map();
+				MapMethods.set(this.state.mountedOver, markedPath, atPath);
 			}
-			SetMethods.add(marked, existingWrapper);
+			let markers = MapMethods.get(atPath, existingWrapper);
+			if (markers === undefined) {
+				markers = new Set();
+				MapMethods.set(atPath, existingWrapper, markers);
+			}
+			SetMethods.add(markers, moduleID);
 		}
 		// Merge child wrappers from next to existing based on collision mode
 		// IMPORTANT: _childCache should contain PROXIES (from ___createProxy()), not raw wrappers
@@ -5506,18 +5512,26 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Clear the `mountedOver` mark of every node whose marking module no longer owns a path on the api.
+	 * Clear the `mountedOver` mark of every node whose path none of the modules that mounted on it owns any more.
 	 * @returns {void}
 	 * @private
 	 */
 	#clearMountedOver() {
 		const ownership = this.slothlet?.handlers?.ownership;
 		if (!ownership) return;
-		for (const ofEntry of mapEntries(this.state.mountedOver)) {
-			if (ownership.getModulePaths(ofEntry[0]).length > 0) continue;
-			for (let ofIndex = 0, ofList = setToArray(ofEntry[1]); ofIndex < ofList.length; ofIndex++)
-				ofList[ofIndex].____slothletInternal.mountedOver = false;
-			MapMethods.delete(this.state.mountedOver, ofEntry[0]);
+		for (let pathIndex = 0, pathList = mapEntriesToArray(this.state.mountedOver); pathIndex < pathList.length; pathIndex++) {
+			const ofPath = pathList[pathIndex];
+			const owners = ownership.getPathOwnership(ofPath[0]);
+			for (let nodeIndex = 0, nodeList = mapEntriesToArray(ofPath[1]); nodeIndex < nodeList.length; nodeIndex++) {
+				const ofNode = nodeList[nodeIndex];
+				let held = false;
+				for (let ofIndex = 0, ofList = setToArray(ofNode[1]); ofIndex < ofList.length; ofIndex++)
+					if (owners !== null && SetMethods.has(owners, ofList[ofIndex])) held = true;
+				if (held) continue;
+				ofNode[0].____slothletInternal.mountedOver = false;
+				MapMethods.delete(ofPath[1], ofNode[0]);
+			}
+			if (mapEntriesToArray(ofPath[1]).length === 0) MapMethods.delete(this.state.mountedOver, ofPath[0]);
 		}
 	}
 
