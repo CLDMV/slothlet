@@ -17,9 +17,13 @@
  * @fileoverview The module that reads the denied members and asks for their descriptors through `self`. Every read
  * awaits the whole chain with no load before it, so each one is the first touch of its folder; every descriptor is
  * asked once the folder has loaded. Each probe reports what it gave or the code it was refused with, and no probe
- * reads a member the rules do not deny.
+ * reads a member the rules do not deny. Beside the reads and the descriptors, the probes read the module's Proxy's
+ * four denied routes — the awaited read, the descriptor's value reached into, and the container as JSON.stringify
+ * and util.inspect show it — on the Proxy and on the plain folder alike, and the Proxy's trap log around a denied
+ * read of it.
  * @module api_tests/api_test_1494_lazy_deny_read/reader/reader
  */
+import util from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
 
 /**
@@ -195,3 +199,101 @@ export const describeAll = async () => ({
 			)
 	)
 });
+
+/**
+ * The secret text the module's proxy holds, which no denied route may show.
+ * @type {string}
+ */
+const SECRET = "PX-SECRET";
+
+/**
+ * Whether a text outcome of a probe shows the secret: `true` or `false` when it gave a text, the code it was refused
+ * with when it did not.
+ * @param {{value?: unknown, error?: string}} outcome - The probe's outcome.
+ * @returns {{text?: boolean, error?: string}} Whether the secret shows.
+ */
+const shownIn = (outcome) => (outcome.value === undefined ? { error: outcome.error } : { text: String(outcome.value).includes(SECRET) });
+
+/**
+ * The four routes a denied member can leak through, on one container: the awaited read of it, its descriptor's value
+ * reached into, and the container as JSON.stringify and util.inspect show it. Each route reports what it gave, the
+ * code it was refused with, or whether the secret shows in its text.
+ * @param {string} name - The container's member on `self`.
+ * @param {Function} read - The awaited read of the denied member.
+ * @param {Function} describe - The descriptor probe for the member (see describeReach).
+ * @returns {Promise<{read: {value?: unknown, error?: string}, describe: string, stringify: {text?: boolean, error?: string}, inspect: {text?: boolean, error?: string}}>} The outcomes.
+ */
+const deniedRoutes = async (name, read, describe) => ({
+	read: await attemptAwait(read),
+	describe: await probed(() => self[name], describe),
+	stringify: shownIn(attempt(() => JSON.stringify(self[name]))),
+	inspect: shownIn(attempt(() => util.inspect(self[name])))
+});
+
+/**
+ * The four routes for the module's own Proxy and the two members the rules deny it, once the folder has loaded.
+ * @returns {Promise<{str: object, box: object}>} The outcomes per member.
+ */
+export const deniedProxyRoutes = async () => ({
+	str: await deniedRoutes(
+		"pxy",
+		async () => self.pxy.str,
+		() =>
+			describeReach(
+				() => self.pxy,
+				"str",
+				(value) => value
+			)
+	),
+	box: await deniedRoutes(
+		"pxy",
+		async () => self.pxy.box.s,
+		() =>
+			describeReach(
+				() => self.pxy,
+				"box",
+				(value) => value.s
+			)
+	)
+});
+
+/**
+ * The four routes for the plain-folder twin of the Proxy's members and the two members the rules deny it, once the
+ * folder has loaded.
+ * @returns {Promise<{str: object, box: object}>} The outcomes per member.
+ */
+export const deniedFolderRoutes = async () => ({
+	str: await deniedRoutes(
+		"ns",
+		async () => self.ns.str,
+		() =>
+			describeReach(
+				() => self.ns,
+				"str",
+				(value) => value
+			)
+	),
+	box: await deniedRoutes(
+		"ns",
+		async () => self.ns.box.s,
+		() =>
+			describeReach(
+				() => self.ns,
+				"box",
+				(value) => value.s
+			)
+	)
+});
+
+/**
+ * The Proxy's trap log around a denied read of it: the log cleared, then the read, then the log as it then reads —
+ * an entry per `get` and `getOwnPropertyDescriptor` trap the Proxy ran since the clearing.
+ * @returns {Promise<{read: {value?: unknown, error?: string}, log: string[]}>} The read's outcome and the log.
+ */
+export const pxyDeniedTrapLog = async () => {
+	await attemptAwait(async () => self.pxy.log);
+	attempt(() => self.pxy.log.splice(0));
+	const read = await attemptAwait(async () => self.pxy.str);
+	const log = attempt(() => Array.from(self.pxy.log));
+	return { read, log: log.value ?? `refused:${log.error}` };
+};
