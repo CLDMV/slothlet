@@ -19,10 +19,10 @@
  *
  * With `permissions: { mode: "on", policy: "deny" }` and no rules, writing an existing member of another module's node
  * is refused with `PERMISSION_DENIED`. Creating a member that is not there yet on another module's node, or at the api
- * root from a module other than the root module, is refused the same way, and nothing changes. A module still creates
- * freely in its own subtree, and the root module, which owns the api root, creates root members. The owner grant
- * reaches no further: it covers creating only under the writer's own paths. An allow rule for the writer at the path
- * lets the create through.
+ * root from a module mounted at the root itself, is refused the same way; a module mounted below the root is refused by
+ * ownership first (`LOOSE_SET_NOT_OWNED`). Nothing changes. A module still creates freely in its own subtree, and the
+ * root module, which owns the api root, creates root members. The owner grant reaches no further: it covers creating
+ * only under the writer's own paths. An allow rule for the writer at the path lets the create through.
  *
  * Modules mounted at one point share it. Two modules whose files merge into one node each create on that node, and a
  * module mounted at several points creates on each of them, while a module mounted elsewhere is still refused there.
@@ -30,8 +30,7 @@
  * Fixture: `api_tests/api_test_1552_new_member` — the root module is `api/` (`act.mjs` → `self.act.*`), and the host
  * mounts `other/` at `data` (`box.mjs` → `self.data.box`, holding `a`; `writer.mjs` → `self.data.writer.*`). For the
  * shared mounts, `merged/a/` and `merged/b/` each ship a `store.mjs` (`makeA`, `makeB`; `merged/a/writer.mjs` creates on
- * `m.store` from outside it), and `twice/maker.mjs`
- * creates on the node at a dotted path of `self`.
+ * `m.store` from outside it), and `twice/maker.mjs` creates on the node at a dotted path of `self`.
  */
 import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
