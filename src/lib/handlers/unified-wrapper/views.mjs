@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T03:04:53-08:00 (1797419093)
+ *	@Last modified time: 2026-12-16T05:04:35-08:00 (1797426275)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -188,6 +188,10 @@ let runtime_unwrapClassInstance,
 	rulesShared,
 	hostRunDefiner,
 	isIntrinsic,
+	standInNode,
+	readGateDecision,
+	inspectHookReceiver,
+	inspectOwnHook,
 	FRAMEWORK_VIEW_TARGETS,
 	COMMON_READERS,
 	TYPED_ARRAY_READERS,
@@ -460,14 +464,22 @@ function hostFlowRunsModuleCode(slothlet, hostFlowInstanceID) {
  * out that the host calls, or a callback of its own given the flow's async context) is the module's, as a `self`
  * read in the flow is (see {@link selfReadAsDefiner}): it is held to the view's reader, never to the host.
  *
+ * A job of the engine's that no call accounts for (a then getter the engine runs while it resolves one, #1455) has
+ * no standing of its own either, whatever its answer names: the async runtime's ambient for such a job names no
+ * module, so its writes are held to the reader.
+ *
  * @param {object} slothlet - Instance the node belongs to.
+ * @param {object} [identity] - The caller identity, when the caller has one in hand and this test need not read it
+ *   again (as `contextManager.getCallerIdentity(instanceID)` answers it).
  * @returns {boolean} Whether the write stands on the code running now.
  * @private
  */
-function selfWriteHasStanding(slothlet) {
-	const contextManager = slothlet.contextManager;
-	const identity = contextManager?.getCallerIdentity?.(slothlet.instanceID);
+function selfWriteHasStanding(slothlet, identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)) {
+	// A job of the engine's that no call accounts for answers with a wrapper (its definer), which would read as a
+	// module executing: held apart first (#1455).
+	if (identity?.record?.orphanJob) return false;
 	if (identity?.currentWrapper || identity?.unresolved) return true;
+	const contextManager = slothlet.contextManager;
 	const store = contextManager?.tryGetContext?.(slothlet.instanceID);
 	// A run's store put back for work the run left behind (see `reopenFlowStore` in context-live) is no flow the host
 	// has open: the work keeps the run's context, never its standing.
@@ -2485,17 +2497,27 @@ function selfRootWriter(slothlet, reader, parts) {
 		if (identity?.unresolved) {
 			throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 		}
-		if (identity?.currentWrapper) return identity.currentWrapper;
+		// A change a job of the engine's makes, which no call accounts for (a then getter run while one resolves,
+		// #1455): no standing of its own, as the async runtime's ambient for the job names no module — recorded as the
+		// reader's, not as the definer its answer names.
+		if (identity?.currentWrapper && !identity.record?.orphanJob) return identity.currentWrapper;
 		// The readers' own checks first: each answers as standing would, without the frame read standing may make.
-		if (reader === HOST_READER || reader === UNATTRIBUTED_READER || reader === SEALED_SHELL_READER || selfWriteHasStanding(slothlet))
+		if (
+			reader === HOST_READER ||
+			reader === UNATTRIBUTED_READER ||
+			reader === SEALED_SHELL_READER ||
+			selfWriteHasStanding(slothlet, identity)
+		)
 			return null;
 		return reader;
 	}
 	if (identity?.unresolved) {
 		throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 	}
-	if (identity?.currentWrapper) return identity.currentWrapper;
-	if (reader === HOST_READER || reader === SEALED_SHELL_READER || selfWriteHasStanding(slothlet)) return null;
+	// A change a job of the engine's makes, which no call accounts for (a then getter run while one resolves, #1455):
+	// no standing of its own, as the async runtime's ambient for the job names no module — held to the reader instead.
+	if (identity?.currentWrapper && !identity.record?.orphanJob) return identity.currentWrapper;
+	if (reader === HOST_READER || reader === SEALED_SHELL_READER || selfWriteHasStanding(slothlet, identity)) return null;
 	if (reader !== UNATTRIBUTED_READER && slothlet.handlers.apiManager.mayWrite(parts, reader)) return reader;
 	throw new slothlet.SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 }
@@ -3410,15 +3432,60 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	let view = null;
 	// `util.inspect` describes a proxy by its target, without its traps: the shadow describes what the reader can
 	// read of the child instead, member by member through the view, leaving out what it may not read.
-	const shown = () => {
+	const shown = (bare = false) => {
+		// A stand-in kept from before its folder loaded shows the node it stands for once that node has loaded
+		// (#1400): its reads answer the node at its path, and so does its print — its own impl stays empty until
+		// it is retired, and the print of that would be the empty shell.
+		let shownChild = child;
+		let shownInner = inner;
+		{
+			const chain = WeakMapMethods.get(WAITING_CHAINS, child);
+			const standIn = inner?.____slothletInternal;
+			if (chain !== undefined && standIn.impl === null && standIn.mode === "lazy" && !standIn.state.materialized) {
+				const node = standInNode(inner, chain);
+				const atInner = node === null || node === undefined ? null : resolveWrapper(node);
+				const atImpl = atInner?.____slothletInternal.impl;
+				if (atInner !== null && atImpl !== null && atImpl !== undefined) {
+					shownChild = node;
+					shownInner = atInner;
+				}
+			}
+		}
+		// One member of the members object, read through the view: an accessor is shown as one, read through the
+		// view only when inspect is asked to read getters; a hidden member stays hidden, shown only when inspect is
+		// asked for those; a member the reader may not read is left out.
+		let memberRefused = false;
+		const shownMember = (target, key) => {
+			try {
+				let descriptor = Reflect.getOwnPropertyDescriptor(view, key);
+				if (!descriptor) {
+					// A member the view reads but does not describe (a lazy node's prototype accessors keep to the impl,
+					// which the view does not mirror as descriptors) is shown as the read hands it, under the same gate.
+					const read = view[key];
+					if (read === undefined) return;
+					Reflect.defineProperty(target, key, { __proto__: null, value: read, writable: true, enumerable: true, configurable: true });
+					return;
+				}
+				const member =
+					"value" in descriptor
+						? { __proto__: null, value: view[key], writable: true }
+						: { get: descriptor.get && (() => view[key]), set: descriptor.set && ((next) => (view[key] = next)) };
+				Reflect.defineProperty(target, key, { __proto__: null, ...member, enumerable: descriptor.enumerable, configurable: true });
+			} catch (error) {
+				if (error?.code !== "PERMISSION_DENIED") throw error;
+				// A member the reader may not read is left out; that one of the value's members was refused is kept,
+				// so a built-in's print answers through the members rather than the value itself (#1400).
+				memberRefused = true;
+			}
+		};
 		// A function is shown by the name the module gave it, not the name of the api path it sits at.
-		const impl = inner.____slothletInternal.impl;
+		const impl = shownInner.____slothletInternal.impl;
 		// An instance of a class keeps its class's prototype, so it shows as one; any other object shows as plain.
 		const proto = impl !== null && typeof impl === "object" ? Reflect.getPrototypeOf(impl) : null;
-		const out = Arrays.isArray(child)
+		const out = Arrays.isArray(shownChild)
 			? []
-			: typeof child === "function"
-				? namedFunction(typeof impl === "function" ? impl : child)
+			: typeof shownChild === "function"
+				? namedFunction(typeof impl === "function" ? impl : shownChild)
 				: proto !== null && proto !== Objects.prototype
 					? Objects.create(proto)
 					: {};
@@ -3437,28 +3504,183 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				if (error?.code !== "PERMISSION_DENIED") throw error;
 			}
 		}
-		for (let k = 0, childKeys = asKept(() => Reflect.ownKeys(child)); k < childKeys.length; k++) {
+		for (let k = 0, childKeys = asKept(() => Reflect.ownKeys(shownChild)); k < childKeys.length; k++) {
 			const key = childKeys[k];
 			// A symbol member of the value's own is shown, as `util.inspect` shows one (#1166); any other symbol —
 			// the view's own inspect hook among them — is no member and stays out, and so do a function's own
 			// `name`, `length` and `prototype`, which the stand-in has of its own.
-			if (typeof key === "symbol" && (key === util.inspect.custom || !inner.___hasOwnSymbolMember(key))) continue;
-			if (typeof child === "function" && SetMethods.has(FUNCTION_OWN_KEYS, key)) continue;
+			if (typeof key === "symbol" && (key === util.inspect.custom || !shownInner.___hasOwnSymbolMember(key))) continue;
+			if (typeof shownChild === "function" && SetMethods.has(FUNCTION_OWN_KEYS, key)) continue;
 			if (key === util.inspect.custom || (Arrays.isArray(child) && key === "length")) continue;
-			try {
-				const descriptor = Reflect.getOwnPropertyDescriptor(view, key);
-				if (!descriptor) continue;
-				// An accessor is shown as one, read through the view only when inspect is asked to read getters; a hidden
-				// member stays hidden, shown only when inspect is asked for those.
-				const member =
-					"value" in descriptor
-						? { __proto__: null, value: view[key], writable: true }
-						: { get: descriptor.get && (() => view[key]), set: descriptor.set && ((next) => (view[key] = next)) };
-				Reflect.defineProperty(out, key, { __proto__: null, ...member, enumerable: descriptor.enumerable, configurable: true });
-			} catch (error) {
-				if (error?.code !== "PERMISSION_DENIED") throw error;
+			shownMember(out, key);
+		}
+		// A built-in keeps its state in prototype accessors (`URL`'s `href`, `origin`, …), which plain JS prints —
+		// the members the reader may read are the prototype's own enumerable ones beside the value's own (#1401).
+		// A class's methods are not enumerable, so a plain class still shows only what it holds of its own.
+		// The prototype the members walk reads is the value's, not the handed child's: a lazy node's view hands a
+		// shell the wrapper owns (a null-prototype object with nothing of its own), whose prototype says nothing
+		// about the value — the impl's prototype is where a built-in's accessors live (#1401).
+		// For a value of the engine's own — a kind the engine brands, or one whose prototype is the realm's — the
+		// walk holds the accessors it may read as the values they answer, as plain JS's print of the built-in shows
+		// them, and holds none of the prototype's methods, which that print does not show (#1400).
+		const childProto = proto;
+		// A value with the realm's prototype anywhere in its chain is one (a subclass of `URL` is), and its accessors
+		// are the ones on the realm's prototypes up that chain, where the subclass's own prototype holds none of them.
+		let engineChain = false;
+		for (let link = childProto; !engineChain && link !== null && link !== Objects.prototype; link = Reflect.getPrototypeOf(link))
+			engineChain = isIntrinsic(link);
+		const engineValue = impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && (dataKind(impl) !== null || engineChain);
+		for (let link = childProto; link !== null && link !== Objects.prototype; link = Reflect.getPrototypeOf(link)) {
+			// A plain class shows what its own prototype holds, as before; an engine value reads the accessors up the
+			// chain, where the engine's own prototype is, and none of the module's own classes' beyond the first.
+			if (!engineValue && link !== childProto) break;
+			if (engineValue && link !== childProto && !isIntrinsic(link)) continue;
+			for (let k = 0, protoKeys = Reflect.ownKeys(link); k < protoKeys.length; k++) {
+				const key = protoKeys[k];
+				const protoDescriptor = Objects.getOwnPropertyDescriptor(link, key);
+				if (typeof key === "symbol" || !protoDescriptor?.enumerable) continue;
+				if (hasOwn(out, key)) continue;
+				if (!engineValue) {
+					shownMember(out, key);
+					continue;
+				}
+				// A prototype method (`URL`'s `toString`, `toJSON`) is no member of what plain JS prints of the
+				// built-in, and an accessor is: it is held as the value it answers, read through the view, so the
+				// reader's rules gate it as a read (#1400).
+				if (!("get" in protoDescriptor || "set" in protoDescriptor)) continue;
+				try {
+					Reflect.defineProperty(out, key, { __proto__: null, value: view[key], writable: true, enumerable: true, configurable: true });
+				} catch (error) {
+					if (error?.code !== "PERMISSION_DENIED") throw error;
+					memberRefused = true;
+				}
 			}
 		}
+		// The members object takes the value's prototype, so it shows as the class it is — and with the prototype
+		// comes the value's own inspect hook, which Node would run on the members object (#1400): its receiver is
+		// not the value, so a hook reading private state throws (#1401), and a caller denied the member would be
+		// shown its text. The members object answers the hook itself: to a reader that may not read or call the
+		// node, the members its rules let it read; to one that may, the value's own answer — the hook run on the
+		// receiver plain JS gives it (#1400), or, for a built-in with none, Node's own formatting of the value, as
+		// plain JS prints it (#1401). The hook stands on a prototype of the members object's own, which the
+		// walk does not show, so it is no member of it and stays out of a showHidden listing. When the value's
+		// `Symbol.toStringTag` is answered by a getter — a class of the module's own — that prototype answers the
+		// tag with none: the getter is never run for the members' label, and the class shows by its constructor's
+		// name, which reads the same (#1400). A tag the value holds as a value is read as it is, which runs no
+		// code of anyone's.
+		// A node the closing closed prints wrapped (#1192): the members the outer proxy shows are walked bare, with
+		// no hook of their own. Node 25+ reads a proxy target's hook through its prototype chain, so a hook on the
+		// members would be run for the wrap and the print would lose the wrap the closing's print is (#1400 review)
+		// — and the walk below has already left out what the reader may not read, so the bare members are what the
+		// wrap shows.
+		// An engine value's accessors the walk left out (a member the reader may not read) must not answer through
+		// the prototype chain: the members object is no instance of the engine's class, so such an accessor throws
+		// when read, and Node's print probes a value's `href`, `protocol`, `auth` and `path` to tell a URL from other
+		// objects (Node 24.15 does, with no brand check). Each is answered here with nothing, on a layer under the
+		// members the print shows; a URL-shaped print is kept away by `auth` and `path` answering something other than
+		// `undefined`, so the members print as members.
+		if (engineValue) {
+			const accessorLayer = Objects.create(childProto);
+			for (let link = childProto; link !== null && link !== Objects.prototype; link = Reflect.getPrototypeOf(link)) {
+				if (link !== childProto && !isIntrinsic(link)) continue;
+				for (let k = 0, protoKeys = Reflect.ownKeys(link); k < protoKeys.length; k++) {
+					const key = protoKeys[k];
+					const protoDescriptor = Objects.getOwnPropertyDescriptor(link, key);
+					if (typeof key === "symbol" || !protoDescriptor?.enumerable || !("get" in protoDescriptor || "set" in protoDescriptor)) continue;
+					if (hasOwn(out, key) || hasOwn(accessorLayer, key)) continue;
+					Reflect.defineProperty(accessorLayer, key, {
+						__proto__: null,
+						value: undefined,
+						writable: true,
+						enumerable: false,
+						configurable: true
+					});
+				}
+			}
+			if (hasOwn(accessorLayer, "href") || hasOwn(out, "href")) {
+				for (let ofIndex = 0, ofList = ["auth", "path"]; ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					if (!hasOwn(out, key))
+						Reflect.defineProperty(accessorLayer, key, {
+							__proto__: null,
+							value: null,
+							writable: true,
+							enumerable: false,
+							configurable: true
+						});
+				}
+			}
+			Reflect.setPrototypeOf(out, accessorLayer);
+		}
+		if (bare) return out;
+		const hookProto = Objects.create(Reflect.getPrototypeOf(out));
+		{
+			let link = Reflect.getPrototypeOf(out);
+			while (link !== null && link !== Objects.prototype) {
+				const tag = Objects.getOwnPropertyDescriptor(link, Symbol.toStringTag);
+				if (tag !== undefined) {
+					if ("get" in tag || "set" in tag) {
+						Reflect.defineProperty(hookProto, Symbol.toStringTag, {
+							__proto__: null,
+							value: undefined,
+							writable: true,
+							enumerable: false,
+							configurable: true
+						});
+					}
+					break;
+				}
+				link = Reflect.getPrototypeOf(link);
+			}
+		}
+		// The engine's own values the built-in print serves: a kind the engine brands (`Map`, `Date`, …), or one
+		// whose prototype is the realm's (`URL`, `Headers`, …). A tag of the impl's never decides it — a module's
+		// own getter answers one, and reading it would run that getter for whoever is printed to (#1400).
+		// Whether the reader's rules let it read the node: the built-in print reads the value itself, so a reader
+		// refused the node is shown the members its rules let it read instead (#1400).
+		const nodeReadable = () =>
+			readGateDecision(shownInner, String(shownInner.____slothletInternal.apiPath ?? ""), {
+				currentWrapper: capturedCaller,
+				ceiling,
+				context: shownInner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null
+			}).allowed;
+		Reflect.defineProperty(hookProto, util.inspect.custom, {
+			__proto__: null,
+			value: function (depth, options, inspect = util.inspect) {
+				try {
+					return asKept(() => {
+						const hook = shownInner.___valueInspectHook();
+						if (hook !== null) {
+							// The value's own hook runs once, with the receiver the reader's hold of the value answers
+							// it with (#1400 #1401): the node for the file's whole value and for a plain object's
+							// members, whose members the node holds; the value itself for a class instance's own
+							// state and for the engine's own print, whose brand no node carries (see
+							// inspectHookReceiver). A reader that may not call the node is refused first, and one
+							// refused a member of a built-in is shown the members, since the built-in's own hook
+							// prints its state as it is (#1400).
+							enforceCodeMember(shownInner, hook, null);
+							if (engineValue && memberRefused) return out;
+							const receiver = inspectHookReceiver(shownInner, hook);
+							return shownInner.___runAccessor(() => inspectOwnHook(shownInner, hook, receiver, arguments), undefined, [], true);
+						}
+						// A built-in of the engine's own prints as Node formats the value (#1401), as plain JS
+						// prints it, for a reader that may read it; any other value, or a reader refused the node or a
+						// member of it, is shown member by member, as the reader's rules let it read (#1400).
+						if (engineValue && nodeReadable() && !memberRefused) {
+							return inspect(impl, options);
+						}
+						return out;
+					});
+				} catch (error) {
+					if (error?.code !== "PERMISSION_DENIED") throw error;
+					return out;
+				}
+			},
+			writable: true,
+			enumerable: false,
+			configurable: true
+		});
+		Reflect.setPrototypeOf(out, hookProto);
 		return out;
 	};
 	Reflect.defineProperty(shadow, util.inspect.custom, {
@@ -3469,7 +3691,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		value: (depth, options, inspect = util.inspect) =>
 			Reflect.isExtensible(child)
 				? inspect(shown(), depth === undefined ? { ...options } : { ...options, depth })
-				: inspect(new NativeProxy(shown(), {}), depth === undefined ? { ...options } : { ...options, depth }),
+				: inspect(new NativeProxy(shown(true), {}), depth === undefined ? { ...options } : { ...options, depth }),
 		configurable: true
 	});
 	// What the view hands out for a member it read: terminal data read-gated against the reader, a child node as its
@@ -4095,6 +4317,7 @@ export function ViewsLayer(Base) {
 				Base.linkLayer(this, (methods, registered) => {
 					isRestartStale = methods.is.restartStale;
 					standInPath = methods.stand.inPath;
+					standInNode = methods.stand.inNode;
 					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					realClass = registered;
 					capturedViewSet = methods.captured.viewSet;
@@ -4147,6 +4370,9 @@ export function ViewsLayer(Base) {
 					endAccess = methods.rules.endAccess;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;
+					readGateDecision = methods.read.gateDecision;
+					inspectHookReceiver = methods.inspect.hookReceiver;
+					inspectOwnHook = methods.inspect.ownHook;
 					frameworkViewOf = methods.framework.viewOf;
 					readOnBehalf = methods.read.onBehalf;
 					readWithAccess = methods.read.withAccess;
