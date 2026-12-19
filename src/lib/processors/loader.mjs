@@ -79,7 +79,9 @@ import {
 	StringMethods,
 	URL,
 	URLMethods,
-	URLSearchParamsMethods
+	URLSearchParamsMethods,
+	WeakMap,
+	WeakMapMethods
 } from "#helpers/intrinsics";
 const {
 	installInstanceImportHooks,
@@ -95,6 +97,16 @@ const {
 	refuseLeafEdge
 } = instanceImportsInternals("lib/processors/loader");
 const { createModuleLoad } = framePlacementInternals("lib/processors/loader");
+
+/**
+ * The seals of the stamped CommonJS loads of each instance (see {@link Loader#loadCJSIsolated}), held so their scripts
+ * stay known for as long as the instance. A run's reload builds its copy with loaders of its own, and the next reload in
+ * the run drops that copy: held by the loader, the seal would go with it, and the code that copy's leaves handed out
+ * would no longer be recognised while the run still holds it.
+ * @type {WeakMap<object, Array<{stamp: string}>>}
+ * @private
+ */
+const RELOAD_SEALS = new WeakMap();
 
 /**
  * Whether a file or folder name is hidden from the api scan by default: it starts with `.` or `__`
@@ -625,13 +637,6 @@ export class Loader extends ComponentBase {
 	#loadingFiles = new Set();
 
 	/**
-	 * The seals of every CommonJS load (see {@link Loader#loadCJSIsolated}), held so their scripts stay known.
-	 * @type {Array<{stamp: string}>}
-	 * @private
-	 */
-	#reloadSeals = [];
-
-	/**
 	 * A file this loader is loading now, by its comparable path and the mount its URL names: what its top-level code
 	 * runs as while it first loads, before any node stands for it (S4: the file's module path).
 	 * @param {string} path - The file, in comparable form.
@@ -778,9 +783,13 @@ export class Loader extends ComponentBase {
 				}
 				// The load names its copy before its top level runs (see Loader#loadingFile).
 				// A stamped load seals the copy's script with the stamp, so its frames are told from an earlier copy's; the seal is
-				// held for as long as the loader, as the script it seals stays one of the copies the instance ran.
+				// held for as long as the instance, as the script it seals stays one of the copies the instance ran.
 				const seal = runSeal ?? (cacheBust ? { stamp: String(cacheBust) } : null);
-				if (seal !== null && seal !== runSeal) listPush(this.#reloadSeals, seal);
+				if (seal !== null && seal !== runSeal) {
+					let held = WeakMapMethods.get(RELOAD_SEALS, this.slothlet);
+					if (held === undefined) WeakMapMethods.set(RELOAD_SEALS, this.slothlet, (held = []));
+					listPush(held, seal);
+				}
 				if (entry) {
 					entry.url = url.pathToFileURL(filePath).href;
 					entry.seal = seal;
