@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T19:28:55-08:00 (1797650935)
+ *	@Last modified time: 2026-12-18T21:39:35-08:00 (1797658775)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -108,6 +108,22 @@ describe.each(CONFIGS)("a function a module exports is api structure with the op
 		expect(Object.isFrozen(api.data.handler)).toBe(true);
 		expect(await api.multi.helper()).toBe("helper");
 		expect(await api.data.handler()).toBe("handler");
+	});
+
+	it("a function member named like its file still closes: the member stands below the file's own path", async () => {
+		await load();
+		await api.multi;
+		expect(answer(() => Object.freeze(api.multi.multi))).toBe("ok");
+		expect(Object.isFrozen(api.multi.multi)).toBe(true);
+		expect(await api.multi.multi()).toBe("multi");
+	});
+
+	it.each(KINDS)("%s of a self-named file's own function is refused, and the node stays extensible and callable", async (kind) => {
+		await load();
+		await api.lib.solo;
+		expect(answer(() => Object[kind](api.lib.solo))).toBe(REFUSED);
+		expect(Object.isExtensible(api.lib.solo)).toBe(true);
+		expect(await api.lib.solo()).toBe("solo");
 	});
 
 	it("a function assigned to the api still closes", async () => {

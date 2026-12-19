@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T19:25:18-08:00 (1797650718)
+ *	@Last modified time: 2026-12-18T21:27:31-08:00 (1797658051)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,8 +24,20 @@
 import { SlothletError } from "#errors";
 import { t } from "#i18n";
 import { fileParts, util } from "#helpers/platform";
+import { sanitizePropertyName } from "#helpers/sanitize";
 import { isCompositionLayer, layerHeldKeys } from "#helpers/composition";
-import { ArrayMethods, Arrays, Objects, Reflect, String, StringMethods, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
+import {
+	ArrayMethods,
+	Arrays,
+	Objects,
+	Reflect,
+	String,
+	StringMethods,
+	WeakSet,
+	WeakSetMethods,
+	listPush,
+	splitText
+} from "#helpers/intrinsics";
 
 /**
  * The instances that may close api structure (the creation option `api.mutations.freeze`). One writer, {@link allowStructureClose},
@@ -145,6 +157,60 @@ function holdsOtherValues(wrapper, resolveWrapper) {
 }
 
 /**
+ * The api path the file itself stands at: its path under the folder it was scanned from, folder by folder, with the
+ * extension dropped and every name turned into the property name the api gives it. The folder comes as an absolute path
+ * the file sits under, or as the relative path a lazy materialization names it by. Null when the file cannot be placed
+ * under the folder, so the node's own file cannot be named.
+ * @param {string} file - The file's filesystem path (or URL).
+ * @param {string|null} sourceFolder - The folder the file was scanned from.
+ * @param {string} apiPath - The node's api path, which names the folder before the file when the folder is the file's own.
+ * @returns {string|null} The file's own api path, or null when it cannot be named.
+ * @internal
+ */
+function ownFilePath(file, sourceFolder, apiPath) {
+	if (typeof sourceFolder !== "string") return null;
+	const folder = StringMethods.replace(sourceFolder, /\\/g, "/");
+	const { name } = fileParts(file);
+	let relative = null;
+	let dir = "";
+	if (folder !== "" && StringMethods.startsWith(file, sourceFolder)) {
+		relative = StringMethods.replace(StringMethods.slice(file, sourceFolder.length), /^[\\/]/, "");
+	} else {
+		// A folder the scan named by the file's own folder (a lazy materialization's `lib`): the file's own path is the
+		// folder's name and the file's name under it. A deeper folder answers short, so the node's own file is not named
+		// and the node stays data, as it was.
+		dir = fileParts(sourceFolder).name;
+		if (dir !== "" && dir !== "." && StringMethods.endsWith(file, `/${dir}/${name}`)) relative = `${dir}/${name}`;
+	}
+	if (relative === null) return null;
+	const parts = splitText(StringMethods.replace(relative, /\\/g, "/"), "/");
+	if (parts.length === 0) return null;
+	const last = parts.length - 1;
+	const { ext } = fileParts(file);
+	parts[last] = ext === "" ? parts[last] : StringMethods.slice(parts[last], 0, parts[last].length - ext.length);
+	// The folder the scan named may be the file's own folder, so the relative is the file's name alone: the api path
+	// then names the folder before it, and the file's own path keeps that segment when the path's segment before the
+	// file's name is the folder's own name.
+	if (parts.length === 1 && dir === "") {
+		const pathParts = splitText(String(apiPath ?? ""), ".");
+		const folderName = fileParts(folder === "" ? file : sourceFolder).name;
+		if (pathParts.length > 1 && pathParts[pathParts.length - 2] === sanitizePropertyName(folderName)) {
+			const names = [];
+			listPush(names, sanitizePropertyName(folderName));
+			listPush(names, sanitizePropertyName(parts[0]));
+			return ArrayMethods.join(names, ".");
+		}
+	}
+	const names = [];
+	for (let index = 0; index < parts.length; index++) {
+		const name = sanitizePropertyName(parts[index]);
+		if (name === "") return null;
+		listPush(names, name);
+	}
+	return ArrayMethods.join(names, ".");
+}
+
+/**
  * Whether a node is api structure (a composed namespace, a node not loaded yet, or a function a module exports) rather
  * than data.
  * A function or class that is the node's only value is structure: the function a module exports is an api leaf, not
@@ -161,18 +227,24 @@ export function isStructureWrapper(wrapper, moduleObjectOf, isDataMemberNode, re
 	const impl = internal.impl;
 	if (internal.mode === "lazy" && !internal.state?.materialized) return true;
 	if (typeof impl === "function") {
-		// The node is the file's own value: its api path names the file (a self-named file, or a default export standing
-		// at its file's own path), or the file is the folder's only entry and composes as the folder (the composition
-		// the load's single-file branch builds, whose export is the folder's value). The function a module exports is an
-		// api leaf, not plain data: structure, as a folder is.
+		// The node is the file's own value — its api path names the file itself (a self-named file, or a default export
+		// standing at its file's own path), or the file is the folder's only entry and composes as the folder (the
+		// composition the load's single-file branch builds, whose export is the folder's value). The function a module
+		// exports is an api leaf, not plain data: structure, as a folder is. A function the file's exports hold as one
+		// member among others stands below the file's own path — data of that member, as it always was.
 		const file = internal.filePath;
+		const exportPath = internal.exportPath;
+		const head = Arrays.isArray(exportPath) ? exportPath[0] : null;
 		if (typeof file === "string") {
-			const { name, ext } = fileParts(file);
-			const base = ext === "" ? name : StringMethods.slice(name, 0, name.length - ext.length);
 			const path = String(internal.apiPath ?? "");
-			const segment = StringMethods.slice(path, StringMethods.lastIndexOf(path, ".") + 1);
-			if (segment === base) return true;
-			if (isCompositionLayer(impl) && layerHeldKeys(impl).length === 0 && internal.exportPath?.[0] === "default") return true;
+			const own = ownFilePath(file, internal.sourceFolder, path);
+			// The node's api path names the file itself — a member of the file's exports stands one or more segments
+			// below it, so its api path is never the file's own.
+			if (own !== null && path !== "" && path === own) {
+				const segment = StringMethods.slice(path, StringMethods.lastIndexOf(path, ".") + 1);
+				if (head === "default" || head === segment) return true;
+			}
+			if (isCompositionLayer(impl) && layerHeldKeys(impl).length === 0 && head === "default") return true;
 		}
 		// A folder that can also be called (a function default with named exports, other files or folders composed onto
 		// it) is composed of more than one value: structure. Everything else a function node stands for is data of that
