@@ -259,6 +259,10 @@ RUNNER FLAGS (forwarded to @cldmv/vitest-runner API):
   --file-pattern <regex>  Custom discovery regex
   --log-file <path>       Mirror output log path (quiet coverage mode)
 
+SHARDING (CI; the runner takes these two out of the Vitest arguments, use the = forms):
+  --shard=<k>/<n>        Run shard k of n and write its manifest (and coverage blobs) to --blobs-dir
+  --blobs-dir=<dir>      Folder for the shard's manifest and blobs
+
 VITEST FLAGS:
   Unknown flags are passed through to Vitest as-is.
 

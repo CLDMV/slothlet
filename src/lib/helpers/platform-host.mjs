@@ -46,7 +46,7 @@
  * `process.versions.node` is always truthy there, even in the `platform:"browser"` node-side suites.
  *
  * They are now genuinely covered+counted by a **vitest browser-mode** run (real headless Chromium,
- * Playwright provider — `.configs/vitest.browser.config.mjs`, `tests/browser/*.browser.test.mjs`).
+ * Playwright provider — `.configs/vitest.browser.config.mjs`, `tests/browser/*.browser.test.vitest.mjs`).
  * Because that run uses the SAME `@vitest/coverage-v8` provider over vite-transformed source as the
  * node run, the two `coverage-final.json` maps align and merge cleanly
  * (`tools/coverage/merge-browser-coverage.mjs`, wired as `npm run coverage:all`). An earlier merge was

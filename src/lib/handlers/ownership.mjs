@@ -19,6 +19,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
+import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
@@ -196,6 +197,19 @@ function readOwnData(value, key) {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * Whether `value` is, or is a node fronting, a Proxy the module made (not one of slothlet's own nodes).
+ * @param {*} value - A member the bookkeeping walk reached.
+ * @returns {boolean} True when the value's members are a user Proxy's to answer.
+ * @internal
+ */
+function frontsUserProxy(value) {
+	const wrapper = resolveWrapper(value);
+	let fronted = wrapper ? wrapper.____slothletInternal?.impl : value;
+	if (isCompositionLayer(fronted)) fronted = layerUnderlying(fronted);
+	return fronted !== null && typeof fronted === "object" && util.types.isProxy(fronted) && !resolveWrapper(fronted);
 }
 
 /**
@@ -1439,8 +1453,11 @@ export class OwnershipManager extends ComponentBase {
 			if (value !== undefined) {
 				this.#confirm(moduleID, childPath, value, claims);
 
-				// Recurse for objects (not functions with properties)
-				if (value !== null && typeof value === "object" && !Arrays.isArray(value)) {
+				// Recurse for objects (not functions with properties), but not into a node that fronts a module's own
+				// Proxy: its members are the Proxy's to answer, and they are read only when the program reads them, as in
+				// plain JavaScript. Walking them ran the Proxy's traps at load in eager mode only — a lazy node is never
+				// walked below — so what the module's own code saw differed by mode.
+				if (value !== null && typeof value === "object" && !Arrays.isArray(value) && !frontsUserProxy(value)) {
 					this.registerSubtree(value, moduleID, childPath, { collisionMode, visited });
 				}
 			}

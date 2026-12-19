@@ -19,7 +19,7 @@
  *
  * @description
  * The browser file is imported by its own name, since Node resolves `#helpers/platform` to the Node file. The vitest browser
- * run covers the stand-ins it hands out in a real browser (`tests/browser/platform.browser.test.mjs`).
+ * run covers the stand-ins it hands out in a real browser (`tests/browser/platform.browser.test.vitest.mjs`).
  *
  * @module tests/vitests/suites/helpers/platform-browser-variant
  */

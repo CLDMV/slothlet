@@ -29,7 +29,7 @@
  * and without it caller checks fail closed. The process is started in child
  * processes (`api_tests/api_test_permissions_strict/child.mjs`) with and without the flag; the vitest check runs here,
  * where the repository's config loads the plugin, and against stand-in probes for the plugin being absent. The browser
- * checks run in `tests/browser/permissions-baseline-*.browser.test.mjs`.
+ * checks run in `tests/browser/permissions-baseline-*.browser.test.vitest.mjs`.
  *
  * Rows changed by the ruling that removed `node-code-generation` from the baseline (2026-11-16): strict without the flag
  * starts (was: refused); under on without the flag nothing is warned (was: one warning for `node-code-generation`); the

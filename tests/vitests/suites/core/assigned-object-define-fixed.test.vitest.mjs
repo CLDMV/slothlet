@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/core/assigned-object-define-fixed.test.vitest.mjs
- *	@Date: 2026-12-14T03:00:00-08:00 (1797246000)
+ *	@Date: 2026-12-13T21:07:58-08:00 (1797224878)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T03:00:00-08:00 (1797246000)
+ *	@Last modified time: 2026-12-14T12:58:37-08:00 (1797281917)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -177,86 +177,92 @@ function shape() {
 
 const { runSteps } = await import(STEPS);
 
-describe.each(configs)("a definition that fixes a member, and a new member, of an object assigned below the root ($mode, $runtime)", ({ mode, runtime }) => {
-	let api;
+describe.each(configs)(
+	"a definition that fixes a member, and a new member, of an object assigned below the root ($mode, $runtime)",
+	({ mode, runtime }) => {
+		let api;
 
-	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
-	});
+		afterEach(async () => {
+			if (api?.shutdown) await api.shutdown();
+			api = null;
+		});
 
-	/**
-	 * Build the api, assign the shape at the depth, and keep the node for the module.
-	 * @param {string[]} parts - The path.
-	 * @param {string} permission - `"off"` or `"on"`.
-	 * @returns {Promise<void>}
-	 */
-	async function assigned(parts, permission) {
-		const options =
-			permission === "on"
-				? {
-						permissions: {
-							mode: "on",
-							policy: "allow",
-							rules: [
-								{ caller: "**", target: "capability:code", effect: "allow" },
-								{ caller: "ops.**", target: "ns.**:write", effect: "allow" }
-							]
+		/**
+		 * Build the api, assign the shape at the depth, and keep the node for the module.
+		 * @param {string[]} parts - The path.
+		 * @param {string} permission - `"off"` or `"on"`.
+		 * @returns {Promise<void>}
+		 */
+		async function assigned(parts, permission) {
+			const options =
+				permission === "on"
+					? {
+							permissions: {
+								mode: "on",
+								policy: "allow",
+								rules: [
+									{ caller: "**", target: "capability:code", effect: "allow" },
+									{ caller: "ops.**", target: "ns.**:write", effect: "allow" }
+								]
+							}
 						}
-					}
-				: {};
-		api = await slothlet({ base: BASE, mode, runtime, silent: true, ...options });
-		if (parts.length === 4) {
-			api.ns.file.late = {};
-			(await api.ns.file.late).mid = shape();
-		} else {
-			let at = api;
-			for (const part of parts.slice(0, -1)) at = at[part];
-			at[parts[parts.length - 1]] = shape();
+					: {};
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, ...options });
+			if (parts.length === 4) {
+				api.ns.file.late = {};
+				(await api.ns.file.late).mid = shape();
+			} else {
+				let at = api;
+				for (const part of parts.slice(0, -1)) at = at[part];
+				at[parts[parts.length - 1]] = shape();
+			}
+			await api.ops.keep("node", parts);
 		}
-		await api.ops.keep("node", parts);
-	}
 
-	/**
-	 * Run the steps through one route on the assigned object.
-	 * @param {string[]} parts - The path.
-	 * @param {string} route - `"api"`, `"self"` or `"kept"`.
-	 * @param {string} which - The steps.
-	 * @returns {Promise<object>} The answers.
-	 */
-	async function through(parts, route, which) {
-		if (route === "api") {
-			let at = api;
-			for (const part of parts) at = at[part];
-			return JSON.parse(JSON.stringify(runSteps(await at, which)));
+		/**
+		 * Run the steps through one route on the assigned object.
+		 * @param {string[]} parts - The path.
+		 * @param {string} route - `"api"`, `"self"` or `"kept"`.
+		 * @param {string} which - The steps.
+		 * @returns {Promise<object>} The answers.
+		 */
+		async function through(parts, route, which) {
+			if (route === "api") {
+				let at = api;
+				for (const part of parts) at = at[part];
+				return JSON.parse(JSON.stringify(runSteps(await at, which)));
+			}
+			return JSON.parse(JSON.stringify(await api.ops.steps("node", route, parts, which)));
 		}
-		return JSON.parse(JSON.stringify(await api.ops.steps("node", route, parts, which)));
-	}
 
-	describe.each(depths)("$name", ({ parts }) => {
-		describe.each(permissionModes)("permissions %s", (permission) => {
-			describe.each(routes)("through %s", (route) => {
-				// With the permission system on, a read-only, non-configurable member holding an object or a function is refused in one
-				// step (PERMISSION_MEMBER_FIXED_OBJECT), so that definition is held to the plain object's answer with it off only.
-				it.each(stepNames.filter((name) => name !== "fixedobject" || permission === "off"))("steps %s answer as the plain object's do", async (which) => {
-					await assigned(parts, permission);
-					const twin = JSON.parse(JSON.stringify(runSteps(shape(), which)));
-					expect(await through(parts, route, which)).toEqual(twin);
+		describe.each(depths)("$name", ({ parts }) => {
+			describe.each(permissionModes)("permissions %s", (permission) => {
+				describe.each(routes)("through %s", (route) => {
+					// With the permission system on, a read-only, non-configurable member holding an object or a function is refused in one
+					// step (PERMISSION_MEMBER_FIXED_OBJECT), so that definition is held to the plain object's answer with it off only.
+					it.each(stepNames.filter((name) => name !== "fixedobject" || permission === "off"))(
+						"steps %s answer as the plain object's do",
+						async (which) => {
+							await assigned(parts, permission);
+							const twin = JSON.parse(JSON.stringify(runSteps(shape(), which)));
+							expect(await through(parts, route, which)).toEqual(twin);
+						}
+					);
 				});
 			});
 		});
-	});
 
-	it("a new member defined with only a value stays described as the plain object has it after the folder reloads", async () => {
-		await assigned(["ns", "late"], "off");
-		const node = await api.ns.late;
-		Object.defineProperty(node, "n", { value: 1 });
-		const plain = shape();
-		Object.defineProperty(plain, "n", { value: 1 });
-		const before = { ...Object.getOwnPropertyDescriptor(node, "n") };
-		await api.slothlet.api.reload("ns");
-		const after = { ...Object.getOwnPropertyDescriptor(await api.ns.late, "n") };
-		expect(before).toEqual({ ...Object.getOwnPropertyDescriptor(plain, "n") });
-		expect(after).toEqual({ ...Object.getOwnPropertyDescriptor(plain, "n") });
-	});
-});
+		it("a new member defined with only a value stays described as the plain object has it after the folder reloads", async () => {
+			await assigned(["ns", "late"], "off");
+			const node = await api.ns.late;
+			Object.defineProperty(node, "n", { value: 1 });
+			const plain = shape();
+			Object.defineProperty(plain, "n", { value: 1 });
+			const before = { ...Object.getOwnPropertyDescriptor(node, "n") };
+			await api.slothlet.api.reload("ns");
+			const after = { ...Object.getOwnPropertyDescriptor(await api.ns.late, "n") };
+			expect(before).toEqual({ ...Object.getOwnPropertyDescriptor(plain, "n") });
+			expect(after).toEqual({ ...Object.getOwnPropertyDescriptor(plain, "n") });
+		});
+	}
+);

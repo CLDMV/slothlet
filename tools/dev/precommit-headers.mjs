@@ -71,6 +71,7 @@ const needFix = result.changes
 if (needFix.length > 0) {
 	console.error("Staged files with a missing or malformed header:");
 	for (const file of needFix) console.error(`  ${file}`);
+	console.error("Headers are maintained by npm run fix:headers, never hand-copied from another file.");
 	console.error("Run npm run fix:headers, then re-stage.");
 	process.exit(1);
 }

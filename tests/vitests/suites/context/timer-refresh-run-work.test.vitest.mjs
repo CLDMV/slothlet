@@ -78,7 +78,9 @@ describe.each([
 				}, 20);
 			});
 		});
-		await new Promise((resolve) => setTimeout(resolve, 60));
+		// The run's copy is released when the timer's callback returns, and the run is over then; one turn lets the callback's own
+		// return finish before the count is read.
+		await new Promise((resolve) => setImmediate(resolve));
 		expect(runCopyCounts().runs).toBe(before);
 	});
 });
