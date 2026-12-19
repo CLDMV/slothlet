@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T03:45:16-08:00 (1797680716)
+ *	@Last modified time: 2026-12-19T05:13:35-08:00 (1797686015)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -136,16 +136,61 @@ function isLeafValue(value) {
  * @private
  */
 function holdWeakly(entry, node, plain) {
-	const ref = new WeakRef(node);
+	holdByRef(entry, { ref: new WeakRef(node), plain });
+}
+
+/**
+ * How each entry {@link holdWeakly} changed holds its node: the weak reference and the plain value. An entry not here
+ * holds its value as a plain field.
+ * @type {WeakMap<object, {ref: WeakRef<object>, plain: *}>}
+ * @private
+ */
+const WEAK_HOLDS = new WeakMap();
+
+/**
+ * Make an entry's `value` answer through a weak hold (see {@link holdWeakly}); the hold is kept as it is, so the entry
+ * holds the node no more strongly than the entry the hold came from.
+ * @param {object} entry - The entry.
+ * @param {{ref: WeakRef<object>, plain: *}} hold - The weak reference to the node and the plain value it held.
+ * @returns {void}
+ * @private
+ */
+function holdByRef(entry, hold) {
+	WeakMapMethods.set(WEAK_HOLDS, entry, hold);
 	Objects.defineProperty(entry, "value", {
 		__proto__: null,
 		configurable: true,
 		enumerable: true,
-		get: () => WeakRefMethods.deref(ref) ?? plain,
+		get: () => WeakRefMethods.deref(hold.ref) ?? hold.plain,
 		set: (value) => {
+			WeakMapMethods.delete(WEAK_HOLDS, entry);
 			Objects.defineProperty(entry, "value", { __proto__: null, configurable: true, enumerable: true, writable: true, value });
 		}
 	});
+}
+
+/**
+ * The fields of an entry's value as the entry holds it, for a snapshot to restore: the weak hold when the entry has one,
+ * so the snapshot holds the node no more strongly than the entry did, else the value itself.
+ * @param {object} entry - The entry.
+ * @returns {{value: *, weakHold: ({ref: WeakRef<object>, plain: *}|null)}} The value fields.
+ * @private
+ */
+function valueFields(entry) {
+	const weakHold = WeakMapMethods.get(WEAK_HOLDS, entry) ?? null;
+	return weakHold ? { value: undefined, weakHold } : { value: entry.value, weakHold: null };
+}
+
+/**
+ * Set an entry's value from {@link valueFields}: the weak hold again when it had one, else the value.
+ * @param {object} entry - The entry.
+ * @param {{value: *, weakHold?: ({ref: WeakRef<object>, plain: *}|null)}} fields - The value fields.
+ * @returns {void}
+ * @private
+ */
+function restoreValue(entry, fields) {
+	if (fields.weakHold) holdByRef(entry, fields.weakHold);
+	else entry.value = fields.value;
 }
 
 /**
@@ -631,6 +676,26 @@ export class OwnershipManager extends ComponentBase {
 				if (wrapper) holdWeakly(entry, node, wrapper.____slothletInternal.impl);
 			}
 		}
+	}
+
+	/**
+	 * Give an entry registered from another the weak hold the other has (see {@link OwnershipManager#unpinBelow}), so the
+	 * copy holds the node no more strongly than the entry it was made from. An entry whose value the registration did
+	 * not set to that entry's answer is left as it is.
+	 * @param {object} fromEntry - The entry the registration was made from.
+	 * @param {object|null} toEntry - The entry the registration left, or null when it left none.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.keepHold(entry, ownership.register({ moduleID, apiPath, value: entry.value, source }));
+	 */
+	keepHold(fromEntry, toEntry) {
+		const weakHold = WeakMapMethods.get(WEAK_HOLDS, fromEntry);
+		if (!weakHold || !toEntry || toEntry === fromEntry) return;
+		const descriptor = Objects.getOwnPropertyDescriptor(toEntry, "value");
+		if (!descriptor || !("value" in descriptor) || descriptor.value !== fromEntry.value) return;
+		holdByRef(toEntry, weakHold);
 	}
 
 	/**
@@ -1578,7 +1643,7 @@ export class OwnershipManager extends ComponentBase {
 			/* v8 ignore if */
 			if (!entry) continue;
 			MapMethods.set(snapshot, path, {
-				value: entry.value,
+				...valueFields(entry),
 				filePath: entry.filePath,
 				exportPath: entry.exportPath ?? null,
 				memberExportPaths: entry.memberExportPaths ?? null,
@@ -1608,7 +1673,7 @@ export class OwnershipManager extends ComponentBase {
 				? undefined
 				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
 		if (!entry) return;
-		entry.value = snapshot.value;
+		restoreValue(entry, snapshot);
 		entry.filePath = snapshot.filePath;
 		entry.exportPath = snapshot.exportPath ?? null;
 		entry.memberExportPaths = snapshot.memberExportPaths ?? null;
@@ -1652,7 +1717,7 @@ export class OwnershipManager extends ComponentBase {
 				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
 		if (!entry) return undefined;
 		return {
-			value: entry.value,
+			...valueFields(entry),
 			filePath: entry.filePath,
 			exportPath: entry.exportPath ?? null,
 			memberExportPaths: entry.memberExportPaths ?? null,
