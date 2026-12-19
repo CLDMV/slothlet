@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:21:06-08:00 (1797664866)
+ *	@Last modified time: 2026-12-19T09:54:30-08:00 (1797702870)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,6 +23,7 @@
  * @internal
  */
 
+import { refuseStructureClose, refusesStructureClose, isStructureWrapper } from "#helpers/structure-close";
 import { util } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-context";
@@ -142,6 +143,7 @@ const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	isDataMemberNode,
 	fileNodes,
 	outerCallerCeiling,
 	hasOwn,
@@ -5598,6 +5600,37 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return "value" in held ? held.writable === true : typeof held.set === "function";
 		};
 		/**
+		 * Whether what the view reads is api structure (the root, or a node slothlet composed) rather than data or a
+		 * function, whose closings and fixed definitions the run keeps.
+		 * @returns {boolean} Whether it is.
+		 */
+		const isStructure = () => {
+			// An instance that may close its structure refuses nothing in advance.
+			if (!refusesStructureClose(slothlet)) return false;
+			if (atInstanceRoot) return true;
+			if (real === undefined) return false;
+			const wrapper = resolveWrapper(real);
+			if (wrapper === null) return false;
+			const held = wrapper.____slothletInternal;
+			// A node that has not loaded is structure to the run as to the instance when the view reads THAT node itself:
+			// what it turns out to be does not let a closing or a fixed definition through, exactly as a loaded folder's
+			// does not. A chain below it reaches what is not known yet: the change is the load's to judge, not the run's —
+			// the stand-in queues it and the load takes it where it lands, as outside a run. The view's real is the run's
+			// copy of the stand-in the read went through, which carries no path of its own, so the layout says which: a
+			// path the tree's scan named — a folder, or a file node — is the node itself, and is structure unless its
+			// first load recorded it as something that closes (a data file node; a function a module exports is
+			// structure itself, closed only with the option); a path below one (a member of what a file exports) is
+			// not. Nothing the layout answers with is read: no load starts, and no code of the tree's runs (see
+			// Ownership#isTreePath).
+			if (held.mode === "lazy" && !held.state?.materialized) {
+				const ownership = slothlet.handlers?.ownership;
+				// No ownership registry to ask: the closed answer stands, as the loaded node's does.
+				/* v8 ignore next -- handlers.ownership is set up with every instance; the guard only keeps a tree without one fail-closed. */
+				return ownership === undefined ? true : ownership.isTreePath(ArrayMethods.join(parts, "."));
+			}
+			return isStructureWrapper(wrapper, moduleObjectOf, isDataMemberNode, resolveWrapper);
+		};
+		/**
 		 * Make a change through the view: on the node, checked by it and kept by the run.
 		 * @param {"set"|"define"|"delete"} op - The change.
 		 * @param {string|symbol} prop - The member.
@@ -5790,7 +5823,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (forked()) return apply(current());
 			// A node the run wrote is the run's own: the change is made on it, by its own checks.
 			if (local && real !== undefined) return apply(real);
+			// A definition that fixes a member of api structure is refused, as on the node outside a run: once the node has let
+			// the writer through, before the run keeps anything. Whether a definition that leaves `configurable` out makes a
+			// new member (and so fixes it) is told by what the run reads, which may hold a member the instance does not.
+			let refusesFixed = false;
+			if (op === "define" && payload !== null && typeof payload === "object" && isStructure()) {
+				if (!("configurable" in payload)) {
+					const seen = Reflect.getOwnPropertyDescriptor(view, prop);
+					payload = { __proto__: null, ...payload, configurable: seen !== undefined && seen.configurable === true };
+				}
+				refusesFixed = payload.configurable === false;
+			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
+			if (refusesFixed) {
+				sink = () => refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_DEFINE_VIEW", concatLists(parts, [String(prop)]));
+			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
 				const copy = takeArrayCopy();
@@ -6003,6 +6050,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				return true;
 			};
+			if (op === "close" && isStructure()) {
+				const innerSink = sink;
+				sink = (made) => {
+					if (made.op === "close") refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_VIEW", parts);
+					return innerSink(made);
+				};
+			}
 			// A node the run wrote is the run's own: the change is made on it.
 			if (local && real !== undefined) {
 				if (!keepHere) return sink({ op, prototype });
@@ -6821,6 +6875,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// answers as (#1133).
 						preventExtensions() {
 							if (closed()) return true;
+							// The run's root is the api root's own structure, whatever tree it reads: it stays open as the root does.
+							if (forked() && parts.length === 0) refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_VIEW_ROOT", "");
 							if (forked()) {
 								const node = treeNode();
 								if (node !== null) {
@@ -7640,6 +7696,7 @@ export function RunLayer(Base) {
 					makerInstanceID = methods.nodes.makerInstanceID;
 					makerOf = methods.nodes.makerOf;
 					moduleObjectOf = methods.module.objectOf;
+					isDataMemberNode = methods.is.dataMemberNode;
 					nodeOpen = methods.node.open;
 					nodeWrapperOf = methods.node.wrapperOf;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;

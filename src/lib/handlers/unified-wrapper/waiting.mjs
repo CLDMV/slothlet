@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T22:33:43-08:00 (1797230023)
+ *	@Last modified time: 2026-12-19T09:54:31-08:00 (1797702871)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { refuseStructureClose, refusesStructureClose, isStructureWrapper } from "#helpers/structure-close";
 import { segmentsOf } from "#helpers/segments";
 import {
 	handBack,
@@ -88,6 +89,8 @@ const { registryKind, enrollFront, objectRoute, standsForData } = brandRecordInt
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	isDataMemberNode,
+	standInModuleObjectOf,
 	hasOwn,
 	unwrapSelfView,
 	assertOwnedWriteAt,
@@ -219,6 +222,13 @@ function flushDeferredChanges(deferred) {
 		if (!pending) continue;
 		const index = ArrayMethods.indexOf(pending, change);
 		if (index === -1) continue;
+		// The node the change waits on has not loaded: made now, the walk below it would meet the stand-in that queued the change and
+		// make it on that, which neither lands on the node nor reports a refusal. It stays queued, no longer waiting for the call, and
+		// the load makes it (see replayStandInChanges), where a closing of structure is refused and reported.
+		if (!holder.____slothletInternal.state.materialized) {
+			change.after = null;
+			continue;
+		}
 		listSplice(pending, index, 1);
 		if (pending.length === 0) {
 			holder.____slothletInternal.pendingChanges = null;
@@ -529,6 +539,46 @@ const RESTART_FORWARD_TRAPS = {
 };
 
 /**
+ * Whether what a stand-in reaches is api structure, whose closings and fixed definitions are refused at once.
+ * @param {UnifiedWrapper} wrapper - The lazy node the chain starts at.
+ * @param {Array<string>} propChain - The chain below it.
+ * @returns {boolean} Whether it is; false too while it is not known, so the load judges a queued change where it lands.
+ * @private
+ */
+function standInIsStructure(wrapper, propChain) {
+	// An instance that may close its structure refuses nothing in advance.
+	if (!refusesStructureClose(wrapper.____slothlet)) return false;
+	const internal = wrapper.____slothletInternal;
+	// A stand-in for a node that has not loaded: the node itself is structure until it loads, so closing it is refused at
+	// once. A chain below it is the layout's to name before anything loads: a path the tree's scan named — a folder, or
+	// a file node — is structure now, refused at once as eager refuses it; a path below one (a member of what a file
+	// exports) is not, and that closing stays queued for the load to judge where it lands, refusing it with
+	// WARNING_LAZY_WRITE_REFUSED if it lands on structure. Nothing the layout answers with is read: no load starts (see
+	// Ownership#isTreePath).
+	if (internal.invalid) return true;
+	if (!internal.state.materialized) {
+		if (propChain.length === 0) return true;
+		const ownership = wrapper.____slothlet.handlers?.ownership;
+		if (ownership === undefined) return false;
+		return ownership.isTreePath(standInPath(wrapper, propChain));
+	}
+	let current = wrapper;
+	for (let index = 0; index < propChain.length; index++) {
+		let descriptor;
+		try {
+			descriptor = Reflect.getOwnPropertyDescriptor(current, propChain[index]);
+		} catch {
+			return true;
+		}
+		if (descriptor === undefined || !("value" in descriptor)) return false;
+		const child = resolveWrapper(descriptor.value);
+		if (child === null) return false;
+		current = child;
+	}
+	return isStructureWrapper(current, standInModuleObjectOf, isDataMemberNode, resolveWrapper);
+}
+
+/**
  * What a stand-in for a chain below a lazy node stands for, once the node has loaded: the chain read off the node now,
  * through each node's own traps, so the read is the one a read of the same path makes (the same reader, the same gates).
  * @param {UnifiedWrapper} wrapper - The lazy node the chain starts at.
@@ -736,6 +786,8 @@ export function WaitingLayer(Base) {
 				Base.define("stand", { inPath: standInPath, inNode: standInNode, inMember: standInMember });
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;
+					standInModuleObjectOf = methods.module.objectOf;
+					isDataMemberNode = methods.is.dataMemberNode;
 					definitionBindsTarget = methods.values.definitionBindsTarget;
 					inspectSafe = methods.inspect.safe;
 					inspectShown = methods.inspect.shown;
@@ -1217,8 +1269,12 @@ export function WaitingLayer(Base) {
 						// the member lands the member as the reader sees it with the definition's fields over it, completed the way
 						// defineProperty completes one (#1249 review): a partial definition changes nothing else, as on the loaded
 						// folder, and a compatible redefinition of a fixed member succeeds and updates the target.
+						// A definition that leaves `configurable` out goes to the node as it is: whether it makes a new member (and so
+						// fixes it) is known only there, and the node's own trap judges it.
 						if (descriptor.configurable === false || Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) {
 							assertChange(prop);
+							if (descriptor.configurable === false && standInIsStructure(wrapper, propChain))
+								refuseStructureClose(wrapper.____slothlet, "STRUCTURE_CLOSE_WHERE_DEFINE_UNLOADED", nodePath());
 							if (!Reflect.defineProperty(target, prop, completeDescriptor(memberAsSeen(prop), descriptor))) return false;
 						}
 						return changeThroughStandIn("defineProperty", prop, { ...descriptor });
@@ -1238,6 +1294,8 @@ export function WaitingLayer(Base) {
 					},
 					preventExtensions(target) {
 						assertChange(null);
+						if (Reflect.isExtensible(target) && standInIsStructure(wrapper, propChain))
+							refuseStructureClose(wrapper.____slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_UNLOADED", nodePath());
 						// Freeze, seal, and preventExtensions all reach a proxy as this one operation, then define its members. The
 						// stand-in is closed as the engine closes it, and the node is closed the same way after the changes made
 						// before it: what the stand-in's target reads as once the operation is done (see lockAsStandIn).

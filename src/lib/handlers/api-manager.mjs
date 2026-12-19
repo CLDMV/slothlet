@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:34:54-08:00 (1797629694)
+ *	@Last modified time: 2026-12-19T09:54:22-08:00 (1797702862)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4215,6 +4215,27 @@ export class ApiManager extends ComponentBase {
 		const root = this.slothlet.boundApi;
 		if (root && !Reflect.isExtensible(root) && (parts.length === 0 || !ArrayMethods.includes(Reflect.ownKeys(root), parts[0]))) {
 			throw new this.SlothletError("API_ROOT_CLOSED", { operation: ["slothlet", "api", "add"] });
+		}
+
+		// A node that is closed (frozen, sealed or not extensible) takes no new member below it either: the add is refused
+		// before anything is mounted, and the node stays as it is.
+		let walked = root;
+		for (let index = 0; index < parts.length && (typeof walked === "object" || typeof walked === "function") && walked !== null; index++) {
+			let held;
+			try {
+				held = Reflect.getOwnPropertyDescriptor(walked, parts[index]);
+			} catch {
+				break;
+			}
+			if (held === undefined && !Reflect.isExtensible(walked)) {
+				const closedAt = ArrayMethods.join(copyList(parts, 0, index), ".");
+				throw new this.SlothletError("API_NODE_CLOSED", {
+					path: closedAt === "" ? "(root)" : closedAt,
+					operation: ["slothlet", "api", "add"]
+				});
+			}
+			if (held === undefined || !("value" in held)) break;
+			walked = held.value;
 		}
 
 		// A rule module code mounts with is held to the module's own subtree unless an explicit allow lifts the

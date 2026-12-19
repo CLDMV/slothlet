@@ -868,6 +868,19 @@ export class ModesProcessor extends ComponentBase {
 		// The prefix a nested directory inherits is this level's own path.
 		const childPathPrefix = levelPath;
 
+		// The mount's own node is in the layout too (#1464): the run asks about it before it loads as about any
+		// folder, and its scan names the tree below it. The subfolder named like the mount's last segment is the
+		// mount's own level (Rule 13, poured in transparently), so its subtree adds no segment of its own and the
+		// layout is not to record it.
+		if (isRoot && apiPathPrefix && !populateDirectly && mode === "lazy") {
+			this.slothlet.handlers.ownership?.recordLayoutTree(
+				moduleID,
+				apiPathPrefix,
+				directory,
+				this.slothlet.helpers.sanitize.sanitizePropertyName(ArrayMethods.pop(splitText(apiPathPrefix, ".")))
+			);
+		}
+
 		// CRITICAL: Root files should ALWAYS be wrapped eagerly, even in lazy mode
 		// This ensures file wrappers are materialized for collision handling
 		const isRootFile = currentDepth === 0 && !populateDirectly;
@@ -2925,6 +2938,11 @@ export class ModesProcessor extends ComponentBase {
 		collisionMode = "merge",
 		collisionContext = "initial"
 	) {
+		// The layout this folder's scan gives the tree (#1464): the folder's own path, and every folder and file
+		// path its scan names below it, members excluded — what the run asks about a node of it that has not
+		// loaded. Recorded here, where the scan is at hand, so a build, an `api.add()` and a reload's rebuild all
+		// name the tree the same way.
+		this.slothlet.handlers.ownership?.recordLayoutTree(moduleID, apiPath, dir);
 		// Create materialization function (POC pattern: returns implementation, doesn't take wrapper param)
 		/**
 		 * Materialize a lazy subdirectory into a concrete implementation object.
