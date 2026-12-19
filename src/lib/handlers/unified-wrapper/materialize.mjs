@@ -2394,7 +2394,10 @@ export function MaterializeLayer(Base) {
 					const assigned =
 						child?.____slothletInternal.userAssigned === true ||
 						(this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key));
-					if (!moduleNode && assigned) {
+					// A node a mount sits on that holds a member of a module's own Proxy is that member's node, which the reload builds
+					// again from the file, with the mount put on it again: it is no assigned value to carry over.
+					const proxyMember = child !== null && child.____slothletInternal.mountedOver === true && this.___holdsModuleProxy();
+					if (!moduleNode && assigned && !proxyMember) {
 						MapMethods.set(own, key, descriptor);
 						MapMethods.delete(changed, key);
 						MapMethods.delete(children, key);
