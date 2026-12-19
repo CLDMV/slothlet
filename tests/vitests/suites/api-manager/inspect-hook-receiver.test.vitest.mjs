@@ -521,11 +521,11 @@ describe.each(CONFIGS)("a value's own inspect hook runs on the value it belongs 
 
 	describe("a module reading the node", () => {
 		for (const name of ["countSelf"]) {
-			it(`${name}: a module's print never runs the value's hook`, async () => {
+			it(`${name}: a module's print runs the value's hook once, on the node`, async () => {
 				globalThis.__inspectHookRuns = 0;
 				const text = await api.reader.ops.show(name);
 				expect(typeof text).toBe("string");
-				expect(globalThis.__inspectHookRuns).toBe(0);
+				expect(globalThis.__inspectHookRuns).toBe(1);
 				delete globalThis.__inspectHookRuns;
 			});
 		}
