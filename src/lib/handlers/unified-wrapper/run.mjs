@@ -332,6 +332,24 @@ function refuseRunProxyChange(node) {
 }
 
 /**
+ * Whether the run running now holds a change of its own for the member: a member the run wrote is data of the run's view
+ * (the run's kept writes, `record[RUN_SELF]`'s entries, keyed by the node's api path), not the accessor the node itself
+ * still holds, so a delete the run makes of it is of the run's own data and answers no accessor's gate.
+ * @param {object} slothlet - The instance.
+ * @param {string} apiPath - The node's api path.
+ * @param {string|symbol} prop - The member.
+ * @returns {boolean} Whether the running run holds a change for the member.
+ * @internal
+ */
+function runKeptMemberWrite(slothlet, apiPath, prop) {
+	const record = runningRecord(slothlet);
+	const run = record === null || record === undefined ? undefined : record[RUN_SELF];
+	if (run === undefined || run === null) return false;
+	const members = MapMethods.get(run.entries, ArrayMethods.join(splitText(apiPath, "."), RUN_PATH_SEPARATOR));
+	return members !== undefined && MapMethods.has(members, prop);
+}
+
+/**
  * Run one half of an accessor {@link viewAccessor} found, as the module the node belongs to, on `receiver`.
  * @param {{wrapper: object}} accessor - The accessor.
  * @param {Function} half - Its getter or setter.
@@ -7720,6 +7738,7 @@ export function RunLayer(Base) {
 					privateCallReceiverOf,
 					privateCallResult,
 					takeRunWrite,
+					runKeptMemberWrite,
 					snapshotPrototype,
 					runningRecord,
 					runSelfAt,
