@@ -4106,10 +4106,12 @@ function instanceCommonJSVersion(instanceID) {
  * for its own copies of its files (#597), and its claim. Its ES module copies stay in Node's module cache (which has
  * no eviction) but are no longer reachable from a live instance.
  * @param {string} instanceID - The instance ID.
+ * @param {boolean} [retired=false] - Whether the instance holding the ID lets go of it (its own handle releases it), so
+ *   the sources of an ID a full reload replaced are kept while a later ID of the instance's is claimed.
  * @returns {void}
  * @private
  */
-function releaseScope(instanceID) {
+function releaseScope(instanceID, retired = false) {
 	MapMethods.delete(SCOPES, instanceID);
 	MapMethods.delete(INSTANCE_ESM_URLS, instanceID);
 	for (let ofIndex = 0, ofList = setToArray(LEAF_URLS); ofIndex < ofList.length; ofIndex++) {
@@ -4140,7 +4142,9 @@ function releaseScope(instanceID) {
 		ofIndex++
 	) {
 		const key = ofList[ofIndex];
-		if (scriptKeyInstance(key) !== String(instanceID)) continue;
+		const owner = scriptKeyInstance(key);
+		if (familyRuns || owner === null) continue;
+		if (owner !== String(instanceID) && !(retired && scriptIDFamily(owner) === family)) continue;
 		MapMethods.delete(LOADED_SCRIPTS, key);
 		MapMethods.delete(LOADED_TEXTS, key);
 		MapMethods.delete(SEALS, key);
@@ -4169,7 +4173,7 @@ function claimHere(instanceID) {
 			return scopeRequire(filePath, instanceID, options);
 		},
 		release: () => {
-			if (MapMethods.get(CLAIMS, instanceID) === handle) releaseScope(instanceID);
+			if (MapMethods.get(CLAIMS, instanceID) === handle) releaseScope(instanceID, true);
 		}
 	});
 	MapMethods.set(CLAIMS, instanceID, handle);
@@ -5141,6 +5145,16 @@ function recordedScriptHashes(url) {
  */
 export function recordedScriptCount() {
 	return sharedState().scripts.count();
+}
+
+/**
+ * The first ID of an instance an ID is one of: a full reload gives the instance a later ID of the same first one.
+ * @param {string} instanceID - The ID.
+ * @returns {string} The first ID.
+ * @private
+ */
+function scriptIDFamily(instanceID) {
+	return splitText(String(instanceID), "_reload_")[0];
 }
 
 /**
