@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T19:56:12-08:00 (1797134172)
+ *	@Last modified time: 2026-12-18T20:10:03-08:00 (1797653403)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -678,17 +678,45 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#heldByRemovedNode(parts, removed) {
-		if (parts.length < 2) return false;
-		let removedAbove = false;
-		for (let length = parts.length - 1; length > 0 && !removedAbove; length--) {
-			removedAbove = SetMethods.has(removed, ArrayMethods.join(copyList(parts, 0, length), "."));
-		}
-		if (!removedAbove) return false;
+		if (parts.length < 2 || !this.#removedAncestor(parts, removed)) return false;
 		const parent = resolveWrapper(this.#memberAtPath(this.slothlet.api, copyList(parts, 0, parts.length - 1)));
 		const holder = parent?.____slothletInternal.impl;
 		if (holder === null || holder === undefined || (typeof holder !== "object" && typeof holder !== "function")) return false;
 		const descriptor = Reflect.getOwnPropertyDescriptor(holder, parts[parts.length - 1]);
 		return descriptor !== undefined && (!("value" in descriptor) || resolveWrapper(descriptor.value) === null);
+	}
+
+	/**
+	 * Whether a node above the one at `parts` is among the paths a removal deletes: it takes the node at `parts` off
+	 * the api with it.
+	 * @param {string[]} parts - Segments of the node's api path.
+	 * @param {Set<string>} removed - The api paths the removal deletes.
+	 * @returns {boolean} True when a proper ancestor of the node is deleted.
+	 * @private
+	 */
+	#removedAncestor(parts, removed) {
+		if (parts.length < 2) return false;
+		for (let length = parts.length - 1; length > 0; length--) {
+			if (SetMethods.has(removed, ArrayMethods.join(copyList(parts, 0, length), "."))) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Whether the node at `parts` is one written onto the tree at runtime that a node above it takes off the api with
+	 * it: the node above is among the paths a removal deletes, and its deletion marks the written node kept (#1528).
+	 * Deleting the written node itself would invalidate its wrapper and wipe the write it holds, where the same write
+	 * under a folder the removal took — `remove()` by path — is a kept node, answering its members as plain JavaScript
+	 * (#726).
+	 * @param {string[]} parts - Segments of the node's api path.
+	 * @param {Set<string>} removed - The api paths the removal deletes.
+	 * @returns {boolean} True when the deletion above it carries the node.
+	 * @private
+	 */
+	#takenByRemovedAncestor(parts, removed) {
+		if (!this.#removedAncestor(parts, removed)) return false;
+		const node = resolveWrapper(this.#memberAtPath(this.slothlet.api, parts));
+		return node?.____slothletInternal?.userAssigned === true;
 	}
 
 	/**
@@ -5956,6 +5984,13 @@ export class ApiManager extends ComponentBase {
 				// it, which is deleted too: deleting the member itself would change the module's own object, which code
 				// outside the api may still hold.
 				if (this.#heldByRemovedNode(parts, removedSet)) continue;
+				// A node written onto the tree at runtime that a node above it takes off the api with it (a whole-module
+				// removal deletes every path the module owned, the written one among them, deepest first): the delete of
+				// the written node itself invalidates its wrapper and wipes the write it holds, where the same write
+				// under a folder the removal took — remove() by path, or the module's mount root — is a kept node,
+				// marked removed, answering its members as plain JavaScript (#726) — the call lazy lost and eager's own
+				// answer gives (#1528). Leave the written node to the deletion above it, which marks it kept the same way.
+				if (this.#takenByRemovedAncestor(parts, removedSet)) continue;
 				await this.deletePath(this.slothlet.api, parts);
 				await this.deletePath(this.slothlet.boundApi, parts);
 				// A mount of another module inside a removed container (an empty one: nothing of it was left there) is gone

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-17T23:44:52-08:00 (1797579892)
+ *	@Last modified time: 2026-12-18T20:10:03-08:00 (1797653403)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2244,7 +2244,8 @@ function hostChangeNode(wrapper) {
 	const apiPath = internal.apiPath;
 	if (typeof apiPath !== "string" || apiPath === "" || apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet.")) return 0;
 	const epoch = internal.epoch;
-	// A node a reload re-pointed holds no change of the instance's tree: its writes land on the successor (#1302).
+	// A node a reload re-pointed holds no change of the instance's tree: its writes land on the successor (#1302), and
+	// a removal's kept node — already answered for above — is not the instance's tree either (#1528).
 	if (internal.repointed === true) return 0;
 	const instanceEpoch = slothlet[INSTANCE_FIELD]("_treeEpoch");
 	if (epoch !== instanceEpoch && epoch !== slothlet._treeEpoch) return 0;
@@ -2421,13 +2422,77 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 						trap === "ownKeys" ||
 						trap === "apply" ||
 						trap === "construct");
+				const internal = wrapper.____slothletInternal;
+				// A re-pointed node whose path a removal has taken off the tree is told here, before it forwards (#1528):
+				// the tree the reload built can hold a node at the path again — a re-add at the path, or the write the
+				// node's own replay put back — and forwarding would read a node that is not this one's continuation, where
+				// eager's held node answers itself. What the removal took is in the api manager's operation history, and
+				// the LATEST removal naming the node's path or a folder above it decides: one that named the node itself is
+				// the removed node, as eager's is — invalidated, answering as the node it was left (#1302); one that took a
+				// folder above it is a kept node, as eager's kept node is after the same remove (#726) — marked removed,
+				// its members keep answering as plain JavaScript, which invalidation would wipe along with the runtime
+				// write the node holds. An unmaterialized node has nothing to keep, and is invalidated like the removed
+				// node it is. The mark is once: a kept node stops forwarding (`isRestartStale` answers false for it from
+				// here on), and never re-enters this branch. The scan resumes where it stopped, so each access reads only
+				// the history it has not read yet, not the whole of it again.
+				if (internal.invalid !== true && internal.repointed === true && internal.repointedAt === (wrapper.____slothlet._liveEpoch ?? 0)) {
+					const history = wrapper.____slothlet.handlers?.apiManager?.state?.operationHistory;
+					// The scan remembers where it stopped, so each access reads only the history it has not read yet. It
+					// reads whole again when the history is not the array it last read — a failed versioned add's rollback
+					// scrubs its entry out into a new array, and a reload swaps in another manager's history — or when its
+					// length moved since, so a removal that landed in either window is not left unseen behind a state the
+					// last scan already read.
+					const seenBefore = internal.removalScanHistory === history && internal.removalScanAt >= 0;
+					if (history !== undefined && (!seenBefore || internal.removalScanAt !== history.length)) {
+						const nodePath = String(internal.apiPath ?? "");
+						let latest = null;
+						for (
+							let ofIndex = history.length - 1, from = seenBefore && internal.removalScanAt <= history.length ? internal.removalScanAt : 0;
+							ofIndex >= from;
+							ofIndex--
+						) {
+							const operation = history[ofIndex];
+							if (operation?.type !== "remove" || typeof operation.apiPath !== "string") continue;
+							// A module removal recorded by its id rather than a path — several mounts under one module, or
+							// foreign content under the mount — names no path the matches below can read, so a node under
+							// any mount of that module is told only by the forward failing. An id that also prefixes a live
+							// api path is a collision the matches below read as that path's. A write that puts a node back
+							// at the path after its removal records nothing either, so the removal still decides here — the
+							// wrapper it invalidates keeps forwarding (`removed` stays unset), and the answer does not
+							// change with it.
+							if (operation.apiPath === nodePath) {
+								latest = "own";
+								break;
+							}
+							if (StringMethods.startsWith(nodePath, `${operation.apiPath}.`)) {
+								latest = "folder";
+								break;
+							}
+						}
+						internal.removalScanHistory = history;
+						internal.removalScanAt = history.length;
+						if (latest !== null) {
+							if (latest === "folder" && internal.state?.materialized === true) {
+								internal.removed = true;
+							} else {
+								wrapper.___invalidate();
+							}
+							return FunctionMethods.call(original, handler, a, b, c, d);
+						}
+					}
+				}
 				let live;
 				try {
 					live = wrapper.___resolveRestartTarget(propChain, reads);
 				} catch (error) {
-					// A re-pointed node whose path an api.remove() took off the tree (no restart since the reload) is a removed
-					// node, as eager's kept node is after the same remove: invalidated, answering as the node it was left (#1302).
-					const internal = wrapper.____slothletInternal;
+					// A re-pointed node whose path an api.remove() took off the tree does not forward: it answers as the node
+					// it was left (#1302). The forward only lands here when the history scan ahead of it saw no removal of the
+					// node's path — a removal that landed while the forward was in flight, or one the history does not name.
+					// The whole history is read, newest first: the LATEST removal naming the node's path or a folder above it
+					// decides, as the scan ahead of the forward decides (#1528) — one that named the node itself is the removed
+					// node, invalidated; one that took a folder above it is a kept node, marked removed, its members keep
+					// answering as plain JavaScript, which invalidation would wipe along with the runtime write the node
+					// holds; an unmaterialized node has nothing to keep.
 					if (
 						error?.code !== "RESTART_REFERENCE_UNRESOLVED" ||
 						internal.repointed !== true ||
@@ -2435,26 +2500,22 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 					)
 						throw error;
 					if (internal.invalid !== true) {
-						// What the removal took off the tree is in the api manager's operation history. A node the removal
-						// named itself is the removed node, as eager's is: invalidated, answering as the node it was left
-						// (#1302). One the removal took with a folder above it is a kept node, as eager's kept node is
-						// after the same remove (#726): marked removed, its members keep answering as plain JavaScript —
-						// invalidation would wipe them, and a runtime write the node held went with it, so lazy lost a
-						// call eager answered (#1528).
 						const nodePath = String(internal.apiPath ?? "");
 						const history = wrapper.____slothlet.handlers?.apiManager?.state?.operationHistory;
-						let ownGone = false;
-						let folderGone = false;
-						for (let ofIndex = 0, ofList = history ?? []; ofIndex < ofList.length; ofIndex++) {
-							const operation = ofList[ofIndex];
+						let latest = null;
+						for (let ofIndex = (history ?? []).length - 1; ofIndex >= 0; ofIndex--) {
+							const operation = history[ofIndex];
 							if (operation?.type !== "remove" || typeof operation.apiPath !== "string") continue;
 							if (operation.apiPath === nodePath) {
-								ownGone = true;
+								latest = "own";
 								break;
 							}
-							if (StringMethods.startsWith(nodePath, `${operation.apiPath}.`)) folderGone = true;
+							if (StringMethods.startsWith(nodePath, `${operation.apiPath}.`)) {
+								latest = "folder";
+								break;
+							}
 						}
-						if (!ownGone && folderGone && internal.state?.materialized === true) {
+						if (latest === "folder" && internal.state?.materialized === true) {
 							internal.removed = true;
 						} else {
 							wrapper.___invalidate();
