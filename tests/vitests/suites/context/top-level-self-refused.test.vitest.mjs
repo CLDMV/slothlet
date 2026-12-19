@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:23:01-08:00 (1797700981)
+ *	@Last modified time: 2026-12-19T10:04:18-08:00 (1797703458)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,6 +24,14 @@
  * routine keeps what `self.secret.get()` answered. A module mounted at `mnt` holds `q/w.mjs`, whose top level reads
  * `self.secret.get()` and pushes the answer (or the error's code) to a log, and whose `f()` reads it when called. Each
  * row loads the file, reloads it one way, and checks every evaluation the log saw. Every step is awaited; no timers.
+ *
+ * The second block writes its own `q/w.mjs` per row, beside `viaself.mjs` in the base (`read()` and `later()` return
+ * `self.secret.get()`, `later()` after an `await`; `reloadW()` reloads `mnt.q.w` through the host's api) and a helper
+ * outside the api (`lib/helper.mjs`). The refusal is the top level's alone: a leaf it calls through an api the host
+ * handed it reads its own `self` (the leaf's file loaded or not, the leaf awaiting first or not, on the first load and
+ * on a reload), and a timer it set reads `self` once it fires after the load. A helper outside the api, a read after a
+ * plain top-level `await`, `Object.keys(self)`, a reload started inside a leaf call and a CommonJS file are refused.
+ * The timer waits on a gate the row opens, never on time.
  * @module tests/vitests/suites/context/top-level-self-refused
  */
 
@@ -194,6 +202,208 @@ describe.each(rows)(
 			await api.slothlet.reload();
 			await api.setup.initialize();
 			expect(await api.setup.read()).toBe("S");
+		});
+	}
+);
+
+const HOST = "__slothletTopLevelSelfHost";
+const TIMER = "__slothletTopLevelSelfTimer";
+const LIB = path.join(ROOT, "lib", "helper.mjs");
+
+const VIASELF = [
+	`import { self } from "@cldmv/slothlet/runtime";`,
+	`export async function read() {`,
+	`\treturn self.secret.get();`,
+	`}`,
+	`export async function later() {`,
+	`\tawait null;`,
+	`\treturn self.secret.get();`,
+	`}`,
+	`export async function reloadW() {`,
+	`\tawait globalThis.${HOST}.slothlet.api.reload("mnt.q.w");`,
+	`}`,
+	``
+].join("\n");
+
+const HELPER = [
+	`import { self } from "@cldmv/slothlet/runtime";`,
+	`export async function read() {`,
+	`\treturn self.secret.get();`,
+	`}`,
+	``
+].join("\n");
+
+/**
+ * Builds the source of a `q/w.mjs` whose top level computes `answer` with the given lines, then logs it.
+ * @param {string[]} lines - The top-level lines that set `answer`.
+ * @param {string[]} [head] - Import lines placed first.
+ * @returns {string} The file's source.
+ */
+function topLevel(lines, head = []) {
+	return [
+		`import { self } from "@cldmv/slothlet/runtime";`,
+		...head,
+		`let answer;`,
+		`try {`,
+		...lines.map((line) => `\t${line}`),
+		`} catch (error) {`,
+		`\tanswer = error?.code ?? String(error);`,
+		`}`,
+		`globalThis.${LOG}.push(answer);`,
+		`void self;`,
+		`export function f() {`,
+		`\treturn true;`,
+		`}`,
+		``
+	].join("\n");
+}
+
+const CJS = [
+	`const { self } = require("@cldmv/slothlet/runtime");`,
+	`let answer;`,
+	`try {`,
+	`\tanswer = self.secret.get();`,
+	`} catch (error) {`,
+	`\tanswer = error?.code ?? String(error);`,
+	`}`,
+	`globalThis.${LOG}.push(answer);`,
+	`module.exports = { f() { return true; } };`,
+	``
+].join("\n");
+
+const TIMER_W = [
+	`import { self } from "@cldmv/slothlet/runtime";`,
+	`const timer = globalThis.${TIMER};`,
+	`setTimeout(async () => {`,
+	`\tawait timer.open;`,
+	`\tlet answer;`,
+	`\ttry {`,
+	`\t\tanswer = await self.secret.get();`,
+	`\t} catch (error) {`,
+	`\t\tanswer = error?.code ?? String(error);`,
+	`\t}`,
+	`\ttimer.done(answer);`,
+	`}, 0);`,
+	`export function f() {`,
+	`\treturn true;`,
+	`}`,
+	``
+].join("\n");
+
+describe.each(rows)(
+	"what a file's top level calls and starts > $runtime / $mode / permissions $name",
+	({ runtime, mode, permissions, call }) => {
+		let api;
+
+		beforeEach(() => {
+			rmSync(ROOT, { recursive: true, force: true });
+			mkdirSync(BASE, { recursive: true });
+			mkdirSync(path.dirname(FILE), { recursive: true });
+			mkdirSync(path.dirname(LIB), { recursive: true });
+			writeFileSync(path.join(BASE, "secret.mjs"), `export function get() {\n\treturn "S";\n}\n`);
+			writeFileSync(path.join(BASE, "viaself.mjs"), VIASELF);
+			writeFileSync(LIB, HELPER);
+			globalThis[LOG] = [];
+		});
+
+		afterEach(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+			delete globalThis[HOST];
+			delete globalThis[TIMER];
+			delete globalThis[LOG];
+			rmSync(ROOT, { recursive: true, force: true });
+		});
+
+		/**
+		 * Writes the mounted file, builds the instance, runs `before` with the host's api, mounts the module and loads the file.
+		 * @param {string} source - The file's source.
+		 * @param {{ file?: string, before?: (api: object) => Promise<void> }} [options] - The file name and a step run before the mount.
+		 * @returns {Promise<void>}
+		 */
+		async function build(source, { file = "w.mjs", before } = {}) {
+			writeFileSync(path.join(path.dirname(FILE), file), source);
+			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions });
+			globalThis[HOST] = api;
+			if (before) await before(api);
+			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			expect(await api.mnt.q.w.f()).toBe(true);
+		}
+
+		// On the async runtime with the permission system on, the top level's own call is refused before the leaf runs:
+		// while the file first loads its module's node does not exist yet, and the load's store runs as no one
+		// (PERMISSION_DENIED, caller null), where the file's module path is the caller the docs name. These rows then
+		// flip from `it.fails` to a plain `it`.
+		const leafCall = runtime === "async" && permissions.mode === "on" ? it.fails : it;
+
+		leafCall("a leaf of a file not loaded yet, called through the host's api, reads its own self", async () => {
+			await build(topLevel([`answer = await globalThis.${HOST}.viaself.read();`]));
+			expect(globalThis[LOG]).toEqual(["S"]);
+		});
+
+		leafCall("a leaf of a file already loaded, called through the host's api, reads its own self", async () => {
+			await build(topLevel([`answer = await globalThis.${HOST}.viaself.read();`]), {
+				before: async (host) => expect(await host.viaself.read()).toBe("S")
+			});
+			expect(globalThis[LOG]).toEqual(["S"]);
+		});
+
+		leafCall("a leaf that awaits before it reads self keeps its own self", async () => {
+			await build(topLevel([`answer = await globalThis.${HOST}.viaself.later();`]));
+			expect(globalThis[LOG]).toEqual(["S"]);
+		});
+
+		leafCall("a leaf that awaits before it reads self keeps its own self, its file already loaded", async () => {
+			await build(topLevel([`answer = await globalThis.${HOST}.viaself.later();`]), {
+				before: async (host) => expect(await host.viaself.later()).toBe("S")
+			});
+			expect(globalThis[LOG]).toEqual(["S"]);
+		});
+
+		it("a helper outside the api, called at the top level, is refused", async () => {
+			await build(topLevel([`answer = await read();`], [`import { read } from "../../lib/helper.mjs";`]));
+			expect(globalThis[LOG]).toEqual(["CONTEXT_NOT_ACTIVE_SELF"]);
+		});
+
+		it("a read after a plain top-level await is refused", async () => {
+			await build(topLevel([`await null;`, `answer = await self.secret.get();`]));
+			expect(globalThis[LOG]).toEqual(["CONTEXT_NOT_ACTIVE_SELF"]);
+		});
+
+		it("the top level sees no keys on self", async () => {
+			await build(topLevel([`answer = Object.keys(self).length;`]));
+			expect(globalThis[LOG]).toEqual([0]);
+		});
+
+		it("a timer the top level sets reads self once it fires after the load", async () => {
+			let open;
+			let done;
+			const finished = new Promise((resolve) => (done = resolve));
+			globalThis[TIMER] = { open: new Promise((resolve) => (open = resolve)), done };
+			await build(TIMER_W);
+			open();
+			expect(await finished).toBe(call);
+		});
+
+		leafCall("a leaf of a file already loaded, called while the file reloads, reads its own self", async () => {
+			await build(topLevel([`answer = await globalThis.${HOST}.viaself.read();`]));
+			await api.slothlet.api.reload("mnt.q.w");
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG].length).toBeGreaterThan(1);
+			expect(new Set(globalThis[LOG])).toEqual(new Set(["S"]));
+		});
+
+		it("is refused on a reload started from inside a leaf call", async () => {
+			await build(topLevel([`answer = await self.secret.get();`]));
+			await api.viaself.reloadW();
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG].length).toBeGreaterThan(1);
+			expect(new Set(globalThis[LOG])).toEqual(new Set(["CONTEXT_NOT_ACTIVE_SELF"]));
+		});
+
+		it("is refused in a CommonJS file that requires the runtime", async () => {
+			await build(CJS, { file: "w.cjs" });
+			expect(globalThis[LOG]).toEqual(["CONTEXT_NOT_ACTIVE_SELF"]);
 		});
 	}
 );
