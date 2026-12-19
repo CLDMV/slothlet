@@ -666,8 +666,8 @@ export class Loader extends ComponentBase {
 		for (const entry of setValues(this.#loadingFiles)) {
 			if (entry.path !== path || (mount !== null && entry.moduleID !== mount)) continue;
 			// A copy that has not named its URL yet has not started evaluating: no frame with a location is its top level.
-			if (location !== null && entry.url === undefined) continue;
-			if (stamp !== undefined && regExpStamp(entry.url) !== stamp) continue;
+			if (location !== null && entry.url === null) continue;
+			if (stamp !== undefined && (entry.url === null || regExpStamp(entry.url) !== stamp)) continue;
 			if (found) {
 				// Two loads of one file at once (a reload's own load and the load of the node it rebuilt) are one load to whatever runs as
 				// the file: they carry the same module and paths. Only loads that differ cannot be told apart.

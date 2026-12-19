@@ -115,6 +115,7 @@ module.exports = {
 };
 `;
 
+
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(ROOT, "win", "d2"), { recursive: true });
@@ -304,6 +305,29 @@ describe("a function held from before a reload of a .ts file, called while the r
 			}
 			expect(calls).toBeGreaterThan(0);
 			expect(granted).toBe(0);
+		} finally {
+			await api.shutdown();
+		}
+	});
+});
+
+
+describe("a reload, a remove and a re-add in a row", () => {
+	it("each import the file under its own stamp [live/eager]", async () => {
+		globalThis[KEY] = { urls: [] };
+		const api = await boot({ runtime: "live", mode: "eager" }, "base", []);
+		try {
+			await api.slothlet.api.add("w", path.join(ROOT, "stamp"), { id: "w" });
+			for (let round = 0; round < 5; round++) {
+				await api.slothlet.api.reload("w.d2");
+				await api.slothlet.api.remove("w");
+				await api.slothlet.api.add("w", path.join(ROOT, "stamp"), { id: "w" });
+			}
+			const reloaded = globalThis[KEY].urls
+				.map((stack) => /[?&]_reload=([^&#:)\s]+)/.exec(stack)?.[1] ?? null)
+				.filter((stamp) => stamp !== null);
+			expect(reloaded.length).toBe(10);
+			expect(new Set(reloaded).size).toBe(10);
 		} finally {
 			await api.shutdown();
 		}
