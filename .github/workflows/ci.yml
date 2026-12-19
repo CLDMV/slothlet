@@ -236,6 +236,11 @@ jobs:
               *.md
               LICENSE
               .gitignore
+            # Paths under the reusable's default test-skip globs (tools/**, docs) that the tests,
+            # the build or a CI check read: a change to them always runs the tests.
+            test_skip_exclude_paths: |
+              tools/**
+              docs/API-RULES/API-RULE-MAPPING.md
             debug: ${{ github.event.inputs.debug == 'true' }}
             node_version: ${{ github.event.inputs.node_version || 'lts/*' }}
             # Dev toolchain floor (package.json devEngines), not the package runtime floor (engines).
