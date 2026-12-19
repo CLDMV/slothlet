@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T18:44:02-08:00 (1797302642)
+ *	@Last modified time: 2026-12-19T12:15:44-08:00 (1797711344)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -972,10 +972,9 @@ describe.each(CONFIGS)(
 			].filter(([, , , , only]) => only === undefined || only === config.mode);
 
 			// The owning module mounts under its own Proxy member's node with permissions on and a rule set for another module.
-			// In the async runtime the add is refused today (the add's own walk of the path is checked as a call with no caller,
-			// #1548), so the row is expected to fail there with the same answer pinned.
-			const mountsUnder = config.runtime === "async" ? it.fails : it;
-			mountsUnder("a module mounts under the node with permissions on, and its members serialize (#1548 in async)", async () => {
+			// The add's own walk of the path is the framework's bookkeeping, not a call by an unknown caller (#1548), so the
+			// add answers in both runtimes.
+			it("a module mounts under the node with permissions on, and its members serialize (#1548)", async () => {
 				const api = await boot(config, { policy: "allow", rules: [deny("data2.deep.l2.other")] });
 				await api.ally;
 				expect(await api.ally.mountAt("data2.deep.l2.mod", MNT2)).toEqual("ok");

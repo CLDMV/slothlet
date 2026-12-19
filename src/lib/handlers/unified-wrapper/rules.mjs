@@ -3056,12 +3056,6 @@ export function RulesLayer(Base) {
 						target: segmentsOf(wrapper.____slothletInternal.apiPath)
 					});
 				}
-				// Running it is calling the module's code, so the reader has to be allowed to call the node, as a call through
-				// `self` is checked (a reader completed on behalf of is checked as that reader). A read through a module's own
-				// Proxy runs its traps, so it is checked the same way (docs/PERMISSIONS.md, #632).
-				if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
-				else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
-=======
 				checkAccessorCall(wrapper, args);
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
@@ -3242,22 +3236,12 @@ export function RulesLayer(Base) {
 					return prototype === null ? undefined : Reflect.get(prototype, prop, outer ?? own);
 				}
 				const accessor = wrapper.___implAccessor(prop);
-					// A member the module's own Proxy answers with an accessor of its own, or of what it stands for, runs
-					// that accessor, as the member read on the value itself runs it: checked as a call of the node (#597).
-					// The accessor is found behind the Proxy by descriptors alone, the way the walk on the value itself
-					// finds one, since a read is not a call and the call of what a data read hands out gates when it is made.
-					let holder = impl;
-					for (let depth = 0; holder !== null && holder !== undefined && holder !== Objects.prototype && depth < 64; depth++) {
-						const descriptor = Reflect.getOwnPropertyDescriptor(holder, prop);
-						if (descriptor) {
-							if (typeof descriptor.get === "function") return wrapper.___runAccessor(descriptor.get, outer ?? impl, [], false);
-							break;
-						}
-						holder = Reflect.getPrototypeOf(holder);
-					}
+				if (accessor?.proxy) {
+					// A read of a member of a module's own Proxy runs its get trap, and nothing else of the module's: an accessor of
+					// its own, or of what it stands for, is run by that trap as the read of the value itself runs it. It is checked as
+					// a call of the node (#597); no descriptor is asked of the Proxy first, which would run another of its traps.
 					return wrapper.___runAccessor(() => impl[prop], undefined, [], true);
 				}
-=======
 				if (accessor?.proxy) {
 					// A read of a member of a module's own Proxy runs its get trap, and nothing else of the module's: an accessor of
 					// its own, or of what it stands for, is run by that trap as the read of the value itself runs it. It is checked as

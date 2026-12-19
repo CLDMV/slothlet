@@ -2992,11 +2992,15 @@ export function TrapsLayer(Base) {
 							// of a member a node inherits, and the module's code among it is checked as a call of the node before
 							// it is handed out (#632).
 							const proxied = wrapper.___readImplMember(prop);
-=======
-							// The read is not gated here — the route never gated it, and what the Proxy hands out is read
 							// as the module's own read of it (#597) — while a member holding the module's code is checked
 							// as a call of the node before it is handed out (#632), as this route always did.
 							return layerMemberOut(wrapper, prop, proxied, kept, access, true, false);
+=======
+							// The read is gated before anything is handed out, as the eager node's own member is: in lazy mode
+							// the first read of a member reaches this route before any read has made a node of it, and a data
+							// member read here answered where the member's rules refuse it. A member holding the module's code
+							// is checked as a call of the node before it is handed out too (#632).
+							return layerMemberOut(wrapper, prop, proxied, kept, access, true);
 						}
 
 						// For regular objects/functions, check wrapper children or ____impl properties
@@ -3090,7 +3094,7 @@ export function TrapsLayer(Base) {
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
 =======
-							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true, false);
+							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true);
 						}
 						return wrapper.___createWaitingProxy([prop]);
 					}
@@ -3105,7 +3109,7 @@ export function TrapsLayer(Base) {
 					) {
 						// A module's own Proxy answers as that module, whoever reads it (#597); a member the composition
 						// layer hands out is made a node of, as the get trap's own delegation answers it above.
-						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true, false);
+						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true);
 					}
 
 					// Check if the property exists on impl before caching
@@ -5542,8 +5546,6 @@ export function TrapsLayer(Base) {
 						if (hasOwn(wrapper, prop) && Objects.getOwnPropertyDescriptor(wrapper, prop).configurable) delete wrapper[prop];
 						return true;
 					}
-					if (
-=======
 					// The framework taking a mount's member off a node the mount sits on removes that member alone: the value under
 					// the node keeps what it holds at the key, which the member covered while it was mounted.
 					const ownChildInternal = isOwnMember ? resolveWrapper(childWrapper)?.____slothletInternal : undefined;
