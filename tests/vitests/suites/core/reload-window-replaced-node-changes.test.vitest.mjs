@@ -498,6 +498,18 @@ async function changeLeaf(api) {
 }
 
 /**
+ * Load `tree.first.cns`, write `x` into it and into its `y`.
+ * @param {object} api - The instance's api.
+ * @returns {Promise<void>}
+ */
+async function changeCns(api) {
+	await loadTree(api);
+	await api.tree.first.cns;
+	api.tree.first.cns.x = 1;
+	api.tree.first.cns.y.x = 2;
+}
+
+/**
  * What `api.tree.first` reads as after a folder flattened onto it: what calling it answers ("object" when it cannot be
  * called), what its `n` answers, what `leaf` answers, and its written `x`.
  * @param {object} api - The instance's api.
@@ -661,17 +673,36 @@ const MEMBER_CASES = [
 	{
 		name: "a merge-replace add bringing a function onto a node with a function, changed in it and in its member",
 		config: { api: { collision: { override: true } } },
-		change: async (api) => {
-			await loadTree(api);
-			await api.tree.first.cns;
-			api.tree.first.cns.x = 1;
-			api.tree.first.cns.y.x = 2;
-		},
+		change: changeCns,
 		steps: async (api) => {
 			await api.slothlet.api.add("tree.first", { exports: { cns: () => "fn" } }, { collision: { mode: "merge-replace" } });
 		},
 		read: (api) => readMember(api, "cns"),
 		expected: { node: "fn", x: undefined, y: "absent", yx: undefined }
+	},
+	{
+		name: "two merge-replace adds with ids bringing a function onto a node with a function, changed in it and in its member, and the removal of the second",
+		config: { api: { collision: { override: true } } },
+		change: changeCns,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", { exports: { cns: () => "f1" } }, { id: "m1", collision: { mode: "merge-replace" } });
+			await api.slothlet.api.add("tree.first", { exports: { cns: () => "f2" } }, { id: "m2", collision: { mode: "merge-replace" } });
+			await api.slothlet.api.remove("m2");
+		},
+		read: (api) => readMember(api, "cns"),
+		expected: { node: "f1", x: undefined, y: "absent", yx: undefined }
+	},
+	{
+		name: "a merge-replace add bringing a function onto a node with a function that was never read",
+		config: { api: { collision: { override: true } } },
+		change: loadTree,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", { exports: { cns: () => "fn" } }, { collision: { mode: "merge-replace" } });
+		},
+		read: (api) => readMember(api, "cns"),
+		// A lazy node not read yet holds no function when the add meets it, so the add's function merges into it.
+		expected: (mode) =>
+			mode === "lazy" ? { node: "fn", x: undefined, y: "cy", yx: undefined } : { node: "fn", x: undefined, y: "absent", yx: undefined }
 	},
 	{
 		name: "a merge-replace add bringing a function onto a namespace the host replaced with an object",
@@ -771,6 +802,15 @@ describe.each([
 	["lazy", "async"],
 	["lazy", "live"]
 ])("the changes in a member an add() merges into while a reload builds — %s mode, %s runtime", (mode, runtime) => {
+	/**
+	 * What a case reads in this mode.
+	 * @param {object} testCase - The case.
+	 * @returns {object} The reading.
+	 */
+	function expectedFor(testCase) {
+		return typeof testCase.expected === "function" ? testCase.expected(mode) : testCase.expected;
+	}
+
 	for (let index = 0; index < MEMBER_CASES.length; index++) {
 		const testCase = MEMBER_CASES[index];
 
@@ -779,7 +819,7 @@ describe.each([
 			try {
 				await testCase.change(api);
 				await testCase.steps(api);
-				expect(await testCase.read(api)).toEqual(testCase.expected);
+				expect(await testCase.read(api)).toEqual(expectedFor(testCase));
 			} finally {
 				await api.slothlet.shutdown();
 			}
@@ -794,7 +834,7 @@ describe.each([
 				await testCase.steps(api);
 				hold.release();
 				await hold.reloading;
-				expect(await testCase.read(api)).toEqual(testCase.expected);
+				expect(await testCase.read(api)).toEqual(expectedFor(testCase));
 			} finally {
 				hold?.release();
 				await hold?.reloading.catch(() => {});
