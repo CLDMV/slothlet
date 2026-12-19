@@ -7351,6 +7351,7 @@ export function internals(consumer) {
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,
 		runtime_frameInstanceTag,
+		runtime_frameModuleTag,
 		runtime_orphanDefiner,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
