@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:34:54-08:00 (1797629694)
+ *	@Last modified time: 2026-12-19T02:01:08-08:00 (1797674468)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1034,7 +1034,7 @@ export class ApiManager extends ComponentBase {
 		const internal = callerWrapper.____slothletInternal;
 		const callerPath = String(internal?.apiPath ?? "");
 		const targetPath = ArrayMethods.join(parts, ".");
-		const { exists, accessor, filePath, value, inherited, setter, holder } = this.#memberAt(parts, inFlight);
+		const { exists, held, accessor, filePath, value, inherited, setter, holder } = this.#memberAt(parts, inFlight);
 		const runtimeContext = this.slothlet.contextManager?.tryGetContext?.(this.slothlet.instanceID)?.context ?? null;
 		const callerFilePath = internal?.filePath ?? null;
 		// A deny naming an object member of a module's data exactly covers what the member holds, for reads (see
@@ -1100,9 +1100,15 @@ export class ApiManager extends ComponentBase {
 		if (!exists && holder !== undefined && this.#isHeldValue(holder, parts)) {
 			check(ArrayMethods.join(copyList(parts, 0, parts.length - 1), "."), filePath);
 		}
-		check(targetPath, filePath, !exists, exists && typeof value !== "function");
+		// A member the live tree does not hold yet is a creation, even when the registry already records it: the write
+		// creating it registers the node built for its value on the way to storing it, and the same write is checked
+		// once more where that write lands — at the api root, the stored write reaches the root's set or define trap
+		// (#1631). Judged as the writer's own new member, which the default policy alone does not refuse, not as a
+		// takeover of a member that exists, which it would refuse: one answer for every form of creating the same new
+		// member, as PERMISSIONS.md promises ("a member that does not exist yet takes over nothing").
+		check(targetPath, filePath, !held, held && typeof value !== "function");
 		// Replacing, redefining or deleting a node takes over every member it holds: each is held to its own access.
-		if (exists) this.#assertMembersBeneath(targetPath, value, filePath, check, inFlight);
+		if (held) this.#assertMembersBeneath(targetPath, value, filePath, check, inFlight);
 	}
 
 	/**
@@ -1266,10 +1272,12 @@ export class ApiManager extends ComponentBase {
 	 * @param {string[]} parts - Segments of the api path.
 	 * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is being
 	 *   checked (see {@link ApiManager#ownsPath}).
-	 * @returns {{exists: boolean, accessor: boolean, filePath: string|null, value: *, inherited: boolean, setter: boolean, holder: *}}
-	 *   Whether the member exists, whether it is held as an accessor, the node's source file, the member's value, and, for
-	 *   a member that does not exist, whether its holder inherits one of that name or the language reads it off the holder
-	 *   by itself ({@link PROTOCOL_KEYS}), and the holder itself (undefined when the walk stopped above it).
+	 * @returns {{exists: boolean, held: boolean, accessor: boolean, filePath: string|null, value: *, inherited: boolean, setter: boolean, holder: *}}
+	 *   Whether the member exists (the live tree holding it, or the registry recording it), whether the live tree holds
+	 *   it apart from the registry ({@link #assertWriteAccess} judges a write by that), whether it is held as an
+	 *   accessor, the node's source file, the member's value, and, for a member that does not exist, whether its holder
+	 *   inherits one of that name or the language reads it off the holder by itself ({@link PROTOCOL_KEYS}), and the
+	 *   holder itself (undefined when the walk stopped above it).
 	 * @private
 	 */
 	#memberAt(parts, inFlight = null) {
@@ -1279,7 +1287,7 @@ export class ApiManager extends ComponentBase {
 		let holder;
 		for (let index = 0; index < parts.length; index++) {
 			const { found, value, accessor } = this.#rawMember(node, parts[index]);
-			if (accessor) return { exists: true, accessor: index === parts.length - 1, filePath, value: undefined, inherited: false };
+			if (accessor) return { exists: true, held: true, accessor: index === parts.length - 1, filePath, value: undefined, inherited: false };
 			if (!found) {
 				exists = false;
 				if (index === parts.length - 1 && index > 0) {
@@ -1293,6 +1301,7 @@ export class ApiManager extends ComponentBase {
 					if (!owned && (reachable || SetMethods.has(PROTOCOL_KEYS, parts[index]))) {
 						return {
 							exists: false,
+							held: false,
 							accessor: false,
 							filePath,
 							value: undefined,
@@ -1313,7 +1322,10 @@ export class ApiManager extends ComponentBase {
 		}
 		const reached = exists;
 		if (!exists) exists = this.#recordedHeld(ArrayMethods.join(parts, "."), inFlight);
-		return { exists, accessor: false, filePath, value: reached ? node : undefined, inherited: false, holder };
+		// Whether the live tree holds the member, apart from the registry: a member only the registry records is one
+		// coming into being — the write that creates it stores its node after the registry already knows it — and is
+		// judged as a creation, not a takeover, by the write check that asks (see {@link #assertWriteAccess}) (#1631).
+		return { exists, held: reached, accessor: false, filePath, value: reached ? node : undefined, inherited: false, holder };
 	}
 
 	/**
