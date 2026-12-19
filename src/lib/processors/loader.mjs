@@ -608,7 +608,12 @@ export class Loader extends ComponentBase {
 	 * @public
 	 */
 	async loadModule(filePath, instanceID, moduleID, cacheBust = null, paths = null) {
-		const entry = { path: toComparablePath(filePath), moduleID: moduleID ?? null, paths: paths ? Objects.freeze(copyList(paths)) : null };
+		const entry = {
+			path: toComparablePath(filePath),
+			moduleID: moduleID ?? null,
+			paths: paths ? Objects.freeze(copyList(paths)) : null,
+			stamp: cacheBust ? String(cacheBust) : null
+		};
 		SetMethods.add(this.#loadingFiles, entry);
 		try {
 			return await this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
@@ -618,8 +623,10 @@ export class Loader extends ComponentBase {
 	}
 
 	/**
-	 * The files this loader is loading now (see {@link Loader#loadModule}).
-	 * @type {Set<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}>}
+	 * The files this loader is loading now (see {@link Loader#loadModule}), each with the reload stamp its URL carries
+	 * (`stamp`, null for a URL with none) and the URL it imports (`url`, absent until the load names it, just before its top
+	 * level runs), and for a CommonJS load the seal of its script (`seal`).
+	 * @type {Set<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url?: string, seal?: ({stamp: string}|null)}>}
 	 * @private
 	 */
 	#loadingFiles = new Set();
@@ -699,14 +706,19 @@ export class Loader extends ComponentBase {
 	 * Every load of a file this loader is running now, by the file's comparable path (see {@link Loader#loadingFile}),
 	 * however many there are.
 	 * @param {string} path - The file, in comparable form.
-	 * @returns {Array<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}>} The loads.
+	 * @param {string|null} [mount=null] - A mount: only the loads of the file for it.
+	 * @returns {Array<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url?: string}>}
+	 *   The loads.
 	 * @public
 	 * @example
 	 * loader.loadsOfFile("/app/api/ext/render.mjs"); // [{ path, moduleID: "ext", paths: ["ext.render"] }]
 	 */
-	loadsOfFile(path) {
+	loadsOfFile(path, mount = null) {
 		const found = [];
-		for (const entry of setValues(this.#loadingFiles)) if (entry.path === path) listPush(found, entry);
+		for (const entry of setValues(this.#loadingFiles)) {
+			if (entry.path !== path || (mount !== null && entry.moduleID !== mount)) continue;
+			listPush(found, entry);
+		}
 		return found;
 	}
 
@@ -716,6 +728,8 @@ export class Loader extends ComponentBase {
 	 * @param {string} [instanceID] - Slothlet instance ID.
 	 * @param {string} [moduleID] - Module ID.
 	 * @param {number|null} [cacheBust=null] - Reload cache bust.
+	 * @param {object|null} [entry=null] - The load's entry in the files loading now, which is given the reload stamp and the
+	 *   URL the file is imported under.
 	 * @returns {Promise<Object>} Loaded module.
 	 * @private
 	 */
@@ -756,6 +770,7 @@ export class Loader extends ComponentBase {
 	 * @param {number|null} [cacheBust=null] - Timestamp for reload cache busting
 	 * @param {object|null} [copyFrom=null] - The loader of the tree a run's copy copies, whose modules it takes.
 	 * @param {{stamp: string}|null} [runSeal=null] - The seal of a run's own restart (see {@link Loader#loadCJSIsolated}).
+	 * @param {object|null} [entry=null] - The load's entry in the files loading now (see {@link Loader#loadModuleTracked}).
 	 * @returns {Promise<Object>} Loaded module
 	 * @private
 	 */
@@ -976,6 +991,13 @@ export class Loader extends ComponentBase {
 				}
 			}
 
+			// The load is told apart from another load of the file by the reload stamp and the exact URL it imports under (see
+			// `runnerCompilesLoad` in `helpers/capability-context`), and now says which copy of the file it evaluates (see
+			// Loader#loadingFile).
+			if (entry !== null) {
+				entry.stamp = RegExpMethods.exec(/[?&]_reload=([^&#]+)/, String(moduleUrl))?.[1] ?? null;
+				entry.url = String(moduleUrl);
+			}
 			// Injectable importer (#235): a consumer's test runner can only attribute leaf execution
 			// it loads itself, so a configured importer receives the exact cache-busted URL and its
 			// module namespace is used unchanged — per-instance isolation, mount identity, and reload
@@ -988,8 +1010,6 @@ export class Loader extends ComponentBase {
 			MapMethods.set(byMount, moduleID ?? "", String(moduleUrl));
 			this.#importedLocationList = null;
 			this.#rememberImportedURL(filePath, String(moduleUrl), moduleID ?? null);
-			// The load now says which copy of the file it evaluates (see Loader#loadingFile).
-			if (entry) entry.url = String(moduleUrl);
 			// What the file imports is a module's, whichever loader evaluates it and however a require names it.
 			noteModuleFile(filePath);
 			noteModuleFile(String(moduleUrl));

@@ -4069,7 +4069,8 @@ class Slothlet {
 	 * loader of the copied tree, whose URLs and CommonJS namespaces the copy takes so it uses the very modules the copied
 	 * tree uses; for a run's own reload or restart, the stamp that has every file read again; null otherwise. With no
 	 * tree build under way — a lazy node's own `materialize` load included — a copy still answers with the loader it
-	 * remembered from its build, so its lazy nodes load the copied tree's modules once they materialize (see #1302).
+	 * remembered from its build, so its lazy nodes load the copied tree's modules once they materialize (see #1302), and
+	 * a tree a run's own reload or restart rebuilt answers its lazy nodes' loads with that rebuild's stamp (#1694).
 	 * @param {number|null} [ownBust=null] - The stamp the load itself carries, when it has one.
 	 * @returns {object|number|null} The loader, the stamp, or null.
 	 * @internal
@@ -4085,7 +4086,14 @@ class Slothlet {
 		// build (see #buildCopy, #1302). A tree rebuilt by its own reload or restart carries no source — its files are
 		// its own loads.
 		// A load with a stamp of its own — a reload of the copy's module — is the file as the reload reads it.
-		return ownBust === null || ownBust === undefined ? (this._copySourceLoader ?? null) : null;
+		if (ownBust !== null && ownBust !== undefined) return null;
+		// A node of a tree a run's own reload or restart rebuilt reads its file under that rebuild's stamp, however long
+		// after the build it loads: a module the history replayed carries no stamp of its own, and without this its file
+		// would come from the URL the instance imported it from, which Node's module cache answers with the file as it
+		// was before the run's reload (#1694).
+		if (mark !== undefined && mark !== null && typeof mark === "object" && mark.copyOf === this && typeof mark.bust === "number")
+			return mark.bust;
+		return this._copySourceLoader ?? null;
 	}
 
 	/**
