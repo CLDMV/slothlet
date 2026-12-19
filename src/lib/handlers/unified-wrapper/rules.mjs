@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:41-08:00 (1797702821)
+ *	@Last modified time: 2026-12-19T12:10:45-08:00 (1797711045)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1447,10 +1447,12 @@ function checkAccessorCall(wrapper, args, given = null) {
 	// Running it is calling the module's code, so the reader has to be allowed to call the node, as a call through
 	// `self` is checked (a reader completed on behalf of is checked as that reader). A read through a module's own
 	// Proxy runs its traps, so it is checked the same way (docs/PERMISSIONS.md, #632). A bookkeeping read of the
-	// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
-	// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
-	// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
-	const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
+	// framework's own (see {@link asBookRead}), and a write of its own to the node (see {@link frameworkWrite}: a
+	// mount landing under a module's own Proxy runs the Proxy's `set` trap), run in no caller's context by design
+	// (#597): the add that made them is not a call by an unknown caller, so their own accessor run is not gated. A
+	// caller a suspended flow names stays checked, as does the code the accessor itself runs (its own reads resolve
+	// it and are gated as its).
+	const bookRead = (bookReadDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper)) && !reader?.unresolved && !reader?.currentWrapper;
 	if (bookRead) return;
 	if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
 	else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
@@ -1818,18 +1820,11 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 		nodeAtPath(wrapper.____slothlet, targetPath) ?? (member !== null && typeof member === "object" ? resolveWrapper(member) : null);
 	const plainMember = member !== null && typeof member === "object" && isCompositionLayer(member) ? layerUnderlying(member) : member;
 	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(plainMember));
-	// A member the walk resolved to the value its holder keeps, which no read has made a node of yet (a
-	// composition layer's member before its first read): a read hands a node of it out and the node fronts this
-	// value, so the member is data when the value is. A function member is a callable node, never a data one.
-	const memberIsData =
-		memberNode !== null &&
-		(resolveWrapper(memberNode) !== null ? isDataMemberNode(memberNode) : typeof memberNode !== "function" && !isTerminalData(memberNode));
+	const memberIsData = memberNode !== null && isDataMemberNode(memberNode);
 	// A node built under an object the host assigned is data, whatever flags its own construction left on it.
 	let underAssigned = false;
 	const standsForObject =
-		memberNode === null
-			? member !== null && typeof member === "object"
-			: !memberIsData && resolveWrapper(memberNode) !== null && !memberNode.____slothletInternal.isCallable;
+		memberNode === null ? member !== null && typeof member === "object" : !memberIsData && !memberNode.____slothletInternal.isCallable;
 	if (standsForObject) {
 		const segs = splitText(String(targetPath), ".");
 		for (let i = 1; i < segs.length && !underAssigned; i++) {

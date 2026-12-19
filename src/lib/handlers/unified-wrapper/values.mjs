@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T18:41:23-08:00 (1797302483)
+ *	@Last modified time: 2026-12-19T12:10:47-08:00 (1797711047)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1350,10 +1350,6 @@ function isPrivateFunctionMember(wrapper, prop, value) {
  */
 function isDataMemberAt(slothlet, apiPath) {
 	const node = nodeAtPath(slothlet, apiPath);
-	// A member the walk resolved to the value its holder keeps, which no read has made a node of yet (a composition
-	// layer's member before its first read): a read hands a node of it out and the node fronts this value, so the
-	// member is data when the value is. A function member is a callable node, never a data one.
-	if (node !== null && resolveWrapper(node) === null) return typeof node !== "function" && !isTerminalData(node);
 	if (isDataMemberNode(node)) return true;
 	if (node !== null) {
 		const held = node.____slothletInternal;
