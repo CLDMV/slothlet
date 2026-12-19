@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:51:58-08:00 (1797713518)
+ *	@Last modified time: 2026-12-19T13:58:32-08:00 (1797717512)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1543,8 +1543,9 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Who owns what a module's write at `parts` stores: the module that owns the member already there, or, for a member
-	 * that does not exist yet where the module writes by its own mount, the writing module, which creates it. Replacing
-	 * another module's member transfers nothing, and neither does creating one through a write grant.
+	 * that does not exist yet, the writing module, which creates it, wherever the write lands: on a node of its own, or
+	 * on another module's node through a write rule granting it or with permissions off. Replacing another module's
+	 * member transfers nothing. Modules mounted at the same point share what is under it, the creator's member included.
 	 * A node built for an object or function the write stores is attributed to that owner, and a member it creates is
 	 * recorded for it once written ({@link ApiManager#recordCreated}).
 	 *
@@ -1562,9 +1563,10 @@ export class ApiManager extends ComponentBase {
 		if (!writer || !ownership || parts.length === 0 || SetMethods.has(FRAMEWORK_ROOT_SEGMENTS, parts[0])) return null;
 		const existing = ownership.getCurrentOwner(ArrayMethods.join(parts, "."));
 		if (existing !== null) return { owner: existing.moduleID, created: false };
-		// Only where the module writes by its own standing: a member created through a write grant into another module's
-		// subtree becomes part of that subtree, as what the grant lets it place there does.
-		if (this.#memberAt(parts).exists || !this.ownsPath(parts, writer)) return null;
+		// A member created on another module's node, through a write rule granting it or with permissions off, is the
+		// creator's as one created on its own node is: its code runs as the creator, and while ownership is enforced the
+		// node's module replaces or deletes it only where a rule lets it (#1736).
+		if (this.#memberAt(parts).exists) return null;
 		const callerPath = String(writer.____slothletInternal?.apiPath ?? "");
 		const owner = callerPath ? (ownership.getCurrentOwner(callerPath)?.moduleID ?? null) : null;
 		return owner === null ? null : { owner, created: true };
