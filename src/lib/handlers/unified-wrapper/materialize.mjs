@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T03:58:23-08:00 (1797681503)
+ *	@Last modified time: 2026-12-19T04:31:37-08:00 (1797683497)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1795,6 +1795,9 @@ export function MaterializeLayer(Base) {
 						this.____slothletInternal.state.inFlight = true;
 						// The node this load is for: a reload that replaces it while it loads moves the generation on (#653).
 						const changeGeneration = this.____slothletInternal.changeGeneration;
+						// This load, so that its end leaves alone the state of a load a reload started after it (#1693).
+						const loadMark = {};
+						this.____slothletInternal.loadMark = loadMark;
 
 						try {
 							if (this.____slothletInternal.materializeFunc) {
@@ -1813,7 +1816,9 @@ export function MaterializeLayer(Base) {
 									// catches invalidation BEFORE materialization starts, not while it's in flight.
 									// Re-checking here stops a rejected candidate's materializeFunc from applying
 									// its result at all, even when it calls this setter synchronously (#372 review).
-									if (this.____slothletInternal.invalid) {
+									// A reload that rebuilt the node while this load ran moved its generation on: the value is the old file's,
+									// and the node answers from the file the reload read (#1693).
+									if (this.____slothletInternal.invalid || this.____slothletInternal.changeGeneration !== changeGeneration) {
 										UnifiedWrapper._uncountUnappliedImpl(value);
 										return false;
 									}
@@ -1826,7 +1831,7 @@ export function MaterializeLayer(Base) {
 
 								// Same in-flight invalidation as lazy_setImpl above — re-check after the await in
 								// case invalidation happened while materializeFunc was running (#372 review).
-								if (this.____slothletInternal.invalid) {
+								if (this.____slothletInternal.invalid || this.____slothletInternal.changeGeneration !== changeGeneration) {
 									UnifiedWrapper._uncountUnappliedImpl(result);
 									return;
 								}
@@ -1886,15 +1891,20 @@ export function MaterializeLayer(Base) {
 							throw error;
 						} finally {
 							// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
-							if (!this.____slothletInternal.state.materialized) {
+							// A load a reload overtook leaves them alone: the reload took the old node's, and any queued since are the new node's.
+							if (!this.____slothletInternal.state.materialized && this.____slothletInternal.changeGeneration === changeGeneration) {
 								this.____slothletInternal.pendingChanges = null;
 								WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
 									? undefined
 									: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
 							}
-							// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
-							this.____slothletInternal.state.inFlight = false;
-							this.____slothletInternal.materializationPromise = null;
+							// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs. A load a
+							// reload overtook clears them only while no later load has taken its place (#1693).
+							if (this.____slothletInternal.loadMark === loadMark) {
+								this.____slothletInternal.loadMark = null;
+								this.____slothletInternal.state.inFlight = false;
+								this.____slothletInternal.materializationPromise = null;
+							}
 						}
 					},
 					this
