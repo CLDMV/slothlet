@@ -262,6 +262,13 @@ jobs:
             # once is limited outside this file.
             test_shards: 4
             max_parallel: 8
+            # ── Browser tests (CLDMV/.github v4.57.0) ──
+            # The browser suite runs on every run, pull requests included: one parallel 🌐 Browser Tests job per
+            # engine, with TEST_BROWSER set to it. No coverage is collected here. On a run that collects coverage,
+            # Chromium gets no job of its own, because its 🌐 Browser Coverage leg runs the same suite.
+            browser_test_browsers: '["chromium","firefox","webkit"]'
+            browser_install_command: "npx playwright install --with-deps $TEST_BROWSER"
+            browser_test_command: "SLOTHLET_BROWSER_ENGINES=$TEST_BROWSER npm run test:browser:engines"
             # ── Lint & format (autofix gate) ──────────────────────────────────
             # The lint-format job applies safe fixes (prettier --write, eslint --fix)
             # and commits them back on internal branches; on fork PRs / integration
@@ -291,13 +298,11 @@ jobs:
             # runs once in its own 🌐 Browser Coverage leg; the coverage job downloads it and
             # `coverage_merge_command` folds it into coverage/ with slothlet's location-based merge so the !isNode
             # arms are counted (a plain `merge --extra` is a union, which corrupts these maps). Coverage itself
-            # stays Chromium-only: the v8 provider collects nowhere else. Pushes to next and the release PR
-            # (pull_request with base master) additionally run the full browser suite on Firefox and WebKit with
-            # no coverage, after the shard merge (in `shard_merge_command`, so a skipped browser coverage plan
-            # can't drop it), and install both first.
+            # stays Chromium-only: the v8 provider collects nowhere else. Firefox and WebKit run in the browser
+            # test jobs above.
             coverage_command: ${{ github.event.inputs.coverage_command || 'npm run coverage:node' }}
             coverage_shards: 4
-            shard_merge_command: "${{ ((github.event_name == 'push' && github.ref == 'refs/heads/next') || (github.event_name == 'pull_request' && github.base_ref == 'master')) && 'npx --no -- vitest-runner merge {blobs_dir} --heap=12288 --conditions=slothlet-dev && npx playwright install --with-deps firefox webkit && SLOTHLET_BROWSER_ENGINES=firefox,webkit npm run test:browser:engines' || 'npx --no -- vitest-runner merge {blobs_dir} --heap=12288 --conditions=slothlet-dev' }}"
+            shard_merge_command: "npx --no -- vitest-runner merge {blobs_dir} --heap=12288 --conditions=slothlet-dev"
             browser_coverage_browsers: '["chromium"]'
             browser_coverage_install_command: "npx playwright install --with-deps $COVERAGE_BROWSER"
             browser_coverage_command: "npm run coverage:browser"
