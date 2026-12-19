@@ -6995,8 +6995,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										try {
 											read = readMember(prop, view);
 										} catch (error) {
-											if (error?.code === "PERMISSION_DENIED") return undefined;
-											throw error;
+											if (error?.code !== "PERMISSION_DENIED") throw error;
+											// A member a module's own Proxy answers is refused as the node refuses its description, where the read is (#632):
+											// leaving it out would answer it as absent.
+											nodeWrapperOf(real)?.___checkProxyRead(prop);
+											return undefined;
 										}
 										return {
 											__proto__: null,
