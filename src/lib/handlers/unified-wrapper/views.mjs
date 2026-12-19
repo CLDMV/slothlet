@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-16T03:04:53-08:00 (1797419093)
+ *	@Last modified time: 2026-12-14T18:41:23-08:00 (1797302483)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -105,6 +105,7 @@ const { markCallerLocked, isCallerLocked, registeredOwnerOf } = callerPinningInt
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let runtime_unwrapClassInstance,
+	CODE_RUN_REFUSALS,
 	isRestartStale,
 	runtime_classInstanceCreator,
 	trustedRootOwn,
@@ -3437,7 +3438,17 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				if (error?.code !== "PERMISSION_DENIED") throw error;
 			}
 		}
-		for (let k = 0, childKeys = asKept(() => Reflect.ownKeys(child)); k < childKeys.length; k++) {
+		// A node whose keys the reader may not list (a module's own Proxy it may not call) shows none, as a function shows its
+		// form alone: the inspection of what holds it goes on (#632).
+		let childKeys;
+		try {
+			childKeys = asKept(() => Reflect.ownKeys(child));
+		} catch (___error) {
+			// Inspecting never throws for a listing it cannot make: a refusal, or an error the module's own trap throws, leaves
+			// the member shown without its members.
+			childKeys = [];
+		}
+		for (let k = 0; k < childKeys.length; k++) {
 			const key = childKeys[k];
 			// A symbol member of the value's own is shown, as `util.inspect` shows one (#1166); any other symbol —
 			// the view's own inspect hook among them — is no member and stays out, and so do a function's own
@@ -3585,7 +3596,9 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			if (isMemberRead(key, descriptor)) handOut(key, descriptor.value);
 			return true;
 		} catch (error) {
-			if (error?.code === "PERMISSION_DENIED") return false;
+			// A member a module's own Proxy answers is listed as the node lists it: describing it is refused as its read is,
+			// when either is made (#632).
+			if (error?.code === "PERMISSION_DENIED") return WeakSetMethods.has(CODE_RUN_REFUSALS, error);
 			throw error;
 		}
 	};
@@ -3675,7 +3688,12 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			// describe every member it holds: one it may still change is described with its value withheld, as the
 			// node describes it in a call; only a fixed value, which must be reported as it is, is refused.
 			const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
-			if (Reflect.isExtensible(shadow) && !(held && !held.configurable)) return undefined;
+			if (Reflect.isExtensible(shadow) && !(held && !held.configurable)) {
+				// A description that would run a module's own code (a member of its own Proxy) is refused, as the read is: the
+				// member is listed, so leaving it out would answer it as absent (#632).
+				if (WeakSetMethods.has(CODE_RUN_REFUSALS, error)) throw error;
+				return undefined;
+			}
 			if (held && "value" in held && (held.writable || held.configurable)) return { __proto__: null, ...held, value: undefined };
 			throw error;
 		}
@@ -4144,6 +4162,7 @@ export function ViewsLayer(Base) {
 					assertReaderWrite = methods.rules.assertReaderWrite;
 					beginAccess = methods.rules.beginAccess;
 					describeWithAccess = methods.rules.describeWithAccess;
+					CODE_RUN_REFUSALS = methods.rules.CODE_RUN_REFUSALS;
 					endAccess = methods.rules.endAccess;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;

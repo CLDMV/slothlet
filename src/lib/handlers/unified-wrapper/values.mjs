@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T14:04:52-08:00 (1797199492)
+ *	@Last modified time: 2026-12-14T18:41:23-08:00 (1797302483)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -172,6 +172,7 @@ let trustedRootOwn,
 	resolveWrapper,
 	snapshotBarrier,
 	definesOnInstance,
+	isClassInstance,
 	liveReceiver;
 /** The proxy registry's accessors (see `Values.#proxyRegistry`), set when the class is defined. */
 let registeredWrapper, isRegisteredProxy, registerProxy;
@@ -1358,7 +1359,16 @@ function dataReadOptions(slothlet) {
 	if (options === undefined) {
 		options = Objects.freeze({
 			operation: "read",
-			dataMember: (apiPath) => isDataMemberNode(nodeAtPath(slothlet, apiPath))
+			dataMember: (apiPath) => {
+				const node = nodeAtPath(slothlet, apiPath);
+				if (node === null) return false;
+				// A member the walk resolved to the value its holder keeps, which no read has made a node of yet
+				// (a composition layer's member before its first read): a read hands a node of it out and the node
+				// fronts this value, so the member is data when the value is. A function member is a callable
+				// node, never a data one.
+				if (resolveWrapper(node) === null) return typeof node !== "function" && !isTerminalData(node);
+				return isDataMemberNode(node);
+			}
 		});
 		WeakMapMethods.set(DATA_READ_OPTIONS, slothlet, options);
 	}
@@ -1425,7 +1435,15 @@ function isDataMemberNode(wrapper) {
 		impl !== null &&
 		typeof impl === "object" &&
 		!isTerminalData(impl) &&
-		((Arrays.isArray(exportPath) && exportPath.length > (exportPath[0] === "default" ? 1 : 0)) || holdsAssignedData(wrapper));
+		((Arrays.isArray(exportPath) && exportPath.length > (exportPath[0] === "default" ? 1 : 0)) ||
+			holdsAssignedData(wrapper) ||
+			// A member a composition layer holds beside the value under it is made a node that fronts the
+			// value live, and no export path locates it: the value it is a member of is no export of a
+			// file for the walk to extend. It is the member the value under the layer holds, so it is
+			// classified as that member is: a plain object or array is a data member, as the same member
+			// at its own path is, and a class instance is the module's own object, as a file's default
+			// export is, and is not.
+			(internal.layerHeldMember === true && !isClassInstance(impl)));
 	WeakMapMethods.set(DATA_MEMBER_NODES, wrapper, { impl, member });
 	return member;
 }
@@ -1506,6 +1524,19 @@ function isCodeMemberWithheld(wrapper, descriptor, kept = null) {
 		// Denied, or the check could not be completed: either way the member is not described (fail closed).
 		return true;
 	}
+}
+
+/**
+ * Whether a member value is a module's own Proxy, or the stand-in slothlet hands one out as (#597), directly or as the
+ * value behind its node: reading through it runs the module's traps (#632).
+ * @param {*} value - The member's value.
+ * @returns {boolean} Whether it answers with the module's code.
+ * @private
+ */
+function answersWithModuleCode(value) {
+	const inner = resolveWrapper(value);
+	const held = inner ? inner.____slothletInternal.impl : value;
+	return util.types.isProxy(held) && (isModuleProxy(held) || isModuleStandIn(held));
 }
 
 /**
@@ -2488,19 +2519,6 @@ function isUnloadedLazyNode(value) {
 }
 
 /**
- * Whether a member value is a module's own Proxy, or the stand-in slothlet hands one out as (#597), directly or as the
- * value behind its node: reading through it runs the module's traps (#632).
- * @param {*} value - The member's value.
- * @returns {boolean} Whether it answers with the module's code.
- * @private
- */
-function answersWithModuleCode(value) {
-	const inner = resolveWrapper(value);
-	const held = inner ? inner.____slothletInternal.impl : value;
-	return util.types.isProxy(held) && (isModuleProxy(held) || isModuleStandIn(held));
-}
-
-/**
  * True when reading `prop` off `wrapper` would be denied, so the key must be redacted from
  * enumeration and serialization rather than disclosed.
  *
@@ -2536,10 +2554,15 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// The non-object/function arm guards a wrapper whose impl is a primitive. Every wrapper the read
 	// gate is consulted for is built over an object or a function — a primitive becomes a terminal value
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
+	// A member the wrapper holds as a node is judged by the node, even when the impl still holds the raw
+	// value under it (a composition layer's member is made a node and held on the wrapper while the layer
+	// keeps the value live): a read hands the node out, so the listing judges what a read answers.
 	/* v8 ignore next 2 */
+	const wrapperDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
 	const desc =
+		(wrapperDesc && resolveWrapper(wrapperDesc.value) !== null ? wrapperDesc : undefined) ??
 		(impl && (typeof impl === "object" || typeof impl === "function") ? Objects.getOwnPropertyDescriptor(impl, prop) : undefined) ??
-		Objects.getOwnPropertyDescriptor(wrapper, prop);
+		wrapperDesc;
 	if (!desc) return false;
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as
@@ -2565,7 +2588,9 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 		(!("value" in desc) || (!isTerminalData(unwrapLeafValue(desc.value)) && !isPrivateFunctionMember(wrapper, prop, desc.value)))
 	)
 		return false;
-	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) return true;
+	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) {
+		return true;
+	}
 	// Reading a getter runs it, which is a call of the module's code: it is listed only to a caller that may also call
 	// its path, as running it is refused otherwise (a rule level with the read and not the call, such as `:write`).
 	return isAccessor && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
@@ -3441,6 +3466,7 @@ export function ValuesLayer(Base) {
 					searchDepth = methods.membrane.searchDepth;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
 					resolveWrapper = methods.uw.resolveWrapper;
+					isClassInstance = methods.is.classInstance;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					TYPE_STATES = methods.uw.TYPE_STATES;
 				});
@@ -3764,8 +3790,18 @@ export function ValuesLayer(Base) {
 
 				const node = wrapper.____slothletInternal.proxy;
 				const shown = {};
-				// Every enumerable member, a symbol-keyed one included, as `util.inspect` shows an object's own (#971).
-				for (let ofIndex = 0, ofList = Reflect.ownKeys(node); ofIndex < ofList.length; ofIndex++) {
+				// Every enumerable member, a symbol-keyed one included, as `util.inspect` shows an object's own (#971). A node
+				// whose keys the reader may not list (a module's own Proxy it may not call) shows none, as a function shows its
+				// form alone, and the node holding it is shown all the same.
+				let listed;
+				try {
+					listed = Reflect.ownKeys(node);
+				} catch (___error) {
+					// Inspecting never throws for a listing it cannot make: a refusal, or an error the module's own trap throws, leaves
+					// the member shown without its members.
+					return shown;
+				}
+				for (let ofIndex = 0, ofList = listed; ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
 					// A member listed that the caller may not read after all (one the module's Proxy among the value's prototypes
 					// answers, which reading runs as a call of the node) is left out as well.

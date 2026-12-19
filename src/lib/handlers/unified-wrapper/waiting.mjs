@@ -35,7 +35,7 @@ import {
 } from "#helpers/promise-context";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
-import { isCompositionLayer, layerMethodOriginal } from "#helpers/composition";
+import { isCompositionLayer } from "#helpers/composition";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import {
@@ -102,6 +102,7 @@ let trustedRootOwn,
 	isTerminalData,
 	readOnBehalf,
 	enforceCodeMember,
+	layerMemberOut,
 	PINNED_CODE_MEMBERS,
 	onImpl,
 	makerOf,
@@ -749,6 +750,7 @@ export function WaitingLayer(Base) {
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					canDefine = methods.rules.canDefine;
 					enforceCodeMember = methods.rules.enforceCodeMember;
+					layerMemberOut = methods.traps.layerMemberOut;
 					enforceRead = methods.rules.enforceRead;
 					hostRunDefiner = methods.rules.hostRunDefiner;
 					onImpl = methods.rules.onImpl;
@@ -1404,13 +1406,12 @@ export function WaitingLayer(Base) {
 											typeof current.____slothletInternal.impl === "object" &&
 											util.types.isProxy(current.____slothletInternal.impl)
 										) {
-											// Delegate this chainProp and all remaining to custom proxy. The first read runs the module's
-											// trap, read for the reader the chain was read by as a call of the node, as getTrap reads it (#632).
-											let result = readOnBehalf(__readGateCaller ?? null, () => {
-												const read = current.___readImplMember(chainProp);
-												enforceCodeMember(current, layerMethodOriginal(read) ?? read);
-												return read;
-											});
+											// Delegate this chainProp and all remaining to custom proxy. The member the composition
+											// layer hands out is made a node of, as the get trap answers it, read for the reader
+											// the chain was read by as a call of the node (#632).
+											let result = readOnBehalf(__readGateCaller ?? null, () =>
+												layerMemberOut(current, chainProp, current.___readImplMember(chainProp), null, null, true)
+											);
 											for (let i = __chainIndex + 1; i < propChain.length; i++) {
 												if (result === null || result === undefined) return undefined;
 												result = result[propChain[i]];
@@ -1755,8 +1756,9 @@ export function WaitingLayer(Base) {
 								typeof current.____slothletInternal.impl === "object" &&
 								util.types.isProxy(current.____slothletInternal.impl)
 							) {
-								// A module's own Proxy answers as that module (#597).
-								return current.___readImplMember(prop);
+								// A module's own Proxy answers as that module (#597); a member the composition layer
+								// hands out is made a node of, as the get trap answers it.
+								return layerMemberOut(current, prop, current.___readImplMember(prop), null, null, true);
 							}
 
 							// Now check if the final prop exists in the resolved wrapper.
@@ -2331,8 +2333,9 @@ export function WaitingLayer(Base) {
 										// one handed out as itself is (see helpers/run-snapshot).
 										if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)
 											checkpointHandout(wrapper.____slothlet, lastObject);
-										// An accessor or a Proxy of the module's runs as that module (#597).
-										current = currentWrapper.___readImplMember(prop);
+										// An accessor or a Proxy of the module's runs as that module (#597); a member the
+										// composition layer hands out is made a node of, as the get trap answers it.
+										current = layerMemberOut(currentWrapper, prop, currentWrapper.___readImplMember(prop), null, null, true);
 										// A built-in handed out as itself is saved first for the runs open (see helpers/run-snapshot).
 										if (anyRunOpen() && current !== null && typeof current === "object" && builtinKind(current) !== null)
 											checkpointHandout(wrapper.____slothlet, current);

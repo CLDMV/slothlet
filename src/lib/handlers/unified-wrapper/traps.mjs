@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:58:59-08:00 (1797605939)
+ *	@Last modified time: 2026-12-19T01:37:04-08:00 (1797673024)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,11 +21,12 @@
  * @internal
  */
 
+import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
-import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
+import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying, holdMember } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
 import {
@@ -82,6 +83,7 @@ import { internals as brandRecordInternals } from "#handlers/unified-wrapper/bra
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { handsOutAsModule } from "#handlers/frame-placement";
+import { moduleProxyMemberStandIn } from "#handlers/unified-wrapper/membrane";
 import { absorbsFrameworkName, isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
@@ -153,6 +155,7 @@ let reservedKeysOwn,
 	GET_TRAP_ALLOWED_INTERNALS,
 	valueHoldsName,
 	isBuiltinFunctionMember,
+	isBuiltinFunction,
 	enforceCodeMember,
 	isCodeMemberWithheld,
 	behindGivenView,
@@ -361,6 +364,9 @@ function takeInvariantRead(wrapper, prop) {
 	return pending !== null && pending.wrapper === wrapper && pending.prop === prop;
 }
 
+/** A key no layer holds, standing for a trap that names none (`ownKeys`) when the node asks whether a module's own Proxy answers it. */
+const PROXY_TRAP_PROBE = Symbol("slothlet.proxy-trap");
+
 /**
  * Whether a node holds a member fixed (non-configurable): on its target, on its wrapper, or on the value behind it.
  * @param {object} wrapper - The node's wrapper.
@@ -374,6 +380,70 @@ function holdsFixed(wrapper, target, prop) {
 	if (target !== wrapper && isFixedOnTarget(wrapper, prop)) return true;
 	const impl = wrapper.____slothletInternal.impl;
 	return impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && isFixedOnTarget(impl, prop);
+}
+
+/**
+ * Record a member node held on a wrapper because the value under it answered for the member: the serializer takes a module's
+ * own Proxy as it is only while every member the wrapper holds is one of these, with the node still held.
+ * @param {object} wrapperInternal - The wrapper's internal record.
+ * @param {string|symbol} prop - The member's name.
+ * @param {object} node - The node held for the member.
+ * @returns {void}
+ * @private
+ */
+function recordProxyAdopted(wrapperInternal, prop, node) {
+	if (!(wrapperInternal.proxyAdopted instanceof Map)) wrapperInternal.proxyAdopted = new Map();
+	MapMethods.set(wrapperInternal.proxyAdopted, prop, node);
+}
+
+/**
+ * Read the member `key` of `node` for the walk of a serialized snapshot: the read the snapshot's own walk
+ * would make when `JSON.stringify` reads the snapshot. One the reader may not make — a member the reader may
+ * not read, or an accessor the reader may not run — is reported withheld, and the member is left out of the
+ * snapshot, as a member holding a value the reader may not read is (see {@link redactSerialized}).
+ * @param {object} node - The api node the snapshot stands for.
+ * @param {string} key - The member's name.
+ * @returns {{value: *, withheld: boolean}} What the read answers, or that it is withheld.
+ * @private
+ */
+function readNodeMember(node, key) {
+	try {
+		return { value: node[key], withheld: false };
+	} catch (error) {
+		// Only the permission system's own refusal withholds a member; an error the module's getter throws is its own, as in plain JS.
+		if (error instanceof SlothletError && error.code === "PERMISSION_DENIED") return { value: undefined, withheld: true };
+		throw error;
+	}
+}
+
+/**
+ * Whether a node is what a file exports itself, and no member of an export: a member a node holds beside its value (a
+ * function a class instance carries, a field of a data object) is the value's own, where an export of the file is what a
+ * module made, which may be a Proxy whose traps are its code.
+ * @param {object} internal - The node's internal record.
+ * @returns {boolean} True for a file's own export.
+ * @private
+ */
+function isFileExport(internal) {
+	const exportPath = internal.exportPath;
+	return !Arrays.isArray(exportPath) || exportPath.length <= (exportPath[0] === "default" ? 1 : 0);
+}
+
+/**
+ * Whether a member of a node's data is a Proxy a module made (the same test a read of the member makes: the Proxy itself, or the
+ * stand-in slothlet hands it out as, so a host that cannot tell a Proxy answers the same for both), whose node the reader may not call: walking it would run the
+ * module's traps for a reader that may not call it (#632). The call is decided at the member's own path, as a rule on it is.
+ * @param {object} wrapper - The node whose data is walked.
+ * @param {string} targetPath - The member's api path.
+ * @param {*} member - What the data holds at the key.
+ * @param {{currentWrapper: object, context: object}|undefined} callerOverride - The reader to decide for, when it is not the one reading now.
+ * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
+ * @returns {boolean} True when the member is left out.
+ * @private
+ */
+function proxyMemberRefused(wrapper, targetPath, member, callerOverride, kept) {
+	if (member === null || typeof member !== "object" || !(isModuleProxy(member) || isModuleStandIn(member))) return false;
+	return !readGateDecision(wrapper, targetPath, callerOverride, kept, null, null, "call").allowed;
 }
 
 /**
@@ -411,18 +481,32 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 		const key = ofList[ofIndex];
 		const value = data[key];
 		const targetPath = `${basePath}.${key}`;
-		if (isTerminalData(value)) {
-			if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) delete own()[key];
+		// A terminal value or an array the reader may not read is left out: the walk of the snapshot reads what it
+		// holds, and reading an array the walk kept live is a read of the node the reader may not make, which would
+		// refuse mid-walk where a member the reader may not read is left out instead. An object member is walked: a
+		// rule beneath it may still let part of it through.
+		if ((isTerminalData(value) || Arrays.isArray(value)) && !readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
+			delete own()[key];
+		} else if (proxyMemberRefused(wrapper, targetPath, value, callerOverride, kept)) {
+			// A module's own Proxy the reader may not call is left out before anything of it is read: reading it runs its
+			// traps as that module (#632).
+			delete own()[key];
 		} else if (value !== null && typeof value === "object" && readsNothingBeneath(wrapper, targetPath, callerOverride, kept, null, value)) {
 			// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
 			delete own()[key];
 		} else if (Arrays.isArray(value)) {
-			own()[key] = node[key];
+			const read = readNodeMember(node, key);
+			if (read.withheld) delete own()[key];
+			else own()[key] = read.value;
 		} else if (serializesItself(value)) {
 			own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
 		} else {
-			const redacted = redactSerialized(wrapper, value, targetPath, node[key], seen, callerOverride, kept);
-			if (redacted !== value) own()[key] = redacted;
+			const read = readNodeMember(node, key);
+			if (read.withheld) delete own()[key];
+			else {
+				const redacted = redactSerialized(wrapper, value, targetPath, read.value, seen, callerOverride, kept);
+				if (redacted !== value) own()[key] = redacted;
+			}
 		}
 	}
 	WeakSetMethods.delete(seen, data);
@@ -456,6 +540,145 @@ function keepInheritedMemberNode(wrapper, prop, value, node) {
 function inheritedMemberNode(wrapper, prop, value) {
 	const held = MapMethods.get(WeakMapMethods.get(INHERITED_MEMBER_NODES, wrapper) ?? EMPTY_INHERITED_NODES, prop);
 	return held !== undefined && held.value === value ? held.node : undefined;
+}
+
+/**
+ * Whether a member is made by no module and holds none of its code: the language's own (an intrinsic, or a value
+ * whose engine is one — Node's `EventEmitter.prototype.listenerCount` is made in JS, but it is the language's), or
+ * a built-in's export that reaches nothing of a module's, as {@link memberHoldsCode} answers a member of the
+ * module's own. A stand-in slothlet hands a module's member out as is one of slothlet's own values, but it stands
+ * for the module's member — the node made of it is what gates the member's call (#632) — so it is not spared here,
+ * unlike {@link memberHoldsCode}'s own first answer, which reads the member itself.
+ * @param {*} value - The member read.
+ * @returns {boolean} Whether the member is made by no module.
+ * @private
+ */
+function isMadeByNoModule(value) {
+	return WeakSetMethods.has(INTRINSICS, engineOf(value)) || isSharedValue(value);
+}
+
+/**
+ * A member the composition layer over a module's value hands out, as every route that answers it: the get trap, a
+ * waiting chain's hop, a sealed shell's value and a description. An object or function the layer holds out that is
+ * none of the engine's own methods (`layerMethodOriginal`), an api node already, a module's own Proxy — a layer
+ * over one counts as the module's, which `isModuleProxy` sees under the layer — or a member made by no module
+ * ({@link isMadeByNoModule}) is made a node of, per member and value, as the ordinary path makes of a member a
+ * node inherits: the node is live over the value the layer stands for (`deferChildAdopt`, so the instance is not
+ * cloned and keeps seeing writes), it is never defined on the wrapper (an instance may replace its field), and a
+ * getter's result is handed out without a node kept, since the getter runs again on the next read. Anything else —
+ * a data kind, an error, an opaque built-in, the engine's own method, a member made by no module — is handed out
+ * as itself, read as a call of the node for whoever reads it (#632), as the early return answered before.
+ * @param {UnifiedWrapper} wrapper - The node the layer stands behind.
+ * @param {string|symbol} prop - The member's key.
+ * @param {*} value - What the layer handed out for the member.
+ * @param {object|null} [kept] - The access kept for the check, as the get trap holds it.
+ * @param {object|null} [access] - The access the read is part of, as the get trap holds it.
+ * @param {boolean} [checkCode=false] - Whether the handout is checked as a call of the node for a member holding
+ *   the module's code (#632) before the node is made: the routes that answer a member the layer holds read it the
+ *   way the waiting chain reads a member of the impl — checked before anything is handed out — while the eager get
+ *   adopts the member first and the call of it is gated when it runs, so the get trap's route answers as the
+ *   ordinary get does.
+ * @param {boolean} [gate=true] - Whether the read is gated before anything is handed out. A description is not a
+ *   read: the host closes a node by walking its descriptors (`Object.freeze`, `sealShell`), and the descriptor route
+ *   reports the member as it is held, as it did before the layer made members nodes, with a member holding the
+ *   module's code withheld and a member's value gated when it is read.
+ * @returns {*} The value to hand out.
+ * @private
+ */
+function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkCode = false, gate = true) {
+	if (value === undefined) return undefined;
+	const impl = wrapper.____slothletInternal.impl;
+	// The read is gated before anything is handed out, as the ordinary path gates a member's read before it
+	// decides what to answer it with.
+	if (gate) enforceReadGate(wrapper, prop, value, kept, access);
+	// A method the layer hands out bound to the value under it stands for its original: the engine's own (a
+	// `Map`'s `get`, an `Object.prototype` member) is the language's and stays as it is; the module's own code
+	// (a method of a class instance) is the module's and becomes a node like any function the layer holds.
+	const original = layerMethodOriginal(value);
+	// One value hands out one node: a member kept per member and value answers the node made for it while the
+	// layer still hands the value it was kept for, as the ordinary path answers a member it inherits (#913).
+	// Without this a layer whose value under it holds no descriptor for the member (a `Map` with a member held
+	// beside it) rebuilt the node on every read, and nothing of the member was ever the walk's to find.
+	const keptNode = inheritedMemberNode(wrapper, prop, value);
+	if (keptNode !== undefined) {
+		// A member holding the module's code is checked as a call of the node before the kept node is handed out
+		// (#632). A member that is a class instance is not: reading it is a read, as reading any node is — the
+		// node fronts the instance live and its methods gate when they run — and the control's member at its own
+		// path is read the same way.
+		if (checkCode && !isClassInstance(original ?? value)) enforceCodeMember(wrapper, original ?? value, kept);
+		return keptNode;
+	}
+	// A member the layer holds is made a node of, as it is beside a plain-object default (#980) — a member the layer
+	// only forwards to the value under it too, which in lazy mode is answered here alone. A member made by no module
+	// is not: the language's own (`listenerCount`, which a hub instance inherits from `EventEmitter`, is made in JS
+	// but is the language's) stays the value under the layer's to use, and is handed out as it is, below.
+	if (
+		impl !== null &&
+		typeof impl === "object" &&
+		isCompositionLayer(impl) &&
+		!isModuleProxy(impl) &&
+		value !== null &&
+		(typeof value === "object" || typeof value === "function") &&
+		resolveWrapper(value) === null &&
+		(original === undefined || !isBuiltinFunction(original)) &&
+		!isMadeByNoModule(original ?? value)
+	) {
+		// A member holding the module's code is checked as a call of the node before it is made a node of (#632);
+		// a class instance member is a read, as the kept-node route answers it.
+		if (checkCode && !isClassInstance(original ?? value)) enforceCodeMember(wrapper, original ?? value, kept);
+		const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
+		if (wrapped) {
+			// The node is a member the layer holds beside the value under it: no export path locates it,
+			// since the value it is a member of is no export of a file for the walk to extend. Its
+			// classification as a member of the module's data is carried by this mark instead (see
+			// isDataMemberNode), so the read gate judges it as the same member at its own path is judged.
+			const wrappedInternal = resolveWrapper(wrapped)?.____slothletInternal;
+			if (wrappedInternal) wrappedInternal.layerHeldMember = true;
+			// The node is held the way the ordinary path holds an adopted member: a member the value under the
+			// layer holds as its own is the member's own on the wrapper, so the gates' walk (a node at a path is
+			// found through the wrapper's own members) reaches it and the member's rules govern what is read
+			// beneath it; a member it inherits is kept per member and value, as the ordinary path keeps an
+			// inherited member, and is not the wrapper's own. A getter's result is handed out without a node
+			// kept, since the getter runs again on the next read. A live view drops a cached member the value
+			// under the layer has moved on from, so an instance replacing its field is followed, and one value
+			// hands out one node.
+			const underlyingDescriptor = Objects.getOwnPropertyDescriptor(layerUnderlying(impl), prop);
+			if (typeof underlyingDescriptor?.get === "function") return wrapped;
+			if (underlyingDescriptor !== undefined && "value" in underlyingDescriptor) {
+				Objects.defineProperty(wrapper, prop, { __proto__: null, value: wrapped, writable: false, enumerable: true, configurable: true });
+				recordProxyAdopted(wrapper.____slothletInternal, prop, wrapped);
+				return wrapped;
+			}
+			return keepInheritedMemberNode(wrapper, prop, value, wrapped);
+		}
+	}
+	// A member handed out as itself (a data kind, an opaque built-in, the engine's own method) that holds the
+	// module's code is checked as a call of the node before it is handed out (#632). A member made a node of
+	// above gates at call instead, as the get route's adopted member does: the node is handed out as a read,
+	// and the call of what it hands out gates when the call is made — the same answer whichever route reads
+	// it, so a description and a read of one member do not disagree.
+	enforceCodeMember(wrapper, original ?? value, kept);
+	wrapper.___checkpointCodeHandout(value);
+	// A member a module's own Proxy answers is handed out as itself (#597) — but while the permission system is off no
+	// stand-in records the handout, so a call of the member never runs as the module's and `metadata.caller()` inside it
+	// has no caller to name. Handed out through the maker's membrane stand-in, its call runs as the module's, the way a
+	// call of a member node does: the call records the node, and the code runs with the node's rights (#726). With the
+	// permission system on the handout stays raw, and the made-code machinery tells the definer when the member runs.
+	const code = original ?? value;
+	if (
+		impl !== null &&
+		typeof impl === "object" &&
+		isModuleProxy(impl) &&
+		!handsOutAsModule(wrapper) &&
+		typeof code === "function" &&
+		!util.types.isAsyncFunction(code) &&
+		!util.types.isGeneratorFunction(code) &&
+		functionOf(code) !== null &&
+		!isBuiltinFunction(code)
+	) {
+		return moduleProxyMemberStandIn(makerOf(wrapper), wrapper, code);
+	}
+	return value;
 }
 
 /**
@@ -1592,7 +1815,8 @@ export function TrapsLayer(Base) {
 					memberUnchanged,
 					noteRuntimeChange,
 					unnoteRuntimeChange,
-					noteMemberChange
+					noteMemberChange,
+					layerMemberOut
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
@@ -1618,6 +1842,7 @@ export function TrapsLayer(Base) {
 					isArrayIndex = methods.is.arrayIndex;
 					isArrayMember = methods.is.arrayMember;
 					isBuiltinFunctionMember = methods.is.builtinFunctionMember;
+					isBuiltinFunction = methods.is.builtinFunction;
 					isCodeMemberWithheld = methods.is.codeMemberWithheld;
 					isEnginePromise = methods.is.enginePromise;
 					isErrorValue = methods.is.errorValue;
@@ -2393,6 +2618,9 @@ export function TrapsLayer(Base) {
 					}
 					if (prop === "toJSON" && !memberShadowsWrapperProp) {
 						// Called by JSON.stringify / util.inspect / pretty-format during serialization.
+						// Reading `toJSON` off a module's own Proxy runs its get trap, so it is checked as a call of the node (#632), in
+						// lazy mode as in eager, a callable Proxy included.
+						if (isFileExport(wrapperInternal) && wrapper.___holdsModuleProxy()) wrapper.___checkProxyRead("toJSON", kept);
 						// Delegate to a user-defined impl.toJSON when present; otherwise serialize as the
 						// faithful underlying data (reconstructed from the wrapper tree, arrays preserved) so
 						// the wrapper is opaque to the outside — JSON.stringify(wrapper) yields the real value,
@@ -2415,13 +2643,18 @@ export function TrapsLayer(Base) {
 						// The snapshot for the given readers (`undefined` for whoever is reading now), read through `node`: a
 						// module's kept node serializes for that module and for the module serializing it.
 						const serialize = (readers, node, kept = null) => {
+							// Serializing a module's own Proxy lists and reads its members, which runs its traps as that module: it is
+							// refused to a caller that may not call the node, as listing it is (#632), in lazy mode as in eager. A
+							// function serializes to nothing, so a callable one is refused where its keys are listed, not here.
+							if (typeof wrapperInternal.impl !== "function" && wrapper.___holdsModuleProxy())
+								wrapper.___checkProxyRead(PROXY_TRAP_PROBE, kept);
 							// A getter is read through its node as whoever serializes now; one that reader may not run is left out,
 							// as a member the reader may not read is.
 							const readMember = (holder, key) => {
 								try {
 									return { value: holder.___createProxy()[key] };
 								} catch (error) {
-									if (error?.code === "PERMISSION_DENIED") return { withheld: true };
+									if (error instanceof SlothletError && error.code === "PERMISSION_DENIED") return { withheld: true };
 									throw error;
 								}
 							};
@@ -2486,10 +2719,29 @@ export function TrapsLayer(Base) {
 							const cachedDesc = Objects.getOwnPropertyDescriptor(wrapper, prop);
 							// Read as the module's own read of it (#597): a getter on the impl is the module's code.
 							const current = wrapper.___readImplMember(prop);
+							const cachedNode = resolveWrapper(cachedDesc.value);
+							const cachedInternal = cachedNode?.____slothletInternal;
+							// A member a mount placed on a node it sits on is the mount's, whatever the value under the node holds at
+							// that key: an add places its content at its path.
+							const mountMember =
+								wrapperInternal.mountedOver === true &&
+								cachedInternal !== undefined &&
+								cachedInternal.moduleID != null &&
+								cachedInternal.moduleID !== wrapperInternal.moduleID;
 							const stale =
-								typeof cachedDesc.get === "function"
+								!mountMember &&
+								(typeof cachedDesc.get === "function"
 									? current !== null && (typeof current === "object" || typeof current === "function")
-									: cachedDesc.value !== current && resolveWrapper(cachedDesc.value)?.____slothletInternal.impl !== current;
+									: cachedDesc.value !== current &&
+										cachedInternal?.impl !== current &&
+										// A child the wrapper built over a copy of the value (see ___createChildWrapper) still
+										// fronts the value it was built from: the copy is the member's form as the node holds
+										// it, and the member's reads go through the module's own object the node holds (#757),
+										// so the member is stale only when the value itself has moved on — the test the array's
+										// cached element makes with the same record (#602). A cached node with no sourceValue
+										// recorded has none to agree with: it is stale whatever the member holds now, one set
+										// to undefined included.
+										(cachedInternal === undefined || !hasOwn(cachedInternal, "sourceValue") || cachedInternal.sourceValue !== current));
 							if (stale) delete wrapper[prop];
 						}
 					}
@@ -2514,6 +2766,9 @@ export function TrapsLayer(Base) {
 							materialized: wrapperInternal.state.materialized,
 							hasImpl: wrapperInternal.impl !== null
 						});
+						// A symbol a module's own Proxy holds is adopted onto the node, but reading it is still a read through the
+						// Proxy, which runs its traps, so it is checked as a call of the node as a string key's read is (#632).
+						if (typeof prop === "symbol" && prop !== util.inspect.custom) wrapper.___checkProxyRead(prop, kept);
 						// A read handed a receiver of its own (#1278) answers an own accessor through its getter run on
 						// that receiver, as the language answers the same read of a plain object: the member lives on the
 						// wrapper, the read was made on the receiver.
@@ -2560,36 +2815,15 @@ export function TrapsLayer(Base) {
 						// If ____impl is a custom Proxy, delegate property access directly to it
 						// Custom proxies handle their own property access logic (array indices, computed properties, etc.)
 						if (!arrayElement && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
-							// A module's own Proxy answers as that module, whoever reads it (#597). What it hands out is not a node of its
-							// own, so the module's code among it — a method of a class instance behind a composition layer — is checked
-							// as a call of the node before it is handed out (#632).
+							// A module's own Proxy answers as that module, whoever reads it (#597). A member the composition layer
+							// over a module's value hands out is made a node of, per member and value, as the ordinary path makes
+							// of a member a node inherits, and the module's code among it is checked as a call of the node before
+							// it is handed out (#632).
 							const proxied = wrapper.___readImplMember(prop);
-							// A function the file exports beside a built-in data default (a `Map`, a `Date`) is held by the layer
-							// itself, and is a node as it is beside a plain-object default (#980). What the layer forwards to the
-							// value under it (the `Map`'s own `get`) stays as it is, below.
-							if (
-								typeof proxied === "function" &&
-								isCompositionLayer(wrapperInternal.impl) &&
-								!layerForwards(wrapperInternal.impl, prop) &&
-								resolveWrapper(proxied) === null
-							) {
-								const named = wrapper.___createChildWrapper(prop, proxied, null, wrapperInternal.deferChildAdopt);
-								if (named) {
-									Objects.defineProperty(wrapper, prop, {
-										__proto__: null,
-										value: named,
-										writable: false,
-										enumerable: true,
-										configurable: true
-									});
-									return named;
-								}
-							}
-							// A layer hands a method of the value under it out bound to that value: the method is what decides, so
-							// a built-in's (a Map's `get`) is the language's, not the module's.
-							enforceCodeMember(wrapper, layerMethodOriginal(proxied) ?? proxied, kept);
-							wrapper.___checkpointCodeHandout(proxied);
-							return proxied;
+							// The read is not gated here — the route never gated it, and what the Proxy hands out is read
+							// as the module's own read of it (#597) — while a member holding the module's code is checked
+							// as a call of the node before it is handed out (#632), as this route always did.
+							return layerMemberOut(wrapper, prop, proxied, kept, access, true, false);
 						}
 
 						// For regular objects/functions, check wrapper children or ____impl properties
@@ -2682,7 +2916,7 @@ export function TrapsLayer(Base) {
 
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
 						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
-							return wrapper.___readImplMember(prop);
+							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true, false);
 						}
 						return wrapper.___createWaitingProxy([prop]);
 					}
@@ -2695,10 +2929,9 @@ export function TrapsLayer(Base) {
 						typeof wrapperInternal.impl === "object" &&
 						util.types.isProxy(wrapperInternal.impl)
 					) {
-						// Return the value directly - don't wrap it
-						// This preserves custom proxy behavior for array access, computed properties, etc.
-						// A module's own Proxy answers as that module, whoever reads it (#597).
-						return wrapper.___readImplMember(prop);
+						// A module's own Proxy answers as that module, whoever reads it (#597); a member the composition
+						// layer hands out is made a node of, as the get trap's own delegation answers it above.
+						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, true, false);
 					}
 
 					// Check if the property exists on impl before caching
@@ -2841,6 +3074,7 @@ export function TrapsLayer(Base) {
 					// plain JavaScript, so a member it reads stays live (#590).
 					if (wrapped && isInherited) return keepInheritedMemberNode(wrapper, prop, value, wrapped);
 					if (wrapped && typeof Objects.getOwnPropertyDescriptor(currentImpl, prop)?.get === "function") return wrapped;
+					if (wrapped) recordProxyAdopted(wrapperInternal, prop, wrapped);
 					/* v8 ignore start */
 					if (wrapped) {
 						Objects.defineProperty(wrapper, prop, {
@@ -3624,11 +3858,14 @@ export function TrapsLayer(Base) {
 				const hasTrap = (target, prop) => {
 					// `in` gates nothing: an access a kept node offers here is dropped first, before any code the answer runs
 					// (a Proxy among the impl's prototypes) could take it (#661).
-					takeCapturedAccess(wrapper);
+					const keptHas = takeCapturedAccess(wrapper);
 					followModuleObject(wrapper, target, prop);
 					if (prop === "___materialize") {
 						return true;
 					}
+					// A membership test of a module's own Proxy runs its `has` trap, which is a call of the node (#632).
+					if (typeof prop === "string" ? !isFrameworkReservedKey(prop) : prop !== util.inspect.custom)
+						wrapper.___checkProxyRead(prop, keptHas);
 
 					if (
 						wrapper.____slothletInternal.mode === "lazy" &&
@@ -3731,6 +3968,17 @@ export function TrapsLayer(Base) {
 					}
 
 					if (prop === "____slothletInternal") return undefined;
+
+					// A description of a member a module's own Proxy answers carries the value a read of it answers, so it is checked
+					// where the read is, as a call of the node (#632): the same check, by the same condition, as the read's. The
+					// host's own walk of the descriptors (a closing) reads nothing and is not held to it.
+					if (
+						redact &&
+						!asHeld &&
+						!engineCheck &&
+						(typeof prop === "string" ? !isFrameworkReservedKey(prop) : prop !== util.inspect.custom)
+					)
+						wrapper.___checkProxyRead(prop, kept);
 
 					// The hook that shows the node to `util.inspect` is described to a module as a function that completes what it
 					// shows under that module's identity, so a copy it keeps and calls later, with no caller of its own, still reads as it.
@@ -4016,6 +4264,15 @@ export function TrapsLayer(Base) {
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
+						// A data member the composition layer hands out is described holding its node, as a read answers
+						// it: what the descriptor's value holds is read under the rules when it is read, not when the
+						// description is taken — the host closes a node by walking its descriptors.
+						if (implDescriptor != null && "value" in implDescriptor) {
+							const handed = layerMemberOut(wrapper, prop, implDescriptor.value, kept, access, true, false);
+							if (handed !== implDescriptor.value) {
+								return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: handed });
+							}
+						}
 						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
 					}
 
@@ -4036,6 +4293,9 @@ export function TrapsLayer(Base) {
 					// gate the listing makes (#661).
 					const kept = takeCapturedAccess(wrapper);
 					followModuleObject(wrapper, target);
+					// Listing the keys of a module's own Proxy runs its `ownKeys` trap, which is a call of the node (#632); a
+					// closing walk or an engine check reads nothing and is not held to it.
+					if (redact && wrapper.___holdsModuleProxy()) wrapper.___checkProxyRead(PROXY_TRAP_PROBE, kept);
 					if (
 						wrapper.____slothletInternal.mode === "lazy" &&
 						!wrapper.____slothletInternal.state.materialized &&
@@ -4212,10 +4472,28 @@ export function TrapsLayer(Base) {
 					// The members the node holds itself are on the wrapper, the shell being the target. A member defined
 					// non-enumerable on the node is listed too, as an object lists every key of its own (#971); the wrapper holds
 					// no key of the framework's but its reserved names.
-					const addWrapperKeys = () => {
+					// `proxyListed` is given for a node that holds a module's own Proxy: the keys the Proxy lists now. A member the node
+					// recorded as made for what the Proxy answered (see recordProxyAdopted) is the Proxy's, so it is listed only while
+					// the Proxy still lists it; one the node holds besides (a mount, a value assigned) is the node's own and stays.
+					const addWrapperKeys = (proxyListed = null) => {
 						if (target === wrapper) return;
+						const proxyAdopted =
+							proxyListed !== null && wrapper.____slothletInternal.proxyAdopted instanceof Map
+								? wrapper.____slothletInternal.proxyAdopted
+								: null;
 						for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 							const key = ofList[ofIndex];
+							if (proxyAdopted !== null && MapMethods.has(proxyAdopted, key) && !SetMethods.has(proxyListed, key)) {
+								// Only while the node still holds the one recorded for the Proxy's answer; a value assigned or a mount since is its own.
+								const heldDescriptor = Reflect.getOwnPropertyDescriptor(wrapper, key);
+								if (
+									heldDescriptor !== undefined &&
+									"value" in heldDescriptor &&
+									heldDescriptor.value === MapMethods.get(proxyAdopted, key)
+								) {
+									if (resolveWrapper(heldDescriptor.value)?.____slothletInternal?.mountedOver !== true) continue;
+								}
+							}
 							// A member whose last queued change removes it is not listed (#1248); the queue holds
 							// nothing once the folder has loaded.
 							if (unlistedByQueue(key)) continue;
@@ -4225,7 +4503,9 @@ export function TrapsLayer(Base) {
 					// A class instance the node holds as it is keeps its members in the order they were made, the ones written
 					// or defined through the node included (they land on it): it is listed first, as the instance lists itself
 					// (#971). The wrapper holds no member of its own there but what was written through the node.
-					const instanceFirst = definesOnInstance(wrapper) || liveView;
+					// A module's own Proxy lists its keys in the order its traps give them, as a class instance does: the node's
+					// own members come after.
+					const instanceFirst = definesOnInstance(wrapper) || liveView || wrapper.___holdsModuleProxy();
 					if (!instanceFirst) addWrapperKeys();
 
 					// Add impl keys
@@ -4246,7 +4526,7 @@ export function TrapsLayer(Base) {
 							SetMethods.add(keys, key);
 						}
 					}
-					if (instanceFirst) addWrapperKeys();
+					if (instanceFirst) addWrapperKeys(wrapper.___holdsModuleProxy() ? setFrom(implKeys) : null);
 					if (target !== wrapper || liveView) addTargetKeys();
 
 					// Withhold keys whose terminal value this caller may not read, so enumeration cannot
@@ -4257,7 +4537,8 @@ export function TrapsLayer(Base) {
 						for (const key of setValues(keys)) {
 							const targetDesc = Objects.getOwnPropertyDescriptor(target, key);
 							if (targetDesc && !targetDesc.configurable) continue;
-							if (isReadRedacted(wrapper, key, kept, access, true)) SetMethods.delete(keys, key);
+							const redacted = isReadRedacted(wrapper, key, kept, access, true);
+							if (redacted) SetMethods.delete(keys, key);
 						}
 					}
 
@@ -4836,7 +5117,16 @@ export function TrapsLayer(Base) {
 						if (hasOwn(wrapper, prop) && Objects.getOwnPropertyDescriptor(wrapper, prop).configurable) delete wrapper[prop];
 						return true;
 					}
-					const deleteFrom = Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
+					// The framework taking a mount's member off a node the mount sits on removes that member alone: the value under
+					// the node keeps what it holds at the key, which the member covered while it was mounted.
+					const ownChildInternal = isOwnMember ? resolveWrapper(childWrapper)?.____slothletInternal : undefined;
+					const mountMember =
+						MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+						wrapper.____slothletInternal.mountedOver === true &&
+						ownChildInternal !== undefined &&
+						ownChildInternal.moduleID != null &&
+						ownChildInternal.moduleID !== wrapper.____slothletInternal.moduleID;
+					const deleteFrom = mountMember ? null : Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
 					if (
 						deleteFrom &&
 						(typeof deleteFrom === "object" || typeof deleteFrom === "function") &&

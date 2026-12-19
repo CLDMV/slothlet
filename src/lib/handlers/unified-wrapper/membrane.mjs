@@ -1813,6 +1813,22 @@ function runProxyView(snap, value) {
 }
 
 /**
+ * A stand-in for a function member a module's own Proxy answers with, handed out while the permission system is off —
+ * when no stand-in would otherwise record the handout. Its call runs the member as the module the node belongs to
+ * (#597, see {@link membrane}), so the call is the node's own and `metadata.caller()` inside the member names the node,
+ * as a call of a member node does. With the permission system on the handout stays raw and the made-code machinery
+ * tells the definer when the member runs.
+ * @param {object} maker - The module's record (see {@link makerOf}).
+ * @param {object} owner - The wrapper the member's call runs as.
+ * @param {Function} value - The member.
+ * @returns {Function} The stand-in.
+ * @internal
+ */
+export function moduleProxyMemberStandIn(maker, owner, value) {
+	return membrane(maker, owner, value);
+}
+
+/**
  * The stand-in of a module's function, Proxy or object holding code (#597): the value itself to every reflection,
  * a membrane whose code runs as the module that made it (see {@link runAsMaker}) whoever runs it. Calling
  * or constructing it runs the original as the module; reading a member runs the module's getter as the module and
