@@ -104,11 +104,11 @@ describe.each(LAZY_MATRIX)("Background Materialize - %s", ({ ____name, config })
 		// or a status symbol (IN_FLIGHT/UNMATERIALIZED) if still pending. Both are valid here
 		// since loader.materialize: true triggers async materialization but doesn't guarantee
 		// completion before the assertion. Check __materialized to distinguish the two cases.
-		const loggerType = api.slothlet.node(api.logger).type;
 		const isAlreadyMaterialized = api.slothlet.node(api.logger).materialized === true;
+		const loggerType = api.slothlet.node(api.logger).type;
 		const isValidType = isAlreadyMaterialized
 			? loggerType === "function"
-			: loggerType === api.slothlet.types.UNMATERIALIZED || loggerType === api.slothlet.types.IN_FLIGHT;
+			: loggerType === "function" || loggerType === api.slothlet.types.UNMATERIALIZED || loggerType === api.slothlet.types.IN_FLIGHT;
 		expect(isValidType).toBe(true);
 
 		// Verify functionality - logger always returns formatted output: [LOG] timestamp: message

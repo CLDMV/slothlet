@@ -805,7 +805,7 @@ describe.each(setups)(
 				await api.h;
 				expect(api.h.acc.v).toBe(expected);
 			} finally {
-				await api.shutdown();
+				await api?.shutdown?.();
 			}
 		});
 	}
