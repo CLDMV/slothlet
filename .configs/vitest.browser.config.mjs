@@ -147,7 +147,7 @@ export default defineConfig(async () => {
 			// Off for the same reason as in vitest.config.mjs: the cache never serves slothlet's suite and only grows.
 			fsModuleCache: false,
 			server: { deps: { inline: [/@cldmv\/slothlet/] } },
-			include: ["tests/browser/**/*.browser.test.mjs"],
+			include: ["tests/browser/**/*.browser.test.vitest.mjs"],
 			exclude: ["node_modules"],
 			globals: true,
 			// Retry transient headless-Chromium flakes (browser-launch / RPC hiccups) so a one-off failure

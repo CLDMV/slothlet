@@ -2096,9 +2096,12 @@ export function WaitingLayer(Base) {
 								) {
 									return wrapper.____slothlet.contextManager.runRegisteredAsHost(___invocationStoreID, thunk, null, []);
 								}
+								// Published on the store of the flow the call was made in — a `run()` / `scope()` store when it came from
+								// inside one, which is the store the target's gate reads — when that flow is still open (#1628).
 								const ___identityStore = ___capturedCallerWrapper
 									? wrapper.____slothlet.contextManager?.instances instanceof Map
-										? MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID)
+										? (MapMethods.get(wrapper.____slothlet.contextManager.instances, ___invocationStoreID) ??
+											MapMethods.get(wrapper.____slothlet.contextManager.instances, wrapper.____instanceID))
 										: undefined
 									: null;
 								if (!___identityStore) return thunk();

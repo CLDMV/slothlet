@@ -221,6 +221,9 @@ let reservedKeysOwn,
 	inspectShown,
 	inspectReceiver,
 	ownHookShown,
+	isRunViewReceiver,
+	privateCallReceiverOf,
+	privateCallResult,
 	defineProxyInspect,
 	UnifiedWrapper,
 	isClassInstance,
@@ -1912,6 +1915,9 @@ export function TrapsLayer(Base) {
 					selfIsMethodNode = methods.self.isMethodNode;
 					selfModuleReader = methods.self.moduleReader;
 					unwrapSelfView = methods.views.unwrapSelfView;
+					isRunViewReceiver = methods.run.isRunViewReceiver;
+					privateCallReceiverOf = methods.run.privateCallReceiverOf;
+					privateCallResult = methods.run.privateCallResult;
 					SELF_INSTANCE_NODES = methods.views.SELF_INSTANCE_NODES;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
 					SERIALIZERS = methods.views.SERIALIZERS;
@@ -2424,9 +2430,17 @@ export function TrapsLayer(Base) {
 									receiver !== null &&
 									(typeof receiver === "object" || typeof receiver === "function") &&
 									resolveWrapper(unwrapSelfView(receiver)) === wrapper;
-								return standsForNode
-									? ownHookShown(wrapper, own, inspectReceiver(wrapper, receiver), args)
-									: Reflect.apply(own, receiver, args);
+								if (!standsForNode) return Reflect.apply(own, receiver, args);
+								// Through one of a run's views the hook takes the receiver a method called on that view takes (see callOnRunView): the
+								// view, so what the hook writes stays in the run (#1395), or the instance for a class that declares `#private` fields.
+								if (isRunViewReceiver(receiver)) {
+									const instance = privateCallReceiverOf(receiver);
+									if (instance === null) return ownHookShown(wrapper, own, inspectReceiver(wrapper, receiver), args);
+									return privateCallResult(ownHookShown(wrapper, own, instance, args), instance, receiver);
+								}
+								// Any other view of the node, a module's `self` among them, is a Proxy the engine's brand checks refuse (a private
+								// field, a URL, a Headers): the hook runs on the value it fronts (#1535).
+								return ownHookShown(wrapper, own, inspectReceiver(wrapper, unwrapSelfView(receiver)), args);
 							};
 						}
 					}

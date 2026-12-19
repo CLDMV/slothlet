@@ -354,8 +354,13 @@ describe("the collapse keeps the guarantees (#1254)", () => {
 				},
 				() => {}
 			);
-			await Promise.race([shutdownDone, new Promise((resolve) => setTimeout(resolve, 2000))]);
-			await new Promise((resolve) => setTimeout(resolve, 500));
+			await shutdownDone;
+			// Lazy's queued call rejects, so its promise is awaited; eager's call never settles, so there is nothing to await.
+			if (mode === "lazy")
+				await pending.then(
+					() => {},
+					() => {}
+				);
 			return outcome;
 		};
 		await run("eager");
@@ -394,8 +399,13 @@ describe("the collapse keeps the guarantees (#1254)", () => {
 				},
 				() => {}
 			);
-			await Promise.race([shutdownDone, new Promise((resolve) => setTimeout(resolve, 2000))]);
-			await new Promise((resolve) => setTimeout(resolve, 500));
+			await shutdownDone;
+			// Lazy's queued call rejects, so its promise is awaited; eager's call never settles, so there is nothing to await.
+			if (mode === "lazy")
+				await pending.then(
+					() => {},
+					() => {}
+				);
 			return outcome;
 		};
 		await run("eager");
