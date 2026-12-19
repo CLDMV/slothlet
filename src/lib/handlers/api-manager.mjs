@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T11:21:27-08:00 (1797708087)
+ *	@Last modified time: 2026-12-19T12:21:32-08:00 (1797711692)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -941,7 +941,15 @@ export class ApiManager extends ComponentBase {
 				isCallable: typeof value === "function",
 				sourceFolder: callerSourceFolder
 			});
-			wrapper.___setImpl(value, callerModuleID);
+			// A member at the top of the api is announced by the root's placement once it stands (see
+			// ApiManager#placeRootMember), and not at all when the write stays in a full-isolation run or is refused: the
+			// node built for it announces nothing of its own, so the member is announced once.
+			if (parts.length === 1) wrapper.____slothletInternal.announcedByPlacement = true;
+			try {
+				wrapper.___setImpl(value, callerModuleID);
+			} finally {
+				wrapper.____slothletInternal.announcedByPlacement = false;
+			}
 			stored = wrapper.___createProxy();
 		}
 
@@ -1008,6 +1016,22 @@ export class ApiManager extends ComponentBase {
 	ownedWriteInFlight(key) {
 		const write = this.#ownedWrite;
 		return write !== null && write.key === key ? write : null;
+	}
+
+	/**
+	 * Whether the api root's member at `key` is an add's mount, or holds one below it: a delete of that key takes the
+	 * module's value off the api while the module stays registered (#1720).
+	 * @param {string} key - The root member's key.
+	 * @returns {boolean} Whether an add is mounted at or under it.
+	 * @internal
+	 */
+	holdsAddMount(key) {
+		const below = `${key}.`;
+		for (let ofIndex = 0, ofList = this._historyState().addHistory; ofIndex < ofList.length; ofIndex++) {
+			const mounted = String(ofList[ofIndex].apiPath);
+			if (mounted === key || StringMethods.startsWith(mounted, below)) return true;
+		}
+		return false;
 	}
 
 	/**

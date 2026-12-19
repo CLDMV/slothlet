@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T05:36:07-08:00 (1797687367)
+ *	@Last modified time: 2026-12-19T12:22:11-08:00 (1797711731)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1501,7 +1501,9 @@ class Slothlet {
 				// #398: surface the PUBLIC, post-placement impl:changed — only when this contribution is
 				// the placed owner of the path (a change to a shadowed/merge-lost contribution is not a
 				// public change). Wrapped callable + metadata, never the raw impl.
-				if (ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
+				// A member the root's placement announces itself (a module's write at the top of the api, #1717) is not
+				// announced again here.
+				if (data.announced !== true && ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
 					// Fire-and-forget — see the impl:created subscriber's note.
 					void this.handlers.lifecycle.emit(
 						"impl:changed",

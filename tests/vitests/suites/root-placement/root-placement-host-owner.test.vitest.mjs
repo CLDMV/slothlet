@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T11:27:07-08:00 (1797708427)
+ *	@Last modified time: 2026-12-19T12:27:43-08:00 (1797712063)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,7 @@
  * @fileoverview A member the host writes on the api root is the root module's, as what slothlet loads from base at init
  * is (#1717, D4): the root module's code reads, replaces and deletes it under `policy: "deny"` with the owner grant, as
  * it does a member base loaded, and still does after a reload; another module is judged by the path rules. Eager and
- * lazy, async and live. Rows that need D4 are `it.fails` until the existing rows it changes (design §8) are signed off.
+ * lazy, async and live. Rows that need D4 are `it.fails` until #1690, which carries D4, lands.
  *
  * Fixture: `api_tests/api_test_root_placement` (`base/act.mjs` is root-module code).
  */
@@ -42,7 +42,7 @@ describe.each(MATRIX)("a member the host writes is the root module's — $mode /
 		return api;
 	}
 
-	it.fails("the impl:created event names the module the base load is owned by", async () => {
+	it.fails("the impl:created event names the module the base load is owned by (D4, lands with #1690)", async () => {
 		await load({ mode: "on", policy: "allow" });
 		const created = [];
 		api.slothlet.lifecycle.on("impl:created", (data) => created.push(data.module));
@@ -52,7 +52,7 @@ describe.each(MATRIX)("a member the host writes is the root module's — $mode /
 		expect(created[0]).toEqual(expect.any(String));
 	});
 
-	it.fails("root-module code reads, replaces and deletes it under policy deny with the owner grant", async () => {
+	it.fails("root-module code reads, replaces and deletes it under policy deny with the owner grant (D4, lands with #1690)", async () => {
 		await load({ mode: "on", policy: "deny", owner: true });
 		api.hostMade = { v: 1 };
 		expect(api.act.readV("seed")).toBe(1);
@@ -63,7 +63,7 @@ describe.each(MATRIX)("a member the host writes is the root module's — $mode /
 		expect("hostMade" in api).toBe(false);
 	});
 
-	it.fails("root-module code still reads it after a reload", async () => {
+	it.fails("root-module code still reads it after a reload (D4, lands with #1690)", async () => {
 		await load({ mode: "on", policy: "deny", owner: true });
 		api.hostMade = { v: 1 };
 		await api.slothlet.reload();

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
+ *	@Last modified time: 2026-12-19T12:21:43-08:00 (1797711703)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1584,6 +1584,9 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.waitingProxyCacheByContext = new WeakMap(); // context object → inner Map of cache key → waiting proxy
 		internal.pendingChanges = null; // Changes made through stand-ins while it has not loaded, made once it has (#653)
 		internal.changeGeneration = 0; // Bumped when the node is reloaded or removed, so its old refusals are not its own (#653)
+		// Set while a module's write at the top of the api gives this new node its value: the root's placement announces
+		// that member, so the value set announces nothing in public (see ApiManager#setOwnedProperty, #1717).
+		internal.announcedByPlacement = false;
 		internal.proxy = null;
 		// The module's own object this node was built from a copy of, which a write through the node reaches (#746).
 		internal.moduleObject = null;

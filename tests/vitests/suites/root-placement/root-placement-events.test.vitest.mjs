@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T11:27:07-08:00 (1797708427)
+ *	@Last modified time: 2026-12-19T12:27:42-08:00 (1797712062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -108,27 +108,12 @@ describe.each(MATRIX)(
 			}
 		);
 
-		// The routes setOwnedProperty takes (assign, reflectSet, assignMany) also fire an impl:changed with source "reload" from
-		// the node it builds before the write; step 1b moves it onto the placement path, which builds the node once.
-		const VIA_OWNED_SET = ["assign", "reflectSet", "assignMany"];
-		it.each(MODULE_SET.filter((route) => !VIA_OWNED_SET.includes(route)))(
-			"a module's self %s fires impl:created for a new member and impl:changed for a replacement",
-			async (route) => {
-				await load();
-				expect(api.act.change(route, "made", { v: 1 })).toBe("done");
-				expect(api.act.change(route, "made", 2)).toBe("done");
-				expect(events).toEqual([runtimeEvent("impl:created", "made"), runtimeEvent("impl:changed", "made")]);
-			}
-		);
-
-		for (const route of VIA_OWNED_SET) {
-			it.fails(`a module's self ${route} fires impl:created and impl:changed, and nothing else (step 1b)`, async () => {
-				await load();
-				expect(api.act.change(route, "made", { v: 1 })).toBe("done");
-				expect(api.act.change(route, "made", 2)).toBe("done");
-				expect(events).toEqual([runtimeEvent("impl:created", "made"), runtimeEvent("impl:changed", "made")]);
-			});
-		}
+		it.each(MODULE_SET)("a module's self %s fires impl:created for a new member and impl:changed for a replacement", async (route) => {
+			await load();
+			expect(api.act.change(route, "made", { v: 1 })).toBe("done");
+			expect(api.act.change(route, "made", 2)).toBe("done");
+			expect(events).toEqual([runtimeEvent("impl:created", "made"), runtimeEvent("impl:changed", "made")]);
+		});
 
 		it.each(MODULE_DELETE)("a module's self %s fires impl:removed", async (route) => {
 			await load();
@@ -146,8 +131,8 @@ describe.each(MATRIX)(
 			expect(modules).toEqual([expect.any(String)]);
 		});
 
-		// D4 (ruled; held back until the existing rows it changes are signed off): the host's member is the root module's.
-		it.fails("names the root module for a member the host creates, the module base code runs as", async () => {
+		// D4 (ruled; carried by #1690): the host's member is the root module's.
+		it.fails("names the root module for a member the host creates, the module base code runs as (D4, lands with #1690)", async () => {
 			await load();
 			const modules = [];
 			api.slothlet.lifecycle.on("impl:created", (data) => modules.push(data.module));
@@ -187,12 +172,144 @@ describe.each(MATRIX)(
 			expect(events).toEqual([]);
 		});
 
-		// Q1 (#1717 design §5): whether a write that stays in a full-isolation run fires on the instance's subscribers is open;
-		// the step-1 build fires nothing there.
-		it.fails("a module's write inside a full-isolation run fires impl:created (pending Q1)", async () => {
+		// Q1 (ruled): a write that stays inside a full-isolation run changes the run's own record, not the instance's tree, and
+		// fires nothing on the instance's subscribers.
+		it.each([...MODULE_SET, ...MODULE_DELETE])("a module's self %s inside a full-isolation run fires nothing", async (route) => {
 			await load();
-			await api.slothlet.context.run({}, () => api.act.change("assign", "inRun", 1));
-			expect(events).toEqual([runtimeEvent("impl:created", "inRun")]);
+			api.inRun = 1;
+			events.length = 0;
+			const answer = await api.slothlet.context.run({}, () => api.act.change(route, "inRun", { v: 2 }));
+			expect(answer).toBe("done");
+			expect(await api.slothlet.context.run({}, () => api.act.change(route, "newInRun", 3))).toBe("done");
+			expect(api.inRun).toBe(1);
+			expect(events).toEqual([]);
+		});
+
+		it.each(["seal", "freeze", "preventExtensions"])("Object.%s on the api root fires nothing", async (close) => {
+			await load();
+			api.data = { v: 1 };
+			api.count = 1;
+			events.length = 0;
+			Object[close](api);
+			expect(api.data.v).toBe(1);
+			expect(events).toEqual([]);
+		});
+
+		it("a definition that only changes a member's attributes fires nothing", async () => {
+			await load();
+			api.data = { v: 1 };
+			events.length = 0;
+			expect(Reflect.defineProperty(api, "data", { enumerable: false })).toBe(true);
+			expect(Reflect.defineProperty(api, "data", { writable: false })).toBe(true);
+			expect(api.data.v).toBe(1);
+			expect(events).toEqual([]);
+		});
+
+		it.each(["assign", "reflectSet", "assignMany"])(
+			"the host's %s through an accessor member runs its setter and fires nothing",
+			async (route) => {
+				await load();
+				const seen = [];
+				Object.defineProperty(api, "acc", {
+					get: () => seen.length,
+					set: (value) => {
+						seen.push(value);
+					},
+					enumerable: true,
+					configurable: true
+				});
+				events.length = 0;
+				HOST_SET[route](api, "acc", 7);
+				expect(seen).toHaveLength(1);
+				expect(api.acc).toBe(1);
+				expect(events).toEqual([]);
+			}
+		);
+
+		it("a module's self assignment through an accessor member fires nothing", async () => {
+			await load();
+			const seen = [];
+			Object.defineProperty(api, "acc", {
+				get: () => seen.length,
+				set: (value) => {
+					seen.push(value);
+				},
+				enumerable: true,
+				configurable: true
+			});
+			events.length = 0;
+			expect(api.act.change("assign", "acc", 7)).toBe("done");
+			expect(seen).toHaveLength(1);
+			expect(events).toEqual([]);
+		});
+
+		/**
+		 * Record every `impl:*` event's `impl` from now on.
+		 * @returns {Array<{event: string, impl: *}>} The record.
+		 */
+		function recordImpl() {
+			const seen = [];
+			for (const event of ["impl:created", "impl:changed", "impl:removed"])
+				api.slothlet.lifecycle.on(event, (data) => seen.push({ event, impl: data.impl }));
+			return seen;
+		}
+
+		it("an accessor definition reports its getter as impl, and never calls it", async () => {
+			await load();
+			let calls = 0;
+			const get = () => ++calls;
+			const set = () => {};
+			const seen = recordImpl();
+			Object.defineProperty(api, "acc", { get, set, enumerable: true, configurable: true });
+			Object.defineProperty(api, "acc", { get, enumerable: true, configurable: true });
+			delete api.acc;
+			expect(calls).toBe(0);
+			expect(seen).toEqual([
+				{ event: "impl:created", impl: get },
+				{ event: "impl:changed", impl: get },
+				{ event: "impl:removed", impl: get }
+			]);
+		});
+
+		it("a setter-only accessor definition reports its setter as impl", async () => {
+			await load();
+			const set = () => {};
+			const seen = recordImpl();
+			Reflect.defineProperty(api, "acc", { set, enumerable: true, configurable: true });
+			expect(seen).toEqual([{ event: "impl:created", impl: set }]);
+		});
+
+		it("__defineGetter__ and __defineSetter__ report the accessor function as impl", async () => {
+			await load();
+			let calls = 0;
+			const get = () => ++calls;
+			const set = () => {};
+			const seen = recordImpl();
+			Object.prototype.__defineGetter__.call(api, "byGetter", get);
+			Object.prototype.__defineSetter__.call(api, "bySetter", set);
+			expect(calls).toBe(0);
+			expect(seen).toEqual([
+				{ event: "impl:created", impl: get },
+				{ event: "impl:created", impl: set }
+			]);
+		});
+
+		it("a module's self accessor definition reports a function as impl", async () => {
+			await load();
+			const seen = recordImpl();
+			expect(api.act.defineAccessor("acc", true)).toBe("done");
+			expect(seen).toEqual([{ event: "impl:created", impl: expect.any(Function) }]);
+		});
+
+		// Seam M (#1720): what a delete of an add mount does is open; until it is decided, deleting the mount's key announces
+		// nothing, so the subscribers that act on impl:removed leave the still-registered module's records alone.
+		it("deleting an add mount's key, or a key holding one, fires no impl:removed", async () => {
+			await load();
+			await api.slothlet.api.add("deep.mount", path.join(FIXTURE, "other2"));
+			events.length = 0;
+			expect(delete api.other).toBe(true);
+			expect(delete api.deep).toBe(true);
+			expect(events).toEqual([]);
 		});
 	}
 );

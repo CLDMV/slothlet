@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-29T17:46:22-08:00 (1796003182)
+ *	@Last modified time: 2026-12-19T12:21:35-08:00 (1797711695)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -301,6 +301,22 @@ export class Lifecycle extends ComponentBase {
 		} catch (error) {
 			return new SafePromise((resolve, reject) => reject(error));
 		}
+	}
+
+	/**
+	 * Whether an event emitted now through {@link Lifecycle#emit} reaches anyone: a public subscriber, or the event log
+	 * lifecycle debugging keeps. A caller with work to do only for the event (looking up who owns a member) skips it
+	 * when nothing would hear it.
+	 * @param {string} event - Event name.
+	 * @returns {boolean} Whether the event is heard.
+	 * @internal
+	 *
+	 * @example
+	 * if (lifecycle.hears("impl:created")) void lifecycle.emit("impl:created", data);
+	 */
+	hears(event) {
+		const handlers = MapMethods.get(this.subscribers, event);
+		return (handlers !== undefined && SetMethods.size(handlers) > 0) || this.____config?.debug?.lifecycle === true;
 	}
 
 	/**

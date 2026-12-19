@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-19T12:21:38-08:00 (1797711698)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1765,6 +1765,9 @@ export function MaterializeLayer(Base) {
 						wrapper: Objects.freeze({ ____impl: this.____slothletInternal.impl }),
 						____wrapperRef: this,
 						source: "hot-reload",
+						// The root's placement announces this member itself (see ApiManager#setOwnedProperty): the public
+						// re-emit of this change is left to it.
+						announced: this.____slothletInternal.announcedByPlacement === true,
 						moduleID: extractedModuleId,
 						filePath: wrapperMetadata?.filePath,
 						exportPath: this.____slothletInternal.exportPath ?? null,

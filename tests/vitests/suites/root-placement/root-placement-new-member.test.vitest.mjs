@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T11:27:08-08:00 (1797708428)
+ *	@Last modified time: 2026-12-19T12:27:43-08:00 (1797712063)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,8 +16,8 @@
 /**
  * @fileoverview With permissions on, `policy: "deny"` and no rules, creating a member is refused and nothing changes,
  * on the api root and on another module's node, by every route, the same as writing an existing key (#1552, ruled;
- * #1717). The rows are `it.fails` until the existing rows this flips (design §8) are signed off and the change to
- * `PermissionManager#resolveAccess` lands. With `policy: "allow"` the same creations go through.
+ * #1717). The rows are `it.fails` until #1690, which carries the change to `PermissionManager#resolveAccess`, lands.
+ * With `policy: "allow"` the same creations go through.
  *
  * Fixture: `api_tests/api_test_root_placement` (`base/act.mjs` is root-module code; `other/tools.mjs` another module's file node).
  */
@@ -46,7 +46,7 @@ describe.each(MATRIX)("creating a member under a deny default — $mode / $runti
 	}
 
 	for (const route of ROOT_ROUTES) {
-		it.fails(`refuses a new root member by ${route}, and nothing lands`, async () => {
+		it.fails(`refuses a new root member by ${route}, and nothing lands (#1552, lands with #1690)`, async () => {
 			await load("deny");
 			expect(api.act.change(route, "newroot", 1)).toBe("PERMISSION_DENIED");
 			expect("newroot" in api).toBe(false);
@@ -54,7 +54,7 @@ describe.each(MATRIX)("creating a member under a deny default — $mode / $runti
 	}
 
 	for (const route of NODE_ROUTES) {
-		it.fails(`refuses a new key on another module's node by ${route}, and the node is unchanged`, async () => {
+		it.fails(`refuses a new key on another module's node by ${route}, and the node is unchanged (#1552, lands with #1690)`, async () => {
 			await load("deny");
 			expect(api.act.changeOther(route, "z")).toBe("PERMISSION_DENIED");
 			expect(Object.keys(api.other.tools)).toEqual(["ping"]);
