@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:05:47-08:00 (1797703547)
+ *	@Last modified time: 2026-12-19T10:50:44-08:00 (1797706244)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,12 +23,14 @@
  *
  * An add at a member that merges into what the host wrote there keeps what was written in it, and a `merge-replace` add
  * at a member merges each namespace it brings into the node there, so the changes made in that node stand, while a leaf
- * it brings replaces the node that stood there and the changes made in it.
+ * it brings onto a leaf replaces that leaf and the changes made in it. A leaf it brings onto a namespace merges into it, as
+ * a namespace does, so the changes made in the namespace stand.
  *
  * Fixture (written at run time): `api/pair.mjs`, a module with two exports; `extra/pair.mjs`, a module with the same
  * exports and other answers, which the cases add as a namespace; `api/tree/first/deep.mjs` and `api/tree/first/leaf.mjs`,
  * a namespace and a leaf one level below a node; `deep/deep.mjs`, a module with another export of the same namespace;
- * `deep-leaf/`, the same with `leaf.mjs`, another leaf of the same name; and `api/slow/slow.mjs`, which waits on
+ * `deep-leaf/`, the same with `leaf.mjs`, another leaf of the same name; `deep-fn/`, a `deep.mjs` with a default function
+ * beside `other.mjs`; `deep-fn-named/`, the same with a named export beside the default; and `api/slow/slow.mjs`, which waits on
  * `globalThis[HOLD]` while it loads, when that is set, so a test holds a reload in the middle of building its new copy.
  */
 import path from "node:path";
@@ -41,6 +43,8 @@ const BASE = path.join(ROOT, "api");
 const EXTRA = path.join(ROOT, "extra");
 const DEEP = path.join(ROOT, "deep");
 const DEEP_LEAF = path.join(ROOT, "deep-leaf");
+const DEEP_FN = path.join(ROOT, "deep-fn");
+const DEEP_FN_NAMED = path.join(ROOT, "deep-fn-named");
 const HOLD = Symbol.for("slothlet.test.reload-window-replaced-node-changes.hold");
 
 beforeAll(() => {
@@ -50,11 +54,20 @@ beforeAll(() => {
 	mkdirSync(path.join(BASE, "tree", "first"), { recursive: true });
 	mkdirSync(DEEP, { recursive: true });
 	mkdirSync(DEEP_LEAF, { recursive: true });
+	mkdirSync(DEEP_FN, { recursive: true });
+	mkdirSync(DEEP_FN_NAMED, { recursive: true });
 	writeFileSync(path.join(BASE, "tree", "first", "deep.mjs"), 'export function y() {\n\treturn "y";\n}\n');
 	writeFileSync(path.join(BASE, "tree", "first", "leaf.mjs"), 'export function leaf() {\n\treturn "base leaf";\n}\n');
 	writeFileSync(path.join(DEEP, "deep.mjs"), 'export function z() {\n\treturn "z";\n}\n');
 	writeFileSync(path.join(DEEP_LEAF, "deep.mjs"), 'export function z() {\n\treturn "z";\n}\n');
 	writeFileSync(path.join(DEEP_LEAF, "leaf.mjs"), 'export function leaf() {\n\treturn "added leaf";\n}\n');
+	writeFileSync(path.join(DEEP_FN, "deep.mjs"), 'export default function () {\n\treturn "fn";\n}\n');
+	writeFileSync(path.join(DEEP_FN, "other.mjs"), 'export function other() {\n\treturn "other";\n}\n');
+	writeFileSync(
+		path.join(DEEP_FN_NAMED, "deep.mjs"),
+		'export default function () {\n\treturn "fn";\n}\nexport function w() {\n\treturn "w";\n}\n'
+	);
+	writeFileSync(path.join(DEEP_FN_NAMED, "other.mjs"), 'export function other() {\n\treturn "other";\n}\n');
 	writeFileSync(
 		path.join(BASE, "pair.mjs"),
 		'export function first() {\n\treturn "first";\n}\nexport function second() {\n\treturn "second";\n}\n'
@@ -419,6 +432,37 @@ async function readTree(api) {
 }
 
 /**
+ * What `api.tree.first.deep` reads as after a case: what calling it answers ("object" when it cannot be called), its
+ * written `x`, the `x` written into its `y`, and what `y`, `z` and `w` answer.
+ * @param {object} api - The instance's api.
+ * @returns {Promise<object>} The reading.
+ */
+async function readDeep(api) {
+	await loadTree(api);
+	const deep = api.tree.first.deep;
+	const answer = (value) => (typeof value === "function" ? value() : "absent");
+	return {
+		deep: typeof deep === "function" ? deep() : "object",
+		x: deep.x,
+		yx: deep.y?.x,
+		y: answer(deep.y),
+		z: answer(deep.z),
+		w: answer(deep.w)
+	};
+}
+
+/**
+ * Load `tree.first.deep`, write `x` into it and into its `y`.
+ * @param {object} api - The instance's api.
+ * @returns {Promise<void>}
+ */
+async function changeDeep(api) {
+	await loadTree(api);
+	api.tree.first.deep.x = 1;
+	api.tree.first.deep.y.x = 2;
+}
+
+/**
  * The cases of an add at a member: the changes made before it, the add, and what is read after them, which is the same
  * with no reload and while one builds.
  */
@@ -463,6 +507,58 @@ const MEMBER_CASES = [
 		},
 		read: readTree,
 		expected: { deepX: 1, y: "y", z: "z", leaf: "added leaf", leafX: undefined }
+	},
+	{
+		name: "a merge-replace add bringing a function onto a namespace changed in it",
+		config: { api: { collision: { override: true } } },
+		change: changeDeep,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", { exports: { deep: () => "fn" } }, { collision: { mode: "merge-replace" } });
+		},
+		read: readDeep,
+		expected: { deep: "fn", x: 1, yx: 2, y: "y", z: "absent", w: "absent" }
+	},
+	{
+		name: "a merge-replace add bringing a file with a default function onto a namespace changed in it",
+		config: { api: { collision: { override: true } } },
+		change: changeDeep,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", DEEP_FN, { collision: { mode: "merge-replace" } });
+		},
+		read: readDeep,
+		expected: { deep: "object", x: 1, yx: 2, y: "y", z: "absent", w: "absent" }
+	},
+	{
+		name: "a merge-replace add bringing a file with a default function and a named export onto a namespace changed in it",
+		config: { api: { collision: { override: true } } },
+		change: changeDeep,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", DEEP_FN_NAMED, { collision: { mode: "merge-replace" } });
+		},
+		read: readDeep,
+		expected: { deep: "object", x: 1, yx: 2, y: "y", z: "absent", w: "absent" }
+	},
+	{
+		name: "a merging add with an id into a namespace changed in it, then a merge-replace add with another id bringing a function onto it",
+		config: { api: { collision: { override: true } } },
+		change: changeDeep,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", DEEP, { id: "m1" });
+			await api.slothlet.api.add("tree.first", { exports: { deep: () => "fn" } }, { id: "m2", collision: { mode: "merge-replace" } });
+		},
+		read: readDeep,
+		expected: { deep: "fn", x: 1, yx: 2, y: "y", z: "z", w: "absent" }
+	},
+	{
+		name: "a merging add with an id into a namespace changed in it, then a merge-replace add with another id bringing a file with a default function and a named export onto it",
+		config: { api: { collision: { override: true } } },
+		change: changeDeep,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", DEEP, { id: "m1" });
+			await api.slothlet.api.add("tree.first", DEEP_FN_NAMED, { id: "m2", collision: { mode: "merge-replace" } });
+		},
+		read: readDeep,
+		expected: { deep: "object", x: 1, yx: 2, y: "y", z: "z", w: "absent" }
 	},
 	{
 		name: "a merging add at a member the host wrote an object to",

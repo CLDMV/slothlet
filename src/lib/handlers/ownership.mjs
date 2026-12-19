@@ -1505,6 +1505,25 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a module other than `moduleID` holds a path below `apiPath` that is on the api: the member is a namespace
+	 * of theirs, not a leaf.
+	 * @param {string} apiPath - The member's api path.
+	 * @param {string} moduleID - The module left out.
+	 * @returns {boolean} True when another module holds a path below the member.
+	 * @public
+	 */
+	othersOwnBelow(apiPath, moduleID) {
+		const prefix = `${apiPath}.`;
+		for (let index = 0, list = mapEntriesToArray(this.pathToModule); index < list.length; index++) {
+			if (!StringMethods.startsWith(list[index][0], prefix)) continue;
+			for (let at = 0, stack = list[index][1]; at < stack.length; at++) {
+				if (stack[at].moduleID !== moduleID && !stack[at].shadowedBy) return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Get ownership history for path
 	 * @param {string} apiPath - API path to query
 	 * @returns {Array<Object>} Ownership history stack
