@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T18:11:36-08:00 (1797646296)
+ *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,6 +37,7 @@ import {
 	SetMethods,
 	String,
 	concatLists,
+	WeakSet,
 	WeakSetMethods,
 	WeakMapMethods,
 	ArrayMethods,
@@ -285,10 +286,17 @@ function assertFrameworkRootChange(slothlet, prop) {
 }
 
 /**
+ * The targets of the callable `self` forms made for one instance's files: only these hold a function root's `prototype` fixed.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const OWN_TARGETS = new WeakSet();
+
+/**
  * Build a runtime's `self` (both forms) and `context`, and register them for reads made while no call runs (#726).
  * @param {object} contextManager - The runtime's context manager.
  * @param {RuntimeAccess} runtime - How the runtime reads its stores.
- * @returns {{objectSelf: object, callableSelf: Function, context: object}} The Proxies.
+ * @returns {{objectSelf: object, callableSelf: Function, makeCallable: function(): Function, context: object}} The Proxies.
  * @internal
  *
  * @example
@@ -338,20 +346,54 @@ function runtimeTraps(contextManager, runtime) {
 			if (prop === "toJSON" && value === undefined && typeof ctx.self !== "function") return selfToJSON;
 			return selfMember(prop, value, resolved);
 		},
-		ownKeys() {
+		ownKeys(target) {
 			const ctx = current(null);
 			if (!ctx) return [];
-			return Reflect.ownKeys(ctx.self);
+			const keys = Reflect.ownKeys(ctx.self);
+			// A `prototype` the target holds fixed is listed whatever the root is now (proxy invariant).
+			if (Reflect.getOwnPropertyDescriptor(target, "prototype")?.configurable === false && !ArrayMethods.includes(keys, "prototype")) {
+				listPush(keys, "prototype");
+			}
+			return keys;
 		},
 		has(_, prop) {
 			const ctx = current(null);
 			if (!ctx) return false;
 			return prop in ctx.self;
 		},
-		getOwnPropertyDescriptor(_, prop) {
+		getOwnPropertyDescriptor(target, prop) {
 			const ctx = current(null);
 			if (!ctx) return undefined;
 			const desc = Reflect.getOwnPropertyDescriptor(ctx.self, prop);
+			// A function root's `prototype` (writable, not configurable) is described so through a `self` made for one instance:
+			// its target holds it fixed from the first description, as the root's own does (#1656). The value is never read from
+			// the target. The `self` the host and other code share is never given one, and a class root's `prototype`, which is
+			// one value for no two readers, is described as a class node describes it.
+			if (
+				prop === "prototype" &&
+				desc &&
+				"value" in desc &&
+				desc.configurable === false &&
+				desc.writable === true &&
+				WeakSetMethods.has(OWN_TARGETS, target)
+			) {
+				const value = selfMember(prop, desc.value);
+				if (!Reflect.getOwnPropertyDescriptor(target, prop) && Reflect.isExtensible(target)) {
+					Reflect.defineProperty(target, prop, {
+						__proto__: null,
+						value: undefined,
+						writable: true,
+						enumerable: false,
+						configurable: false
+					});
+				}
+				if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) return { __proto__: null, ...desc, value };
+			}
+			// A fixed `prototype` the target holds stays described when the root is another kind after a reload.
+			if (!desc && prop === "prototype") {
+				const held = Reflect.getOwnPropertyDescriptor(target, prop);
+				if (held && held.configurable === false) return held;
+			}
 			// If the property exists on ctx.self, return a descriptor that's always configurable
 			// to avoid proxy invariant violations (since the proxy target is an empty object)
 			if (desc) {
@@ -487,27 +529,34 @@ function runtimeTraps(contextManager, runtime) {
 		runningSelf
 	);
 
-	// The target of the callable `self`: a bound function, as the api root's own target is when its root is a function,
-	// so it is callable and constructible and has no `prototype` of its own to report.
-	const callableTarget = FunctionMethods.bind(function () {});
-
-	// `self` for an api whose root is a function (#803): a call or construction of it is one of the api root, held to the
-	// root's call rule as `self.call()` is, and it reports the root's prototype.
-	const callableSelf = delegateFront(
-		callableTarget,
-		{
-			...selfTraps,
-			apply(_, thisArg, args) {
-				return selfUse((root) => Reflect.apply(root, thisArg, args));
-			},
-			construct(_, args) {
-				return selfUse((root) => Reflect.construct(root, args));
-			},
-			getPrototypeOf() {
-				const ctx = current(null);
-				return ctx ? Reflect.getPrototypeOf(ctx.self) : Reflect.getPrototypeOf(callableTarget);
-			}
+	// The traps of the callable `self` (#803): a call or construction of it is one of the api root, held to the root's call
+	// rule as `self.call()` is, and it reports the root's prototype.
+	const callableTraps = {
+		...selfTraps,
+		apply(_, thisArg, args) {
+			return selfUse((root) => Reflect.apply(root, thisArg, args));
 		},
+		construct(_, args) {
+			return selfUse((root) => Reflect.construct(root, args));
+		},
+		getPrototypeOf(target) {
+			const ctx = current(null);
+			return ctx ? Reflect.getPrototypeOf(ctx.self) : Reflect.getPrototypeOf(target);
+		}
+	};
+
+	// A callable `self`. Its target is a bound function, as the api root's own target is when its root is a function, so it
+	// is callable and constructible and has no `prototype` of its own to report. Each instance's files are given a `self` of
+	// their own, so a `prototype` pinned on one target never reaches the `self` of another instance.
+	const makeCallable = () => {
+		const target = FunctionMethods.bind(function () {});
+		WeakSetMethods.add(OWN_TARGETS, target);
+		return delegateFront(target, callableTraps, runningSelf);
+	};
+	// The one the host's code and every file no instance owns is given: it holds nothing fixed.
+	const callableSelf = delegateFront(
+		FunctionMethods.bind(function () {}),
+		callableTraps,
 		runningSelf
 	);
 
@@ -565,7 +614,7 @@ function runtimeTraps(contextManager, runtime) {
 	MapMethods.set(RUNTIME_SELVES, contextManager, objectSelf);
 	MapMethods.set(RUNTIME_CALLABLE_SELVES, contextManager, callableSelf);
 	MapMethods.set(RUNTIME_CONTEXTS, contextManager, context);
-	return { objectSelf, callableSelf, context };
+	return { objectSelf, callableSelf, makeCallable, context };
 }
 
 /** Whether {@link RuntimeBridgeLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */

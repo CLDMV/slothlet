@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:59-08:00 (1796113199)
+ *	@Last modified time: 2026-12-18T23:41:25-08:00 (1797666085)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,7 +41,19 @@ import { internals as frameworkInternalsInternals } from "#handlers/framework-in
 import { internals as sharedValuesInternals } from "#handlers/shared-values";
 // This module's own namespace, recorded below as made by no module.
 import * as runtimeNamespace from "./runtime.mjs";
-import { Reflect, NativeProxy, Objects, Symbols } from "#helpers/intrinsics";
+import {
+	Reflect,
+	NativeProxy,
+	Objects,
+	Symbols,
+	ArrayMethods,
+	listPush,
+	WeakMap,
+	WeakMapMethods,
+	Map,
+	MapMethods,
+	FunctionMethods
+} from "#helpers/intrinsics";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { internals as instanceImportsInternals } from "#helpers/instance-imports";
 // Both runtime modules, imported statically: nothing in slothlet's graph awaits at its top level (#1034). Each is read
@@ -53,7 +65,7 @@ import * as liveRuntimeModule from "#runtime/live";
 const { delegateFront } = brandRecordInternals("lib/runtime/runtime");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/runtime/runtime");
 const { recordSharedExports } = sharedValuesInternals("lib/runtime/runtime");
-const { registerOwnModule, registerSelfForms, callableSelfOf, bindInstanceSelf, SELF_BIND_KEY } =
+const { registerOwnModule, registerSelfForms, callableSelfOf, makeCallableSelfOf, bindInstanceSelf, SELF_BIND_KEY } =
 	instanceImportsInternals("lib/runtime/runtime");
 const { asyncRuntime, liveRuntime } = contextInternals("lib/runtime/runtime");
 
@@ -145,23 +157,51 @@ const bindHere = (instanceID, assign) => bindInstanceSelf(import.meta.url, insta
  * @private
  */
 const selfTraps = {
-	get(_, prop) {
+	get(target, prop) {
 		// The binder an instance's file is given its own `self` through (#803), answered whoever reads it.
 		if (prop === SELF_BIND_KEY) return bindHere;
 		const runtime = getCurrentRuntime();
-		return runtime.self[prop];
+		return selfFor(target, runtime)[prop];
 	},
-	ownKeys() {
+	ownKeys(target) {
 		const runtime = getCurrentRuntime();
-		return Reflect.ownKeys(runtime.self);
+		const keys = Reflect.ownKeys(selfFor(target, runtime));
+		// A `prototype` the target holds fixed is listed whatever the root is now (proxy invariant).
+		if (Reflect.getOwnPropertyDescriptor(target, "prototype")?.configurable === false && !ArrayMethods.includes(keys, "prototype"))
+			listPush(keys, "prototype");
+		return keys;
 	},
-	has(_, prop) {
+	has(target, prop) {
 		const runtime = getCurrentRuntime();
-		return prop in runtime.self;
+		return prop in selfFor(target, runtime);
 	},
-	getOwnPropertyDescriptor(_, prop) {
+	getOwnPropertyDescriptor(target, prop) {
 		const runtime = getCurrentRuntime();
-		const desc = Reflect.getOwnPropertyDescriptor(runtime.self, prop);
+		const desc = Reflect.getOwnPropertyDescriptor(selfFor(target, runtime), prop);
+		// A function root's `prototype` (writable, not configurable) is held fixed by the target of a form made for one
+		// instance, from the first description, and is described so (#1656). Its value is never read from the target. The
+		// form the host's code shares is never given one, and a class root's `prototype` is described as a class node's is.
+		if (prop === "prototype") {
+			const held = Reflect.getOwnPropertyDescriptor(target, prop);
+			if (
+				desc &&
+				"value" in desc &&
+				desc.configurable === false &&
+				desc.writable === true &&
+				WeakMapMethods.has(OWN_RUNTIME_SELVES, target)
+			) {
+				if (!held && Reflect.isExtensible(target)) {
+					Reflect.defineProperty(target, prop, {
+						__proto__: null,
+						value: undefined,
+						writable: true,
+						enumerable: false,
+						configurable: false
+					});
+				}
+				if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) return desc;
+			} else if (!desc && held && held.configurable === false) return held;
+		}
 		// If the property exists, return a descriptor that's always configurable
 		// to avoid proxy invariant violations (since the proxy target is an empty object)
 		if (desc) {
@@ -171,26 +211,26 @@ const selfTraps = {
 	},
 	// A change to `self` itself is the active runtime's `self`'s to make: it applies the rule a top-level
 	// `self.X = …` follows and never changes the object behind `self`, which every instance shares (#625).
-	deleteProperty(_, prop) {
-		return Reflect.deleteProperty(getCurrentRuntime().self, prop);
+	deleteProperty(target, prop) {
+		return Reflect.deleteProperty(selfFor(target, getCurrentRuntime()), prop);
 	},
-	defineProperty(_, prop, descriptor) {
-		return Reflect.defineProperty(getCurrentRuntime().self, prop, descriptor);
+	defineProperty(target, prop, descriptor) {
+		return Reflect.defineProperty(selfFor(target, getCurrentRuntime()), prop, descriptor);
 	},
-	setPrototypeOf(_, proto) {
-		return Reflect.setPrototypeOf(getCurrentRuntime().self, proto);
+	setPrototypeOf(target, proto) {
+		return Reflect.setPrototypeOf(selfFor(target, getCurrentRuntime()), proto);
 	},
-	preventExtensions() {
-		return Reflect.preventExtensions(getCurrentRuntime().self);
+	preventExtensions(target) {
+		return Reflect.preventExtensions(selfFor(target, getCurrentRuntime()));
 	},
-	set(_, prop, value) {
+	set(target, prop, value) {
 		// Forward to the active per-runtime self proxy. Without this trap, JS
 		// defaults to setting on the empty `{}` target — silently lost since
 		// `get` reads from the live runtime self, not the target.
 		// Its answer is the runtime's: false when the api root refuses the write, so `Reflect.set` answers false and a
 		// strict assignment throws, as on a plain object (#960).
 		const runtime = getCurrentRuntime();
-		return Reflect.set(runtime.self, prop, value);
+		return Reflect.set(selfFor(target, runtime), prop, value);
 	}
 };
 
@@ -226,28 +266,65 @@ const objectSelf = delegateFront(
 );
 
 /**
+ * The callable forms the runtime files made for each callable `self` of this file, by that form's target: what a
+ * `prototype` is pinned on is the form's own, so it reaches no other form's.
+ * @type {WeakMap<object, Map<object, Function>>}
+ * @private
+ */
+const OWN_RUNTIME_SELVES = new WeakMap();
+
+/**
+ * The `self` of a runtime that a trap of the form with this target lists and describes through: the form's own callable
+ * `self` of that runtime for a callable form, the runtime's `self` otherwise.
+ * @param {object|Function} target - The form's target.
+ * @param {object} runtime - The runtime file answering now.
+ * @returns {object|Function} The `self` to read.
+ * @private
+ */
+function selfFor(target, runtime) {
+	const own = WeakMapMethods.get(OWN_RUNTIME_SELVES, target);
+	if (own === undefined) return runtime.self;
+	let made = MapMethods.get(own, runtime);
+	if (made === undefined) MapMethods.set(own, runtime, (made = makeCallableSelfOf(runtime) ?? runtime.self));
+	return made;
+}
+
+// The traps of the callable `self`. The target they answer for is each form's own (see `makeCallableSelf`), so a
+// `prototype` one form pins on its target is pinned for that form alone.
+const callableSelfTraps = {
+	...selfTraps,
+	apply(_, thisArg, args) {
+		return Reflect.apply(callableSelfOf(getCurrentRuntime()), thisArg, args);
+	},
+	construct(_, args) {
+		return Reflect.construct(callableSelfOf(getCurrentRuntime()), args);
+	},
+	getPrototypeOf() {
+		return Reflect.getPrototypeOf(callableSelfOf(getCurrentRuntime()));
+	}
+};
+
+/**
+ * Make a callable `self`. The bound target only makes the proxy callable and constructible; its traps answer every call,
+ * so it never runs. Each instance's files are given a form of their own, so what one pins on its target never reaches
+ * another instance's.
+ * @param {boolean} [own] - Whether it is made for one instance's files: only such a form holds a function root's `prototype` fixed.
+ * @returns {Proxy} The callable `self`.
+ * @private
+ */
+function makeCallableSelf(own = true) {
+	const target = runtime_selfShell(FunctionMethods.bind(function () {}));
+	if (own) WeakMapMethods.set(OWN_RUNTIME_SELVES, target, new Map());
+	return markSlothletProxy(delegateFront(target, callableSelfTraps, activeSelf));
+}
+
+/**
  * `self` for an api whose root is a function (#803): a call or construction goes to the active runtime's callable
  * `self`, which holds it to the root's call rule.
  * @type {Proxy}
  * @private
  */
-// The bound target only makes the proxy callable and constructible; its traps answer every call, so it never runs.
-const callableSelf = delegateFront(
-	runtime_selfShell(/* v8 ignore next */ function () {}.bind()),
-	{
-		...selfTraps,
-		apply(_, thisArg, args) {
-			return Reflect.apply(callableSelfOf(getCurrentRuntime()), thisArg, args);
-		},
-		construct(_, args) {
-			return Reflect.construct(callableSelfOf(getCurrentRuntime()), args);
-		},
-		getPrototypeOf() {
-			return Reflect.getPrototypeOf(callableSelfOf(getCurrentRuntime()));
-		}
-	},
-	activeSelf
-);
+const callableSelf = makeCallableSelf(false);
 
 /**
  * Live binding to the current API instance. Resolves to the running Slothlet proxy,
@@ -335,9 +412,14 @@ export const instance = Objects.freeze({
 for (const proxy of [objectSelf, callableSelf, context]) markSlothletProxy(proxy);
 
 // Each instance's files get the form of `self` its api root takes (#803).
-registerSelfForms(import.meta.url, runtimeNamespace, { object: objectSelf, callable: callableSelf }, (form) => {
-	self = form;
-});
+registerSelfForms(
+	import.meta.url,
+	runtimeNamespace,
+	{ object: objectSelf, callable: callableSelf, makeCallable: () => makeCallableSelf() },
+	(form) => {
+		self = form;
+	}
+);
 
 // The runtime is made by no module and shared by every instance: a module handing it out hands out the runtime itself
 // (#597).
