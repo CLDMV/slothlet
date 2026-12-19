@@ -113,9 +113,7 @@ describe.each(matrix)("a member made after the Proxy dropped it ($mode, $runtime
 	it.each(CONFIGS)(
 		"a mount removed from one path while its module keeps another leaves no member listed (%s)",
 		async (_label, permissions) => {
-			// With the rules off, removing by path leaves the mount's members on the node, as on next: only the scoped removal is held here.
-			const rulesOff = permissions === undefined || permissions.mode === "disabled";
-			for (const removal of rulesOff ? ["scoped"] : ["scoped", "path"]) {
+			for (const removal of ["scoped", "path"]) {
 				api = await load({ base: FIXTURE, mode, runtime, silent: true }, permissions);
 				await api.pd;
 				void api.pd.deep.l2.o;
@@ -138,9 +136,36 @@ describe.each(matrix)("a member made after the Proxy dropped it ($mode, $runtime
 		await api.slothlet.api.reload();
 		await api.slothlet.api.remove("x");
 		expect(Object.keys(api.pd.deep)).toEqual(["l2"]);
-		const held = JSON.parse(JSON.stringify(api.pd.deep.l2));
-		expect(held.o?.d4).toBeUndefined();
-		expect(held.o?.l2).toBeUndefined();
+		expect(Object.keys(api.pd.deep.l2)).toContain("o");
+		expect(JSON.stringify(api.pd.deep.l2.o)).toBe('{"k":1}');
+	});
+
+	it.each(CONFIGS)("a mount over a member the folder holds serializes both before and after a reload (%s)", async (_label, permissions) => {
+		api = await load({ base: FIXTURE, mode, runtime, silent: true }, permissions);
+		await api.pd;
+		void api.pd.deep.l2.o;
+		await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"), { id: "x" });
+		expect(Object.keys(JSON.parse(JSON.stringify(api.pd.deep.l2.o))).sort()).toEqual(["d4", "k", "l2"]);
+		await api.slothlet.api.reload();
+		expect(Object.keys(JSON.parse(JSON.stringify(api.pd.deep.l2.o))).sort()).toEqual(["d4", "k", "l2"]);
+		await api.slothlet.api.remove("x");
+		expect(JSON.stringify(api.pd.deep.l2.o)).toBe('{"k":1}');
+	});
+
+	it.each(CONFIGS)("a mount removed by its path, by id or by both leaves its members off the node (%s)", async (_label, permissions) => {
+		for (const removal of ["id", "path"]) {
+			api = await load({ base: FIXTURE, mode, runtime, silent: true }, permissions);
+			await api.pd;
+			void api.pd.deep.l2.o;
+			await api.slothlet.api.add("pd.deep.l2.o", resolve(FIXTURE, "d4"), { id: "m" });
+			if (removal === "id") await api.slothlet.api.remove("m");
+			else await api.slothlet.api.remove("pd.deep.l2.o");
+			expect(Object.keys(api.pd.deep.l2.o ?? {})).not.toContain("d4");
+			expect(Object.keys(api.pd.deep.l2.o ?? {})).not.toContain("l2");
+			api.pd.ctl.drop("o");
+			expect(Object.keys(api.pd.deep.l2)).toEqual(["a"]);
+			await api.shutdown();
+		}
 	});
 
 	it.each(CONFIGS)(
@@ -156,4 +181,22 @@ describe.each(matrix)("a member made after the Proxy dropped it ($mode, $runtime
 			expect(JSON.stringify(api.pd.deep.l2)).toBe(JSON.stringify({ a: 1 }));
 		}
 	);
+	it.each(CONFIGS)(
+		"a mount nested under a member the folder holds leaves that member as it was once removed (%s)",
+		async (_label, permissions) => {
+			api = await load({ base: FIXTURE, mode, runtime, silent: true }, permissions);
+			await api.pd;
+			void api.pd.deep.l2.o;
+			await api.slothlet.api.add("pd.deep.l2.o.n.m", resolve(FIXTURE, "d4"), { id: "m" });
+			await api.slothlet.api.remove("m");
+			expect(JSON.stringify(api.pd.deep.l2)).toBe('{"a":1,"o":{"k":1}}');
+		}
+	);
+
+	it.each(CONFIGS)("a mount that restores nothing leaves no emptied namespace behind (%s)", async (_label, permissions) => {
+		api = await load({ base: FIXTURE, mode, runtime, silent: true }, permissions);
+		await api.slothlet.api.add("a.b.c", resolve(FIXTURE, "d4"), { id: "m" });
+		await api.slothlet.api.remove("m");
+		expect("a" in api).toBe(false);
+	});
 });
