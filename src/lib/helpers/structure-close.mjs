@@ -260,6 +260,11 @@ export function isStructureWrapper(wrapper, moduleObjectOf, isDataMemberNode, re
 			if (own !== null && path !== "" && path === own) {
 				const segment = StringMethods.slice(path, StringMethods.lastIndexOf(path, ".") + 1);
 				if (head === "default" || head === segment) return true;
+				// A lazy materialization records the folder the node stands for, not the file it composed, and no export
+				// path: the composition flattens the file's own value onto the folder's path (#1282), so an impl holding
+				// none of the folder's other files is that file's value, as eager's `default` export path says for the
+				// same folder. A composed one — members carried beside it — is judged by what it holds, below.
+				if (internal.mode === "lazy" && head === null && layerHeldKeys(impl).length === 0) return true;
 			}
 			if (isCompositionLayer(impl) && layerHeldKeys(impl).length === 0 && head === "default") return true;
 		}

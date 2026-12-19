@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T01:25:58-08:00 (1797672358)
+ *	@Last modified time: 2026-12-19T12:55:47-08:00 (1797713747)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -294,25 +294,17 @@ describe.each(CONFIGS)("closing api structure ($mode, $runtime)", ({ mode, runti
 		}
 	});
 
-	it.each(CLOSINGS.slice(0, 3))(
-		"a folder holding only a function: closing it is refused in eager, taken by the stand-in in lazy",
-		async (_name, close) => {
-			await load();
-			await api.solo;
-			if (mode === "lazy") {
-				// The node is api structure, but in lazy mode the read hands the stand-in the load re-pointed, and a closing
-				// through it closes the stand-in (#653), not the node: the node stays open and callable.
-				expect(() => close(api.solo)).not.toThrow();
-				expect(Object.isExtensible(api.solo)).toBe(false);
-				expect(await api.solo()).toBe("solo");
-			} else {
-				expect(() => close(api.solo)).toThrow(REFUSED);
-				expect(Object.isExtensible(api.solo)).toBe(true);
-			}
-			await api.slothlet.shutdown();
-			api = null;
-		}
-	);
+	it.each(CLOSINGS.slice(0, 3))("a folder holding only a function: closing it is refused in lazy as in eager", async (_name, close) => {
+		await load();
+		await api.solo;
+		// The node is the self-named file's own value: the closing is refused at the call, once the node has loaded
+		// as before it, and the node stays open and callable.
+		expect(() => close(api.solo)).toThrow(REFUSED);
+		expect(Object.isExtensible(api.solo)).toBe(true);
+		expect(await api.solo()).toBe("solo");
+		await api.slothlet.shutdown();
+		api = null;
+	});
 
 	it("a frozen exported object reads the same after a reload in lazy mode as in eager mode (#1290)", async () => {
 		const seen = {};
