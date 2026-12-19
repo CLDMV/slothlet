@@ -43,6 +43,7 @@ function runTool(modeFlag) {
 		encoding: "utf8",
 		env: { ...process.env, NODE_ENV: "development", NODE_OPTIONS: "--conditions=slothlet-dev" }
 	});
+	expect(result.status, result.stderr).toBe(0);
 	const line = result.stdout.split("\n").find((entry) => entry.startsWith("API Shape: "));
 	expect(line, result.stderr).toBeDefined();
 	return { stdout: result.stdout, members: JSON.parse(line.slice("API Shape: ".length)).members };
