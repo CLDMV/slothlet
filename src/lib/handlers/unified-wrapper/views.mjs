@@ -28,7 +28,7 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter } from "#helpers/platform";
-import { isCompositionLayer, layerForwards, layerUnderlying } from "#helpers/composition";
+import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
@@ -317,19 +317,6 @@ const SELF_VIEW_READERS = new WeakMap();
  * @type {WeakMap<object, object>}
  */
 const SELF_INSTANCE_NODES = new WeakMap();
-
-/**
- * The node holding a node as a member, read from the node's own tree by its path: the node a method was read from.
- * Null for a node at the top of the api, or when nothing is at the parent path.
- * @param {object} wrapper - The node's wrapper.
- * @returns {object|null} The holder's wrapper, or null.
- * @private
- */
-function holderNodeOf(wrapper) {
-	const path = wrapper.____slothletInternal?.apiPath;
-	if (typeof path !== "string" || !StringMethods.includes(path, ".")) return null;
-	return nodeAtPath(wrapper.____slothlet, StringMethods.slice(path, 0, StringMethods.lastIndexOf(path, "."))) ?? null;
-}
 
 /**
  * Reader of a node read through `self` by host code: a host `run()` / `scope()` callback, which owns the
@@ -4568,20 +4555,6 @@ export function ViewsLayer(Base) {
 				const impl = this.____slothletInternal?.impl;
 				if (impl !== null && impl !== undefined && (at === impl || at === layerUnderlying(impl)))
 					return this.____slothletInternal?.proxy ?? this;
-				// A method of the instance under a node's composition layer (a default export beside named ones, #1579),
-				// bound to that instance and made a node of its own: the instance coming back from it is the node holding
-				// the layer, as the same method answers on a node with no layer. Held to the node the method was read from.
-				// A method of the instance under a composition layer — a default export beside named ones (#1579) — read
-				// from the node holding the layer: the instance it returns is that node, as the same method answers on a
-				// node with no layer. Held to the node the method was read from, and to a member the layer forwards to
-				// the instance (a named export the layer holds is no method of it).
-				const holder = holderNodeOf(this);
-				const layer = holder?.____slothletInternal?.impl;
-				if (layer !== null && layer !== undefined && isCompositionLayer(layer) && at === layerUnderlying(layer)) {
-					const path = this.____slothletInternal.apiPath;
-					if (layerForwards(layer, StringMethods.slice(path, StringMethods.lastIndexOf(path, ".") + 1)))
-						return holder.____slothletInternal.proxy ?? holder;
-				}
 				// An echo the map holds for the instance (the node a method of it answered as its receiver, #625) stands
 				// for the node the call was made on only when it is that node: this wrapper itself, or the node holding
 				// the member the call ran. Every call of every instance and run registers its own receiver for the
@@ -4612,8 +4585,10 @@ export function ViewsLayer(Base) {
 			 */
 			___echoIsOwnNode(echo) {
 				if (echo === this) return true;
-				const holder = holderNodeOf(this);
-				if (holder === null) return false;
+				const path = this.____slothletInternal?.apiPath;
+				if (typeof path !== "string" || !StringMethods.includes(path, ".")) return false;
+				const holder = nodeAtPath(this.____slothlet, StringMethods.slice(path, 0, StringMethods.lastIndexOf(path, ".")));
+				if (holder === null || holder === undefined) return false;
 				// The echo is the node as the receiver held it (its proxy); the holder is read as the wrapper. Both
 				// forms are the same node.
 				return echo === holder || echo === holder.____slothletInternal?.proxy;

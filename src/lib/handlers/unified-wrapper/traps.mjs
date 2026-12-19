@@ -601,6 +601,34 @@ function standsForInheritedMember(array, key, cached) {
 }
 
 /**
+ * Registers the class instance under a node's composition layer as standing for that node when a method of the instance
+ * the layer forwards is called on the node (#1579): the instance the method hands back is then the node, as the same
+ * method's receiver is on a node with no layer (see {@link liveReceiver}). Only for the node the method was read from:
+ * a view `self` handed out counts when it is a view of that node, and a node of a run's tree holding members the run
+ * gave it stays out, as {@link liveReceiver} decides for a node with no layer.
+ * @param {*} thisArg - The receiver the call was made on.
+ * @param {object} thisArgWrapper - Its wrapper.
+ * @param {object} layer - The composition layer the receiver's node holds.
+ * @param {object} methodNode - The wrapper of the method called.
+ * @returns {void}
+ * @private
+ */
+function layerReceiver(thisArg, thisArgWrapper, layer, methodNode) {
+	const underlying = layerUnderlying(layer);
+	if (!isClassInstance(underlying)) return;
+	const internal = thisArgWrapper.____slothletInternal;
+	if (internal.runHeldKeys !== undefined || internal.runHiddenKeys !== undefined) return;
+	const methodPath = methodNode?.____slothletInternal?.apiPath;
+	const holderPath = internal.apiPath;
+	if (typeof methodPath !== "string" || typeof holderPath !== "string") return;
+	if (!StringMethods.startsWith(methodPath, holderPath + ".")) return;
+	const key = StringMethods.slice(methodPath, holderPath.length + 1);
+	if (StringMethods.includes(key, ".") || !layerForwards(layer, key)) return;
+	if (WeakMapMethods.has(SELF_VIEW_NODES, thisArg) && !selfIsMethodNode(thisArg, methodNode)) return;
+	WeakMapMethods.set(SELF_INSTANCE_NODES, underlying, unwrapSelfView(thisArg));
+}
+
+/**
  * What `this` is when a node's own code runs on a value a node fronts: a method called on the node, or the hook the
  * value holds under `util.inspect.custom` (#1395). One decision for both, so they cannot drift apart. The value itself
  * for a node fronting a value a module keeps whole (and, for a view `self` handed out, only when it is a view of
@@ -620,6 +648,13 @@ function liveReceiver(thisArg, methodNode) {
 	// the underlying call a confusing TypeError instead of the invalidated-wrapper error.
 	// Require the resolved impl to still be a real object/function before substituting it.
 	const thisArgImplIsUsable = thisArgImpl !== null && (typeof thisArgImpl === "object" || typeof thisArgImpl === "function");
+	// A node holding a composition layer over a class instance (a default export beside named ones, #1579): a method of
+	// the instance the layer forwards runs bound to the instance, so `this` is left as given, but the instance stands for
+	// the node the method was read from when it comes back, as it does for the same node with no layer.
+	if (thisArgImplIsUsable && isCompositionLayer(thisArgImpl)) {
+		layerReceiver(thisArg, thisArgWrapper, thisArgImpl, methodNode);
+		return thisArg;
+	}
 	const thisArgIsLiveIdentity =
 		thisArgWrapper &&
 		thisArgImplIsUsable &&
@@ -2766,9 +2801,10 @@ export function TrapsLayer(Base) {
 								const cycle = nodeInCycle(wrapper, proxied);
 								if (cycle !== null) return cycle.___createProxy();
 							}
-							// A method of that instance its class gives it is a node of its own, as it is on a node with no layer:
-							// its calls run as the node's, so an instance it returns comes back as the node the method was read
-							// from (#1448), not the raw instance, while the method still runs on the instance itself.
+							// A method of that instance — one its class or a class it extends gives it, or one it holds of its
+							// own — is a node of its own, as it is on a node with no layer: its calls run as the node's, so an
+							// instance it returns comes back as the node the method was read from (#1448), while the method still
+							// runs on the instance itself.
 							if (
 								typeof proxied === "function" &&
 								isCompositionLayer(wrapperInternal.impl) &&
@@ -2780,7 +2816,6 @@ export function TrapsLayer(Base) {
 								// Node ships (an emitter's `listenerCount`) stays as the layer hands it, as before.
 								if (
 									isClassInstance(underlying) &&
-									!hasOwn(underlying, prop) &&
 									!inheritedEngineMember(underlying, prop, proxied) &&
 									memberHoldsCode(layerMethodOriginal(proxied), searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet))
 								) {
