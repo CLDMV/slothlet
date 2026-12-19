@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:51:32-08:00 (1797717092)
+ *	@Last modified time: 2026-12-19T14:47:46-08:00 (1797720466)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5753,9 +5753,9 @@ const UNKNOWN_LOAD = Objects.freeze({ path: null, moduleID: null, paths: null })
  * answered. Code of a leaf's file, or another
  * instance's file, stops the walk, and so does a call slothlet entered (a leaf the host added, whose function may be a
  * package's): that code is not the file's top level. A copy of a file loading now that this instance loaded before a
- * full reload (an earlier id of the instance's) is code of a build that is gone: the access is answered with a load whose
- * paths are not known. A helper file's function is code acting for its caller; only its
- * own top level, as it first evaluates, runs as the files importing it. The load is marked `fileLevel` when the frame
+ * full reload (an earlier id of the instance's) is the file's code too: its load is answered, as a reload keeps the
+ * instance and the replaced copy's code its definer's standing. A helper file's function is code acting for its caller;
+ * only its own top level, as it first evaluates, runs as the files importing it. The load is marked `fileLevel` when the frame
  * found runs the file's own top-level code, which no call it was handed to is running.
  * @param {object} slothlet - The instance.
  * @returns {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null, fileLevel?: true}|null} The
@@ -5775,12 +5775,13 @@ function runtime_loadingFileCalling(slothlet) {
 			if (StringMethods.startsWith(frame.path, "node:")) continue;
 			if (frame.evaluated || isForeignScript(frame)) return null;
 			// Another instance's copy of a file, which may carry the same module id, is never this instance's load. A copy
-			// of a file loading now that this instance loaded before a full reload gave it a new id is the code of a build
-			// that is gone, with no standing of its own: nothing says whose access it is, and it is refused.
+			// of a file loading now that this instance loaded before a full reload gave it a new id is the file's code all the
+			// same: a reload keeps the instance, and the replaced copy's code acts with its definer's standing, the file's
+			// module path, as the file's new copy does.
 			const tag = runtime_frameInstanceTag(frame.line);
 			if (tag !== null && tag !== slothlet.instanceID) {
 				if (splitText(tag, "_reload_")[0] !== splitText(String(slothlet.instanceID), "_reload_")[0]) return null;
-				return loader.loadingFile(frame.path, runtime_frameModuleTag(frame.line)) === null ? null : UNKNOWN_LOAD;
+				return loader.loadingFile(frame.path, runtime_frameModuleTag(frame.line));
 			}
 			const load = runtime_frameLoad(slothlet, loader, frame, true);
 			// The file's own top level made the access: no call it was handed to is running it.

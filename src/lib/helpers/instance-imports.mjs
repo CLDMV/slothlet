@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:10-08:00 (1797666070)
+ *	@Last modified time: 2026-12-19T14:47:55-08:00 (1797720475)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4117,10 +4117,12 @@ function instanceCommonJSVersion(instanceID) {
  * for its own copies of its files (#597), and its claim. Its ES module copies stay in Node's module cache (which has
  * no eviction) but are no longer reachable from a live instance.
  * @param {string} instanceID - The instance ID.
+ * @param {boolean} [retired=false] - Whether the instance holding the ID lets go of it (its own handle releases it), so
+ *   the sources of an ID a full reload replaced are kept while a later ID of the instance's is claimed.
  * @returns {void}
  * @private
  */
-function releaseScope(instanceID) {
+function releaseScope(instanceID, retired = false) {
 	MapMethods.delete(SCOPES, instanceID);
 	MapMethods.delete(INSTANCE_ESM_URLS, instanceID);
 	for (let ofIndex = 0, ofList = setToArray(LEAF_URLS); ofIndex < ofList.length; ofIndex++) {
@@ -4140,7 +4142,15 @@ function releaseScope(instanceID) {
 			held = ofEntry[1];
 		if (held.instanceID === instanceID) MapMethods.delete(TICKETS, ticket);
 	}
-	// The scripts this copy recorded for the instance's own copies of its files go with it (#597).
+	// The scripts this copy recorded for the instance's own copies of its files go with it (#597). An ID a full reload
+	// replaced keeps them while the instance runs on under a later ID of its own: the code of the copy the reload replaced
+	// keeps its definer's standing (docs/PERMISSIONS.md), and is told by them to run its file's own source. They go once
+	// the instance lets go of its last ID, with every earlier ID's.
+	const family = scriptIDFamily(instanceID);
+	let familyRuns = false;
+	if (retired) {
+		for (const claimed of mapKeys(CLAIMS)) if (claimed !== instanceID && scriptIDFamily(claimed) === family) familyRuns = true;
+	}
 	for (
 		let ofIndex = 0,
 			ofList = concatLists(concatLists(mapKeysToArray(LOADED_SCRIPTS), mapKeysToArray(HELPER_SCRIPTS)), mapKeysToArray(SEALED_BUILDS));
@@ -4148,7 +4158,9 @@ function releaseScope(instanceID) {
 		ofIndex++
 	) {
 		const key = ofList[ofIndex];
-		if (scriptKeyInstance(key) !== String(instanceID)) continue;
+		const owner = scriptKeyInstance(key);
+		if (familyRuns || owner === null) continue;
+		if (owner !== String(instanceID) && !(retired && scriptIDFamily(owner) === family)) continue;
 		MapMethods.delete(LOADED_SCRIPTS, key);
 		MapMethods.delete(SEALED_BUILDS, key);
 		MapMethods.delete(LOADED_TEXTS, key);
@@ -4178,7 +4190,7 @@ function claimHere(instanceID) {
 			return scopeRequire(filePath, instanceID, options);
 		},
 		release: () => {
-			if (MapMethods.get(CLAIMS, instanceID) === handle) releaseScope(instanceID);
+			if (MapMethods.get(CLAIMS, instanceID) === handle) releaseScope(instanceID, true);
 		}
 	});
 	MapMethods.set(CLAIMS, instanceID, handle);
@@ -5103,6 +5115,16 @@ function recordedScriptHashes(url) {
  */
 export function recordedScriptCount() {
 	return sharedState().scripts.count();
+}
+
+/**
+ * The first ID of an instance an ID is one of: a full reload gives the instance a later ID of the same first one.
+ * @param {string} instanceID - The ID.
+ * @returns {string} The first ID.
+ * @private
+ */
+function scriptIDFamily(instanceID) {
+	return splitText(String(instanceID), "_reload_")[0];
 }
 
 /**
