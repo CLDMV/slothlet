@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:16-08:00 (1797630376)
+ *	@Last modified time: 2026-12-18T20:52:36-08:00 (1797655956)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1081,7 +1081,8 @@ function mirrorHostChange(wrapper, trap, prop, given) {
 	if (trap !== "set" && trap !== "defineProperty" && trap !== "deleteProperty") return;
 	if (HOST_RUN === null) return;
 	const internal = wrapper.____slothletInternal;
-	// A node a reload re-pointed is no run's borrowed node: its writes land on the successor (#1302).
+	// A node a reload re-pointed is no run's borrowed node: its writes land on the successor (#1302), and a removal's
+	// kept node answers itself, so neither's writes are mirrored into the run's tree (#1528).
 	if (internal.repointed === true) return;
 	const apiPath = internal.apiPath;
 	const top = topKeyOfPath(apiPath);
@@ -3773,7 +3774,8 @@ function startNodeOf(node, snap) {
 	const wrapper = nodeWrapperOf(node);
 	if (wrapper === null) return node;
 	const internal = wrapper.____slothletInternal;
-	// A node a reload re-pointed is of no tree a run started on (#1302): it answers the forwarding, not the start tree.
+	// A node a reload re-pointed is of no tree a run started on (#1302): one the removal kept answers itself, and the
+	// rest answer the forwarding — neither is the start tree's node (#1528).
 	if (internal.repointed === true) return node;
 	// A node of the tree the run started on (or of any tree but a copy) answers for itself.
 	if ((internal.epoch ?? 0) >= 0 || typeof internal.apiPath !== "string" || internal.apiPath === "") return node;

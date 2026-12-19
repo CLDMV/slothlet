@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T14:04:52-08:00 (1797199492)
+ *	@Last modified time: 2026-12-18T20:10:03-08:00 (1797653403)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2723,8 +2723,10 @@ function isRestartStale(wrapper) {
 	const internal = wrapper.____slothletInternal;
 	// A node a reload re-pointed forwards to the node at its path in whatever tree reads it (#1302): its epoch reads
 	// below every live one, and no tree copy answers for it — the flag is what the copy-epoch checks read, since a
-	// run's first tree copy is epoch -1 as well.
-	if (internal.repointed === true) return true;
+	// run's first tree copy is epoch -1 as well. One a removal has marked removed-and-kept (#1528) answers its own
+	// members as plain JavaScript instead, as eager's kept node does after the same remove (#726): forwarding would
+	// read the tree the removal took its path from, and invalidation would wipe the runtime write it holds.
+	if (internal.repointed === true) return internal.removed !== true;
 	// While copies hold trees of their own (#876), a node answers for the tree of the code reading it: the reading
 	// code's tree is the one whose epoch it reads, so a node of any other tree forwards to the node at its path there.
 	if (slothlet._treeCopies !== 0) {
