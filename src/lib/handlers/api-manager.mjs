@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:25:33-08:00 (1797711933)
+ *	@Last modified time: 2026-12-19T14:03:52-08:00 (1797717832)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,6 +96,7 @@ import {
 	String,
 	StringMethods,
 	Symbol,
+	WeakRef,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -351,12 +352,26 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * Whether this api manager is replaying a reload's `add()` / `remove()` history onto the copy the reload builds. A
-	 * lazy node of that copy has not loaded yet, where the node the add first merged into had: a `merge-replace` add
-	 * loads such a node before it decides whether its function replaces the node or merges into it, so the replay
-	 * decides as the add did.
+	 * lazy node of that copy has not loaded yet where the node the add first met may have: a `merge-replace` add loads
+	 * such a node before it decides whether its function replaces the node or merges into it, when the add met it
+	 * loaded (see {@link ApiManager#replayBrought}), so the replay decides as the add did.
 	 * @type {boolean}
 	 */
 	replaying = false;
+
+	/**
+	 * The add a replay runs (see {@link ApiManager#replaying}): its module's ID and what the add did at each member its
+	 * module brought (see {@link ApiManager#broughtMembers}), or null.
+	 * @type {{moduleID: string, members: Map<string, object>}|null}
+	 */
+	replayBrought = null;
+
+	/**
+	 * What each `merge-replace` add under way did at the members its module brings into the node it is added at, by
+	 * module ID: see {@link ApiManager#broughtMembers}.
+	 * @type {Map<string, Map<string, object>>}
+	 */
+	#bringing = new Map();
 
 	/**
 	 * The ids of the modules built under the current instance ID.
@@ -2220,6 +2235,48 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Note what a `merge-replace` add did at a member its module brings, the first time the add reaches it (the boundApi
+	 * mirror runs the merge again, and finds what the first run left): whether it replaced what stood there or merged
+	 * into it, whether the node it met there had loaded, the module ID of that node, and what the member holds after it.
+	 * @param {Map<string, object>} bringing - What the add did, by member path.
+	 * @param {string} memberPath - The member's api path.
+	 * @param {{replaced: boolean, loaded: boolean, met: string|null, value: *}} record - What it did there.
+	 * @returns {void}
+	 * @private
+	 */
+	#noteBrought(bringing, memberPath, record) {
+		if (MapMethods.has(bringing, memberPath)) return;
+		const value = record.value;
+		// Held weakly: the history keeps the record for as long as the instance runs, and the node is the tree's to keep.
+		const held = value !== null && (typeof value === "object" || typeof value === "function") ? new WeakRef(value) : null;
+		MapMethods.set(bringing, memberPath, {
+			__proto__: null,
+			replaced: record.replaced,
+			loaded: record.loaded,
+			met: record.met,
+			value: held
+		});
+	}
+
+	/**
+	 * Start noting what an add does at the members its module brings (see {@link ApiManager#noteBrought}), or, given
+	 * `done`, stop and hand what it noted over.
+	 * @param {string} moduleID - The add's module ID.
+	 * @param {boolean} [done] - Stop noting.
+	 * @returns {Map<string, object>|null} What the add did, by member path, when `done`; else null.
+	 * @internal
+	 */
+	broughtMembers(moduleID, done = false) {
+		if (!done) {
+			MapMethods.set(this.#bringing, moduleID, new Map());
+			return null;
+		}
+		const brought = MapMethods.get(this.#bringing, moduleID) ?? null;
+		MapMethods.delete(this.#bringing, moduleID);
+		return brought;
+	}
+
+	/**
 	 * Synchronize an existing wrapper proxy with a new wrapper.
 	 * @param {function|object} existingProxy - Existing wrapper proxy.
 	 * @param {function|object} nextProxy - New wrapper proxy.
@@ -2587,9 +2644,13 @@ export class ApiManager extends ComponentBase {
 			// per-key internal guard is needed. Add new keys and replace existing.
 			// The incoming module's function fills the namespace's function slot, replacing an existing one (#533).
 			existingWrapper.___adoptCallableImpl(nextWrapper.____slothletInternal.impl, true);
+			const bringing = moduleID == null ? undefined : MapMethods.get(this.#bringing, moduleID);
+			const replayed = this.replaying && this.replayBrought?.moduleID === moduleID ? this.replayBrought.members : null;
+			const nodePath = String(existingWrapper.____slothletInternal.apiPath ?? "");
 			for (let ofIndex = 0, ofList = nextChildKeys; ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
 				const childValue = nextWrapper[key];
+				const memberPath = nodePath === "" ? key : `${nodePath}.${key}`;
 				// Use hasOwnProperty to avoid matching ComponentBase prototype getters
 				if (Objects.hasOwn(existingWrapper, key)) {
 					// Both exist - recursively sync if both are wrappers (preserves wrapper identity)
@@ -2609,16 +2670,16 @@ export class ApiManager extends ComponentBase {
 							existingChild !== childValue &&
 							!!nextChildWrapper.____slothletInternal.materializeFunc &&
 							!nextChildWrapper.____slothletInternal.state?.materialized;
-						// A replay loads the existing node first (see replaying): an unloaded node reads as no function, and
-						// would take the incoming one as a namespace does, keeping members the add dropped with the node.
 						const existingChildWrapper = resolveWrapper(existingChild);
-						if (
-							this.replaying &&
-							existingChild !== childValue &&
-							existingChildWrapper?.____slothletInternal.mode === "lazy" &&
-							!existingChildWrapper.____slothletInternal.state?.materialized
-						)
+						const metUnloaded =
+							existingChildWrapper?.____slothletInternal.mode === "lazy" && !existingChildWrapper.____slothletInternal.state?.materialized;
+						// A replay loads the existing node first when the add met its node loaded (see replaying): an unloaded node
+						// reads as no function, and would take the incoming one as a namespace does, keeping members the add dropped
+						// with the node. A node the add met unloaded took its function so, and is left unloaded.
+						const replayedMember = replayed === null ? undefined : MapMethods.get(replayed, memberPath);
+						if (this.replaying && existingChild !== childValue && metUnloaded && (replayedMember === undefined || replayedMember.loaded))
 							await existingChildWrapper.___materialize();
+						let replacedMember = false;
 						if (hasGrandChildren || nextIsDeferredNamespace) {
 							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
 						} else if (
@@ -2637,6 +2698,7 @@ export class ApiManager extends ComponentBase {
 							// swapped out, which would drop the children it kept.
 							await this.syncWrapper(existingChild, childValue, config, collisionMode, moduleID);
 						} else {
+							replacedMember = true;
 							delete existingWrapper[key];
 							Objects.defineProperty(existingWrapper, key, {
 								__proto__: null,
@@ -2646,6 +2708,13 @@ export class ApiManager extends ComponentBase {
 								configurable: true
 							});
 						}
+						if (bringing !== undefined)
+							this.#noteBrought(bringing, memberPath, {
+								replaced: replacedMember,
+								loaded: !metUnloaded,
+								met: existingChildWrapper?.____slothletInternal.moduleID ?? null,
+								value: existingWrapper[key]
+							});
 					} else {
 						// A child that is not a wrapper on either side (a primitive a host write stored as it is) is
 						// overwritten outright.
@@ -2657,6 +2726,7 @@ export class ApiManager extends ComponentBase {
 							enumerable: true,
 							configurable: true
 						});
+						if (bringing !== undefined) this.#noteBrought(bringing, memberPath, { replaced: true, loaded: true, met: null, value: null });
 					}
 				} else {
 					// New key - add it
@@ -2667,6 +2737,7 @@ export class ApiManager extends ComponentBase {
 						enumerable: true,
 						configurable: true
 					});
+					if (bringing !== undefined) this.#noteBrought(bringing, memberPath, { replaced: true, loaded: true, met: null, value: null });
 				}
 			}
 		}
@@ -4498,6 +4569,9 @@ export class ApiManager extends ComponentBase {
 		// markUnregistered()) leaves it permanently blocked from registering again otherwise (#372
 		// review — see OwnershipManager#clearUnregistered's own doc comment for the full reasoning).
 		this.slothlet.handlers.ownership?.clearUnregistered?.(moduleID);
+		// What a `merge-replace` add does at each member its module brings, kept on its history entry for a reload under way
+		// to read (see broughtMembers).
+		if (restOptions.recordHistory !== false && collisionMode === "merge-replace") this.broughtMembers(moduleID);
 		// buildDefaultModuleId always returns a non-empty "<prefix>_<random>" string, but a truthy moduleID can still
 		// stringify to "" (an empty array does): a forced add then has no id to record ownership under.
 		if (restOptions.forceOverwrite && !moduleID) {
@@ -5096,6 +5170,7 @@ export class ApiManager extends ComponentBase {
 		// The history entries this add records, so a rollback scrubs these and no other entry of the same module (#986).
 		let recordedAdd = null;
 		let recordedOperation = null;
+		const brought = this.broughtMembers(moduleID, true);
 		if (anyAssignmentSucceeded && this.slothlet.handlers.ownership) {
 			if (restOptions.recordHistory !== false) {
 				// For a synthetic / in-memory add there is no file to re-read: record the ORIGINAL inline
@@ -5131,7 +5206,10 @@ export class ApiManager extends ComponentBase {
 					folderPath: historyFolderPath,
 					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
 					moduleID,
-					versionConfig: versionConfig || null
+					versionConfig: versionConfig || null,
+					// What the add did at each member its module brought, for a reload under way to drop the changes it
+					// replaced and replay it as it ran (null for any add but a `merge-replace` one).
+					brought
 				};
 				listPush(history.operationHistory, recordedOperation);
 			}
