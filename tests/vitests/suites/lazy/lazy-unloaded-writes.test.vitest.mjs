@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:01-08:00 (1795869121)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -106,7 +106,15 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 	 * @returns {Promise<object>} The composed api.
 	 */
 	async function load(mode, options = {}) {
-		api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, silent: true, diagnostics: true, ...options });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: path.join(FIXTURE, "base"),
+			mode,
+			runtime,
+			silent: true,
+			diagnostics: true,
+			...options
+		});
 		await api.slothlet.api.add("holder", path.join(FIXTURE, "holder"), { id: "holder" });
 		await api.slothlet.api.add("writer", path.join(FIXTURE, "writer"), { id: "writer" });
 		await api.slothlet.api.add("intruder", path.join(FIXTURE, "writer"), { id: "intruder" });
@@ -354,7 +362,13 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 	});
 
 	it("refuses a new member through a stand-in closed to extension once the node loads, and warns", async () => {
-		api = await slothlet({ base: path.join(FIXTURE, "base"), mode: "lazy", runtime, diagnostics: true });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: path.join(FIXTURE, "base"),
+			mode: "lazy",
+			runtime,
+			diagnostics: true
+		});
 		await api.slothlet.api.add("holder", path.join(FIXTURE, "holder"), { id: "holder" });
 		const inner = api.holder.deep.inner;
 		Object.preventExtensions(inner);
@@ -369,7 +383,13 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 	});
 
 	it("warns of a refused change that nothing awaits", async () => {
-		api = await slothlet({ base: path.join(FIXTURE, "base"), mode: "lazy", runtime, diagnostics: true });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: path.join(FIXTURE, "base"),
+			mode: "lazy",
+			runtime,
+			diagnostics: true
+		});
 		await api.slothlet.api.add("holder", path.join(FIXTURE, "holder"), { id: "holder" });
 		api.holder.deep.cfg.getterOnly.g = 2;
 		// Loaded through another member, not through a stand-in the refused change was made on.
@@ -391,7 +411,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 		const refusals = []; // per instance (#819): gathered from each instance before it shuts down
 		const reports = {};
 		for (const mode of ["eager", "lazy"]) {
-			api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, diagnostics: true });
+			api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(FIXTURE, "base"), mode, runtime, diagnostics: true });
 			await api.slothlet.api.add("holder", path.join(FIXTURE, "holder"), { id: "holder" });
 			const made = outcome(() => Object[kind](api.holder.deep.cfg.plain));
 			const awaited = await settled(api.holder.deep.cfg.plain);
@@ -509,7 +529,13 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 	});
 
 	it("makes a write queued before a module reload before the reload, so a refused one is still reported", async () => {
-		api = await slothlet({ base: path.join(FIXTURE, "base"), mode: "lazy", runtime, diagnostics: true });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: path.join(FIXTURE, "base"),
+			mode: "lazy",
+			runtime,
+			diagnostics: true
+		});
 		await api.slothlet.api.add("holder", path.join(FIXTURE, "holder"), { id: "holder" });
 		api.holder.deep.cfg.getterOnly.g = 2;
 		await api.slothlet.api.reload("holder");
@@ -521,7 +547,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 		const refusals = []; // per instance (#819): gathered from each instance before it shuts down
 		const reports = {};
 		for (const mode of ["eager", "lazy"]) {
-			api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, diagnostics: true });
+			api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(FIXTURE, "base"), mode, runtime, diagnostics: true });
 			await api.slothlet.api.add("holder", path.join(FIXTURE, "holder"), { id: "holder" });
 			api.holder.deep.inner.planted = 1;
 			await api.slothlet.reload();
@@ -736,7 +762,13 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 			it.each([["relay"], [null]])("stand with the other instance's node it was written through (reload %s)", async (reloadPath) => {
 				await load("lazy");
 				await api.slothlet.api.add("relay", path.join(FIXTURE, "relay"), { id: "relay" });
-				other = await slothlet({ base: path.join(FIXTURE, "base"), mode: "lazy", runtime, silent: true });
+				other = await slothlet({
+					api: { mutations: { freeze: true } },
+					base: path.join(FIXTURE, "base"),
+					mode: "lazy",
+					runtime,
+					silent: true
+				});
 				await other.slothlet.api.add("relay", path.join(FIXTURE, "relay"), { id: "relay" });
 				await other.relay.a;
 				// Replayed when this instance's `a` loads, the setter writes through a stand-in for the other's `a.deep`.
@@ -844,7 +876,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 	])("discards the queued writes of %s when it fails to load, which fails as it does with none", async (_label, read, write) => {
 		const codes = [];
 		for (const written of [false, true]) {
-			api = await slothlet({ base: path.join(FIXTURE, "base"), mode: "lazy", runtime, silent: true });
+			api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(FIXTURE, "base"), mode: "lazy", runtime, silent: true });
 			await api.slothlet.api.add("broken", path.join(FIXTURE, "broken"), { id: "broken" });
 			globalThis[BREAK] = true;
 			if (written) write(api.broken);

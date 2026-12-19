@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-18T19:25:09-08:00 (1797650709)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@
  */
 
 import { util, EventEmitter } from "#helpers/platform";
+import { isStructureWrapper } from "#helpers/structure-close";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
@@ -114,6 +115,8 @@ let trustedRootOwn,
 	UnifiedWrapper,
 	isClassInstance,
 	resolveWrapper,
+	moduleObjectOf,
+	isDataMemberNode,
 	registerProxy,
 	captureNode,
 	runTreeHides,
@@ -940,6 +943,8 @@ export function MaterializeLayer(Base) {
 					isClassInstance = methods.is.classInstance;
 					isThenableModuleValue = methods.is.thenableModuleValue;
 					registerLeafFile = methods.uw.registerLeafFile;
+					moduleObjectOf = methods.module.objectOf;
+					isDataMemberNode = methods.is.dataMemberNode;
 					releaseLeafFileRefs = methods.uw.releaseLeafFileRefs;
 					dropLeafFileRefsSubtree = methods.module.dropLeafFileRefsSubtree;
 					resolveWrapper = methods.uw.resolveWrapper;
@@ -1760,6 +1765,13 @@ export function MaterializeLayer(Base) {
 				// which indexes nothing, and the load that made it could not be told what its code runs as.
 				if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 					registerLeafFile(this);
+				// What the load found (#1464): the run asks the layout about this node while it is unloaded, and the
+				// record answers as the loaded node does — a data file node closes as data does, and a function a
+				// module exports is structure, closed only with the option. Only a path the layout names is recorded.
+				this.____slothlet.handlers?.ownership?.recordLayoutKind(
+					this.____slothletInternal.apiPath,
+					isStructureWrapper(this, moduleObjectOf, isDataMemberNode, resolveWrapper)
+				);
 
 				// Settle this wrapper's materialization count. Only a wrapper still counted as unloaded is
 				// uncounted, so setting the impl of an eager-mode child or an already-loaded wrapper no longer
@@ -1988,6 +2000,14 @@ export function MaterializeLayer(Base) {
 								// which indexes nothing, and the load that made it could not be told what its code runs as.
 								if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
 									registerLeafFile(this);
+								// What the load found (#1464): the run asks the layout about this node while it is unloaded,
+								// and the record answers as the loaded node does — a data file node closes as data does, and
+								// a function a module exports is structure, closed only with the option. Only a path the
+								// layout names is recorded.
+								this.____slothlet.handlers?.ownership?.recordLayoutKind(
+									this.____slothletInternal.apiPath,
+									isStructureWrapper(this, moduleObjectOf, isDataMemberNode, resolveWrapper)
+								);
 								// A module whose value is null loads as null; ___applyNewImpl() leaves null alone because a node
 								// being cleared passes through it too.
 								// So does one whose value is undefined, and its read answers that null or undefined, as the plain

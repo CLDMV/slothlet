@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { refuseStructureClose, isFixedDefinition } from "#helpers/structure-close";
 import { util } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
@@ -863,6 +864,9 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
 	// Closing a root already closed changes nothing, as on a plain object.
 	if (!Reflect.isExtensible(target)) return true;
 	assertRootChange(slothlet, null);
+	// A caller that may write the root (the host, the module that owns the whole tree) is told the root's structure stays
+	// open; one that may not has been told so by the check above.
+	refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_CLOSING_ROOT", "");
 	// The root holds slothlet's namespace and root functions, which closing it would pin with it: module code may not
 	// change them (the built-in write rules), so it may not close the root. Refused before anything closes.
 	for (const name of setValues(SELF_FRAMEWORK_ROOTS)) if (hasOwn(api, name)) assertRootChange(slothlet, name);
@@ -901,6 +905,9 @@ function rootDefine(slothlet, target, prop, descriptor) {
 	// A name with the framework's prefix is absorbed as a node's definition absorbs it (see absorbsFrameworkName).
 	const absorbed = absorbsFrameworkName(target, prop, descriptor);
 	if (absorbed !== undefined) return absorbed;
+	// A definition that fixes a member (non-configurable, or a new member with `configurable` left out) closes api
+	// structure: refused, once the caller is one that may write the member.
+	if (isFixedDefinition(api, prop, descriptor)) refuseStructureClose(slothlet, "STRUCTURE_CLOSE_WHERE_DEFINE_ROOT", prop);
 	if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 	// What the definition stores, taken before the node the root holds it as is made: the record of a created member
 	// keeps the value itself, as an assignment's does (see ApiManager#recordCreated).

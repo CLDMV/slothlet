@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:43-08:00 (1795869163)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -87,7 +87,15 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 	 * @returns {Promise<object>} The composed api.
 	 */
 	async function load(options = {}) {
-		api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, diagnostics: true, ...options });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: apiPart(FIXTURE),
+			mode,
+			runtime,
+			silent: true,
+			diagnostics: true,
+			...options
+		});
 		await api.slothlet.api.add("victim", apiPart(FIXTURE, "victim"), { id: "victim" });
 		for (const name of ["guest", "other"]) await api.slothlet.api.add(name, apiPart(FIXTURE, "guest"), { id: name });
 		return api;
@@ -394,11 +402,18 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 	});
 
 	it("refuses an unknown mode in the config", async () => {
-		await expect(slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, permissions: { mode: "partial" } })).rejects.toMatchObject(
-			{
-				code: "INVALID_CONFIG"
-			}
-		);
+		await expect(
+			slothlet({
+				api: { mutations: { freeze: true } },
+				base: apiPart(FIXTURE),
+				mode,
+				runtime,
+				silent: true,
+				permissions: { mode: "partial" }
+			})
+		).rejects.toMatchObject({
+			code: "INVALID_CONFIG"
+		});
 	});
 
 	it("turns a disabled system on and off from the host, the namespace kept from module code once it is", async () => {

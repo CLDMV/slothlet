@@ -177,7 +177,14 @@ describe.each([
 	 * @returns {Promise<object>} The api.
 	 */
 	async function make(permissions) {
-		api = await slothlet({ base: BASE, runtime, mode, silent: true, ...(permissions ? { permissions: PERMISSIONS } : {}) });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: BASE,
+			runtime,
+			mode,
+			silent: true,
+			...(permissions ? { permissions: PERMISSIONS } : {})
+		});
 		await api.slothlet.api.add(["plug"], PLUG);
 		return api;
 	}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:56-08:00 (1795869176)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,7 +50,7 @@ describe.each([["eager"], ["lazy"]])("references held across restart (%s)", (mod
 	});
 
 	it("answer definitions, deletions and key listings as the plain values would", async () => {
-		api = await slothlet({ mode, base: BASE, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode, base: BASE, silent: true });
 		if (mode === "lazy") {
 			await api.folder;
 			await api.arr;
@@ -75,7 +75,7 @@ describe.each([["eager"], ["lazy"]])("references held across restart (%s)", (mod
 	});
 
 	it("a definition with the object a member already holds keeps that member's node", async () => {
-		api = await slothlet({ mode, base: BASE, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode, base: BASE, silent: true });
 		if (mode === "lazy") await api.obj;
 		const value = { x: 1 };
 		api.obj.held = value;

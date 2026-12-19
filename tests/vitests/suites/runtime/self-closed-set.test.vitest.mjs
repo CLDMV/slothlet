@@ -45,7 +45,14 @@ function plain(how) {
 
 describe.each(CONFIGS)("writes on a closed self answer as plain JS > $mode / $runtime", ({ mode, runtime }) => {
 	it.each(CLOSES)("%s: through self and a hook's api, as on a plain object and on api", async (how) => {
-		const api = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true, hook: { enabled: true } });
+		const api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: path.join(FIXTURE, "api"),
+			mode,
+			runtime,
+			silent: true,
+			hook: { enabled: true }
+		});
 		try {
 			expect(await api.probe.seed()).toBe(0);
 			Object[how](api);

@@ -62,6 +62,10 @@ The scoped form is `api.slothlet.api.remove(apiPath, id)`, path first like every
 
 The built-in rule that hides `.`-prefixed and `__`-prefixed files and folders is now the bottom layer of `hidden`. Globs apply in order, the last match decides, and an entry no glob matches falls to the built-in rule. A `!` pattern re-includes (files and folders alike), a trailing `/` names folders only, and a name's leading `.` is part of the name. Reserved names are still refused. `scanHiddenFolders` and its deprecation code are removed; `hidden: ["!**/.*/", "!**/__*/"]` does what `scanHiddenFolders: true` did. The same applies to the `hidden` option of `api.add`. In the browser, `files.generate()` still leaves `.` and `__` entries out, so `!` there only reaches entries a hand-written manifest lists.
 
+### The api cannot be frozen, sealed or closed by default
+
+`Object.freeze`, `Object.seal` and `Object.preventExtensions` on the api root, on a folder, on a file with several exports, on a folder that can also be called, or on a function a module exports throw `API_STRUCTURE_CLOSE_REFUSED`, and so does defining a non-configurable member on one of them. Plain data the api holds (an object, an array, a class instance, a `Map`) can still be closed. An experimental creation option, `api.mutations.freeze: true`, gives back the earlier behaviour; it is off by default. See [Freezing the api](CONFIGURATION.md#freezing-the-api-experimental).
+
 ### `instance.id`
 
 The runtime entries export a frozen `instance` whose `id` getter is the running instance's id, a real string inside a call and `undefined` outside one. `api.slothlet.instance.id` reads the instance's id. The `instanceID` runtime export (a Proxy) and `api.slothlet.instanceID` are removed. The `reload` option `keepInstanceID` is now `instance: "keep" | "new"`.

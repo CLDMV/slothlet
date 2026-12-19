@@ -94,6 +94,7 @@ describe.each(CONFIGS)("a frozen or sealed node kept across a reload keeps the o
 			base: kind === "base" ? BASE : path.join(ROOT, "empty"),
 			mode: instanceMode,
 			runtime,
+			api: { mutations: { freeze: true } },
 			silent: true
 		});
 		opened.push(instance);

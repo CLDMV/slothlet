@@ -3922,6 +3922,27 @@ export class ApiManager extends ComponentBase {
 			throw new this.SlothletError("API_ROOT_CLOSED", { operation: ["slothlet", "api", "add"] });
 		}
 
+		// A node that is closed (frozen, sealed or not extensible) takes no new member below it either: the add is refused
+		// before anything is mounted, and the node stays as it is.
+		let walked = root;
+		for (let index = 0; index < parts.length && (typeof walked === "object" || typeof walked === "function") && walked !== null; index++) {
+			let held;
+			try {
+				held = Reflect.getOwnPropertyDescriptor(walked, parts[index]);
+			} catch {
+				break;
+			}
+			if (held === undefined && !Reflect.isExtensible(walked)) {
+				const closedAt = ArrayMethods.join(copyList(parts, 0, index), ".");
+				throw new this.SlothletError("API_NODE_CLOSED", {
+					path: closedAt === "" ? "(root)" : closedAt,
+					operation: ["slothlet", "api", "add"]
+				});
+			}
+			if (held === undefined || !("value" in held)) break;
+			walked = held.value;
+		}
+
 		// A rule module code mounts with is held to the module's own subtree unless an explicit allow lifts the
 		// built-in reach default, and sits at the module layer (#625): checked before anything is mounted. A replay
 		// keeps the layers the original add placed them at.

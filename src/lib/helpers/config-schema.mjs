@@ -41,7 +41,7 @@ export const CONFIG_SCHEMA = deepFreeze({
 			mode: { initial: true, api: true },
 			override: true
 		},
-		mutations: { add: true, events: true, permissions: true, reload: true, remove: true }
+		mutations: { add: true, events: true, freeze: true, permissions: true, reload: true, remove: true }
 	},
 	base: true,
 	clock: { now: true, set: true, clear: true },

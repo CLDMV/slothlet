@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:55-08:00 (1795869175)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -89,7 +89,14 @@ const withoutInspectHook = (keys) => keys.filter((key) => key !== util.inspect.c
  * @returns {Promise<object>} The api.
  */
 async function build({ mode, runtime, permissions }) {
-	const api = await slothlet({ base: FIXTURE, silent: true, mode, runtime, ...(permissions ? { permissions } : {}) });
+	const api = await slothlet({
+		api: { mutations: { freeze: true } },
+		base: FIXTURE,
+		silent: true,
+		mode,
+		runtime,
+		...(permissions ? { permissions } : {})
+	});
 	await api.folder;
 	await api.folder.alpha;
 	await api.valued;
