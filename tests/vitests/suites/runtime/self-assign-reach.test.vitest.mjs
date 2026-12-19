@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:00-08:00 (1795869180)
+ *	@Last modified time: 2026-12-18T18:16:03-08:00 (1797646563)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -448,8 +448,8 @@ describe.each(CONFIGS)("what a module reaches through self (#625) — $mode / $r
 			}).toEqual({
 				remove: "CONTEXT_NOT_ACTIVE_SELF",
 				define: "CONTEXT_NOT_ACTIVE_SELF",
-				setPrototypeOf: "TypeError",
-				preventExtensions: "TypeError"
+				setPrototypeOf: "CONTEXT_NOT_ACTIVE_SELF",
+				preventExtensions: "CONTEXT_NOT_ACTIVE_SELF"
 			});
 		});
 	});

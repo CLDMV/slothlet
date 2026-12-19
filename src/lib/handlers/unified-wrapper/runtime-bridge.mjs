@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:40:32-08:00 (1797705632)
+ *	@Last modified time: 2026-12-19T11:39:11-08:00 (1797709151)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -322,7 +322,9 @@ function runtimeTraps(contextManager, runtime) {
 			// The binder an instance's file is given its own `self` through (#803), answered whoever reads it.
 			if (prop === bindKey) return bind;
 			const resolved = {};
-			const ctx = current(resolved);
+			// What {@link current} answers, with the top-level read kept for the refusal below.
+			const atTopLevel = readAtLoadingTopLevel();
+			const ctx = atTopLevel ? null : runningContext(resolved);
 			if (!ctx) {
 				// Code a module handed out, run while no call runs, reads `self` as its definer, told by its frames (#726).
 				// Code a file started while it loaded has a store of its own: without a module to run as, it has no `self`.
@@ -330,7 +332,7 @@ function runtimeTraps(contextManager, runtime) {
 				// out) is not the load's: it is read as its definer, as with no store.
 				// A file's own top level, while the file loads, runs before its leaves exist: it has no `self`, on a reload as
 				// on the first load (#1696). Setup that needs the api belongs in a lifecycle routine.
-				if (readAtLoadingTopLevel()) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
+				if (atTopLevel) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 				const read = selfReadAsDefiner(objectSelf, prop, loadingInstance());
 				if (read) return read.value;
 				refuseUnknown(prop);
@@ -395,12 +397,18 @@ function runtimeTraps(contextManager, runtime) {
 		// one instance. The change is refused, after the rule for `self` as a whole has been applied.
 		setPrototypeOf() {
 			const ctx = current(null);
-			if (ctx) selfChangeTarget(ctx, null);
+			// A kept `self` used where no call runs refuses as a definition there does: no instance is known there, so the
+			// instance's option cannot apply.
+			if (!ctx) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
+			selfChangeTarget(ctx, null);
 			return false;
 		},
 		preventExtensions() {
 			const ctx = current(null);
-			if (ctx) selfChangeTarget(ctx, null);
+			// A kept `self` used where no call runs closes nothing and answers as a definition there does. No instance is known
+			// there, so the instance's option cannot apply.
+			if (!ctx) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
+			selfChangeTarget(ctx, null);
 			return false;
 		},
 		set(_, prop, value) {
@@ -460,9 +468,11 @@ function runtimeTraps(contextManager, runtime) {
 	 */
 	const selfUse = (use) => {
 		const resolved = {};
-		const ctx = current(resolved);
+		// What {@link current} answers, with the top-level read kept for the refusal below.
+		const atTopLevel = readAtLoadingTopLevel();
+		const ctx = atTopLevel ? null : runningContext(resolved);
 		if (!ctx) {
-			if (readAtLoadingTopLevel()) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
+			if (atTopLevel) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			const read = selfReadAsDefiner(objectSelf, "", loadingInstance(), null, use);
 			if (read) return read.value;
 			refuseUnknown("");

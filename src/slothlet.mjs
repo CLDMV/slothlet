@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:18:10-08:00 (1797700690)
+ *	@Last modified time: 2026-12-19T10:47:56-08:00 (1797706076)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4069,7 +4069,8 @@ class Slothlet {
 	 * loader of the copied tree, whose URLs and CommonJS namespaces the copy takes so it uses the very modules the copied
 	 * tree uses; for a run's own reload or restart, the stamp that has every file read again; null otherwise. With no
 	 * tree build under way — a lazy node's own `materialize` load included — a copy still answers with the loader it
-	 * remembered from its build, so its lazy nodes load the copied tree's modules once they materialize (see #1302).
+	 * remembered from its build, so its lazy nodes load the copied tree's modules once they materialize (see #1302), and
+	 * a tree a run's own reload or restart rebuilt answers its lazy nodes' loads with that rebuild's stamp (#1694).
 	 * @param {number|null} [ownBust=null] - The stamp the load itself carries, when it has one.
 	 * @returns {object|number|null} The loader, the stamp, or null.
 	 * @internal
@@ -4085,7 +4086,14 @@ class Slothlet {
 		// build (see #buildCopy, #1302). A tree rebuilt by its own reload or restart carries no source — its files are
 		// its own loads.
 		// A load with a stamp of its own — a reload of the copy's module — is the file as the reload reads it.
-		return ownBust === null || ownBust === undefined ? (this._copySourceLoader ?? null) : null;
+		if (ownBust !== null && ownBust !== undefined) return null;
+		// A node of a tree a run's own reload or restart rebuilt reads its file under that rebuild's stamp, however long
+		// after the build it loads: a module the history replayed carries no stamp of its own, and without this its file
+		// would come from the URL the instance imported it from, which Node's module cache answers with the file as it
+		// was before the run's reload (#1694).
+		if (mark !== undefined && mark !== null && typeof mark === "object" && mark.copyOf === this && typeof mark.bust === "number")
+			return mark.bust;
+		return this._copySourceLoader ?? null;
 	}
 
 	/**
@@ -4339,10 +4347,13 @@ class Slothlet {
 
 	/**
 	 * Drop the changes a reload keeps (see {@link Slothlet#runtimeWritesOf}) that an add() made while the reload ran put a
-	 * module over. An add at a member of a node puts the module at that member: a write or delete made there before is not
-	 * made again, and a replacing add (`replace`, or a forced add) takes the changes made below the member with it too, as
-	 * the member it replaced held them. A `merge-replace` add replaces each member its module brings that the node held,
-	 * and keeps the node's others. The node's other members keep theirs. An add at a root member is read by the caller.
+	 * module over. A replacing add (`replace`, or a forced add) at a member of a node puts the module at that member: a
+	 * write or delete made there before is not made again, and the changes made below the member go with the node it
+	 * replaced. Any other add at a member merges into what stands there, or mounts where nothing does: only a deletion
+	 * made at the member is dropped, as the module now stands there, and a written value the add merged into keeps its
+	 * changes. A `merge-replace` add also drops the changes made at each member its module brings, and below a leaf it
+	 * brings onto a leaf (see {@link Slothlet#dropChangesInBroughtMembers}). The node's other members keep theirs. An add at a root member is read
+	 * by the caller.
 	 * @param {Map<string, object>} nodes - The changes in the root's nodes, by key.
 	 * @param {{apiPath: string, moduleID: string}} operation - The add's history entry.
 	 * @param {string} addMode - The collision mode the add ran with.
@@ -4356,27 +4367,70 @@ class Slothlet {
 		if (tree === undefined) return;
 		if (parts.length > 1) {
 			const member = parts[parts.length - 1];
-			MapMethods.delete(tree.own, member);
-			if (tree.changed) MapMethods.delete(tree.changed, member);
-			if (tree.after) SetMethods.delete(tree.after, member);
-			if (addMode === "replace") MapMethods.delete(tree.children, member);
+			if (addMode === "replace") {
+				MapMethods.delete(tree.own, member);
+				if (tree.changed) MapMethods.delete(tree.changed, member);
+				if (tree.after) SetMethods.delete(tree.after, member);
+				MapMethods.delete(tree.children, member);
+				return;
+			}
+			if (tree.changed && MapMethods.get(tree.changed, member) === null) MapMethods.delete(tree.changed, member);
 			if (addMode !== "merge-replace") return;
 			tree = MapMethods.get(tree.children, member);
 			if (tree === undefined) return;
 		}
 		if (addMode !== "merge-replace") return;
-		// The members the module brings, read off what it owns below the path in the copy the replay built.
-		const prefix = `${operation.apiPath}.`;
 		// An add's history entry always records its moduleID, which the replay re-adds the module under; a module a later
 		// remove() took off owns nothing, and drops nothing.
-		const owned = this.handlers.ownership.getModulePaths(operation.moduleID);
+		this.#dropChangesInBroughtMembers(
+			tree,
+			`${operation.apiPath}.`,
+			this.handlers.ownership.getModulePaths(operation.moduleID),
+			operation.moduleID
+		);
+	}
+
+	/**
+	 * Drop the changes a `merge-replace` add replaced in the members its module brings into a node, read off what the
+	 * module placed below the node's path in the copy the replay built: the paths it owns whose record holds the value the
+	 * add put there. A file a folder flattens onto the node it is added at (the folder's only file, whose default gives
+	 * the node its function) is recorded at the path named after the file with no value, as it put nothing there, so a
+	 * member of that name is not brought and keeps its changes. A write or delete made at a brought member is not made
+	 * again. Where the module brings a leaf onto a leaf, the leaf that stood there is replaced, and the changes made below
+	 * it go with it. Where the module brings a namespace, or brings a leaf onto a namespace (another module holds paths
+	 * below the member), it merges into the node there, and the same rule runs on that node's members: the changes made at
+	 * the members the module does not bring stand.
+	 * @param {{own: Map, changed?: Map, children: Map, after?: Set}} tree - The changes in the node.
+	 * @param {string} prefix - The node's api path with a trailing `.`.
+	 * @param {string[]} owned - The api paths the module owns.
+	 * @param {string} moduleID - The module's ID.
+	 * @returns {void}
+	 * @private
+	 */
+	#dropChangesInBroughtMembers(tree, prefix, owned, moduleID) {
+		const brought = new Map();
+		const ownership = this.handlers.ownership;
 		for (let index = 0; index < owned.length; index++) {
 			if (!StringMethods.startsWith(owned[index], prefix)) continue;
-			const member = splitText(StringMethods.slice(owned[index], prefix.length), ".")[0];
+			const history = ownership.getPathHistory(owned[index]);
+			let placed = false;
+			for (let at = 0; at < history.length && !placed; at++) placed = history[at].moduleID === moduleID && history[at].value !== undefined;
+			if (!placed) continue;
+			const rest = splitText(StringMethods.slice(owned[index], prefix.length), ".");
+			// Whether the module brings a namespace at the member: it placed paths below it.
+			MapMethods.set(brought, rest[0], MapMethods.get(brought, rest[0]) === true || rest.length > 1);
+		}
+		for (let index = 0, list = mapEntriesToArray(brought); index < list.length; index++) {
+			const member = list[index][0];
 			MapMethods.delete(tree.own, member);
 			if (tree.changed) MapMethods.delete(tree.changed, member);
 			if (tree.after) SetMethods.delete(tree.after, member);
-			MapMethods.delete(tree.children, member);
+			const below = MapMethods.get(tree.children, member);
+			if (below === undefined) continue;
+			// A leaf brought onto a namespace another module holds paths below merges into it, as a namespace does.
+			if (list[index][1] || ownership.othersOwnBelow(`${prefix}${member}`, moduleID))
+				this.#dropChangesInBroughtMembers(below, `${prefix}${member}.`, owned, moduleID);
+			else MapMethods.delete(tree.children, member);
 		}
 	}
 

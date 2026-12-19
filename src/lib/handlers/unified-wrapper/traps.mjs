@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T03:58:24-08:00 (1797681504)
+ *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4064,10 +4064,42 @@ export function TrapsLayer(Base) {
 						wrapper.____slothletInternal.impl &&
 						(typeof wrapper.____slothletInternal.impl === "object" || typeof wrapper.____slothletInternal.impl === "function")
 					) {
-						const implDescriptor = onImpl(wrapper, (impl) => (prop in impl ? Objects.getOwnPropertyDescriptor(impl, prop) : null));
+						let implDescriptor = onImpl(wrapper, (impl) => (prop in impl ? Objects.getOwnPropertyDescriptor(impl, prop) : null));
+						// A layer reports every member it forwards configurable, as it must; a function's own `prototype`, which the
+						// function holds writable and not configurable, is described as the function holds it (#1644).
+						if (implDescriptor !== null && prop === "prototype" && implDescriptor.configurable && "value" in implDescriptor) {
+							const layered = wrapper.____slothletInternal.impl;
+							if (typeof layered === "function" && isCompositionLayer(layered) && layerForwards(layered, prop)) {
+								const held = Objects.getOwnPropertyDescriptor(layerUnderlying(layered), prop);
+								if (held !== undefined && "value" in held && held.writable && !held.configurable)
+									implDescriptor = { __proto__: null, ...implDescriptor, configurable: false };
+							}
+						}
 						// A member holding the module's code is described only to a caller that may call the node, as reading it
 						// is checked (#632).
-						if (implDescriptor !== null && redact && !asHeld && isCodeMemberWithheld(wrapper, implDescriptor, kept)) return undefined;
+						if (implDescriptor !== null && redact && !asHeld && isCodeMemberWithheld(wrapper, implDescriptor, kept)) {
+							// A function's own `prototype`, writable and not configurable, is still described to that caller, with its
+							// value withheld: the shell takes it fixed, as a description to a caller that may call the node fixes it, so
+							// the node describes it the same way whoever asked first. Reading or deleting it stays refused.
+							if (
+								prop === "prototype" &&
+								implDescriptor.configurable === false &&
+								implDescriptor.writable === true &&
+								typeof target === "function" &&
+								functionOf(wrapper.____slothletInternal.impl) !== null &&
+								Reflect.isExtensible(target) &&
+								!hasOwn(target, "prototype") &&
+								Reflect.defineProperty(target, "prototype", {
+									__proto__: null,
+									value: undefined,
+									writable: true,
+									enumerable: false,
+									configurable: false
+								})
+							)
+								return { __proto__: null, value: undefined, writable: true, enumerable: false, configurable: false };
+							return undefined;
+						}
 						// A function's own `prototype` is described as a read answers it: the prototype's handle (#667).
 						if (
 							implDescriptor !== null &&
@@ -4747,6 +4779,14 @@ export function TrapsLayer(Base) {
 					return true;
 				};
 
+				// A function's own `prototype` is fixed on the shell when the node first describes it (see the description trap), so a
+				// definition or removal of it made before any description is decided as it is after: the description runs first, for
+				// the node's own sake, and the engine's check then finds the member fixed.
+				const fixPrototypeFirst = (target, prop) => {
+					if (prop === "prototype" && typeof target === "function" && !hasOwn(target, "prototype"))
+						getOwnPropertyDescriptorTrap(target, prop, false);
+				};
+
 				/**
 				 * @private
 				 * @param {Object} target - Proxy target (wrapper)
@@ -4841,6 +4881,7 @@ export function TrapsLayer(Base) {
 					// Removing a member is a write to its path: a module removes only under the subtree it owns (#625),
 					// and never a framework-reserved key (the built-in write rules).
 					assertOwnedWrite(wrapper, prop);
+					fixPrototypeFirst(target, prop);
 					// A full-isolation run's `self` removing a member of a node of the tree the run does not own yet (see
 					// runWrite): the removal is kept in the run's own record, and the node keeps the member. A member the node
 					// holds fixed refuses it first, as it refuses the removal itself.
@@ -4933,7 +4974,17 @@ export function TrapsLayer(Base) {
 						return true;
 					}
 					const deleteFrom = Arrays.isArray(backing) ? arrayKeyHolder(backing, prop) : backing;
-					if (
+					if (!isInternal && !Arrays.isArray(backing) && isCompositionLayer(backing) && layerForwards(backing, prop)) {
+						// A member a layer forwards from the value it composes over (a module's own Proxy) is the value's
+						// own: the removal reaches the value, as deleting the member from the value would (#746). Taken
+						// off the layer alone it would only be hidden there (see layerOver's deleteProperty), and a member
+						// the module's code adds back on the value would stay hidden from the node (#1554). A framework
+						// key is never the value's own: it hides on the layer, as the paths beside this one leave it. The
+						// value's own delete trap answers, as plain JS answers a delete through a Proxy: it runs for a
+						// member the value does not hold as well, and a trap that refuses turns the strict delete into
+						// the same TypeError. No has ask runs first: plain JS asks has for nothing on the way.
+						if (!Reflect.deleteProperty(layerUnderlying(backing), prop)) return false;
+					} else if (
 						deleteFrom &&
 						(typeof deleteFrom === "object" || typeof deleteFrom === "function") &&
 						prop in deleteFrom &&
@@ -5426,6 +5477,7 @@ export function TrapsLayer(Base) {
 							// Defining a member is a write to its path: a module defines only under the subtree it owns (#625),
 							// and never a framework-reserved key (the built-in write rules).
 							assertOwnedWrite(wrapper, prop);
+							fixPrototypeFirst(target, prop);
 							// A view `self` handed out stands for its node: the node is what is defined (#625).
 							if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 							// An object defined after the api was built is data, as one assigned is (#826).

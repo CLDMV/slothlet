@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:28:38-08:00 (1797665318)
+ *	@Last modified time: 2026-12-19T06:18:59-08:00 (1797689939)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -673,6 +673,25 @@ function rootWithheld(slothlet, prop) {
 }
 
 /**
+ * The description the api root gives its function's own `prototype` to a reader it withholds the member from (see
+ * {@link rootMemberDescriptor}): the function's attributes with the value withheld, when the function holds it writable
+ * and not configurable, as a plain function does. The root's target does not hold the member, so it is reported
+ * configurable, as the root reports every member its target does not hold. A class's read-only `prototype` and a member
+ * the root lists by that name are described as before.
+ * @param {object} slothlet - The instance.
+ * @returns {PropertyDescriptor|undefined} The description, or `undefined` when there is none to give.
+ * @internal
+ */
+function rootWithheldPrototype(slothlet) {
+	if (!isRootFunctionAnswer(slothlet, "prototype")) return undefined;
+	// A layer reports every member it forwards configurable; the function under it holds the member as it is.
+	const api = slothlet.api;
+	const held = Objects.getOwnPropertyDescriptor(isCompositionLayer(api) ? layerUnderlying(api) : api, "prototype");
+	if (held === undefined || !("value" in held) || !held.writable || held.configurable) return undefined;
+	return { __proto__: null, value: undefined, writable: true, enumerable: false, configurable: true };
+}
+
+/**
  * Record an instance's api root proxy, so a write the framework makes to it is its own (see {@link frameworkWrite}).
  * @param {object} root - The root proxy.
  * @returns {object} `root`.
@@ -739,6 +758,8 @@ function rootMemberNode(slothlet, prop, value) {
 		moduleID: null,
 		isCallable: typeof value === "function"
 	});
+	// What the host assigns to the root is data, as an object assigned on any node is (#826).
+	node.____slothletInternal.assignedData = true;
 	node.___setImpl(value, null);
 	return node.___createProxy();
 }
@@ -1370,6 +1391,12 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 						const desc = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
 						const described = desc ? rootMemberDescriptor(slothlet, prop, desc) : undefined;
 						if (described) return { __proto__: null, ...described, configurable: true };
+						// The root function's own `prototype` is described to a reader that may not call the root with its value
+						// withheld, as a function node describes its own (reading or deleting it stays refused).
+						if (prop === "prototype" && Reflect.isExtensible(target)) {
+							const withheld = rootWithheldPrototype(slothlet);
+							if (withheld !== undefined) return withheld;
+						}
 					}
 					// A closed root reports every member it holds (proxy invariant): one the reader may not read is described
 					// with its value withheld (#825).

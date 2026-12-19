@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:31:54-08:00 (1797705114)
+ *	@Last modified time: 2026-12-19T09:53:41-08:00 (1797702821)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,6 +43,7 @@ import {
 	Arrays,
 	Boolean,
 	concatLists,
+	copyList,
 	filterList,
 	FunctionMethods,
 	listPush,
@@ -1305,6 +1306,37 @@ function readOnBehalf(reader, read) {
 }
 
 /**
+ * How deep the framework's own bookkeeping reads are running (see {@link asBookRead}): a member read one makes of a
+ * node backed by a module's own Proxy runs the module's traps — module code, which is checked as a call on the node
+ * (#632) — and the framework's own walk that made the read runs in no caller's context by design (#597), so the check
+ * would refuse it as an unknown one (#1548). The walk is not a call by an unknown caller, so while one of its reads
+ * runs, that read's accessor run is not gated. Code the accessor itself runs resolves its own caller and stays gated.
+ * @type {number}
+ * @private
+ */
+let bookReadDepth = 0;
+
+/**
+ * Run one of the framework's own bookkeeping reads of the tree — a member `readApiMember` asks for to answer what a
+ * node holds (a mount's collision probe, a walk down to it, a removal's read), never a caller's read through the api.
+ * @template T
+ * @param {function(): T} read - The read.
+ * @returns {T} What it read.
+ * @internal
+ *
+ * @example
+ * asBookRead(() => container[key]);
+ */
+function asBookRead(read) {
+	bookReadDepth++;
+	try {
+		return read();
+	} finally {
+		bookReadDepth--;
+	}
+}
+
+/**
  * Check that whoever reads a member of a node holding the module's code — a static method, a function's own
  * `prototype` and the methods on it, a member the module defined on its function — may call the node (#632). The
  * member is handed out as it is, not as a node of its own, so it carries no gate when it is called: reading it is
@@ -1684,8 +1716,22 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 	// yet, which only data holds (#826).
 	const memberNode =
 		nodeAtPath(wrapper.____slothlet, targetPath) ?? (member !== null && typeof member === "object" ? resolveWrapper(member) : null);
-	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(member));
-	if (!isDataMemberNode(memberNode) && !unwrappedData) return false;
+	const plainMember = member !== null && typeof member === "object" && isCompositionLayer(member) ? layerUnderlying(member) : member;
+	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(plainMember));
+	// A node built under an object the host assigned is data, whatever flags its own construction left on it.
+	let underAssigned = false;
+	const standsForObject =
+		memberNode === null
+			? member !== null && typeof member === "object"
+			: !memberNode.____slothletInternal.isCallable && !isDataMemberNode(memberNode);
+	if (standsForObject) {
+		const segs = splitText(String(targetPath), ".");
+		for (let i = 1; i < segs.length && !underAssigned; i++) {
+			const above = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segs, 0, i), "."));
+			if (above !== null && holdsAssignedData(above)) underAssigned = true;
+		}
+	}
+	if (!isDataMemberNode(memberNode) && !underAssigned && !unwrappedData) return false;
 	const probePath = `${targetPath}.${ANY_MEMBER_SEGMENT}`;
 	const beneath = readGateDecision(wrapper, probePath, callerOverride, kept, access);
 	if (beneath.allowed) return false;
@@ -2692,6 +2738,7 @@ export function RulesLayer(Base) {
 					takeAccess,
 					describeWithAccess,
 					resolveEnforcedCaller,
+					asBookRead,
 					enforceNodeReportRead,
 					enforceRead,
 					enforceCodeMember,
@@ -2877,9 +2924,15 @@ export function RulesLayer(Base) {
 					});
 				}
 				// Running it is calling the module's code, so the reader has to be allowed to call the node, as a call through
-				// `self` is checked (a reader completed on behalf of is checked as that reader).
-				if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
-				else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
+				// `self` is checked (a reader completed on behalf of is checked as that reader). A bookkeeping read of the
+				// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
+				// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
+				// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
+				const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
+				if (!bookRead) {
+					if (accessorReader === undefined) enforcePermission(wrapper, args, false, kept);
+					else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
+				}
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
 				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
