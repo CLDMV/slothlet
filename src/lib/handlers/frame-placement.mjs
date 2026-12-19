@@ -5209,6 +5209,60 @@ function frameDefiner(running = null) {
 }
 
 /**
+ * The definer of code that picked up again after an `await`, which {@link frameDefiner} does not place: its walk ends at
+ * the first resumed frame. Read only for a scope the runtime holds the opening code to a tie over (#756), to seed the
+ * scope with the leaf whose code the opening code is rather than with the tie's first candidate (#1639). The leaf whose
+ * source range holds the innermost frame of the code's file, as the definer walk narrows it; null when the frames tell
+ * nothing of the running instance's — evaluated or foreign code, a copy, or a file no leaf of the instance's stands for.
+ * A helper file of the instance (a file no leaf is built from, one a leaf's file imports) is walked past outward, to the
+ * first frame of a leaf's file: its code runs for the leaf whose code called it, as in the definer walk. When no such
+ * frame is found, the api files importing the helper stand for it; when the leaf's file found does not import the
+ * helper, the code is `{ unplaced }`.
+ * With a definer come its `callers`: the leaves whose code is further out on the stack (see runtime_outerCallers), which
+ * have to be allowed as well.
+ * @param {string|null} [running=null] - The instance whose flow is running, when something names one (see the context
+ *   managers' `runningInstanceID`).
+ * @returns {{wrapper: object, callers: Array<object>}|{unplaced: true}|null} The definer, or null.
+ * @internal
+ */
+function runtime_resumedDefiner(running = null) {
+	const frames = runtime_captureFrames(24);
+	let index = -1;
+	// The helper file of an instance the opening code runs in, while the walk looks for the leaf whose code called it.
+	let helper = null;
+	for (const frame of framesOf(frames)) {
+		index++;
+		if (isFrameworkPath(frame.path)) continue;
+		if (frame.evaluated || isForeignScript(frame) || runtime_isUntaggedCopy(frame)) return null;
+		const leaves = runtime_leavesAtLocation(frame.path, frame.line, running, frame.location ?? null, frame);
+		if (leaves === null) {
+			// A helper file of an instance that is no api file (one a leaf's file imports): its code runs for the leaf
+			// whose code called it, so the walk goes on outward to the first frame of a leaf's file (#1639).
+			const owner = runtime_helperOwner(frame, helper?.slothlet ?? null);
+			if (owner) {
+				helper ??= owner;
+				continue;
+			}
+			// The host's code, or a package's, called it: no leaf did. A helper still pending stands for the api files
+			// importing it.
+			return helper ? (runtime_leafOfHelper(helper) ?? null) : null;
+		}
+		if (helper) {
+			// The leaf's file has to import the helper, or the helper is some other module's and cannot be placed.
+			const imports = runtime_importsHelper(helper, leaves);
+			if (!imports) return runtime_checksPermissions(helper.slothlet) ? { unplaced: true } : { wrapper: leaves[0], callers: [] };
+		}
+		const narrowed = runtime_narrowToLeaf(leaves, frame, runtime_framesAfter(frames, index));
+		const callers = runtime_anyInstanceChecks()
+			? filterList(runtime_outerCallers(frames, index), (caller) => !ArrayMethods.includes(narrowed, caller))
+			: [];
+		return narrowed.length === 1 ? { wrapper: narrowed[0], callers } : null;
+	}
+	// The frames ran out with a helper pending: its importing api files stand for the opening code.
+	return helper ? (runtime_leafOfHelper(helper) ?? null) : null;
+}
+
+/**
  * Whether the code running now is not the code of the flow it runs in: a module's code that entered, by itself, a flow
  * the host or another module's call opened. Node's async context hands any code holding an async resource of a flow (an
  * `AsyncResource`, a function `AsyncLocalStorage.snapshot()` or `bind()` made there, the context a timer or a resource
@@ -7265,6 +7319,7 @@ export function internals(consumer) {
 		forgetInstanceScripts,
 		generationRecords,
 		frameDefiner,
+		runtime_resumedDefiner,
 		handedCallArguments,
 		pruneDeadLeafRefs,
 		dropLeafFileReferences,
@@ -7388,6 +7443,8 @@ const guarded_outerCallerCeiling = guardInternal(outerCallerCeiling, "outerCalle
 const guarded_ownReceiver = guardInternal(ownReceiver, "ownReceiver", import.meta.url);
 /** @type {typeof frameDefiner} */
 const guarded_frameDefiner = guardInternal(frameDefiner, "frameDefiner", import.meta.url);
+/** @type {typeof runtime_resumedDefiner} */
+const guarded_runtime_resumedDefiner = guardInternal(runtime_resumedDefiner, "runtime_resumedDefiner", import.meta.url);
 /** @type {typeof isLeafFileFunction} */
 const guarded_isLeafFileFunction = guardInternal(isLeafFileFunction, "isLeafFileFunction", import.meta.url);
 /** @type {typeof registerLeafFile} */
@@ -7432,6 +7489,7 @@ export {
 	guarded_outerCallerCeiling as outerCallerCeiling,
 	guarded_ownReceiver as ownReceiver,
 	guarded_frameDefiner as frameDefiner,
+	guarded_runtime_resumedDefiner as runtime_resumedDefiner,
 	guarded_isLeafFileFunction as isLeafFileFunction,
 	guarded_registerLeafFile as registerLeafFile,
 	guarded_dropLeafFileReferences as dropLeafFileReferences,

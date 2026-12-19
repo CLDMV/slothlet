@@ -1794,7 +1794,9 @@ export class LiveContextManager {
 	 *
 	 * @param {object} store - Instance context store.
 	 * @param {Array<object>} entries - The suspended calls the running code is one of.
-	 * @returns {{currentWrapper: object|null, callerWrapper: object|null, ceiling?: object|ReadonlyArray<object>, callerCeiling?: object, unresolved?: boolean}} The identity.
+	 * @returns {{currentWrapper: object|null, callerWrapper: object|null, ceiling?: object|ReadonlyArray<object>, callerCeiling?: object, tied?: boolean, unresolved?: boolean}} The identity,
+	 *   with `tied` set, so a reader that has to pin one call of the tie knows the answer is the first candidate's only
+	 *   because the order the calls started waiting put it there (#756, #1639).
 	 * @private
 	 */
 	#tiedIdentity(store, entries) {
@@ -1813,7 +1815,8 @@ export class LiveContextManager {
 			currentWrapper: first.currentWrapper,
 			callerWrapper: first.callerWrapper,
 			ceiling: Reflect.apply(combineCeilings, undefined, concatLists([first.ceiling ?? null], others)) ?? undefined,
-			callerCeiling: first.callerCeiling
+			callerCeiling: first.callerCeiling,
+			tied: true
 		};
 	}
 

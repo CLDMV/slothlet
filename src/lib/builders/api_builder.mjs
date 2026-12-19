@@ -105,7 +105,7 @@ const {
 	nodeAtPath
 } = unifiedWrapperInternals("lib/builders/api_builder");
 const { markCallerLocked } = callerPinningInternals("lib/builders/api_builder");
-const { runtime_codeWritersOnStack } = framePlacementInternals("lib/builders/api_builder");
+const { runtime_codeWritersOnStack, runtime_resumedDefiner } = framePlacementInternals("lib/builders/api_builder");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/builders/api_builder");
 // A run's views of raw objects are slothlet's own, as its views of nodes are: handed on as they are wherever they go.
 setViewMarker(markSlothletProxy);
@@ -330,6 +330,23 @@ function runTeardownAsHost(slothlet, fn) {
  */
 function runtime_scopeIdentity(slothlet, currentStore) {
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	// The code opening the scope is held to a tie (#756): several calls of one file wait and the stack cannot say
+	// which of them picked up to open it. The scope's identity is then the definer of the code that opens it
+	// (#726): the leaf whose export range its frames run in, which the async runtime's store carries as the opening
+	// flow's call. Never the tie's first candidate, which is only the order the calls started waiting put there, and
+	// would tell the scope's callback as a pending leaf of its file (#1639). Where the frames cannot tell a definer
+	// of this instance's, the tie answers as it did.
+	if (identity?.tied) {
+		const definer = runtime_resumedDefiner(slothlet.contextManager?.runningInstanceID?.() ?? null);
+		const leaf = definer && definer.wrapper && definer.wrapper.____slothlet === slothlet ? definer.wrapper : null;
+		if (leaf) {
+			return {
+				currentWrapper: leaf,
+				currentCeiling: definer.callers?.length ? (Reflect.apply(combineCeilings, undefined, definer.callers) ?? null) : null,
+				record: null
+			};
+		}
+	}
 	if (identity?.ceiling) return { currentWrapper: identity.currentWrapper, currentCeiling: identity.ceiling, record: null };
 	const resolved = identity !== undefined && identity !== null && !identity.unresolved;
 	// The scope stays inside the running call: code that call was handed and runs inside the scope is still told
