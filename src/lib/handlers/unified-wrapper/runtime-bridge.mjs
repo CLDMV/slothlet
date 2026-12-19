@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:20:29-08:00 (1797700829)
+ *	@Last modified time: 2026-12-19T10:40:32-08:00 (1797705632)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -296,7 +296,13 @@ function assertFrameworkRootChange(slothlet, prop) {
  * const { objectSelf, callableSelf, context } = runtimeTraps(asyncRuntime, access);
  */
 function runtimeTraps(contextManager, runtime) {
-	const { current, store, loadingInstance, refuseUnknown, hostFlow, access, bindKey, bind } = runtime;
+	const { current: runningContext, store, loadingInstance, refuseUnknown, hostFlow, access, bindKey, bind } = runtime;
+	// A file's own top level, while the file loads, has no `self` whatever store its flow holds (#1696): code it queued
+	// (a microtask) and code it handed a leaf to run (a closure, which runs as the code that made it, #717) are its own
+	// code too, so the store a leaf call it made left behind, or the node an earlier load left at its path, never gives
+	// them one. The innermost code running tells it, as frame placement tells a definer from the leaf it handed code to:
+	// a leaf's own code keeps its `self`.
+	const current = (resolved) => (readAtLoadingTopLevel() ? null : runningContext(resolved));
 
 	/**
 	 * What `self` hands out for a member read off the api root.

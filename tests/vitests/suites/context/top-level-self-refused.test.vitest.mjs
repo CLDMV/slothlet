@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:04:18-08:00 (1797703458)
+ *	@Last modified time: 2026-12-19T10:42:47-08:00 (1797705767)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,10 @@
  * outside the api (`lib/helper.mjs`). The refusal is the top level's alone: a leaf it calls through an api the host
  * handed it reads its own `self` (the leaf's file loaded or not, the leaf awaiting first or not, on the first load and
  * on a reload), and a timer it set reads `self` once it fires after the load. A helper outside the api, a read after a
- * plain top-level `await`, `Object.keys(self)`, a reload started inside a leaf call and a CommonJS file are refused.
+ * plain top-level `await`, `Object.keys(self)`, a reload started inside a leaf call and a CommonJS file are refused, and
+ * so are a microtask the top level queues (with a leaf call made first or not) and a callback it hands a leaf
+ * (`viaself.run(fn)` calls `fn`), which runs as the top level, on the first load and on a reload. The last block puts a
+ * deny on the leaf's own path: the leaf's read is refused as the leaf.
  * The timer waits on a gate the row opens, never on time.
  * @module tests/vitests/suites/context/top-level-self-refused
  */
@@ -219,6 +222,9 @@ const VIASELF = [
 	`\tawait null;`,
 	`\treturn self.secret.get();`,
 	`}`,
+	`export function run(fn) {`,
+	`\treturn fn();`,
+	`}`,
 	`export async function reloadW() {`,
 	`\tawait globalThis.${HOST}.slothlet.api.reload("mnt.q.w");`,
 	`}`,
@@ -330,10 +336,10 @@ describe.each(rows)(
 			expect(await api.mnt.q.w.f()).toBe(true);
 		}
 
-		// On the async runtime with the permission system on, the top level's own call is refused before the leaf runs:
-		// while the file first loads its module's node does not exist yet, and the load's store runs as no one
-		// (PERMISSION_DENIED, caller null), where the file's module path is the caller the docs name. These rows then
-		// flip from `it.fails` to a plain `it`.
+		// #1716: on the async runtime with the permission system on, the top level's own call is refused before the leaf
+		// runs: while the file first loads its module's node does not exist yet, and the load's store runs as no one
+		// (PERMISSION_DENIED, caller null), where the file's module path is the caller the docs name. Once #1716 is fixed
+		// these rows flip from `it.fails` to a plain `it`.
 		const leafCall = runtime === "async" && permissions.mode === "on" ? it.fails : it;
 
 		leafCall("a leaf of a file not loaded yet, called through the host's api, reads its own self", async () => {
@@ -401,9 +407,109 @@ describe.each(rows)(
 			expect(new Set(globalThis[LOG])).toEqual(new Set(["CONTEXT_NOT_ACTIVE_SELF"]));
 		});
 
+		// A microtask the top level queues is the top level's own code: it reads no `self`, with or without a leaf call
+		// made first (the leaf call's own refusal under #1716 is caught apart, so the microtask still runs).
+		const MICROTASK = [
+			`answer = await new Promise((resolve, reject) => queueMicrotask(() => {`,
+			`\ttry {`,
+			`\t\tresolve(self.secret.get());`,
+			`\t} catch (error) {`,
+			`\t\treject(error);`,
+			`\t}`,
+			`}));`
+		];
+		const LEAF_FIRST = [`try {`, `\tawait globalThis.${HOST}.viaself.run(() => 0);`, `} catch {}`];
+		const MICROTASK_ROWS = [
+			{ name: "with no leaf call before it", lines: MICROTASK },
+			{ name: "after a leaf call", lines: [...LEAF_FIRST, ...MICROTASK] }
+		];
+
+		it.each(MICROTASK_ROWS)("a microtask the top level queues is refused on the first load, $name", async ({ lines }) => {
+			await build(topLevel(lines));
+			expect(globalThis[LOG]).toEqual(["CONTEXT_NOT_ACTIVE_SELF"]);
+		});
+
+		it.each(MICROTASK_ROWS)("a microtask the top level queues is refused on a reload, $name", async ({ lines }) => {
+			await build(topLevel(lines));
+			await api.slothlet.api.reload("mnt.q.w");
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG].length).toBeGreaterThan(1);
+			expect(new Set(globalThis[LOG])).toEqual(new Set(["CONTEXT_NOT_ACTIVE_SELF"]));
+		});
+
+		// A closure the top level hands a leaf is the top level's code: it runs as the top level (#717), so it reads no
+		// `self`, while the leaf's own code keeps its own (the rows above).
+		leafCall("a closure the top level hands a leaf is refused on the first load", async () => {
+			await build(topLevel([`answer = await globalThis.${HOST}.viaself.run(() => self.secret.get());`]));
+			expect(globalThis[LOG]).toEqual(["CONTEXT_NOT_ACTIVE_SELF"]);
+		});
+
+		leafCall("a closure the top level hands a leaf is refused on a reload", async () => {
+			await build(topLevel([`answer = await globalThis.${HOST}.viaself.run(() => self.secret.get());`]));
+			await api.slothlet.api.reload("mnt.q.w");
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG].length).toBeGreaterThan(1);
+			expect(new Set(globalThis[LOG])).toEqual(new Set(["CONTEXT_NOT_ACTIVE_SELF"]));
+		});
+
 		it("is refused in a CommonJS file that requires the runtime", async () => {
 			await build(CJS, { file: "w.cjs" });
 			expect(globalThis[LOG]).toEqual(["CONTEXT_NOT_ACTIVE_SELF"]);
+		});
+	}
+);
+
+const LEAF_DENY = { mode: "on", rules: [{ caller: "viaself.**", target: "secret.**", effect: "deny" }] };
+const LEAF_DENY_ROWS = [];
+for (const runtime of ["async", "live"]) {
+	for (const mode of ["eager", "lazy"]) LEAF_DENY_ROWS.push({ runtime, mode });
+}
+
+describe.each(LEAF_DENY_ROWS)(
+	"a deny on the leaf's own path, for a leaf a file's top level calls > $runtime / $mode",
+	({ runtime, mode }) => {
+		let api;
+
+		beforeEach(() => {
+			rmSync(ROOT, { recursive: true, force: true });
+			mkdirSync(BASE, { recursive: true });
+			mkdirSync(path.dirname(FILE), { recursive: true });
+			writeFileSync(path.join(BASE, "secret.mjs"), `export function get() {\n\treturn "S";\n}\n`);
+			writeFileSync(path.join(BASE, "viaself.mjs"), VIASELF);
+			// The refusal's caller is logged with its code: the deny on the leaf's path decides it, never a refusal of the
+			// top level's own call.
+			writeFileSync(
+				FILE,
+				topLevel([
+					`try {`,
+					`\tanswer = await globalThis.${HOST}.viaself.read();`,
+					`} catch (error) {`,
+					`\tconst caller = error?.details?.caller;`,
+					`\tanswer = [error?.code, caller == null ? null : [].concat(caller).join(".")];`,
+					`}`
+				])
+			);
+			globalThis[LOG] = [];
+		});
+
+		afterEach(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+			delete globalThis[HOST];
+			delete globalThis[LOG];
+			rmSync(ROOT, { recursive: true, force: true });
+		});
+
+		// #1716: on the async runtime the top level's own call is refused before the leaf runs (caller null), so the
+		// leaf's deny is never what decides it. Once #1716 is fixed this row flips from `it.fails` to a plain `it`.
+		const row = runtime === "async" ? it.fails : it;
+
+		row("the leaf's read is refused by the deny on its own path", async () => {
+			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: LEAF_DENY });
+			globalThis[HOST] = api;
+			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[LOG]).toEqual([["PERMISSION_DENIED", "viaself.read"]]);
 		});
 	}
 );
