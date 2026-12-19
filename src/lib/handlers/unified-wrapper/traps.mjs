@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T06:58:59-08:00 (1797605939)
+ *	@Last modified time: 2026-12-19T00:57:48-08:00 (1797670668)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4471,6 +4471,19 @@ export function TrapsLayer(Base) {
 							originalAccessor(ownAccessor).get === ownAccessor.get;
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared) {
 							if (!ownAccessor.set) return false;
+							// A full-isolation run's `self` writing a member a framework forward keeps to a live impl member (a
+							// class-instance member the host wrote, #589): the forward would land the write on the impl itself.
+							// It is kept in the run's record instead, as a write to a data member is (#1625).
+							if (WeakSetMethods.has(INSTANCE_FORWARDERS, ownAccessor.get) || WeakSetMethods.has(LIVE_FORWARDERS, ownAccessor.get)) {
+								const forwardRunSink = takeRunWrite(wrapper, prop);
+								if (forwardRunSink !== null) {
+									if (!reportsWritable(wrapper, prop)) return false;
+									const forwardModuleObject = moduleObjectOf(wrapper, prop);
+									if (forwardModuleObject !== null && !hasOwn(forwardModuleObject, prop) && !Reflect.isExtensible(forwardModuleObject))
+										return false;
+									return forwardRunSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+								}
+							}
 							landed();
 							FunctionMethods.call(ownAccessor.set, wrapper.____slothletInternal.proxy ?? wrapper, value);
 							return true;
