@@ -24,8 +24,9 @@
  * timer and `vm`, `capability:imports` through an `import()` of a `data:` URL, and `capability:loader` through
  * `module.registerHooks()`. Mounted as one module `m` (leaves `m.a` and `m.b`), or as two modules `x` (a) and `y` (b).
  *
- * Refused where either leaf is: the closure b wrote run by a's call with a denied (in one module and across two), and the
- * closure a wrote run by b's call with b denied. Granted, with the plain-JavaScript outcome, where both are allowed, where
+ * Refused where either leaf is: the closure b wrote run by a's call with a denied (in one module and across two), the
+ * same closure with b denied and a allowed (so it is never taken for a's code), and the closure a wrote run by b's call
+ * with b denied. Granted, with the plain-JavaScript outcome, where both are allowed, where
  * the leaf runs its own closure, and where the host runs the closure (its writer alone decides). In the eager and lazy
  * modes, the async and live runtimes, and under both `permissions.caller.attribution` values.
  *
@@ -217,6 +218,11 @@ describe.each(MATRIX)("a closure a leaf hands out, run inside another leaf's cal
 	it("refuses a's closure inside b's call where b is denied, in one module", async () => {
 		const { b } = await build(capabilityRules(["m.a"], ["m.b"]));
 		expect(await tryAll((route) => b.run("a", route))).toEqual(expected(true));
+	});
+
+	it("refuses b's closure inside a's call where b is denied and a allowed, in one module: it is b's code, not a's", async () => {
+		const { a } = await build(capabilityRules(["m.a"], ["m.b"]));
+		expect(await tryAll((route) => a.run("b", route))).toEqual(expected(true));
 	});
 
 	it("grants b's closure inside a's call where both are allowed, in one module", async () => {
