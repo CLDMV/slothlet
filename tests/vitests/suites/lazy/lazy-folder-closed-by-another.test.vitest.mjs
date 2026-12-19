@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T14:16:07-08:00 (1797200167)
+ *	@Last modified time: 2026-12-13T22:05:48-08:00 (1797228348)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -87,6 +87,7 @@ const at = (root, path) => path.split(".").reduce((node, key) => node[key], root
 async function listings({ mode, runtime, perm }, folder, names, closing, hostDeletes) {
 	const base = ownCopy();
 	api = await slothlet({
+		api: { mutations: { freeze: true } },
 		base,
 		mode,
 		runtime,

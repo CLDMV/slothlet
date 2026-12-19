@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:56:00-08:00 (1796115360)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -154,7 +154,7 @@ describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — 
 	 * @returns {Promise<object>} The api.
 	 */
 	async function load(warm = true) {
-		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 		if (warm) await api.writer.evalIn("1");
 		return api;
 	}
@@ -268,7 +268,7 @@ describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — 
 		 * @returns {Promise<object>} The api.
 		 */
 		async function loadRoot() {
-			api = await slothlet({ base: path.join(ROOTS, root), mode, runtime, silent: true });
+			api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(ROOTS, root), mode, runtime, silent: true });
 			return api;
 		}
 

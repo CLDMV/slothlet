@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:06:19-08:00 (1796101579)
+ *	@Last modified time: 2026-12-12T14:00:00-08:00 (1797112800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -66,7 +66,7 @@ describe.each(CONFIGS)("the host's changes to the root in a run with a tree of i
 		 * @returns {Promise<object>} The api.
 		 */
 		async function load() {
-			api = await slothlet({ base: path.join(ROOTS, root), mode, runtime, silent: true });
+			api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(ROOTS, root), mode, runtime, silent: true });
 			return api;
 		}
 
