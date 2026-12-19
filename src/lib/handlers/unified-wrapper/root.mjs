@@ -739,6 +739,8 @@ function rootMemberNode(slothlet, prop, value) {
 		moduleID: null,
 		isCallable: typeof value === "function"
 	});
+	// What the host assigns to the root is data, as an object assigned on any node is (#826).
+	node.____slothletInternal.assignedData = true;
 	node.___setImpl(value, null);
 	return node.___createProxy();
 }

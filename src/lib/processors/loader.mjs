@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:00:43-08:00 (1797040843)
+ *	@Last modified time: 2026-12-19T01:41:15-08:00 (1797673275)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -592,18 +592,25 @@ export class Loader extends ComponentBase {
 	 * @public
 	 */
 	async loadModule(filePath, instanceID, moduleID, cacheBust = null, paths = null) {
-		const entry = { path: toComparablePath(filePath), moduleID: moduleID ?? null, paths: paths ? Objects.freeze(copyList(paths)) : null };
+		const entry = {
+			path: toComparablePath(filePath),
+			moduleID: moduleID ?? null,
+			paths: paths ? Objects.freeze(copyList(paths)) : null,
+			stamp: cacheBust ? String(cacheBust) : null,
+			url: null
+		};
 		SetMethods.add(this.#loadingFiles, entry);
 		try {
-			return await this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust);
+			return await this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
 		} finally {
 			SetMethods.delete(this.#loadingFiles, entry);
 		}
 	}
 
 	/**
-	 * The files this loader is loading now (see {@link Loader#loadModule}).
-	 * @type {Set<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}>}
+	 * The files this loader is loading now (see {@link Loader#loadModule}), each with the reload stamp its URL carries
+	 * (`stamp`, null for a URL with none) and the URL it imports (`url`, null until the load builds it).
+	 * @type {Set<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url: string|null}>}
 	 * @private
 	 */
 	#loadingFiles = new Set();
@@ -644,14 +651,19 @@ export class Loader extends ComponentBase {
 	 * Every load of a file this loader is running now, by the file's comparable path (see {@link Loader#loadingFile}),
 	 * however many there are.
 	 * @param {string} path - The file, in comparable form.
-	 * @returns {Array<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}>} The loads.
+	 * @param {string|null} [mount=null] - A mount: only the loads of the file for it.
+	 * @returns {Array<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url: string|null}>}
+	 *   The loads.
 	 * @public
 	 * @example
 	 * loader.loadsOfFile("/app/api/ext/render.mjs"); // [{ path, moduleID: "ext", paths: ["ext.render"] }]
 	 */
-	loadsOfFile(path) {
+	loadsOfFile(path, mount = null) {
 		const found = [];
-		for (const entry of setValues(this.#loadingFiles)) if (entry.path === path) listPush(found, entry);
+		for (const entry of setValues(this.#loadingFiles)) {
+			if (entry.path !== path || (mount !== null && entry.moduleID !== mount)) continue;
+			listPush(found, entry);
+		}
 		return found;
 	}
 
@@ -661,10 +673,12 @@ export class Loader extends ComponentBase {
 	 * @param {string} [instanceID] - Slothlet instance ID.
 	 * @param {string} [moduleID] - Module ID.
 	 * @param {number|null} [cacheBust=null] - Reload cache bust.
+	 * @param {object|null} [load=null] - The load's entry in the files loading now, which is given the reload stamp the
+	 *   file is imported under.
 	 * @returns {Promise<Object>} Loaded module.
 	 * @private
 	 */
-	async #loadModuleTracked(filePath, instanceID, moduleID, cacheBust = null) {
+	async #loadModuleTracked(filePath, instanceID, moduleID, cacheBust = null, load = null) {
 		// A copy of a run's tree imports each file from the URL the copied tree did, so it uses the very module; a run's
 		// own reload or restart reads every file again (see Slothlet#buildCopy).
 		let copyFrom = null;
@@ -687,9 +701,9 @@ export class Loader extends ComponentBase {
 		// The file's top level runs as the file's module (#726): what it starts while it loads carries that identity.
 		const contextManager = this.slothlet.contextManager;
 		if (typeof contextManager?.runModuleLoad !== "function")
-			return this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal);
+			return this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal, load);
 		return contextManager.runModuleLoad(createModuleLoad(this.slothlet, filePath, moduleID), () =>
-			this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal)
+			this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal, load)
 		);
 	}
 
@@ -701,10 +715,11 @@ export class Loader extends ComponentBase {
 	 * @param {number|null} [cacheBust=null] - Timestamp for reload cache busting
 	 * @param {object|null} [copyFrom=null] - The loader of the tree a run's copy copies, whose modules it takes.
 	 * @param {{stamp: string}|null} [runSeal=null] - The seal of a run's own restart (see {@link Loader#loadCJSIsolated}).
+	 * @param {object|null} [load=null] - The load's entry in the files loading now (see {@link Loader#loadModuleTracked}).
 	 * @returns {Promise<Object>} Loaded module
 	 * @private
 	 */
-	async #loadModuleFile(filePath, instanceID, moduleID, cacheBust = null, copyFrom = null, runSeal = null) {
+	async #loadModuleFile(filePath, instanceID, moduleID, cacheBust = null, copyFrom = null, runSeal = null, load = null) {
 		try {
 			// Browser mode: filesystem paths and pathToFileURL are not available.
 			// Delegate to the callback the user supplied via config.loader.resolve.
@@ -911,6 +926,12 @@ export class Loader extends ComponentBase {
 				}
 			}
 
+			// The load is told apart from another load of the file by the reload stamp and the exact URL it imports under
+			// (see `runnerCompilesLoad` in `helpers/capability-context`).
+			if (load !== null) {
+				load.stamp = RegExpMethods.exec(/[?&]_reload=([^&#]+)/, String(moduleUrl))?.[1] ?? null;
+				load.url = String(moduleUrl);
+			}
 			// Injectable importer (#235): a consumer's test runner can only attribute leaf execution
 			// it loads itself, so a configured importer receives the exact cache-busted URL and its
 			// module namespace is used unchanged — per-instance isolation, mount identity, and reload
