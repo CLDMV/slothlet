@@ -6837,7 +6837,9 @@ const UNKNOWN_LOAD = Objects.freeze({ path: null, moduleID: null, paths: null })
  * flow (see `Loader#inLoadFlow`); code in a flow of no load (the host's, while a load waits) is no load's, and null is
  * answered. Code of a leaf's file, or another
  * instance's file, stops the walk, and so does a call slothlet entered (a leaf the host added, whose function may be a
- * package's): that code is not the file's top level. A helper file's function is code acting for its caller; only its
+ * package's): that code is not the file's top level. A copy of a file loading now that this instance loaded before a
+ * full reload (an earlier id of the instance's) is code of a build that is gone: the access is answered with a load whose
+ * paths are not known. A helper file's function is code acting for its caller; only its
  * own top level, as it first evaluates, runs as the files importing it. The load is marked `fileLevel` when the frame
  * found runs the file's own top-level code, which no call it was handed to is running.
  * @param {object} slothlet - The instance.
