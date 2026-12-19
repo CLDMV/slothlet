@@ -323,7 +323,9 @@ export class ApiManager extends ComponentBase {
 			operationHistory: [], // Chronological log of all add/remove operations
 			// #3: overriding moduleID → the first module's exclusive child wrappers a cross-module
 			// `replace` shadowed off the live surface, kept so removing the overrider restores its FULL mount.
-			replaceShadows: new Map()
+			replaceShadows: new Map(),
+			// moduleID → the nodes its mount marked `mountedOver`, so removing the module clears the mark.
+			mountedOver: new Map()
 		};
 		/**
 		 * The module whose code performed each `api.add`, by the mount it made (moduleID and mount point, see
@@ -2478,7 +2480,17 @@ export class ApiManager extends ComponentBase {
 		}
 
 		// A node a module's own Proxy answered for, once a mount lands on it, is the mount's too: it is listed whatever the Proxy lists.
+		// The mark lasts as long as the module that set it is mounted: removing the module clears it (see #clearMountedOver).
+		// A reload goes through here too, under the same module, so it keeps the mark.
 		existingWrapper.____slothletInternal.mountedOver = true;
+		if (typeof moduleID === "string") {
+			let marked = MapMethods.get(this.state.mountedOver, moduleID);
+			if (marked === undefined) {
+				marked = new Set();
+				MapMethods.set(this.state.mountedOver, moduleID, marked);
+			}
+			SetMethods.add(marked, existingWrapper);
+		}
 		// Merge child wrappers from next to existing based on collision mode
 		// IMPORTANT: _childCache should contain PROXIES (from ___createProxy()), not raw wrappers
 		// syncWrapper's collisionMode is always "replace" in tests; the merge else-if branch (arm1) is unreachable.
@@ -5791,9 +5803,26 @@ export class ApiManager extends ComponentBase {
 			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
 			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#removeApiComponentNow(pathOrModuleId, options));
 		} finally {
+			this.#clearMountedOver();
 			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
 			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
 			this.slothlet?._bumpFrontEpoch();
+		}
+	}
+
+	/**
+	 * Clear the `mountedOver` mark of every node whose marking module no longer owns a path on the api.
+	 * @returns {void}
+	 * @private
+	 */
+	#clearMountedOver() {
+		const ownership = this.slothlet?.handlers?.ownership;
+		if (!ownership) return;
+		for (const ofEntry of mapEntries(this.state.mountedOver)) {
+			if (ownership.getModulePaths(ofEntry[0]).length > 0) continue;
+			for (let ofIndex = 0, ofList = setToArray(ofEntry[1]); ofIndex < ofList.length; ofIndex++)
+				ofList[ofIndex].____slothletInternal.mountedOver = false;
+			MapMethods.delete(this.state.mountedOver, ofEntry[0]);
 		}
 	}
 
