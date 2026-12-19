@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T16:56:07-08:00 (1797641767)
+ *	@Last modified time: 2026-12-18T20:17:01-08:00 (1797653821)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -933,6 +933,9 @@ function writeModuleObject(wrapper, object, prop, value) {
 	}
 	if ("value" in held) return held.writable === true && Reflect.defineProperty(object, prop, { __proto__: null, value });
 	if (typeof held.set !== "function") return false;
+	// The setter runs with the module's object as its receiver, whose write no trap of the node's sees: held to the
+	// node's own standing as well (#1516), as the setter the node adopted is.
+	assertNodeSetterWrite(wrapper, prop);
 	wrapper.___runAccessor(held.set, object, [value]);
 	return true;
 }
