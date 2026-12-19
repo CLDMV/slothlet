@@ -625,7 +625,7 @@ export class Loader extends ComponentBase {
 	#loadingFiles = new Set();
 
 	/**
-	 * The seals of the stamped CommonJS loads (see {@link Loader#loadCJSIsolated}), held so their scripts stay known.
+	 * The seals of every CommonJS load (see {@link Loader#loadCJSIsolated}), held so their scripts stay known.
 	 * @type {Array<{stamp: string}>}
 	 * @private
 	 */

@@ -6728,13 +6728,21 @@ export class ApiManager extends ComponentBase {
 		const wrapper = resolveWrapper(existing);
 		if (!wrapper) return;
 		const path = ArrayMethods.join(targetParts, ".");
-		const customProps = this._collectCustomProperties(existing, fresh);
 		const freshWrapper = resolveWrapper(fresh);
 		const isLazyFresh =
 			freshWrapper &&
 			freshWrapper.____slothletInternal.mode === "lazy" &&
 			!freshWrapper.____slothletInternal.state.materialized &&
 			typeof freshWrapper.____slothletInternal.materializeFunc === "function";
+		// A rebuilt lazy folder the node takes over unloaded names its members already: reading its keys would load it here, and
+		// the node would load it again from its first read, so the files' top levels would run twice.
+		let freshKeys = fresh;
+		const heldNames = isLazyFresh && plan.kind === "folder" ? freshWrapper.____slothletInternal.memberNames : null;
+		if (heldNames) {
+			freshKeys = {};
+			for (const name of setValues(heldNames)) freshKeys[name] = true;
+		}
+		const customProps = this._collectCustomProperties(existing, freshKeys);
 		if (plan.kind === "folder" && isLazyFresh) {
 			wrapper.___resetLazy(
 				freshWrapper.____slothletInternal.materializeFunc,

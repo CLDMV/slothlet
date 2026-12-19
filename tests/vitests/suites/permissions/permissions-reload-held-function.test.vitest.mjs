@@ -132,19 +132,71 @@ const CJS_BODY = `module.exports = {
 	}
 };`;
 
+const CJS_HELPER_BODY = `function helper() {
+	try {
+		return vm.runInThisContext("1+1");
+	} catch {
+		return "refused";
+	}
+}
+module.exports = {
+	f() {
+		return helper();
+	}
+};`;
+
+const HAND_A = `module.exports = {
+	run() {
+		return globalThis.${KEY}.b();
+	}
+};
+`;
+
+const HAND_B = `const vm = require("node:vm");
+globalThis.${KEY}.b = () => {
+	try {
+		return vm.runInThisContext("1+1");
+	} catch {
+		return "refused";
+	}
+};
+module.exports = {
+	f() {
+		return 1;
+	}
+};
+`;
+
+const HAND_Z = `const gate = globalThis.${KEY};
+gate.loads++;
+if (gate.loads > 1 && gate.held) gate.results.push(gate.held());
+module.exports = {
+	f() {
+		return 1;
+	}
+};
+`;
+
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(ROOT, "win", "d2"), { recursive: true });
 	mkdirSync(path.join(ROOT, "mod", "d2"), { recursive: true });
 	mkdirSync(path.join(ROOT, "base"), { recursive: true });
-	for (const [dir, file] of [
-		["cjsext", "w.cjs"],
-		["cjsjs", "w.js"]
+	for (const [dir, file, pkg, body] of [
+		["cjsext", "w.cjs", "{}", CJS_BODY],
+		["cjsjs", "w.js", "{}", CJS_BODY],
+		["cjstype", "w.js", '{"type":"commonjs"}', CJS_BODY],
+		["cjshelp", "w.cjs", "{}", CJS_HELPER_BODY]
 	]) {
 		mkdirSync(path.join(ROOT, dir, "d2"), { recursive: true });
-		writeFileSync(path.join(ROOT, dir, "package.json"), "{}\n");
-		writeFileSync(path.join(ROOT, dir, "d2", file), TOP_CALL(CJS_BODY));
+		writeFileSync(path.join(ROOT, dir, "package.json"), pkg + "\n");
+		writeFileSync(path.join(ROOT, dir, "d2", file), TOP_CALL(body));
 	}
+	mkdirSync(path.join(ROOT, "hand", "d2"), { recursive: true });
+	writeFileSync(path.join(ROOT, "hand", "package.json"), "{}\n");
+	writeFileSync(path.join(ROOT, "hand", "d2", "a.cjs"), HAND_A);
+	writeFileSync(path.join(ROOT, "hand", "d2", "b.cjs"), HAND_B);
+	writeFileSync(path.join(ROOT, "hand", "d2", "z.cjs"), HAND_Z);
 
 	writeFileSync(path.join(ROOT, "base", "plain.mjs"), "export function p() {\n\treturn 1;\n}\n");
 	writeFileSync(path.join(ROOT, "win", "d2", "w.mjs"), GATED);
@@ -204,10 +256,17 @@ describe("a function held from before a reload while the reload's top level wait
 				const held = api.w.d2.w.f;
 				expect(await held()).toBe(REFUSED);
 				const reload = api.slothlet.api.reload("w.d2");
+				// A lazy tree evaluates the file on the first read after the reload, not during it.
+				let read = null;
+				if (entry.mode === "lazy") {
+					await reload;
+					read = api.w.d2.w.g();
+				}
 				await gate.arrived;
 				const during = held();
 				gate.open();
 				await reload;
+				await read;
 				expect(await during).toBe(REFUSED);
 				expect(await api.w.d2.w.g()).toBe(2);
 				expect(await held()).toBe(REFUSED);
@@ -339,7 +398,7 @@ describe("a function held from before a reload of a .ts file, called while the r
 describe("a CommonJS copy's top level calling a function held from before the reload", () => {
 	const CJS_MATRIX = [];
 	for (const entry of MATRIX) {
-		for (const dir of ["cjsext"]) CJS_MATRIX.push({ ...entry, dir });
+		for (const dir of ["cjsext", "cjsjs", "cjstype", "cjshelp"]) CJS_MATRIX.push({ ...entry, dir });
 	}
 	it.each(CJS_MATRIX)("the held function stays refused every time [$runtime/$mode/$dir]", async (entry) => {
 		const gate = { loads: 0, results: [], held: null };
@@ -357,8 +416,34 @@ describe("a CommonJS copy's top level calling a function held from before the re
 				await api.w.d2.w.f();
 			}
 			const results = await Promise.all(gate.results);
-			expect(results.length).toBeGreaterThan(0);
-			expect(results).toEqual(results.map(() => REFUSED));
+			expect(results).toEqual([REFUSED, REFUSED, REFUSED]);
+		} finally {
+			await api.shutdown();
+		}
+	});
+});
+
+describe("a closure a file handed out, reached through a held function while a CommonJS reload runs", () => {
+	it.each(MATRIX)("is decided as the held function that reached it [$runtime/$mode]", async (entry) => {
+		const gate = { loads: 0, results: [], held: null };
+		globalThis[KEY] = gate;
+		const api = await boot(entry, "base", [
+			{ caller: "hand.d2.b.**", target: "capability:code", effect: "allow" },
+			{ caller: "hand.d2.a.**", target: "capability:code", effect: "deny" }
+		]);
+		try {
+			await api.slothlet.api.add("hand", path.join(ROOT, "hand"), { id: "hand" });
+			gate.held = api.hand.d2.a.run;
+			// The closure is decided as the file whose code it is (b, which is allowed), through a held function of a (denied), at
+			// rest and while another file's CommonJS reload runs.
+			const atRest = await gate.held();
+			expect(atRest).toBe(2);
+			for (let round = 0; round < 3; round++) {
+				await api.slothlet.api.reload("hand.d2");
+				await api.hand.d2.a.run();
+			}
+			const results = await Promise.all(gate.results);
+			expect(results).toEqual([atRest, atRest, atRest]);
 		} finally {
 			await api.shutdown();
 		}

@@ -901,7 +901,15 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 				typeof loader?.loadingCommonJS === "function" && loader.loadingCommonJS()
 					? frameDefiner(contextManager?.runningInstanceID?.() ?? null)
 					: null;
-			if (definer?.wrapper && definer.wrapper.____slothlet === slothlet) caller = definer.wrapper;
+			// Only a function of a file a CommonJS load runs now: the load's flow names the module for no other code.
+			const definerFile = definer?.wrapper?.____slothletInternal?.filePath;
+			if (
+				definer?.wrapper &&
+				definer.wrapper.____slothlet === slothlet &&
+				definerFile &&
+				ArrayMethods.some(loader.loadsOfFile(toComparablePath(definerFile)), (e) => e.seal !== undefined)
+			)
+				caller = definer.wrapper;
 		}
 	}
 	// A file's own top-level code as it first loads, or an import it links, before any node stands for it: decided as the
