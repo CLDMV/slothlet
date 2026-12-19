@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T16:24:30-08:00 (1797207870)
+ *	@Last modified time: 2026-12-19T03:45:29-08:00 (1797680729)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3529,6 +3529,10 @@ class Slothlet {
 		const previous = holder.ns !== undefined ? holder.ns : holder.values?.handlers;
 		if (previous !== null && previous !== undefined) this.#unshareHandlers(previous);
 		const replacedTree = holder.ownsTree === true ? holder.values : null;
+		// The code the replaced tree's CommonJS leaves handed out may still run in the run: the seals of their stamped loads
+		// are kept with the run's record, and go with it (see Loader#heldSeals).
+		const replacedSeals = replacedTree === null ? null : replacedTree.processors.loader.heldSeals();
+		if (replacedSeals !== null && replacedSeals.length !== 0) listPush((holder.loadSeals ??= []), replacedSeals);
 		holder.values = next;
 		if (holder.ns !== undefined) holder.ns = ns;
 		holder.history = null;
@@ -5255,7 +5259,8 @@ class Slothlet {
 		}
 
 		// The instance's own handlers, also when the shutdown was asked for from a run(): a run's forks are the run's.
-		const ownHandlers = (this.#fields ?? this).handlers;
+		const own = this.#fields ?? this;
+		const ownHandlers = own.handlers;
 
 		// Shutdown versioning manager — clears all dispatcher/registry/metadata state.
 		ownHandlers.versionManager?.shutdown();
@@ -5271,6 +5276,9 @@ class Slothlet {
 		// Runs that kept trees loaded under this ID across a restart keep its files' records until the last is torn down.
 		if (this.#scopeKeptForCopies) this.#scopeKeptForCopies = false;
 		else forgetInstanceScripts(this.instanceID);
+		// The seals of the tree's stamped CommonJS loads go with it; a restart builds the tree with a loader of its own, and
+		// the runs it keeps open hold the trees they read, with their loaders.
+		if (!this._restarting) own.processors.loader.releaseSeals();
 		this.#releaseImportScope();
 		releaseModuleMakers(this);
 

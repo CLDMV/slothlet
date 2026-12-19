@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T17:48:51-08:00 (1797299331)
+ *	@Last modified time: 2026-12-19T03:45:28-08:00 (1797680728)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,9 +79,7 @@ import {
 	StringMethods,
 	URL,
 	URLMethods,
-	URLSearchParamsMethods,
-	WeakMap,
-	WeakMapMethods
+	URLSearchParamsMethods
 } from "#helpers/intrinsics";
 const {
 	installInstanceImportHooks,
@@ -97,16 +95,6 @@ const {
 	refuseLeafEdge
 } = instanceImportsInternals("lib/processors/loader");
 const { createModuleLoad } = framePlacementInternals("lib/processors/loader");
-
-/**
- * The seals of the stamped CommonJS loads of each instance (see {@link Loader#loadCJSIsolated}), held so their scripts
- * stay known for as long as the instance. A run's reload builds its copy with loaders of its own, and the next reload in
- * the run drops that copy: held by the loader, the seal would go with it, and the code that copy's leaves handed out
- * would no longer be recognised while the run still holds it.
- * @type {WeakMap<object, Array<{stamp: string}>>}
- * @private
- */
-const RELOAD_SEALS = new WeakMap();
 
 /**
  * Whether a file or folder name is hidden from the api scan by default: it starts with `.` or `__`
@@ -637,6 +625,17 @@ export class Loader extends ComponentBase {
 	#loadingFiles = new Set();
 
 	/**
+	 * The seals of the stamped CommonJS loads of this loader (see {@link Loader#loadCJSIsolated}), held so their scripts
+	 * stay known for as long as the tree this loader builds: a full reload or a restart of the instance builds the tree
+	 * with a loader of its own, and the seals of the tree it replaced go with that tree. A run whose tree a reload in the
+	 * run replaces keeps the list of the replaced tree's loader with the run's record (see {@link Loader#heldSeals}), as
+	 * the code that tree's leaves handed out may still run in the run.
+	 * @type {Array<{stamp: string}>}
+	 * @private
+	 */
+	#reloadSeals = [];
+
+	/**
 	 * A file this loader is loading now, by its comparable path and the mount its URL names: what its top-level code
 	 * runs as while it first loads, before any node stands for it (S4: the file's module path).
 	 * @param {string} path - The file, in comparable form.
@@ -783,13 +782,10 @@ export class Loader extends ComponentBase {
 				}
 				// The load names its copy before its top level runs (see Loader#loadingFile).
 				// A stamped load seals the copy's script with the stamp, so its frames are told from an earlier copy's; the seal is
-				// held for as long as the instance, as the script it seals stays one of the copies the instance ran.
+				// held for as long as the tree this loader builds (see Loader#heldSeals), as the script it seals stays one of the
+				// copies that tree ran.
 				const seal = runSeal ?? (cacheBust ? { stamp: String(cacheBust) } : null);
-				if (seal !== null && seal !== runSeal) {
-					let held = WeakMapMethods.get(RELOAD_SEALS, this.slothlet);
-					if (held === undefined) WeakMapMethods.set(RELOAD_SEALS, this.slothlet, (held = []));
-					listPush(held, seal);
-				}
+				if (seal !== null && seal !== runSeal) listPush(this.#reloadSeals, seal);
 				if (entry) {
 					entry.url = url.pathToFileURL(filePath).href;
 					entry.seal = seal;
@@ -1803,6 +1799,31 @@ export class Loader extends ComponentBase {
 	 */
 	noteReload(moduleID, stamp) {
 		MapMethods.set(this.#reloads, `${moduleID ?? ""}`, { stamp, seq: ++this.#seq });
+	}
+
+	/**
+	 * The list holding the seals of this loader's stamped CommonJS loads (see `#reloadSeals`). It is the list
+	 * itself, so a record keeping it holds the seals of the loads this loader makes later too.
+	 * @returns {Array<{stamp: string}>} The list.
+	 * @public
+	 *
+	 * @example
+	 * listPush(record.seals, loader.heldSeals());
+	 */
+	heldSeals() {
+		return this.#reloadSeals;
+	}
+
+	/**
+	 * Let go of the seals of this loader's stamped CommonJS loads, when the instance shuts down.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * loader.releaseSeals();
+	 */
+	releaseSeals() {
+		this.#reloadSeals.length = 0;
 	}
 
 	/** @type {Loader|null} The loader of the tree this loader's tree was copied from, when it is a run's copy. @private */
