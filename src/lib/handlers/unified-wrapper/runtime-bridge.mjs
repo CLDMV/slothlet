@@ -561,9 +561,11 @@ function runtimeTraps(contextManager, runtime) {
 	 */
 	const selfUse = (use) => {
 		const resolved = {};
-		const ctx = current(resolved);
+		// What {@link current} answers, with the top-level read kept for the refusal below.
+		const atTopLevel = readAtLoadingTopLevel();
+		const ctx = atTopLevel ? null : runningContext(resolved);
 		if (!ctx) {
-			if (readAtLoadingTopLevel()) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
+			if (atTopLevel) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			const read = selfReadAsDefiner(objectSelf, "", loadingInstance(), null, use);
 			if (read) return read.value;
 			refuseUnknown("");
