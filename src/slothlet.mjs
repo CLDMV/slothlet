@@ -3751,6 +3751,8 @@ class Slothlet {
 			this.config = restartConfig;
 		}
 		await this._initializeComponents();
+		// A nested run's copy asks the copied tree's loader what a reload left (#1453); that loader asks its own source in turn.
+		if (kind === "copy") this.processors?.loader?.copiedFrom?.(view.processors?.loader);
 		if (restartConfig !== null) this.config = this.helpers.config.transformConfig(restartConfig);
 		const handlers = this.handlers;
 		const oldHandlers = view.handlers;

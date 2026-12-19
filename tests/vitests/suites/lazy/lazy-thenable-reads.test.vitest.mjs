@@ -261,13 +261,17 @@ describe("the collapse keeps the guarantees (#1254)", () => {
 		const api = await slothlet({ base: ${JSON.stringify(BASE)}, mode: ${JSON.stringify(mode)}, runtime: "live", silent: true, hook: { enabled: ${hooks} }, permissions: { policy: "deny", caller: { attribution: "fast", provenance: true }, rules: ${JSON.stringify(RULES)} } });`
 		}
 		const reason = new Error("g745");
+		const ran = new Promise((resolve) => {
+			globalThis[Symbol.for("slothlet.test.g745.ran")] = resolve;
+		});
 		let caught = null;
 		try {
 			${twin ? "Promise.reject(reason);" : drop ? `await api.a.use.drop(${JSON.stringify(leaf)}, reason);` : `await api.a.use.give(${JSON.stringify(leaf)}, reason);`}
 		} catch (error) {
 			caught = { name: error?.name, message: error?.message, code: error?.code };
 		}
-		await new Promise((resolve) => setTimeout(resolve, 60));
+		// The leaf has run once it says so; the turn after lets the engine report what it rejected.
+		${twin ? "" : "await ran;"}
 		await new Promise((resolve) => setImmediate(resolve));
 		process.stdout.write("OUT " + JSON.stringify({ caught, reported }) + "\\n");
 		${twin ? "" : "await api.slothlet.shutdown();"}`;
@@ -354,8 +358,13 @@ describe("the collapse keeps the guarantees (#1254)", () => {
 				},
 				() => {}
 			);
-			await Promise.race([shutdownDone, new Promise((resolve) => setTimeout(resolve, 2000))]);
-			await new Promise((resolve) => setTimeout(resolve, 500));
+			await shutdownDone;
+			// Lazy's queued call rejects, so its promise is awaited; eager's call never settles, so there is nothing to await.
+			if (mode === "lazy")
+				await pending.then(
+					() => {},
+					() => {}
+				);
 			return outcome;
 		};
 		await run("eager");
@@ -394,8 +403,13 @@ describe("the collapse keeps the guarantees (#1254)", () => {
 				},
 				() => {}
 			);
-			await Promise.race([shutdownDone, new Promise((resolve) => setTimeout(resolve, 2000))]);
-			await new Promise((resolve) => setTimeout(resolve, 500));
+			await shutdownDone;
+			// Lazy's queued call rejects, so its promise is awaited; eager's call never settles, so there is nothing to await.
+			if (mode === "lazy")
+				await pending.then(
+					() => {},
+					() => {}
+				);
 			return outcome;
 		};
 		await run("eager");

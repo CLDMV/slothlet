@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T14:04:51-08:00 (1797199491)
+ *	@Last modified time: 2026-12-18T13:46:16-08:00 (1797630376)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -182,6 +182,7 @@ let trustedRootOwn,
 	WAITING_CHAINS,
 	isWrapper,
 	originalAccessor,
+	reportsWritable,
 	reconcileMade,
 	gateDecision,
 	uncross,
@@ -412,11 +413,15 @@ function captureNode(wrapper) {
 		let value = described.value;
 		const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 		if (child !== null && child.___holdsValue()) value = child.___heldValue();
+		// A member the node's own store holds read-only (`writable: false` on the wrapper) is the node's own
+		// representation of one it takes a write for: the member reads as writable data unless the node holds it
+		// genuinely read-only (asked through the node, or read-only in what the node stands for), as the node
+		// answers a write at it (#1398). A member fixed read-only keeps the fixing.
 		MapMethods.set(members, key, {
 			__proto__: null,
 			value,
 			enumerable: described.enumerable === true,
-			writable: described.writable !== false,
+			writable: described.writable !== false || reportsWritable(wrapper, key),
 			configurable: described.configurable !== false
 		});
 	};
@@ -3727,12 +3732,22 @@ function privateCallReceiver(node) {
  * that declares `#private` fields (see {@link privateCallReceiver}); null for any other receiver.
  * @param {*} thisArg - The receiver the method was called with.
  * @returns {object|null} The instance.
- * @private
+ * @internal
  */
 function privateCallReceiverOf(thisArg) {
 	if (thisArg === null || (typeof thisArg !== "object" && typeof thisArg !== "function")) return null;
 	if (!WeakMapMethods.has(RUN_VIEW_REALS, thisArg)) return null;
 	return privateCallReceiver(WeakMapMethods.get(RUN_VIEW_REALS, thisArg));
+}
+
+/**
+ * Whether a receiver is one of a run's views of a node (see {@link makeRunSelf}).
+ * @param {*} thisArg - The receiver.
+ * @returns {boolean} True for a run's view.
+ * @internal
+ */
+function isRunViewReceiver(thisArg) {
+	return thisArg !== null && (typeof thisArg === "object" || typeof thisArg === "function") && WeakMapMethods.has(RUN_VIEW_REALS, thisArg);
 }
 
 /**
@@ -3763,7 +3778,7 @@ function callOnRunView(method, thisArg, args) {
  * @param {object} instance - The instance it ran on.
  * @param {object} thisArg - The view it was called on.
  * @returns {*} What the caller gets.
- * @private
+ * @internal
  */
 function privateCallResult(result, instance, thisArg) {
 	if (result === null || (typeof result !== "object" && typeof result !== "function")) return result;
@@ -4284,7 +4299,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// attributes, as the language keeps them (#1403).
 		const defined = MapMethods.get(members, prop);
 		if (change.op === "set" && defined !== undefined && defined.op === "define" && "value" in defined.descriptor) {
-			entry = { __proto__: null, op: "define", descriptor: { __proto__: null, ...defined.descriptor, value: change.value }, parts, prop, tick: entry.tick };
+			entry = {
+				__proto__: null,
+				op: "define",
+				descriptor: { __proto__: null, ...defined.descriptor, value: change.value },
+				parts,
+				prop,
+				tick: entry.tick
+			};
 		}
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
@@ -4501,7 +4523,21 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return undefined;
 			// A module's own Proxy answers for itself: its members are read live, as captureNode leaves them.
 			if (util.types.isProxy(impl) && !isCompositionLayer(impl)) return handed(Reflect.getOwnPropertyDescriptor(real, prop));
-			return handed(Reflect.getOwnPropertyDescriptor(layerUnderlying(impl), prop));
+			// A node that holds its members as children of its own (a folder's) keeps them on the node, which answers
+			// for the attributes its closing gave them.
+			const held = Reflect.getOwnPropertyDescriptor(layerUnderlying(impl), prop);
+			const given = handed(held === undefined ? Reflect.getOwnPropertyDescriptor(real, prop) : held);
+			// A member the host closed on the node itself (a callable node's length, name, prototype, a member of its
+			// own) is fixed there, though the content under it was never closed: it takes the attributes the node holds
+			// it with and keeps the value the content gives.
+			if (held !== undefined && given !== undefined) {
+				const fixed = Reflect.getOwnPropertyDescriptor(real, prop);
+				if (fixed !== undefined && fixed.configurable === false) {
+					given.configurable = false;
+					if ("value" in given && "value" in fixed) given.writable = fixed.writable;
+				}
+			}
+			return given;
 		};
 		/**
 		 * Whether the run holds `prop` itself: a member it wrote, a namespace below it, its copy of an array's.
@@ -4566,23 +4602,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * Whether the content the view reads stood closed as of the run's start (#1166): a node of the instance's whose
 		 * saved version holds it closed, or one the instance has not changed since, which stands closed now as it did then
 		 * — a node the instance closed after the run started does not close it, for the run reads it as it was then. A node
-		 * the run wrote, the root, an outer run's view and a stand-in for a node not loaded yet answer open. Asked once:
+		 * the run wrote, the root and a stand-in for a node not loaded yet answer open; an outer run's view answers as it does. Asked once:
 		 * the answer at a run's start does not change (a closing cannot be taken back, and a version the instance saves
 		 * later holds the state the live read saw).
 		 * @returns {boolean} True when the content stood closed.
 		 */
 		const contentClosed = () => {
 			if (contentShut !== null) return contentShut;
-			if (
-				local ||
-				real === undefined ||
-				real === null ||
-				atInstanceRoot ||
-				viewForked() ||
-				WeakMapMethods.has(RUN_OF_VIEW, real) ||
-				isLazyStandIn(unwrapSelfView(real))
-			)
+			if (local || real === undefined || real === null || atInstanceRoot || viewForked() || isLazyStandIn(unwrapSelfView(real)))
 				return false;
+			// An outer run's view answers closed once it does, as the node stood when this run opened on it.
+			if (WeakMapMethods.has(RUN_OF_VIEW, real)) return (contentShut = !Reflect.isExtensible(real));
 			const version = snapshotOf();
 			if (version !== null) return (contentShut = version.extensible === false);
 			// Unchanged since the run started: the content now is what it held then. A node of the instance's takes the
@@ -5190,8 +5220,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const inherited = inheritedAtStart(real, null, snap, prop, false);
 				if (inherited !== undefined && !inherited.same) return inheritedRead(prop, inherited.from, receiver);
 			}
+			// Read through an outer run's view, a getter runs with this view as `this`, so it reads what this run wrote.
 			let value = WeakMapMethods.has(RUN_OF_VIEW, real)
-				? readThroughOuter(() => Reflect.get(real, prop))
+				? readThroughOuter(() => Reflect.get(real, prop, receiver))
 				: throughRunView(() => Reflect.get(real, prop));
 			// A member of the instance's root is handed to a reader as `self` hands it: a view keeping who read it.
 			if (atInstanceRoot && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) value = selfView(value);
@@ -5492,6 +5523,18 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					runViewAccessor(accessor, accessor.set, view, [payload]);
 					return true;
 				}
+				// The same setter, held by the node an outer run's view reads through: it runs with this view as `this`.
+				if (WeakMapMethods.has(RUN_OF_VIEW, real) && own(prop) === undefined) {
+					const held = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(real, prop));
+					if (held !== undefined && !("value" in held)) {
+						// A write at the node's real path, as the single run's branch above makes it: a reference stored at another path
+						// reaches this setter, and the rules on its own path hold.
+						const holder = nodeWrapperOf(instanceNodeOf(real));
+						if (holder !== null) assertOwnedWrite(holder, prop);
+						mayWriteSetter(prop, payload);
+						return receiverSet(prop, payload, view);
+					}
+				}
 			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
 			// A definition is kept whole: completed from the member as the view showed it before, so every later reader of the run's
@@ -5510,7 +5553,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				sink = (made) => {
 					if (made.op !== "define") return plain(made);
 					const given = made.descriptor;
-					const attributesOnly = given !== null && typeof given === "object" && !("value" in given) && !("get" in given) && !("set" in given);
+					const attributesOnly =
+						given !== null && typeof given === "object" && !("value" in given) && !("get" in given) && !("set" in given);
 					return plain({ ...made, descriptor: mergeDefinition(shownAtStart, given), ...(attributesOnly ? { attributesOnly: true } : {}) });
 				};
 			}
@@ -5546,7 +5590,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// A definition goes on to the outer view whole, completed from the member this view showed: the outer view does not hold
 					// what this run created, and would take a partial one for a new member.
 					const whole = op === "define" && payload !== null && typeof payload === "object" && !closed();
-					return forwardedTo(real, () => (whole ? Reflect.defineProperty(real, prop, mergeDefinition(beforeDefinition(prop), payload)) : apply(real)));
+					return forwardedTo(real, () =>
+						whole ? Reflect.defineProperty(real, prop, mergeDefinition(beforeDefinition(prop), payload)) : apply(real)
+					);
 				} finally {
 					delegatedRunSink = previous;
 				}
@@ -6033,6 +6079,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const node = apart ? null : nodeHolds(prop);
 				if (node !== null) {
 					if (typeof node.set !== "function") return false;
+					// A write at the node's real path, as a write by direct path makes it: a reference stored at another path reaches
+					// this setter, and the rules on its own path hold.
+					const holder = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+					if (holder !== null) assertOwnedWrite(holder, prop);
 					mayWriteSetter(prop, value);
 					runViewAccessor(node, node.set, receiver, [value]);
 					return true;
@@ -6061,12 +6111,19 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const started = atInstanceRoot ? undefined : startAccessor(prop);
 			if (started !== undefined) {
 				if (typeof started.set !== "function") return false;
+				// A write at the node's real path, as a write by direct path makes it.
+				const holder = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+				if (holder !== null) assertOwnedWrite(holder, prop);
 				mayWriteSetter(prop, value);
 				runSetter(started.set, receiver, value);
 				return true;
 			}
 			const accessor = real === undefined || atInstanceRoot ? null : (viewAccessor(real, prop) ?? nodeHolds(prop));
 			if (accessor !== null && typeof accessor.set === "function") {
+				// A write at the node's real path, as a write by direct path makes it: a reference stored at another path reaches
+				// this setter, and the rules on its own path hold.
+				const holder = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+				if (holder !== null) assertOwnedWrite(holder, prop);
 				mayWriteSetter(prop, value);
 				runViewAccessor(accessor, accessor.set, receiver, [value]);
 				return true;
@@ -7205,6 +7262,9 @@ export function RunLayer(Base) {
 					runsNoModuleCode,
 					runsForHander,
 					shared: runShared,
+					isRunViewReceiver,
+					privateCallReceiverOf,
+					privateCallResult,
 					takeRunWrite,
 					snapshotPrototype,
 					runningRecord,
@@ -7255,6 +7315,7 @@ export function RunLayer(Base) {
 					runtime_unwrapClassInstance = methods.uw.runtime_unwrapClassInstance;
 					isHostRead = methods.is.hostRead;
 					originalAccessor = methods.nodes.originalAccessor;
+					reportsWritable = methods.nodes.reportsWritable;
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
 					holdsDataKind = methods.holds.dataKind;

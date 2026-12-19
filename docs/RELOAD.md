@@ -308,7 +308,21 @@ On next access:     api.math.add    ← materializes fresh, returns fn_v2
 
 If a lazy namespace **has already been materialized** when reload runs, the `___resetLazy` path still applies - the wrapper is reset, children are cleared, and the next access loads fresh content. The previously-materialized function objects are eligible for garbage collection once no other references hold them.
 
-**Runtime writes are kept in both modes.** What code wrote onto a module's nodes at runtime (`api.math.extra = 1`, `self.math.cache = {}`, a value written over one of the module's own members) is there after the reload in eager and lazy mode alike. Eager mode keeps it on the nodes it reuses. Lazy mode records it on the node it resets and writes it back when that node loads again, so it is there from the first access on, next to the freshly loaded members. A write made through a lazy node that had not loaded yet is made before the reload, as eager mode would have made it. A reference held to one of the old child nodes may still stop following the path, as described above; re-read it from the api.
+**Runtime writes are kept in both modes.** What code wrote onto a module's nodes at runtime (`api.math.extra = 1`, `self.math.cache = {}`, a value written over one of the module's own members) is there after the reload in eager and lazy mode alike. Eager mode keeps it on the nodes it reuses. Lazy mode records it on the node it resets and writes it back when that node loads again, so it is there from the first access on, next to the freshly loaded members. A write made through a lazy node that had not loaded yet is made before the reload, as eager mode would have made it. When the reloaded node closes (frozen, sealed) before that load ends, the write can no longer be made on it: it is not made, and a `WARNING_LAZY_WRITE_REFUSED` warning names it. A reference held to one of the old child nodes may still stop following the path, as described above; re-read it from the api. A write made on the new node after the reload, below an object a queued write put in place, is made again on that object once the load ends, and a refusal there (a frozen object, a setter that throws, a Proxy answering false) is reported with `WARNING_LAZY_WRITE_REFUSED` naming the object's path. A write made again on the new node that throws (a getter or a Proxy trap of the caller's object on the way to it, or its setter) is reported the same way and the writes after it still go on. If the hand-over to the new node itself fails after the load ended (for example a Proxy of the new file that throws when the hand-over reads its members), the load still ends and `WARNING_LAZY_REPOINT_FAILED` is reported with the error as its cause; the old reference then keeps following the node at its path.
+
+A value written below the reloaded folder — one written before the reload or after it, and a reference held to it from before the reload — reads correctly only once the folder is awaited (`await api.d1.d2; await api.d1.d2.d3;`). Awaiting a call under the folder, or `await api.slothlet.api.leaves("d1.d2")`, does the same. Before that the folder is un-materialized, and a read of the written value answers a function instead of the value the write kept (`inner[0]` is a function, `inner.length` is 0):
+
+```javascript
+await api.d1.d2.leaf.f();
+await api.d1.d2.d3.deep.f();
+api.d1.d2.d3.w3 = { q: () => "q", inner: ["a"] };
+const inner = api.d1.d2.d3.w3.inner;
+await api.slothlet.api.reload("d1.d2");
+inner[0]; // a function, not "a" — the folder has not been awaited yet
+await api.d1.d2;
+await api.d1.d2.d3;
+inner[0]; // "a"
+```
 
 **Root-level files are always eager even in lazy mode.** A `math.mjs` in the root `base` (not inside a subdirectory) is loaded eagerly and follows the eager reload path (`___setImpl`) even when `mode: "lazy"` is configured. Only subdirectory wrappers use the lazy reset path.
 

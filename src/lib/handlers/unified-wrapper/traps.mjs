@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T18:03:27-08:00 (1797127407)
+ *	@Last modified time: 2026-12-18T06:58:59-08:00 (1797605939)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,6 +112,7 @@ let reservedKeysOwn,
 	trustedRootOwn,
 	registerLeafFile,
 	hasOwn,
+	reportWalkActive,
 	FRAMEWORK_WRITES,
 	SELF_VIEW_NODES,
 	isUnchangingDefinition,
@@ -218,6 +219,9 @@ let reservedKeysOwn,
 	inspectShown,
 	inspectReceiver,
 	ownHookShown,
+	isRunViewReceiver,
+	privateCallReceiverOf,
+	privateCallResult,
 	defineProxyInspect,
 	UnifiedWrapper,
 	isClassInstance,
@@ -1625,6 +1629,7 @@ export function TrapsLayer(Base) {
 					NO_NODE_PRIMITIVE = methods.nodes.NO_NODE_PRIMITIVE;
 					NODE_TARGETS = methods.nodes.NODE_TARGETS;
 					nodeRefOf = methods.node.refOf;
+					reportWalkActive = methods.node.reportWalkActive;
 					nodesShared = methods.nodes.nodesShared;
 					nodeInCycle = methods.node.inCycle;
 					followModuleObject = methods.nodes.followModuleObject;
@@ -1687,6 +1692,9 @@ export function TrapsLayer(Base) {
 					selfIsMethodNode = methods.self.isMethodNode;
 					selfModuleReader = methods.self.moduleReader;
 					unwrapSelfView = methods.views.unwrapSelfView;
+					isRunViewReceiver = methods.run.isRunViewReceiver;
+					privateCallReceiverOf = methods.run.privateCallReceiverOf;
+					privateCallResult = methods.run.privateCallResult;
 					SELF_INSTANCE_NODES = methods.views.SELF_INSTANCE_NODES;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
 					SERIALIZERS = methods.views.SERIALIZERS;
@@ -2199,9 +2207,17 @@ export function TrapsLayer(Base) {
 									receiver !== null &&
 									(typeof receiver === "object" || typeof receiver === "function") &&
 									resolveWrapper(unwrapSelfView(receiver)) === wrapper;
-								return standsForNode
-									? ownHookShown(wrapper, own, inspectReceiver(wrapper, receiver), args)
-									: Reflect.apply(own, receiver, args);
+								if (!standsForNode) return Reflect.apply(own, receiver, args);
+								// Through one of a run's views the hook takes the receiver a method called on that view takes (see callOnRunView): the
+								// view, so what the hook writes stays in the run (#1395), or the instance for a class that declares `#private` fields.
+								if (isRunViewReceiver(receiver)) {
+									const instance = privateCallReceiverOf(receiver);
+									if (instance === null) return ownHookShown(wrapper, own, inspectReceiver(wrapper, receiver), args);
+									return privateCallResult(ownHookShown(wrapper, own, instance, args), instance, receiver);
+								}
+								// Any other view of the node, a module's `self` among them, is a Proxy the engine's brand checks refuse (a private
+								// field, a URL, a Headers): the hook runs on the value it fronts (#1535).
+								return ownHookShown(wrapper, own, inspectReceiver(wrapper, unwrapSelfView(receiver)), args);
 							};
 						}
 					}
@@ -2404,7 +2420,12 @@ export function TrapsLayer(Base) {
 						return undefined;
 					}
 
-					if (wrapperInternal.mode === "lazy" && !wrapperInternal.state.materialized && !wrapperInternal.state.inFlight) {
+					if (
+						wrapperInternal.mode === "lazy" &&
+						!wrapperInternal.state.materialized &&
+						!wrapperInternal.state.inFlight &&
+						!reportWalkActive(wrapper.____slothlet)
+					) {
 						ownThen(wrapper.___materialize(), undefined, () => {});
 					}
 
@@ -2476,13 +2497,15 @@ export function TrapsLayer(Base) {
 							enforceReadGate(wrapper, prop, cachedValue, kept, access);
 							return cachedValue;
 						}
-						// If cached is a wrapper (proxy) in lazy mode that needs materialization, trigger it
+						// If cached is a wrapper (proxy) in lazy mode that needs materialization, trigger it — never inside a
+						// `slothlet.node()` path resolution: its reads start no load (#1533).
 						if (_cachedWrapper) {
 							const cachedWrapper = _cachedWrapper;
 							if (
 								cachedWrapper.____slothletInternal.mode === "lazy" &&
 								!cachedWrapper.____slothletInternal.state.materialized &&
-								!cachedWrapper.____slothletInternal.state.inFlight
+								!cachedWrapper.____slothletInternal.state.inFlight &&
+								!reportWalkActive(cachedWrapper.____slothlet)
 							) {
 								// Fire-and-forget — rejection suppressed to avoid unhandled-rejection event.
 								/* v8 ignore next */
@@ -2562,14 +2585,16 @@ export function TrapsLayer(Base) {
 								receiverIsForeign(wrapper, ____receiver) && cachedDesc2 !== undefined && typeof cachedDesc2.get === "function"
 									? FunctionMethods.call(cachedDesc2.get, ____receiver)
 									: wrapper[prop];
-							// If cached is a wrapper (proxy) in lazy mode that needs materialization, trigger it
+							// If cached is a wrapper (proxy) in lazy mode that needs materialization, trigger it — never inside a
+							// `slothlet.node()` path resolution: its reads start no load (#1533).
 							const _cachedWrapper4 = resolveWrapper(cached);
 							if (_cachedWrapper4) {
 								const cachedWrapper = _cachedWrapper4;
 								if (
 									cachedWrapper.____slothletInternal.mode === "lazy" &&
 									!cachedWrapper.____slothletInternal.state.materialized &&
-									!cachedWrapper.____slothletInternal.state.inFlight
+									!cachedWrapper.____slothletInternal.state.inFlight &&
+									!reportWalkActive(cachedWrapper.____slothlet)
 								) {
 									ownThen(cachedWrapper.___materialize(), undefined, () => {});
 								}
@@ -2605,9 +2630,10 @@ export function TrapsLayer(Base) {
 						// Trigger materialization if not started yet
 						// This ensures lazy wrappers start loading when their properties are accessed.
 						// Tests always reach this block via inFlight=true; the !inFlight sub-condition is
-						// never simultaneously true here, so ___materialize() is never called from this path.
+						// only reachable inside a `slothlet.node()` path resolution, whose reads start no
+						// load (#1533), so ___materialize() is never called from this path.
 						/* v8 ignore if */
-						if (!wrapperInternal.state.materialized && !wrapperInternal.state.inFlight) {
+						if (!wrapperInternal.state.materialized && !wrapperInternal.state.inFlight && !reportWalkActive(wrapper.____slothlet)) {
 							ownThen(wrapper.___materialize(), undefined, () => {});
 						}
 
@@ -4745,6 +4771,12 @@ export function TrapsLayer(Base) {
 					) {
 						return false;
 					}
+					// The member the wrapper holds as an accessor answers its getter when read, and the read is made
+					// with the caller's access (see `runAccessor`): a delete the write rules allow can still be refused
+					// by the accessor's own gate. It is resolved before anything is removed, so a refused delete leaves
+					// the member in place (#1391).
+					const isOwnMember = !isInternal && hasOwn(wrapper, prop);
+					const childWrapper = isOwnMember ? wrapper[prop] : undefined;
 					// A node built from a copy of a module's own object deletes the member from that object too, as deleting it
 					// from the object does (#746); a member the object holds non-configurably stays, and so does the node's.
 					// The framework's own removals (a mount taken off the node) change only the node.
@@ -4778,9 +4810,7 @@ export function TrapsLayer(Base) {
 						? undefined
 						: SetMethods.delete(wrapper.____slothletInternal.userAssignedKeys, prop);
 					if (wrapper.____slothletInternal.readOnlyKeys) SetMethods.delete(wrapper.____slothletInternal.readOnlyKeys, prop);
-					const isOwnMember = !isInternal && hasOwn(wrapper, prop);
 					if (isOwnMember) {
-						const childWrapper = wrapper[prop];
 						const childWrapperRaw = resolveWrapper(childWrapper);
 						// An array's element wrapper is only a cache of the element (#602): an array method deleting
 						// an index (`pop`, `shift`, `splice`) may have moved that element to another index, so the
@@ -5232,7 +5262,7 @@ export function TrapsLayer(Base) {
 						return filterList(keys, (key) => !runTreeHides(wrapper, key) || isFixedOnTarget(target, key));
 					},
 					// What a module's write stores is owned by the module owning the member, or by the writer for one it creates.
-					set: placingTrap(wrapper, setTrap, (args) => args[2]),
+					set: placingTrap(wrapper, setTrap, (args) => args[2], "set"),
 					// A callable `then` is refused here, as in the set trap. A callable node's target is a bare function shell
 					// while its members live on the wrapper, so a definition lands on the wrapper, where reads find
 					// it; the shell takes it too only when the proxy invariants bind it there (a non-configurable
@@ -5475,10 +5505,11 @@ export function TrapsLayer(Base) {
 							if (heldNode !== null || definedBeforeLoad()) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
 							return true;
 						},
-						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE)
+						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE),
+						"define"
 					),
 					// A member a module created at runtime is no one's once deleted.
-					deleteProperty: placingTrap(wrapper, deletePropertyTrap, null),
+					deleteProperty: placingTrap(wrapper, deletePropertyTrap, null, "delete"),
 					// Array-targeted wrappers expose Array.prototype so array methods and `instanceof Array`
 					// resolve. Generalized beyond arrays for a wrap-on-set/add() GRAFTED subtree (#340,
 					// gated on `deferChildAdopt` — the same flag that marks that whole subtree), AND for any

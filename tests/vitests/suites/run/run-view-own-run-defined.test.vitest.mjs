@@ -167,60 +167,65 @@ function settled(log, who) {
 	return { asks: asks.every((entry) => entry[2] === who) };
 }
 
-describe.each(CONFIGS)("a definition through a nested view asks a module's Proxy as the view's run ($mode, $runtime)", ({ mode, runtime }) => {
-	const opened = [];
+describe.each(CONFIGS)(
+	"a definition through a nested view asks a module's Proxy as the view's run ($mode, $runtime)",
+	({ mode, runtime }) => {
+		const opened = [];
 
-	afterEach(async () => {
-		delete globalThis.capB;
-		delete globalThis.r4log;
-		for (const api of opened.splice(0)) await api.slothlet.shutdown();
-	});
+		afterEach(async () => {
+			delete globalThis.capB;
+			delete globalThis.r4log;
+			for (const api of opened.splice(0)) await api.slothlet.shutdown();
+		});
 
-	/**
-	 * The slothlet runs.
-	 * @param {string[]} names - The runs' contexts.
-	 * @returns {Promise<object>} The env for {@link drive}.
-	 */
-	async function slothletEnv(names) {
-		const api = await slothlet({ base: BASE, mode, runtime, silent: true });
-		opened.push(api);
-		await api.data.readX?.();
-		return {
-			host: api,
-			open: (index, tree, fn) =>
-				api.slothlet.context.run.self({ who: names[index] }, async (view) => {
-					if (tree) await api.slothlet.api.add(`extra1277d${names[index]}`, EXTRA, { id: `extra1277d${names[index]}` });
-					return fn(view);
-				})
-		};
+		/**
+		 * The slothlet runs.
+		 * @param {string[]} names - The runs' contexts.
+		 * @returns {Promise<object>} The env for {@link drive}.
+		 */
+		async function slothletEnv(names) {
+			const api = await slothlet({ base: BASE, mode, runtime, silent: true });
+			opened.push(api);
+			await api.data.readX?.();
+			return {
+				host: api,
+				open: (index, tree, fn) =>
+					api.slothlet.context.run.self({ who: names[index] }, async (view) => {
+						if (tree) await api.slothlet.api.add(`extra1277d${names[index]}`, EXTRA, { id: `extra1277d${names[index]}` });
+						return fn(view);
+					})
+			};
+		}
+
+		/**
+		 * Run `body` on the twin and on slothlet, and expect the same answer.
+		 * @param {boolean[]} trees - Which runs have a tree of their own.
+		 * @param {function(object[], object): Promise<*>} body - The row.
+		 * @returns {Promise<void>}
+		 */
+		async function same(trees, body) {
+			globalThis.r4log = [];
+			const expected = await drive(twinEnv(NAMES), trees, body);
+			globalThis.r4log = [];
+			const actual = await drive(await slothletEnv(NAMES), trees, body);
+			expect(actual).toEqual(expected);
+		}
+
+		describe.each([2, 3].flatMap((depth) => treeCombos(depth)))("$depth runs, $name", ({ trees, depth }) => {
+			const vias = Array.from({ length: depth }, (_unused, index) => index);
+
+			it.each(vias)(
+				"a define, a { writable: true } and a { configurable: false } through the view of run %i ask the Proxy as that run",
+				(via) =>
+					same(trees, async (views) => {
+						globalThis.r4log = [];
+						const data = views[via].data;
+						Reflect.defineProperty(data.trapped, "d", { value: 1, configurable: true });
+						Reflect.defineProperty(data.trapped, "d", { writable: true });
+						Reflect.defineProperty(data.trapped, "d", { configurable: false });
+						return settled(globalThis.r4log, NAMES[via]).asks;
+					})
+			);
+		});
 	}
-
-	/**
-	 * Run `body` on the twin and on slothlet, and expect the same answer.
-	 * @param {boolean[]} trees - Which runs have a tree of their own.
-	 * @param {function(object[], object): Promise<*>} body - The row.
-	 * @returns {Promise<void>}
-	 */
-	async function same(trees, body) {
-		globalThis.r4log = [];
-		const expected = await drive(twinEnv(NAMES), trees, body);
-		globalThis.r4log = [];
-		const actual = await drive(await slothletEnv(NAMES), trees, body);
-		expect(actual).toEqual(expected);
-	}
-
-	describe.each([2, 3].flatMap((depth) => treeCombos(depth)))("$depth runs, $name", ({ trees, depth }) => {
-		const vias = Array.from({ length: depth }, (_unused, index) => index);
-
-		it.each(vias)("a define, a { writable: true } and a { configurable: false } through the view of run %i ask the Proxy as that run", (via) =>
-			same(trees, async (views) => {
-				globalThis.r4log = [];
-				const data = views[via].data;
-				Reflect.defineProperty(data.trapped, "d", { value: 1, configurable: true });
-				Reflect.defineProperty(data.trapped, "d", { writable: true });
-				Reflect.defineProperty(data.trapped, "d", { configurable: false });
-				return settled(globalThis.r4log, NAMES[via]).asks;
-			})
-		);
-	});
-});
+);

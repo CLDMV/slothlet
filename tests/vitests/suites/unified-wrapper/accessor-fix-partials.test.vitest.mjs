@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/unified-wrapper/accessor-fix-partials.test.vitest.mjs
- *	@Date: 2026-12-14T03:00:00-08:00 (1797246000)
+ *	@Date: 2026-12-14T02:17:16-08:00 (1797243436)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T03:00:00-08:00 (1797246000)
+ *	@Last modified time: 2026-12-18T19:18:02-08:00 (1797650282)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -236,116 +236,119 @@ const routes = ["api", "self", "run", "nested", "partial"];
 // definition that fixes it leaves unwritable on the host (#1459).
 const membersFor = (route) => (route === "run" || route === "nested" ? ["ax", "d", "v", "n"] : ["ax", "v", "n"]);
 
-describe.each(configs)("a partial definition and a fixing definition take as on the plain object ($mode, $runtime)", ({ mode, runtime }) => {
-	let api;
+describe.each(configs)(
+	"a partial definition and a fixing definition take as on the plain object ($mode, $runtime)",
+	({ mode, runtime }) => {
+		let api;
 
-	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
-	});
-
-	/**
-	 * Run the steps through one route.
-	 * @param {string} route - The route.
-	 * @param {string} key - The member.
-	 * @param {string} definition - The definition's name.
-	 * @returns {Promise<object>} The answers.
-	 */
-	async function through(route, key, definition) {
-		api = await slothlet({ base: BASE, mode, runtime, silent: true });
-		// `v` is the accessor a class instance inherits from its prototype; the other members are the object's own.
-		const at = async (root) => (key === "v" ? (await root.config).inst : await root.config);
-		const parts = key === "v" ? ["config", "inst"] : ["config"];
-		if (route === "api") return JSON.parse(JSON.stringify(runSteps(await at(api), key, definition)));
-		if (route === "self") return JSON.parse(JSON.stringify(await api.ops.steps(parts, key, definition)));
-		if (route === "run") {
-			const answers = await api.slothlet.context.run.self({}, async (view) => runSteps(await at(view), key, definition));
-			return JSON.parse(JSON.stringify(answers));
-		}
-		if (route === "nested") {
-			const answers = await api.slothlet.context.run.self({}, (outer) =>
-				api.slothlet.context.run.self({}, async (view) => (await outer.config, runSteps(await at(view), key, definition)))
-			);
-			return JSON.parse(JSON.stringify(answers));
-		}
-		const answers = await api.slothlet.context.scope({
-			context: {},
-			isolation: "partial",
-			self: true,
-			fn: async (view) => runSteps(await at(view), key, definition)
+		afterEach(async () => {
+			if (api?.shutdown) await api.shutdown();
+			api = null;
 		});
-		return JSON.parse(JSON.stringify(answers));
-	}
 
-	describe.each(routes)("through %s", (route) => {
-		describe.each(membersFor(route))("member %s", (key) => {
-			for (const definition of Object.keys(DEFINITIONS)) {
-				it(`${definition} answers as the plain object's does`, async () => {
-					const plain = config();
-					const twin = JSON.parse(JSON.stringify(runSteps(key === "v" ? plain.inst : plain, key, definition)));
-					expect(await through(route, key, definition)).toEqual(twin);
-				});
+		/**
+		 * Run the steps through one route.
+		 * @param {string} route - The route.
+		 * @param {string} key - The member.
+		 * @param {string} definition - The definition's name.
+		 * @returns {Promise<object>} The answers.
+		 */
+		async function through(route, key, definition) {
+			api = await slothlet({ base: BASE, mode, runtime, silent: true });
+			// `v` is the accessor a class instance inherits from its prototype; the other members are the object's own.
+			const at = async (root) => (key === "v" ? (await root.config).inst : await root.config);
+			const parts = key === "v" ? ["config", "inst"] : ["config"];
+			if (route === "api") return JSON.parse(JSON.stringify(runSteps(await at(api), key, definition)));
+			if (route === "self") return JSON.parse(JSON.stringify(await api.ops.steps(parts, key, definition)));
+			if (route === "run") {
+				const answers = await api.slothlet.context.run.self({}, async (view) => runSteps(await at(view), key, definition));
+				return JSON.parse(JSON.stringify(answers));
 			}
-		});
-	});
-	// A member the run created takes a later partial definition as the plain object takes it: it is the member the run holds, not a new one.
-	describe.each(["list", "fn", "inst", "config"])("a member created on %s", (shape) => {
-		describe.each([
-			["api", 0],
-			["self", 0],
-			["run", 1],
-			["nested", 2],
-			["nested three deep", 3]
-		])("through %s", (route, depth) => {
-			it("takes the later definitions as the plain object does", async () => {
-				api = await slothlet({ base: BASE, mode, runtime, silent: true });
-				const parts = shape === "config" ? ["config"] : ["config", shape];
-				const twin = JSON.parse(JSON.stringify(runCreated(shape === "config" ? config() : config()[shape])));
-				const at = async (root) => {
-					let node = root;
-					for (const part of parts) node = await node[part];
-					return node;
-				};
-				// A run opened inside the run before it, `levels` deep; the steps run through the innermost one's view.
-				const open = (levels) =>
-					api.slothlet.context.run.self({}, async (view) => (levels === 1 ? runCreated(await at(view)) : open(levels - 1)));
-				let answers;
-				if (route === "api") answers = runCreated(await at(api));
-				else if (route === "self") answers = await api.ops.created(parts);
-				else answers = await open(depth);
-				expect(JSON.parse(JSON.stringify(answers))).toEqual(twin);
+			if (route === "nested") {
+				const answers = await api.slothlet.context.run.self({}, (outer) =>
+					api.slothlet.context.run.self({}, async (view) => (await outer.config, runSteps(await at(view), key, definition)))
+				);
+				return JSON.parse(JSON.stringify(answers));
+			}
+			const answers = await api.slothlet.context.scope({
+				context: {},
+				isolation: "partial",
+				self: true,
+				fn: async (view) => runSteps(await at(view), key, definition)
+			});
+			return JSON.parse(JSON.stringify(answers));
+		}
+
+		describe.each(routes)("through %s", (route) => {
+			describe.each(membersFor(route))("member %s", (key) => {
+				for (const definition of Object.keys(DEFINITIONS)) {
+					it(`${definition} answers as the plain object's does`, async () => {
+						const plain = config();
+						const twin = JSON.parse(JSON.stringify(runSteps(key === "v" ? plain.inst : plain, key, definition)));
+						expect(await through(route, key, definition)).toEqual(twin);
+					});
+				}
 			});
 		});
-	});
-	// A later definition of a member the run fixed, and a partial one of an accessor on an array, take as the plain object takes them.
-	describe.each([
-		["a fixed member the run created", "fixed", ["obj", "fn", "inst"], runFixedLater],
-		["an accessor on an array", "array", ["list"], runArrayAccessor]
-	])("%s", (_name, which, shapes, steps) => {
-		describe.each(shapes)("on %s", (shape) => {
+		// A member the run created takes a later partial definition as the plain object takes it: it is the member the run holds, not a new one.
+		describe.each(["list", "fn", "inst", "config"])("a member created on %s", (shape) => {
 			describe.each([
+				["api", 0],
+				["self", 0],
 				["run", 1],
 				["nested", 2],
-				["nested three deep", 3],
-				["self", -1]
+				["nested three deep", 3]
 			])("through %s", (route, depth) => {
 				it("takes the later definitions as the plain object does", async () => {
 					api = await slothlet({ base: BASE, mode, runtime, silent: true });
-					const plain = config();
-					const parts = shape === "obj" ? ["config"] : ["config", shape === "fn" ? "fn" : shape];
-					const twin = JSON.parse(JSON.stringify(steps(shape === "obj" ? plain : plain[shape])));
+					const parts = shape === "config" ? ["config"] : ["config", shape];
+					const twin = JSON.parse(JSON.stringify(runCreated(shape === "config" ? config() : config()[shape])));
 					const at = async (root) => {
 						let node = root;
 						for (const part of parts) node = await node[part];
 						return node;
 					};
+					// A run opened inside the run before it, `levels` deep; the steps run through the innermost one's view.
 					const open = (levels) =>
-						api.slothlet.context.run.self({}, async (view) => (levels === 1 ? steps(await at(view)) : open(levels - 1)));
-					const answers =
-						route === "self" ? await api.slothlet.context.run.self({}, () => api.ops.later(which, parts)) : await open(depth);
+						api.slothlet.context.run.self({}, async (view) => (levels === 1 ? runCreated(await at(view)) : open(levels - 1)));
+					let answers;
+					if (route === "api") answers = runCreated(await at(api));
+					else if (route === "self") answers = await api.ops.created(parts);
+					else answers = await open(depth);
 					expect(JSON.parse(JSON.stringify(answers))).toEqual(twin);
 				});
 			});
 		});
-	});
-});
+		// A later definition of a member the run fixed, and a partial one of an accessor on an array, take as the plain object takes them.
+		describe.each([
+			["a fixed member the run created", "fixed", ["obj", "fn", "inst"], runFixedLater],
+			["an accessor on an array", "array", ["list"], runArrayAccessor]
+		])("%s", (_name, which, shapes, steps) => {
+			describe.each(shapes)("on %s", (shape) => {
+				describe.each([
+					["run", 1],
+					["nested", 2],
+					["nested three deep", 3],
+					["self", -1]
+				])("through %s", (route, depth) => {
+					it("takes the later definitions as the plain object does", async () => {
+						api = await slothlet({ base: BASE, mode, runtime, silent: true });
+						const plain = config();
+						const parts = shape === "obj" ? ["config"] : ["config", shape === "fn" ? "fn" : shape];
+						const twin = JSON.parse(JSON.stringify(steps(shape === "obj" ? plain : plain[shape])));
+						const at = async (root) => {
+							let node = root;
+							for (const part of parts) node = await node[part];
+							return node;
+						};
+						const open = (levels) =>
+							api.slothlet.context.run.self({}, async (view) => (levels === 1 ? steps(await at(view)) : open(levels - 1)));
+						const answers =
+							route === "self" ? await api.slothlet.context.run.self({}, () => api.ops.later(which, parts)) : await open(depth);
+						expect(JSON.parse(JSON.stringify(answers))).toEqual(twin);
+					});
+				});
+			});
+		});
+	}
+);
