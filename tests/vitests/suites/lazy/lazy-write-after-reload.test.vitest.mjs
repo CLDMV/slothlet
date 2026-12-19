@@ -213,7 +213,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 			await held.deep.w;
 			// The change queued on the node still loading replayed on it, and is seen through both.
 			expect(api.mnt.r.deep.w.queued).toBe(7);
-			// The successor loaded from its file and kept the file's members beside the carried write: it is no plain object put there.
+			// The successor loaded from its file and kept the file's members beside the queued change: it is no plain object put there.
 			expect(typeof api.mnt.r.deep.w.v).toBe("function");
 			expect(await api.mnt.r.deep.w.v()).toBe("v2");
 			expect(Object.keys(api.mnt.r.deep.w)).toEqual(expect.arrayContaining(["v", "queued"]));
