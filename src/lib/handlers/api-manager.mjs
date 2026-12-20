@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:44:14-08:00 (1797738254)
+ *	@Last modified time: 2026-12-19T20:45:23-08:00 (1797741923)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5697,6 +5697,23 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * The module whose node stands at `apiPath` in place of the one there before it: the last add that put a node of its
+	 * own there (see {@link ApiManager#replacedNodeAt}), or null while the node the first add made stands (the base node,
+	 * with any merging adds in it). A write code makes on the node is that module's node's, and goes with it when the
+	 * module is removed (#1446).
+	 * @param {string} apiPath - The path.
+	 * @returns {string|null} The module's ID, or null.
+	 * @private
+	 */
+	_replacingModuleAt(apiPath) {
+		const entries = this.slothlet.handlers.ownership.getPathHistory(apiPath);
+		if (entries.length < 2) return null;
+		const history = this.#inAddOrder(entries);
+		const floor = this.#layerFloor(history, apiPath);
+		return floor > 0 ? history[floor].moduleID : null;
+	}
+
+	/**
 	 * Whether a module's add put a node of its own at `apiPath` in place of the one standing there, rather than merging into
 	 * it: an add placed under `replace` (a forced add included), or a `merge-replace` add that brought a function onto a
 	 * node with one (see {@link ApiManager#noteBrought}).
@@ -5831,10 +5848,10 @@ export class ApiManager extends ComponentBase {
 		// every plain or user-assigned value counts).
 		const customKeys = setFrom(Objects.keys(this._collectCustomProperties(live, {})));
 		// What code wrote on a node the removed module's node stood on: it goes with that module's node.
-		const restoredFrom = liveInternal.restoredFrom ?? null;
+		const writtenOn = liveInternal.writtenOn ?? null;
 		const dropped = new Set();
-		if (restoredFrom !== null && context.moduleID != null) {
-			for (const ofEntry of mapEntries(restoredFrom)) if (ofEntry[1] === context.moduleID) SetMethods.add(dropped, ofEntry[0]);
+		if (writtenOn !== null && context.moduleID != null) {
+			for (const ofEntry of mapEntries(writtenOn)) if (ofEntry[1] === context.moduleID) SetMethods.add(dropped, ofEntry[0]);
 		}
 		// The node the path falls back to, when it is not the live one: its file, folder and mode are the node's again.
 		const floorNode = history.length > 0 ? entryNode(history[floor]) : null;
@@ -5954,6 +5971,7 @@ export class ApiManager extends ComponentBase {
 			const childPath = `${apiPath}.${key}`;
 			if (SetMethods.has(context.removedPaths, childPath) && !ownership.getCurrentOwner(childPath)) continue;
 			listPush(layout, [key, descriptor]);
+			listPush(keptCustom, key);
 		}
 		frameworkWrite(live, () => {
 			for (let ofIndex = 0, ofList = childKeys(live); ofIndex < ofList.length; ofIndex++) {
@@ -5974,11 +5992,11 @@ export class ApiManager extends ComponentBase {
 			if (liveInternal.runtimeKeys != null) SetMethods.delete(liveInternal.runtimeKeys, key);
 			if (liveInternal.runtimeBuilt != null) MapMethods.delete(liveInternal.runtimeBuilt, key);
 			if (liveInternal.readOnlyKeys != null) SetMethods.delete(liveInternal.readOnlyKeys, key);
-			if (liveInternal.restoredFrom != null) MapMethods.delete(liveInternal.restoredFrom, key);
+			if (liveInternal.writtenOn != null) MapMethods.delete(liveInternal.writtenOn, key);
 		};
 		for (let index = 0, keys = setToArray(dropped); index < keys.length; index++)
 			if (!Objects.hasOwn(live, keys[index])) forget(keys[index]);
-		// A member the live node keeps by hand keeps the attributes it had.
+		// A member the live node keeps (one set by hand, or one code changed there) keeps the attributes it had.
 		for (let index = 0; index < keptCustom.length; index++) {
 			if (SetMethods.has(liveReadOnly, keptCustom[index])) SetMethods.add((liveInternal.readOnlyKeys ??= new Set()), keptCustom[index]);
 		}
@@ -5997,7 +6015,7 @@ export class ApiManager extends ComponentBase {
 			}
 			if (sourceInternal.readOnlyKeys != null && SetMethods.has(sourceInternal.readOnlyKeys, key))
 				SetMethods.add((liveInternal.readOnlyKeys ??= new Set()), key);
-			if (sourceInternal.moduleID != null) MapMethods.set((liveInternal.restoredFrom ??= new Map()), key, sourceInternal.moduleID);
+			if (sourceInternal.moduleID != null) MapMethods.set((liveInternal.writtenOn ??= new Map()), key, sourceInternal.moduleID);
 		}
 		// A member code deleted on the node that comes back stays deleted, noted as it was there.
 		if (standing !== null && standing === floorNode) {
