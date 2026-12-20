@@ -285,6 +285,7 @@ let reservedKeysOwn,
 	prototypeForHolder,
 	behindMemberView,
 	emitterOwnPrototype,
+	listenerTableAnswer,
 	readsEngineProto,
 	instanceClassNode,
 	UNLOADED_HAS_INSTANCE,
@@ -1892,6 +1893,7 @@ export function TrapsLayer(Base) {
 					builtinBehind = methods.views.builtinBehind;
 					capturedReader = methods.captured.reader;
 					emitterOwnPrototype = methods.views.emitterOwnPrototype;
+					listenerTableAnswer = methods.views.listenerTableAnswer;
 					functionOf = methods.function.of;
 					readsEngineProto = methods.views.readsEngineProto;
 					selfIsMethodNode = methods.self.isMethodNode;
@@ -5744,12 +5746,24 @@ export function TrapsLayer(Base) {
 					// held to the rules at that node's path and each member's name, as the node's own members are.
 					const path = wrapper.____slothletInternal.apiPath;
 					const dot = typeof path === "string" ? StringMethods.lastIndexOf(path, ".") : -1;
-					if (dot < 0 || (typeof path === "string" ? StringMethods.slice(path, dot + 1) : listCopy(path, dot + 1)) !== "toJSON") {
-						if (!anyRunOpen()) return applyTrap(target, thisArg, args);
+					const name = dot < 0 ? null : typeof path === "string" ? StringMethods.slice(path, dot + 1) : listCopy(path, dot + 1);
+					// An emitter's own listener-table readers, a node of their own, hand the table as a read of it through a member
+					// view does (#700, #1761): each listener another module registered is held to the rules as a call of its node.
+					const impl = wrapper.____slothletInternal.impl;
+					const listenerTable =
+						(name === "listeners" || name === "rawListeners") &&
+						!!EventEmitter &&
+						(impl === EventEmitter.prototype.listeners || impl === EventEmitter.prototype.rawListeners);
+					if (name !== "toJSON") {
+						if (!anyRunOpen()) {
+							const answered = applyTrap(target, thisArg, args);
+							return listenerTable ? listenerTableAnswer(wrapper.____slothlet, answered) : answered;
+						}
 						// While a run is open, the file's exports are saved before its code runs outside every run, and what the
 						// call hands back as itself is saved before the caller has it (see helpers/run-snapshot).
 						wrapper.___checkpointFile();
-						const result = applyTrap(target, thisArg, args);
+						let result = applyTrap(target, thisArg, args);
+						if (listenerTable) result = listenerTableAnswer(wrapper.____slothlet, result);
 						if (result !== null && typeof result === "object") {
 							// What an async call settles with is saved before the caller has it, as what a call returns is.
 							if (util.types.isPromise(result)) return checkpointSettled(wrapper.____slothlet, result);
