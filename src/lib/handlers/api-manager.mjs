@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T01:31:20-08:00 (1797759080)
+ *	@Last modified time: 2026-12-20T08:39:10-08:00 (1797784750)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4818,11 +4818,27 @@ export class ApiManager extends ComponentBase {
 								const k = ofList[ofIndex];
 								if (k !== lastPart) hoisted[k] = apiToMerge[k];
 							}
-							// Spread the duplicate namespace's own keys (the wrapper's child cache or plain keys)
+							// Spread the duplicate namespace's own keys (the wrapper's child cache or plain keys). A module's accessor is
+							// carried as the accessor it is, never run and kept as what it answered, as a fresh import runs no getter
+							// (#1469).
 							for (let ofIndex = 0, ofList = dupChildKeys; ofIndex < ofList.length; ofIndex++) {
 								const k = ofList[ofIndex];
 								// isDirectChild is true only when dupWrapper exists (its apiPath matched), so the dupValue[k] arm is unreachable.
-								hoisted[k] = dupWrapper ? dupWrapper[k] : /* v8 ignore next */ dupValue[k];
+								/* v8 ignore next */
+								if (!dupWrapper) {
+									hoisted[k] = dupValue[k];
+									continue;
+								}
+								const held = Reflect.getOwnPropertyDescriptor(dupWrapper, k);
+								if (held !== undefined && !("value" in held)) {
+									const own =
+										dupImpl !== null && (typeof dupImpl === "object" || typeof dupImpl === "function")
+											? Reflect.getOwnPropertyDescriptor(dupImpl, k)
+											: undefined;
+									if (own !== undefined && !("value" in own)) Reflect.defineProperty(hoisted, k, own);
+									continue;
+								}
+								hoisted[k] = dupWrapper[k];
 							}
 							apiToMerge = hoisted;
 						}
