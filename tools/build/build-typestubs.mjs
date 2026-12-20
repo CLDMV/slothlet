@@ -52,6 +52,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeTypesExports } from "./build-subpackages.mjs";
+import { checkDeclarationTrees, stampDeclarationTrees } from "./declaration-headers.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.dirname(path.dirname(__dirname));
@@ -228,7 +229,7 @@ function reexportBody(subpath, withDefault) {
 
 /* ---------- main ---------- */
 
-function main() {
+async function main() {
 	if (!fs.existsSync(srcTypesDir)) {
 		throw new Error(`missing ${path.relative(projectRoot, srcTypesDir)} — run "npm run types:build" first`);
 	}
@@ -367,10 +368,23 @@ function main() {
 		`✓ build:typestubs — wrote ${count} stubs to ${path.relative(projectRoot, stubDir)}` +
 			(emittedInternalRefs.size ? ` (+${emittedInternalRefs.size} internal #… stub${emittedInternalRefs.size === 1 ? "" : "s"})` : "")
 	);
+
+	// #1007 — stamp the shipped stubs in the layout they ship in (@Project @cldmv/slothlet,
+	// @Filename types/stub/…) and fail the build when one is bare or wrong.
+	await stampDeclarationTrees({
+		projectRoot,
+		configFile: path.join(projectRoot, ".configs", "fix-headers.json"),
+		trees: [{ dir: stubDir, project: "@cldmv/slothlet" }]
+	});
+	checkDeclarationTrees({
+		projectRoot,
+		trees: [{ dir: stubDir, project: "@cldmv/slothlet", filenamePrefix: "types/stub" }]
+	});
+	console.log("✓ core stub declarations stamped and checked");
 }
 
 try {
-	main();
+	await main();
 } catch (err) {
 	console.error(`build-typestubs failed: ${err.message}`);
 	process.exitCode = 1;

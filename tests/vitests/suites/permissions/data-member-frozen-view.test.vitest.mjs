@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/permissions/data-member-frozen-view.test.vitest.mjs
  *	@Date: 2026-12-02T00:00:00-08:00 (1796198400)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T11:07:49-08:00 (1796238469)
+ *	@Last modified time: 2026-12-19T23:23:54-08:00 (1797751434)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
