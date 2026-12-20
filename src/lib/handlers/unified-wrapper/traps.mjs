@@ -2874,6 +2874,22 @@ export function TrapsLayer(Base) {
 					const proxyRefused =
 						shadowName && wrapperInternal.impl !== null && wrapperInternal.impl !== undefined && proxyReadRefused(wrapper, prop, kept);
 					if (proxyRefused && prop === "then") return undefined;
+					// A loaded node holding a module's own Proxy answers `then` from one read through the Proxy's `get` trap, as an
+					// `await` of the Proxy itself reads it: nothing else of the Proxy is asked first (whether it holds the member, or
+					// what a prototype of it holds), which would run traps plain JS never runs there. A `then` written on the node
+					// itself takes the paths below.
+					if (
+						prop === "then" &&
+						!arrayElement &&
+						wrapperInternal.impl !== null &&
+						wrapperInternal.impl !== undefined &&
+						!hasOwn(wrapper, "then") &&
+						!holdsWrittenThen() &&
+						holdsProxyToDelegate(wrapper, wrapperInternal.impl) &&
+						wrapper.___holdsModuleProxy()
+					) {
+						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, isModuleProxy(wrapperInternal.impl));
+					}
 					const memberShadowsWrapperProp =
 						shadowName && !proxyRefused && ((hasOwnMember(wrapper, prop) && !unlistedByQueue(prop)) || valueHoldsName(wrapper, prop));
 					if (prop === "then") {

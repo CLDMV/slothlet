@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:18:08-08:00 (1797736688)
+ *	@Last modified time: 2026-12-20T02:14:19-08:00 (1797761659)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4076,7 +4076,15 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				try {
 					mirrorClosed();
 					if (prop === util.inspect.custom && !Reflect.isExtensible(shadow)) return Reflect.get(shadow, prop);
-					const descriptor = rawDescriptor(prop, access);
+					// The `then` an `await` of a node holding a module's own Proxy looks up is read through the child alone, as an
+					// `await` of the Proxy runs its `get` trap and nothing else: the description is asked only where the view already
+					// holds the member fixed, whose value the engine requires the read to answer.
+					const describe = !(
+						prop === "then" &&
+						inner.___holdsModuleProxy() &&
+						Objects.getOwnPropertyDescriptor(shadow, prop) === undefined
+					);
+					const descriptor = describe ? rawDescriptor(prop, access) : undefined;
 					if (descriptor && !descriptor.configurable && "value" in descriptor && !descriptor.writable) {
 						// Read through the child, so its own read rules run, then gated against the reader; what is handed out
 						// is what the shadow holds, as the engine requires.
