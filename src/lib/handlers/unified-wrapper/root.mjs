@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:02:29-08:00 (1797735749)
+ *	@Last modified time: 2026-12-19T19:53:58-08:00 (1797738838)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,6 +39,7 @@ import {
 	Reflect,
 	Set,
 	SetMethods,
+	setFrom,
 	setToArray,
 	setValues,
 	String,
@@ -405,52 +406,110 @@ const ROOT_DELETES = new WeakMap();
 
 /**
  * The last runtime write code made at each member of an api root, by the api object it was written into: the module
- * that wrote it (`null` for the host) and the latest add that had placed the key when it was written (see
- * ApiManager#latestAddAt). A delete of a key an add placed counts the write only while no later add placed the key,
- * and names the module that wrote it (#1717). A member deleted drops its record.
- * @type {WeakMap<object, Map<string|symbol, {module: string|null, add: object|null}>>}
+ * that wrote it (`null` for the host), the latest add that had placed the key when it was written (see
+ * ApiManager#latestAddAt), the node the write stored (null for a primitive or an accessor), and the modules whose
+ * ownership entry at the key a runtime write added (a module that held none there before it wrote). A delete of a key
+ * an add placed counts the write only while no later add placed the key, and names the module that wrote it (#1717). A
+ * member deleted drops its record.
+ * @type {WeakMap<object, Map<string|symbol, RootWriter>>}
  * @private
  */
 const ROOT_WRITERS = new WeakMap();
 
 /**
- * Record the runtime write code made at a member of an api root (see {@link ROOT_WRITERS}).
+ * @typedef {object} RootWriter
+ * @property {string|null} module - The module that wrote the member, or null for the host.
+ * @property {object|null} add - The latest add that had placed the key when it was written, or null.
+ * @property {object|null} node - The node the write stored, or null.
+ * @property {Set<string>} entries - The modules whose ownership entry at the key a runtime write added.
+ * @private
+ */
+
+/**
+ * Record the runtime write code made at a member of an api root (see {@link ROOT_WRITERS}). The modules whose entry a
+ * runtime write added stay recorded across the writes made after it, until the member is deleted.
  * @param {object|Function} api - The api object written.
  * @param {string|symbol} prop - The member.
  * @param {string|null} module - The module that wrote it, or null for the host.
  * @param {object|null} add - The latest add that had placed the key, or null.
+ * @param {object|null} node - The node the write stored, or null.
+ * @param {Set<string>|null} entries - Modules whose ownership entry at the key a runtime write added, or null.
  * @returns {void}
  * @private
  */
-function noteRootWriter(api, prop, module, add) {
+function noteRootWriter(api, prop, module, add, node, entries) {
 	let writers = WeakMapMethods.get(ROOT_WRITERS, api);
 	if (writers === undefined) WeakMapMethods.set(ROOT_WRITERS, api, (writers = new Map()));
-	MapMethods.set(writers, prop, { __proto__: null, module, add });
+	const previous = MapMethods.get(writers, prop);
+	const added = setFrom(previous === undefined ? [] : setToArray(previous.entries));
+	if (entries !== null) for (let index = 0, list = setToArray(entries); index < list.length; index++) SetMethods.add(added, list[index]);
+	MapMethods.set(writers, prop, { __proto__: null, module, add, node, entries: added });
+}
+
+/**
+ * The modules recorded at a member of the api root, before a change to it: a module a runtime write names that is not
+ * among them gets its ownership entry at the key from that write (see {@link ROOT_WRITERS}).
+ * @param {object} slothlet - The instance.
+ * @param {string} prop - The member's key.
+ * @returns {Array<string>} Their ids.
+ * @private
+ */
+function rootEntriesBefore(slothlet, prop) {
+	const history = slothlet.handlers.ownership.getPathHistory(prop);
+	const ids = [];
+	for (let index = 0; index < history.length; index++) listPush(ids, history[index].moduleID);
+	return ids;
 }
 
 /**
  * Drop the record of who wrote the members of an api root a reload put a module's value back at (see
  * {@link ROOT_WRITERS}): the value standing there is the module's again, so it is no runtime write for a later reload to
- * keep either (see {@link ROOT_WRITES}).
+ * keep either (see {@link ROOT_WRITES}). A reload that rebuilt only its own module's part of a member, where a module
+ * that holds the member by its own load or mount wrote over its part, leaves that write standing: the member still
+ * holds the node it stored, and its record stays.
  * @param {object|Function} api - The api object the reload rebuilt.
- * @param {Array<string|symbol>} keys - The members the reload put a module's value back at.
- * @returns {Array<Array<*>>} `[key, module]` for each member whose writer record was dropped: the module that had
- *   written it, or null for the host.
+ * @param {Array<Array<*>>} replaced - `[key, {module, shared}]` for each member the reload put a module's value back
+ *   at: the module, and whether the reload rebuilt only that module's part of the member.
+ * @returns {Array<Array<*>>} `[key, module, added]` for each member whose writer record was dropped: the module that had
+ *   written it, or null for the host, and whether its ownership entry at the key was one a runtime write added.
  * @internal
  */
-function forgetReplacedRootWriters(api, keys) {
+function forgetReplacedRootWriters(api, replaced) {
 	const dropped = [];
 	const writers = WeakMapMethods.get(ROOT_WRITERS, api);
 	const writes = WeakMapMethods.get(ROOT_WRITES, api);
-	for (let index = 0; index < keys.length; index++) {
-		const key = keys[index];
-		if (writes !== undefined) SetMethods.delete(writes, key);
+	for (let index = 0; index < replaced.length; index++) {
+		const key = replaced[index][0];
+		const by = replaced[index][1];
 		const record = writers === undefined ? undefined : MapMethods.get(writers, key);
+		// A module that holds the member by its own load or mount (its entry there is not one a runtime write added) keeps
+		// its part of the member through a reload that rebuilds only another module's part: what it wrote over its part stands.
+		if (
+			record !== undefined &&
+			by.shared &&
+			record.module !== null &&
+			record.module !== by.module &&
+			!SetMethods.has(record.entries, record.module) &&
+			record.node !== null
+		) {
+			if (heldNode(api[key]) === record.node) continue;
+		}
+		if (writes !== undefined) SetMethods.delete(writes, key);
 		if (record === undefined) continue;
 		MapMethods.delete(writers, key);
-		listPush(dropped, [key, record.module]);
+		listPush(dropped, [key, record.module, record.module !== null && SetMethods.has(record.entries, record.module)]);
 	}
 	return dropped;
+}
+
+/**
+ * The node a value stands for, or null for a primitive or a value no node stands for.
+ * @param {*} value - The value.
+ * @returns {object|null} The node.
+ * @private
+ */
+function heldNode(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 }
 
 /**
@@ -519,16 +578,22 @@ function noteRootKey(records, api, prop) {
  * Put members a reload kept (see {@link rootWrites}) onto the reloaded api object, over what its modules put there,
  * and note them as written, with who wrote them, so the next reload keeps them too (#707). A member deleted at runtime
  * (a null descriptor) is taken off it again and noted as deleted (#1132). A member the reloaded api holds fixed stays
- * as it is.
+ * as it is. On the api object the writes were read from (a path or module-id reload), a write whose record changed
+ * since they were read is left as it now is: a later write, or another reload made at the same time that put a
+ * module's value back there and dropped the record, decided it since.
  * @param {object|Function} api - The reloaded api object.
  * @param {Array<Array<*>>} writes - `[key, descriptor, writer]` entries.
+ * @param {boolean} [sameApi] - Whether `api` is the api object the writes were read from.
  * @returns {void}
  * @internal
  */
-function keepRootWrites(api, writes) {
+function keepRootWrites(api, writes, sameApi = false) {
 	for (let index = 0; index < writes.length; index++) {
 		const key = writes[index][0];
 		const descriptor = writes[index][1];
+		// A record read with the writes means the api object has records: only whether it is still the current one is read.
+		if (sameApi && writes[index][2] !== undefined && MapMethods.get(WeakMapMethods.get(ROOT_WRITERS, api), key) !== writes[index][2])
+			continue;
 		const current = Reflect.getOwnPropertyDescriptor(api, key);
 		if (current !== undefined && !current.configurable) continue;
 		if (descriptor === null) {
@@ -540,7 +605,7 @@ function keepRootWrites(api, writes) {
 		noteRootKey(ROOT_WRITES, api, key);
 		// Who wrote the member stays recorded, so its delete names the module that wrote it after the reload as before.
 		const writer = writes[index][2];
-		if (writer !== undefined) noteRootWriter(api, key, writer.module, writer.add);
+		if (writer !== undefined) noteRootWriter(api, key, writer.module, writer.add, writer.node, writer.entries);
 	}
 }
 
@@ -576,15 +641,15 @@ function rootWrites(api) {
  * a node is kept as that member, not walked.
  * @param {object|Function|null} root - The tree's root.
  * @param {boolean} [rootOnly] - Read only the members written onto and deleted from the root itself, not the nodes below.
- * @returns {{nodes: Map<string, object>, held: Map<string, PropertyDescriptor|undefined>, root: Array<Array<*>>}} The changes in
- *   the root's nodes, by key, what the root held at each of those keys, and the members written onto or deleted from the
- *   root itself.
+ * @returns {{nodes: Map<string, object>, held: Map<string, PropertyDescriptor|undefined>, root: Array<Array<*>>, from: *}} The
+ *   changes in the root's nodes, by key, what the root held at each of those keys, the members written onto or deleted
+ *   from the root itself, and the root they were read from.
  * @internal
  */
 function treeWrites(root, rootOnly = false) {
 	const nodes = new Map();
 	const held = new Map();
-	const writes = { nodes, held, root: rootWrites(root) };
+	const writes = { nodes, held, root: rootWrites(root), from: root };
 	if (root === null || root === undefined || rootOnly) return writes;
 	for (let index = 0, keys = Objects.keys(root); index < keys.length; index++) {
 		const key = keys[index];
@@ -617,7 +682,7 @@ function treeWrites(root, rootOnly = false) {
  */
 function keepTreeWrites(root, writes) {
 	if (root === null || root === undefined) return;
-	keepRootWrites(root, writes.root);
+	keepRootWrites(root, writes.root, writes.from === root);
 	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
 		let value;
 		try {
@@ -1197,6 +1262,13 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// no new key.
 	if (op === "define" && !hasOwn(api, prop) && hasOwn(target, prop)) return Reflect.defineProperty(target, prop, descriptor);
 	if (!rootTakesKey(target, prop)) return false;
+	// The modules recorded at the member before the change, read before step 4 builds a node that records its writer: a
+	// module that writes here holding no entry of its own gets one from this write (see ROOT_WRITERS). An assignment module
+	// code makes read them before its node was built (see ApiManager#setOwnedProperty).
+	const entriesBefore =
+		typeof prop === "string" && slothlet.____buildDepth === 0
+			? (slothlet.handlers.apiManager.ownedWriteInFlight(prop)?.entriesBefore ?? rootEntriesBefore(slothlet, prop))
+			: null;
 	// 4. The node an object or function is held as, built once. A definition that fixes the value (read-only and
 	// non-configurable) is not wrapped: the language requires the root to hand that value out as defined. A fixed
 	// accessor on the root, refused while permissions are on (#1717), is decided here, under the code #1597 names.
@@ -1294,7 +1366,16 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 		const by = apiManager.ownedWriteInFlight(prop)?.writer ?? (op === "define" || announce ? writer : rootChangeWriter(slothlet));
 		writerModule = by?.____slothletInternal?.moduleID ?? null;
 	}
-	if (named && !own && !unchanged) noteRootWriter(api, prop, writerModule, apiManager.latestAddAt(prop));
+	// An assignment over an accessor member runs its setter and replaces nothing, as on a plain object: the accessor's
+	// writer stays the member's.
+	const throughSetter = op === "set" && before !== null && before !== undefined && !("value" in before);
+	if (named && !own && !unchanged && !throughSetter) {
+		const node = op === "set" ? heldNode(stored) : "value" in held ? heldNode(held.value) : null;
+		let added = null;
+		if (writerModule !== null && entriesBefore !== null && !ArrayMethods.includes(entriesBefore, writerModule))
+			SetMethods.add((added = new Set()), writerModule);
+		noteRootWriter(api, prop, writerModule, apiManager.latestAddAt(prop), node, added);
+	}
 	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (#1717). A
 	// definition is reported by what the member holds after it: its value, or an accessor's getter (its setter when it has
 	// none), which is never called, whichever half the definition named.
