@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:53:44-08:00 (1797756824)
+ *	@Last modified time: 2026-12-20T03:02:18-08:00 (1797764538)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -159,6 +159,8 @@ let reservedKeysOwn,
 	behindGivenView,
 	prototypeGiven,
 	inRunTree,
+	runTreeShares,
+	noteRunTreeWrite,
 	hostFront,
 	ownRunTreeArray,
 	markRunTreeHeld,
@@ -906,13 +908,14 @@ function defineOnSealedShell(wrapper, target, prop, descriptor) {
 	// A non-extensible node takes no new key, as on the object itself.
 	if (!current) return false;
 	const impl = wrapper.____slothletInternal.impl;
-	// A node fronting a module's own object defines on that object too, as freezing the object would (#757). A node of a
-	// run's tree shares the module's values with the instance: it changes itself alone (#1133).
+	// A node fronting a module's own object defines on that object too, as freezing the object would (#757), and so does one
+	// holding an object assigned to it as itself (see liveValueOf). A node of a run's tree shares the module's values with
+	// the instance: it changes itself alone (#1133).
 	const holder = Arrays.isArray(impl)
 		? arrayKeyHolder(impl, prop)
-		: MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)
+		: MapMethods.has(FRAMEWORK_WRITES, wrapper) || runTreeShares(wrapper)
 			? null
-			: moduleObjectOf(wrapper, prop);
+			: (moduleObjectOf(wrapper, prop) ?? liveValueOf(wrapper));
 	const mirrors = holder !== null && hasOwn(holder, prop);
 	let attributes = descriptor;
 	let mirrored = descriptor;
@@ -949,6 +952,23 @@ function defineOnSealedShell(wrapper, target, prop, descriptor) {
 	if (mirrors) Reflect.defineProperty(holder, prop, mirrored);
 	Reflect.defineProperty(target, prop, attributes);
 	return true;
+}
+
+/**
+ * The object a node holding an object assigned to it as itself stands for (wrap-on-set, a root write): closing the node
+ * closes the object, as closing the object does in plain JS. Null for any other node, during a build, for the framework's
+ * own changes, and for a node of a run's tree that shares its value with the instance (see `runTreeShares` in run).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @returns {object|null} The object.
+ * @private
+ */
+function liveValueOf(wrapper) {
+	const internal = wrapper.____slothletInternal;
+	const impl = internal.impl;
+	if (internal.deferChildAdopt !== true || impl === null || typeof impl !== "object" || util.types.isProxy(impl)) return null;
+	if (!hasOwn(internal, "sourceValue") || internal.sourceValue !== impl) return null;
+	if (wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper) || runTreeShares(wrapper)) return null;
+	return impl;
 }
 
 /**
@@ -1731,6 +1751,8 @@ export function TrapsLayer(Base) {
 					checkpointHandout = methods.checkpoint.handout;
 					guardPromotedResult = methods.run.guardPromotedResult;
 					inRunTree = methods.run.inRunTree;
+					runTreeShares = methods.run.runTreeShares;
+					noteRunTreeWrite = methods.run.noteRunTreeWrite;
 					hostFront = methods.run.hostFront;
 					markRunTreeHeld = methods.run.markRunTreeHeld;
 					ownRunTreeArray = methods.run.ownRunTreeArray;
@@ -3930,7 +3952,7 @@ export function TrapsLayer(Base) {
 						!Arrays.isArray(liveHeld) &&
 						!util.types.isProxy(liveHeld) &&
 						!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
-						!inRunTree(wrapper) &&
+						!runTreeShares(wrapper) &&
 						Reflect.isExtensible(target)
 					) {
 						const implHeld = Reflect.getOwnPropertyDescriptor(liveHeld, prop);
@@ -4521,7 +4543,7 @@ export function TrapsLayer(Base) {
 						wrapper.___dropQueuedChange("deleteProperty", prop);
 					};
 					// A node of a run's tree changes values the instance's tree shares: what it writes stays on the node itself.
-					const runTreeNode = inRunTree(wrapper);
+					const runTreeNode = runTreeShares(wrapper);
 					if (runTreeNode) ownRunTreeArray(wrapper);
 					// Keys that must not be settable from outside — every name with the framework's prefix, which would shadow
 					// the wrapper's own members and state, or read-only informational accessors whose values come from
@@ -4667,7 +4689,7 @@ export function TrapsLayer(Base) {
 							const runSink = takeRunWrite(wrapper, prop);
 							if (runSink !== null) {
 								if (!reportsWritable(wrapper, prop)) return false;
-								return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+								return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value, true) });
 							}
 						}
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared) {
@@ -4685,7 +4707,7 @@ export function TrapsLayer(Base) {
 							if (!reportsWritable(wrapper, prop)) return false;
 							const runModuleObject = moduleObjectOf(wrapper, prop);
 							if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
-							return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+							return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value, true) });
 						}
 						const isObjectOrFunctionValue = value !== null && (typeof value === "object" || typeof value === "function");
 
@@ -4773,6 +4795,7 @@ export function TrapsLayer(Base) {
 								if (!wrapper.___writeImplMember(prop, value)) return false;
 								landed();
 								if (hasOwn(wrapper, prop)) delete wrapper[prop];
+								noteRunTreeWrite(wrapper, prop, value);
 								return true;
 							}
 						}
@@ -4991,7 +5014,7 @@ export function TrapsLayer(Base) {
 						return true;
 					}
 					// A node of a run's tree changes its own copy of the array it fronts (see ownRunTreeArray).
-					if (inRunTree(wrapper)) ownRunTreeArray(wrapper);
+					if (runTreeShares(wrapper)) ownRunTreeArray(wrapper);
 
 					// An array-backed wrapper's target is the array it was built over: a key fixed there (`length`, a
 					// sealed array's index) stays, as it would on that array, and the current array is left as is. So
@@ -5044,7 +5067,7 @@ export function TrapsLayer(Base) {
 					// from the object does (#746); a member the object holds non-configurably stays, and so does the node's.
 					// The framework's own removals (a mount taken off the node) change only the node.
 					const moduleObject =
-						isInternal || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop);
+						isInternal || MapMethods.has(FRAMEWORK_WRITES, wrapper) || runTreeShares(wrapper) ? null : moduleObjectOf(wrapper, prop);
 					if (moduleObject !== null && hasOwn(moduleObject, prop) && !Reflect.deleteProperty(moduleObject, prop)) return false;
 					// Remove from ____impl if it's an object, before anything is retired: the backing value may refuse (its own
 					// proxy, a frozen/sealed export #485), and the node then reports it the way the object itself would —
@@ -5053,7 +5076,7 @@ export function TrapsLayer(Base) {
 					// A function node's members are its function's (a layer over the module's function, which only hides them).
 					// A node of a run's tree removes a member of the live value it fronts from itself alone: the value is the
 					// module's, which the instance's tree fronts too (see runTreeHides).
-					if (!isInternal && inRunTree(wrapper) && frontsLiveValue(wrapper) && hasOwn(backing, prop)) {
+					if (!isInternal && runTreeShares(wrapper) && frontsLiveValue(wrapper) && hasOwn(backing, prop)) {
 						SetMethods.add((wrapper.____slothletInternal.runHiddenKeys ??= new Set()), prop);
 						if (wrapper.____slothletInternal.runHeldKeys) SetMethods.delete(wrapper.____slothletInternal.runHeldKeys, prop);
 						if (hasOwn(wrapper, prop) && Objects.getOwnPropertyDescriptor(wrapper, prop).configurable) delete wrapper[prop];
@@ -5088,7 +5111,10 @@ export function TrapsLayer(Base) {
 						// An array's element wrapper is only a cache of the element (#602): an array method deleting
 						// an index (`pop`, `shift`, `splice`) may have moved that element to another index, so the
 						// cache is dropped without invalidating the element's wrapper.
-						if (childWrapperRaw && !(Arrays.isArray(wrapper.____slothletInternal.impl) && isPosition(prop))) {
+						// A run's code removing a member of a node of its own tree leaves the node it held standing: a key of the run's
+						// that stored the node keeps it, as plain JS keeps an object a variable still holds (#1577).
+						const keptByRun = inRunTree(wrapper) && wrapper.____slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, wrapper);
+						if (childWrapperRaw && !keptByRun && !(Arrays.isArray(wrapper.____slothletInternal.impl) && isPosition(prop))) {
 							childWrapperRaw.___invalidate();
 						}
 						const descriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
@@ -5338,7 +5364,7 @@ export function TrapsLayer(Base) {
 						if (Arrays.isArray(target) && Arrays.isArray(array)) {
 							// An array that refuses to be sealed (a proxy whose own trap says no) refuses it here, before the shell changes.
 							// A node of a run's own tree leaves the module's array, which the instance shares, as it is.
-							if (!inRunTree(wrapper) && !Reflect.preventExtensions(layerUnderlying(array))) return false;
+							if (!runTreeShares(wrapper) && !Reflect.preventExtensions(layerUnderlying(array))) return false;
 							// A shell whose `length` is already read-only (an export with a fixed length) holds the array's.
 							if (Reflect.getOwnPropertyDescriptor(target, "length").writable) target.length = array.length;
 						}
@@ -5621,7 +5647,7 @@ export function TrapsLayer(Base) {
 							if (runSink !== null) return runSink({ op: "define", descriptor });
 							// A node of a run's tree defines on its own copy of the array it fronts, and holds what it defines over the
 							// live value it fronts (see runTreeHolds).
-							if (inRunTree(wrapper)) {
+							if (runTreeShares(wrapper)) {
 								ownRunTreeArray(wrapper);
 								markRunTreeHeld(wrapper, prop);
 							}
@@ -5655,7 +5681,7 @@ export function TrapsLayer(Base) {
 							// An accessor defined at runtime runs as the node's module, as an exported one does (#597).
 							descriptor = adoptDefinedAccessor(wrapper, descriptor);
 							const liveImpl =
-								!MapMethods.has(FRAMEWORK_WRITES, wrapper) && !inRunTree(wrapper) && internal.deferChildAdopt === true
+								!MapMethods.has(FRAMEWORK_WRITES, wrapper) && !runTreeShares(wrapper) && internal.deferChildAdopt === true
 									? internal.impl
 									: null;
 							if (
@@ -5716,12 +5742,13 @@ export function TrapsLayer(Base) {
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
 							// definition of the object does (#746).
-							const moduleObject = MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper, prop);
+							const moduleObject =
+								MapMethods.has(FRAMEWORK_WRITES, wrapper) || runTreeShares(wrapper) ? null : moduleObjectOf(wrapper, prop);
 							// A class instance the node holds as it is takes the definition too, as a write through the node lands on it
 							// (#589): it then lists and serializes the member where it was made, as the instance defined on does (#971).
 							// An accessor is held as the node adopted it, so whoever reads it off the instance runs it as the node's module.
 							const instance =
-								moduleObject === null && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && !inRunTree(wrapper) && definesOnInstance(wrapper)
+								moduleObject === null && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && !runTreeShares(wrapper) && definesOnInstance(wrapper)
 									? wrapper.____slothletInternal.impl
 									: null;
 							const instanceDescriptor = "value" in raw ? raw : descriptor;
@@ -5803,10 +5830,13 @@ export function TrapsLayer(Base) {
 						// object refusing it refuses it here, before the node changes. Composing never changes a module's value, and
 						// neither does a node of a run's own tree, which shares the module's values with the instance: it closes itself.
 						const moduleObject =
-							wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)
+							wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper) || runTreeShares(wrapper)
 								? null
 								: moduleObjectOf(wrapper);
 						if (moduleObject !== null && !Reflect.preventExtensions(moduleObject)) return false;
+						// So does a node holding an object assigned to it as itself (see liveValueOf).
+						const liveValue = moduleObject === null ? liveValueOf(wrapper) : null;
+						if (liveValue !== null && !Reflect.preventExtensions(liveValue)) return false;
 						// So does a node over a module's own Proxy, which answers every operation on the node with its traps, behind the
 						// layer the build put over it or not: one that refuses to be closed leaves the node open, as it stays open
 						// itself (#972).
@@ -5815,7 +5845,7 @@ export function TrapsLayer(Base) {
 							moduleObject === null &&
 							!(wrapper.____slothlet.____buildDepth > 0) &&
 							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
-							!inRunTree(wrapper) &&
+							!runTreeShares(wrapper) &&
 							util.types.isProxy(closedProxy) &&
 							!runtime_isWrappedClassInstance(closedProxy) &&
 							(isModuleProxy(closedProxy) || isModuleStandIn(closedProxy)) &&
@@ -5855,7 +5885,7 @@ export function TrapsLayer(Base) {
 						const impl = wrapper.____slothletInternal.impl;
 						// A node of a run's own tree shares the module's values with the instance: a prototype set on it that would be
 						// set on one of them is the node's own instead, which it reports and inherits through.
-						if (inRunTree(wrapper) && prototypeOnSharedValue(wrapper)) {
+						if (runTreeShares(wrapper) && prototypeOnSharedValue(wrapper)) {
 							if (!Reflect.isExtensible(target)) return Reflect.getPrototypeOf(target) === proto;
 							const internal = wrapper.____slothletInternal;
 							if (internal.mode === "lazy" && !internal.state.materialized) return false;

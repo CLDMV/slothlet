@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:43-08:00 (1797702823)
+ *	@Last modified time: 2026-12-20T03:02:15-08:00 (1797764535)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -899,6 +899,45 @@ function refreshFrontStood(slothlet) {
  */
 function takeRunWrite(node, prop) {
 	return M.run.takeRunWrite(node, prop);
+}
+
+/**
+ * Forwards to the Run layer's `runTreeValueNode`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function runTreeValueNode(slothlet, value) {
+	return M.run.runTreeValueNode(slothlet, value);
+}
+
+/**
+ * Forwards to the Run layer's `noteRunTreeValue`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function noteRunTreeValue(slothlet, value, node) {
+	return M.run.noteRunTreeValue(slothlet, value, node);
+}
+
+/**
+ * Forwards to the Run layer's `objectAtStart`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @param {object} wrapper - See the Run layer's.
+ * @param {function(object): object|null} versionOf - See the Run layer's.
+ * @param {WeakMap<object, object>} origins - See the Run layer's.
+ * @returns {object} See the Run layer's.
+ * @private
+ */
+function objectAtStart(wrapper, versionOf, origins) {
+	return M.run.objectAtStart(wrapper, versionOf, origins);
+}
+
+/**
+ * Forwards to the Run layer's `pendingRunWrite`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function pendingRunWrite(node, prop) {
+	return M.run.pendingRunWrite(node, prop);
 }
 
 /**
@@ -2248,6 +2287,10 @@ export function internals(consumer) {
 				selfModuleCeilings,
 				selfModuleReader,
 				takeRunWrite,
+				runTreeValueNode,
+				noteRunTreeValue,
+				pendingRunWrite,
+				objectAtStart,
 				asFrameworkOp,
 				asRunView,
 				asInstance,

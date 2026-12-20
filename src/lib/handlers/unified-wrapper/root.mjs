@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
+ *	@Last modified time: 2026-12-20T03:02:16-08:00 (1797764536)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -735,6 +735,8 @@ function rootMemberNode(slothlet, prop, value) {
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return null;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
+	// An object or array is held as itself, as one written through `self` is (see `ApiManager#assignedNode`): data (#826).
+	if (typeof value === "object") return slothlet.handlers.apiManager.assignedNode(prop, value, { data: true });
 	const node = new UnifiedWrapper(slothlet, {
 		mode: slothlet.config?.mode ?? "eager",
 		apiPath: prop,

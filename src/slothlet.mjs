@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T05:36:07-08:00 (1797687367)
+ *	@Last modified time: 2026-12-20T08:43:56-08:00 (1797785036)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4004,6 +4004,22 @@ class Slothlet {
 		if (owner === undefined || owner.ns === undefined || owner.torn === true) return null;
 		const snap = owner.snap ?? null;
 		return snap === null || snap.closed ? null : snap;
+	}
+
+	/**
+	 * The api roots of the trees runs own now: a change to an object one of them shares is kept from it first (see
+	 * `keepFromRunTrees` in `handlers/unified-wrapper/run`).
+	 * @returns {object[]} The roots.
+	 * @internal
+	 */
+	_runTreeApis() {
+		const roots = [];
+		if (this._treeCopies === 0) return roots;
+		MapMethods.forEach(this.#treeSets, (set, epoch) => {
+			const api = set?.values?.api;
+			if (epoch < 0 && api !== null && api !== undefined) listPush(roots, api);
+		});
+		return roots;
 	}
 
 	/**

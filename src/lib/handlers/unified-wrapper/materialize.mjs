@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-20T03:02:16-08:00 (1797764536)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,6 +117,8 @@ let trustedRootOwn,
 	registerProxy,
 	captureNode,
 	runTreeHides,
+	runTreeValueNode,
+	noteRunTreeValue,
 	heldMemberDescriptor,
 	memberUnchanged,
 	noteRuntimeChange,
@@ -950,6 +952,8 @@ export function MaterializeLayer(Base) {
 					registerProxy = methods.values.registerProxy;
 					captureNode = methods.run.captureNode;
 					runTreeHides = methods.run.treeHides;
+					runTreeValueNode = methods.run.runTreeValueNode;
+					noteRunTreeValue = methods.run.noteRunTreeValue;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
@@ -3516,6 +3520,19 @@ export function MaterializeLayer(Base) {
 				// bailed, only a genuine cycle is. The guard set is allocated lazily and only when a value is
 				// actually descended into, so the getTrap caller (which omits `visited`) pays nothing for
 				// primitives / opaque values (#330).
+				// An object a tree a run owns holds a node for already is that node, wherever the tree reaches it, as plain JS keeps
+				// one object (see `RUN_TREE_VALUES` in unified-wrapper/run): only below a value the tree holds as itself.
+				// A node a run's record holds (a run opened in the tree's owner made it) is that run's, not the tree's.
+				const ownTree =
+					deferChildAdopt &&
+					typeof value === "object" &&
+					!(this.____slothletInternal.runOwned === true && this.____slothletInternal.runTreeValue !== true) &&
+					(this.____slothletInternal.epoch ?? 0) < 0 &&
+					this.____slothletInternal.epoch === this.____slothlet._buildEpoch;
+				if (ownTree) {
+					const held = runTreeValueNode(this.____slothlet, value);
+					if (held !== undefined) return held;
+				}
 				const trackCycle = typeof value === "object" || typeof value === "function";
 				if (trackCycle) {
 					visited ??= new WeakSet();
@@ -3713,6 +3730,16 @@ export function MaterializeLayer(Base) {
 					if (!nestedWrapper.____slothletInternal.moduleID)
 						nestedWrapper.____slothletInternal.moduleID = this.____slothletInternal.moduleID;
 				}
+				// Below a value a run's code stored in its tree, the node stands for its value too (see `runTreeShares` in
+				// unified-wrapper/run).
+				if (this.____slothletInternal.runOwned === true) nestedWrapper.____slothletInternal.runOwned = true;
+				if (this.____slothletInternal.runTreeValue === true) nestedWrapper.____slothletInternal.runTreeValue = true;
+				// So does one below an object assigned to the instance: a run storing the object again stores that node.
+				const assignedBelow =
+					typeof value === "object" &&
+					this.____slothletInternal.runTreeValue === true &&
+					(this.____slothletInternal.epoch ?? 0) === (this.____slothlet._buildEpoch ?? 0);
+				if (ownTree || assignedBelow) noteRunTreeValue(this.____slothlet, value, nestedWrapper.___createProxy());
 				// What an object assigned to the api after it was built holds is data, as the object is (#826).
 				if (WeakSetMethods.has(ASSIGNED_DATA, value) || holdsAssignedData(this)) nestedWrapper.____slothletInternal.assignedData = true;
 				// The module's own object, when the child is built from a copy of it: writes through the node reach it (#746).

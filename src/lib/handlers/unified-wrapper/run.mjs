@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:53:44-08:00 (1797756824)
+ *	@Last modified time: 2026-12-20T03:02:17-08:00 (1797764537)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -273,9 +273,9 @@ const runShared = {
  * @returns {*} What `change` returned.
  * @internal
  */
-function runWrite(node, prop, sink, change) {
+function runWrite(node, prop, sink, change, viewed = false) {
 	const previous = runShared.RUN_WRITE;
-	runShared.RUN_WRITE = { node, prop, sink };
+	runShared.RUN_WRITE = { node, prop, sink, viewed };
 	try {
 		return change();
 	} finally {
@@ -511,7 +511,7 @@ function runWriteSinceClosed(node, prop, op, payload, sink) {
 	const wrapper = nodeWrapperOf(node);
 	if (wrapper === null) return false;
 	assertOwnedWrite(wrapper, prop);
-	if (op === "set") return sink({ op, value: wrapper.___wrapOnSet(prop, payload) });
+	if (op === "set") return sink({ op, value: wrapper.___wrapOnSet(prop, payload, true) });
 	if (op === "define") return sink({ op, descriptor: payload });
 	if (op === "prototype") return sink({ op, prototype: payload });
 	if (op === "close") return sink({ op });
@@ -3325,6 +3325,116 @@ function checkpointNodeBuiltins(domain, node) {
 }
 
 /**
+ * Whether a run's tree can hold a copy of an object in its place: a plain object or an array. An instance of a class is
+ * none, as its methods may read private fields only the instance itself has.
+ * @param {*} raw - The object.
+ * @returns {boolean} True for one it can.
+ * @private
+ */
+function copiesForTree(raw) {
+	if (raw === null || typeof raw !== "object" || util.types.isProxy(raw)) return false;
+	if (Arrays.isArray(raw)) return true;
+	const prototype = Reflect.getPrototypeOf(raw);
+	return prototype === Objects.prototype || prototype === null;
+}
+
+/**
+ * The content a node had at a moment (see {@link captureNode}) as an object of its own, a member a node stands for as the
+ * object that node holds.
+ * @param {object} raw - The object the node holds now.
+ * @param {{members: Map<PropertyKey, object>, extensible: boolean}} content - The content.
+ * @param {function(*, PropertyKey): *} [member] - What to hold for a member's value.
+ * @returns {object} The copy.
+ * @private
+ */
+function contentObject(raw, content, member = (value) => value) {
+	const copy = Arrays.isArray(raw) ? [] : Objects.create(Reflect.getPrototypeOf(raw));
+	const members = mapEntriesToArray(content.members);
+	for (let index = 0; index < members.length; index++) {
+		const key = members[index][0];
+		const held = members[index][1];
+		if (held.accessor !== undefined) {
+			Reflect.defineProperty(copy, key, held.accessor);
+			continue;
+		}
+		if (held.live === true) continue;
+		const child = held.value !== null && typeof held.value === "object" ? resolveWrapper(held.value) : null;
+		Reflect.defineProperty(copy, key, {
+			__proto__: null,
+			...held,
+			value: member(child === null ? held.value : child.____slothletInternal.impl, key)
+		});
+	}
+	if (!content.extensible) Reflect.preventExtensions(copy);
+	return copy;
+}
+
+/**
+ * An object a node holds as it was at a run's start, for the run's tree: the object itself while neither it nor anything
+ * below it changed since, else a copy of it as it was then, with what did not change below it held as itself.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {function(object): object|null} versionOf - What a node held then, when it was changed since.
+ * @param {WeakMap<object, object>} origins - Filled with the object each copy stands for.
+ * @param {Map<object, object>} [made] - What was answered so far, by the object.
+ * @returns {object} The object, or the copy.
+ * @private
+ */
+function objectAtStart(wrapper, versionOf, origins, made = new Map()) {
+	const raw = wrapper.____slothletInternal.impl;
+	if (!copiesForTree(raw)) return raw;
+	if (MapMethods.has(made, raw)) return MapMethods.get(made, raw);
+	MapMethods.set(made, raw, raw);
+	const version = versionOf(wrapper);
+	const content = version ?? captureNode(wrapper);
+	let changed = version !== null;
+	const below = new Map();
+	const members = mapEntriesToArray(content.members);
+	for (let index = 0; index < members.length; index++) {
+		const key = members[index][0];
+		const held = members[index][1].value;
+		if (held === null || typeof held !== "object") continue;
+		// The node made of the member, when a read made one: without one, nothing changed it through the tree.
+		let child = resolveWrapper(held);
+		if (child === null) {
+			const now = Reflect.getOwnPropertyDescriptor(wrapper, key)?.value;
+			child = now !== null && typeof now === "object" ? resolveWrapper(now) : null;
+			if (child !== null && child.____slothletInternal.impl !== held) child = null;
+		}
+		if (child === null) continue;
+		const then = objectAtStart(child, versionOf, origins, made);
+		if (then === child.____slothletInternal.impl) continue;
+		MapMethods.set(below, key, then);
+		changed = true;
+	}
+	if (!changed) return raw;
+	const copy = contentObject(raw, content, (value, key) => (MapMethods.has(below, key) ? MapMethods.get(below, key) : value));
+	MapMethods.set(made, raw, copy);
+	WeakMapMethods.set(origins, copy, raw);
+	return copy;
+}
+
+/**
+ * Keep a change the instance (or a run's tree) is about to make to an object from the trees runs own that hold the same
+ * object: a node one of them holds for it takes the object's content as it is now, as an object of its own. A node a
+ * run's own code made of the object follows it still (see {@link runTreeShares}).
+ * @param {UnifiedWrapper} wrapper - The node changed.
+ * @returns {void}
+ * @private
+ */
+function keepFromRunTrees(wrapper) {
+	const raw = wrapper.____slothletInternal.impl;
+	if (wrapper.____slothletInternal.runOwned !== true || !copiesForTree(raw)) return;
+	const trees = wrapper.____slothlet._runTreeApis?.() ?? [];
+	for (let index = 0; index < trees.length; index++) {
+		const values = WeakMapMethods.get(RUN_TREE_VALUES, trees[index]);
+		const node = values === undefined ? undefined : WeakMapMethods.get(values, raw);
+		const held = node === undefined ? null : resolveWrapper(node);
+		if (held !== null && held !== wrapper && runTreeShares(held) && held.____slothletInternal.impl === raw)
+			held.____slothletInternal.impl = contentObject(raw, captureNode(wrapper));
+	}
+}
+
+/**
  * Save a node as it is before the instance changes it, for the runs that started since it last changed (see
  * `beforeChange` in `helpers/run-snapshot`): called by every trap that changes a node. A change a run's `self` is making
  * (kept in the run), a build, the framework's own bookkeeping, a node of a run's own tree, and a lazy node not loaded
@@ -3343,11 +3453,12 @@ function snapshotBarrier(wrapper) {
 	if (internal.mode === "lazy" && !internal.state.materialized) return;
 	// A node of a run's own tree is saved for the runs opened in that run, which read it as of their start on it.
 	if (inRunTree(wrapper)) {
-		beforeChange(slothlet._runTreeSnapshot?.(internal.epoch) ?? null, wrapper, captureNode);
+		if (beforeChange(slothlet._runTreeSnapshot?.(internal.epoch) ?? null, wrapper, captureNode)) keepFromRunTrees(wrapper);
 		return;
 	}
 	// Once per window: later changes in the same window find the node saved already.
 	if (!beforeChange(domain, wrapper, captureNode)) return;
+	keepFromRunTrees(wrapper);
 	// A node over a built-in (a `Map`) holds its entries in the built-in, which a method running on it changes as itself;
 	// a composed node holds it under the framework's layer.
 	const impl = layerUnderlying(internal.impl);
@@ -3384,6 +3495,199 @@ function inRunTree(wrapper) {
 	// A node a reload re-pointed is no node of a run's own tree, however its epoch reads (#1302).
 	if (wrapper.____slothletInternal.repointed === true) return false;
 	return (wrapper.____slothletInternal.epoch ?? 0) < 0;
+}
+
+/**
+ * Whether a node of a run's tree shares the value it fronts with another tree (see {@link inRunTree}): a change it would
+ * make to that value is its own instead. A node a run's code made of a value it stored in its tree (`self.x = o` once
+ * the run has a tree of its own, and every node below one) stands for that value, as plain JS keeps the object: a write
+ * through it reaches the value, as one through the node a run without a tree makes of it does.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @returns {boolean} True for a node of a run's tree that shares its value.
+ * @private
+ */
+function runTreeShares(wrapper) {
+	return wrapper.____slothletInternal.runOwned !== true && inRunTree(wrapper);
+}
+
+/**
+ * The node each tree a run owns holds for an object stored in it, by the tree's root and then by the object: the object
+ * stored again in the tree is that node, as plain JS keeps one object wherever it is stored.
+ * @type {WeakMap<object, WeakMap<object, object>>}
+ * @private
+ */
+const RUN_TREE_VALUES = new WeakMap();
+
+/**
+ * The objects the tree the current code changes holds nodes for (see {@link RUN_TREE_VALUES}), when that tree is one a
+ * run owns; null otherwise (the instance's tree keeps no such record).
+ * @param {object} slothlet - The instance.
+ * @param {boolean} create - Whether to start the record when there is none.
+ * @returns {WeakMap<object, object>|null} The record.
+ * @private
+ */
+function runTreeValues(slothlet, create) {
+	if ((slothlet._buildEpoch ?? 0) >= 0) return null;
+	const tree = slothlet.api;
+	if (tree === null || tree === undefined || (typeof tree !== "object" && typeof tree !== "function")) return null;
+	let values = WeakMapMethods.get(RUN_TREE_VALUES, tree);
+	if (values === undefined && create) WeakMapMethods.set(RUN_TREE_VALUES, tree, (values = new WeakMap()));
+	return values ?? null;
+}
+
+/**
+ * The node the tree a run owns holds for an object stored in it already (see {@link RUN_TREE_VALUES}), while it stands.
+ * @param {object} slothlet - The instance.
+ * @param {object} value - The object.
+ * @returns {object|undefined} The node's proxy, or undefined.
+ * @private
+ */
+function runTreeValueNode(slothlet, value) {
+	const values = runTreeValues(slothlet, false);
+	let node = values === null ? undefined : WeakMapMethods.get(values, value);
+	if (node === undefined) {
+		// An object written onto a value the run stored, whose node is made as a read makes it: read now, while the member
+		// still holds it, which records the node (see `___createChildWrapper`).
+		const place = WeakMapMethods.get(RUN_TREE_PENDING, value);
+		if (place === undefined || SetMethods.has(RUN_TREE_RESOLVING, value)) return undefined;
+		WeakMapMethods.delete(RUN_TREE_PENDING, value);
+		if (place.wrapper.____slothletInternal.epoch !== slothlet._buildEpoch || place.wrapper.____slothletInternal.invalid) return undefined;
+		const impl = place.wrapper.____slothletInternal.impl;
+		const kept = impl !== null && typeof impl === "object" ? Reflect.getOwnPropertyDescriptor(impl, place.prop) : undefined;
+		if (kept === undefined || !("value" in kept) || kept.value !== value) return undefined;
+		SetMethods.add(RUN_TREE_RESOLVING, value);
+		try {
+			asFrameworkOp(slothlet, () => Reflect.get(place.wrapper.____slothletInternal.proxy, place.prop));
+		} catch {
+			return undefined;
+		} finally {
+			SetMethods.delete(RUN_TREE_RESOLVING, value);
+		}
+		node = WeakMapMethods.get(values ?? runTreeValues(slothlet, false) ?? new WeakMap(), value);
+		if (node === undefined) return undefined;
+	}
+	const wrapper = resolveWrapper(node);
+	return wrapper === null || wrapper.____slothletInternal.invalid ? undefined : node;
+}
+
+/**
+ * The nodes the instance's tree holds for an object assigned to it, by the instance and then by the object: a run storing
+ * the object again stores such a node, whose changes stay in the run (see `heldElsewhere` in {@link makeRunSelf}).
+ * @type {WeakMap<object, WeakMap<object, object[]>>}
+ * @private
+ */
+const INSTANCE_VALUES = new WeakMap();
+
+/**
+ * The node the instance's tree holds now for an object assigned to it (see {@link INSTANCE_VALUES}).
+ * @param {object} slothlet - The instance.
+ * @param {object} value - The object.
+ * @returns {object|undefined} The node's proxy, or undefined when the tree holds it no more.
+ * @private
+ */
+function instanceValueNode(slothlet, value) {
+	if ((slothlet._buildEpoch ?? 0) < 0) return undefined;
+	const values = WeakMapMethods.get(INSTANCE_VALUES, slothlet);
+	const nodes = values === undefined ? undefined : WeakMapMethods.get(values, value);
+	for (let index = 0; nodes !== undefined && index < nodes.length; index++)
+		if (instanceHolds(slothlet, nodes[index], value)) return nodes[index];
+	// An object written onto one assigned before, whose node is made as a read makes it.
+	const place = WeakMapMethods.get(RUN_TREE_PENDING, value);
+	if (place === undefined || place.wrapper.____slothlet !== slothlet || inRunTree(place.wrapper)) return undefined;
+	try {
+		const node = asFrameworkOp(slothlet, () => Reflect.get(place.wrapper.____slothletInternal.proxy, place.prop));
+		return instanceHolds(slothlet, node, value) ? node : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Whether the instance's tree holds a node of an object at the node's path now.
+ * @param {object} slothlet - The instance.
+ * @param {*} node - The node's proxy.
+ * @param {object} value - The object.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function instanceHolds(slothlet, node, value) {
+	const wrapper = node !== null && typeof node === "object" ? resolveWrapper(node) : null;
+	const path = wrapper === null ? null : wrapper.____slothletInternal.apiPath;
+	if (wrapper === null || wrapper.____slothletInternal.impl !== value || typeof path !== "string" || path === "") return false;
+	let held = slothlet.boundApi;
+	const segments = splitText(path, ".");
+	try {
+		asFrameworkOp(slothlet, () => {
+			for (let index = 0; index < segments.length && held !== null && held !== undefined; index++) held = held[segments[index]];
+		});
+	} catch {
+		return false;
+	}
+	return held !== null && typeof held === "object" && resolveWrapper(held) === wrapper;
+}
+
+/**
+ * The objects written onto a value a run's code stored in its tree (see {@link runTreeShares}) before any node was made of
+ * them, by the object: the node written and the member, so the node is made once the run stores the object again.
+ * @type {WeakMap<object, {wrapper: object, prop: string|symbol}>}
+ * @private
+ */
+const RUN_TREE_PENDING = new WeakMap();
+/** The objects {@link runTreeValueNode} is making the node of now. @type {Set<object>} @private */
+const RUN_TREE_RESOLVING = new Set();
+
+/**
+ * Note an object written onto a value a run's code stored in its tree, whose node is made as a read makes it (see
+ * {@link RUN_TREE_PENDING}).
+ * @param {UnifiedWrapper} wrapper - The node written.
+ * @param {string|symbol} prop - The member.
+ * @param {*} value - The value written.
+ * @returns {void}
+ * @private
+ */
+function noteRunTreeWrite(wrapper, prop, value) {
+	if (value === null || typeof value !== "object" || wrapper.____slothletInternal.runTreeValue !== true) return;
+	if (!WeakMapMethods.has(RUN_TREE_PENDING, value)) WeakMapMethods.set(RUN_TREE_PENDING, value, { __proto__: null, wrapper, prop });
+}
+
+/**
+ * Record the node the tree a run owns holds for an object, unless it holds one already (see {@link RUN_TREE_VALUES}).
+ * @param {object} slothlet - The instance.
+ * @param {object} value - The object.
+ * @param {object} node - The node's proxy.
+ * @returns {void}
+ * @private
+ */
+function noteRunTreeValue(slothlet, value, node) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
+	if ((slothlet._buildEpoch ?? 0) >= 0) {
+		let held = WeakMapMethods.get(INSTANCE_VALUES, slothlet);
+		if (held === undefined) WeakMapMethods.set(INSTANCE_VALUES, slothlet, (held = new WeakMap()));
+		const path = resolveWrapper(node)?.____slothletInternal.apiPath;
+		const kept = [node];
+		const known = WeakMapMethods.get(held, value);
+		// One node a path: the object assigned there again replaces the node it had.
+		for (let index = 0; known !== undefined && index < known.length; index++)
+			if (known[index] !== node && resolveWrapper(known[index])?.____slothletInternal.apiPath !== path) listPush(kept, known[index]);
+		WeakMapMethods.set(held, value, kept);
+		return;
+	}
+	const values = runTreeValues(slothlet, true);
+	if (values !== null && runTreeValueNode(slothlet, value) === undefined) WeakMapMethods.set(values, value, node);
+}
+
+/**
+ * Whether a change the run's `self` is making to this node and member goes to the run's record (see {@link runWrite}),
+ * without taking it.
+ * @param {object} node - The wrapper (or bound api) making the change.
+ * @param {string|symbol|null} prop - The member.
+ * @returns {{viewed: boolean}|null} The change, with whether its value is an object of a module's the run read through a
+ *   view of its own; null when it does not.
+ * @private
+ */
+function pendingRunWrite(node, prop) {
+	const pending = runShared.RUN_WRITE;
+	return pending !== null && pending.node === node && pending.prop === prop ? pending : null;
 }
 
 /**
@@ -4354,6 +4658,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		madeOfValues: new WeakMap(),
 		// the value the change being made now writes, for the node it is taken in as (see noteMadeOf)
 		writing: undefined,
+		// each plain object or array the run wrote onto an object it made before any node was made of it, by the value: the
+		// object and member holding it, so the node is made once the run stores the value again (see madeOfValue)
+		madeHolders: new WeakMap(),
 		// the changes that store one of those nodes under a key (see madeLocation), by the node's wrapper, in the order made
 		madeKeys: new WeakMap(),
 		// the nodes tracked (see trackedNodes) and where each lives for the run (see currentPlaces), kept until a change can
@@ -4367,6 +4674,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// run moves it (see madeView)
 		madeViews: new WeakMap(),
 		madeHostViews: new WeakMap(),
+		// once the run has a tree of its own, the run's view of each node that tree holds for an object stored in it, by the
+		// node's wrapper: one object, one view, through whichever key it is read (see forkedHandOut)
+		treeValueViews: new WeakMap(),
+		treeValueHostViews: new WeakMap(),
 		// the members of nodes the run made that it stored its own root view in: node's wrapper → (member → the root view)
 		rootMembers: new WeakMap(),
 		record
@@ -4468,8 +4779,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (real === undefined) return undefined;
 		const wrapper = nodeWrapperOf(real);
 		// A node of another instance is that instance's, as any other value is (its own rules decide a change to it). A node
-		// the run made (or a run it is opened in made) is the run's own object, stored as any value the run wrote is.
-		if (wrapper === null || wrapper === undefined || wrapper.____slothlet !== slothlet || inRunTree(wrapper) || isMade(wrapper))
+		// the run made (or a run it is opened in made) is the run's own object, stored as any value the run wrote is, and so
+		// is one the tree a run this one is opened in owns holds for an object that run stored (see runTreeShares). A node of
+		// that tree that stands for the instance's is a node like the instance's own.
+		if (
+			wrapper === null ||
+			wrapper === undefined ||
+			wrapper.____slothlet !== slothlet ||
+			wrapper.____slothletInternal.runOwned === true ||
+			isMade(wrapper)
+		)
 			return undefined;
 		return real;
 	};
@@ -4493,7 +4812,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @returns {boolean} Whether it did.
 	 */
 	function isMade(wrapper) {
-		return WeakSetMethods.has(run.madeNodes, wrapper) || (run.parent !== null && run.parent.made(wrapper));
+		return (
+			WeakSetMethods.has(run.madeNodes, wrapper) ||
+			// Once the run has a tree of its own, a node that tree holds for an object the run's code stored is its own object.
+			(run.forked && wrapper.____slothletInternal.runTreeValue === true && inRunTree(wrapper)) ||
+			(run.parent !== null && run.parent.made(wrapper))
+		);
 	}
 	/**
 	 * Note a node the run made (see isMade): what can move its place in the run changes with it.
@@ -4523,10 +4847,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @returns {object|Function|undefined} The node.
 	 */
 	const madeOfValue = (value) => {
+		// Once the run has a tree of its own, the tree holds the node (see runTreeValueNode).
+		if (run.forked) return undefined;
 		if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) return undefined;
 		const real = WeakMapMethods.get(run.madeOfValues, value);
 		if (real !== undefined && WeakSetMethods.has(run.madeNodes, nodeWrapperOf(real))) return real;
-		return undefined;
+		// A value written onto an object the run made, whose node is made as a read makes it (see localChange): made now, while
+		// the member still holds it.
+		const place = WeakMapMethods.get(run.madeHolders, value);
+		if (place === undefined) return undefined;
+		WeakMapMethods.delete(run.madeHolders, value);
+		const impl = place.holder.____slothletInternal.impl;
+		const kept = impl !== null && typeof impl === "object" ? Reflect.getOwnPropertyDescriptor(impl, place.prop) : undefined;
+		if (kept === undefined || !("value" in kept) || kept.value !== value || !WeakSetMethods.has(run.madeNodes, place.holder))
+			return undefined;
+		const childReal = memberNode(place.holder, place.prop, value);
+		const child = childReal === undefined ? null : resolveWrapper(childReal);
+		if (child === null || child === undefined || child.____slothletInternal.impl !== value) return undefined;
+		noteMade(child);
+		noteMadeOf(value, childReal);
+		addLocal(place.holder, place.prop, child);
+		changedTracking();
+		return childReal;
 	};
 	const NO_LOCALS = Objects.freeze([]);
 	/**
@@ -4799,7 +5141,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (wrapper === null || wrapper === undefined || WeakSetMethods.has(run.madeNodes, wrapper) || SetMethods.has(outerMadeWalks, wrapper))
 			return undefined;
 		if (!run.parent.made(wrapper)) return undefined;
-		const segments = run.parent.locate(wrapper);
+		let segments = run.parent.locate(wrapper);
+		if (segments === undefined && !run.forked && wrapper.____slothletInternal.runTreeValue === true && inRunTree(wrapper)) {
+			// A node the tree this run reads (one a run it is opened in owns) holds for an object that run stored: kept where
+			// the tree holds it.
+			const path = wrapper.____slothletInternal.apiPath;
+			segments = typeof path === "string" && path !== "" ? splitText(path, ".") : undefined;
+		}
 		if (segments === undefined || keyOf(segments) === keyOf(at)) return undefined;
 		SetMethods.add(outerMadeWalks, wrapper);
 		try {
@@ -4812,6 +5160,40 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		} finally {
 			SetMethods.delete(outerMadeWalks, wrapper);
 		}
+	};
+	/**
+	 * The run's view of the object a run this one is opened in holds for a plain object or array this run stores (#1577): a
+	 * node that run made of it, or the node the tree this run reads (one that run owns) holds for it, read where that run
+	 * keeps it. The value stored again is that object, as plain JS keeps one object wherever it is stored, and a change this
+	 * run makes through it stays in this run. Undefined for any other value, for one this run made a node of itself, and when
+	 * this run holds another value where the object is kept.
+	 * @param {*} value - The value stored.
+	 * @param {boolean} isHost - Whether the host writes through the views (see {@link viewAt}).
+	 * @returns {object|Function|undefined} The view.
+	 */
+	const heldElsewhere = (value, isHost) => {
+		if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) return undefined;
+		if (WeakMapMethods.has(run.madeOfValues, value)) return undefined;
+		let wrapper;
+		let segments;
+		const outerReal = run.parent === null ? undefined : run.parent.madeOf(value);
+		if (outerReal !== undefined) {
+			wrapper = nodeWrapperOf(outerReal);
+			segments = run.parent.locate(wrapper);
+		} else {
+			wrapper = nodeWrapperOf(runTreeValueNode(slothlet, value));
+			const path = wrapper === null ? undefined : wrapper.____slothletInternal.apiPath;
+			segments = typeof path === "string" && path !== "" ? splitText(path, ".") : undefined;
+		}
+		if (wrapper === null || wrapper === undefined || segments === undefined)
+			// One the instance holds is stored as the instance's node: the run's changes to it are the run's (see referenceView).
+			return isHost ? undefined : instanceValueNode(slothlet, value);
+		let held = viewAt([], parentSelf, false, isHost);
+		for (let index = 0; index < segments.length && held !== undefined; index++) {
+			held = held[segments[index]];
+			if (held === null || (typeof held !== "object" && typeof held !== "function")) held = undefined;
+		}
+		return held !== undefined && nodeWrapperOf(nodeRealOf(held)) === wrapper ? held : undefined;
 	};
 	/**
 	 * The value a change keeps (a definition's value, an assignment's), or undefined for a removal.
@@ -5200,6 +5582,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	run.tracked = trackedNodes;
 	run.trackedVersion = () => run.trackedVersionCount;
 	run.made = isMade;
+	// The node the run, or a run it is opened in, made of a plain object or array it wrote (see madeOfValue).
+	run.madeOf = (value) => madeOfValue(value) ?? (run.parent === null ? undefined : run.parent.madeOf(value));
 	run.live = liveReferences;
 	run.viewOf = referenceView;
 	if (run.parent !== null) {
@@ -5341,7 +5725,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (change.reference !== true && value !== null && (typeof value === "object" || typeof value === "function")) {
 			const real = nodeRealOf(value);
 			const wrapper = real === undefined ? null : nodeWrapperOf(real);
-			if (wrapper !== null && wrapper !== undefined && wrapper.____slothlet === slothlet && !inRunTree(wrapper)) {
+			if (wrapper !== null && wrapper !== undefined && wrapper.____slothlet === slothlet && !runTreeShares(wrapper)) {
 				// A node itself, not a view of one, is one the node written made of the value: no instance node is stored bare here.
 				if (real === value && !isMade(wrapper)) {
 					noteMade(wrapper);
@@ -6808,6 +7192,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const change = (op, prop, payload) => {
+			// An object a run this one is opened in holds is stored as that object (see heldElsewhere).
+			if (!forked() && (op === "set" || (op === "define" && payload !== null && typeof payload === "object" && "value" in payload))) {
+				const elsewhere = heldElsewhere(op === "set" ? payload : payload.value, host);
+				if (elsewhere !== undefined) payload = op === "set" ? elsewhere : { __proto__: null, ...payload, value: elsewhere };
+			}
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)
@@ -6861,6 +7250,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (made) syncClosedChange(op, prop);
 					return made;
 				}
+				// A node the run made closed with its view, and so did the object it stands for (see nodeChange): the change is
+				// made on the node too, as on the object, which refuses what the closed object refuses.
+				if (local && real !== undefined && delegatedRunSink === null && !Reflect.isExtensible(real) && !apply(real)) return false;
 				const done = apply(shell);
 				// A change made to a node the run closed before it has a tree of its own is kept for that tree, in the order made.
 				if (done && other === view && !viewForked() && delegatedRunSink === null && parts.length !== 0) {
@@ -6949,6 +7341,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (wrapper !== null) {
 				addLocal(holder, prop, wrapper);
 				if (node !== undefined) WeakSetMethods.add(run.referencedNodes, wrapper);
+			} else if (
+				fresh &&
+				typeof held === "object" &&
+				!WeakMapMethods.has(run.madeOfValues, held) &&
+				!WeakMapMethods.has(run.madeHolders, held)
+			) {
+				// Its node is made once the run stores the value again (see madeOfValue).
+				WeakMapMethods.set(run.madeHolders, held, { __proto__: null, holder, prop });
 			}
 			if (places !== null) relocate(places);
 			else changedTracking();
@@ -7122,7 +7522,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// A node the run made, or a view of one, is stored as that node (see madeLocation), and the run's own root view as
 				// itself: the key holds the object, as plain JS keeps it, not a node made anew of it.
 				const madeReal = stored === undefined ? nodeRealOf(held) : undefined;
-				const made = madeReal !== undefined && WeakSetMethods.has(run.madeNodes, nodeWrapperOf(madeReal)) ? madeReal : undefined;
+				// So is a node a run this one is opened in made, which reads where that run keeps it (see outerMadeView).
+				const made = madeReal !== undefined && isMade(nodeWrapperOf(madeReal)) ? madeReal : undefined;
 				const kept = stored ?? made ?? (isOwnRoot(held) ? held : undefined);
 				if (kept !== undefined) {
 					// A run this one is opened in passes the change on as it reads the value: a node this run made is none of that
@@ -7186,11 +7587,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				return sink(op === "delete" ? { op } : { op, descriptor: payload });
 			}
 			if (atInstanceRoot && op === "set" && typeof prop === "string") {
-				// A write at the root is the one a top-level `self.X = …` makes: through `setOwnedProperty`.
-				// A plain object the run stores is held as itself, as one stored on a node is: what is written to it later reads
-				// through the key, and a write through the key reaches it, as plain JS keeps the object.
-				runWrite(slothlet.boundApi, String(prop), sink, () =>
-					apiManager.setOwnedProperty(String(prop), unwrapSelfView(payload), writers(), !util.types.isProxy(payload))
+				// A write at the root is the one a top-level `self.X = …` makes: through `setOwnedProperty`, which holds an object
+				// the run stores as itself (see `ApiManager#assignedNode`).
+				// A module's object the run read through a view of its own (a class's prototype) is none of the run's: its key keeps
+				// the run's changes to itself.
+				const given = unwrapSelfView(payload);
+				runWrite(
+					slothlet.boundApi,
+					String(prop),
+					sink,
+					() => apiManager.setOwnedProperty(String(prop), given, writers()),
+					given !== payload
 				);
 				return true;
 			}
@@ -7214,7 +7621,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (op === "set" && viewAccessor(real, prop) !== null) return true;
 				return sink(
 					op === "set"
-						? { op, value: node === null || typeof node.___wrapOnSet !== "function" ? payload : node.___wrapOnSet(prop, payload) }
+						? { op, value: node === null || typeof node.___wrapOnSet !== "function" ? payload : node.___wrapOnSet(prop, payload, true) }
 						: op === "define"
 							? { op, descriptor: { __proto__: null, ...payload } }
 							: { op }
@@ -7430,6 +7837,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// A member that is the node itself, or a node above it, answers the view the reader came through (#1304).
 					const onPath = viewOnPath(parts, value, host);
 					if (onPath !== undefined) return onPath;
+					// A node the run's tree holds for an object stored in it is one object wherever it is stored: one view.
+					const valueWrapper = nodeWrapperOf(value);
+					const treeValue =
+						valueWrapper !== null &&
+						valueWrapper !== undefined &&
+						valueWrapper.____slothletInternal.deferChildAdopt === true &&
+						(valueWrapper.____slothletInternal.runOwned === true ||
+							nodeWrapperOf(runTreeValueNode(slothlet, valueWrapper.____slothletInternal.impl)) === valueWrapper);
+					if (treeValue) {
+						const views = host ? run.treeValueHostViews : run.treeValueViews;
+						const known = WeakMapMethods.get(views, valueWrapper);
+						if (known !== undefined) return known;
+						const made = viewAt(concatLists(parts, [prop]), value, local || WeakSetMethods.has(run.local, value), host);
+						WeakMapMethods.set(views, valueWrapper, made);
+						return made;
+					}
 					return viewAt(concatLists(parts, [prop]), value, local || WeakSetMethods.has(run.local, value), host);
 				}
 				// A stand-in, or a crossing view, of an ordinary object of a module's, as before the run had a tree of its own.
@@ -8843,10 +9266,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (instanceChanges !== null && instanceChanges.length !== 0) merged = mergeChanges(merged, instanceChanges);
 			const nsLogs = [];
 			for (let outer = run; outer !== null; outer = outer.parent) if (!outer.forked) listUnshift(nsLogs, outer.nsLog);
+			// The changes this run's own code made: an object it stored is carried as its own object, one a run it is opened in
+			// stored as one whose changes stay in this run (see `ApiManager#carryRunWrites`).
+			const own = new WeakSet();
+			for (let index = 0; index < run.log.length; index++) WeakSetMethods.add(own, run.log[index]);
 			// What the run kept is the run's: written through the root as the run's views write, never as the host's.
 			asBuild(() =>
 				asRunView(() => {
-					if (merged.length !== 0) slothlet.handlers.apiManager.carryRunWrites(merged);
+					if (merged.length !== 0) slothlet.handlers.apiManager.carryRunWrites(merged, own);
 					for (let index = 0; index < nsLogs.length; index++) carryFrameworkWrites(nsLogs[index]);
 				})
 			);
@@ -8953,6 +9380,12 @@ export function RunLayer(Base) {
 					snapshotBarrier,
 					fillPrototype,
 					inRunTree,
+					runTreeShares,
+					runTreeValueNode,
+					noteRunTreeValue,
+					noteRunTreeWrite,
+					objectAtStart,
+					pendingRunWrite,
 					ownRunTreeArray,
 					markRunTreeHeld,
 					treeHides: runTreeHides,
@@ -9061,10 +9494,12 @@ export function RunLayer(Base) {
 			 * @param {object} wrapper - The node written.
 			 * @param {string|symbol} prop - The member.
 			 * @param {*} value - The value assigned.
+			 * @param {boolean} [recorded=false] - Whether the write goes to a run's record rather than onto the node (see
+			 *   {@link runWrite}).
 			 * @returns {*} What the node stores.
 			 * @private
 			 */
-			___wrapOnSet(prop, value) {
+			___wrapOnSet(prop, value, recorded = false) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/run", import.meta.url);
 				const wrapper = this;
 				let stored = value;
@@ -9074,6 +9509,9 @@ export function RunLayer(Base) {
 					!util.types.isProxy(value) &&
 					resolveWrapper(value) === null
 				) {
+					// An object a tree a run owns holds already is that node (see RUN_TREE_VALUES).
+					const held = recorded ? undefined : runTreeValueNode(wrapper.____slothlet, value);
+					if (held !== undefined) return held;
 					// deferChildAdopt: a user-assigned object is wrapped lazily so an arbitrarily deep
 					// grafted chain is not adopted recursively at assignment (#329 / #247 unbounded depth).
 					const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
@@ -9084,8 +9522,18 @@ export function RunLayer(Base) {
 						// when it was already a wrapper) — its null/undefined/opaque/cycle returns are excluded
 						// by that guard. So `wrappedInternal` is always truthy; the else can't be reached.
 						/* v8 ignore else - wrappedInternal is always a resolved wrapper here (see above); the else is unreachable */
-						if (wrappedInternal) wrappedInternal.____slothletInternal.userAssigned = true;
+						if (wrappedInternal) {
+							wrappedInternal.____slothletInternal.userAssigned = true;
+							// The code's own value: a node of a run's tree made of it stands for it (see runTreeShares). A value the
+							// framework carries into the tree (another tree's, see `ApiManager#carryRunWrites`) is not.
+							if (!MapMethods.has(FRAMEWORK_WRITES, wrapper)) {
+								wrappedInternal.____slothletInternal.runOwned = true;
+								// Stored in the tree itself, not in a run's record: the tree's own object.
+								if (!recorded) wrappedInternal.____slothletInternal.runTreeValue = true;
+							}
+						}
 						stored = wrapped;
+						if (!recorded && typeof value === "object") noteRunTreeValue(wrapper.____slothlet, value, wrapped);
 					}
 				}
 				return stored;

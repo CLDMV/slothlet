@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:53:43-08:00 (1797756823)
+ *	@Last modified time: 2026-12-20T03:02:15-08:00 (1797764535)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,11 +96,19 @@ import {
 	String,
 	StringMethods,
 	Symbol,
+	WeakMap,
+	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
+/**
+ * What {@link ApiManager#carriedNode} answers for a change the carry leaves out: it reached the run's own object when made.
+ * @type {symbol}
+ * @private
+ */
+const CARRIED_ALREADY = Symbol("carriedAlready");
 const {
 	resolveWrapper,
 	nodeBehind,
@@ -120,7 +128,11 @@ const {
 	sameSnapshotMember,
 	builtinBehind,
 	reportsWritable,
-	originalAccessor
+	originalAccessor,
+	runTreeValueNode,
+	noteRunTreeValue,
+	pendingRunWrite,
+	objectAtStart
 } = unifiedWrapperOwn;
 const { versionDispatcherRecord } = frameworkInternalsInternals("lib/handlers/api-manager");
 
@@ -842,8 +854,6 @@ export class ApiManager extends ComponentBase {
 	 * @param {unknown} value - Value to write. Functions/objects are wrapped via UnifiedWrapper; primitives stored as-is.
 	 * @param {object|Array<object>|null} callerWrapper - Caller's wrapper from ALS (may be null for external code); a list,
 	 *   the executing wrapper first, when the writer acts for several modules (#597) — each has to own the path.
-	 * @param {boolean} [live=false] - Whether a plain object written is held as a live view of the object itself, as one
-	 *   assigned on a node is (wrap-on-set), rather than through a copy of it: what a full-isolation run's `self` stores.
 	 * @returns {boolean} Whether the write was made, as `Reflect.set` answers it: false when the parent refuses the member
 	 *   (a closed root or node, a read-only member), so the caller's set trap answers false and an assignment in strict
 	 *   code throws, as it would on a plain object (#960).
@@ -856,7 +866,7 @@ export class ApiManager extends ComponentBase {
 	 *   (`slothlet`, `shutdown`, `destroy`).
 	 * @public
 	 */
-	setOwnedProperty(apiPath, value, callerWrapper, live = false) {
+	setOwnedProperty(apiPath, value, callerWrapper) {
 		// Reject prototype-pollution segments BEFORE the canonical normalizer runs. This surface has
 		// its own dedicated LOOSE_SET_RESERVED_KEY error; `normalizeApiPath` now also blocks these
 		// segments, but with a generic API_PATH_INVALID, so the check must run first to
@@ -932,24 +942,20 @@ export class ApiManager extends ComponentBase {
 		const isOwnNode =
 			own !== null && own.____slothletInternal?.apiPath === ArrayMethods.join(parts, ".") && own.____slothlet === this.slothlet;
 		const isWrappable = !isOwnNode && (typeof value === "function" || (value !== null && typeof value === "object"));
-		// A run's own object stands for the object it was given, as plain JS keeps the object: what is written to the object
-		// later reads through it, and a write through it reaches the object.
-		const prototype =
-			isWrappable && live && typeof value === "object" && !util.types.isProxy(value) ? Reflect.getPrototypeOf(value) : undefined;
-		if (prototype === Objects.prototype || prototype === null) {
-			const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
-				mode: "eager",
-				apiPath: ArrayMethods.join(parts, "."),
-				initialImpl: value,
-				isCallable: false,
-				moduleID: callerModuleID,
-				sourceFolder: callerSourceFolder,
-				deferChildAdopt: true
-			});
-			wrapper.____slothletInternal.sourceValue = value;
-			wrapper.____slothletInternal.instanceSource = false;
-			wrapper.____slothletInternal.userAssigned = true;
-			stored = wrapper.___createProxy();
+		// An object or array written is held as the object itself, as one assigned on a node is (wrap-on-set) and as plain JS
+		// keeps it: what is written to the object later reads through the path, and a write through the path reaches it.
+		const record = isWrappable ? pendingRunWrite(this.slothlet.boundApi, coercedPath) : null;
+		const viewed = record !== null && record.viewed;
+		const assigned =
+			isWrappable && !viewed
+				? this.assignedNode(ArrayMethods.join(parts, "."), value, {
+						moduleID: callerModuleID,
+						sourceFolder: callerSourceFolder,
+						recorded: record !== null
+					})
+				: null;
+		if (assigned !== null) {
+			stored = assigned;
 		} else if (isWrappable) {
 			const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 				mode: this.____config.mode,
@@ -959,6 +965,8 @@ export class ApiManager extends ComponentBase {
 				sourceFolder: callerSourceFolder
 			});
 			wrapper.___setImpl(value, callerModuleID);
+			// The writer's own value, as an object the path holds as itself is (see assignedNode).
+			if (!viewed) wrapper.____slothletInternal.runOwned = true;
 			stored = wrapper.___createProxy();
 		}
 
@@ -997,6 +1005,56 @@ export class ApiManager extends ComponentBase {
 		}
 		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
 		return written;
+	}
+
+	/**
+	 * The node an object or array written at the root is held as: a live view of the object itself, as an object assigned on
+	 * any node is (wrap-on-set), so a change made to the object later reads through the node and a write through the node
+	 * reaches the object, and a frozen, sealed or non-extensible object stays closed. One path for every root write: the
+	 * host's (`api.x = o`), a module's (`self.x = o`), a view's and a run's. Null for a value held as it is: a primitive, a
+	 * function, a built-in that carries data (a `Map`, a `Date`), a proxy and a node.
+	 *
+	 * In a tree a run owns, the object stored again is the node stored first, and the node a run's code makes stands for
+	 * the object (`own`): the tree's other nodes share their values with the instance and keep a change to themselves.
+	 *
+	 * @param {string} apiPath - The path the node is placed at.
+	 * @param {*} value - The value written.
+	 * @param {object} [options] - Where the node is placed from.
+	 * @param {string|null} [options.moduleID=null] - The writing module.
+	 * @param {string|null} [options.sourceFolder=null] - Its source folder.
+	 * @param {boolean} [options.own=true] - Whether the run's own code stores it, rather than the framework carrying
+	 *   another tree's value into a run's tree.
+	 * @param {boolean} [options.recorded=false] - Whether the write goes to a run's record, not into the tree.
+	 * @param {boolean} [options.data=false] - Whether the host assigned it, as data (#826).
+	 * @returns {object|null} The node's proxy, or null.
+	 * @internal
+	 */
+	assignedNode(apiPath, value, { moduleID = null, sourceFolder = null, own = true, recorded = false, data = false } = {}) {
+		if (value === null || typeof value !== "object" || util.types.isProxy(value)) return null;
+		if (resolveWrapper(value) !== null || unifiedWrapperOwn.UnifiedWrapper._staysValue(value)) return null;
+		const held = recorded ? undefined : runTreeValueNode(this.slothlet, value);
+		if (held !== undefined) return held;
+		const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
+			mode: "eager",
+			apiPath,
+			initialImpl: value,
+			isCallable: false,
+			moduleID,
+			sourceFolder,
+			deferChildAdopt: true
+		});
+		const internal = wrapper.____slothletInternal;
+		internal.sourceValue = value;
+		internal.instanceSource = false;
+		if (own) internal.runOwned = true;
+		// A run's record keeps the node as the run's own object (see `makeRunSelf` in handlers/unified-wrapper/run); a node
+		// the tree holds is the tree's own object, which a run opened in the run that owns the tree reads as that run's.
+		if (recorded) internal.userAssigned = true;
+		else if (own) internal.runTreeValue = true;
+		if (data) internal.assignedData = true;
+		const proxy = wrapper.___createProxy();
+		if (!recorded) noteRunTreeValue(this.slothlet, value, proxy);
+		return proxy;
 	}
 
 	/**
@@ -7168,6 +7226,35 @@ export class ApiManager extends ComponentBase {
 				configurable: described.configurable !== false
 			};
 		};
+		// A node a run's code made of an object it stored in its tree stands for the object (see `runTreeShares` in
+		// handlers/unified-wrapper/run): the copy, a run's opened in that one, holds the same object through a node that keeps
+		// the run's changes to itself, the one node the copy holds for the object wherever the run stores it again.
+		const runOwnedValue = (value) => {
+			if (value === null || typeof value !== "object") return false;
+			const wrapper = resolveWrapper(value);
+			return wrapper !== null && wrapper.____slothletInternal.runOwned === true && wrapper.____slothletInternal.deferChildAdopt === true;
+		};
+		// What a node held as of the run's start, when it was changed since (see `startMembers`).
+		const versionOf = (wrapper) => {
+			if (snap === null) return null;
+			const epoch = wrapper.____slothletInternal.epoch;
+			if (outer === null || typeof epoch !== "number" || epoch >= 0)
+				return nodeVersion(wrapper.____slothletInternal.proxy ?? wrapper, snap);
+			const held = outerVersion(wrapper);
+			return held === CURRENT ? null : held;
+		};
+		const carryOwned = (target, key, held, value, path, atRoot) => {
+			const origins = new WeakMap();
+			const raw =
+				snap === null ? resolveWrapper(value).____slothletInternal.impl : objectAtStart(resolveWrapper(value), versionOf, origins);
+			const node = atRoot && typeof key === "string" ? this.assignedNode(key, raw, { own: false }) : null;
+			carryMember(target, key, held, node ?? raw, path);
+			try {
+				frameworkWrite(target, () => this.noteCarried(target, key, raw, origins));
+			} catch {
+				// A member the copy cannot read is not recorded.
+			}
+		};
 		const isTreeNode = (value) => {
 			if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const wrapper = resolveWrapper(value);
@@ -7326,6 +7413,10 @@ export class ApiManager extends ComponentBase {
 					carryMember(toProxy, key, held, undefined, memberPath);
 					continue;
 				}
+				if (runOwnedValue(fromValue)) {
+					carryOwned(toProxy, key, held, fromValue, memberPath, false);
+					continue;
+				}
 				if (isTreeNode(fromValue)) {
 					const toValue = toWrapper[key];
 					if (ownBuiltin(toProxy, key, toValue, memberPath)) continue;
@@ -7370,6 +7461,10 @@ export class ApiManager extends ComponentBase {
 				carryMember(toTarget, key, held, undefined, memberPath);
 				continue;
 			}
+			if (runOwnedValue(fromValue)) {
+				carryOwned(toTarget, key, held, fromValue, memberPath, true);
+				continue;
+			}
 			if (isTreeNode(fromValue)) {
 				const toValue = toRoot[key];
 				if (ownBuiltin(toTarget, key, toValue, memberPath)) continue;
@@ -7391,11 +7486,17 @@ export class ApiManager extends ComponentBase {
 	 * the run made it, so it is made here as the framework's own write, a node written being carried as what was written
 	 * for the copy to make its own node of. A member the run's module created is recorded as that module's.
 	 *
+	 * An object the run's own code stored is carried as the run's object, as it stood for the object before (see
+	 * {@link ApiManager#assignedNode}); one a run it is opened in stored, or the instance, is carried as a node of the tree
+	 * that keeps the run's changes to itself. Either is the node the tree holds for the object wherever the run stores it
+	 * again.
+	 *
 	 * @param {RunWrite[]} log - The changes.
+	 * @param {WeakSet<RunWrite>|null} [own=null] - The changes the run's own code made, of those in `log`.
 	 * @returns {void}
 	 * @internal
 	 */
-	carryRunWrites(log) {
+	carryRunWrites(log, own = null) {
 		const root = this.slothlet.boundApi;
 		const carried = (value) => {
 			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
@@ -7473,13 +7574,86 @@ export class ApiManager extends ComponentBase {
 						return;
 					}
 					value = carried(entry.value);
-					parent[key] = value;
+					const ownChange = own !== null && WeakSetMethods.has(own, entry);
+					const held = this.carriedNode(parent, key, value, entry.parts.length === 0, ownChange);
+					// A change below the run's own object reached the object when it was made.
+					if (held === CARRIED_ALREADY) return;
+					parent[key] = held;
+					this.noteCarried(parent, key, value);
 				});
 			} catch {
 				continue;
 			}
 			note(parent, key, had, runtimeMemberChanged(before, runtimeMemberState(parent, key)));
 			if (entry.created && typeof key === "string") this.recordCreated(mapList(parts, String), entry.created, value);
+		}
+	}
+
+	/**
+	 * What a carry into a tree a run owns writes for a value (see {@link ApiManager#carryRunWrites}): at the root, an object
+	 * becomes a node of its own, the run's object when the run's own code stored it, else one that keeps the run's changes to
+	 * itself; below the root, an object the run's own code stored becomes the run's object, and any other value is written as
+	 * it is, for the node to take in as one that keeps the run's changes to itself. An object the tree holds a node for already
+	 * is that node. {@link CARRIED_ALREADY} for a change below the run's own object, which reached the object when it was made.
+	 * @param {object} parent - The node (or the root) written.
+	 * @param {string|symbol} key - The member.
+	 * @param {*} value - The value carried.
+	 * @param {boolean} atRoot - Whether `parent` is the root.
+	 * @param {boolean} ownChange - Whether the run's own code made the change.
+	 * @returns {*} What to write.
+	 * @internal
+	 */
+	carriedNode(parent, key, value, atRoot, ownChange) {
+		const parentWrapper = atRoot ? null : resolveWrapper(parent);
+		if (ownChange && parentWrapper !== null && parentWrapper.____slothletInternal.runOwned === true) return CARRIED_ALREADY;
+		if (value === null || typeof value !== "object" || typeof key !== "string") return value;
+		const held = runTreeValueNode(this.slothlet, value);
+		if (held !== undefined) return held;
+		if (atRoot) return this.assignedNode(key, value, { own: ownChange }) ?? value;
+		if (ownChange && parentWrapper !== null && typeof parentWrapper.___wrapOnSet === "function") {
+			const node = parentWrapper.___wrapOnSet(key, value);
+			const wrapper = node === value ? null : resolveWrapper(node);
+			if (wrapper !== null) {
+				wrapper.____slothletInternal.runOwned = true;
+				wrapper.____slothletInternal.runTreeValue = true;
+			}
+			return node;
+		}
+		return value;
+	}
+
+	/**
+	 * Record the nodes a tree a run owns holds for an object carried into it and for every plain object and array below it
+	 * (see {@link ApiManager#carryRunWrites}), as the node reads each: the run storing one again gets that node.
+	 * @param {object} parent - The node (or the root) the object was written to.
+	 * @param {string|symbol} key - The member.
+	 * @param {*} value - The object.
+	 * @param {WeakMap<object, object>|null} [origins=null] - The object each copy carried stands for (see `objectAtStart` in
+	 *   handlers/unified-wrapper/run): the node is recorded for that object too.
+	 * @param {Set<object>} [seen] - The objects recorded so far.
+	 * @returns {void}
+	 * @internal
+	 */
+	noteCarried(parent, key, value, origins = null, seen = new Set()) {
+		if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) return;
+		if (SetMethods.has(seen, value)) return;
+		SetMethods.add(seen, value);
+		const prototype = Reflect.getPrototypeOf(value);
+		if (prototype !== Objects.prototype && prototype !== null && !Arrays.isArray(value)) return;
+		let node;
+		try {
+			node = Reflect.get(parent, key);
+		} catch {
+			return;
+		}
+		const wrapper = node !== null && (typeof node === "object" || typeof node === "function") ? resolveWrapper(node) : null;
+		if (wrapper === null || wrapper.____slothletInternal.impl !== value) return;
+		noteRunTreeValue(this.slothlet, value, node);
+		const origin = origins === null ? undefined : WeakMapMethods.get(origins, value);
+		if (origin !== undefined) noteRunTreeValue(this.slothlet, origin, node);
+		for (let index = 0, keys = Objects.keys(value); index < keys.length; index++) {
+			const described = Reflect.getOwnPropertyDescriptor(value, keys[index]);
+			if (described !== undefined && "value" in described) this.noteCarried(node, keys[index], described.value, origins, seen);
 		}
 	}
 
