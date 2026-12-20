@@ -938,7 +938,13 @@ export class ApiManager extends ComponentBase {
 		// they get the same hook / permission / lifecycle treatment that
 		// `api.slothlet.api.add()`-loaded modules get. Primitives stored verbatim.
 		let stored = value;
-		const isWrappable = typeof value === "function" || (value !== null && typeof value === "object");
+		// A node written back to its own path is that node, as the same object is on an object: wrapping it in a node of its own
+		// would nest it one level deeper for every such write, and the write meets what a write of any other value meets (a
+		// member that cannot be written, a closed parent, the record of a run).
+		const own = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		const isOwnNode =
+			own !== null && own.____slothletInternal?.apiPath === ArrayMethods.join(parts, ".") && own.____slothlet === this.slothlet;
+		const isWrappable = !isOwnNode && (typeof value === "function" || (value !== null && typeof value === "object"));
 		if (isWrappable) {
 			const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 				mode: this.____config.mode,
@@ -966,7 +972,24 @@ export class ApiManager extends ComponentBase {
 		});
 		// The parent answers the write as an object does: a closed parent or a read-only member refuses it with false, which
 		// the set trap hands back, rather than a TypeError from this (strict) code whatever the caller's mode (#960).
+		// What the path holds before a node is put back, to tell a change from a write of the node over itself.
+		const priorHeld = isOwnNode ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
 		const written = Reflect.set(parent, finalKey, stored);
+		// A node put back where another value stood changes what the path holds, as a new value stored there does.
+		if (written && isOwnNode && priorHeld !== own && this.slothlet.handlers?.lifecycle) {
+			const metadata = this.slothlet.handlers.metadata.getSystemMetadata(own);
+			this.slothlet.handlers.lifecycle.emitInternal("impl:changed", {
+				apiPath: own.____slothletInternal.apiPath,
+				wrapper: Objects.freeze({ ____impl: own.____slothletInternal.impl }),
+				____wrapperRef: own,
+				source: "hot-reload",
+				moduleID: callerModuleID || metadata?.baseModuleID || null,
+				filePath: metadata?.filePath,
+				exportPath: own.____slothletInternal.exportPath ?? null,
+				memberExportPaths: own.____slothletInternal.memberExportPaths ?? null,
+				sourceFolder: metadata?.sourceFolder
+			});
+		}
 		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
 		return written;
 	}
@@ -1807,6 +1830,16 @@ export class ApiManager extends ComponentBase {
 		// A module no longer mounted (removed, or gone with the instance it belonged to) owns nothing (#625).
 		if (ownedRoot === null) return false;
 		const ownership = this.slothlet.handlers.ownership;
+		// One walk, deepest first. A path below a node fronting a module's own Proxy is the Proxy's to answer (#1627)
+		// where nothing registered nearer answers first: a direct member of the node is the contributor's whatever sits
+		// registered at the member's own path (a merge's colliding member included), and a deeper path with no
+		// registration between it and the node is the contributor's too. Where a nearer registration sits — a member
+		// the node's merge placed included, and not an entry a merge flagged a loss or a replace shadowed, which holds
+		// a Proxy that is not live at the path and answers for nothing — it is the nearest registered ancestor's
+		// answer, as every other walk answers (#1627). The deepest fronting node governs what it governs. The write
+		// to the node itself is not below one, and keeps the whole stack.
+		let generic = null;
+		let nearer = false;
 		for (let length = parts.length; length > 0; length--) {
 			// An add in flight has registered its own content already: that is not who owned the path before it. Its
 			// module's entry counts only where that module owned the path before the add began, whichever module writes
@@ -1816,21 +1849,31 @@ export class ApiManager extends ComponentBase {
 				ownership.getPathHistory(at),
 				(entry) => inFlight === null || String(entry.moduleID) !== inFlight.moduleID || MapMethods.has(inFlight.prior, at)
 			);
+			if (length < parts.length) {
+				const fronting = filterList(stack, (entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy);
+				if (fronting.length > 0 && (nearer === false || length === parts.length - 1))
+					return String(fronting[fronting.length - 1].moduleID) === moduleID;
+			}
+			// The nearest registered ancestor's answer, recorded and kept.
 			if (stack.length === 0) continue;
-			// Modules mounted at one point share that point's subtree only, never each other's other mounts.
-			const path = ArrayMethods.join(parts, ".");
-			const sharedHere = (mount) => mount !== "." && mount !== "" && (path === mount || StringMethods.startsWith(path, `${mount}.`));
-			const ownMounts = filterList(ownership.getModuleMounts(moduleID), sharedHere);
-			return ArrayMethods.some(
-				stack,
-				(entry) =>
-					String(entry.moduleID) === moduleID ||
-					ArrayMethods.some(ownership.getModuleMounts(String(entry.moduleID)), (mount) =>
-						typeof ownMounts === "string" ? StringMethods.includes(ownMounts, mount) : ArrayMethods.includes(ownMounts, mount)
-					)
-			);
+			if (generic === null) {
+				// Modules mounted at one point share that point's subtree only, never each other's other mounts.
+				const path = ArrayMethods.join(parts, ".");
+				const sharedHere = (mount) => mount !== "." && mount !== "" && (path === mount || StringMethods.startsWith(path, `${mount}.`));
+				const ownMounts = filterList(ownership.getModuleMounts(moduleID), sharedHere);
+				generic = ArrayMethods.some(
+					stack,
+					(entry) =>
+						String(entry.moduleID) === moduleID ||
+						ArrayMethods.some(ownership.getModuleMounts(String(entry.moduleID)), (mount) =>
+							typeof ownMounts === "string" ? StringMethods.includes(ownMounts, mount) : ArrayMethods.includes(ownMounts, mount)
+						)
+				);
+			}
+			// A live entry nearer than a fronting node answers for the paths below it before the node's contributor does.
+			if (nearer === false) nearer = ArrayMethods.some(stack, (entry) => !entry.isMergeLoss && !entry.shadowedBy);
 		}
-		return false;
+		return generic ?? false;
 	}
 
 	/**

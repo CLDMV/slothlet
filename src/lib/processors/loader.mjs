@@ -757,7 +757,10 @@ export class Loader extends ComponentBase {
 		const contextManager = this.slothlet.contextManager;
 		if (typeof contextManager?.runModuleLoad !== "function")
 			return this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal, entry);
-		return contextManager.runModuleLoad(createModuleLoad(this.slothlet, filePath, moduleID), () =>
+		// A copy's file imported under the stamp of a reload the copied tree came after takes that stamp in its URL (see #loadModuleFile):
+		// the load records the stamp its import carries.
+		const copiedStamp = copyFrom?.reloadStampOf?.(filePath, moduleID ?? null) ?? null;
+		return contextManager.runModuleLoad(createModuleLoad(this.slothlet, filePath, moduleID, cacheBust ?? copiedStamp), () =>
 			this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, runSeal, entry)
 		);
 	}
