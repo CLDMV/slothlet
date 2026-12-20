@@ -40,7 +40,6 @@ import {
 	Boolean,
 	concatLists,
 	copyList,
-	decodeURIComponent,
 	filterList,
 	FunctionMethods,
 	functionSource,
@@ -58,7 +57,6 @@ import {
 	PrototypeFunctions,
 	Reflect,
 	RegExpMethods,
-	regExpReplace,
 	setFrom,
 	SetMethods,
 	setValues,
@@ -68,7 +66,6 @@ import {
 	Symbol,
 	SymbolMethods,
 	Symbols,
-	URL,
 	WeakMap,
 	WeakMapMethods,
 	WeakRef,
@@ -3231,8 +3228,8 @@ function heldListener(slothlet, entry) {
 		// Refused here: a stand-in that refuses every use for whoever makes it, the same one every time.
 	}
 	let byInstance = WeakMapMethods.get(LISTENER_STAND_INS, entry);
-	if (byInstance === undefined) WeakMapMethods.set(LISTENER_STAND_INS, entry, (byInstance = new Map()));
-	const known = MapMethods.get(byInstance, slothlet);
+	if (byInstance === undefined) WeakMapMethods.set(LISTENER_STAND_INS, entry, (byInstance = new WeakMap()));
+	const known = WeakMapMethods.get(byInstance, slothlet);
 	if (known !== undefined) return known;
 	const check = () => enforceCodeMember(owner, code, null);
 	const handler = { __proto__: null };
@@ -3257,13 +3254,13 @@ function heldListener(slothlet, entry) {
 	const standIn = new NativeProxy(entry, handler);
 	WeakMapMethods.set(PINNED_CODE_MEMBERS, standIn, entry);
 	WeakMapMethods.set(LISTENER_STAND_IN_TARGETS, standIn, entry);
-	MapMethods.set(byInstance, slothlet, standIn);
+	WeakMapMethods.set(byInstance, slothlet, standIn);
 	return standIn;
 }
 
 /**
- * The stand-in {@link heldListener} made for each listener, by instance.
- * @type {WeakMap<Function, Map<object, Function>>}
+ * The stand-in {@link heldListener} made for each listener, by instance, each held only as long as its instance is.
+ * @type {WeakMap<Function, WeakMap<object, Function>>}
  * @private
  */
 const LISTENER_STAND_INS = new WeakMap();
@@ -3324,20 +3321,19 @@ function unheldEntry(entry) {
  * A list the writer built (`[existing, listener]`) is stored as a copy of it holding the entries the table holds, and
  * its other data members as they are (Node's `warned` among them), so the writer's own list is never changed and never
  * becomes the emitter's: a listener registered later is never added to a list the writer still holds. An accessor of
- * the list's is left out of the copy. A list Node's own code builds ({@link writtenByNode}) is never the writer's, and
- * is stored as it is ({@link unheldInPlace}), so Node goes on using the list the emitter holds.
+ * the list's is left out of the copy. Every list is copied, whoever's code makes the write and whatever it holds: a
+ * list Node's own methods build is copied too, and Node marks its own list `warned` after storing it, so at a limit of
+ * one listener the warning about too many listeners comes once more than without slothlet.
  * @param {*} value - The value written.
- * @param {boolean} [byNode=false] - Whether Node's own code wrote it.
  * @returns {*} What the emitter's table holds.
  * @private
  */
-function unheldListener(value, byNode = false) {
+function unheldListener(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
 	if (typeof value === "function") return unheldEntry(value);
 	// A held list (`events[type] = list`, as Node writes one it read) is the emitter's own list.
 	if (WeakMapMethods.has(HELD_TABLE_RAWS, value)) return WeakMapMethods.get(HELD_TABLE_RAWS, value);
 	if (!Arrays.isArray(value)) return value;
-	if (byNode) return unheldInPlace(value);
 	const copy = [];
 	const keys = Reflect.ownKeys(value);
 	for (let index = 0; index < keys.length; index++) {
@@ -3353,8 +3349,7 @@ function unheldListener(value, byNode = false) {
 
 /**
  * A value written through a held table or list stored as it is, its entries as the table holds them: a list's entries
- * are put back in the list itself. For a list Node's own code builds, and for every write while the permission system
- * is off, where nothing is held.
+ * are put back in the list itself. For every write while the permission system is off, where nothing is held.
  * @param {*} value - The value written.
  * @returns {*} What the emitter's table holds.
  * @private
@@ -3372,62 +3367,6 @@ function unheldInPlace(value) {
 	}
 	return value;
 }
-
-/**
- * Whether the code making a write through a held table or list is Node's own (its `events` module adding a listener,
- * say), told by the innermost frame below the trap that is neither slothlet's own code nor a built-in's. Node never
- * writes a list a caller handed it into the table, only one it built itself, which no module holds. Anywhere the stack
- * can't be read, the write is taken as the caller's own.
- * @param {Function} trap - The trap running, whose frame and those above it are left out.
- * @returns {boolean} True when Node's own code made the write.
- * @private
- */
-function writtenByNode(trap) {
-	const read = readStack(writerSite, { limit: 16, skip: trap });
-	const file = read?.value;
-	return typeof file === "string" && StringMethods.startsWith(file, "node:");
-}
-
-/**
- * The file of the innermost call site that is neither slothlet's own code nor a built-in's, for {@link writtenByNode}.
- * @param {Error} _error - The error being read.
- * @param {Array<object>} sites - V8 call sites, innermost first.
- * @returns {string|null} The file, or null when there is none.
- * @private
- */
-function writerSite(_error, sites) {
-	for (let index = 0; index < (sites?.length ?? 0); index++) {
-		const site = sites[index];
-		const file = typeof site?.getFileName === "function" ? site.getFileName() : null;
-		if (typeof file !== "string" || isOwnSource(file)) continue;
-		return file;
-	}
-	return null;
-}
-
-/**
- * Whether a frame's file is slothlet's own code, named by URL (`file:///…/src/…`) or by path (`/…/src/…`, `C:\…\src\…`).
- * @param {string} file - The file.
- * @returns {boolean} True for one.
- * @private
- */
-function isOwnSource(file) {
-	if (StringMethods.startsWith(file, OWN_SOURCES.href)) return true;
-	return OWN_SOURCES.path !== null && StringMethods.startsWith(regExpReplace(/\\/g, file, "/"), OWN_SOURCES.path);
-}
-
-/**
- * What the file of every frame of slothlet's own code starts with: as a URL, and as a path where the code is loaded
- * from files.
- * @type {{href: string, path: string|null}}
- * @private
- */
-const OWN_SOURCES = (() => {
-	const url = new URL("../../../", import.meta.url);
-	if (url.protocol !== "file:") return { href: url.href, path: null };
-	const path = decodeURIComponent(url.pathname);
-	return { href: url.href, path: RegExpMethods.exec(/^\/[A-Za-z]:\//, path) !== null ? StringMethods.slice(path, 1) : path };
-})();
 
 /**
  * What each held table or list ({@link eventsTableAnswer}) stands for: the table or list as the emitter holds it.
@@ -3467,7 +3406,7 @@ function eventsTableWritten(value) {
 /**
  * The held table or list made for each table (or list of listeners in it) a read through the emitter's own node handed,
  * by instance.
- * @type {WeakMap<object, Map<object, object>>}
+ * @type {WeakMap<object, WeakMap<object, object>>}
  * @private
  */
 const HELD_TABLES = new WeakMap();
@@ -3475,7 +3414,7 @@ const HELD_TABLES = new WeakMap();
 /**
  * The held table or list made for each table (or list of listeners in it) a read through a view handed across a module
  * line handed, by instance.
- * @type {WeakMap<object, Map<object, object>>}
+ * @type {WeakMap<object, WeakMap<object, object>>}
  * @private
  */
 const HELD_VIEW_TABLES = new WeakMap();
@@ -3619,7 +3558,7 @@ function eventsTableAnswer(slothlet, table, emitter, direct = false) {
 /**
  * The plain view made for each table (or list of listeners in it) a module read while the permission system was off
  * ({@link eventsTableAnswer}), by instance.
- * @type {WeakMap<object, Map<object, object>>}
+ * @type {WeakMap<object, WeakMap<object, object>>}
  * @private
  */
 const PLAIN_TABLES = new WeakMap();
@@ -3633,7 +3572,7 @@ const PLAIN_TABLES = new WeakMap();
  * @param {object} shown - The table or list as the read handed it.
  * @param {object} raw - The table or list as the emitter holds it.
  * @param {number} depth - 0 for the table, 1 for a list in it.
- * @param {WeakMap<object, Map<object, object>>} tables - The views of this kind made so far: {@link HELD_TABLES} for a
+ * @param {WeakMap<object, WeakMap<object, object>>} tables - The views of this kind made so far: {@link HELD_TABLES} for a
  *   read through the emitter's own node, {@link HELD_VIEW_TABLES} for one through a view handed across a module line,
  *   {@link PLAIN_TABLES} for one made while the permission system is off.
  * @returns {object} The view.
@@ -3641,8 +3580,8 @@ const PLAIN_TABLES = new WeakMap();
  */
 function heldTable(slothlet, shown, raw, depth, tables) {
 	let byInstance = WeakMapMethods.get(tables, shown);
-	if (byInstance === undefined) WeakMapMethods.set(tables, shown, (byInstance = new Map()));
-	const known = MapMethods.get(byInstance, slothlet);
+	if (byInstance === undefined) WeakMapMethods.set(tables, shown, (byInstance = new WeakMap()));
+	const known = WeakMapMethods.get(byInstance, slothlet);
 	if (known !== undefined) return known;
 	const direct = tables === HELD_TABLES;
 	const plain = tables === PLAIN_TABLES;
@@ -3677,16 +3616,11 @@ function heldTable(slothlet, shown, raw, depth, tables) {
 	};
 	/**
 	 * What a write through the view stores: what the table holds for a stand-in or a function that was registered, a
-	 * list as a copy holding the same (or as it is, built by Node's own code), and everything as it is while the
-	 * permission system is off.
+	 * list as a copy holding the same, and everything as it is while the permission system is off.
 	 * @param {*} value - The value written.
-	 * @param {Function} trap - The trap making the write.
 	 * @returns {*} What the emitter's table holds.
 	 */
-	const stored = (value, trap) =>
-		plain
-			? unheldInPlace(value)
-			: unheldListener(value, Arrays.isArray(value) && !WeakMapMethods.has(HELD_TABLE_RAWS, value) && writtenByNode(trap));
+	const stored = (value) => (plain ? unheldInPlace(value) : unheldListener(value));
 	/**
 	 * The `this` a getter or setter a module put on the table runs with: the view, in place of the table it stands for.
 	 * @param {*} receiver - The receiver the engine handed.
@@ -3699,11 +3633,11 @@ function heldTable(slothlet, shown, raw, depth, tables) {
 			if (value === null || typeof value === "object") return handler.setPrototypeOf(target, value);
 			return true;
 		}
-		return Reflect.set(target, prop, stored(value, set), receiver === view ? target : receiver);
+		return Reflect.set(target, prop, stored(value), receiver === view ? target : receiver);
 	};
 	const defineProperty = (target, prop, descriptor) => {
 		if ("value" in descriptor)
-			return Reflect.defineProperty(target, prop, { __proto__: null, ...descriptor, value: stored(descriptor.value, defineProperty) });
+			return Reflect.defineProperty(target, prop, { __proto__: null, ...descriptor, value: stored(descriptor.value) });
 		// A getter or setter a module puts on the table runs with what it is handed held for that module (#1761).
 		if (!plain && ("get" in descriptor || "set" in descriptor)) {
 			const definer = currentReader(slothlet);
@@ -3768,7 +3702,7 @@ function heldTable(slothlet, shown, raw, depth, tables) {
 	};
 	const view = new NativeProxy(shown, handler);
 	WeakMapMethods.set(HELD_TABLE_RAWS, view, raw);
-	MapMethods.set(byInstance, slothlet, view);
+	WeakMapMethods.set(byInstance, slothlet, view);
 	return view;
 }
 
