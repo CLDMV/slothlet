@@ -7,17 +7,23 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:01:19-08:00 (1797732079)
+ *	@Last modified time: 2026-12-19T19:33:29-08:00 (1797737609)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * The self-named instance whose `rswap()` replaces its own `fn` field on the instance itself, through the module's own
- * variable, never through the api.
+ * The self-named instance whose `rswap()` replaces its own `fn` field (and the member it holds under a symbol) on the
+ * instance itself, through the module's own variable, never through the api; `rreset()` puts them back the same way.
  * @module api_test_instance_member_raw_swap.api.ns.ns
  */
+
+/**
+ * The key of the code member the instance holds under a symbol.
+ * @type {symbol}
+ */
+const SYM = Symbol.for("slothlet.test.instance-member-raw-swap.sym");
 
 /**
  * The instance, as the module's own variable holds it.
@@ -26,11 +32,15 @@
 let instance;
 
 /**
- * A class instance with a code member held as a field, one held in an object, and a method that replaces the field.
+ * A class instance with a code member held as a field, one held under a symbol, one held in an object, a method that
+ * replaces the first two and one that puts them back.
  */
 class R {
 	fn = function () {
 		return "fn";
+	};
+	[SYM] = function () {
+		return "sym";
 	};
 	hoc = {
 		fn() {
@@ -38,14 +48,30 @@ class R {
 		}
 	};
 	/**
-	 * Replaces the `fn` field on the instance through the module's own variable.
+	 * Replaces the `fn` field and the symbol-keyed member on the instance through the module's own variable.
 	 * @returns {string} "swapped".
 	 */
 	rswap() {
 		instance.fn = function () {
 			return "fn2";
 		};
+		instance[SYM] = function () {
+			return "sym2";
+		};
 		return "swapped";
+	}
+	/**
+	 * Puts the `fn` field and the symbol-keyed member back as the instance first held them, through the module's own variable.
+	 * @returns {string} "reset".
+	 */
+	rreset() {
+		instance.fn = function () {
+			return "fn";
+		};
+		instance[SYM] = function () {
+			return "sym";
+		};
+		return "reset";
 	}
 }
 

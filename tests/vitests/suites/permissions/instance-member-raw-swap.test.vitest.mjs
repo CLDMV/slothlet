@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:23:25-08:00 (1797733405)
+ *	@Last modified time: 2026-12-19T19:33:31-08:00 (1797737611)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,10 @@
  * outside a run `fn` is the function the instance holds now, as a plain-JS twin of the instance answers. With the call of
  * `ns.fn` denied, the call is refused either way: the function the run reads from its start is handed out as a node of
  * it, checked when called, as the one the instance holds now is. Eager and lazy; async and live.
+ *
+ * One instance used for several full runs reads, in each, the instance as of that run's start: with the members put
+ * back outside the runs before each, the second and third runs read `fn` (and the member held under a symbol) as the
+ * first does, whether it is called in one go, taken from a description or a spread, or handed to another module.
  * @module tests/vitests/suites/permissions/instance-member-raw-swap
  */
 
@@ -126,4 +130,38 @@ describe.each(CONFIGS)("a code member the instance replaces on itself ($mode, $r
 		if (RULES[rules] !== null) expect(answer).toBe("PERMISSION_DENIED");
 		else expect(answer).toBe(inRun ? "fn" : twinAnswer(route));
 	});
+});
+
+/**
+ * The routes the repeated-run rows call the member by: a read and a call in one, a description, a spread, and handing it
+ * to another module (`relay`) that calls it.
+ * @type {string[]}
+ */
+const CALL_ROUTES = ["direct", "descriptor", "spread", "handed"];
+
+describe.each(CONFIGS)("a full run on an instance earlier runs used reads it from its own start ($mode, $runtime)", ({ mode, runtime }) => {
+	const cases = Object.keys(RULES).flatMap((rules) => ["fn", "sym"].flatMap((which) => CALL_ROUTES.map((route) => [rules, which, route])));
+
+	it.each(cases)(
+		"rules %s, %s by %s: the first, second and third run each read the member put back before it",
+		async (rules, which, route) => {
+			const api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				...(RULES[rules] === null ? {} : { permissions: { mode: "on", policy: "allow", rules: RULES[rules] } })
+			});
+			instances.push(api);
+			const answers = [];
+			for (let run = 0; run < 3; run++) {
+				// Outside any run the instance gets its members back, then the run replaces them on the instance and calls one.
+				await api.ns.rreset();
+				answers.push(await api.user.swapThenCallMemberInRun(which, route));
+			}
+			// The symbol-keyed member is no path a rule names: it answers as with no rules.
+			const expected = RULES[rules] !== null && which === "fn" ? "PERMISSION_DENIED" : which;
+			expect(answers).toEqual([expected, expected, expected]);
+		}
+	);
 });
