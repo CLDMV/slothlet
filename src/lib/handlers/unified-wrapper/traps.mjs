@@ -3132,9 +3132,10 @@ export function TrapsLayer(Base) {
 					// runs: a plain read runs no `has` trap (#1377 review). A module's own Proxy is not asked here at all —
 					// a plain read of it runs only its get trap, and the read below takes that path.
 					// A reader that may not call a node holding one (the stand-in slothlet reads it through included) is refused
-					// the read before the node asks whether the value holds the symbol, which would run the Proxy's traps.
-					if (typeof prop === "symbol" && prop !== util.inspect.custom && proxyReadRefused(wrapper, prop, kept))
-						wrapper.___checkProxyRead(prop, kept);
+					// the read before the node asks whether the value holds the symbol, which would run the Proxy's traps. A
+					// print is one of those reads: `util.inspect` looks the hook up on the node, and a reader that may not call
+					// it is refused before the Proxy is asked (see the hook's read below).
+					if (typeof prop === "symbol" && proxyReadRefused(wrapper, prop, kept)) wrapper.___checkProxyRead(prop, kept);
 					if (
 						typeof prop === "symbol" &&
 						!isModuleProxy(wrapperInternal.impl) &&
@@ -3403,7 +3404,8 @@ export function TrapsLayer(Base) {
 						});
 						// A symbol a module's own Proxy holds is adopted onto the node, but reading it is still a read through the
 						// Proxy, which runs its traps, so it is checked as a call of the node as a string key's read is (#632).
-						if (typeof prop === "symbol" && prop !== util.inspect.custom) wrapper.___checkProxyRead(prop, kept);
+						// The print hook is one of them: a reader that may not call the node is refused before the Proxy is asked.
+						if (typeof prop === "symbol") wrapper.___checkProxyRead(prop, kept);
 						// A read handed a receiver of its own (#1278) answers an own accessor through its getter run on
 						// that receiver, as the language answers the same read of a plain object: the member lives on the
 						// wrapper, the read was made on the receiver.
@@ -5577,6 +5579,24 @@ export function TrapsLayer(Base) {
 							if (runModuleObject !== null && !hasOwn(runModuleObject, prop) && !Reflect.isExtensible(runModuleObject)) return false;
 							return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
 						}
+						// A member the layer over a module's own Proxy forwards from it is the Proxy's own: the write reaches the
+						// Proxy's own `set` trap, as an assignment to the Proxy would, and the node reports what the Proxy answers
+						// from then on (#1436). A member the node holds beside it (a mount, a value assigned through the node) is
+						// the node's own, written where it stands below; a member the Proxy answers is never held on the wrapper.
+						if (
+							!runTreeNode &&
+							wrapper.____slothlet.____buildDepth === 0 &&
+							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+							!(wrapper.____slothletInternal.userAssignedKeys && SetMethods.has(wrapper.____slothletInternal.userAssignedKeys, prop)) &&
+							isCompositionLayer(wrapper.____slothletInternal.impl) &&
+							layerForwards(wrapper.____slothletInternal.impl, prop)
+						) {
+							const written = Reflect.set(layerUnderlying(wrapper.____slothletInternal.impl), prop, value);
+							if (!written) return false;
+							if (hasOwn(wrapper, prop)) delete wrapper[prop];
+							landed();
+							return true;
+						}
 						const isObjectOrFunctionValue = value !== null && (typeof value === "object" || typeof value === "function");
 
 						// Primitive (or null) write against a LIVE-IDENTITY wrapper's live impl object
@@ -5835,6 +5855,23 @@ export function TrapsLayer(Base) {
 							wrapper.___dropQueuedChange("deleteProperty", prop);
 					};
 					if (!Arrays.isArray(arrayImpl) || arrayImpl === target) {
+						// A member the layer over a module's own Proxy forwards from it is the Proxy's own: the definition reaches
+						// the Proxy's own `defineProperty` trap, as a definition on the Proxy would, and the node reports what the
+						// Proxy answers from then on (#1436). A member the node holds beside it (a mount, a value assigned through
+						// the node) is the node's own, defined on the target as anywhere.
+						if (
+							wrapper.____slothlet.____buildDepth === 0 &&
+							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+							!(wrapper.____slothletInternal.userAssignedKeys && SetMethods.has(wrapper.____slothletInternal.userAssignedKeys, prop)) &&
+							isCompositionLayer(arrayImpl) &&
+							layerForwards(arrayImpl, prop)
+						) {
+							const defined = Reflect.defineProperty(layerUnderlying(arrayImpl), prop, descriptor);
+							if (!defined) return false;
+							if (hasOwn(wrapper, prop)) delete wrapper[prop];
+							landed();
+							return true;
+						}
 						if (!Reflect.defineProperty(target, prop, descriptor)) return false;
 						landed();
 						if (Arrays.isArray(arrayImpl) && hasOwn(wrapper, prop)) delete wrapper[prop];
@@ -6712,6 +6749,29 @@ export function TrapsLayer(Base) {
 								}
 								return true;
 							}
+							// A member the layer over a module's own Proxy forwards from it is the Proxy's own: the definition
+							// reaches the Proxy's own `defineProperty` trap, as a definition on the Proxy would, and the node
+							// reports what the Proxy answers from then on (#1436). A member the node holds beside it (a mount,
+							// a value assigned through the node) is the node's own, defined below as anywhere.
+							if (
+								wrapper.____slothlet.____buildDepth === 0 &&
+								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+								!inRunTree(wrapper) &&
+								!(internal.userAssignedKeys && SetMethods.has(internal.userAssignedKeys, prop)) &&
+								isCompositionLayer(internal.impl) &&
+								layerForwards(internal.impl, prop)
+							) {
+								// The shell's own fixed key takes no definition the engine would refuse, as on any node.
+								if (!canDefine(target, prop, descriptor)) return false;
+								const defined = Reflect.defineProperty(layerUnderlying(internal.impl), prop, descriptor);
+								if (!defined) return false;
+								if (hasOwn(wrapper, prop)) delete wrapper[prop];
+								if (internal.mode === "lazy" && !internal.state.materialized && hasQueuedDelete(prop)) {
+									SetMethods.add((internal.writtenAfterDelete ??= new Set()), prop);
+									wrapper.___dropQueuedChange("deleteProperty", prop);
+								}
+								return true;
+							}
 							// An array member defines on its current array (#602), unless the position lies past a read-only length.
 							if (Arrays.isArray(target)) return isPastFixedLength(target, prop) ? false : definePropertyTrap(target, prop, descriptor);
 							const bindsTarget = definitionBindsTarget(target, wrapper, prop, descriptor);
@@ -6861,8 +6921,10 @@ export function TrapsLayer(Base) {
 					},
 					// A module may freeze or seal its own array after the node was read; the node reports what the array is.
 					isExtensible: (target) => {
-						// Answered by the node's own shell, so a module's own Proxy is not asked, for any reader: slothlet's views ask it
-						// of the node on every read they make.
+						// Answered by the node's own shell, so a module's own Proxy is not asked, for any reader: slothlet's views
+						// ask it of the node on every read they make, and each of those asks would run the module's own
+						// `isExtensible` trap as the module's code (#1436). An allowed reader's own question is answered from
+						// the shell too, which reports what the node holds; the shell keeps in step with the array it fronts.
 						syncArrayIntegrity(wrapper, target);
 						wrapper.___followModuleIntegrity(target);
 						return Reflect.isExtensible(target);
@@ -6950,6 +7012,13 @@ export function TrapsLayer(Base) {
 						const takeKept = refuseProxyPrototype(wrapper, takeCapturedAccess);
 						// A prototype of a module's own handed out is saved first for the runs open (see helpers/run-snapshot).
 						if (anyRunOpen()) wrapper.___checkpointPrototypeHandout(snapshotPrototype(wrapper));
+						// A reader the rules allow is answered as plain JavaScript answers the module's own Proxy: the Proxy is
+						// asked once, and what it answers is the node's — an object Proxy over a plain object reports
+						// `Object.prototype`, one over a class instance the class's (#1436). The class-instance and emitter checks
+						// of the node's own answer front a value the node holds; the Proxy is the value, and asks nothing of them.
+						const moduleProxy = wrapper.____slothletInternal.impl;
+						if (moduleProxy !== null && moduleProxy !== undefined && wrapper.___holdsModuleProxy())
+							return Reflect.getPrototypeOf(layerUnderlying(moduleProxy));
 						return reportedPrototype(target, takeKept);
 					}
 				};
