@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:15:05-08:00 (1797740105)
+ *	@Last modified time: 2026-12-19T22:47:20-08:00 (1797749240)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,7 +41,11 @@
  * either module's id, and each module's reader reads the key as the owner grant decides. Removing the module that lost
  * leaves the value that kept the key and its owner. Removing the one whose value kept a key it won by `merge` takes the
  * key off the api: the value that lost stays off it (#372). Removing a module that took the key with `merge-replace` or
- * `replace` puts the earlier value back.
+ * `replace` puts the earlier value back, owned by its module (O14): a primitive, a namespace or object with its members,
+ * or a function with none of the namespace's. Those `merge-replace` adds are forced, which replaces (O07); unforced, a
+ * namespace merge-replacing a function leaves the function its slot and merges its members onto it (O09). A module whose
+ * only file at `wn` is its root contributor places nothing there and owns nothing there, so creating the key is a new
+ * root member to it.
  *
  * Fixture: base `api_tests/api_test_1627_merged_proxy_owner/api` (the root module's Proxy at `owner.store.conn`, holding
  * `mark`; `owner.write.conn.fresh` creates `brandNew` on it). `api_tests/api_test_1690_new_member_fronting_proxy`:
@@ -52,8 +56,8 @@
  * namespace onto the function `owner.write.conn.fresh` and a writer `cw` on it. `rows/` holds one module per value at
  * `wn`, each with a reader `r<id>` naming what it reads at `self.wn`: `p` (5), `q` (7), `w` (a namespace holding
  * `wops`), `f` (a function), `o` (an object holding `a`), and `d`, whose file `wn` is its root contributor and places
- * nothing at the key. Each module is added at the api root with `collision: { mode: "merge" }` unless a row says
- * otherwise.
+ * nothing at the key, with a writer `dw` setting `self.wn`. Each module is added at the api root with
+ * `collision: { mode: "merge" }` unless a row says otherwise.
  *
  * @module tests/vitests/suites/permissions/permissions-new-member-fronting-proxy
  */
@@ -413,12 +417,7 @@ describe.each(CONFIGS.flatMap((config) => HOLDER_POLICIES.map(([label, permissio
 			}
 		);
 
-		it.each(
-			CASES.filter(
-				// A namespace or object the primitive replaced is not put back by removing it (reported apart).
-				({ collisionMode, first }) => collisionMode !== "merge" && first !== "W" && first !== "O"
-			)
-		)(
+		it.each(CASES.filter(({ collisionMode }) => collisionMode !== "merge"))(
 			"puts $first's value back when $second, which took the key with $collisionMode, is removed",
 			async ({ first, second, collisionMode }) => {
 				await place(first, second, collisionMode);
@@ -437,7 +436,7 @@ describe.each(CONFIGS.flatMap((config) => HOLDER_POLICIES.map(([label, permissio
 
 		it("keeps the primitive and its owner when a module whose root contributor is its file at the key merges after it", async () => {
 			// D's file at `wn` is its root contributor, whose default function collapses onto the module's root (C23): D
-			// places nothing at the key and only records it, so the primitive keeps it.
+			// places nothing at the key, so the primitive keeps it.
 			await place("P", "D", "merge");
 			await expectHeldBy("P", ["P"]);
 			expect(await readAs("D")).toBe(permissions.mode === "off" ? 5 : "PERMISSION_DENIED");
@@ -445,6 +444,65 @@ describe.each(CONFIGS.flatMap((config) => HOLDER_POLICIES.map(([label, permissio
 			await expectHeldBy("P", ["P"]);
 			await api.slothlet.api.remove("P");
 			await expectGone(["D"]);
+		});
+
+		it("places nothing at the key and records no owner there when the module's only file at the key is its root contributor", async () => {
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
+			await api.slothlet.api.add("", path.join(FIXTURE, "rows", "d"), { id: "D", collision: { mode: "merge" } });
+			expect("wn" in api).toBe(false);
+			expect(ownershipOf(api).getCurrentOwner("wn")).toBeNull();
+			expect(ownershipOf(api).getPathHistory("wn")).toEqual([]);
+			expect(await readAs("D")).toBe("undefined");
+		});
+
+		it("answers the module whose root contributor is its file at the key creating the key as any module added at the api root", async () => {
+			// D placed nothing at `wn`, so the key is a new root member: under the deny policy the root module owns the api
+			// root and D is refused, and with the permission system off the create goes through.
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
+			await api.slothlet.api.add("", path.join(FIXTURE, "rows", "d"), { id: "D", collision: { mode: "merge" } });
+			if (permissions.mode === "off") {
+				expect(await api.dw.write(9)).toBe("done");
+				expect(api.wn).toBe(9);
+			} else {
+				expect(await api.dw.write(9)).toBe("PERMISSION_DENIED");
+				expect("wn" in api).toBe(false);
+				expect(ownershipOf(api).getCurrentOwner("wn")).toBeNull();
+			}
+		});
+
+		it("leaves the namespace that merges after a module whose root contributor is its file at the key the key's only owner", async () => {
+			await place("D", "W", "merge");
+			// Nothing has loaded the namespace yet, so under lazy its first call answers once it has (awaited first).
+			expect(await api.wn.wops.op()).toBe("wops");
+			await expectHeldBy("W", ["W"]);
+			expect(
+				ownershipOf(api)
+					.getPathHistory("wn")
+					.map((entry) => entry.moduleID)
+			).toEqual(["W"]);
+		});
+
+		it.each(["merge-replace", "replace"])(
+			"puts the function back with no members of the namespace when the namespace placed over it with %s is removed",
+			async (collisionMode) => {
+				await place("F", "W", collisionMode);
+				await api.slothlet.api.remove("W");
+				await expectHeldBy("F", ["F"]);
+				expect(Object.keys(api.wn)).toEqual([]);
+			}
+		);
+
+		it("keeps the function's slot and merges the namespace's members onto it when the namespace merge-replaces it unforced", async () => {
+			// Unforced, so the mode stays merge-replace (a forced add replaces, O07): the namespace supplies no function, so
+			// the function keeps its slot and merge-replace only decides which of the members wins (O09).
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
+			await api.slothlet.api.add("", path.join(FIXTURE, "rows", "f"), { id: "F", collision: { mode: "merge" } });
+			await api.slothlet.api.add("", path.join(FIXTURE, "rows", "w"), { id: "W", collision: { mode: "merge-replace" } });
+			expect(api.wn()).toBe("f");
+			expect(api.wn.wops.op()).toBe("wops");
+			await api.slothlet.api.remove("W");
+			await expectHeldBy("F", ["F"]);
+			expect(Object.keys(api.wn)).toEqual([]);
 		});
 
 		it.each([

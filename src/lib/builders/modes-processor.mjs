@@ -2807,7 +2807,9 @@ export class ModesProcessor extends ComponentBase {
 						message: await t("DEBUG_MODE_ROOT_CONTRIBUTOR", { mode, functionName: defaultFunc.name || "anonymous" })
 					});
 				}
-				if (this.slothlet.handlers.ownership) {
+				// An add at the api root keeps only the root function's members (the api root is no function of the
+				// module's), so nothing of the file is placed at its key and the module owns nothing there (C23).
+				if (this.slothlet.handlers.ownership && (apiPathPrefix || collisionContext !== "api")) {
 					this.slothlet.handlers.ownership.register({
 						moduleID: moduleID || file.moduleID,
 						apiPath: memberPath(moduleName, file.path),
