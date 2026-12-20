@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:23:10-08:00 (1797747790)
+ *	@Last modified time: 2026-12-19T23:46:59-08:00 (1797752819)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -393,7 +393,7 @@ export const TIER2_KEYS = (() => {
 	add("node:module.Module.prototype", ["_compile"]);
 	add("process", ["binding"]);
 	add("node:module", ["register", "registerHooks"]);
-	add("node:v8", ["getHeapSnapshot", "writeHeapSnapshot", "setHeapSnapshotNearHeapLimit"]);
+	add("node:v8", ["getHeapSnapshot", "writeHeapSnapshot", "setHeapSnapshotNearHeapLimit", "queryObjects"]);
 	// promise, function-source, clone
 	add("Promise.prototype", ["then"]);
 	add("Function.prototype", ["toString"]);

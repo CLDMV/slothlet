@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:23:12-08:00 (1797747792)
+ *	@Last modified time: 2026-12-19T23:46:58-08:00 (1797752818)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -60,7 +60,8 @@ export default definePatch({
 		["node:module", "register"],
 		["node:v8", "getHeapSnapshot"],
 		["node:v8", "writeHeapSnapshot"],
-		["node:v8", "setHeapSnapshotNearHeapLimit"]
+		["node:v8", "setHeapSnapshotNearHeapLimit"],
+		["node:v8", "queryObjects"]
 	],
 	install: installCapabilityWrappers,
 	uninstall: removeCapabilityWrappers,
