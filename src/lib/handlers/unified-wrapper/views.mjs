@@ -3118,6 +3118,22 @@ function emitterListenerAnswer(record, receiver, result) {
 	const parts = record.parts;
 	const name = parts.length === 0 ? null : parts[parts.length - 1];
 	if (name !== "listeners" && name !== "rawListeners") return result;
+	return listenerTableAnswer(slothlet, result);
+}
+
+/**
+ * The listener table an emitter's `listeners()` / `rawListeners()` read, as the code reading it gets it (#700): each
+ * listener a module of the instance registered is handed as a call of that module's node decides it, and the rest as
+ * the table holds them ({@link heldListenerAnswer}). Shared by a read through a member view
+ * ({@link emitterListenerAnswer}) and a call of the reader as a node of its own, an emitter node's `listeners` member
+ * (#1761). The host, and every reader while the permission system is off, get the table as it is.
+ * @param {object} slothlet - The instance.
+ * @param {*} result - What the reader returned.
+ * @returns {*} The answer, or what the reader returned when nothing is held.
+ * @private
+ */
+function listenerTableAnswer(slothlet, result) {
+	if (!Arrays.isArray(result) || !slothlet?.handlers?.permissionManager?.isEnabled()) return result;
 	// A listener whose registering module is not held to the reader here stays as the table holds it; only a decision
 	// replaces one, so an answer that holds nothing to decide is handed as it is. The record is the first module of
 	// the instance to register the function, found through what the entry answers through (a wrapped listener's
@@ -3126,7 +3142,7 @@ function emitterListenerAnswer(record, receiver, result) {
 		const entry = ofList[ofIndex];
 		if (typeof entry !== "function") continue;
 		if (registeredOwnerOf(entry, slothlet) ?? registeredOwnerOf(entry.____slothletOriginal, slothlet))
-			return heldListenerAnswer(record, result);
+			return heldListenerAnswer({ slothlet }, result);
 	}
 	return result;
 }
@@ -4358,6 +4374,7 @@ export function ViewsLayer(Base) {
 					sameModule,
 					behindMemberView,
 					emitterOwnPrototype,
+					listenerTableAnswer,
 					readsEngineProto,
 					SERIALIZERS,
 					FRAMEWORK_SERIALIZERS,
