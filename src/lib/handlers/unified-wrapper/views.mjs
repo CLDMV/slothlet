@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:09:19-08:00 (1797718159)
+ *	@Last modified time: 2026-12-19T17:06:31-08:00 (1797728791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -190,9 +190,10 @@ let runtime_unwrapClassInstance,
 	isIntrinsic,
 	standInNode,
 	readGateDecision,
-	assertOwnedWriteAt,
-	enforceCallAtPath,
-	noteAccessorAnswer,
+	answerNode,
+	accessorGetterOf,
+	isApiNode,
+	madeOriginal,
 	inspectHookReceiver,
 	inspectOwnHook,
 	FRAMEWORK_VIEW_TARGETS,
@@ -694,8 +695,6 @@ function selfMemberOf(value, reader, slothlet, parts, prop, through) {
 	// A reader's view of a prototype a node was given, and a stand-in a closed node holds for its code, are handed on
 	// as they are: each checks every read and change itself.
 	if (WeakMapMethods.has(GIVEN_VIEWS, value) || WeakMapMethods.has(PINNED_CODE_MEMBERS, value)) return value;
-	// A getter's answer handed out as its view at the getter's path checks every access itself (#1469).
-	if (WeakMapMethods.has(ACCESSOR_ANSWER_VIEWS, value)) return value;
 	// A prototype's handle is the same object to every reader it is handed to, as a node is, and the object behind it to
 	// code nothing could refuse an access through it.
 	if (isPrototypeHandle(value)) return prototypeForHolder(slothlet, reader, value);
@@ -3343,166 +3342,6 @@ function namedFunction(fn) {
 }
 
 /**
- * Whether a member of a node answers through an accessor: one the wrapper adopted (its own descriptor holds the
- * getter), or one its impl holds or inherits that adoption did not put on the wrapper. Nothing of the impl runs to
- * decide it, as finding an accessor by descriptors alone does (#597).
- * @param {object} wrapper - The node's wrapper.
- * @param {string|symbol} prop - The member's key.
- * @returns {boolean} True when the member answers through an accessor.
- * @private
- */
-function answersByAccessor(wrapper, prop) {
-	const own = Reflect.getOwnPropertyDescriptor(wrapper, prop);
-	if (own && typeof own.get === "function") return true;
-	return typeof wrapper.___implAccessor === "function" && wrapper.___implAccessor(prop) !== null;
-}
-
-/**
- * The views {@link accessorAnswerView} built, each to the raw value it stands for. @type {WeakMap<object, object>}
- * @private
- */
-const ACCESSOR_ANSWER_VIEWS = new WeakMap();
-
-/**
- * The views {@link accessorAnswerView} built of each raw value, by instance and api path, so the same answer read at
- * the same path is the same view every time. @type {WeakMap<object, Map<string, object>>}
- * @private
- */
-const ACCESSOR_ANSWER_CACHE = new WeakMap();
-
-/**
- * Hand out an object or function a getter of an api node answered (#1469) as the same value stored at the getter's
- * path would be answered: a view held to the rules of the path it was reached at, as a node at that path is, decided
- * for whoever makes each access now.
- *
- * A read of a terminal member (a primitive, a built-in data object, an error) is refused where the read rules refuse
- * that member's path; a member that is itself an object or a function is handed out as a view of the same kind at
- * its own path; a call or `new` of a function is refused where the call rules refuse its path; a member a reader may
- * not read is left out of what the view lists, a function apart, as a node leaves it out; an assignment, a definition,
- * a deletion, or a change to the prototype or extensibility is held to the ownership and write rules at the path, as a
- * write to a node's member is. The host, and an access no rule applies to, reads and changes the value itself.
- *
- * @param {object} gate - The wrapper of the node the getter belongs to: the instance the rules are read from.
- * @param {string[]} parts - The api path the value was reached at.
- * @param {object|Function} raw - The value.
- * @returns {object|Function} The view.
- * @private
- *
- * @example
- * // ns.mjs: export default { get n() { return { s: "value", fn() { return 1; } }; } }; deny user.** → ns.n
- * self.ns.n;      // the view, as self.ns.d is the node for the same object stored as data
- * self.ns.n.s;    // PERMISSION_DENIED, as self.ns.d.s is
- * self.ns.n.fn(); // 1: the call is decided at ns.n.fn, which the rule on ns.n does not reach
- */
-function accessorAnswerView(gate, parts, raw) {
-	let byPath = WeakMapMethods.get(ACCESSOR_ANSWER_CACHE, raw);
-	if (!byPath) {
-		byPath = new Map();
-		WeakMapMethods.set(ACCESSOR_ANSWER_CACHE, raw, byPath);
-	}
-	const path = ArrayMethods.join(parts, ".");
-	const key = `${String(gate.____slothlet.instanceID)}\u0000${path}`;
-	const cached = MapMethods.get(byPath, key);
-	if (cached) return cached;
-	// An object or array the getter answered is the data a node at the path would hold: a deny naming the path covers
-	// what it holds, as one naming a data member's node does.
-	if (typeof raw === "object") noteAccessorAnswer(gate.____slothlet, path);
-	const memberParts = (prop) => (typeof prop === "string" ? concatLists(parts, [prop]) : parts);
-	// A read the rules refuse at a member's path, for whoever reads it now.
-	const readRefused = (prop) => {
-		const decision = readGateDecision(gate, ArrayMethods.join(memberParts(prop), "."), undefined);
-		return decision.allowed ? null : decision;
-	};
-	const refuseRead = (prop) => {
-		const refused = readRefused(prop);
-		if (refused === null) return;
-		throw new gate.____SlothletError("PERMISSION_DENIED", {
-			caller: refused.caller,
-			target: segmentsOf(ArrayMethods.join(memberParts(prop), "."))
-		});
-	};
-	// What a member read through the view answers: an object or function as its view at the member's path, a node as
-	// it is (it holds itself to its own rules), and terminal data once the read rules let the reader read it.
-	const memberOf = (prop, value) => {
-		if (typeof prop !== "string" || value === undefined || value === null) return value;
-		if (typeof value === "function" && (prop === "name" || prop === "length") && typeof raw === "function") return value;
-		if (prop === "length" && Arrays.isArray(raw)) return value;
-		if (isTerminalData(value)) {
-			refuseRead(prop);
-			return value;
-		}
-		if (typeof value !== "object" && typeof value !== "function") return value;
-		// A node holds itself to its own rules. Anything else the answer holds, a run's view of it or a stand-in the
-		// membrane hands for it included, is held to the path the answer was reached at.
-		if (resolveWrapper(value) !== null) return value;
-		return accessorAnswerView(gate, memberParts(prop), value);
-	};
-	const unwrap = (value) =>
-		value !== null && (typeof value === "object" || typeof value === "function") && WeakMapMethods.has(ACCESSOR_ANSWER_VIEWS, value)
-			? WeakMapMethods.get(ACCESSOR_ANSWER_VIEWS, value)
-			: value;
-	const write = (prop) => assertOwnedWriteAt(gate, memberParts(prop));
-	const view = new NativeProxy(raw, {
-		get(target, prop) {
-			return memberOf(prop, Reflect.get(target, prop));
-		},
-		getOwnPropertyDescriptor(target, prop) {
-			const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-			if (descriptor === undefined || !("value" in descriptor) || !descriptor.configurable) return descriptor;
-			return { __proto__: null, ...descriptor, value: memberOf(prop, descriptor.value) };
-		},
-		ownKeys(target) {
-			const keys = Reflect.ownKeys(target);
-			if (!Reflect.isExtensible(target)) return keys;
-			return filterList(keys, (prop) => {
-				if (typeof prop !== "string") return true;
-				const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-				// A function is listed as a node lists one; a member held fixed has to be reported (proxy invariant).
-				if (descriptor === undefined || !descriptor.configurable || !("value" in descriptor)) return true;
-				if (typeof descriptor.value === "function") return true;
-				if (prop === "length" && Arrays.isArray(target)) return true;
-				return readRefused(prop) === null;
-			});
-		},
-		apply(target, thisArg, args) {
-			enforceCallAtPath(gate, path, args);
-			return Reflect.apply(target, unwrap(thisArg), args);
-		},
-		construct(target, args, newTarget) {
-			enforceCallAtPath(gate, path, args);
-			return Reflect.construct(target, args, newTarget === view ? target : newTarget);
-		},
-		set(target, prop, value) {
-			write(prop);
-			return Reflect.set(target, prop, unwrap(value));
-		},
-		defineProperty(target, prop, descriptor) {
-			write(prop);
-			return Reflect.defineProperty(
-				target,
-				prop,
-				"value" in descriptor ? { __proto__: null, ...descriptor, value: unwrap(descriptor.value) } : descriptor
-			);
-		},
-		deleteProperty(target, prop) {
-			write(prop);
-			return Reflect.deleteProperty(target, prop);
-		},
-		setPrototypeOf(target, prototype) {
-			write(undefined);
-			return Reflect.setPrototypeOf(target, prototype);
-		},
-		preventExtensions(target) {
-			write(undefined);
-			return Reflect.preventExtensions(target);
-		}
-	});
-	WeakMapMethods.set(ACCESSOR_ANSWER_VIEWS, view, raw);
-	MapMethods.set(byPath, key, view);
-	return view;
-}
-
-/**
  * Build (or reuse) the view of a child wrapper that remembers who read it.
  *
  * Only `apply`, `construct`, and `get` are trapped; every other operation falls through to the child
@@ -3904,21 +3743,21 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			enforceRead(inner, prop, value, { currentWrapper: capturedCaller, ceiling, context });
 			if (value === resolved) return resolved;
 		}
-		// An object or function a getter answered is held to the rules of the getter's path as the same value stored there
-		// is (#1469): that value would be a node at the path, whose members each answer for the rules of their own paths,
-		// so the answer is handed out as a view that answers the same. The read of the getter itself is decided as the
-		// read of a node at the path is, never refused for what the getter returns.
+		// An object or function a getter answered is held to the rules as the same value stored at the getter's path is
+		// (#1469): that value is a node at the path, so the answer is handed out as the node standing for it, through this
+		// view's reader as a data member's node is. The read of the getter itself is decided as the read of a node at the
+		// path is, never refused for what the getter returns.
+		let answered = resolved;
 		if (
 			isMember &&
 			typeof prop === "string" &&
 			resolved !== null &&
 			(typeof resolved === "object" || typeof resolved === "function") &&
 			!isTerminalData(resolved) &&
-			resolveWrapper(resolved) === null &&
-			!util.types.isProxy(resolved) &&
-			answersByAccessor(inner, prop)
+			!isApiNode(resolved) &&
+			accessorGetterOf(inner, prop) !== null
 		)
-			return accessorAnswerView(inner, concatLists(apiPathParts(inner), [prop]), resolved);
+			answered = answerNode(inner, prop, madeOriginal(resolved)) ?? resolved;
 		// The node's `toJSON` serializes as the module that kept the node, through this view, wherever it is called.
 		const serialize = typeof resolved === "function" ? WeakMapMethods.get(SERIALIZERS, resolved) : undefined;
 		// It also serializes for whoever serializes it, as each read through the view is gated for both.
@@ -3934,8 +3773,8 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 					args
 				);
 		}
-		if (resolveWrapper(resolved) === null) return resolved;
-		return capturedView(resolved, capturedCaller, gated, ceiling);
+		if (resolveWrapper(answered) === null) return resolved;
+		return capturedView(answered, capturedCaller, gated, ceiling);
 	};
 	// A prototype of the child's that is itself a built-in data object the module owns (a `Map` a holder inherits from)
 	// is handed out as a view that decides every use for whoever makes it now, never as the object itself:
@@ -4437,7 +4276,6 @@ export function ViewsLayer(Base) {
 					RUN_VIEWS,
 					HOST_FRONTS,
 					unwrapSelfView,
-					accessorAnswerView,
 					SELF_MEMBER_VIEWS,
 					INTRINSIC_HAS_INSTANCE,
 					NODE_MEMBER,
@@ -4552,9 +4390,10 @@ export function ViewsLayer(Base) {
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;
 					readGateDecision = methods.read.gateDecision;
-					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
-					enforceCallAtPath = methods.rules.enforceCallAtPath;
-					noteAccessorAnswer = methods.values.noteAccessorAnswer;
+					answerNode = methods.values.answerNode;
+					isApiNode = methods.is.apiNode;
+					madeOriginal = methods.membrane.madeOriginal;
+					accessorGetterOf = methods.values.accessorGetterOf;
 					inspectHookReceiver = methods.inspect.hookReceiver;
 					inspectOwnHook = methods.inspect.ownHook;
 					frameworkViewOf = methods.framework.viewOf;

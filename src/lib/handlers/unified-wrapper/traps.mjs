@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-19T17:06:31-08:00 (1797728791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -272,7 +272,8 @@ let reservedKeysOwn,
 	frontsLiveValue,
 	ordinaryKeyOrder,
 	runMirrored,
-	isModuleProxy;
+	isModuleProxy,
+	noteAnswerNode;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -1667,6 +1668,7 @@ export function TrapsLayer(Base) {
 					holdsDataKind = methods.holds.dataKind;
 					inheritedEngineMember = methods.inherited.engineMember;
 					inherits = methods.values.inherits;
+					noteAnswerNode = methods.values.noteAnswerNode;
 					inspectShown = methods.inspect.shown;
 					inspectReceiver = methods.inspect.receiver;
 					ownHookShown = methods.inspect.ownHook;
@@ -2900,8 +2902,17 @@ export function TrapsLayer(Base) {
 					// cycle-guard set through here.
 					// A value a getter returned is not cached: the getter runs again on the next read, as it would in
 					// plain JavaScript, so a member it reads stays live (#590).
-					if (wrapped && isInherited) return keepInheritedMemberNode(wrapper, prop, value, wrapped);
-					if (wrapped && typeof Objects.getOwnPropertyDescriptor(currentImpl, prop)?.get === "function") return wrapped;
+					if (wrapped && isInherited) {
+						// One an accessor up the chain answered stands at the getter's path as a getter's own answer does (#1469).
+						noteAnswerNode(wrapper, prop, wrapped);
+						return keepInheritedMemberNode(wrapper, prop, value, wrapped);
+					}
+					if (wrapped && typeof Objects.getOwnPropertyDescriptor(currentImpl, prop)?.get === "function") {
+						// The node stands at the getter's path for what it answered: a rule naming the path covers what it holds, as
+						// one naming a data member's node does (#1469).
+						noteAnswerNode(wrapper, prop, wrapped);
+						return wrapped;
+					}
 					/* v8 ignore start */
 					if (wrapped) {
 						Objects.defineProperty(wrapper, prop, {

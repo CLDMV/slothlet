@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T03:03:06-08:00 (1797246186)
+ *	@Last modified time: 2026-12-19T17:06:30-08:00 (1797728790)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2658,6 +2658,28 @@ function guardOn(slothlet) {
 }
 
 /**
+ * The object a value the membrane handed out stands for: behind a crossing view, an inbound view, a stand-in or a reader's
+ * view of a member, as far as they go. The value itself when it stands for nothing else.
+ * @param {*} value - The value.
+ * @returns {*} The object it stands for.
+ * @private
+ */
+function madeOriginal(value) {
+	let current = value;
+	for (let depth = 0; depth < 4 && current !== null && (typeof current === "object" || typeof current === "function"); depth++) {
+		const member = behindMemberView(current);
+		const behind =
+			WeakMapMethods.get(CROSSINGS, current)?.original ??
+			WeakMapMethods.get(INBOUND_VIEWS, current)?.original ??
+			WeakMapMethods.get(STAND_IN_RECORDS, current)?.original ??
+			(member !== current ? member : undefined);
+		if (behind === undefined || behind === current) break;
+		current = behind;
+	}
+	return current;
+}
+
+/**
  * Whether a value is a crossing view.
  * @param {*} value - The value.
  * @returns {boolean} True for one.
@@ -4060,6 +4082,7 @@ export function MembraneLayer(Base) {
 					sameCrossing,
 					guardOn,
 					uncross,
+					madeOriginal,
 					CROSSING_ORIGINS,
 					recordOrigin,
 					asOneModule,

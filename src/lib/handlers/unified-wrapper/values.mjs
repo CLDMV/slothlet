@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:09:19-08:00 (1797718159)
+ *	@Last modified time: 2026-12-19T17:06:31-08:00 (1797728791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1340,32 +1340,174 @@ function isPrivateFunctionMember(wrapper, prop, value) {
 }
 
 /**
- * The api paths at which a getter of a node answered a plain object or array a module read through `self`, per
- * instance (#1469): each is an object member of the module's data, as the same object stored there would be a node
- * holding it, so a deny naming the path exactly covers what the object holds (see {@link isDataMemberAt}).
- * @type {WeakMap<object, Set<string>>}
+ * The nodes made for what the getters of a node answered (#1469), by the node, then the member, then the object or
+ * function the getter answered: the same answer read at the same member is the same node every time.
+ * @type {WeakMap<object, Map<string, WeakMap<object, object|null>>>}
  * @private
  */
-const ACCESSOR_ANSWER_PATHS = new WeakMap();
-
-/** The empty set {@link isDataMemberAt} asks for an instance no getter answered an object in. @type {ReadonlySet<string>} @private */
-const NO_ACCESSOR_ANSWER_PATHS = new Set();
+const ANSWER_NODES = new WeakMap();
 
 /**
- * Note that a getter answered a plain object or array at `apiPath` (see {@link ACCESSOR_ANSWER_PATHS}).
- * @param {object} slothlet - The instance.
- * @param {string} apiPath - The path.
+ * The last node made for what each getter of a node answered (#1469), with the getter it was made for, by the node and
+ * the member: what {@link isDataMemberAt} decides a path that holds an accessor by, while the node holds that getter.
+ * @type {WeakMap<object, Map<string, {getter: Function, node: object}>>}
+ * @private
+ */
+const ANSWER_RECORDS = new WeakMap();
+
+/**
+ * The getter a member of a node answers through: the one the wrapper adopted (its own descriptor holds it), or one its
+ * impl holds or inherits that adoption did not put on the wrapper. Found by descriptors alone, so no code of the
+ * module's runs to find it (#597). A member a module's own Proxy answers has none: the Proxy answers it.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @returns {Function|null} The getter, or null when the member answers through none.
+ * @private
+ */
+function accessorGetterOf(wrapper, prop) {
+	const own = Reflect.getOwnPropertyDescriptor(wrapper, prop);
+	if (own && typeof own.get === "function") return own.get;
+	if (typeof wrapper.___implAccessor !== "function") return null;
+	const accessor = wrapper.___implAccessor(prop);
+	return typeof accessor?.descriptor?.get === "function" ? accessor.descriptor.get : null;
+}
+
+/**
+ * The node standing for an object or function a getter of a node answered (#1469): what the same value stored at the
+ * getter's path would be, a node at that path, so every read, call, write and listing through it is decided by the
+ * machinery that decides a data member's, for the module that read it. It is made live over the value (a change made
+ * through it is a change to the object the getter answers, which the getter's next read answers), emits no event and
+ * registers no owner: the member is the getter's module's as the getter is.
+ * @param {object} wrapper - The wrapper of the node the getter belongs to.
+ * @param {string} prop - The member the getter answered.
+ * @param {object|Function} raw - What the getter answered.
+ * @returns {object|null} The node, or null for a value no node stands for (a built-in data object, an error).
+ * @private
+ *
+ * @example
+ * // ns.mjs: export default { d: { s: "value" }, get n() { return held; } }
+ * answerNode(nsWrapper, "n", held); // a node at ns.n over held, as nsWrapper's child at ns.d is over its object
+ */
+function answerNode(wrapper, prop, raw) {
+	let byMember = WeakMapMethods.get(ANSWER_NODES, wrapper);
+	if (byMember === undefined) {
+		byMember = new Map();
+		WeakMapMethods.set(ANSWER_NODES, wrapper, byMember);
+	}
+	let byValue = MapMethods.get(byMember, prop);
+	if (byValue === undefined) {
+		byValue = new WeakMap();
+		MapMethods.set(byMember, prop, byValue);
+	}
+	let node = WeakMapMethods.get(byValue, raw);
+	if (node === undefined) {
+		const slothlet = wrapper.____slothlet;
+		// A node standing for what a getter answered is no new member: it emits no event and registers no owner.
+		slothlet.____quietBuild = (slothlet.____quietBuild ?? 0) + 1;
+		try {
+			node = wrapper.___createChildWrapper(prop, raw);
+		} finally {
+			slothlet.____quietBuild -= 1;
+		}
+		if (node === undefined || node === null || resolveWrapper(node) === null) node = null;
+		else adoptAnswerMembers(resolveWrapper(node), raw);
+		WeakMapMethods.set(byValue, raw, node);
+	}
+	if (node !== null) noteAnswerNode(wrapper, prop, node);
+	return node;
+}
+
+/**
+ * Give the node made for a getter's answer a node for each object or function member the answer holds of its own, as a
+ * data member's node holds them once it is built: an instance of a class has its members made when they are first read,
+ * so the node made for a getter's answer would list and decide them as members no node stands for yet. Each is made as
+ * its first read makes it, from the description alone, so no code of the module's runs.
+ * @param {object} held - The node's wrapper.
+ * @param {object|Function} raw - What the getter answered.
  * @returns {void}
  * @private
  */
-function noteAccessorAnswer(slothlet, apiPath) {
-	let paths = WeakMapMethods.get(ACCESSOR_ANSWER_PATHS, slothlet);
-	if (paths === undefined) {
-		paths = new Set();
-		WeakMapMethods.set(ACCESSOR_ANSWER_PATHS, slothlet, paths);
+function adoptAnswerMembers(held, raw) {
+	if (util.types.isProxy(raw) || !isClassInstance(raw)) return;
+	for (let index = 0, keys = Reflect.ownKeys(raw); index < keys.length; index++) {
+		const key = keys[index];
+		if (typeof key !== "string" || hasOwn(held, key)) continue;
+		const described = Reflect.getOwnPropertyDescriptor(raw, key);
+		if (described === undefined || !("value" in described) || !described.enumerable) continue;
+		const value = described.value;
+		if (value === null || (typeof value !== "object" && typeof value !== "function") || isTerminalData(value) || util.types.isProxy(value))
+			continue;
+		const child = held.___createChildWrapper(key, value, null, held.____slothletInternal.deferChildAdopt);
+		if (child === null || child === undefined || resolveWrapper(child) === null) continue;
+		Reflect.defineProperty(held, key, { __proto__: null, value: child, writable: false, enumerable: true, configurable: true });
 	}
-	SetMethods.add(paths, apiPath);
 }
+
+/**
+ * Record the node made for what a getter of a node answered (see {@link ANSWER_RECORDS}), with the getter it answered
+ * through: wherever the node was made, the path below the getter is then decided by it (see {@link isAnswerDataMemberAt}).
+ * @param {object} wrapper - The wrapper of the node the getter belongs to.
+ * @param {string|symbol} prop - The member the getter answered.
+ * @param {object} node - The node made for the answer.
+ * @returns {void}
+ * @private
+ */
+function noteAnswerNode(wrapper, prop, node) {
+	const getter = accessorGetterOf(wrapper, prop);
+	const held = resolveWrapper(node);
+	if (getter === null || held === null) return;
+	let records = WeakMapMethods.get(ANSWER_RECORDS, wrapper);
+	if (records === undefined) {
+		records = new Map();
+		WeakMapMethods.set(ANSWER_RECORDS, wrapper, records);
+	}
+	MapMethods.set(records, prop, { getter, node: held });
+}
+
+/**
+ * Whether the member at a path is an object member of a module's data by what a getter on the way to it last answered
+ * (#1469): the path is walked as {@link nodeAtPath} walks it, and a member held as an accessor is passed through the node
+ * made for its getter's last answer (see {@link answerNode}), so the node found is the one standing at the path below
+ * the getter, as a data member's node stands below its own. Decided from the live members: once a node on the way holds
+ * another getter there, or none (a reload, a removal, a node standing at the path), the answer no longer decides it.
+ * @param {object} slothlet - The instance.
+ * @param {string[]} segments - The path's segments.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function isAnswerDataMemberAt(slothlet, segments) {
+	let current = nodeAtPath(slothlet, segments[0]);
+	let passed = false;
+	for (let index = 1; index < segments.length && current !== null; index++) {
+		const prop = segments[index];
+		const described = Reflect.getOwnPropertyDescriptor(current, prop);
+		if (described !== undefined && "value" in described) {
+			current = resolveWrapper(described.value);
+			continue;
+		}
+		const record = MapMethods.get(WeakMapMethods.get(ANSWER_RECORDS, current) ?? NO_ANSWER_RECORDS, prop);
+		if (record !== undefined && record.getter === accessorGetterOf(current, prop)) {
+			current = record.node;
+			passed = true;
+			continue;
+		}
+		// The last member, below a getter's answer, that its node has made no node for yet (an instance's members are made
+		// when read) is decided by what the object holds there, by its description: no code of the module's runs.
+		if (!passed || described !== undefined || index !== segments.length - 1) return false;
+		const impl = current.____slothletInternal.impl;
+		if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
+		const held = Reflect.getOwnPropertyDescriptor(impl, prop);
+		return held !== undefined && "value" in held && held.value !== null && typeof held.value === "object" && !isTerminalData(held.value);
+	}
+	if (!passed || current === null) return false;
+	// Below a getter's answer every object is a member of an object the module answered, as a data member's are of the
+	// object it exports: what the node holds decides it, as it does for a data member's node.
+	const internal = current.____slothletInternal;
+	return !internal.isCallable && internal.impl !== null && typeof internal.impl === "object" && !isTerminalData(internal.impl);
+}
+
+/** The empty table {@link isAnswerDataMemberAt} reads for a node no getter of which answered a node. @type {Map<string, object>} @private */
+const NO_ANSWER_RECORDS = new Map();
 
 /**
  * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
@@ -1377,10 +1519,10 @@ function noteAccessorAnswer(slothlet, apiPath) {
  * @private
  */
 function isDataMemberAt(slothlet, apiPath) {
-	// An object a getter answered at the path is the data a node there would hold (#1469).
-	if (SetMethods.has(WeakMapMethods.get(ACCESSOR_ANSWER_PATHS, slothlet) ?? NO_ACCESSOR_ANSWER_PATHS, apiPath)) return true;
 	const node = nodeAtPath(slothlet, apiPath);
 	if (isDataMemberNode(node)) return true;
+	// An object a getter answers at the path is the data a node there would hold (#1469).
+	if (node === null && isAnswerDataMemberAt(slothlet, splitText(String(apiPath), "."))) return true;
 	if (node !== null) {
 		const held = node.____slothletInternal;
 		if (held.isCallable || held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
@@ -3692,7 +3834,9 @@ export function ValuesLayer(Base) {
 					NODE_VALUE_OFS,
 					frontedDataMember,
 					dataReadOptions,
-					noteAccessorAnswer,
+					answerNode,
+					noteAnswerNode,
+					accessorGetterOf,
 					ASSIGNED_DATA,
 					valueHoldsName,
 					ownsPrototype,
