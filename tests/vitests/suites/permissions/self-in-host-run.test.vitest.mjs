@@ -355,8 +355,6 @@ describe.each(
 		}
 	});
 
-	// A write to a member the host locked read-only throws in a run() or a full scope() as it does on an object, the
-	// run holding its own record of the tree (#1493, #1601).
 	it("throws when the member is read-only, as an assignment of its own value to one does on an object", async () => {
 		const api = await make();
 		try {

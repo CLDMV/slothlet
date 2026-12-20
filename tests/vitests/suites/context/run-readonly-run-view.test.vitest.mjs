@@ -37,8 +37,14 @@
  * closed mid-run too, where the node's write rules are the run-start snapshot's, both ways: an unlock
  * takes the write there, a record-held read-only member refuses it.
  *
+ * The read path answers the same way a plain object does across the changes: the descriptor of a member
+ * the run set and then defined read-only keeps the set's value and enumerability, a definition over a
+ * member a deletion left gone makes it read-only anew, and a definition naming an accessor ends the
+ * value the next definition keeps.
+ *
  * Fixture (written at run time): one module holding `w`, `x` and `ns` (with `ns.x`), with probe
- * leaves defining a member on `self`, assigning to it and reading it back.
+ * leaves defining a member on `self`, assigning to it, deleting it, reading it back and reading its
+ * descriptor and listing.
  *
  * @module tests/vitests/suites/context/run-readonly-run-view
  */
@@ -136,6 +142,91 @@ const outerDefineInnerWrite = (flow, api, path, descriptor, value, write = null)
 		return { defined, outcome: wrote.outcome, seen: wrote.seen };
 	});
 
+/**
+ * Set a member on `self` inside a flow, define it naming no value, then assign to it: the set, the definition and
+ * the assignment all run as module code of the flow.
+ * @param {Function} flow - The flow taking the function.
+ * @param {object} api - The instance.
+ * @param {string[]} path - The member's path.
+ * @param {*} initial - The value the set makes.
+ * @param {object} descriptor - The definition module code makes.
+ * @param {*} value - The value assigned.
+ * @returns {Promise<{seeded: string, defined: string, outcome: string, seen: *}>} What the flow made.
+ */
+const setThenDefineThenWrite = (flow, api, path, initial, descriptor, value) =>
+	flow(api, async () => {
+		const seeded = await api.m.set(path, initial);
+		const defined = await api.m.def(path, descriptor);
+		const wrote = await api.m.set(path, value);
+		return { seeded: seeded.outcome, defined, outcome: wrote.outcome, seen: wrote.seen };
+	});
+
+/**
+ * Define a member on `self` inside a flow, then read it: the definition and the read both run as module code of
+ * the flow.
+ * @param {Function} flow - The flow taking the function.
+ * @param {object} api - The instance.
+ * @param {string[]} path - The member's path.
+ * @param {object} descriptor - The definition module code makes.
+ * @returns {Promise<{defined: string, seen: *}>} What the flow made.
+ */
+const defineThenRead = (flow, api, path, descriptor) =>
+	flow(api, async () => {
+		const defined = await api.m.def(path, descriptor);
+		return { defined, seen: await api.m.read(path) };
+	});
+
+/**
+ * Set a member on `self` inside a flow, define it naming no value, then read the descriptor the view reports
+ * for it and whether `Object.keys` lists it: every step runs as module code of the flow.
+ * @param {Function} flow - The flow taking the function.
+ * @param {object} api - The instance.
+ * @param {string[]} path - The member's path.
+ * @param {*} initial - The value the set makes.
+ * @param {object} descriptor - The definition module code makes.
+ * @returns {Promise<{seeded: string, defined: string, descriptor: object, listed: boolean}>} What the flow made.
+ */
+const setDefineThenDescribe = (flow, api, path, initial, descriptor) =>
+	flow(api, async () => {
+		const seeded = await api.m.set(path, initial);
+		const defined = await api.m.def(path, descriptor);
+		return { seeded: seeded.outcome, defined, descriptor: await api.m.desc(path), listed: await api.m.listed(path) };
+	});
+
+/**
+ * Delete a member of `self` inside a flow, define it anew naming no writability, then assign to it and read
+ * whether `Object.keys` lists it: every step runs as module code of the flow.
+ * @param {Function} flow - The flow taking the function.
+ * @param {object} api - The instance.
+ * @param {string[]} path - The member's path.
+ * @param {object} descriptor - The definition module code makes.
+ * @param {*} value - The value assigned.
+ * @returns {Promise<{removed: string, defined: string, outcome: string, seen: *, listed: boolean}>} What the flow made.
+ */
+const deleteDefineThenWrite = (flow, api, path, descriptor, value) =>
+	flow(api, async () => {
+		const removed = await api.m.del(path);
+		const defined = await api.m.def(path, descriptor);
+		const wrote = await api.m.set(path, value);
+		return { removed: removed.outcome, defined, outcome: wrote.outcome, seen: wrote.seen, listed: await api.m.listed(path) };
+	});
+
+/**
+ * Set a member on `self` inside a flow, define it an accessor, then define it a data member naming no value,
+ * and read it back: every step runs as module code of the flow.
+ * @param {Function} flow - The flow taking the function.
+ * @param {object} api - The instance.
+ * @param {string[]} path - The member's path.
+ * @returns {Promise<{seeded: string, accessor: string, defined: string, seen: *}>} What the flow made.
+ */
+const setAccessorDefineThenRead = (flow, api, path) =>
+	flow(api, async () => {
+		const seeded = await api.m.set(path, 5);
+		const accessor = await api.m.def(path, { get: () => 7, configurable: true, enumerable: true });
+		const defined = await api.m.def(path, { writable: false });
+		return { seeded: seeded.outcome, accessor, defined, seen: await api.m.read(path) };
+	});
+
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(BASE, { recursive: true });
@@ -185,7 +276,7 @@ beforeAll(() => {
 			"\treturn PROBE_SYM;",
 			"}",
 			"/** The own descriptor of the member at `parts`, as a plain shape. */",
-			"export function desc(parts) {",
+			"export function descriptor(parts) {",
 			"\treturn shaped(Object.getOwnPropertyDescriptor(walk(self, parts), parts[parts.length - 1]));",
 			"}",
 			"/** The own descriptor of the symbol member `sym` at `parts`, as a plain shape. */",
@@ -268,6 +359,41 @@ beforeAll(() => {
 			'\t\thasGet: "get" in described && typeof described.get === "function",',
 			'\t\thasSet: "set" in described && typeof described.set === "function"',
 			"\t};",
+			"}",
+			"/** The descriptor the member of `self` at `parts` holds, with the accessor halves named. */",
+			"export function desc(parts) {",
+			"\ttry {",
+			"\t\tconst d = Object.getOwnPropertyDescriptor(walk(self, parts), parts[parts.length - 1]);",
+			"\t\treturn d === undefined",
+			"\t\t\t? null",
+			"\t\t\t: {",
+			"\t\t\t\t\tvalue: d.value,",
+			"\t\t\t\t\twritable: d.writable,",
+			"\t\t\t\t\tenumerable: d.enumerable,",
+			"\t\t\t\t\tconfigurable: d.configurable,",
+			'\t\t\t\t\thasGet: "get" in d,',
+			'\t\t\t\t\thasSet: "set" in d',
+			"\t\t\t  };",
+			"\t} catch (error) {",
+			"\t\treturn error?.constructor?.name ?? String(error);",
+			"\t}",
+			"}",
+			"/** Whether Object.keys of the holder of the member at `parts` lists the member. */",
+			"export function listed(parts) {",
+			"\ttry {",
+			"\t\treturn Object.keys(walk(self, parts)).includes(parts[parts.length - 1]);",
+			"\t} catch (error) {",
+			"\t\treturn error?.constructor?.name ?? String(error);",
+			"\t}",
+			"}",
+			"/** A strict-mode deletion of the member of `self` at `parts`, with the outcome and what it reads back. */",
+			"export function del(parts) {",
+			"\ttry {",
+			"\t\tdelete walk(self, parts)[parts[parts.length - 1]];",
+			'\t\treturn { outcome: "ok", seen: read(parts) };',
+			"\t} catch (error) {",
+			"\t\treturn { outcome: error?.constructor?.name ?? String(error), seen: read(parts) };",
+			"\t}",
 			"}"
 		].join("\n") + "\n"
 	);
@@ -801,7 +927,7 @@ describe.each(CONFIGS)("Context > a definition naming no value or accessor half 
 				const defined = await api.m.def(memberPath, { enumerable: false });
 				const readBefore = await api.m.read(memberPath);
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { started, defined, readBefore, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.started).toBe(1);
@@ -829,7 +955,7 @@ describe.each(CONFIGS)("Context > a definition naming no value or accessor half 
 				const defined = await api.m.def(memberPath, { value: 5 });
 				const readNow = await api.m.read(memberPath);
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { started, defined, readNow, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.started).toBe(1);
@@ -869,7 +995,7 @@ describe.each(CONFIGS)("Context > a setter the run defines runs at the root too 
 			const made = await flow(api, async () => {
 				const started = await api.m.acc(memberPath, 1);
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { started, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.started).toBe(1);
@@ -909,7 +1035,7 @@ describe.each(CONFIGS)("Context > a setter the run defines runs over a member th
 			const made = await flow(api, async () => {
 				const started = await api.m.acc(memberPath, 1);
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { started, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.started).toBe(1);
@@ -947,7 +1073,7 @@ describe.each(CONFIGS)("Context > an assignment changes only the value (#1601) �
 			const made = await flow(api, async () => {
 				const defined = await api.m.def(memberPath, { value: 1, writable: true, enumerable: false, configurable: true });
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { defined, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.defined).toBe("ok");
@@ -976,7 +1102,7 @@ describe.each(CONFIGS)("Context > an assignment changes only the value (#1601) �
 			const made = await flow(api, async () => {
 				const defined = await api.m.def(memberPath, { writable: true });
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				// The definition leaves the new member the defaults a plain object takes (enumerable and configurable
 				// false); the assignment keeps them. A member the run holds reports configurable through the view, as
 				// every run-held member does — the view's target holds none of the record's members, so the engine's
@@ -1008,9 +1134,9 @@ describe.each(CONFIGS)("Context > an assignment changes only the value (#1601) �
 				const outerWrote = await api.m.set(memberPath, 2);
 				const inner = await api.slothlet.context.run({}, async () => {
 					const defined = await api.m.def(memberPath, { value: 3 });
-					const described = await api.m.desc(memberPath);
+					const described = await api.m.descriptor(memberPath);
 					const wrote = await api.m.set(memberPath, 4);
-					const describedAfter = await api.m.desc(memberPath);
+					const describedAfter = await api.m.descriptor(memberPath);
 					return { defined, described, outcome: wrote.outcome, seen: wrote.seen, describedAfter };
 				});
 				return { outerOutcome: outerWrote.outcome, ...inner };
@@ -1061,7 +1187,7 @@ describe.each(CONFIGS)("Context > a definition's omitted attributes come from th
 				const defined = await api.m.def(memberPath, { get: () => 7 });
 				const readNow = await api.m.read(memberPath);
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { defined, readNow, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.defined).toBe("ok");
@@ -1095,7 +1221,7 @@ describe.each(CONFIGS)("Context > a definition's omitted attributes come from th
 				const wrote = await api.m.set(memberPath, 9);
 				const taken = await api.m.read(probePath);
 				const readNow = await api.m.read(memberPath);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { defined, outcome: wrote.outcome, taken, readNow, described };
 			});
 			expect(made.defined).toBe("ok");
@@ -1121,7 +1247,7 @@ describe.each(CONFIGS)("Context > a definition's omitted attributes come from th
 				const defined = await api.m.def(memberPath, { get: undefined });
 				const readNow = await api.m.read(memberPath);
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { defined, readNow, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.defined).toBe("ok");
@@ -1148,7 +1274,7 @@ describe.each(CONFIGS)("Context > a definition's omitted attributes come from th
 				const defined = await api.m.def(memberPath, { writable: false });
 				const readNow = await api.m.read(memberPath);
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { started, defined, readNow, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.started).toBe(1);
@@ -1175,7 +1301,7 @@ describe.each(CONFIGS)("Context > a definition's omitted attributes come from th
 				const defined = await api.m.def(memberPath, { value: 5, enumerable: false });
 				const readNow = await api.m.read(memberPath);
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { defined, readNow, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.defined).toBe("ok");
@@ -1200,7 +1326,7 @@ describe.each(CONFIGS)("Context > a definition's omitted attributes come from th
 			const made = await flow(api, async () => {
 				const first = await api.m.def(memberPath, { enumerable: false });
 				const second = await api.m.def(memberPath, { writable: false });
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				const wrote = await api.m.set(memberPath, 9);
 				return { first, second, described, outcome: wrote.outcome, seen: wrote.seen };
 			});
@@ -1243,7 +1369,7 @@ describe.each(CONFIGS)("Context > a definition over a member the host locked kee
 				const defined = await api.m.def(memberPath, { value: 5 });
 				const readNow = await api.m.read(memberPath);
 				const wrote = await api.m.set(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { defined, readNow, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.defined).toBe("ok");
@@ -1268,7 +1394,7 @@ describe.each(CONFIGS)("Context > a definition over a member the host locked kee
 			const made = await flow(api, async () => {
 				const defined = await api.m.def(memberPath, { value: 5 });
 				const wrote = await api.m.setSloppy(memberPath, 9);
-				const described = await api.m.desc(memberPath);
+				const described = await api.m.descriptor(memberPath);
 				return { defined, outcome: wrote.outcome, seen: wrote.seen, described };
 			});
 			expect(made.defined).toBe("ok");
@@ -1440,3 +1566,240 @@ describe.each(CONFIGS)("Context > a write a rule denies on a locked member answe
 		}
 	);
 });
+
+describe.each(CONFIGS)("Context > a member the run defines naming no writability refuses a write (#1493) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	// Plain JavaScript: a definition that names no `writable` on a member that does not exist yet makes it
+	// read-only, so the assignment after it refuses with a TypeError, and the member reads the value the
+	// definition gave. The record's every change for the member is then a definition that names no writability
+	// of its own, and the member was not the content's to begin with.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["n"]],
+			[flowName, "namespace", ["ns", "n"]]
+		])
+	)(
+		"in the %s flow, the assignment to the %s member the run defined with a value only throws a TypeError",
+		async (flowName, _shape, memberPath) => {
+			const made = await defineAndWrite(FLOWS[flowName], api, memberPath, { value: 1, configurable: true, enumerable: true }, 9);
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(1);
+		}
+	);
+
+	// The same definition on a member the content held when the run started keeps the member's writability, so
+	// the assignment still takes, as it does on a plain object.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["x"]],
+			[flowName, "namespace", ["ns", "x"]]
+		])
+	)(
+		"in the %s flow, the assignment to the %s member the run defined with an attribute only takes the write",
+		async (flowName, _shape, memberPath) => {
+			const made = await defineAndWrite(FLOWS[flowName], api, memberPath, { enumerable: false }, 9);
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+		}
+	);
+
+	it("the instance holds none of the members the run defined", async () => {
+		expect(api.n).toBeUndefined();
+		expect(api.ns.n).toBeUndefined();
+		expect(api.x).toBe(1);
+		expect(api.ns.x).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)("Context > a definition naming no value keeps the value the member reads (#1493) — $name", ({ config }) => {
+	let api;
+
+	beforeAll(async () => {
+		api = await slothlet({ ...config, base: BASE, silent: true });
+		await api.m.seed();
+	});
+
+	afterAll(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	// Plain JavaScript: a definition that names no `value` keeps the member's value, so a member the run set
+	// reads what the set made it, and the assignment the definition made read-only refuses with a TypeError.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["w"]],
+			[flowName, "namespace", ["ns", "x"]]
+		])
+	)(
+		"in the %s flow, the %s member the run set and then defined without a value reads the set's value",
+		async (flowName, _shape, memberPath) => {
+			const made = await setThenDefineThenWrite(FLOWS[flowName], api, memberPath, 5, { writable: false }, 9);
+			expect(made.seeded).toBe("ok");
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("TypeError");
+			expect(made.seen).toBe(5);
+		}
+	);
+
+	// The same definition naming an attribute only keeps the value and the writability, so the next assignment
+	// takes, as it does on a plain object.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["w"]],
+			[flowName, "namespace", ["ns", "x"]]
+		])
+	)(
+		"in the %s flow, the %s member the run set and then defined with an attribute only keeps the set's value and takes the next write",
+		async (flowName, _shape, memberPath) => {
+			const made = await setThenDefineThenWrite(FLOWS[flowName], api, memberPath, 5, { enumerable: false }, 9);
+			expect(made.seeded).toBe("ok");
+			expect(made.defined).toBe("ok");
+			expect(made.outcome).toBe("ok");
+			expect(made.seen).toBe(9);
+		}
+	);
+
+	// A definition that names no value on a member the content held keeps the content's value too.
+	it.each(
+		["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+			[flowName, "root", ["x"]],
+			[flowName, "namespace", ["ns", "x"]]
+		])
+	)(
+		"in the %s flow, the %s member the node held and the run defined without a value reads the node's value",
+		async (flowName, _shape, memberPath) => {
+			const made = await defineThenRead(FLOWS[flowName], api, memberPath, { writable: false });
+			expect(made.defined).toBe("ok");
+			expect(made.seen).toBe(1);
+		}
+	);
+
+	it("the instance keeps the members as it holds them after the definitions", async () => {
+		expect(api.w).toBe(1);
+		expect(api.x).toBe(1);
+		expect(api.ns.x).toBe(1);
+	});
+});
+
+describe.each(CONFIGS)(
+	"Context > a member the run set and then defined read-only holds its value and enumerability in the descriptor (#1493) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		// Plain JavaScript: the set made the member { value: 5, writable: true, enumerable: true, configurable: true },
+		// and the definition naming `writable: false` only overlays the writability, so the descriptor reads
+		// { value: 5, writable: false, enumerable: true, configurable: true } and Object.keys lists the member.
+		it.each(
+			["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+				[flowName, "root", ["w"]],
+				[flowName, "namespace", ["ns", "x"]]
+			])
+		)(
+			"in the %s flow, the descriptor of the %s member the run set and then defined without a value keeps the set's value and enumerability",
+			async (flowName, _shape, memberPath) => {
+				const made = await setDefineThenDescribe(FLOWS[flowName], api, memberPath, 5, { writable: false });
+				expect(made.seeded).toBe("ok");
+				expect(made.defined).toBe("ok");
+				expect(made.descriptor).toEqual({ value: 5, writable: false, enumerable: true, configurable: true, hasGet: false, hasSet: false });
+				expect(made.listed).toBe(true);
+			}
+		);
+	}
+);
+
+describe.each(CONFIGS)(
+	"Context > a definition over a member a deletion left gone makes it read-only anew (#1493) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		// Plain JavaScript: the deletion left the member gone, so the definition naming no `writable` made it
+		// anew, and a definition that names no `writable` on a member that does not exist makes it read-only:
+		// the assignment refuses with a TypeError, the member reads the definition's value, and Object.keys
+		// does not list it.
+		it.each(
+			["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+				[flowName, "root", ["w"]],
+				[flowName, "namespace", ["ns", "x"]]
+			])
+		)(
+			"in the %s flow, the assignment to the %s member the run deleted and then defined without a writability throws a TypeError",
+			async (flowName, _shape, memberPath) => {
+				const made = await deleteDefineThenWrite(FLOWS[flowName], api, memberPath, { value: 1, configurable: true }, 9);
+				expect(made.removed).toBe("ok");
+				expect(made.defined).toBe("ok");
+				expect(made.outcome).toBe("TypeError");
+				expect(made.seen).toBe(1);
+				expect(made.listed).toBe(false);
+			}
+		);
+	}
+);
+
+describe.each(CONFIGS)(
+	"Context > a definition naming an accessor ends the value the next definition keeps (#1493) — $name",
+	({ config }) => {
+		let api;
+
+		beforeAll(async () => {
+			api = await slothlet({ ...config, base: BASE, silent: true });
+			await api.m.seed();
+		});
+
+		afterAll(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+		});
+
+		// Plain JavaScript: the accessor definition made the member an accessor, and the data definition over
+		// it answered the value undefined, so the member reads undefined — the walk ends as gone at the accessor.
+		it.each(
+			["run", "fullScope", "runInRun", "fullInRun"].flatMap((flowName) => [
+				[flowName, "root", ["w"]],
+				[flowName, "namespace", ["ns", "x"]]
+			])
+		)(
+			"in the %s flow, the %s member the run set, defined an accessor and then defined without a value reads undefined",
+			async (flowName, _shape, memberPath) => {
+				const made = await setAccessorDefineThenRead(FLOWS[flowName], api, memberPath);
+				expect(made.seeded).toBe("ok");
+				expect(made.accessor).toBe("ok");
+				expect(made.defined).toBe("ok");
+				expect(made.seen).toBeUndefined();
+			}
+		);
+	}
+);
