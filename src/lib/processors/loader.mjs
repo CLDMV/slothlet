@@ -760,7 +760,8 @@ export class Loader extends ComponentBase {
 	 * `AsyncLocalStorage` and no promise hooks (a browser), whose live manager carries no flow across an `await`, so a mark
 	 * read after one is the mark of whichever flow was entered last (a `run()` the host opened while the load waited, say),
 	 * for as long as any load of this loader's runs; and while a load runs bare that started while its instance had no flow
-	 * in the manager (between a restart's teardown of the instance's context and its rebuild's).
+	 * in the manager (between a restart's teardown of the instance's context and its rebuild's); and while the instance's promise
+	 * hooks are off during a restart (its only live instance torn down), when every load then running answers null.
 	 * @returns {boolean|null} Whether it does, or null.
 	 * @public
 	 * @example
