@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:33:42-08:00 (1797766422)
+ *	@Last modified time: 2026-12-20T09:48:55-08:00 (1797788935)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5202,9 +5202,18 @@ export function TrapsLayer(Base) {
 						if (hasOwn(holder, prop) && !Reflect.deleteProperty(holder, prop)) return false;
 						Reflect.deleteProperty(target, prop);
 						if (hasOwn(wrapper, prop)) {
-							// A named member's held node is retired, as it is on the ordinary path below; a position's is only
-							// a cache of an element that may have moved (#602).
-							if (!isPosition(prop)) resolveWrapper(Objects.getOwnPropertyDescriptor(wrapper, prop).value)?.___invalidate();
+							// A named member's held node goes the way the ordinary path below takes it: off the tree without
+							// wiping it (#1790), so a reference held to it keeps answering as the object does and a put-back
+							// reads it as it did — a non-extensible array cannot take the member back, but the node another
+							// member takes reads whole. The framework's own removals keep retiring it, as below. A position's
+							// is only a cache of an element that may have moved (#602).
+							if (!isPosition(prop)) {
+								const heldChild = resolveWrapper(Objects.getOwnPropertyDescriptor(wrapper, prop).value);
+								if (heldChild) {
+									if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) heldChild.___invalidate();
+									else heldChild.___takeOffTree();
+								}
+							}
 							delete wrapper[prop];
 						}
 						return true;
