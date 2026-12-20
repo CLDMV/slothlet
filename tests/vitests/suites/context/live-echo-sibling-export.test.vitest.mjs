@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:30:35-08:00 (1797723035)
+ *	@Last modified time: 2026-12-19T16:17:55-08:00 (1797725875)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,10 +30,14 @@
  * system off the host gets the call's own result, not the node (#597, #625), and gets the same kind of result from
  * the twin, which the contrast rows pin. The same holds beside a sibling that is no instance (a number, a function) or
  * another instance, and inside a context run, where the method answers as the twin's does in its run. A plain object
- * default answers its node either way, as plain JavaScript does. Read by a module's code, the node answers from a method returning `this` as the module reads it,
- * also for a method inherited from a class a package ships and a function the instance holds of its own, under a
- * layer as without one. A rule denying a member refuses it directly and through the echo, and the echo
- * is still the node. Eager and lazy mode, async and live runtime.
+ * default answers its node either way, as plain JavaScript does. Read by a module's code, the node answers from a
+ * method returning `this` as the module reads it, also for a method inherited from a class a package ships and a
+ * function the instance holds of its own, under a layer as without one. A rule denying a member refuses it directly
+ * and through the echo, and the echo is still the node. A method steered onto another receiver (`.call()`, `.bind()`,
+ * a bare call of a method taken off the node, a method handed to another module) runs on that receiver under a layer
+ * as without one. The methods an emitter default inherits from Node's own class (`on`, `listenerCount`, `listeners`,
+ * `emit`) are members of the node under a layer as without one: a rule naming one refuses it, and `on` hands back the
+ * node. Eager and lazy mode, async and live runtime.
  * @module tests/vitests/suites/context/live-echo-sibling-export
  */
 
@@ -347,5 +351,202 @@ describe.each(MATRIX.filter(({ permissions }) => permissions !== null))(
 				expect(lay.ownFn).toBe(true);
 				expect(lay.sib).toBe(42);
 			});
+	}
+);
+
+const EMITTERS = resolve("api_tests/api_test_live_echo_sibling/emitters");
+
+/**
+ * Boot the emitters folder under the row's settings, with the guest added: `lay.em` is an emitter default beside a
+ * named export, `nolay.em` the same alone in its file.
+ * @param {object} settings - Mode, runtime and permissions.
+ * @param {object[]} [rules] - Permission rules, with the permission system on.
+ * @returns {Promise<object>} The api.
+ */
+async function bootEmitters({ mode, runtime, permissions }, rules) {
+	const api = await slothlet({
+		base: EMITTERS,
+		mode,
+		runtime,
+		silent: true,
+		...(permissions ? { permissions: { ...permissions, ...(rules ? { rules } : {}) } } : {})
+	});
+	for (const which of ["lay", "nolay"]) {
+		await api[which];
+		await api[which].em;
+	}
+	await api.slothlet.api.add("guest", GUEST);
+	return api;
+}
+
+/**
+ * What the methods an emitter inherits from Node's class answer to the host on an emitter node: whether `on` hands
+ * back the node, `listenerCount`, whether `listeners` holds the listener, what `emit` returns and whether it ran.
+ * @param {object} api - The api.
+ * @param {string} which - `lay` or `nolay`.
+ * @param {string} [event] - The event: `ping`, or another one the guest does not use.
+ * @returns {object} The answers.
+ */
+function hostEmitter(api, which, event = "ping") {
+	const em = api[which].em;
+	let heard = 0;
+	const listener = () => {
+		heard += 1;
+	};
+	const on = em.on(event, listener) === em;
+	return {
+		on,
+		listenerCount: em.listenerCount(event),
+		listeners: em.listeners(event).includes(listener),
+		emit: em.emit(event),
+		heard
+	};
+}
+
+describe.each(MATRIX)(
+	"an emitter default beside a named export answers Node's methods as the same default alone in its file > $mode / $runtime / permissions $permissions",
+	(settings) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.slothlet.shutdown();
+			api = undefined;
+		});
+
+		it("the host's on, listenerCount, listeners and emit answer as the no-layer twin's", async () => {
+			api = await bootEmitters(settings);
+			const lay = hostEmitter(api, "lay");
+			expect(lay).toEqual(hostEmitter(api, "nolay"));
+			// With the permission system on, `on` returning the emitter answers the node, without a layer too.
+			expect(lay).toEqual({ on: Boolean(settings.permissions), listenerCount: 1, listeners: true, emit: true, heard: 1 });
+		});
+
+		it("a module's on, listenerCount, listeners and emit answer as the no-layer twin's", async () => {
+			api = await bootEmitters(settings);
+			const lay = await api.guest.emitter("lay");
+			expect(lay).toEqual(await api.guest.emitter("nolay"));
+			expect(lay).toEqual({ on: true, listenerCount: 1, listeners: true, emit: true, heard: 1 });
+		});
+	}
+);
+
+describe.each(MATRIX.filter(({ permissions }) => permissions !== null))(
+	"a rule naming one of Node's emitter methods refuses it under a layer as without one > $mode / $runtime",
+	(settings) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.slothlet.shutdown();
+			api = undefined;
+		});
+
+		const ROWS = [
+			["em", { on: true, listenerCount: 1, listeners: true, emit: true, heard: 1 }],
+			["em.**", { on: DENIED, listenerCount: DENIED, listeners: DENIED, emit: DENIED, heard: 0 }],
+			["em.on", { on: DENIED, listenerCount: 0, listeners: false, emit: false, heard: 0 }],
+			["em.listenerCount", { on: true, listenerCount: DENIED, listeners: true, emit: true, heard: 1 }],
+			["em.listeners", { on: true, listenerCount: 1, listeners: DENIED, emit: true, heard: 1 }],
+			["em.emit", { on: true, listenerCount: 1, listeners: true, emit: DENIED, heard: 0 }]
+		];
+		for (const [target, expected] of ROWS)
+			it(`a deny on ${target} answers the module under a layer as without one`, async () => {
+				const rules = ["lay", "nolay"].map((which) => ({ caller: "guest.**", target: `${which}.${target}`, effect: "deny" }));
+				api = await bootEmitters(settings, rules);
+				const lay = await api.guest.emitter("lay");
+				expect(lay).toEqual(await api.guest.emitter("nolay"));
+				expect(lay).toEqual(expected);
+				// The host is not held to the rule.
+				expect(hostEmitter(api, "lay", "pong")).toEqual({ on: true, listenerCount: 1, listeners: true, emit: true, heard: 1 });
+			});
+	}
+);
+
+/**
+ * What the methods of a twin box answer to the host when they are steered onto another receiver: `.call()` and
+ * `.bind()` onto a plain object, onto the other twin's node, and a bare call of a method taken off the node.
+ * @param {object} api - The api.
+ * @param {string} which - `lay` or `nolay`.
+ * @param {string} other - The other twin.
+ * @returns {object} The answers.
+ */
+function hostSteer(api, which, other) {
+	const b = api[which].box;
+	const o = {};
+	// A call on the node first, so the instance stands for the node when a later call hands it back.
+	b.self();
+	const onOther = b.self.call(api[other].box);
+	const taken = b.self;
+	return {
+		selfCall: b.self.call(o) === o,
+		selfBind: b.self.bind(o)() === o,
+		ownFnCall: b.ownFn.call(o) === o,
+		ownFnBind: b.ownFn.bind(o)() === o,
+		otherIsMethodNode: onOther === b,
+		otherSecret: onOther.secret(),
+		bare: taken() === undefined
+	};
+}
+
+describe.each(MATRIX)(
+	"a method steered onto another receiver runs on it under a layer as without one > $mode / $runtime / permissions $permissions",
+	(settings) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.slothlet.shutdown();
+			api = undefined;
+		});
+
+		it("the host's .call(), .bind() and bare calls run on the receiver they are given, as the no-layer twin's do", async () => {
+			api = await bootTwins(settings);
+			const lay = hostSteer(api, "lay", "nolay");
+			expect(lay).toEqual(hostSteer(api, "nolay", "lay"));
+			expect(lay).toEqual({
+				selfCall: true,
+				selfBind: true,
+				ownFnCall: true,
+				ownFnBind: true,
+				otherIsMethodNode: false,
+				otherSecret: 42,
+				bare: true
+			});
+		});
+
+		it("a module's .call(), .bind() and bare calls run on the receiver they are given, as on the no-layer twin", async () => {
+			api = await bootTwins(settings);
+			const lay = await api.guest.steer("lay");
+			expect(lay).toEqual(await api.guest.steer("nolay"));
+			expect(lay).toEqual({ selfCall: true, selfBind: true, ownFnCall: true, ownFnBind: true, selfBare: true, ownFnBare: true });
+		});
+
+		it("a method handed to a module runs on the node the module gives it, and bare on no receiver, as the twin's does", async () => {
+			api = await bootTwins(settings);
+			const lay = await api.guest.handed(api.lay.box.self, "lay");
+			expect(lay).toEqual(await api.guest.handed(api.nolay.box.self, "nolay"));
+			// With the permission system off the host gets the call's own result, not the node (#597, #625), without a
+			// layer too.
+			expect(lay).toEqual({ call: Boolean(settings.permissions), bare: true });
+		});
+	}
+);
+
+describe.each(MATRIX.filter(({ permissions }) => permissions !== null))(
+	"a method steered onto another receiver under a deny on the node runs on that receiver > $mode / $runtime",
+	(settings) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.slothlet.shutdown();
+			api = undefined;
+		});
+
+		it("a deny on the exact path of box leaves a method taken off it running on the receiver it is given", async () => {
+			const rules = ["lay", "nolay"].map((which) => ({ caller: "guest.**", target: `${which}.box`, effect: "deny" }));
+			api = await bootTwins(settings, rules);
+			const lay = await api.guest.steer("lay");
+			expect(lay).toEqual(await api.guest.steer("nolay"));
+			expect(lay).toEqual({ selfCall: true, selfBind: true, ownFnCall: true, ownFnBind: true, selfBare: true, ownFnBare: true });
+			expect(await api.guest.handed(api.lay.box.self, "lay")).toEqual(await api.guest.handed(api.nolay.box.self, "nolay"));
+		});
 	}
 );
