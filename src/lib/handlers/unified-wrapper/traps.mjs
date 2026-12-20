@@ -378,6 +378,7 @@ let reservedKeysOwn,
 	frontsLiveValue,
 	ordinaryKeyOrder,
 	runMirrored,
+	readOnBehalf,
 	isModuleProxy;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
@@ -1209,6 +1210,27 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 		return inherits(value, Promise) ? subclassDerive(value)(settleValue, settleError) : settleThenable(value, settleValue, settleError);
 	}
 	return settleValue(value);
+}
+
+/**
+ * Whether the reader may not call a node holding a module's own Proxy, for a read of `prop` the Proxy answers: the check a
+ * read through the Proxy makes (see {@link UnifiedWrapper#___checkProxyRead}), asked before anything reads the Proxy, so
+ * none of its traps runs for that reader. Nothing of the module's runs to decide it.
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @param {object|null} kept - The access a node a module kept is making, when the caller already took it.
+ * @returns {boolean} True when the reader is refused.
+ * @private
+ */
+function proxyReadRefused(wrapper, prop, kept) {
+	if (!wrapper.___holdsModuleProxy()) return false;
+	try {
+		wrapper.___checkProxyRead(prop, kept);
+		return false;
+	} catch (error) {
+		if (error instanceof SlothletError && error.code === "PERMISSION_DENIED") return true;
+		throw error;
+	}
 }
 
 /**
@@ -2081,6 +2103,7 @@ export function TrapsLayer(Base) {
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
 					runMirrored = methods.membrane.runMirrored;
+					readOnBehalf = methods.read.onBehalf;
 					ordinaryKeyOrder = methods.ordinary.keyOrder;
 					definesOnInstance = methods.rules.definesOnInstance;
 					frontsLiveValue = methods.rules.frontsLiveValue;
@@ -2533,6 +2556,15 @@ export function TrapsLayer(Base) {
 					// other member. Without this the wrapper's own answer (the api-path name, the impl's arity,
 					// …) shadowed the member and skipped enforcement entirely. Only those names and `then` consult it,
 					// so any other read skips the lookup.
+					// A reader that may not call a node holding a module's own Proxy is answered `then` without the Proxy being
+					// asked: none of its traps runs for that reader, and an `await` of the node settles with the node.
+					if (
+						prop === "then" &&
+						wrapperInternal.impl !== null &&
+						wrapperInternal.impl !== undefined &&
+						proxyReadRefused(wrapper, prop, kept)
+					)
+						return undefined;
 					const memberShadowsWrapperProp =
 						(prop === "then" || SetMethods.has(WRAPPER_ANSWERED_PROPS, prop)) &&
 						((hasOwnMember(wrapper, prop) && !unlistedByQueue(prop)) || valueHoldsName(wrapper, prop));
@@ -2569,7 +2601,13 @@ export function TrapsLayer(Base) {
 									PromiseMethods.then(wrapper.___materialize(), () => {
 										let held = nodePrimitive(wrapper);
 										if (held === NO_NODE_PRIMITIVE && wrapper.___holdsNullish()) held = wrapperInternal.nullish.value;
-										if (held === NO_NODE_PRIMITIVE) return onFulfilled(wrapperInternal.proxy);
+										// Settling with the node looks `then` up on it again, which is the awaiting reader's lookup, not the
+										// host's: made on that reader's behalf (resolved when the `await` began), so a reader that may not
+										// call a node holding a module's own Proxy runs none of its traps there either.
+										if (held === NO_NODE_PRIMITIVE)
+											return pinned?.identity !== undefined
+												? readOnBehalf(pinned.identity ?? null, () => onFulfilled(wrapperInternal.proxy))
+												: onFulfilled(wrapperInternal.proxy);
 										if (pinned) wrapper.___gateNodeValue(kept, null, pinned);
 										return onFulfilled(held);
 									}),
@@ -2983,10 +3021,12 @@ export function TrapsLayer(Base) {
 					// fronting a value the key no longer holds, or a primitive live accessor whose key now holds
 					// an object (the accessor would hand that object back raw, unwrapped).
 					// A class-instance impl is a live view too (#590): its methods change its own fields.
+					// Asking whether the value is a class instance reads its prototype, which a module's own Proxy answers with
+					// its trap: not asked for a reader that may not call the node, whose read is refused below.
 					if (
-						(wrapperInternal.deferChildAdopt || isClassInstance(wrapperInternal.impl)) &&
 						hasOwn(wrapper, prop) &&
-						!runTreeHolds(wrapper, prop)
+						!runTreeHolds(wrapper, prop) &&
+						(wrapperInternal.deferChildAdopt || (!proxyReadRefused(wrapper, prop, kept) && isClassInstance(wrapperInternal.impl)))
 					) {
 						const liveImpl = wrapperInternal.impl;
 						if (liveImpl !== null && (typeof liveImpl === "object" || typeof liveImpl === "function") && prop in liveImpl) {
@@ -4240,13 +4280,14 @@ export function TrapsLayer(Base) {
 					// A description of a member a module's own Proxy answers carries the value a read of it answers, so it is checked
 					// where the read is, as a call of the node (#632): the same check, by the same condition, as the read's. The
 					// host's own walk of the descriptors (a closing) reads nothing and is not held to it.
-					if (
-						redact &&
-						!asHeld &&
-						!engineCheck &&
-						(typeof prop === "string" ? !isFrameworkReservedKey(prop) : prop !== util.inspect.custom)
-					)
-						wrapper.___checkProxyRead(prop, kept);
+					// A view asking for the member as it is held, for a reader that may not call the node, is told of no member
+					// before anything reads the Proxy, so none of its traps runs for that reader: the view's read then goes
+					// through the node, which refuses it where the read would run the Proxy and answers what the node answers
+					// itself, and `then` reads as absent, so an `await` of the node settles with the node.
+					if (redact && !engineCheck && (typeof prop === "string" ? !isFrameworkReservedKey(prop) : prop !== util.inspect.custom)) {
+						if (!asHeld) wrapper.___checkProxyRead(prop, kept);
+						else if (proxyReadRefused(wrapper, prop, kept)) return undefined;
+					}
 
 					// The hook that shows the node to `util.inspect` is described to a module as a function that completes what it
 					// shows under that module's identity, so a copy it keeps and calls later, with no caller of its own, still reads as it.
