@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:53:50-08:00 (1797738830)
+ *	@Last modified time: 2026-12-19T21:28:17-08:00 (1797744497)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5840,18 +5840,52 @@ function runtime_readAtLoadingTopLevel() {
  * file's own code (its top level, a function it called, a closure it handed a leaf, a microtask, tick, immediate or
  * timer it queued that runs before its top level ends) has no `self`. A leaf's own code keeps its `self`, so the walk
  * stops at it; the code of a helper that has evaluated runs for its caller, so the walk goes on to the code further
- * out.
+ * out. Code compiled from a string (`eval`, `Function`) or a script compiled under a file's location by someone else
+ * attributes nothing itself: it is the evaluating file's when it was compiled in, or names, a file evaluating now, and
+ * otherwise the walk goes on to the code that called it. The stack is read in full when the first frames read do not
+ * settle it, however deep the code between the read and the evaluating file.
  * @returns {boolean} True when it is.
  * @private
  */
 function runtime_evaluatingTopLevelRunning() {
-	for (const frame of framesOf(runtime_captureFrames(24))) {
+	const frames = runtime_captureFrames(24);
+	const answer = runtime_evaluatingIn(frames);
+	if (answer !== null || !frames.truncated) return answer === true;
+	return runtime_evaluatingIn(runtime_captureFrames(Infinity)) === true;
+}
+
+/**
+ * {@link runtime_evaluatingTopLevelRunning} over captured frames.
+ * @param {Iterable<object>} frames - The frames, innermost first.
+ * @returns {boolean|null} True or false once a frame settles it, null when none does.
+ * @private
+ */
+function runtime_evaluatingIn(frames) {
+	for (const frame of framesOf(frames)) {
 		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
-		if (frame.evaluated || isForeignScript(frame)) return false;
+		if (frame.evaluated || isForeignScript(frame)) {
+			if (runtime_compiledInEvaluating(frame)) return true;
+			continue;
+		}
 		if (evaluatingAt(frame.location ?? null, frame.path, toComparablePath)) return true;
 		if (runtime_isLeafFile(frame.path)) return false;
 	}
-	return false;
+	return null;
+}
+
+/**
+ * Whether code compiled from a string, or under a location it was not loaded from, was compiled in a file whose own
+ * top level is evaluating now, or names one: the location the frame names, and for `eval` or `Function` code the place
+ * it was compiled at (V8's `eval at f (url:line:column)`, the innermost such place for nested evaluations).
+ * @param {{location?: string, line: string}} frame - The frame.
+ * @returns {boolean} True when it was.
+ * @private
+ */
+function runtime_compiledInEvaluating(frame) {
+	const location = frame.location ?? null;
+	if (typeof location === "string" && evaluatingAt(location, toComparablePath(location), toComparablePath)) return true;
+	const origin = RegExpMethods.exec(/\(([^()]+):\d+:\d+\)/, String(frame.line ?? ""));
+	return origin !== null && evaluatingAt(origin[1], toComparablePath(origin[1]), toComparablePath);
 }
 
 /**

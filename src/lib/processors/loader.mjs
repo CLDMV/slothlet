@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:02:01-08:00 (1797735721)
+ *	@Last modified time: 2026-12-19T21:38:27-08:00 (1797745107)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -93,6 +93,7 @@ const {
 	noteLeafFiles,
 	noteModuleFile,
 	noteModuleRoot,
+	leafImportFailed,
 	refuseLeafEdge
 } = instanceImportsInternals("lib/processors/loader");
 const { createModuleLoad } = framePlacementInternals("lib/processors/loader");
@@ -1024,7 +1025,14 @@ export class Loader extends ComponentBase {
 			// What the file imports is a module's, whichever loader evaluates it and however a require names it.
 			noteModuleFile(filePath);
 			noteModuleFile(String(moduleUrl));
-			const module = customImport ? await customImport(moduleUrl) : await import(moduleUrl);
+			let module;
+			try {
+				module = customImport ? await customImport(moduleUrl) : await import(moduleUrl);
+			} catch (error) {
+				// The file's top level failed, or Node never evaluated it: it is not evaluating any more (#1696).
+				leafImportFailed(String(moduleUrl));
+				throw error;
+			}
 			// A module whose own `then` is callable makes its namespace thenable, so the engine resolves
 			// the import through it (#571 review, #1301): the import promise fulfils with whatever the
 			// `then` hands it — a value that is no module namespace — or never settles at all, and
