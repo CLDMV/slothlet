@@ -1193,18 +1193,24 @@ export class LiveContextManager {
 					// run() has returned and its store has left the instances (see reopenFlowStore).
 					const flowStore = flow === null ? undefined : MapMethods.get(manager.instances, flow);
 					const held = flowStore !== undefined && flowStore.parentInstanceID ? flowStore : undefined;
+					// A build flow's store is no flow of anyone's (#1724): it carries no run and no generation of its own,
+					// and it must not stand between the module's code and its load's counting — a promise the load's top
+					// level made in the build that mounts it is the load's generation's, as it is in a build outside every
+					// store. A run's or a load's own store keeps counting the promise its own way, and keeps the store with
+					// the promise.
+					const heldFlow = held !== undefined && held[BUILD_FLOW_MARK] === true ? undefined : held;
 					// A promise of the run's flow keeps the run's store for as long as the promise lives; Node's module-load
 					// cache keeps some of those promises for the life of the process, so the store is tracked for the
 					// instance's shutdown to release (see releaseModuleLoadStores).
-					if (held !== undefined) trackStampedStore(held);
+					if (heldFlow !== undefined) trackStampedStore(heldFlow);
 					// Until it settles, the promise is work of the run it was made in (see holdRunWork). A promise the load's
 					// top level made, outside every run, is work of the load's generation until it settles, and so is one made
 					// in a reaction of such a promise (#1041): the async runtime counts both through the load's store, so live
 					// answers the same. The load's record is read from the stack while the load runs, and from the stamp a
 					// counted promise carries once it does not (a reaction that outlives its load, a top-level await).
 					let counted = null;
-					if (held !== undefined) {
-						if (manager.#countingWork) countPromise(promise, held[RUN_COPY] ?? held[GENERATION_RECORD]);
+					if (heldFlow !== undefined) {
+						if (manager.#countingWork) countPromise(promise, heldFlow[RUN_COPY] ?? heldFlow[GENERATION_RECORD]);
 					} else {
 						const inherited = manager.#countingGeneration;
 						const generation =
@@ -1223,8 +1229,8 @@ export class LiveContextManager {
 						// generation carries the record, so a reaction of it counts toward the same generation (see before).
 						promiseFlow.stamp(
 							promise,
-							held !== undefined
-								? (held.__promiseRecord ??= { flow, starter: null, store: held })
+							heldFlow !== undefined
+								? (heldFlow.__promiseRecord ??= { flow, starter: null, store: heldFlow })
 								: counted !== null
 									? { flow, starter: null, store: undefined, generation: counted }
 									: flow
@@ -1247,7 +1253,7 @@ export class LiveContextManager {
 						else if (top?.wrapper) starter = top;
 					}
 					if (starter) {
-						const record = { flow, starter, store: held, generation: counted };
+						const record = { flow, starter, store: heldFlow, generation: counted };
 						promiseFlow.stamp(promise, record);
 						// The record's starter is the call's record, whose wrapper leads back to the instance. The promise's
 						// own settled hook reduces the record to the flow once the promise settles, so a promise the engine
@@ -1255,8 +1261,8 @@ export class LiveContextManager {
 					} else
 						promiseFlow.stamp(
 							promise,
-							held !== undefined
-								? (held.__promiseRecord ??= { flow, starter: null, store: held })
+							heldFlow !== undefined
+								? (heldFlow.__promiseRecord ??= { flow, starter: null, store: heldFlow })
 								: counted !== null
 									? { flow, starter: null, store: undefined, generation: counted }
 									: flow
