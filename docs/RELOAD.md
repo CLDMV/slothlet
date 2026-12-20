@@ -198,6 +198,8 @@ await api.slothlet.api.add("shop.b", "./b", { id: "modB" });
 await api.slothlet.api.remove("shop", "modA"); // → true; api.shop.a gone, api.shop.b intact
 ```
 
+A module that lost a merge at a key does not come back when the module that kept the key is removed: its value stayed off the api when the merge lost, so the key goes with the winner (when a later module's `wn` lost a `merge` to the `wn` an earlier module placed, removing the earlier module leaves `api.wn` gone).
+
 A path removed whole is gone for every module that held something under it: a later `add()` at that path is then its only owner, so removing that add removes the path again rather than bringing back what the first removal took.
 
 In v3 the scoped form took its arguments the other way round (`remove(moduleID, apiPath)`); v4 puts the path first, as every other form does. A v3 call such as `remove("modA", "shop")` is now read as path `"modA"` scoped to module `"shop"`, and returns `false` when nothing matches; `npx @cldmv/slothlet-migrate audit` flags these calls.
@@ -223,6 +225,8 @@ await api.slothlet.api.reload(pathOrModuleID, options);
 | Base module | `null` / `undefined` / `""` / `"."` | Reloads all initially-loaded `base` modules                |
 | API path    | `"plugins"`                         | Reloads all caches that contribute to or include that path |
 | moduleID    | `"core-plugins"`                    | Reloads that single cache entry                            |
+
+A reload rebuilds what each module had in place and keeps who won each collision: a key where one module's value kept the place over another's merge keeps that value whichever of the two is reloaded, by its moduleID or by the path.
 
 An add of a single file reloads by its moduleID or its path like any other: the file is read again and its exports stay where the add mounted them.
 

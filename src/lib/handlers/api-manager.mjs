@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:51:58-08:00 (1797713518)
+ *	@Last modified time: 2026-12-19T20:02:03-08:00 (1797739323)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -158,6 +158,16 @@ function runtimeMemberState(node, key) {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * Whether a value is a string, number, boolean, bigint or symbol: one value, with no members of its own to merge.
+ * @param {*} value - The value.
+ * @returns {boolean} True for such a primitive (null and undefined are not).
+ * @private
+ */
+function isPrimitiveValue(value) {
+	return value !== null && value !== undefined && typeof value !== "object" && typeof value !== "function";
 }
 
 /**
@@ -8078,6 +8088,29 @@ export class ApiManager extends ComponentBase {
 
 				const existingAtKey = this.slothlet.api[key];
 				const freshValue = freshApi[key];
+
+				// A root key where a primitive is live, or where a reloaded module's primitive is placed, holds one value,
+				// as a leaf one level down does (see _partitionNamespaceChildren): the reload rebuilds it only when one of
+				// the reloaded modules held it, and otherwise leaves the value that kept the key in place (#1772).
+				const liveNode = forceReplace && existingAtKey ? resolveWrapper(existingAtKey) : null;
+				if (liveNode !== null && !liveNode.____slothletInternal.userAssigned) {
+					const liveImpl = liveNode.____slothletInternal.impl;
+					const freshNode = resolveWrapper(freshValue);
+					const freshImpl = freshNode === null ? freshValue : freshNode.____slothletInternal.impl;
+					if (isPrimitiveValue(liveImpl) || isPrimitiveValue(freshImpl)) {
+						const ownership = this.slothlet.handlers.ownership;
+						const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, key);
+						const holder = prior
+							? ownership.snapshotOwner(prior)
+							: (ownership?.getCurrentOwner(key)?.moduleID ?? liveNode.____slothletInternal.moduleID);
+						if (!SetMethods.has(reloadGroup, holder)) continue;
+						if (isPrimitiveValue(liveImpl) && isPrimitiveValue(freshImpl)) {
+							// The members another module merged onto the key stay with the node, as the add left them.
+							liveNode.___setImpl(freshImpl, moduleID);
+							continue;
+						}
+					}
+				}
 
 				// A root namespace another module also contributes to, or holds an add that replaced part of it, is rebuilt
 				// level by level as a shared namespace one level down is, so the other modules' members stay (#525, #530);
