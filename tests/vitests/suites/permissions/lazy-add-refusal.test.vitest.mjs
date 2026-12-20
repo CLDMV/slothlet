@@ -30,6 +30,11 @@
  *   (caller `data2.deep.l5`, target `secret.vault`). In the lazy runtimes the read is answered by the stand-in of the
  *   node that has not loaded and never runs the getter, so there is no refusal to settle: the mount lands and nothing
  *   reports. Gating a read whose accessor never runs is the read gate's own question, not this one.
+ * - A host call made while the add waits on its own module's gate — the gated mod file's top level awaits it — does
+ *   not refuse the add: the add refuses with the denial of the call its own walk made, and the host call's refusal
+ *   stays the host call's.
+ * - A refused add leaves the state eager's refusal leaves in every runtime: no metadata registered, no history
+ *   recorded (a reload does not replay the add), and the mount it assigned rolled back off the tree.
  *
  * @module tests/vitests/suites/permissions/lazy-add-refusal
  */
@@ -41,6 +46,7 @@ import slothlet from "@cldmv/slothlet";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const API = path.resolve(HERE, "../../../../api_tests/api_test_1705_lazy_add_refusal/api");
 const MODS = path.resolve(HERE, "../../../../api_tests/api_test_1705_lazy_add_refusal/mods");
+const GATED = path.resolve(HERE, "../../../../api_tests/api_test_1705_lazy_add_refusal/mods-gated");
 const DENIED = "PERMISSION_DENIED";
 
 const MODES = [];
@@ -110,5 +116,50 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 			expect(await api.data2.deep.l5.mod.hello()).toBe("hello");
 		}
 		expect(floats).toEqual([]);
+	});
+
+	it("a host call made while the add waits on its module's gate does not refuse the add", async () => {
+		await open(config);
+		const gate = Promise.withResolvers();
+		globalThis.__lazyAddRefusalGate = gate.promise;
+		try {
+			// The add pauses inside its own build, on the gate the gated mod file's top level awaits.
+			const add = api.slothlet.api.add("data2.deep.l4.mod", GATED);
+			// The host's own call while the add is paused: its refusal is the host call's answer, and it
+			// must not become the add's — the add refuses with the denial of the call its own walk made.
+			// Eager runs the call inline, so the call itself throws; lazy queues it and the promise rejects.
+			await expect(async () => api.thrower.hit()).rejects.toMatchObject({ code: DENIED });
+			gate.resolve();
+			const { rejected, floats } = await drive(add);
+			expect(rejected?.code).toBe(DENIED);
+			expect(rejected?.details.caller).toBe("data2");
+			expect(rejected?.details.target).toEqual(["secret", "peek"]);
+			expect(floats).toEqual([]);
+		} finally {
+			delete globalThis.__lazyAddRefusalGate;
+		}
+	});
+
+	it("a refused add leaves the state eager's refusal leaves, in every runtime", async () => {
+		await open(config);
+		const { rejected, floats } = await drive(api.slothlet.api.add("data2.deep.l4.mod", MODS, { metadata: { tag: "refused" } }));
+		expect(rejected?.code).toBe(DENIED);
+		expect(floats).toEqual([]);
+		// Nothing of the add is registered: not its metadata, ...
+		expect(await api.slothlet.metadata.get("data2")).toEqual({});
+		// ... and not its history: a reload does not replay the add it refused — it rebuilds without
+		// throwing, and the tree it rebuilds holds no mount of it.
+		await api.slothlet.reload();
+		expect(Object.keys(await api.data2.deep.l4)).toEqual(["a"]);
+	});
+
+	it("a refused add rolls the mount it assigned back, in every runtime", async () => {
+		await open(config);
+		const { rejected, floats } = await drive(api.slothlet.api.add("data2.deep.l4.mod", MODS));
+		expect(rejected?.code).toBe(DENIED);
+		expect(floats).toEqual([]);
+		// The mount the add placed is gone; the member the walked Proxy held of its own is as it was.
+		expect(Object.keys(await api.data2.deep.l4)).toEqual(["a"]);
+		expect(await api.data2.deep.l4.a).toBe(1);
 	});
 });
