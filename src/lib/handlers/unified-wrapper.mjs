@@ -201,6 +201,41 @@ export function isLazyStandIn(value) {
 }
 
 /**
+ * Open a walk's window on an instance (#1705): the calls the walk queues behind their targets' loads while it runs —
+ * the outbound calls of the module code its reads run through — are collected into it, for the work that opened the
+ * window to settle them before it settles, as eager's inline run of the same calls settles with it. Windows nest, and
+ * each close takes the window its own open answered.
+ * @param {object} slothlet - The instance the walk runs on.
+ * @returns {Array<{queued: Promise<*>}>} The window opened, the token its close takes.
+ * @internal
+ *
+ * @example
+ * const walk = beginWalkCalls(slothlet);
+ * try {
+ * 	await walkTheTree();
+ * } finally {
+ * 	await endWalkCalls(slothlet, walk);
+ * }
+ */
+export function beginWalkCalls(slothlet) {
+	return walkCallsBegin(slothlet);
+}
+
+/**
+ * Close a walk's window and settle the calls it collected, oldest first (#1705). A refusal of one is the close's
+ * answer, the way eager's inline run of the same call throws into the walk; every one of them is reacted to from the
+ * moment it was queued, so none of their settlements reports unhandled whatever the work that opened the window
+ * decides. A window already closed takes nothing, so an error path and a finally can both hold the close.
+ * @param {object} slothlet - The instance the walk ran on.
+ * @param {Array<{queued: Promise<*>}>} window - The window {@link beginWalkCalls} answered.
+ * @returns {Promise<*>} The first refusal the window's calls settled with, or undefined when they all answered.
+ * @internal
+ */
+export function endWalkCalls(slothlet, walk) {
+	return walkCallsEnd(slothlet, walk);
+}
+
+/**
  * Drop the changes queued through stand-ins of an instance, and the refusals of those already made, when the whole
  * instance reloads or shuts down (#653): the nodes they were made on are gone, as eager mode's changes are.
  * @param {object} slothlet - The instance.
@@ -736,6 +771,8 @@ let isPrototypeHandle,
 	REFUSED_CHANGES,
 	PENDING_CHANGES,
 	PENDING_CALLS,
+	walkCallsBegin,
+	walkCallsEnd,
 	standInPath,
 	fillPrototype,
 	moduleObjectFor,
@@ -1329,6 +1366,8 @@ class UnifiedWrapper extends TrapsLayer(
 			PENDING_CHANGES = methods.waiting.PENDING_CHANGES;
 			PENDING_CALLS = methods.waiting.PENDING_CALLS;
 			REFUSED_CHANGES = methods.waiting.REFUSED_CHANGES;
+			walkCallsBegin = methods.waiting.beginWalkCalls;
+			walkCallsEnd = methods.waiting.endWalkCalls;
 			standInPath = methods.stand.inPath;
 			implToAdopt = methods.impl.toAdopt;
 			registeredWrapper = methods.values.registeredWrapper;
