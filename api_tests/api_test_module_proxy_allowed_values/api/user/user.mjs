@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:28:51-08:00 (1797740931)
+ *	@Last modified time: 2026-12-19T22:44:51-08:00 (1797749091)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,4 +45,38 @@ export async function read(name, which) {
  */
 export async function inRun(isolation, name, which) {
 	return self.slothlet.context.scope({ context: {}, isolation, fn: () => read(name, which) });
+}
+
+/**
+ * Serialize a node, outside a run or in a run this module opens.
+ * @param {string} name - The node.
+ * @param {string|null} isolation - "partial", "full", or null for outside a run.
+ * @returns {Promise<string>} What `JSON.stringify` answers.
+ */
+export async function serialize(name, isolation) {
+	const read = async () => JSON.stringify(await self[name]);
+	return isolation === null ? read() : self.slothlet.context.scope({ context: {}, isolation, fn: read });
+}
+
+/**
+ * Read `o.deep.x` of a node many times in one go, outside a run or in a run this module opens, asking `probe` for the
+ * heap halfway and at the end, so what the reads keep while the loop runs is measured before it returns.
+ * @param {string} name - The node.
+ * @param {number} count - How many reads.
+ * @param {string|null} isolation - "partial", "full", or null for outside a run.
+ * @param {function(): number} probe - Answers the heap in use after a collection.
+ * @returns {Promise<{read: *, heap: number[]}>} The last read and the two heap figures.
+ */
+export async function readMany(name, count, isolation, probe) {
+	const loop = async () => {
+		const node = await self[name];
+		const heap = [];
+		let read;
+		for (let index = 1; index <= count; index++) {
+			read = node.o.deep.x;
+			if (index === count / 2 || index === count) heap.push(probe());
+		}
+		return { read, heap };
+	};
+	return isolation === null ? loop() : self.slothlet.context.scope({ context: {}, isolation, fn: loop });
 }
