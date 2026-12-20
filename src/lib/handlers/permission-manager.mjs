@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T17:53:07-08:00 (1797731587)
+ *	@Last modified time: 2026-12-19T18:57:01-08:00 (1797735421)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4219,12 +4219,14 @@ export class PermissionManager extends ComponentBase {
 		if (owner === null) return null;
 		// Every module on the record counts, not only the current one: each module whose file merged into the node owns it.
 		// An entry a replace took off the api placed nothing live there. Neither did a merge loss, unless it was a
-		// namespace whose members merged onto the callable that kept the place.
+		// namespace and what kept the place is a callable: the namespace merged its members onto it. What kept the place
+		// is read from the live entry, so a primitive that lost to a namespace is never on the record.
+		const keptByCallable = typeof ownership.getCurrentOwner(path)?.value === "function";
 		const onRecord = ArrayMethods.some(
 			ownership.getPathHistory(path),
 			(entry) =>
 				!entry.shadowedBy &&
-				(!entry.isMergeLoss || (entry.value !== null && typeof entry.value === "object")) &&
+				(!entry.isMergeLoss || (keptByCallable && entry.value !== null && typeof entry.value === "object")) &&
 				this.#sameOwner(callerOwner, entry.moduleID)
 		);
 		// Modules mounted at one point share it, at every point the caller's module is mounted.
