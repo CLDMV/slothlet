@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:52:02-08:00 (1797738722)
+ *	@Last modified time: 2026-12-19T23:06:44-08:00 (1797750404)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3762,7 +3762,6 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			accessorGetterOf(inner, prop) !== null
 		)
 			answered = answerNode(inner, prop, madeOriginal(resolved)) ?? resolved;
-
 		// The node's `toJSON` serializes as the module that kept the node, through this view, wherever it is called.
 		const serialize = typeof resolved === "function" ? WeakMapMethods.get(SERIALIZERS, resolved) : undefined;
 		// It also serializes for whoever serializes it, as each read through the view is gated for both.

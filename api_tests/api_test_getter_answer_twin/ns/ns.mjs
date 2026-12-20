@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:52:02-08:00 (1797738722)
+ *	@Last modified time: 2026-12-19T23:06:39-08:00 (1797750399)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,10 +21,44 @@
 
 import { state } from "../lib/state.mjs";
 
+/** The object the data member `dh` holds: a function the module hands out as it is. */
+const storedH = {
+	fn() {
+		return "called";
+	}
+};
+
+/** The object the getter `nh` answers on every read: the same shape as {@link storedH}. */
+const heldH = {
+	fn() {
+		return "called";
+	}
+};
+
 /** The default export: data members and getters side by side. */
 export default {
 	d: { s: "value", inner: { t: "deep" } },
 	dp: "text",
+	dh: storedH,
+	get nh() {
+		return heldH;
+	},
+	/**
+	 * Hand out the function a twin holds as it is, not as read through the api.
+	 * @param {string} key - The twin: "d" or "n".
+	 * @returns {Function} The function.
+	 */
+	handRaw(key) {
+		return (key === "d" ? storedH : heldH).fn;
+	},
+	/**
+	 * Call a function handed in.
+	 * @param {Function} callback - The function.
+	 * @returns {*} What it answered.
+	 */
+	invoke(callback) {
+		return callback();
+	},
 	get counted() {
 		state.calls += 1;
 		return state.counted;

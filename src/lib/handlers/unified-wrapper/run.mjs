@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:21:30-08:00 (1797740490)
+ *	@Last modified time: 2026-12-19T23:06:42-08:00 (1797750402)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7853,10 +7853,10 @@ export function RunLayer(Base) {
 					const nodes = fileNodes(slothlet, filePath);
 					// The nodes standing for what the getters of the file's nodes answered are the file's too: no file index holds
 					// them (see answerNode in values), so they are found through the nodes the file's build made (#1469).
-					for (let index = 0, count = nodes.length; index < count; index++) {
-						const below = answerNodesBelow(nodes[index]);
-						for (let at = 0; at < below.length; at++) if (!ArrayMethods.includes(nodes, below[at])) listPush(nodes, below[at]);
-					}
+					const listed = setFrom(nodes);
+					const below = new Set();
+					for (let index = 0, count = nodes.length; index < count; index++) answerNodesBelow(nodes[index], below);
+					for (const node of setValues(below)) if (!SetMethods.has(listed, node)) listPush(nodes, node);
 					for (let index = 0; index < nodes.length; index++) {
 						const node = nodes[index];
 						if (node.____slothlet !== slothlet) continue;

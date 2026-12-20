@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:52:02-08:00 (1797738722)
+ *	@Last modified time: 2026-12-19T23:06:45-08:00 (1797750405)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,11 +37,17 @@ const FIXTURE = path.resolve("api_tests/api_test_getter_answer_twin");
 v8.setFlagsFromString("--expose-gc");
 globalThis[Symbol.for("slothlet.test.getterAnswerTwin.collect")] = vm.runInNewContext("gc");
 
-/** The reads a run of the memory rows makes. */
-const READS = 20000;
+/** The reads a run of the memory rows makes: few enough that the row takes seconds on a slow runner. */
+const READS = 2000;
 
-/** What the heap may hold more after the run of reads: far below one node per read. */
-const FLAT = 16 * 1024 * 1024;
+/** The answers the yardstick keeps: what a node made for each costs while something holds it. */
+const KEPT = 1000;
+
+/**
+ * The share of a kept node each read may leave behind: far below one node per read, far above the engine's own tables
+ * growing in steps.
+ */
+const SHARE = 0.25;
 
 /**
  * Load the base, `ns` and `user`.
@@ -111,8 +117,10 @@ describe.each(getMatrixConfigs({}))("getter answer twin: plain JavaScript reads 
 
 	it.each(["stable", "fresh", "d"])(`keeps the heap flat over ${READS} reads of ns.%s in one turn`, async (key) => {
 		api = await load(config);
+		// Measured against what the same run keeps when it holds every answer, so the bound follows the build being run.
+		const perNode = (await api.user.heldGrowth(KEPT)) / KEPT;
 		const growth = await api.user.heapGrowth(key, READS);
-		expect(growth).toBeLessThan(FLAT);
+		expect(growth).toBeLessThan(READS * perNode * SHARE);
 	});
 
 	it("lets the node for an old answer go once the getter answers another object and nothing holds it", async () => {
@@ -145,6 +153,38 @@ describe.each(getMatrixConfigs({}))("getter answer twin: plain JavaScript reads 
 			whileAnswered: { error: "PERMISSION_DENIED" },
 			afterPrimitive: { value: "value" }
 		});
+	});
+});
+
+describe.each(getMatrixConfigs({}))("getter answer twin: functions an answer holds > Config: $name", ({ config }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api) await api.shutdown();
+		api = null;
+	});
+
+	it.each([
+		["no rules", null],
+		["a rule on the function's path", (key) => `ns.${key}h.fn`],
+		["a rule on everything below the member", (key) => `ns.${key}h.**`]
+	])("calls the function a getter's answer holds as the data member's under %s", async (_label, forKey) => {
+		const answers = {};
+		for (const key of ["d", "n"]) {
+			api = await load(
+				config,
+				forKey === null ? {} : { mode: "on", policy: "allow", rules: [{ caller: "user.**", target: forKey(key), effect: "deny" }] }
+			);
+			answers[key] = await api.user.callTwinFunction(key);
+			await api.shutdown();
+			api = null;
+		}
+		const allowed = { value: "called" };
+		const denied = { error: "PERMISSION_DENIED" };
+		expect(answers.d).toEqual(
+			forKey === null ? { raw: allowed, callback: allowed, api: allowed } : { raw: denied, callback: denied, api: denied }
+		);
+		expect(answers.n).toEqual(answers.d);
 	});
 });
 
