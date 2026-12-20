@@ -73,6 +73,7 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { anyRunOpen, builtinKind, builtinOrigin, rawBehind } from "#helpers/run-snapshot";
+import { treeBorrow } from "#helpers/tree-borrow";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
@@ -4025,7 +4026,11 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	// forwards to a restarted tree is always checked here.
 	const deferToStandIn = () => {
 		const path = calledPath();
-		if (path === undefined || isRestartStale(inner)) return false;
+		if (path === undefined) return false;
+		// Asked before the stand-in's own trap makes the call, so a run's view calling through it keeps its pass (#1792):
+		// without it the stand-in would forward the call back to the view, and the two would call each other.
+		const stale = inner.____slothlet._borrowers !== 0 ? treeBorrow.keepingPass(() => isRestartStale(inner)) : isRestartStale(inner);
+		if (stale) return false;
 		const handlers = inner.____slothlet.handlers;
 		if (!handlers?.permissionManager?.isOwnerGrantEnabled?.()) return false;
 		return !handlers.ownership?.getCurrentOwner?.(path);
