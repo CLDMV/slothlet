@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:44:33-08:00 (1797738273)
+ *	@Last modified time: 2026-12-19T21:53:26-08:00 (1797746006)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -664,6 +664,14 @@ class Slothlet {
 	 * @private
 	 */
 	#heldCopies = 0;
+
+	/**
+	 * The copies being built now (see {@link Slothlet#buildCopy}), which keep the copy fields reading through
+	 * {@link Slothlet#readField} until they are done.
+	 * @type {number}
+	 * @private
+	 */
+	#copyBuilds = 0;
 
 	/**
 	 * Set while {@link Slothlet#runRecord} tells which store is running.
@@ -2518,7 +2526,7 @@ class Slothlet {
 	 */
 	#settleCopyFields() {
 		const fields = this.#fields;
-		if (fields === null || this.#heldCopies !== 0) return;
+		if (fields === null || this.#heldCopies !== 0 || this.#copyBuilds !== 0) return;
 		if (this.#reloadWindow !== null && !this.#reloadWindow.closed) return;
 		this.#fields = null;
 		countReadThrough(-1);
@@ -3660,6 +3668,10 @@ class Slothlet {
 		const build = () => this._runAsHost(() => this.#buildCopyOnto(mark, history));
 		// The tree being built is one apart from the instance's from its first node on.
 		this._treeCopies++;
+		// The build reads and writes its own set through the copy fields until it is done, also when the copy it was made
+		// for lets go of the copy meanwhile.
+		this.#installCopyFields();
+		this.#copyBuilds++;
 		try {
 			await runInClosingBuild(this, mark, loadID === undefined ? build : () => runLoadAs(this, loadID, build));
 		} catch (error) {
@@ -3667,6 +3679,8 @@ class Slothlet {
 			throw error;
 		} finally {
 			this._treeCopies--;
+			this.#copyBuilds--;
+			this.#settleCopyFields();
 		}
 		return next;
 	}
@@ -4532,6 +4546,8 @@ class Slothlet {
 
 		// What was written onto the tree's nodes at runtime, which the reloaded tree keeps (#707).
 		const runtimeWrites = this.#runtimeWritesOf(this.api);
+		// And what was written on the nodes another add's node stands over, which removing that add gives back (#1446).
+		const hiddenWrites = oldHandlers.apiManager._hiddenNodeWrites();
 		// How much of the history was there when they were read: what is recorded after it was made while the reload ran.
 		const historyAtCapture = oldApiState?.operationHistory?.length ?? 0;
 
@@ -4716,6 +4732,7 @@ class Slothlet {
 			if (nowNode === null || nowNode !== resolveWrapper(seen.value)) MapMethods.delete(runtimeWrites.nodes, key);
 		}
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
+		this.handlers.apiManager._keepHiddenNodeWrites(hiddenWrites);
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the

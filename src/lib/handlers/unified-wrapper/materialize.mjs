@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:44:17-08:00 (1797738257)
+ *	@Last modified time: 2026-12-19T20:45:24-08:00 (1797741924)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,6 +45,7 @@ import {
 	Map,
 	MapMethods,
 	mapEntriesToArray,
+	mapList,
 	Objects,
 	Reflect,
 	Set,
@@ -1115,6 +1116,19 @@ export function MaterializeLayer(Base) {
 						? filterList(setToArray(heldReadOnly), (key) => SetMethods.has(heldAssigned, key) && hasOwn(this, key))
 						: [];
 				this.____slothletInternal.readOnlyKeys = keptReadOnly.length > 0 ? setFrom(keptReadOnly) : null;
+				// Nor is a member code changed on the node at runtime (see `runtimeKeys`) that the node still holds as code left it
+				// once the new value's members are in: one defined read-only stays so (#1446).
+				const heldChanged = this.____slothletInternal.runtimeKeys;
+				const changedReadOnly =
+					heldReadOnly != null && heldChanged != null
+						? mapList(
+								filterList(
+									setToArray(heldReadOnly),
+									(key) => SetMethods.has(heldChanged, key) && !ArrayMethods.includes(keptReadOnly, key) && hasOwn(this, key)
+								),
+								(key) => [key, Objects.getOwnPropertyDescriptor(this, key)]
+							)
+						: [];
 				fillPrototype(this);
 				registerLeafFunction(this, this.____slothletInternal.impl);
 				this.____slothletInternal.invalid = false;
@@ -1159,6 +1173,13 @@ export function MaterializeLayer(Base) {
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
 				this.___adoptImplChildren(forceReuseChildren);
+				for (let index = 0; index < changedReadOnly.length; index++) {
+					const key = changedReadOnly[index][0];
+					const held = changedReadOnly[index][1];
+					const now = Objects.getOwnPropertyDescriptor(this, key);
+					if (now !== undefined && "value" in now && "value" in held && Objects.is(now.value, held.value))
+						SetMethods.add((this.____slothletInternal.readOnlyKeys ??= new Set()), key);
+				}
 			}
 
 			/**
@@ -2362,6 +2383,25 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * Note which module's node a write code made on this node was made on (#1446): the module whose add put a node of
+			 * its own at the path in place of the one there (see `_replacingModuleAt` in `handlers/api-manager`), whose removal
+			 * takes the write off with its node. A write made while the node the first add made stands (the base node, with any
+			 * merging adds in it) is that node's, and its note is taken off. A write a reload puts back is noted again as it
+			 * lands, on the node as the reload built it.
+			 * @param {string|symbol} key - The member written.
+			 * @returns {void}
+			 * @private
+			 */
+			___noteWrittenOn(key) {
+				if (typeof key !== "string") return;
+				const internal = this.____slothletInternal;
+				const apiManager = this.____slothlet?.handlers?.apiManager;
+				const moduleID = apiManager && typeof internal.apiPath === "string" ? apiManager._replacingModuleAt(internal.apiPath) : null;
+				if (moduleID !== null) MapMethods.set((internal.writtenOn ??= new Map()), key, moduleID);
+				else if (internal.writtenOn != null) MapMethods.delete(internal.writtenOn, key);
+			}
+
+			/**
 			 * Put back the members a reload kept (see {@link UnifiedWrapper#___runtimeWrites}) on this node and the nodes
 			 * below it, as eager mode keeps them on the nodes it reuses (#707). A lazy node that has not loaded holds them
 			 * until it does. A member written over one of the module's own keeps the written value, as in eager mode. The
@@ -2418,6 +2458,7 @@ export function MaterializeLayer(Base) {
 					noteReadOnly(this, key, entry[1]);
 					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
 						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
+					this.___noteWrittenOn(key);
 				}
 				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
 					const key = list[index][0];
@@ -2470,6 +2511,7 @@ export function MaterializeLayer(Base) {
 							? MapMethods.get(noted, key)
 							: held
 					);
+					this.___noteWrittenOn(key);
 					if (array !== null && key === "length") {
 						length = member;
 						continue;
@@ -2498,10 +2540,13 @@ export function MaterializeLayer(Base) {
 						if (child !== null && child.____slothlet === this.____slothlet) child.___invalidate();
 						delete this[key];
 					}
+					// A function node's members are its function's, held through the layer over it (see layerOver): the delete is
+					// taken off the layer, as the node's own delete takes it, or the function the reload built holds the member
+					// again and the node answers it (#1744).
 					if (
 						impl !== null &&
 						(typeof impl === "object" || typeof impl === "function") &&
-						!util.types.isProxy(impl) &&
+						(!util.types.isProxy(impl) || isCompositionLayer(impl)) &&
 						Objects.hasOwn(impl, key)
 					)
 						Reflect.deleteProperty(impl, key);
