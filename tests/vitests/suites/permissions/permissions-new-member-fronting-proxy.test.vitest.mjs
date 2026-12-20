@@ -35,14 +35,25 @@
  * primitive (#1772). Removing the module whose namespace kept the key does not bring the primitive that lost the merge
  * back (#372), and removing a module that replaced a primitive puts the earlier primitive back.
  *
+ * Who holds a top-level key two modules placed a value at, with a primitive on one side: under `merge` the value already
+ * there keeps the key and the incoming one loses (O01), whatever either is; under `merge-replace` and `replace` the
+ * incoming value takes it. The module whose value is live owns the key, before and after a reload by the path or by
+ * either module's id, and each module's reader reads the key as the owner grant decides. Removing the module that lost
+ * leaves the value that kept the key and its owner. Removing the one whose value kept a key it won by `merge` takes the
+ * key off the api: the value that lost stays off it (#372). Removing a module that took the key with `merge-replace` or
+ * `replace` puts the earlier value back.
+ *
  * Fixture: base `api_tests/api_test_1627_merged_proxy_owner/api` (the root module's Proxy at `owner.store.conn`, holding
  * `mark`; `owner.write.conn.fresh` creates `brandNew` on it). `api_tests/api_test_1690_new_member_fronting_proxy`:
  * `x/` lands `owner.store.conn.xw` (`write(key, value)` on the Proxy's node); `loss/` merges a primitive at
  * `owner.store` and a writer `lw` on that node; `topw/` places a namespace `wn` and `topp/` merges a primitive `wn` (5)
  * at the top of its module and a writer `pw` on that namespace; `topq/` places a primitive `wn` (7); `shadow/` merges
  * `sx` into `owner.write` and a writer `sw` on that node, and `replacer/` replaces `owner`; `callable/` merges a
- * namespace onto the function `owner.write.conn.fresh` and a writer `cw` on it. Each module is added at the api root
- * with `collision: { mode: "merge" }` unless a row says otherwise.
+ * namespace onto the function `owner.write.conn.fresh` and a writer `cw` on it. `rows/` holds one module per value at
+ * `wn`, each with a reader `r<id>` naming what it reads at `self.wn`: `p` (5), `q` (7), `w` (a namespace holding
+ * `wops`), `f` (a function), `o` (an object holding `a`), and `d`, whose file `wn` is its root contributor and places
+ * nothing at the key. Each module is added at the api root with `collision: { mode: "merge" }` unless a row says
+ * otherwise.
  *
  * @module tests/vitests/suites/permissions/permissions-new-member-fronting-proxy
  */
@@ -149,6 +160,22 @@ describe.each(CONFIGS)("new members on a node fronting a module's own Proxy — 
 		}
 	);
 
+	it.each([
+		["with the owner grant", DENY, "TypeError"],
+		["without the owner grant", { mode: "on", policy: "deny", rules: [] }, "PERMISSION_DENIED"],
+		["with the permission system off", { mode: "off" }, "TypeError"]
+	])(
+		"answers a write on the module's own primitive that kept the key at the top of its module as plain JavaScript does, %s",
+		async (_label, permissions, answer) => {
+			// The primitive merged first, so it kept the key: writing a member of a number throws in plain JavaScript, and
+			// without the owner grant the deny policy refuses the write before it gets there.
+			await load(permissions, ["topp", "topw"]);
+			expect(api.wn).toBe(5);
+			expect(await api.pw.write("m", 1)).toBe(answer);
+			expect(api.wn).toBe(5);
+		}
+	);
+
 	it("refuses a module whose entry a replace took off the api creating a member of the node that replaced it", async () => {
 		await load(DENY, ["shadow"]);
 		await api.slothlet.api.add(["owner"], path.join(FIXTURE, "replacer"), { id: "replacer", collision: { mode: "replace", force: true } });
@@ -247,3 +274,211 @@ describe.each(CONFIGS)("new members on a node fronting a module's own Proxy — 
 		}
 	);
 });
+
+/** The permission system off, and every default denied with the owner grant on. */
+const HOLDER_POLICIES = [
+	["permissions off", { mode: "off" }],
+	["deny with the owner grant", DENY]
+];
+
+/** What each module of `rows/` places at `wn`, as its reader names it. */
+const PLACED = { P: 5, Q: 7, W: "W", F: "F", O: "O", D: undefined };
+
+/**
+ * Whether reading a value at `wn` is a read of data, which the deny policy refuses to a module that does not own it;
+ * a namespace or a function read off a node is traversal.
+ * @param {*} placed - What the reader names.
+ * @returns {boolean} True for a primitive or an object.
+ */
+function isData(placed) {
+	return placed !== "W" && placed !== "F";
+}
+
+describe.each(CONFIGS.flatMap((config) => HOLDER_POLICIES.map(([label, permissions]) => ({ ...config, label, permissions }))))(
+	"who holds a top-level key two modules placed a value at — $mode / $runtime / $label",
+	({ mode, runtime, permissions }) => {
+		let api;
+
+		afterEach(async () => {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = null;
+		});
+
+		/**
+		 * Load the root module, add the first module merged and the second under `collisionMode`, each at the api root.
+		 * @param {string} first - The first module's folder under `rows/`, which is also its id.
+		 * @param {string} second - The second module's.
+		 * @param {string} collisionMode - The second add's collision mode.
+		 * @returns {Promise<object>} The composed api.
+		 */
+		async function place(first, second, collisionMode) {
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
+			await api.slothlet.api.add("", path.join(FIXTURE, "rows", first.toLowerCase()), { id: first, collision: { mode: "merge" } });
+			await api.slothlet.api.add("", path.join(FIXTURE, "rows", second.toLowerCase()), {
+				id: second,
+				collision: { mode: collisionMode, force: collisionMode !== "merge" }
+			});
+			return api;
+		}
+
+		/**
+		 * Read `wn` through the reader of a module still loaded.
+		 * @param {string} id - The module's id.
+		 * @returns {Promise<*>} What the reader names.
+		 */
+		function readAs(id) {
+			return api[`r${id.toLowerCase()}`].read();
+		}
+
+		/**
+		 * Assert `holder`'s value is live at `wn` and its module owns the key, and that each module's reader reads it as
+		 * the owner grant decides: the owner reads it, and under the deny policy another module reads data there only
+		 * if it owns it.
+		 * @param {string} holder - The module whose value is live.
+		 * @param {string[]} readers - The modules whose readers read it.
+		 * @returns {Promise<void>}
+		 */
+		async function expectHeldBy(holder, readers) {
+			const placed = PLACED[holder];
+			expect("wn" in api).toBe(true);
+			if (placed === "W") expect(api.wn.wops.op()).toBe("wops");
+			else if (placed === "O") expect(api.wn.a).toBe(1);
+			else if (placed === "F") expect(api.wn()).toBe("f");
+			else expect(api.wn).toBe(placed);
+			expect(ownershipOf(api).getCurrentOwner("wn")?.moduleID).toBe(holder);
+			for (const id of readers) {
+				const refused = id !== holder && permissions.mode !== "off" && isData(placed);
+				expect(await readAs(id)).toBe(refused ? "PERMISSION_DENIED" : placed);
+			}
+		}
+
+		/**
+		 * Assert nothing holds `wn` any more.
+		 * @param {string[]} readers - The modules still loaded whose readers read it.
+		 * @returns {Promise<void>}
+		 */
+		async function expectGone(readers) {
+			expect("wn" in api).toBe(false);
+			expect(api.wn).toBeUndefined();
+			expect(ownershipOf(api).getCurrentOwner("wn")).toBeNull();
+			for (const id of readers) expect(await readAs(id)).toBe("undefined");
+		}
+
+		// Merge keeps the value already at the key and the incoming one loses (O01); merge-replace and replace take the
+		// incoming value. Every pair holds a primitive, which holds no members to merge.
+		const PAIRS = [
+			["P", "Q"],
+			["Q", "P"],
+			["P", "W"],
+			["W", "P"],
+			["P", "F"],
+			["F", "P"],
+			["P", "O"],
+			["O", "P"]
+		];
+		const CASES = ["merge", "merge-replace", "replace"].flatMap((collisionMode) =>
+			PAIRS.map(([first, second]) => ({ first, second, collisionMode, holder: collisionMode === "merge" ? first : second }))
+		);
+
+		it.each(CASES)(
+			"keeps $holder's value and owner at the key after $first then $second ($collisionMode), and after a reload by path and by either id",
+			async ({ first, second, collisionMode, holder }) => {
+				await place(first, second, collisionMode);
+				await expectHeldBy(holder, [first, second]);
+				await api.slothlet.api.reload("wn");
+				await expectHeldBy(holder, [first, second]);
+				await api.slothlet.api.reload(first);
+				await expectHeldBy(holder, [first, second]);
+				await api.slothlet.api.reload(second);
+				await expectHeldBy(holder, [first, second]);
+			}
+		);
+
+		it.each(CASES.map((row) => ({ ...row, loser: row.holder === row.first ? row.second : row.first })))(
+			"leaves $holder's value and owner at the key when $loser is removed after $first then $second ($collisionMode)",
+			async ({ first, second, collisionMode, holder, loser }) => {
+				await place(first, second, collisionMode);
+				await api.slothlet.api.remove(loser);
+				await expectHeldBy(holder, [holder]);
+			}
+		);
+
+		it.each(filterMerge(CASES))(
+			"takes the key off the api with $holder when $holder is removed after $first then $second (merge), without bringing back the value that lost",
+			async ({ first, second, holder }) => {
+				await place(first, second, "merge");
+				const loser = holder === first ? second : first;
+				await api.slothlet.api.remove(holder);
+				await expectGone([loser]);
+			}
+		);
+
+		it.each(
+			CASES.filter(
+				// A namespace or object the primitive replaced is not put back by removing it (reported apart).
+				({ collisionMode, first }) => collisionMode !== "merge" && first !== "W" && first !== "O"
+			)
+		)(
+			"puts $first's value back when $second, which took the key with $collisionMode, is removed",
+			async ({ first, second, collisionMode }) => {
+				await place(first, second, collisionMode);
+				await api.slothlet.api.remove(second);
+				await expectHeldBy(first, [first]);
+			}
+		);
+
+		it("takes the key off the api with the namespace when a member the host wrote on it does not keep the primitive that lost", async () => {
+			await place("W", "P", "merge");
+			api.wn.hostMade = 1;
+			expect(api.wn.hostMade).toBe(1);
+			await api.slothlet.api.remove("W");
+			await expectGone(["P"]);
+		});
+
+		it("keeps the primitive and its owner when a module whose root contributor is its file at the key merges after it", async () => {
+			// D's file at `wn` is its root contributor, whose default function collapses onto the module's root (C23): D
+			// places nothing at the key and only records it, so the primitive keeps it.
+			await place("P", "D", "merge");
+			await expectHeldBy("P", ["P"]);
+			expect(await readAs("D")).toBe(permissions.mode === "off" ? 5 : "PERMISSION_DENIED");
+			await api.slothlet.api.reload("wn");
+			await expectHeldBy("P", ["P"]);
+			await api.slothlet.api.remove("P");
+			await expectGone(["D"]);
+		});
+
+		it.each([
+			["by its id", "O"],
+			["by its path", "wn"]
+		])("keeps the namespace that replaced an object whole when the object's module is reloaded %s", async (_how, target) => {
+			await place("O", "W", "replace");
+			await api.slothlet.api.reload(target);
+			expect(api.wn.wops.op()).toBe("wops");
+			expect("a" in api.wn).toBe(false);
+			expect(Object.keys(api.wn)).toEqual(["wops"]);
+			expect(ownershipOf(api).getCurrentOwner("wn")?.moduleID).toBe("W");
+		});
+
+		it.each(["merge-replace", "replace"])(
+			"keeps the namespace's members when the function it was placed over with %s is removed, with no function left to call",
+			async (collisionMode) => {
+				await place("F", "W", collisionMode);
+				await api.slothlet.api.remove("F");
+				expect(api.wn.wops.op()).toBe("wops");
+				expect(Object.keys(api.wn)).toEqual(["wops"]);
+				expect(typeof api.wn).toBe("function");
+				expect(() => api.wn()).toThrow(expect.objectContaining({ code: "API_PATH_NOT_CALLABLE" }));
+				expect(ownershipOf(api).getCurrentOwner("wn")?.moduleID).toBe("W");
+			}
+		);
+	}
+);
+
+/**
+ * The rows decided under `merge`.
+ * @param {Array<{collisionMode: string}>} rows - Every row.
+ * @returns {Array<{collisionMode: string}>} The merge rows.
+ */
+function filterMerge(rows) {
+	return rows.filter((row) => row.collisionMode === "merge");
+}
