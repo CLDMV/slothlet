@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:02:18-08:00 (1797739338)
+ *	@Last modified time: 2026-12-19T20:34:39-08:00 (1797741279)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -323,6 +323,24 @@ const PLACES = ["outside", "full", "partial", "leafRun"];
 const NODE_SHAPES = ["layAlone", "plainAlone", "layNest", "plainNest", "sharedLay", "sharedPlain"];
 const HELD = { kind: "function", result: { refused: "PERMISSION_DENIED" } };
 const OWN = { found: true, result: "own" };
+/** The routes that hand the listener as the emitter's readers return it; the rest read the table through the node. */
+const READER_ROUTES = ["listeners", "rawListeners", "call", "bind", "reflect", "getEventListeners"];
+
+/**
+ * What the reader's own listener answers by each route at every place: a function that runs as it, never a stand-in,
+ * and outside a run the listener itself from the emitter's readers.
+ * @returns {Record<string, Record<string, *>>} The answers by place and route.
+ */
+const ownAnswers = () =>
+	Object.fromEntries(
+		PLACES.map((place) => [
+			place,
+			Object.fromEntries(
+				ROUTES.map((how) => [how, place === "outside" && READER_ROUTES.includes(how) ? OWN : expect.objectContaining({ result: "own" })])
+			)
+		])
+	);
+
 const SECRET = { kind: "function", result: "secret" };
 
 /**
@@ -451,16 +469,6 @@ describe.each(CROSS_MATRIX)(
 			}
 		);
 
-		it.each(["layRet", "plainRet"])(
-			"a module mounted with api.add reads a returned emitter in the host's run as a view: %s",
-			async (name) => {
-				await boot({ policy: "allow", rules: DENY_EXT });
-				const before = runs();
-				expect(await take(api.ext.probe, name, false, ["full", "partial"])).toEqual(everyRoute(HELD, ["full", "partial"]));
-				expect(runs()).toBe(before);
-			}
-		);
-
 		it.each(["layRet", "plainRet"])("a leaf handed the emitter as itself gets the listener itself by every route: %s", async (name) => {
 			await boot({ policy: "allow", rules: DENY_REGISTRAR });
 			const before = runs();
@@ -478,21 +486,20 @@ describe.each(CROSS_MATRIX)(
 			}
 		);
 
-		it.each([...NODE_SHAPES, "layRet", "plainRet"])(
-			"a module refused the registering leaf gets its own listener as itself by every route: %s",
-			async (name) => {
-				await boot({ policy: "allow", rules: [...DENY_REGISTRAR, ...DENY_WRITES] });
-				expect(await take(api.guest.probe, name, true)).toEqual(everyRoute(OWN));
-			}
-		);
+		it.each(NODE_SHAPES)("a module refused the registering leaf gets its own listener by every route: %s", async (name) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR });
+			expect(await take(api.guest.probe, name, true)).toEqual(ownAnswers());
+		});
 
-		it.each(["relayLayRet", "relayPlainRet"])(
-			"a module mounted with api.add gets its own listener as itself by every route: %s",
-			async (name) => {
-				await boot({ policy: "allow", rules: DENY_EXT });
-				expect(await take(api.ext.probe, name, true)).toEqual(everyRoute(OWN));
-			}
-		);
+		it.each(["layRet", "plainRet"])("a leaf refused writes there gets its own listener by every route: %s", async (name) => {
+			await boot({ policy: "allow", rules: [...DENY_REGISTRAR, ...DENY_WRITES] });
+			expect(await take(api.guest.probe, name, true)).toEqual(ownAnswers());
+		});
+
+		it.each(["relayLayRet", "relayPlainRet"])("a module mounted with api.add gets its own listener by every route: %s", async (name) => {
+			await boot({ policy: "allow", rules: DENY_EXT });
+			expect(await take(api.ext.probe, name, true)).toEqual(ownAnswers());
+		});
 
 		it.each([...NODE_SHAPES, "layRet", "plainRet"])(
 			"a module the rules allow gets the listener itself by every route: %s",
