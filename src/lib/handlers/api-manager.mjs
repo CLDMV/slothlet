@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:06:14-08:00 (1797703574)
+ *	@Last modified time: 2026-12-20T00:53:43-08:00 (1797756823)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -842,6 +842,8 @@ export class ApiManager extends ComponentBase {
 	 * @param {unknown} value - Value to write. Functions/objects are wrapped via UnifiedWrapper; primitives stored as-is.
 	 * @param {object|Array<object>|null} callerWrapper - Caller's wrapper from ALS (may be null for external code); a list,
 	 *   the executing wrapper first, when the writer acts for several modules (#597) — each has to own the path.
+	 * @param {boolean} [live=false] - Whether a plain object written is held as a live view of the object itself, as one
+	 *   assigned on a node is (wrap-on-set), rather than through a copy of it: what a full-isolation run's `self` stores.
 	 * @returns {boolean} Whether the write was made, as `Reflect.set` answers it: false when the parent refuses the member
 	 *   (a closed root or node, a read-only member), so the caller's set trap answers false and an assignment in strict
 	 *   code throws, as it would on a plain object (#960).
@@ -854,7 +856,7 @@ export class ApiManager extends ComponentBase {
 	 *   (`slothlet`, `shutdown`, `destroy`).
 	 * @public
 	 */
-	setOwnedProperty(apiPath, value, callerWrapper) {
+	setOwnedProperty(apiPath, value, callerWrapper, live = false) {
 		// Reject prototype-pollution segments BEFORE the canonical normalizer runs. This surface has
 		// its own dedicated LOOSE_SET_RESERVED_KEY error; `normalizeApiPath` now also blocks these
 		// segments, but with a generic API_PATH_INVALID, so the check must run first to
@@ -930,7 +932,25 @@ export class ApiManager extends ComponentBase {
 		const isOwnNode =
 			own !== null && own.____slothletInternal?.apiPath === ArrayMethods.join(parts, ".") && own.____slothlet === this.slothlet;
 		const isWrappable = !isOwnNode && (typeof value === "function" || (value !== null && typeof value === "object"));
-		if (isWrappable) {
+		// A run's own object stands for the object it was given, as plain JS keeps the object: what is written to the object
+		// later reads through it, and a write through it reaches the object.
+		const prototype =
+			isWrappable && live && typeof value === "object" && !util.types.isProxy(value) ? Reflect.getPrototypeOf(value) : undefined;
+		if (prototype === Objects.prototype || prototype === null) {
+			const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
+				mode: "eager",
+				apiPath: ArrayMethods.join(parts, "."),
+				initialImpl: value,
+				isCallable: false,
+				moduleID: callerModuleID,
+				sourceFolder: callerSourceFolder,
+				deferChildAdopt: true
+			});
+			wrapper.____slothletInternal.sourceValue = value;
+			wrapper.____slothletInternal.instanceSource = false;
+			wrapper.____slothletInternal.userAssigned = true;
+			stored = wrapper.___createProxy();
+		} else if (isWrappable) {
 			const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 				mode: this.____config.mode,
 				apiPath: ArrayMethods.join(parts, "."),

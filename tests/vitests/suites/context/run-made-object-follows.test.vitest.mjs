@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:23:08-08:00 (1797747788)
+ *	@Last modified time: 2026-12-20T00:53:45-08:00 (1797756825)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -611,6 +611,320 @@ describe.each(CONFIGS)(
 					[2, null]
 				);
 			});
+		});
+
+		describe("a node of the instance a literal in an array holds keeps its changes once the run removes it at its own path", () => {
+			it("reads them through a literal held in an array", async () => {
+				await same(
+					(v) => {
+						v.c = [{ b: v.data.box }];
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						return [v.c[0].b.inner.n, v.c[0].b === v.c[0].b, "box" in v.data];
+					},
+					[5, true, false]
+				);
+			});
+
+			it("reads them through a literal in an array in a literal the run wrote into an object it made", async () => {
+				await same(
+					(v) => {
+						v.m = {};
+						v.m.c = { d: [{ b: v.data.box }] };
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						return [v.m.c.d[0].b.inner.n, shape(v.m.c)];
+					},
+					[5, { d: [{ b: { inner: { n: 5 } } }] }]
+				);
+			});
+
+			it("reads them through a literal many levels deep", async () => {
+				await same(
+					(v) => {
+						let deep = { box: v.data.box };
+						for (let level = 0; level < 60; level++) deep = { c: deep };
+						v.z = deep;
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						let at = v.z;
+						for (let level = 0; level < 60; level++) at = at.c;
+						return [at.box.inner.n];
+					},
+					[5]
+				);
+			});
+		});
+
+		describe("an object the run writes to one member again and again", () => {
+			it("is the last object written, with nothing of the ones before it", async () => {
+				await same(
+					(v) => {
+						v.m = {};
+						for (let index = 0; index < 300; index++) v.m.p = { q: index };
+						return [v.m.p.q, Object.keys(v.m), shape(v.m)];
+					},
+					[299, ["p"], { p: { q: 299 } }]
+				);
+			});
+
+			it("is the last object written below a member of an object written whole", async () => {
+				await same(
+					(v) => {
+						v.n = { a: {} };
+						for (let index = 0; index < 300; index++) v.n.a.q = { index };
+						return [v.n.a.q.index, shape(v.n)];
+					},
+					[299, { a: { q: { index: 299 } } }]
+				);
+			});
+
+			it("keeps a node of the instance each one held, read through the last", async () => {
+				await same(
+					(v) => {
+						v.m = {};
+						for (let index = 0; index < 100; index++) v.m.p = { q: index, b: v.data.box };
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						return [v.m.p.q, v.m.p.b.inner.n];
+					},
+					[99, 5]
+				);
+			});
+		});
+
+		describe("an object that holds itself and a node of the instance", () => {
+			it("is itself through the member that holds it", async () => {
+				await same(
+					(v) => {
+						const o = {};
+						o.self = o;
+						o.box = v.data.box;
+						v.a = o;
+						return [v.a.self === v.a, v.a.self.self === v.a, v.a.box === v.data.box];
+					},
+					[true, true, true]
+				);
+			});
+
+			it("takes a write below the node through the member that holds it, kept at the node's own path", async () => {
+				await same(
+					(v) => {
+						const o = {};
+						o.self = o;
+						o.box = v.data.box;
+						v.a = o;
+						v.a.self.box.inner.n = 3;
+						return [v.data.box.inner.n, v.a.box.inner.n];
+					},
+					[3, 3]
+				);
+			});
+		});
+
+		describe("a plain value the run stores is the value itself", () => {
+			it("reads a change made to the value after it was stored, and is one object stored again", async () => {
+				await same(
+					(v) => {
+						const o = { a: 1 };
+						v.x = o;
+						o.a = 2;
+						v.y = o;
+						return [v.x === v.y, v.x.a, v.y.a];
+					},
+					[true, 2, 2]
+				);
+			});
+
+			it("reads a member added to the value after it was stored", async () => {
+				await same(
+					(v) => {
+						const o = { a: { b: 1 } };
+						v.x = o;
+						o.c = 3;
+						o.a.b = 2;
+						return [v.x.c, v.x.a.b, Object.keys(v.x)];
+					},
+					[3, 2, ["a", "c"]]
+				);
+			});
+
+			it("passes a write through the key on to the value", async () => {
+				await same(
+					(v) => {
+						const o = { a: { b: 1 } };
+						v.x = o;
+						v.x.a.b = 2;
+						v.x.c = 3;
+						return [o.a.b, o.c];
+					},
+					[2, 3]
+				);
+			});
+
+			it("reads as a view of the value, not the value itself, as a value stored on a node does", async () => {
+				await load();
+				const answers = await depths((v) => {
+					const o = { a: 1 };
+					v.x = o;
+					v.data.q = o;
+					return [v.x === o, v.data.q === o, v.x === v.data.q, v.x.a];
+				});
+				expect(answers).toEqual([
+					[false, false, true, 1],
+					[false, false, true, 1],
+					[false, false, true, 1]
+				]);
+				await unchanged();
+			});
+		});
+
+		describe("a frozen, sealed or non-extensible value the run stores", () => {
+			const places = {
+				"a key of the run": (v, o) => {
+					v.x = o;
+					return () => v.x;
+				},
+				"a member of a node": (v, o) => {
+					v.data.q = o;
+					return () => v.data.q;
+				},
+				"a member of an object the run made": (v, o) => {
+					v.m = {};
+					v.m.q = o;
+					return () => v.m.q;
+				},
+				"a member of a literal": (v, o) => {
+					v.k = { q: o };
+					return () => v.k.q;
+				}
+			};
+			/**
+			 * What the writes to a stored value give: a write in strict code (an outcome of true is a TypeError), the same write
+			 * through Reflect.set, as sloppy code makes it, then the value's members and closing.
+			 * @param {function(): object} read - Reads the stored value.
+			 * @returns {Array<*>} The outcomes.
+			 */
+			const tried = (read) => {
+				const strict = (step) => {
+					try {
+						step();
+						return "made";
+					} catch (error) {
+						return error instanceof TypeError;
+					}
+				};
+				return [
+					strict(() => {
+						read().a = 2;
+					}),
+					strict(() => {
+						read().b = 2;
+					}),
+					Reflect.set(read(), "a", 3),
+					Reflect.set(read(), "c", 3),
+					read().a,
+					"b" in read(),
+					"c" in read(),
+					Object.isFrozen(read()),
+					Object.isSealed(read()),
+					Object.isExtensible(read())
+				];
+			};
+			for (const [place, store] of Object.entries(places)) {
+				it(`refuses every write to a frozen value under ${place}`, async () => {
+					await same((v) => tried(store(v, Object.freeze({ a: 1 }))), [true, true, false, false, 1, false, false, true, true, false]);
+				});
+
+				it(`refuses a new member of a sealed value under ${place}, and takes a write of a member it holds`, async () => {
+					await same((v) => tried(store(v, Object.seal({ a: 1 }))), ["made", true, true, false, 3, false, false, false, true, false]);
+				});
+
+				it(`refuses a new member of a non-extensible value under ${place}, and takes a write of a member it holds`, async () => {
+					await same(
+						(v) => tried(store(v, Object.preventExtensions({ a: 1 }))),
+						["made", true, true, false, 3, false, false, false, false, false]
+					);
+				});
+			}
+		});
+
+		describe("a plain value a run stores again in a run opened inside it", () => {
+			it("is the object the outer run stored, and a change through either stays in the inner run", async () => {
+				await load();
+				const answers = await depths(async (v) => {
+					const n = { a: 1 };
+					v.x = n;
+					v.x.a = 2;
+					const inner = await api.slothlet.context.run.self({}, (w) => {
+						w.y = n;
+						const one = w.y === w.x;
+						w.y.a = 3;
+						return [one, w.x.a, w.y.a];
+					});
+					return [inner, v.x.a, n.a];
+				});
+				const expected = [[true, 3, 3], 2, 2];
+				expect(answers).toEqual([expected, expected, expected]);
+				await unchanged();
+			});
+
+			it("is the object the outer run stored, stored through the key the outer run stored it under", async () => {
+				await load();
+				const answers = await depths(async (v) => {
+					v.x = { a: 1 };
+					return api.slothlet.context.run.self({}, (w) => {
+						w.y = w.x;
+						w.m = {};
+						w.m.z = w.x;
+						return [w.y === w.x, w.m.z === w.x];
+					});
+				});
+				expect(answers).toEqual([
+					[true, true],
+					[true, true],
+					[true, true]
+				]);
+				await unchanged();
+			});
+		});
+
+		describe("a change a run opened inside a run makes to a member the outer run wrote", () => {
+			const places = {
+				"an object under a key of the run": (v) => {
+					v.x = { a: 1 };
+					return (w) => w.x;
+				},
+				"an object under a member of a node": (v) => {
+					v.data.p = { a: 1 };
+					return (w) => w.data.p;
+				},
+				"an object under a member of an object the run made": (v) => {
+					v.ns = {};
+					v.ns.p = { a: 1 };
+					return (w) => w.ns.p;
+				}
+			};
+			for (const [place, store] of Object.entries(places)) {
+				it(`stays in the inner run for ${place}`, async () => {
+					await load();
+					const answers = await depths(async (v) => {
+						const read = store(v);
+						read(v).a = 2;
+						const inner = await api.slothlet.context.run.self({}, (w) => {
+							read(w).a = 3;
+							return read(w).a;
+						});
+						return [inner, read(v).a];
+					});
+					expect(answers).toEqual([
+						[3, 2],
+						[3, 2],
+						[3, 2]
+					]);
+					await unchanged();
+				});
+			}
 		});
 
 		describe("a change a run opened inside a run makes to an object the outer run made", () => {

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-20T00:53:44-08:00 (1797756824)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4656,6 +4656,20 @@ export function TrapsLayer(Base) {
 							!("value" in ownAccessor) &&
 							originalAccessor(ownAccessor).set === ownAccessor.set &&
 							originalAccessor(ownAccessor).get === ownAccessor.get;
+						// A forward a live view keeps to the member of the object it stands for (see below) is the member as data: a
+						// full-isolation run's write keeps it in the run's record, as the first write there did, rather than running
+						// the forward onto the object.
+						if (
+							ownAccessor !== undefined &&
+							!("value" in ownAccessor) &&
+							(WeakSetMethods.has(LIVE_FORWARDERS, ownAccessor.get) || WeakSetMethods.has(INSTANCE_FORWARDERS, ownAccessor.get))
+						) {
+							const runSink = takeRunWrite(wrapper, prop);
+							if (runSink !== null) {
+								if (!reportsWritable(wrapper, prop)) return false;
+								return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
+							}
+						}
 						if (ownAccessor && !("value" in ownAccessor) && !forwardsToShared) {
 							if (!ownAccessor.set) return false;
 							landed();
