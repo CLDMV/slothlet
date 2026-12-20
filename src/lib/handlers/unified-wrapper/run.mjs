@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T11:01:14-08:00 (1797706874)
+ *	@Last modified time: 2026-12-19T16:02:03-08:00 (1797724923)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -426,6 +426,14 @@ function captureNode(wrapper) {
 	if (impl !== null && (typeof impl === "object" || typeof impl === "function")) {
 		if (util.types.isProxy(impl) && !isCompositionLayer(impl)) {
 			// A module's own Proxy answers for itself: its members are read live.
+		} else if (layerOverModuleProxy(impl)) {
+			// So does one a composition layer holds, directly or through the stand-in its maker reads it through: each
+			// member it holds is read live, as the layer hands it out (a node of it, whose call is checked when made).
+			const keys = Reflect.ownKeys(layerUnderlying(impl));
+			for (let index = 0; index < keys.length; index++) {
+				if (!isFrameworkReservedKey(keys[index]) && !MapMethods.has(members, keys[index]))
+					MapMethods.set(members, keys[index], SNAPSHOT_LIVE_MEMBER);
+			}
 		} else {
 			const held = layerUnderlying(impl);
 			const keys = Reflect.ownKeys(held);
@@ -442,6 +450,19 @@ function captureNode(wrapper) {
 		}
 	}
 	return { members, extensible: open, prototype };
+}
+
+/**
+ * Whether a composition layer stands over a module's own Proxy, held as it is or through the stand-in its maker reads
+ * it through: its members are the Proxy's to answer, as a module's own Proxy's are. Nothing of the module runs.
+ * @param {*} impl - A node's value.
+ * @returns {boolean} True for a layer over a module's own Proxy.
+ * @private
+ */
+function layerOverModuleProxy(impl) {
+	if (!isCompositionLayer(impl)) return false;
+	const underlying = layerUnderlying(impl);
+	return isModuleProxy(underlying) || isModuleProxy(WeakMapMethods.get(STAND_IN_RECORDS, underlying)?.original);
 }
 
 /**
@@ -3863,7 +3884,8 @@ function registerFrameworkMemberCopy(copy, member) {
 
 /**
  * Whether a value read through a node now is the member a node's saved version holds: the same child node (or a view of
- * it), the node fronting the same object, or the same value.
+ * it), the node fronting the same object, the node made of the member a composition layer held as that value, or the
+ * same value.
  * @param {*} live - What the node hands out now.
  * @param {*} held - What the version holds.
  * @returns {boolean} True when they are one.
@@ -3880,7 +3902,12 @@ function sameSnapshotMember(live, held) {
 	const heldWrapper = nodeWrapperOf(held);
 	if (heldWrapper !== null) return heldWrapper === liveWrapper;
 	const internal = liveWrapper.____slothletInternal;
-	return internal.impl === held || internal.sourceValue === held || internal.moduleObject === held;
+	if (internal.impl === held || internal.sourceValue === held || internal.moduleObject === held) return true;
+	// A member a composition layer held, made a node of after the version was saved: the version saved the value the
+	// layer held it as, which a stand-in or a wrapper of slothlet's the layer read it through stands for as well.
+	const source = internal.layerSource;
+	if (source === undefined || source === null) return false;
+	return source === held || standsForSameValue(source, held);
 }
 
 /**

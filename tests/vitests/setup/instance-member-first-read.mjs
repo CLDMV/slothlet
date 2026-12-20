@@ -7,45 +7,60 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:15:32-08:00 (1797714932)
+ *	@Last modified time: 2026-12-19T16:02:43-08:00 (1797724963)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview The rows for a member of a class instance a folder is built from, read first on a fresh api: the read
- * answers as the eager api answers it, and where it answers, as plain JavaScript answers it.
+ * @fileoverview The rows for a member of a class instance a folder is built from, taken first on a fresh api by each
+ * route that hands a member out: each answers what the rules in docs/PERMISSIONS.md promise, in every mode and context.
  *
  * @description
- * Each row boots a fresh api, and the `user` module awaits the node (`ns/ns.mjs`, the self-named instance, and
- * `proxied`, the module's own Proxy over one) and makes the given member the first member it reads: nothing before it
- * has read the node's object. In lazy mode that read reaches the node before any read has made a node of the member.
- * Each rule shape the instance member rows run, outside a run, in a partial and a full run the host opens, and in a
- * partial and a full run the module opens: the read answers what the eager api answers for the same read; wherever the
- * member's description is withheld the read is refused too; and wherever the read answers with more than an empty
- * object it answers what the plain-JS twin (a real instance, or a Proxy over one) answers. Eager and lazy; async and
- * live. A test file runs the rows for one member, so one file's fresh instances stay within one worker's heap.
+ * Each row boots a fresh api per route group, and the `user` module awaits the node and takes the given member by that
+ * route first: nothing before it has read the node's object, so in lazy mode the route reaches the node before any
+ * read has made a node of the member. The routes are a read, `Object.getOwnPropertyDescriptor(...).value`, and a
+ * listing (`Object.keys` first, then `Object.getOwnPropertyDescriptors`, a spread, `Object.entries` and
+ * `Object.assign`). What a route hands out is used: a function is called, an object holding a function (`hoc`) has it
+ * called, anything else is answered as it is (see `routesAt` in the fixture's `user` module).
+ *
+ * The nodes: the self-named instance (`ns/ns.mjs`), the instance a file exports alone (`alone/other.mjs`, the control)
+ * and the module's own Proxy over one (`proxied`). The rule shapes deny the `user` module on the node's path; the
+ * contexts are outside a run, a partial and a full run the host opens, a partial and a full run the module opens, and
+ * a full run the module opens inside a full run the host opens. Eager and lazy; async and live. A test file runs the
+ * rows for one member of one node, so one file's fresh instances stay within one worker's heap.
+ *
+ * The expected answers, by the rules:
+ * - A code member (`fn`, `hoc`'s function, the method `m`) is handed out by every route and its call is checked when
+ *   it is made: a deny covering the call (no suffix, `:call`, or the deny policy) refuses the call, whichever route
+ *   handed it out, and a `:read` deny does not.
+ * - A primitive (`str`) the reader may not read is refused when read, and is neither described nor listed.
+ * - An object member of the module's data (`box`, and `hoc`, whose function is code and no data) the rules leave the
+ *   reader nothing of is read as an empty object, described, and left out of every listing (Read-Level Gating).
+ * - `m` lives on the class prototype: no route but the read finds it as a member of the node's own.
+ * - A module's own Proxy runs its traps as the module, so reading, describing and listing it are checked as a call of
+ *   the node: a shape that refuses that call refuses every route.
  * @module tests/vitests/setup/instance-member-first-read
  */
 
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
-import { makeK } from "../../../api_tests/api_test_instance_member_nodes/lib/instance.mjs";
 
-const BASE = resolve("api_tests/api_test_instance_member_nodes/api");
+const BASE = resolve("api_tests/api_test_instance_member_first_read/api");
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 
 /**
- * The nodes read: the self-named instance and the module's own Proxy over one.
- * @type {Array<[string, Array<string>]>}
+ * The nodes taken from: the self-named instance, the instance a file exports alone, and the module's own Proxy.
+ * @type {Record<string, {name: string, node: Array<string>, proxy: boolean}>}
  */
-const LAYOUTS = [
-	["self-named (ns/ns)", ["ns"]],
-	["the module's own Proxy", ["proxied"]]
-];
+const LAYOUTS = {
+	ns: { name: "self-named (ns/ns)", node: ["ns"], proxy: false },
+	alone: { name: "the instance alone", node: ["alone", "other"], proxy: false },
+	proxied: { name: "the module's own Proxy", node: ["proxied"], proxy: true }
+};
 
 /**
  * The members the member shape names, as the instance member rows name them.
@@ -67,60 +82,112 @@ function shapes(node) {
 		"folder alone": { policy: "allow", rules: [deny(`${path}.**`)] },
 		members: { policy: "allow", rules: MEMBERS.flatMap((member) => [deny(`${path}.${member}`), deny(`${path}.${member}.**`)]) },
 		"member read": { policy: "allow", rules: [deny(`${path}.box:read`)] },
+		"holder read": { policy: "allow", rules: [deny(`${path}.hoc:read`)] },
 		"every read": { policy: "allow", rules: [deny(`${path}.**:read`)] },
 		"every call": { policy: "allow", rules: [deny(`${path}.**:call`)] },
+		"member call": {
+			policy: "allow",
+			rules: [deny(`${path}.fn:call`), deny(`${path}.fn.**:call`), deny(`${path}.hoc.fn:call`), deny(`${path}.m:call`)]
+		},
 		locked: { policy: "deny", rules: null }
 	};
 }
 
 /**
- * Where the read is made.
- * @type {Array<[string, (api: object, node: Array<string>, member: string) => Promise<*>]>}
+ * Where the routes are taken.
+ * @type {Array<[string, (api: object, node: Array<string>, member: string, only: Array<string>) => Promise<object>]>}
  */
 const CONTEXTS = [
-	["outside a run", (api, node, member) => api.user.readAt(node, member)],
+	["outside a run", (api, node, member, only) => api.user.routesAt(node, member, only)],
 	[
 		"in a partial run the host opens",
-		(api, node, member) => api.slothlet.context.scope({ context: {}, isolation: "partial", fn: () => api.user.readAt(node, member) })
+		(api, node, member, only) =>
+			api.slothlet.context.scope({ context: {}, isolation: "partial", fn: () => api.user.routesAt(node, member, only) })
 	],
 	[
 		"in a full run the host opens",
-		(api, node, member) => api.slothlet.context.scope({ context: {}, isolation: "full", fn: () => api.user.readAt(node, member) })
+		(api, node, member, only) =>
+			api.slothlet.context.scope({ context: {}, isolation: "full", fn: () => api.user.routesAt(node, member, only) })
 	],
-	["in a partial run the module opens", (api, node, member) => api.user.readInRun("partial", node, member)],
-	["in a full run the module opens", (api, node, member) => api.user.readInRun("full", node, member)]
+	["in a partial run the module opens", (api, node, member, only) => api.user.routesInRun("partial", node, member, only)],
+	["in a full run the module opens", (api, node, member, only) => api.user.routesInRun("full", node, member, only)],
+	[
+		"in a full run the module opens inside a full run the host opens",
+		(api, node, member, only) =>
+			api.slothlet.context.scope({ context: {}, isolation: "full", fn: () => api.user.routesInRun("full", node, member, only) })
+	]
 ];
 
 /**
- * An answer as plain data, taken before the api ends (a node view of an ended instance refuses): a function, a node
- * or the function itself, is "function"; anything else its JSON form.
- * @param {*} answer - The answer.
- * @returns {*} The plain answer.
+ * The route groups, each taken on an api of its own so its first route is the first thing that takes the member.
+ * @type {Array<Array<string>>}
  */
-function plain(answer) {
-	if (typeof answer === "function") return "function";
-	return answer === undefined ? answer : JSON.parse(JSON.stringify(answer));
-}
+const GROUPS = [["read"], ["descriptor"], ["keys", "descriptors", "spread", "entries", "assign"]];
+
+/** The listing routes, which answer alike. @type {Array<string>} */
+const LISTINGS = ["descriptors", "spread", "entries", "assign"];
+
+const REFUSED = "SlothletError";
+const ABSENT = "absent";
 
 /**
- * What plain JavaScript answers for the read on a real instance of the class the layouts export (a Proxy over one
- * for the module's own Proxy).
- * @param {boolean} proxied - Whether the layout exports a Proxy over the instance.
+ * What using the member answers where nothing refuses it, as plain JavaScript answers on an instance of the class.
+ * @type {Record<string, *>}
+ */
+const ALLOWED = { fn: "fn", hoc: "hoc", m: "m", str: "S", box: { s: "SECRET" } };
+
+/**
+ * The answer of each route for a member under a rule shape, as the rules promise it (see the file's description).
+ * @param {boolean} proxy - Whether the node is a module's own Proxy.
+ * @param {string} shape - The rule shape's name.
  * @param {string} member - The member.
- * @returns {*} The plain answer.
+ * @returns {object} The answer per route.
  */
-function twinAnswer(proxied, member) {
-	const instance = makeK();
-	const twin = proxied ? new Proxy(instance, {}) : instance;
-	return plain(twin[member]);
+function expected(proxy, shape, member) {
+	const answers = (read, descriptor, listed, keys) => ({
+		read,
+		descriptor,
+		keys,
+		...Object.fromEntries(LISTINGS.map((route) => [route, listed]))
+	});
+	// Reading, describing and listing a module's own Proxy are checked as a call of its node; `path.**` covers the node.
+	if (proxy && ["folder", "folder alone", "every call", "locked"].includes(shape)) return answers(REFUSED, REFUSED, REFUSED, REFUSED);
+	const allowed = ALLOWED[member];
+	// `m` is the prototype's: only a read finds it.
+	const own = member !== "m";
+	const open = own ? answers(allowed, allowed, allowed, true) : answers(allowed, ABSENT, ABSENT, false);
+	const callRefused = own ? answers(REFUSED, REFUSED, REFUSED, true) : answers(REFUSED, ABSENT, ABSENT, false);
+	// An object member the reader may read nothing of: read as an empty object, described, never listed. `hoc` holds code
+	// only, so it is described holding what it holds, whose call the shape decides.
+	const nothingOf = (holder) => answers(holder, holder, ABSENT, false);
+	const primitiveRefused = answers(REFUSED, ABSENT, ABSENT, false);
+	switch (shape) {
+		case "none":
+			return open;
+		case "folder":
+		case "folder alone":
+		case "members":
+		case "locked":
+			if (member === "box") return nothingOf({});
+			if (member === "hoc") return nothingOf(REFUSED);
+			if (member === "str") return primitiveRefused;
+			return callRefused;
+		case "member read":
+			return member === "box" ? nothingOf({}) : open;
+		case "holder read":
+			return member === "hoc" ? nothingOf(allowed) : open;
+		case "every read":
+			if (member === "box") return nothingOf({});
+			if (member === "hoc") return nothingOf(allowed);
+			if (member === "str") return primitiveRefused;
+			return open;
+		case "every call":
+		case "member call":
+			return member === "fn" || member === "hoc" || member === "m" ? callRefused : open;
+		default:
+			throw new Error(`no expected answers for the shape ${shape}`);
+	}
 }
-
-/**
- * Whether an answer is gated to nothing: an empty object, the same shape whatever the member holds.
- * @param {*} answer - The plain answer.
- * @returns {boolean} Whether it is empty.
- */
-const empty = (answer) => answer !== null && typeof answer === "object" && !Array.isArray(answer) && Object.keys(answer).length === 0;
 
 const instances = [];
 /**
@@ -142,14 +209,17 @@ async function boot({ mode, runtime }, { policy, rules }) {
 }
 
 /**
- * Define the rows for one member read first.
- * @param {string} member - The member: `str` (a primitive), `fn` (a method), `hoc` (an object holding a method) or
- *   `box` (a data object).
+ * Define the rows for one member of one node taken first.
+ * @param {string} member - The member: `str` (a primitive), `fn` (a method held as a field), `hoc` (an object holding a
+ *   method), `box` (a data object) or `m` (a method of the class prototype).
+ * @param {"ns"|"alone"|"proxied"} layoutKey - The node: the self-named instance, the instance a file exports alone, or
+ *   the module's own Proxy.
  * @returns {void}
  * @example
- * firstReadRows("fn");
+ * firstReadRows("fn", "ns");
  */
-export function firstReadRows(member) {
+export function firstReadRows(member, layoutKey) {
+	const layout = LAYOUTS[layoutKey];
 	afterEach(async () => {
 		while (instances.length)
 			await instances
@@ -158,33 +228,24 @@ export function firstReadRows(member) {
 				.catch(() => {});
 	});
 
-	describe.each(CONFIGS)(`${member} read first on a fresh api ($mode, $runtime)`, (config) => {
-		const cases = LAYOUTS.flatMap(([name, node]) =>
-			Object.keys(shapes(node)).flatMap((ruleName) => CONTEXTS.map(([where, read]) => [name, ruleName, where, node, read]))
-		);
+	describe.each(CONFIGS)(`${member} of ${layout.name} taken first on a fresh api ($mode, $runtime)`, (config) => {
+		const cases = Object.keys(shapes(layout.node)).flatMap((ruleName) => CONTEXTS.map(([where, take]) => [ruleName, where, take]));
 
-		it.each(cases)("%s, rules %s, %s", async (name, ruleName, where, node, read) => {
+		it.each(cases)("rules %s, %s", async (ruleName, where, take) => {
 			// A run the module opens needs its call of `self.slothlet.context` allowed, which the deny policy alone refuses.
-			const shape = shapes(node)[ruleName];
+			const shape = shapes(layout.node)[ruleName];
 			const ruled =
-				where.endsWith("the module opens") && shape.policy === "deny"
+				where.includes("the module opens") && shape.policy === "deny"
 					? { policy: "deny", rules: [{ caller: "user.**", target: "slothlet.context.**", effect: "allow" }] }
 					: shape;
-			// The eager api is the reference; an eager row reads it once, so no row boots more than two instances.
-			let reference;
-			if (config.mode === "lazy") {
-				const eager = await boot({ mode: "eager", runtime: config.runtime }, ruled);
-				reference = plain(await read(eager, node, member));
-				await eager.slothlet.shutdown();
+			const got = {};
+			for (const group of GROUPS) {
+				const api = await boot(config, ruled);
+				// Taken as plain data before the api ends: a node view of an ended instance refuses.
+				Object.assign(got, JSON.parse(JSON.stringify(await take(api, layout.node, member, group))));
+				await api.slothlet.shutdown();
 			}
-			const api = await boot(config, ruled);
-			const got = plain(await read(api, node, member));
-			const description = await api.user.describeAt(node, member);
-			await api.slothlet.shutdown();
-			if (config.mode === "lazy") expect(got).toEqual(reference);
-			if (description === "none" || description === "SlothletError") expect(got).toEqual("SlothletError");
-			// Where the read answers and is not gated to nothing, it answers what plain JavaScript answers.
-			if (got !== "SlothletError" && !empty(got)) expect(got).toEqual(twinAnswer(name !== LAYOUTS[0][0], member));
+			expect(got).toEqual(expected(layout.proxy, ruleName, member));
 		});
 	});
 }
