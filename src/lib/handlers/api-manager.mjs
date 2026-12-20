@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:02:03-08:00 (1797739323)
+ *	@Last modified time: 2026-12-19T21:35:14-08:00 (1797744914)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -933,7 +933,13 @@ export class ApiManager extends ComponentBase {
 		// they get the same hook / permission / lifecycle treatment that
 		// `api.slothlet.api.add()`-loaded modules get. Primitives stored verbatim.
 		let stored = value;
-		const isWrappable = typeof value === "function" || (value !== null && typeof value === "object");
+		// A node written back to its own path is that node, as the same object is on an object: wrapping it in a node of its own
+		// would nest it one level deeper for every such write, and the write meets what a write of any other value meets (a
+		// member that cannot be written, a closed parent, the record of a run).
+		const own = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		const isOwnNode =
+			own !== null && own.____slothletInternal?.apiPath === ArrayMethods.join(parts, ".") && own.____slothlet === this.slothlet;
+		const isWrappable = !isOwnNode && (typeof value === "function" || (value !== null && typeof value === "object"));
 		if (isWrappable) {
 			const wrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
 				mode: this.____config.mode,
@@ -965,7 +971,24 @@ export class ApiManager extends ComponentBase {
 		});
 		// The parent answers the write as an object does: a closed parent or a read-only member refuses it with false, which
 		// the set trap hands back, rather than a TypeError from this (strict) code whatever the caller's mode (#960).
+		// What the path holds before a node is put back, to tell a change from a write of the node over itself.
+		const priorHeld = isOwnNode ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
 		const written = Reflect.set(parent, finalKey, stored);
+		// A node put back where another value stood changes what the path holds, as a new value stored there does.
+		if (written && isOwnNode && priorHeld !== own && this.slothlet.handlers?.lifecycle) {
+			const metadata = this.slothlet.handlers.metadata.getSystemMetadata(own);
+			this.slothlet.handlers.lifecycle.emitInternal("impl:changed", {
+				apiPath: own.____slothletInternal.apiPath,
+				wrapper: Objects.freeze({ ____impl: own.____slothletInternal.impl }),
+				____wrapperRef: own,
+				source: "hot-reload",
+				moduleID: callerModuleID || metadata?.baseModuleID || null,
+				filePath: metadata?.filePath,
+				exportPath: own.____slothletInternal.exportPath ?? null,
+				memberExportPaths: own.____slothletInternal.memberExportPaths ?? null,
+				sourceFolder: metadata?.sourceFolder
+			});
+		}
 		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
 		return written;
 	}
@@ -3500,7 +3523,16 @@ export class ApiManager extends ComponentBase {
 			// own impl is not callable is an emptied container.
 			const raw = resolveWrapper(value);
 			const callableImpl = Boolean(raw) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(raw.____slothletInternal?.impl);
-			if (value && (typeof value === "object" || typeof value === "function") && !holdsApiMembers(value) && !callableImpl) {
+			// A node holding a primitive is a leaf value too: members a module whose merge lost to it left on the node were
+			// never live there, and removing that module takes them, not the primitive that kept the key.
+			const primitiveImpl = Boolean(raw) && isPrimitiveValue(raw.____slothletInternal?.impl);
+			if (
+				value &&
+				(typeof value === "object" || typeof value === "function") &&
+				!holdsApiMembers(value) &&
+				!callableImpl &&
+				!primitiveImpl
+			) {
 				// Same as the detach above: a frozen parent answers `false` rather than throwing (#485).
 				this.#beforeRootChange(parent);
 				frameworkWrite(parent, () => Reflect.deleteProperty(parent, key));
@@ -3513,6 +3545,64 @@ export class ApiManager extends ComponentBase {
 
 		return true;
 	}
+
+	/**
+	 * The paths where `moduleID`'s value is the live one and every other module recorded there lost its merge to it with
+	 * a value that was never live: a primitive that lost, or any value that lost to a primitive, which holds no members
+	 * a merge could add.
+	 * @param {string} moduleID - The module being removed.
+	 * @returns {Array<{apiPath: string, losers: string[]}>} Each such path with the modules that lost there.
+	 * @private
+	 *
+	 * @example
+	 * this.#keysOnlyLosersHold("topw"); // [{ apiPath: "wn", losers: ["topp"] }]
+	 */
+	#keysOnlyLosersHold(moduleID) {
+		const ownership = this.slothlet.handlers.ownership;
+		const paths = MapMethods.get(ownership.moduleToPath, moduleID);
+		const found = [];
+		if (!paths) return found;
+		for (const apiPath of setValues(paths)) {
+			const stack = ownership.getPathHistory(apiPath);
+			const own = ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
+			if (!own || own.isMergeLoss || own.shadowedBy || ownership.getCurrentOwner(apiPath) !== own) continue;
+			const losers = filterList(stack, (entry) => entry !== own);
+			if (losers.length === 0 || !ArrayMethods.every(losers, (entry) => entry.isMergeLoss && !entry.shadowedBy)) continue;
+			if (!isPrimitiveValue(own.value) && !ArrayMethods.every(losers, (entry) => isPrimitiveValue(entry.value))) continue;
+			listPush(found, { apiPath, losers: mapList(losers, (entry) => entry.moduleID) });
+		}
+		return found;
+	}
+
+	/**
+	 * Take the modules that lost their merge at each path off its record, with what they recorded beneath it, so the
+	 * path is removed with the module whose value was live rather than rolled back to one of them.
+	 * @param {Array<{apiPath: string, losers: string[]}>} suppressed - From {@link ApiManager#keysOnlyLosersHold}.
+	 * @param {{removed: string[], rolledBack: Array<{apiPath: string}>}} result - The removed module's unregister result,
+	 *   updated in place: each path moves from `rolledBack` to `removed`.
+	 * @returns {void}
+	 * @private
+	 *
+	 * @example
+	 * this.#dropSuppressedLosers([{ apiPath: "wn", losers: ["topp"] }], result);
+	 */
+	#dropSuppressedLosers(suppressed, result) {
+		const ownership = this.slothlet.handlers.ownership;
+		for (let i = 0; i < suppressed.length; i++) {
+			const { apiPath, losers } = suppressed[i];
+			const prefix = `${apiPath}.`;
+			for (let j = 0; j < losers.length; j++) {
+				// Each loser is on the path's record, so its own set of paths holds the path: the two are kept in step.
+				const owned = setToArray(MapMethods.get(ownership.moduleToPath, losers[j]));
+				const under = filterList(owned, (path) => path === apiPath || StringMethods.startsWith(path, prefix));
+				for (let k = 0; k < under.length; k++) ownership.removePath(under[k], losers[j]);
+			}
+			// Nothing is left on the path's record: the module removed was the last one whose value was live there.
+			result.rolledBack = filterList(result.rolledBack, (entry) => entry.apiPath !== apiPath);
+			if (!ArrayMethods.includes(result.removed, apiPath)) listPush(result.removed, apiPath);
+		}
+	}
+
 	/**
 	 * Restore a path from api.slothlet.api.add history or core load.
 	 * @param {string} apiPath - API path to restore.
@@ -6169,9 +6259,14 @@ export class ApiManager extends ComponentBase {
 				this.slothlet.handlers.ownership.getModuleMounts(moduleIDKey),
 				(mount) => mount !== "." && mount !== ""
 			);
+			// The keys where this module's value is live and every other module there lost its merge to it, without its
+			// value ever being live there: a primitive that lost, or anything that lost to a primitive (which holds no
+			// members to merge). Those modules stay off the api when this one goes (#372), so the key goes with it.
+			const suppressedKeys = this.#keysOnlyLosersHold(moduleIDKey);
 			// getModuleMounts above already needs the ownership handler, and unregister() always returns a result object, so
 			// the fallback is unreachable.
 			const result = /* v8 ignore next */ this.slothlet.handlers.ownership?.unregister?.(moduleIDKey) || { removed: [], rolledBack: [] };
+			if (suppressedKeys.length > 0) this.#dropSuppressedLosers(suppressedKeys, result);
 			// A merge-loser's raw routine contribution is never pruned by impl:removed (it was never
 			// the live property at its path), so it must be pruned explicitly here alongside the
 			// ownership removal that just discarded every path this module owned (#372).
@@ -6273,7 +6368,12 @@ export class ApiManager extends ComponentBase {
 					const live = resolveWrapper(this.#memberAtPath(tree, parts));
 					if (!live || SetMethods.has(restoredWrappers, live)) continue;
 					const sources = this.#survivingContributions(rollback.apiPath, live);
-					if (sources.length === 0) continue;
+					if (sources.length === 0) {
+						// A primitive that comes back holds no members to restore: it is set first, so the deletions below
+						// take the removed module's members off it and leave the node, which holds the primitive, in place.
+						if (isPrimitiveValue(previousImpl)) live.___setImpl(previousImpl, rollback.restoredTo);
+						continue;
+					}
 					await this.#restoreInto(live, sources, rollback.apiPath, restoreContext, { impl: previousImpl, moduleID: rollback.restoredTo });
 					listPush(restoredRoots, `${rollback.apiPath}.`);
 				}
@@ -7813,9 +7913,14 @@ export class ApiManager extends ComponentBase {
 			listPush(mounts, entry.endpoint);
 			if (entry.collisionMode !== "replace") continue;
 			if (ownership) {
-				const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, entry.endpoint);
-				const owner = prior ? ownership.snapshotOwner(prior) : ownership.getCurrentOwner(entry.endpoint)?.moduleID;
-				if (owner === id) SetMethods.add(held, entry.endpoint);
+				// An add at the api root replaced each top-level key it placed, so each key it still owns is held, as an
+				// endpoint is for an add below the root.
+				const endpoints = entry.endpoint === "" ? Objects.keys(entry.api ?? {}) : [entry.endpoint];
+				for (let i = 0; i < endpoints.length; i++) {
+					const prior = ownershipBefore == null ? undefined : MapMethods.get(ownershipBefore, endpoints[i]);
+					const owner = prior ? ownership.snapshotOwner(prior) : ownership.getCurrentOwner(endpoints[i])?.moduleID;
+					if (owner === id) SetMethods.add(held, endpoints[i]);
+				}
 				continue;
 			}
 			const retaken = ArrayMethods.some(setToArray(reloadGroup), (groupID) => {
