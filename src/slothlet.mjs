@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:53:26-08:00 (1797746006)
+ *	@Last modified time: 2026-12-19T23:43:02-08:00 (1797752582)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -166,6 +166,7 @@ import {
 	setToArray,
 	setValues,
 	splitText,
+	String,
 	StringMethods,
 	Symbol,
 	WeakMap,
@@ -4380,7 +4381,7 @@ class Slothlet {
 	 * @returns {void}
 	 * @private
 	 */
-	#dropChangesAnAddReplaced(nodes, operation, addMode, earlier) {
+	#dropChangesAnAddReplaced(nodes, operation, addMode, earlier, handed = null) {
 		const parts = splitText(operation.apiPath, ".");
 		let tree = MapMethods.get(nodes, parts[0]);
 		for (let at = 1; at < parts.length - 1 && tree !== undefined; at++) tree = MapMethods.get(tree.children, parts[at]);
@@ -4388,6 +4389,9 @@ class Slothlet {
 		if (parts.length > 1) {
 			const member = parts[parts.length - 1];
 			if (addMode === "replace") {
+				// The node the add put its own in place of keeps them, under the add's: removing the add gives it back with them.
+				const below = MapMethods.get(tree.children, member);
+				if (below !== undefined && handed !== null) listPush(handed, { apiPath: operation.apiPath, writes: below, by: operation.moduleID });
 				MapMethods.delete(tree.own, member);
 				if (tree.changed) MapMethods.delete(tree.changed, member);
 				if (tree.after) SetMethods.delete(tree.after, member);
@@ -4403,6 +4407,41 @@ class Slothlet {
 		// What a module a later remove() took off did is undone with it: only the members it still holds drop changes.
 		const owned = this.handlers.ownership.getModulePaths(operation.moduleID);
 		this.#dropChangesInBroughtMembers(tree, `${operation.apiPath}.`, operation.brought, owned, earlier);
+	}
+
+	/**
+	 * The changes made below a member a replacing add() landed on while the reload ran (see dropChangesAnAddReplaced), as
+	 * writes on the nodes the add put its own in place of: each node below the member (the member itself at the root), by
+	 * the module whose entry there was recorded before the add's. Removing the add gives those nodes back as they were written, as it does with no reload.
+	 * @param {object|Function|null} replacedApi - The tree the reload replaced.
+	 * @param {Array<{apiPath: string, writes: object, by: string}>} handed - The changes, by the member's path, with the
+	 *   add's module.
+	 * @returns {Array<{apiPath: string, moduleID: string, nth: number, writes: object}>} The writes, as the api manager keeps
+	 *   the writes of a node that stands under another add's node.
+	 * @private
+	 */
+	#handHiddenWrites(replacedApi, handed) {
+		const records = [];
+		const ownership = this.handlers.ownership;
+		for (let index = 0; index < handed.length; index++) {
+			const { apiPath, writes, by } = handed[index];
+			const paths = mapList(
+				filterList(mapEntriesToArray(writes.children), (entry) => typeof entry[0] === "string"),
+				(entry) => [`${apiPath}.${entry[0]}`, entry[1]]
+			);
+			if (splitText(apiPath, ".").length === 1) listPush(paths, [apiPath, writes]);
+			for (let at = 0; at < paths.length; at++) {
+				// The module whose node stood at the path before the add: the entry recorded before the add's.
+				const history = ownership ? ownership.getPathHistory(paths[at][0]) : [];
+				let moduleID = null;
+				for (let entry = 0; entry < history.length; entry++) {
+					if (String(history[entry].moduleID) === String(by)) break;
+					moduleID = String(history[entry].moduleID);
+				}
+				if (moduleID !== null) listPush(records, { apiPath: paths[at][0], moduleID, nth: 0, writes: paths[at][1] });
+			}
+		}
+		return records;
 	}
 
 	/**
@@ -4658,10 +4697,13 @@ class Slothlet {
 		// node that stood at the capture are not made in what stands there now. A remove() is not read here: one that takes its
 		// share off a node another module also holds reverts that node and keeps it, and one that took the node off left the
 		// root without it, or holding another node, which the check below reads from the tree.
-		const replacedByOperation = new Set();
+		const replacedByOperation = new Map();
 		const defaultAddMode = this.config.api.collision.mode.api;
 		// The modules of the adds made while the reload ran, so far (see dropChangesInBroughtMembers).
 		const earlierAdds = new Set();
+		// The changes made below a member a replacing add() landed on while the reload ran, for the node it put its own in place
+		// of (see handHiddenWrites).
+		const handedWrites = [];
 		for (let index = historyAtCapture; index < operationHistory.length; index++) {
 			const operation = operationHistory[index];
 			if (operation.type !== "add" && operation.type !== "remove") continue;
@@ -4674,10 +4716,10 @@ class Slothlet {
 				for (let at = 0; at < operation.keys.length; at++) SetMethods.add(changedByOperation, operation.keys[at]);
 			} else if (typeof operation.apiPath === "string" && splitText(operation.apiPath, ".").length === 1) {
 				SetMethods.add(changedByOperation, operation.apiPath);
-				if (addMode === "replace") SetMethods.add(replacedByOperation, operation.apiPath);
+				if (addMode === "replace") MapMethods.set(replacedByOperation, operation.apiPath, operation.moduleID);
 			}
 			if (addMode !== null && typeof operation.apiPath === "string")
-				this.#dropChangesAnAddReplaced(runtimeWrites.nodes, operation, addMode, earlierAdds);
+				this.#dropChangesAnAddReplaced(runtimeWrites.nodes, operation, addMode, earlierAdds, handedWrites);
 			if (addMode !== null) SetMethods.add(earlierAdds, operation.moduleID);
 		}
 		runtimeWrites.root = filterList(
@@ -4693,7 +4735,8 @@ class Slothlet {
 		// changes are kept.
 		for (let index = 0, list = mapEntriesToArray(runtimeWrites.nodes); index < list.length; index++) {
 			const key = list[index][0];
-			if (SetMethods.has(replacedByOperation, key)) {
+			if (MapMethods.has(replacedByOperation, key)) {
+				listPush(handedWrites, { apiPath: key, writes: list[index][1], by: MapMethods.get(replacedByOperation, key) });
 				MapMethods.delete(runtimeWrites.nodes, key);
 				continue;
 			}
@@ -4710,6 +4753,7 @@ class Slothlet {
 		}
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
 		this.handlers.apiManager._keepHiddenNodeWrites(hiddenWrites);
+		this.handlers.apiManager._keepHiddenNodeWrites(this.#handHiddenWrites(replacedApi, handedWrites));
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the

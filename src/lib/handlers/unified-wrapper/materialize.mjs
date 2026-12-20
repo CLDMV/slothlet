@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:45:24-08:00 (1797741924)
+ *	@Last modified time: 2026-12-19T23:43:01-08:00 (1797752581)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -130,6 +130,54 @@ let trustedRootOwn,
 	noteInstanceSource;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
+
+/**
+ * The members a node lists by name, in its own order, leaving out the framework's own and the integer-like names the
+ * language always lists first.
+ * @param {object} node - The raw node.
+ * @returns {string[]} The names.
+ * @private
+ */
+function memberOrder(node) {
+	const names = [];
+	for (let index = 0, keys = Reflect.ownKeys(node); index < keys.length; index++) {
+		const key = keys[index];
+		if (typeof key !== "string" || isFrameworkReservedKey(key) || String(key >>> 0) === key) continue;
+		listPush(names, key);
+	}
+	return names;
+}
+
+/**
+ * Put a node's members back in the order a reload read them in (#1496): the members listed then take, in that order, the
+ * places such members hold now, and the others keep theirs. A member that cannot be deleted keeps its place, and so do
+ * the ones after it.
+ * @param {object} node - The raw node.
+ * @param {string[]|undefined} order - The order the members stood in.
+ * @returns {void}
+ * @private
+ */
+function placeInOrder(node, order) {
+	if (!order || order.length === 0) return;
+	const current = memberOrder(node);
+	const present = setFrom(current);
+	const wanted = filterList(order, (key) => SetMethods.has(present, key));
+	const placed = setFrom(wanted);
+	// The members listed then fill the places such members hold now, in that order; the others keep theirs.
+	let next = 0;
+	const desired = mapList(current, (key) => (SetMethods.has(placed, key) ? wanted[next++] : key));
+	let start = 0;
+	while (start < current.length && desired[start] === current[start]) start++;
+	if (start >= current.length) return;
+	const moved = [];
+	for (let index = start; index < desired.length; index++) {
+		const descriptor = Reflect.getOwnPropertyDescriptor(node, desired[index]);
+		if (descriptor.configurable !== true) return;
+		listPush(moved, [desired[index], descriptor]);
+	}
+	for (let index = 0; index < moved.length; index++) Reflect.deleteProperty(node, moved[index][0]);
+	for (let index = 0; index < moved.length; index++) Reflect.defineProperty(node, moved[index][0], moved[index][1]);
+}
 
 /**
  * A member's descriptor as the node reports it, for a reload to keep: a data member takes a write unless it was defined
@@ -2342,7 +2390,22 @@ export function MaterializeLayer(Base) {
 					if (member === undefined) MapMethods.delete(changed, key);
 					else MapMethods.set(changed, key, member === null ? null : reportedDescriptor(this, key, member));
 				}
-				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, after };
+				if (own.size === 0 && changed.size === 0 && children.size === 0) return null;
+				// The order the node lists its members in, for the reload to put them back in their places (#1496).
+				const order =
+					this.____slothletInternal.mode !== "lazy" || this.____slothletInternal.state.materialized
+						? memberOrder(this)
+						: (kept?.order ?? null);
+				// Which module's node each write was made on (see ___noteWrittenOn): the reload notes it again as it was, as the
+				// tree it lands on can still be loading the nodes the note is read from.
+				const writtenOn = new Map();
+				for (let index = 0, list = kept?.writtenOn ? mapEntriesToArray(kept.writtenOn) : []; index < list.length; index++)
+					MapMethods.set(writtenOn, list[index][0], list[index][1]);
+				const notes = this.____slothletInternal.writtenOn;
+				for (let index = 0, list = notes ? mapEntriesToArray(notes) : []; index < list.length; index++)
+					if (MapMethods.has(own, list[index][0]) || MapMethods.has(changed, list[index][0]))
+						MapMethods.set(writtenOn, list[index][0], list[index][1]);
+				return { own, changed, children, after, order, writtenOn };
 			}
 
 			/**
@@ -2389,12 +2452,21 @@ export function MaterializeLayer(Base) {
 			 * merging adds in it) is that node's, and its note is taken off. A write a reload puts back is noted again as it
 			 * lands, on the node as the reload built it.
 			 * @param {string|symbol} key - The member written.
+			 * @param {Map<string, string>|null} [carried=null] - The notes a reload kept with the writes it puts back, which
+			 *   stand for the note of a member they include; null to read the note from the tree.
 			 * @returns {void}
 			 * @private
 			 */
-			___noteWrittenOn(key) {
+			___noteWrittenOn(key, carried = null) {
 				if (typeof key !== "string") return;
 				const internal = this.____slothletInternal;
+				// A write a reload puts back keeps the note it had, or none for a write made on the node the first add made (see
+				// ___runtimeWrites).
+				if (carried != null) {
+					if (MapMethods.has(carried, key)) MapMethods.set((internal.writtenOn ??= new Map()), key, MapMethods.get(carried, key));
+					else if (internal.writtenOn != null) MapMethods.delete(internal.writtenOn, key);
+					return;
+				}
 				const apiManager = this.____slothlet?.handlers?.apiManager;
 				const moduleID = apiManager && typeof internal.apiPath === "string" ? apiManager._replacingModuleAt(internal.apiPath) : null;
 				if (moduleID !== null) MapMethods.set((internal.writtenOn ??= new Map()), key, moduleID);
@@ -2434,6 +2506,12 @@ export function MaterializeLayer(Base) {
 						}
 						for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++)
 							if (!MapMethods.has(kept.children, list[index][0])) MapMethods.set(kept.children, list[index][0], list[index][1]);
+						kept.order ??= writes.order;
+						if (writes.writtenOn) {
+							kept.writtenOn ??= new Map();
+							for (let index = 0, list = mapEntriesToArray(writes.writtenOn); index < list.length; index++)
+								if (!MapMethods.has(kept.writtenOn, list[index][0])) MapMethods.set(kept.writtenOn, list[index][0], list[index][1]);
+						}
 					} else this.____slothletInternal.keptWrites = writes;
 					return;
 				}
@@ -2458,7 +2536,7 @@ export function MaterializeLayer(Base) {
 					noteReadOnly(this, key, entry[1]);
 					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
 						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
-					this.___noteWrittenOn(key);
+					this.___noteWrittenOn(key, writes.writtenOn);
 				}
 				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
 					const key = list[index][0];
@@ -2466,7 +2544,8 @@ export function MaterializeLayer(Base) {
 					Reflect.deleteProperty(this, key);
 					Reflect.defineProperty(this, key, list[index][1]);
 				}
-				this.___keepRuntimeMembers(writes.changed);
+				this.___keepRuntimeMembers(writes.changed, writes.writtenOn);
+				placeInOrder(this, writes.order);
 				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
 					const entry = list[index];
 					const descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
@@ -2483,10 +2562,11 @@ export function MaterializeLayer(Base) {
 			 * A member held fixed stays as it is. Each is noted again with the state the node was built with, so the next
 			 * reload keeps it and a later write that puts it back does not.
 			 * @param {Map<string|symbol, PropertyDescriptor|null>} changed - The members.
+			 * @param {Map<string, string>|null} [writtenOn=null] - The notes the reload kept with them (see ___noteWrittenOn).
 			 * @returns {void}
 			 * @private
 			 */
-			___keepRuntimeMembers(changed) {
+			___keepRuntimeMembers(changed, writtenOn = null) {
 				if (changed === undefined || changed.size === 0) return;
 				const internal = this.____slothletInternal;
 				const impl = internal.impl;
@@ -2511,7 +2591,7 @@ export function MaterializeLayer(Base) {
 							? MapMethods.get(noted, key)
 							: held
 					);
-					this.___noteWrittenOn(key);
+					this.___noteWrittenOn(key, writtenOn);
 					if (array !== null && key === "length") {
 						length = member;
 						continue;

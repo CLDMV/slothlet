@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:41-08:00 (1797702821)
+ *	@Last modified time: 2026-12-20T00:39:15-08:00 (1797755955)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -56,6 +56,7 @@ import {
 	Objects,
 	PromiseMethods,
 	Reflect,
+	setFrom,
 	SetMethods,
 	splitText,
 	String,
@@ -2273,6 +2274,59 @@ function hostChangeNode(wrapper) {
 }
 
 /**
+ * The traps that change one member of a node.
+ * @type {Set<string>}
+ * @private
+ */
+const MEMBER_CHANGE_TRAPS = setFrom(["set", "defineProperty", "deleteProperty"]);
+
+/**
+ * The instance's node at the path of a node of a tree a run kept from before a full reload, for the host's change on it
+ * in the run to reach the instance's tree too, or null: outside a run, for a change that is not the host's, and for a
+ * node that is the instance's, is of a tree of the run's own, or has no node of the instance at its path.
+ * @param {UnifiedWrapper} wrapper - The node changed.
+ * @returns {object|null} The instance's node (its proxy), or null.
+ * @private
+ */
+function instanceNodeFor(wrapper) {
+	if (!anyRunOpen()) return null;
+	const slothlet = wrapper.____slothlet;
+	const internal = wrapper.____slothletInternal;
+	const instanceRoot = slothlet[INSTANCE_FIELD]("api");
+	if (instanceRoot === null || (typeof instanceRoot !== "object" && typeof instanceRoot !== "function")) return null;
+	if (instanceRoot === slothlet.api || internal.invalid === true || internal.removed === true || internal.repointed === true) return null;
+	// Only a node of a tree the instance had (an instance's tree has an epoch of 0 or more): a tree of the run's own (a
+	// copy, with a negative epoch) keeps the run's changes to itself.
+	const epoch = internal.epoch;
+	if (typeof epoch !== "number" || epoch < 0) return null;
+	const apiPath = internal.apiPath;
+	if (typeof apiPath !== "string" || apiPath === "" || apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet."))
+		return null;
+	// Only the host's change: not the framework's, a build's, or module code's (the run's own record is the copy's, so the
+	// caller is read off the flow, as a write rule reads it).
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper) || slothlet.____buildDepth > 0) return null;
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	if (identity && !identity.unresolved && identity.currentWrapper != null) return null;
+	let node = instanceRoot;
+	for (let index = 0, parts = splitText(apiPath, "."); index < parts.length; index++) {
+		const held = resolveWrapper(node);
+		const descriptor = Reflect.getOwnPropertyDescriptor(held ?? node, parts[index]);
+		// A lazy node that has not loaded holds no child yet: its stand-in for the member queues the change for the load.
+		if (
+			descriptor === undefined &&
+			held !== null &&
+			held.____slothletInternal.mode === "lazy" &&
+			!held.____slothletInternal.state.materialized
+		)
+			node = Reflect.get(node, parts[index]);
+		else node = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+		if (node === null || (typeof node !== "object" && typeof node !== "function")) return null;
+	}
+	const held = resolveWrapper(node);
+	return held === wrapper ? null : node;
+}
+
+/**
  * Hand a change made to a node of the instance's tree, while a run is open, to the run layer, which keeps it for a run
  * that has no tree of its own yet (see `noteInstanceChange` there): a tree the run gets later is copied as of the run's
  * start and gets the change written in (#1129).
@@ -2529,6 +2583,14 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			// The host's change through `api` in a run that has a tree of its own reaches the instance and is made in the
 			// run's tree too, at the node's path (see hostChange): the host reads what it changed in the run as well.
 			const slothlet = wrapper.____slothlet;
+			// A run open across a full reload reads the tree the instance had when it started, whose nodes are no longer the
+			// instance's: the host's change there reaches the instance's tree too, at the node's path.
+			const onInstance = propChain.length === 0 && SetMethods.has(MEMBER_CHANGE_TRAPS, trap) ? instanceNodeFor(wrapper) : null;
+			if (onInstance !== null) {
+				const done = changed(a, b, c, d);
+				if (done !== false) Reflect[trap](onInstance, b, c);
+				return done;
+			}
 			if (slothlet._treeCopies === 0) return changed(a, b, c, d);
 			const kind = hostChangeNode(wrapper);
 			if (kind === 0) {
