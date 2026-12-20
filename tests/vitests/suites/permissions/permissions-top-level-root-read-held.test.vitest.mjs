@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T16:10:30-08:00 (1797725430)
+ *	@Last modified time: 2026-12-19T17:00:42-08:00 (1797728442)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -267,3 +267,161 @@ describe.each(rows)("an api node a file's top level reads off the api root > $ru
 		expect(await answerOf(() => values.get())).toBe(fired);
 	});
 });
+
+// The api root the host froze holds each member fixed and read-only, and the language requires a read of such a member
+// to answer the value itself, so no view of the node can be handed out there: while the file's top level loads, a node
+// read or described off the frozen root is refused, unless no rule could refuse the file's module path anything at that
+// member or beneath it, when the node itself is handed over, as a view would answer every call through it alike.
+const H_ROUTES = {
+	direct: `H.secret`,
+	reflectGet: `Reflect.get(H, "secret")`,
+	reflectGetReceiver: `Reflect.get(H, "secret", {})`,
+	descriptor: `Object.getOwnPropertyDescriptor(H, "secret").value`,
+	reflectDescriptor: `Reflect.getOwnPropertyDescriptor(H, "secret").value`,
+	descriptors: `Object.getOwnPropertyDescriptors(H).secret.value`,
+	spread: `({ ...H }).secret`,
+	assign: `Object.assign({}, H).secret`,
+	values: `Object.values(H)[Object.keys(H).indexOf("secret")]`,
+	entries: `Object.entries(H).find(([k]) => k === "secret")[1]`,
+	fromEntries: `Object.fromEntries(Object.entries(H)).secret`,
+	forIn: `(() => { for (const k in H) if (k === "secret") return H[k]; })()`,
+	destructured: `(() => { const { secret } = H; return secret; })()`,
+	proxy: `new Proxy(H, {}).secret`,
+	proxyTrap: `new Proxy(H, { get: (t, k, r) => Reflect.get(t, k, r) }).secret`,
+	created: `Object.create(H).secret`,
+	hostGetter: `H.viaGetter`
+};
+// What the file's top level kept for each route: the value read, or the refusal as `code:caller`.
+const CLOSED_ROOT_SOURCE = [
+	`const kept = {};`,
+	`const take = (name, read) => {`,
+	`\ttry {`,
+	`\t\tkept[name] = read();`,
+	`\t} catch (error) {`,
+	`\t\tkept[name] = \`\${error?.code}:\${/caller '([^']*)'/.exec(String(error?.message))?.[1] ?? null}\`;`,
+	`\t}`,
+	`};`,
+	...Object.entries(H_ROUTES).map(([name, read]) => `take(${JSON.stringify(name)}, () => ${read});`),
+	// A member read below the root, off a namespace node the host kept on a global, is held as a view, root frozen or not.
+	`take("below", () => globalThis.${HOST}NS.get);`,
+	`globalThis.${KEPT} = kept;`
+].join("\n");
+
+const closedSets = [
+	{ name: "a deny rule on the file's module path", rules: [{ caller: "mnt.q.w", target: "secret.**", effect: "deny" }], fired: DENIED },
+	{ name: "an allow rule for everything", rules: [{ caller: "mnt.**", target: "**", effect: "allow" }], fired: "S" },
+	{ name: "no rule", rules: [], fired: "S" }
+];
+
+const closedRows = [];
+for (const runtime of ["async", "live"]) {
+	for (const mode of ["eager", "lazy"]) for (const set of closedSets) closedRows.push({ runtime, mode, ...set });
+}
+
+describe.each(closedRows)(
+	"a node a file's top level reads off the api root the host froze > $runtime / $mode / $name",
+	({ runtime, mode, rules, fired }) => {
+		let api;
+
+		beforeEach(() => {
+			rmSync(ROOT, { recursive: true, force: true });
+			mkdirSync(BASE, { recursive: true });
+			mkdirSync(path.dirname(FILE), { recursive: true });
+			writeFileSync(path.join(BASE, "secret.mjs"), `export function get() {\n\treturn "S";\n}\n`);
+			writeFileSync(path.join(BASE, "relay.mjs"), `export function call(fn) {\n\treturn fn();\n}\n`);
+			writeFileSync(path.join(BASE, "store.mjs"), STORE);
+		});
+
+		afterEach(async () => {
+			await api?.slothlet.shutdown();
+			api = null;
+			delete globalThis[HOST];
+			delete globalThis[`${HOST}NS`];
+			delete globalThis[KEPT];
+			rmSync(ROOT, { recursive: true, force: true });
+		});
+
+		/**
+		 * Builds the instance, gives the root a getter answering its `secret`, mounts the module at `mnt`, freezes the root
+		 * and reloads the module, so the file's top level runs again against the frozen root.
+		 * @returns {Promise<object>} What the file's top level kept, per route.
+		 */
+		async function buildFrozen() {
+			writeFileSync(FILE, topLevel(CLOSED_ROOT_SOURCE));
+			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", rules } });
+			globalThis[HOST] = api;
+			globalThis[`${HOST}NS`] = api.secret;
+			Object.defineProperty(api, "viaGetter", {
+				get() {
+					return this.secret;
+				},
+				enumerable: false,
+				configurable: true
+			});
+			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			expect(await api.mnt.q.w.f()).toBe(true);
+			Object.freeze(api);
+			expect(Object.isFrozen(api)).toBe(true);
+			delete globalThis[KEPT];
+			await api.slothlet.api.reload("mnt-mod");
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expect(globalThis[KEPT]).toBeTypeOf("object");
+			return globalThis[KEPT];
+		}
+
+		/**
+		 * What a call through what the file kept answers: the refusal it kept, or the call's answer.
+		 * @param {*} kept - What the file kept for a route.
+		 * @param {function(*): *} call - The call through it.
+		 * @returns {Promise<string>} The answer.
+		 */
+		async function through(kept, call) {
+			return typeof kept === "string" ? kept : answerOf(() => call(kept));
+		}
+
+		const expected = () => Object.fromEntries(Object.keys(H_ROUTES).map((name) => [name, fired]));
+
+		it("a call the host makes later through what every route read is decided for the file", async () => {
+			const kept = await buildFrozen();
+			const answers = {};
+			for (const name of Object.keys(H_ROUTES)) answers[name] = await through(kept[name], (ns) => ns.get());
+			expect(answers).toEqual(expected());
+		});
+
+		it("a call a leaf makes later through what every route read is decided for the file", async () => {
+			const kept = await buildFrozen();
+			const relayed = {};
+			const stored = {};
+			for (const name of Object.keys(H_ROUTES)) {
+				relayed[name] = await through(kept[name], (ns) => api.relay.call(ns.get));
+				stored[name] = await through(kept[name], async (ns) => {
+					expect(await api.store.keep(ns)).toBe("object");
+					return api.store.fire("get");
+				});
+			}
+			expect(relayed).toEqual(expected());
+			expect(stored).toEqual(expected());
+		});
+
+		it("a read the rules could refuse the file is refused as it is made, anything else hands the node itself", async () => {
+			const kept = await buildFrozen();
+			for (const name of Object.keys(H_ROUTES)) {
+				// The root's getter hands what it answers as any read of the root does: held to the file, as a view.
+				if (name === "hostGetter") {
+					expect(typeof kept[name]).toBe("object");
+					expect(kept[name] !== api.secret).toBe(true);
+				} else if (fired === DENIED) expect(kept[name]).toBe(DENIED);
+				else expect(kept[name] === api.secret).toBe(true);
+			}
+		});
+
+		it("a member read below the root, off a namespace node, stays held with the root frozen", async () => {
+			const kept = await buildFrozen();
+			expect(typeof kept.below).toBe("function");
+			expect(kept.below !== api.secret.get).toBe(true);
+			expect(await answerOf(() => kept.below())).toBe(fired);
+			expect(await answerOf(() => api.relay.call(kept.below))).toBe(fired);
+			expect(await api.secret.get()).toBe("S");
+		});
+	}
+);
