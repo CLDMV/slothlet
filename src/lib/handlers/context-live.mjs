@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:08:01-08:00 (1797743281)
+ *	@Last modified time: 2026-12-19T21:43:11-08:00 (1797745391)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1075,6 +1075,16 @@ export class LiveContextManager {
 	 */
 	get carriesAwaits() {
 		return this.#carriesAwaits;
+	}
+
+	/**
+	 * Whether the engine has promise hooks to carry each flow across its promise jobs with (Node, unless the process took
+	 * `createHook` away before slothlet loaded). Where it has none, {@link LiveContextManager#carriesAwaits} never holds.
+	 * @type {boolean}
+	 * @internal
+	 */
+	get hasPromiseHooks() {
+		return CREATE_PROMISE_HOOK !== null;
 	}
 
 	/**

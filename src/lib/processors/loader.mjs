@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:08:00-08:00 (1797743280)
+ *	@Last modified time: 2026-12-19T21:43:11-08:00 (1797745391)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -106,12 +106,13 @@ const { createModuleLoad } = framePlacementInternals("lib/processors/loader");
 const LOAD_FLOW_MARK = Symbol("slothlet.loadFlow");
 
 /**
- * The flow each file load of an async-runtime instance runs in (see {@link Loader#loadModule}): a storage of the
- * loader's own, apart from every context slothlet keeps, whose value in a flow is the load that flow belongs to. The
- * file's top level and every continuation of it carry the load; code of the host's running in a flow of its own carries
- * none. Made by the first such load (see {@link asyncLoadFlows}), so a process whose instances all run on the live
- * runtime makes none. Null until then, and where the platform has no `AsyncLocalStorage` (a browser); its `run` and
- * `getStore` as slothlet loaded them.
+ * The flow each file load of an async-runtime instance runs in (see {@link Loader#loadModule}), and each file load of a
+ * live-runtime instance where the engine has no promise hooks to carry the live context manager's flows with: a storage
+ * of the loader's own, apart from every context slothlet keeps, whose value in a flow is the load that flow belongs to.
+ * The file's top level and every continuation of it carry the load; code of the host's running in a flow of its own
+ * carries none. Made by the first such load (see {@link asyncLoadFlows}), so a process whose instances all run on the
+ * live runtime with promise hooks makes none. Null until then, and where the platform has no `AsyncLocalStorage` (a
+ * browser); its `run` and `getStore` as slothlet loaded them.
  * @type {{storage: object, run: Function, getStore: Function}|null}
  * @private
  */
@@ -660,13 +661,16 @@ export class Loader extends ComponentBase {
 		try {
 			const load = () => this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
 			// The load runs in a flow of its own, which changes nothing the file's code sees: on the live runtime a flow
-			// the live context manager carries the load's mark in, on the async runtime one of LOAD_FLOWS.
+			// the live context manager carries the load's mark in, on the async runtime one of LOAD_FLOWS, and so on the live
+			// runtime where the engine has no promise hooks to carry the manager's flows with (Node with `createHook` taken
+			// away). A browser has neither, and the load runs bare.
 			const live = this.#liveFlows();
-			if (live !== null) {
+			if (live !== null && live.hasPromiseHooks === true) {
 				const ownerID = this.slothlet.instanceID;
 				// The load runs bare where a mark would not tell its code's flow: a manager that carries no flow across an
-				// `await` (a browser) reads, after one, the mark of whichever flow was entered last, and an instance the
-				// manager holds no flow of yet has none to carry the mark in (see LiveContextManager#runMarked).
+				// `await` now (its promise hooks are off while no live instance exists) reads, after one, the mark of whichever
+				// flow was entered last, and an instance the manager holds no flow of yet (a restart between its teardown of
+				// the instance's context and its rebuild's) has none to carry the mark in (see LiveContextManager#runMarked).
 				entry.flowless = live.carriesAwaits !== true || live.runParent(ownerID) === undefined;
 				return await (entry.flowless ? load() : live.runMarked(ownerID, LOAD_FLOW_MARK, entry, load));
 			}
@@ -680,8 +684,8 @@ export class Loader extends ComponentBase {
 	/**
 	 * The files this loader is loading now (see {@link Loader#loadModule}), each with the reload stamp its URL carries
 	 * (`stamp`, null for a URL with none) and the URL it imports (`url`, absent until the load names it, just before its top
-	 * level runs), for a CommonJS load the seal of its script (`seal`), and on the live runtime whether it runs bare
-	 * (`flowless`, see {@link Loader#inLoadFlow}).
+	 * level runs), for a CommonJS load the seal of its script (`seal`), and on the live runtime with promise hooks whether
+	 * it runs bare (`flowless`, see {@link Loader#inLoadFlow}).
 	 * @type {Set<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url?: string, seal?: ({stamp: string}|null), flowless?: boolean}>}
 	 * @private
 	 */
@@ -750,11 +754,13 @@ export class Loader extends ComponentBase {
 	/**
 	 * Whether the code running now runs in the flow of a load of this loader's that is still running (see
 	 * {@link Loader#loadModule}): the load's own code and its continuations do, code that runs in a flow of its own (the
-	 * host's, say, while a load waits) does not. Null where the platform cannot tell flows apart: on the async runtime
-	 * where there is no `AsyncLocalStorage`; on the live runtime in a browser, whose manager carries no flow across an
-	 * `await`, so a mark read after one is the mark of whichever flow was entered last (a `run()` the host opened while
-	 * the load waited, say); and while a load runs bare, one that started while its instance had no flow in the manager
-	 * (between a restart's teardown of the instance's context and its rebuild's).
+	 * host's, say, while a load waits) does not. On the live runtime in Node with no promise hooks, the load's flow is one
+	 * of `LOAD_FLOWS`, as on the async runtime, and tells the same. Null where the platform cannot tell flows apart, which
+	 * refuses the code's access past the frames read whoever runs it (the host included): where there is no
+	 * `AsyncLocalStorage` and no promise hooks (a browser), whose live manager carries no flow across an `await`, so a mark
+	 * read after one is the mark of whichever flow was entered last (a `run()` the host opened while the load waited, say),
+	 * for as long as any load of this loader's runs; and while a load runs bare that started while its instance had no flow
+	 * in the manager (between a restart's teardown of the instance's context and its rebuild's).
 	 * @returns {boolean|null} Whether it does, or null.
 	 * @public
 	 * @example
@@ -762,24 +768,19 @@ export class Loader extends ComponentBase {
 	 */
 	inLoadFlow() {
 		const live = this.#liveFlows();
-		if (live !== null) {
-			// No flow is carried across an `await` (a browser): the mark read would be the last flow entered's.
+		if (live !== null && live.hasPromiseHooks === true) {
+			// No flow is carried across an `await` now: the mark read would be the last flow entered's.
 			if (live.carriesAwaits !== true) return null;
 			const load = live.markOf(this.slothlet.instanceID, LOAD_FLOW_MARK);
 			if (load !== undefined && SetMethods.has(this.#loadingFiles, load)) return true;
-			// A load that runs bare (see loadModule) leaves the flows of its code untold. In Node one runs bare only when it
-			// started while its instance had no flow in the manager: code called a node of the instance's tree after a
-			// restart tore the instance's context down and before its rebuild set it up again. That window opens and closes
-			// inside the restart's own awaits, which nothing a test drives can hold open, so it is not reproduced in the
-			// suite.
-			for (const entry of setValues(this.#loadingFiles)) {
-				/* v8 ignore if */
-				if (entry.flowless === true) return null;
-			}
+			// A load that runs bare (see loadModule) leaves the flows of its code untold. With promise hooks one runs bare
+			// only when it started while its instance had no flow in the manager: code called a node of the instance's tree
+			// after a restart tore the instance's context down and before its rebuild set it up again.
+			for (const entry of setValues(this.#loadingFiles)) if (entry.flowless === true) return null;
 			return false;
 		}
-		// No load of an async-runtime instance has made the storage yet (see asyncLoadFlows), or the platform has none:
-		// this is only asked while a load runs, so a load of this loader's that runs on the async runtime made it already.
+		// No load has made the storage yet (see asyncLoadFlows), or the platform has none (a browser): this is only asked
+		// while a load runs, so a load of this loader's that runs in one of LOAD_FLOWS made it already.
 		if (LOAD_FLOWS === null) return null;
 		const load = Reflect.apply(LOAD_FLOWS.getStore, LOAD_FLOWS.storage, []);
 		return load !== undefined && SetMethods.has(this.#loadingFiles, load);

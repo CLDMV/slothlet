@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:08:03-08:00 (1797743283)
+ *	@Last modified time: 2026-12-19T21:43:12-08:00 (1797745392)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,7 @@
  * Fixture `api_test_load_flow_run_browser`: `secret.get()` returns "S"; `q/w.mjs`'s top level waits at a gate the test
  * holds, then calls `secret.get` through a host function 1100 frames deep and logs the answer. The browser carries no
  * flow across an `await`, so nothing tells the file's code apart from the run's when the load resumes: the call is
- * refused whatever the rules, as it is with no run open.
+ * refused whatever the rules, as it is with no run open, and so is the host's own deep call while the load waits.
  * Every step waits on a gate the test opens; no timers.
  *
  * @module tests/browser/load-flow-run.browser
@@ -91,6 +91,29 @@ describe("browser: a file's deep call after its load resumes", () => {
 			expect(held.log).toEqual([REFUSED]);
 		} finally {
 			release();
+			await api.shutdown();
+		}
+	});
+
+	// Nothing tells the host's flow from the load's either: the host's own deep call while the load waits is refused too.
+	it("refuses the host's own deep call while the load waits", async () => {
+		const { api, held, open, parked } = await boot();
+		try {
+			expect(await api.secret.get()).toBe("S");
+			const load = api.q.w.f();
+			await parked;
+			let answer;
+			try {
+				answer = await held.deep(1100);
+			} catch (error) {
+				const named = /caller '([^']*)'/.exec(String(error?.message))?.[1] ?? null;
+				answer = `${error?.code ?? String(error)}:${named}`;
+			}
+			open();
+			expect(await load).toBe(true);
+			expect(answer).toBe(REFUSED);
+			expect(held.log).toEqual([REFUSED]);
+		} finally {
 			await api.shutdown();
 		}
 	});
