@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T02:26:05-08:00 (1797589565)
+ *	@Last modified time: 2026-12-20T08:39:15-08:00 (1797784755)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2845,7 +2845,9 @@ export function WaitingLayer(Base) {
 				dropRefusedChanges(wrapper);
 				for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
-					const child = resolveWrapper(wrapper[key]);
+					// A loaded node below is a data member of the wrapper; an accessor adopted from the module is not run to see (#1469).
+					const held = Reflect.getOwnPropertyDescriptor(wrapper, key);
+					const child = held !== undefined && "value" in held ? resolveWrapper(held.value) : null;
 					if (child) child.___retireChanges(seen);
 				}
 			}
