@@ -200,6 +200,14 @@ await api.slothlet.api.remove("shop", "modA"); // → true; api.shop.a gone, api
 
 At a top-level key where two modules added at the api root placed a value and one of the values is a primitive, a `merge` keeps the value already there. The module whose value lost does not come back when the module that kept the key is removed: its value stayed off the api when the merge lost, so the key goes with the winner (when a later module's `wn` lost a `merge` to the `wn` an earlier module placed, removing the earlier module leaves `api.wn` gone, in either order of a primitive and a namespace, function, object or other primitive). Removing the module whose value lost leaves the winner's value at the key, and the winner as its owner.
 
+A module that took the key with `replace` (a forced `merge-replace` included) gives it back when it is removed: the earlier value returns, owned by its module again, whatever the two values are. A primitive comes back as itself, a namespace or an object comes back with the members it held, and a function comes back without the members of the namespace that replaced it:
+
+```javascript
+await api.slothlet.api.add("", "./w", { id: "W" }); // api.wn.wops.op() → "wops"
+await api.slothlet.api.add("", "./p", { id: "P", collision: { mode: "replace", force: true } }); // api.wn → 5
+await api.slothlet.api.remove("P"); // api.wn.wops.op() → "wops"; W owns wn again
+```
+
 A path removed whole is gone for every module that held something under it: a later `add()` at that path is then its only owner, so removing that add removes the path again rather than bringing back what the first removal took.
 
 In v3 the scoped form took its arguments the other way round (`remove(moduleID, apiPath)`); v4 puts the path first, as every other form does. A v3 call such as `remove("modA", "shop")` is now read as path `"modA"` scoped to module `"shop"`, and returns `false` when nothing matches; `npx @cldmv/slothlet-migrate audit` flags these calls.
