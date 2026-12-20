@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-20T03:33:42-08:00 (1797766422)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2294,6 +2294,88 @@ export function MaterializeLayer(Base) {
 					child.___trackLazyLoad("park");
 					child.___parkChildren(seen);
 				}
+			}
+
+			/**
+			 * Unpark the wrappers this wrapper holds as members, and theirs: the whole subtree a put-back
+			 * brought back counts again (#588). The inverse walk of {@link UnifiedWrapper.___parkChildren}.
+			 * @param {Set<object>} [seen] - Wrappers already visited.
+			 * @returns {void}
+			 * @private
+			 *
+			 * @example
+			 * wrapper.___unparkChildren();
+			 */
+			___unparkChildren(seen = setFrom([this])) {
+				for (let ofIndex = 0, ofList = Objects.keys(this); ofIndex < ofList.length; ofIndex++) {
+					const key = ofList[ofIndex];
+					const descriptor = Objects.getOwnPropertyDescriptor(this, key);
+					const child = descriptor && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+					if (!child || SetMethods.has(seen, child)) continue;
+					SetMethods.add(seen, child);
+					child.____slothletInternal.offTree = false;
+					child.___trackLazyLoad("unpark");
+					child.___unparkChildren(seen);
+				}
+			}
+
+			/**
+			 * Take this node off the api tree without wiping it (#1790): a delete by code leaves the node
+			 * whole, so a reference held to it keeps answering as the object does, and a put-back reads it
+			 * as it did — as a put-back at the root already reads, the root's delete taking the member off
+			 * without touching the node it held. What the take-off does change: the node's permission
+			 * standing goes with it (#1236), a node off the tree has none while the permission system is
+			 * on, and its unloaded wrappers stop counting toward the materialization total while nothing
+			 * on the api can reach them (#588). A put-back restores both (see
+			 * {@link UnifiedWrapper.___putBackOnTree}).
+			 * @returns {void}
+			 * @private
+			 *
+			 * @example
+			 * childWrapperRaw.___takeOffTree();
+			 */
+			___takeOffTree() {
+				releaseLeafFileRefs(this);
+				releaseModuleObjectNodes(this);
+				this.____slothletInternal.offTree = true;
+				this.___trackLazyLoad("park");
+				this.___parkChildren();
+			}
+
+			/**
+			 * Put this node back on the api tree as a member again (#1790): the inverse of
+			 * {@link UnifiedWrapper.___takeOffTree}, run by the write that stored the node. Its parked
+			 * wrappers count again, the ones that loaded while the node was off the tree as already
+			 * loaded (#588), and its permission standing comes back with it (#1236): while the permission
+			 * system is on, every node of it is indexed at its file again, as the build indexed it.
+			 * @returns {void}
+			 * @private
+			 *
+			 * @example
+			 * storedRaw.___putBackOnTree();
+			 */
+			___putBackOnTree() {
+				const internal = this.____slothletInternal;
+				// A node taken off for good (a removed module's, a reload's replaced one) stands for nothing:
+				// nothing of it is restored, and it is indexed nowhere.
+				if (internal.offTree !== true || internal.invalid === true) return;
+				internal.offTree = false;
+				this.___trackLazyLoad("unpark");
+				this.___unparkChildren();
+				if (!permissionsOn(this)) return;
+				const seen = setFrom([this]);
+				const walk = (wrapper) => {
+					registerLeafFile(wrapper);
+					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+						const child = descriptor && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+						if (!child || SetMethods.has(seen, child)) continue;
+						SetMethods.add(seen, child);
+						walk(child);
+					}
+				};
+				walk(this);
 			}
 
 			/**

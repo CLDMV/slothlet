@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-20T03:33:42-08:00 (1797766422)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4982,6 +4982,11 @@ export function TrapsLayer(Base) {
 							});
 						landed();
 						if (runTreeNode) markRunTreeHeld(wrapper, prop);
+						// A node the write stores back stands again as a member (#1790): one a delete took off the
+						// tree and the code held since counts again and carries its permission standing with it
+						// (#588, #1236). A node that never left the tree answers nothing to restore.
+						const storedRaw = inBuild ? null : resolveWrapper(stored);
+						if (storedRaw !== null && storedRaw !== wrapper) storedRaw.___putBackOnTree();
 						// Remember a genuine user assignment by key, so adopting a (re)materialized impl never mistakes
 						// it for a stale module child and clears it (#543). Build-time scaffolding is not recorded.
 						if (!inBuild) {
@@ -5096,6 +5101,9 @@ export function TrapsLayer(Base) {
 						"___resetLazy",
 						"___materialize",
 						"___invalidate",
+						"___takeOffTree",
+						"___putBackOnTree",
+						"___unparkChildren",
 						"___getState",
 						"____state",
 						// Read-only internal props
@@ -5274,9 +5282,18 @@ export function TrapsLayer(Base) {
 						const childWrapperRaw = resolveWrapper(childWrapper);
 						// An array's element wrapper is only a cache of the element (#602): an array method deleting
 						// an index (`pop`, `shift`, `splice`) may have moved that element to another index, so the
-						// cache is dropped without invalidating the element's wrapper.
+						// cache is dropped without taking the element's wrapper off the tree.
 						if (childWrapperRaw && !(Arrays.isArray(wrapper.____slothletInternal.impl) && isPosition(prop))) {
-							childWrapperRaw.___invalidate();
+							// A delete by code takes the child off the tree without wiping it (#1790): the node stays
+							// whole, so a reference held to it keeps answering as the object does and a put-back
+							// reads it as it did, as a put-back at the root already reads. Its permission standing
+							// goes with the take-off (#1236), and its unloaded wrappers stop counting toward the
+							// materialization total while nothing on the api can reach them (#588).
+							// The framework's own removals (a mount taken off the node, api.remove()'s paths) keep
+							// retiring the member: the node is gone for good, and the refusals of the changes
+							// queued on it go with it (#653).
+							if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) childWrapperRaw.___invalidate();
+							else childWrapperRaw.___takeOffTree();
 						}
 						const descriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
 						// Wrapper-owned props are always configurable; non-configurable descriptor branch is never reached.
