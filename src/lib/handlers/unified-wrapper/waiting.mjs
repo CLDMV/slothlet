@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T22:33:43-08:00 (1797230023)
+ *	@Last modified time: 2026-12-19T10:59:31-08:00 (1797706771)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,7 @@ import {
 	isCallPromise,
 	joinClass,
 	joinedRejects,
+	ownAwaitable,
 	ownBoxed,
 	ownReaction,
 	ownThen,
@@ -180,6 +181,16 @@ const PENDING_CHANGES = new WeakMap();
 const PENDING_CALLS = new WeakMap();
 
 /**
+ * The windows a work's walk on an instance has open while it runs (#1705): a walk that reads the tree — an
+ * `api.add`'s walk to the mount it places — runs the code of the members it reads through, and that code's outbound
+ * calls queue behind their targets' materialization here, where eager's inline run of the same call would settle
+ * with the walk. Each window is a stack entry, so a walk nested in another's collects into its own.
+ * @type {WeakMap<object, Array<Array<{queued: Promise<*>}>>>}
+ * @private
+ */
+const WALK_CALLS = new WeakMap();
+
+/**
  * A load a caller waits on settles with the instance's shutdown instead of hanging past a teardown that will never
  * finish it (#1132): the wait is registered with the instance, and the shutdown rejects the waits still registered
  * (a restart keeps them, since the load they wait for carries to the new copy). The registration is dropped once the
@@ -320,6 +331,65 @@ function takeRefusalAt(slothlet, path) {
  */
 function takeRefusedChange(wrapper, chain) {
 	return takeRefusalAt(wrapper.____slothlet, standInPath(wrapper, chain));
+}
+
+/**
+ * Open a walk's window on an instance (#1705): the calls the walk queues behind their targets' loads while it runs
+ * are collected into it, for the work that opened the window to settle before it does, the way eager's inline run of
+ * the same calls settles with it. Windows nest: a walk a walk's own work runs — an add of several folders — collects
+ * into the innermost one, and each closes its own.
+ * @param {object} slothlet - The instance the walk runs on.
+ * @returns {Array<{queued: Promise<*>}>} The window opened, the token its close takes.
+ * @private
+ *
+ * @example
+ * const walk = beginWalkCalls(slothlet);
+ * try {
+ * 	...the walk's reads, which run module code...
+ * } finally {
+ * 	await endWalkCalls(slothlet, walk);
+ * }
+ */
+function beginWalkCalls(slothlet) {
+	let windows = WeakMapMethods.get(WALK_CALLS, slothlet);
+	if (windows === undefined) {
+		windows = [];
+		WeakMapMethods.set(WALK_CALLS, slothlet, windows);
+	}
+	const window = [];
+	listPush(windows, window);
+	return window;
+}
+
+/**
+ * Close a walk's window and settle the calls it collected, oldest first (#1705). Each call is awaited to its own
+ * settlement: a refusal of one is the window's answer, the way eager's inline run of the same call throws into the
+ * walk, and every one of them is reacted to from the moment it was queued, so none of their settlements reports
+ * unhandled whatever the work that opened the window decides. A window already closed — by the same work, on a path
+ * that settled its calls before its close — takes nothing: the close is idempotent, so the work's error path and its
+ * finally can both hold one.
+ * @param {object} slothlet - The instance the walk ran on.
+ * @param {Array<{queued: Promise<*>}>} window - The window {@link beginWalkCalls} answered.
+ * @returns {Promise<*>} The first refusal the window's calls settled with, or undefined when they all answered.
+ * @private
+ */
+async function endWalkCalls(slothlet, window) {
+	if (window === undefined) return undefined;
+	const windows = WeakMapMethods.get(WALK_CALLS, slothlet);
+	if (windows === undefined) return undefined;
+	const index = ArrayMethods.indexOf(windows, window);
+	if (index === -1) return undefined;
+	listSplice(windows, index, 1);
+	if (windows.length === 0) WeakMapMethods.delete(WALK_CALLS, slothlet);
+	let refusal;
+	for (let ofIndex = 0, ofList = window; ofIndex < ofList.length; ofIndex++) {
+		try {
+			await ownAwaitable(ofList[ofIndex].queued, ofList[ofIndex].outer);
+		} catch (error) {
+			refusal = refusal ?? error;
+		}
+	}
+	return refusal;
 }
 
 /**
@@ -733,7 +803,9 @@ export function WaitingLayer(Base) {
 					checkedStandIn,
 					RESTART_FORWARD_TRAPS,
 					setResyncStaleTargets,
-					takeRefusedChange
+					takeRefusedChange,
+					beginWalkCalls,
+					endWalkCalls
 				});
 				Base.define("stand", { inPath: standInPath, inNode: standInNode, inMember: standInMember });
 				Base.linkLayer(this, (methods, registered) => {
@@ -1912,6 +1984,7 @@ export function WaitingLayer(Base) {
 						// call made before it (#1132). One made from inside another's application runs within it and waits for
 						// none, or the two would wait on each other.
 						let ___entry = null;
+						let ___walked = null;
 						if (wrapper.____slothletInternal.mode === "lazy" && !wrapper.____slothletInternal.state.materialized) {
 							let ___calls = WeakMapMethods.get(PENDING_CALLS, wrapper.____slothlet);
 							if (___calls === undefined) {
@@ -1946,6 +2019,13 @@ export function WaitingLayer(Base) {
 							// A call made inside another's application settles before the one it is within does, so the tail stays
 							// the outermost call's: waiting for it waits for every call made before it as well.
 							if (___calls.depth === 0) ___calls.tail = ___entry;
+							// A walk with a window open collects the call (#1705): the walk's read that ran the code making it
+							// queues it here, and the work holding the window learns its settlement before it settles.
+							const ___windows = WeakMapMethods.get(WALK_CALLS, wrapper.____slothlet);
+							if (___windows !== undefined && ___windows.length > 0) {
+								___walked = ___windows[___windows.length - 1];
+								listPush(___walked, ___entry);
+							}
 						}
 						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke, ___entry);
 						if (___entry !== null) {
@@ -2002,6 +2082,16 @@ export function WaitingLayer(Base) {
 								});
 							});
 							joinClass(___cell.outer, ___queued);
+							// The promise the call settles with, and the application's own it joins, for a walk's
+							// window to await (#1705).
+							___entry.queued = ___queued;
+							___entry.outer = ___cell.outer;
+							// A call a walk's window collected is reacted to from the moment it is queued (#1705): its
+							// settlement is the work holding the window's to learn, and a walk that ends before the
+							// settlement lands — an add that refused for its own reason first — must not leave it
+							// reporting unhandled. The reaction keeps the promise quiet, and changes nothing of what
+							// a caller awaiting it reads.
+							if (___walked !== null) ownThen(___queued, undefined, () => {});
 							// The views the call went through map their value onto the settlement itself (#1254): they find the
 							// cell by the promise, claim by the reader the view call recorded, and compose in the order they
 							// claimed, the same values eager hands the reader.

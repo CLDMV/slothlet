@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:06:14-08:00 (1797703574)
+ *	@Last modified time: 2026-12-19T10:59:23-08:00 (1797706763)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,6 +46,8 @@ import {
 	isWrapperAnsweredName,
 	isLazyStandIn,
 	isFrameworkReservedKey,
+	beginWalkCalls,
+	endWalkCalls,
 	internals as unifiedWrapperInternals
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
@@ -4072,14 +4074,29 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
+		// The walk of the add reads the tree it mounts into, and a read that runs module code — the code of a member
+		// whose value is the module's own Proxy (#597) — runs that module's outbound calls with it. Eager runs such a
+		// call inline, so a rule refusing it throws out of the read and refuses the add. Lazy queues the call behind the
+		// target's materialization, and the add would finish first, the refusal landing on a promise nothing awaits
+		// (#1705). The window below keeps the calls the walk queues, and the add settles them before it settles: a
+		// refusal of one refuses the add, as eager's throw does, and none of their settlements reports afterwards.
+		const walk = beginWalkCalls(this.slothlet);
+		let outcome;
 		try {
 			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+			const result = await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+			const refusal = await endWalkCalls(this.slothlet, walk);
+			outcome = refusal === undefined ? { result } : { refusal };
 		} finally {
+			// Whatever left the window open — a throw of the body's own, or a refusal found above — closes it here: the
+			// add is already refused, and nothing of its walk's calls reports afterwards (#1705).
+			await endWalkCalls(this.slothlet, walk);
 			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
 			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
 			this.slothlet?._bumpFrontEpoch();
 		}
+		if (outcome.refusal !== undefined) throw outcome.refusal;
+		return outcome.result;
 	}
 
 	/**
