@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:28:56-08:00 (1797740936)
+ *	@Last modified time: 2026-12-19T21:07:27-08:00 (1797743247)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,6 +31,9 @@
  * come from the `get` trap on every read, keys in the order `ownKeys` lists them, and a description from
  * `getOwnPropertyDescriptor`. Under rules that deny something else, and under rules that deny the module only a path below
  * the node. Eager and lazy; async and live; hooks on and off.
+ *
+ * Under rules that deny the module the read of `o` and the call of `f`, the read beneath `o` and every call of `f` are
+ * refused wherever it reads them, `v` is read, and `o` is left out of the listing.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { resolve } from "node:path";
@@ -130,5 +133,48 @@ describe.each(CONFIGS)(
 				expect(await PLACES[where](api, name, read)).toEqual(twin(name, read));
 			});
 		});
+	}
+);
+
+describe.each(CONFIGS)(
+	"a module's own Proxy read by a module its rules refuse members of ($mode, $runtime, hooks $hooks)",
+	({ mode, runtime, hooks }) => {
+		let api;
+		beforeAll(async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				hook: { enabled: hooks },
+				permissions: {
+					mode: "on",
+					policy: "allow",
+					rules: Object.keys(NODES).flatMap((name) => [
+						deny(`${name}.o`),
+						deny(`${name}.o.**`),
+						deny(`${name}.f:call`),
+						deny(`${name}.f.**:call`)
+					])
+				}
+			});
+		});
+		afterAll(async () => {
+			await api?.shutdown().catch(() => {});
+		});
+
+		const cases = Object.keys(NODES).flatMap((name) => Object.keys(PLACES).map((where) => [name, where]));
+
+		it.each(cases)(
+			"%s read %s: the read of o and the call of f are refused, v is read, and o is left out of the listing",
+			async (name, where) => {
+				expect(await PLACES[where](api, name, "deep")).toBe("error:PERMISSION_DENIED");
+				expect(await PLACES[where](api, name, "call")).toBe("error:PERMISSION_DENIED");
+				// A class instance's method is not its own, so a spread copy lacks it, as the twin's does.
+				expect(await PLACES[where](api, name, "spread call")).toBe(name === "pk" ? twin(name, "spread call") : "error:PERMISSION_DENIED");
+				expect(await PLACES[where](api, name, "v")).toBe(twin(name, "v"));
+				expect(await PLACES[where](api, name, "keys")).toEqual(twin(name, "keys").filter((key) => key !== "o"));
+			}
+		);
 	}
 );
