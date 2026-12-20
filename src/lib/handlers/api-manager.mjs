@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:02:15-08:00 (1797764535)
+ *	@Last modified time: 2026-12-20T08:48:03-08:00 (1797785283)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7249,11 +7249,7 @@ export class ApiManager extends ComponentBase {
 				snap === null ? resolveWrapper(value).____slothletInternal.impl : objectAtStart(resolveWrapper(value), versionOf, origins);
 			const node = atRoot && typeof key === "string" ? this.assignedNode(key, raw, { own: false }) : null;
 			carryMember(target, key, held, node ?? raw, path);
-			try {
-				frameworkWrite(target, () => this.noteCarried(target, key, raw, origins));
-			} catch {
-				// A member the copy cannot read is not recorded.
-			}
+			frameworkWrite(target, () => this.noteCarried(target, key, raw, origins));
 		};
 		const isTreeNode = (value) => {
 			if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
@@ -7560,7 +7556,14 @@ export class ApiManager extends ComponentBase {
 			const key = entry.prop;
 			const before = runtimeMemberState(parent, key);
 			const had = noted(parent, key);
-			let value;
+			const ownChange = own !== null && WeakSetMethods.has(own, entry);
+			let value = entry.op === "set" ? carried(entry.value) : undefined;
+			const held =
+				entry.op === "set"
+					? frameworkWrite(parent, () => this.carriedNode(parent, key, value, entry.parts.length === 0, ownChange))
+					: undefined;
+			// A change below the run's own object reached the object when it was made.
+			const writes = held !== CARRIED_ALREADY;
 			try {
 				frameworkWrite(parent, () => {
 					if (entry.op === "delete") {
@@ -7573,17 +7576,12 @@ export class ApiManager extends ComponentBase {
 						Reflect.defineProperty(parent, key, descriptor);
 						return;
 					}
-					value = carried(entry.value);
-					const ownChange = own !== null && WeakSetMethods.has(own, entry);
-					const held = this.carriedNode(parent, key, value, entry.parts.length === 0, ownChange);
-					// A change below the run's own object reached the object when it was made.
-					if (held === CARRIED_ALREADY) return;
-					parent[key] = held;
-					this.noteCarried(parent, key, value);
+					if (writes) parent[key] = held;
 				});
 			} catch {
 				continue;
 			}
+			if (entry.op === "set" && writes) frameworkWrite(parent, () => this.noteCarried(parent, key, value));
 			note(parent, key, had, runtimeMemberChanged(before, runtimeMemberState(parent, key)));
 			if (entry.created && typeof key === "string") this.recordCreated(mapList(parts, String), entry.created, value);
 		}
@@ -7642,8 +7640,10 @@ export class ApiManager extends ComponentBase {
 		if (prototype !== Objects.prototype && prototype !== null && !Arrays.isArray(value)) return;
 		let node;
 		try {
-			node = Reflect.get(parent, key);
+			node = readApiMember(parent, key);
 		} catch {
+			// The member may be one of a node fronting the app's own Proxy, whose `get` trap this read runs and which may
+			// throw: the app then answers no node to record.
 			return;
 		}
 		const wrapper = node !== null && (typeof node === "object" || typeof node === "function") ? resolveWrapper(node) : null;

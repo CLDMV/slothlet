@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T03:02:17-08:00 (1797764537)
+ *	@Last modified time: 2026-12-20T08:48:04-08:00 (1797785284)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3048,8 +3048,7 @@ function asFrameworkOp(slothlet, operation) {
 		done();
 		throw error;
 	}
-	// Every operation counted here is async: it settles once.
-	/* v8 ignore next 4 */
+	// A read settles at once (see pendingMember); every other operation counted here is async and settles once.
 	if (result === null || typeof result !== "object" || typeof result.then !== "function") {
 		done();
 		return result;
@@ -3511,6 +3510,23 @@ function runTreeShares(wrapper) {
 }
 
 /**
+ * Read the member an object was written to, which makes its node.
+ * @param {object} slothlet - The instance.
+ * @param {{wrapper: object, prop: string|symbol}} place - The node written and the member (see {@link RUN_TREE_PENDING}).
+ * @returns {*} The node's proxy, or undefined when the module running now may not read the member.
+ * @private
+ */
+function pendingMember(slothlet, place) {
+	try {
+		return asFrameworkOp(slothlet, () => Reflect.get(place.wrapper.____slothletInternal.proxy, place.prop));
+	} catch (error) {
+		// A read rule can refuse the member to the module running now: to it the object is one it never stored there.
+		if (error?.code === "PERMISSION_DENIED") return undefined;
+		throw error;
+	}
+}
+
+/**
  * The node each tree a run owns holds for an object stored in it, by the tree's root and then by the object: the object
  * stored again in the tree is that node, as plain JS keeps one object wherever it is stored.
  * @type {WeakMap<object, WeakMap<object, object>>}
@@ -3557,9 +3573,7 @@ function runTreeValueNode(slothlet, value) {
 		if (kept === undefined || !("value" in kept) || kept.value !== value) return undefined;
 		SetMethods.add(RUN_TREE_RESOLVING, value);
 		try {
-			asFrameworkOp(slothlet, () => Reflect.get(place.wrapper.____slothletInternal.proxy, place.prop));
-		} catch {
-			return undefined;
+			pendingMember(slothlet, place);
 		} finally {
 			SetMethods.delete(RUN_TREE_RESOLVING, value);
 		}
@@ -3594,12 +3608,8 @@ function instanceValueNode(slothlet, value) {
 	// An object written onto one assigned before, whose node is made as a read makes it.
 	const place = WeakMapMethods.get(RUN_TREE_PENDING, value);
 	if (place === undefined || place.wrapper.____slothlet !== slothlet || inRunTree(place.wrapper)) return undefined;
-	try {
-		const node = asFrameworkOp(slothlet, () => Reflect.get(place.wrapper.____slothletInternal.proxy, place.prop));
-		return instanceHolds(slothlet, node, value) ? node : undefined;
-	} catch {
-		return undefined;
-	}
+	const node = pendingMember(slothlet, place);
+	return instanceHolds(slothlet, node, value) ? node : undefined;
 }
 
 /**
@@ -3614,14 +3624,12 @@ function instanceHolds(slothlet, node, value) {
 	const wrapper = node !== null && typeof node === "object" ? resolveWrapper(node) : null;
 	const path = wrapper === null ? null : wrapper.____slothletInternal.apiPath;
 	if (wrapper === null || wrapper.____slothletInternal.impl !== value || typeof path !== "string" || path === "") return false;
-	let held = slothlet.boundApi;
+	// Read off the nodes' own records, by descriptors: no getter or trap of the app's runs, and no rule is asked.
+	let held = slothlet.api;
 	const segments = splitText(path, ".");
-	try {
-		asFrameworkOp(slothlet, () => {
-			for (let index = 0; index < segments.length && held !== null && held !== undefined; index++) held = held[segments[index]];
-		});
-	} catch {
-		return false;
+	for (let index = 0; index < segments.length; index++) {
+		if (held === null || (typeof held !== "object" && typeof held !== "function")) return false;
+		held = Reflect.getOwnPropertyDescriptor(resolveWrapper(held) ?? held, segments[index])?.value;
 	}
 	return held !== null && typeof held === "object" && resolveWrapper(held) === wrapper;
 }
