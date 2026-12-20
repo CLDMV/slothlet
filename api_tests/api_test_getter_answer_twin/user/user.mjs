@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:52:02-08:00 (1797738722)
+ *	@Last modified time: 2026-12-19T23:06:39-08:00 (1797750399)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -111,13 +111,34 @@ export const identities = () => {
  */
 export const heapGrowth = (key, count) => {
 	let seen;
-	for (let index = 0; index < 1000; index++) seen = self.ns[key].s;
+	for (let index = 0; index < 100; index++) seen = self.ns[key].s;
 	collect();
 	const before = process.memoryUsage().heapUsed;
 	for (let index = 0; index < count; index++) seen = self.ns[key].s;
 	collect();
 	const after = process.memoryUsage().heapUsed;
 	return seen === "value" ? after - before : Number.NaN;
+};
+
+/**
+ * How much the heap holds after keeping a number of the fresh getter's answers, against before them, all in one turn: what
+ * a node made for each answer costs while something holds it, the yardstick the memory rows measure growth against.
+ * @param {number} count - How many answers.
+ * @returns {number} The growth, in bytes.
+ */
+export const heldGrowth = (count) => {
+	for (let index = 0; index < 100; index++) void self.ns.fresh.s;
+	collect();
+	const before = process.memoryUsage().heapUsed;
+	const kept = [];
+	for (let index = 0; index < count; index++) {
+		const answer = self.ns.fresh;
+		void answer.s;
+		kept.push(answer);
+	}
+	collect();
+	const after = process.memoryUsage().heapUsed;
+	return kept.length === count ? after - before : Number.NaN;
 };
 
 /**
@@ -164,3 +185,18 @@ export const swingToPrimitive = () => {
  * @returns {{value?: *, error?: string}} The outcome.
  */
 export const readKept = () => attempt(() => state.held.s);
+
+/**
+ * Call the function a twin holds in three ways: handed out by `ns` as it is and called, handed out and passed back to
+ * `ns` to call, and called through the api.
+ * @param {string} key - The twin: "d" for the data member `dh`, "n" for the getter `nh`.
+ * @returns {Record<string, {value?: *, error?: string}>} What each answered.
+ */
+export const callTwinFunction = (key) => {
+	const twin = self.ns[`${key}h`];
+	return {
+		raw: attempt(() => self.ns.handRaw(key)()),
+		callback: attempt(() => self.ns.invoke(self.ns.handRaw(key))),
+		api: attempt(() => twin.fn())
+	};
+};

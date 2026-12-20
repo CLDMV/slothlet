@@ -2132,9 +2132,6 @@ const LAST_REGISTERED_IMPL = new WeakMap();
  * @private
  */
 function registerLeafFunction(wrapper, impl) {
-	// A node standing for what a getter answered is not its function's node (see answerNode in values): a getter that
-	// answers a new function on each read would otherwise hold a record for every one of them.
-	if (wrapper.____slothletInternal?.unindexed === true) return;
 	// The records the wrapper holds under the impl it registered before go as it registers under another (#1041):
 	// the impl it replaced is a function Node's ESM loader keeps for as long as the process runs, so an entry left
 	// under it — the WeakRef and the table slot it takes — would stay for the instance's whole life. The wrapper

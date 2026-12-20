@@ -3825,7 +3825,6 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			accessorGetterOf(inner, prop) !== null
 		)
 			answered = answerNode(inner, prop, madeOriginal(resolved)) ?? resolved;
-
 		// The node's `toJSON` serializes as the module that kept the node, through this view, wherever it is called.
 		const serialize = typeof resolved === "function" ? WeakMapMethods.get(SERIALIZERS, resolved) : undefined;
 		// It also serializes for whoever serializes it, as each read through the view is gated for both.
