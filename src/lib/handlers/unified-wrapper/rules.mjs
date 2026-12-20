@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:06:41-08:00 (1797750401)
+ *	@Last modified time: 2026-12-20T01:31:20-08:00 (1797759080)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -134,6 +134,8 @@ let trustedRootOwn,
 	capturedViewShadows,
 	capturedView,
 	isRestartStale,
+	ownObjectSite,
+	ownObjectNode,
 	isArrayIndex,
 	SlothletTypeError,
 	RESTART_FORWARD_TRAPS,
@@ -2427,6 +2429,26 @@ function receiverIsForeign(wrapper, receiver) {
 }
 
 /**
+ * The node standing in the reader's tree for the object a node holds of its own (see `ownObjectSite` in values): the node
+ * above it as the reader's tree holds it — found as that node is found, by its own object when it stands for one too —
+ * then the node standing at the member for the object. A run's view of a key it borrows reads through the instance's own
+ * node, which is then the node above. No getter runs (#1469).
+ * @param {{parent: object, prop: string, raw: object|Function}} site - Where the node stands.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {object|null} The node, or null when none stands for the object.
+ * @private
+ */
+function ownObjectTarget(site, wrapper) {
+	const parent = site.parent;
+	const above = isRestartStale(parent) ? parent.___resolveRestartTarget() : parent.____slothletInternal.proxy;
+	const reading = registeredWrapper(above) ?? parent;
+	// The reader's tree holds the very node above it (a key a run borrows reads the instance's own node): the node standing
+	// for the object there is this one.
+	if (reading === parent) return wrapper.____slothletInternal.proxy;
+	return ownObjectNode(reading, site.prop, site.raw);
+}
+
+/**
  * Wrap a proxy handler so that, once restart() has replaced the wrapper's tree, every trap the
  * handler defines forwards to the live node at the wrapper's path instead (#504). Until then the
  * original traps run unchanged; the check is one epoch comparison per trap.
@@ -2756,6 +2778,8 @@ export function RulesLayer(Base) {
 					isModuleProxy = methods.is.moduleProxy;
 					isModuleStandIn = methods.is.moduleStandIn;
 					isRestartStale = methods.is.restartStale;
+					ownObjectSite = methods.values.ownObjectSite;
+					ownObjectNode = methods.values.ownObjectNode;
 					isSharedValue = methods.is.sharedValue;
 					isSlothletValue = methods.is.slothletValue;
 					isTerminalData = methods.is.terminalData;
@@ -3305,8 +3329,17 @@ export function RulesLayer(Base) {
 				const slothlet = wrapper.____slothlet;
 				let node = slothlet.api;
 				let from = 0;
-				// The reader's tree at a key a run borrows (#936) is the run's view of it.
-				if (slothlet._borrowers !== 0 && segments.length !== 0) {
+				// A node standing for its own object — one made for what a getter answered, one below it, or a data member's node
+				// whose object the module has since replaced in its export — is found in the reader's tree by that object, as
+				// plain JavaScript reads the object a reference holds (#1469): its path there may hold another object, or reach
+				// it only by running the getter again. The node above it is found as the reader's tree holds it, and the node
+				// standing there for the object is looked up, never answered by the getter.
+				const site = ownObjectSite(wrapper);
+				const ownNode = site === null ? null : ownObjectTarget(site, wrapper);
+				if (ownNode !== null) {
+					node = ownNode;
+					from = segments.length - propChain.length;
+				} else if (slothlet._borrowers !== 0 && segments.length !== 0) {
 					const started = treeBorrow.start(slothlet, segments[0]);
 					if (started !== undefined) {
 						node = started;

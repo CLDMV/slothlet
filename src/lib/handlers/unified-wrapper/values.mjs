@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:06:43-08:00 (1797750403)
+ *	@Last modified time: 2026-12-20T01:31:21-08:00 (1797759081)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1389,6 +1389,22 @@ function accessorGetterOf(wrapper, prop) {
  * answerNode(nsWrapper, "n", held); // a node at ns.n over held, as nsWrapper's child at ns.d is over its object
  */
 function answerNode(wrapper, prop, raw) {
+	const node = heldAnswerNode(wrapper, prop, raw);
+	if (node !== null) noteAnswerNode(wrapper, prop, node);
+	return node;
+}
+
+/**
+ * The node standing for an object or function at a member of a node (see {@link answerNode}), made once per node, member
+ * and object, without recording it as what the member answers now: a node kept from before the member moved on to
+ * another object finds the node standing for its own object here (see {@link ownObjectNode}).
+ * @param {object} wrapper - The wrapper of the node the member belongs to.
+ * @param {string} prop - The member.
+ * @param {object|Function} raw - The object or function.
+ * @returns {object|null} The node, or null for a value no node stands for.
+ * @private
+ */
+function heldAnswerNode(wrapper, prop, raw) {
 	let byMember = WeakMapMethods.get(ANSWER_NODES, wrapper);
 	if (byMember === undefined) {
 		byMember = new Map();
@@ -1416,11 +1432,75 @@ function answerNode(wrapper, prop, raw) {
 			slothlet.____unindexedBuild -= 1;
 		}
 		if (node === undefined || node === null || resolveWrapper(node) === null) node = null;
-		else adoptAnswerMembers(resolveWrapper(node), raw);
+		else {
+			const held = resolveWrapper(node);
+			// The member it stands at, for a read made through it once the member holds another object (see ownObjectSite).
+			held.____slothletInternal.answerOf = prop;
+			adoptAnswerMembers(held, raw);
+		}
 		WeakMapMethods.set(byValue, raw, node);
 	}
-	if (node !== null) noteAnswerNode(wrapper, prop, node);
 	return node;
+}
+
+/**
+ * Where a node stands for its own object, when a read made through it in a tree other than its own must find that object
+ * rather than whatever the node's path holds there (#1469): a node made for what a getter answered, any node below one,
+ * and a data member's node whose object the module has since replaced in its export. Plain JavaScript reads the object a
+ * reference holds, whatever the property it was read from holds now. Decided from descriptions alone: no getter runs.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {{parent: object, prop: string, raw: object|Function}|null} The node above it, the member it stands at and
+ *   its object, or null for a node that answers for its path (one a reload re-pointed, one removed, an element that
+ *   follows its position, one whose object its path still holds).
+ * @private
+ */
+function ownObjectSite(wrapper) {
+	const internal = wrapper.____slothletInternal;
+	if (internal.repointed === true || internal.invalid === true || internal.removed === true || internal.followsPosition === true)
+		return null;
+	const raw = internal.sourceValue !== undefined ? internal.sourceValue : internal.impl;
+	if (raw === null || (typeof raw !== "object" && typeof raw !== "function")) return null;
+	const path = internal.apiPath;
+	if (typeof path !== "string" || !StringMethods.includes(path, ".")) return null;
+	const segments = splitText(path, ".");
+	const prop = segments[segments.length - 1];
+	if (internal.unindexed === true) {
+		const parent = internal.parentNode;
+		return parent === undefined || parent === null ? null : { parent, prop, raw };
+	}
+	// A data member's node: its object is still what the module's object holds at the member, or it is no longer.
+	const parent = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segments, 0, -1), "."));
+	if (parent === null || parent === wrapper) return null;
+	const impl = parent.____slothletInternal.impl;
+	const holder =
+		moduleObjectOf(parent) ??
+		(impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && !isTerminalData(impl) ? impl : null);
+	if (holder === null) return null;
+	const held = Reflect.getOwnPropertyDescriptor(holder, prop);
+	if (held === undefined || !("value" in held) || held.value === raw) return null;
+	return { parent, prop, raw };
+}
+
+/**
+ * The node standing for an object at a member of a node, for a node kept from before the member moved on to another
+ * object (see {@link ownObjectSite}): the node the member holds when it still holds that object, or the node made for the
+ * object there (see {@link heldAnswerNode}), never recorded as what the member answers. No getter runs.
+ * @param {object} parent - The wrapper of the node the member belongs to, in the tree reading it.
+ * @param {string} prop - The member.
+ * @param {object|Function} raw - The object.
+ * @returns {object|null} The node, or null for a value no node stands for.
+ * @private
+ */
+function ownObjectNode(parent, prop, raw) {
+	const held = Reflect.getOwnPropertyDescriptor(parent, prop);
+	if (held !== undefined && "value" in held) {
+		const child = resolveWrapper(held.value);
+		if (child !== null) {
+			const childInternal = child.____slothletInternal;
+			if ((childInternal.sourceValue !== undefined ? childInternal.sourceValue : childInternal.impl) === raw) return held.value;
+		}
+	}
+	return heldAnswerNode(parent, prop, raw);
 }
 
 /**
@@ -3891,6 +3971,8 @@ export function ValuesLayer(Base) {
 					frontedDataMember,
 					dataReadOptions,
 					answerNode,
+					ownObjectSite,
+					ownObjectNode,
 					noteAnswerNode,
 					forgetAnswerNode,
 					answerNodesBelow,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:06:14-08:00 (1797703574)
+ *	@Last modified time: 2026-12-20T01:31:20-08:00 (1797759080)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -7498,6 +7498,10 @@ export class ApiManager extends ComponentBase {
 		for (let ofIndex = 0, ofList = ownKeys; ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			try {
+				// An accessor is no value set at runtime: the module's own is rebuilt from its file, and one defined at runtime is
+				// kept with the tree's other runtime definitions (#1385). Reading it would run the getter and keep what it answered.
+				const described = Reflect.getOwnPropertyDescriptor(wrapper, key);
+				if (described !== undefined && !("value" in described)) continue;
 				// Read value from wrapper
 				const val = wrapper[key];
 
@@ -7602,7 +7606,11 @@ export class ApiManager extends ComponentBase {
 			const withoutSetAside = {};
 			for (let ofIndex = 0, ofList = Objects.keys(implForReload); ofIndex < ofList.length; ofIndex++) {
 				const k = ofList[ofIndex];
-				if (!MapMethods.has(split.foreign, k) && !MapMethods.has(split.shared, k)) withoutSetAside[k] = implForReload[k];
+				if (MapMethods.has(split.foreign, k) || MapMethods.has(split.shared, k)) continue;
+				// An accessor is carried as the module holds it, never run (#1469).
+				const held = Reflect.getOwnPropertyDescriptor(implForReload, k);
+				if (!("value" in held)) Reflect.defineProperty(withoutSetAside, k, held);
+				else withoutSetAside[k] = held.value;
 			}
 			implForReload = withoutSetAside;
 		}
@@ -7617,7 +7625,10 @@ export class ApiManager extends ComponentBase {
 		if (implForReload && typeof implForReload === "object") {
 			for (let ofIndex = 0, ofList = Objects.keys(implForReload); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
-				const val = implForReload[key];
+				// A member the module holds through an accessor is no rebuilt child: it is left for the adoption, unread (#1469).
+				const held = Reflect.getOwnPropertyDescriptor(implForReload, key);
+				if (!("value" in held)) continue;
+				const val = held.value;
 				if (resolveWrapper(val) !== null) {
 					const childWrapper = resolveWrapper(val);
 					if (childWrapper.____slothletInternal.state.materialized) {
@@ -8294,20 +8305,42 @@ export class ApiManager extends ComponentBase {
 						const dupValue = implForReload[lastEndpointPart];
 						const dupWrapperForDedup = resolveWrapper(dupValue);
 						if (dupWrapperForDedup) {
-							const hoisted = {};
-							for (let ofIndex = 0, ofList = Objects.keys(implForReload); ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								if (k !== lastEndpointPart) hoisted[k] = implForReload[k];
+							// The duplicate's value as its build holds it: a module's accessor is carried as the accessor it is, never
+							// run and kept as what it answered, so the getter runs again on each read after the reload as it did
+							// before it (#1469).
+							const dupImpl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(dupWrapperForDedup);
+							const dupHasSiblings = ArrayMethods.some(Objects.keys(implForReload), (k) => k !== lastEndpointPart);
+							if (!dupHasSiblings && dupImpl !== null && typeof dupImpl === "object") {
+								// Alone at the mount, the duplicate is the whole mount, as the initial add uses it: the node rebuilt
+								// from it fronts the module's own object (#746), so what the module's code puts in its export later
+								// is what the node answers.
+								implForReload = dupImpl;
+							} else {
+								const hoisted = {};
+								for (let ofIndex = 0, ofList = Objects.keys(implForReload); ofIndex < ofList.length; ofIndex++) {
+									const k = ofList[ofIndex];
+									if (k !== lastEndpointPart) hoisted[k] = implForReload[k];
+								}
+								for (
+									let ofIndex = 0, ofList = filterList(Objects.keys(dupWrapperForDedup), (k) => !isFrameworkReservedKey(k));
+									ofIndex < ofList.length;
+									ofIndex++
+								) {
+									const k = ofList[ofIndex];
+									const held = Reflect.getOwnPropertyDescriptor(dupWrapperForDedup, k);
+									if (held !== undefined && !("value" in held)) {
+										// An accessor is carried as the module holds it, not read.
+										const own =
+											dupImpl !== null && (typeof dupImpl === "object" || typeof dupImpl === "function")
+												? Reflect.getOwnPropertyDescriptor(dupImpl, k)
+												: undefined;
+										if (own !== undefined && !("value" in own)) Reflect.defineProperty(hoisted, k, own);
+										continue;
+									}
+									hoisted[k] = dupWrapperForDedup[k];
+								}
+								implForReload = hoisted;
 							}
-							for (
-								let ofIndex = 0, ofList = filterList(Objects.keys(dupWrapperForDedup), (k) => !isFrameworkReservedKey(k));
-								ofIndex < ofList.length;
-								ofIndex++
-							) {
-								const k = ofList[ofIndex];
-								hoisted[k] = dupWrapperForDedup[k];
-							}
-							implForReload = hoisted;
 						}
 					}
 				}

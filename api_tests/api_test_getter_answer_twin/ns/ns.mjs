@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:06:39-08:00 (1797750399)
+ *	@Last modified time: 2026-12-20T01:31:19-08:00 (1797759079)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,8 +35,24 @@ const heldH = {
 	}
 };
 
+/**
+ * A handler that counts each trap the module's Proxy runs in `state.traps`, then does what the object would do.
+ * @type {ProxyHandler<object>}
+ */
+const counting = new Proxy(
+	{},
+	{
+		get(_handler, trap) {
+			return (...args) => {
+				state.traps[trap] = (state.traps[trap] ?? 0) + 1;
+				return Reflect[trap](...args);
+			};
+		}
+	}
+);
+
 /** The default export: data members and getters side by side. */
-export default {
+const exp = {
 	d: { s: "value", inner: { t: "deep" } },
 	dp: "text",
 	dh: storedH,
@@ -77,5 +93,36 @@ export default {
 	},
 	get swing() {
 		return state.swing;
+	},
+	dswing: state.dswing,
+	/**
+	 * Put a new object in the data member `dswing`, as module code assigning its own export does.
+	 * @returns {void}
+	 */
+	moveData() {
+		exp.dswing = state.dswing = { s: "next" };
+	},
+	get nsh() {
+		return state.sharedN;
+	},
+	dsh: state.sharedD,
+	/**
+	 * Hand out the function a shared twin holds as it is, not as read through the api.
+	 * @param {string} key - The twin: "d" or "n".
+	 * @returns {Function} The function.
+	 */
+	handShared(key) {
+		return (key === "d" ? state.sharedD : state.sharedN).fn;
+	},
+	parr: new Proxy([{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }], counting),
+	darr: [{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }],
+	/**
+	 * Push an object onto the data member `darr` as it is, as module code changing its own export does.
+	 * @returns {number} The new length.
+	 */
+	pushRaw() {
+		return exp.darr.push({ a: 9 });
 	}
 };
+
+export default exp;
