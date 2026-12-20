@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T14:22:35-08:00 (1797632555)
+ *	@Last modified time: 2026-12-19T20:02:05-08:00 (1797739325)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1449,9 +1449,10 @@ export class OwnershipManager extends ComponentBase {
 		const claims = collisionMode === "replace" || collisionMode === "merge-replace";
 
 		// Register this level if path exists. A wrapper holding a primitive — a file at the top of its module exporting a
-		// string or number, which an add at the api root hands over wrapped — records the primitive, as the walk below
-		// records one a level down and as the module's load-time registration did: recording the wrapper made the
-		// primitive read as a namespace on the path's record.
+		// string or number, which both an add at the api root and the base module's own load hand over wrapped (a base
+		// top-level `bp.mjs` exporting 9 is recorded as 9) — records the primitive, as the walk below records one a level
+		// down and as the module's load-time registration did: recording the wrapper made the primitive read as a
+		// namespace on the path's record.
 		if (path) {
 			const held = resolveWrapper(api)?.____slothletInternal?.impl;
 			this.#confirm(
