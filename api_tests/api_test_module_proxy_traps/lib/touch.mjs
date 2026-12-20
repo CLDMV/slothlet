@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:33:31-08:00 (1797737611)
+ *	@Last modified time: 2026-12-20T10:55:48-08:00 (1797792948)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,6 +19,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
+import { inspect } from "node:util";
 import { note } from "./log.mjs";
 
 /**
@@ -39,8 +40,23 @@ const ROUTES = {
 	string: (node) => String(node),
 	instanceof: (node) => node instanceof Probe,
 	prototype: (node) => Object.getPrototypeOf(node),
-	extensible: (node) => Object.isExtensible(node)
+	extensible: (node) => Object.isExtensible(node),
+	remove: (node) => {
+		delete node.a;
+		return "removed";
+	},
+	assign: (node) => {
+		node.a = 2;
+		return "assigned";
+	},
+	define: (node) => {
+		Object.defineProperty(node, "a", { __proto__: null, value: 3, writable: true, enumerable: true, configurable: true });
+		return "defined";
+	},
+	inspect: (node) => inspect(node)
 };
+
+export { ROUTES };
 
 /**
  * Await the node, then touch it by the route. The record is marked (`awaited`) once the await settles, so what the route
