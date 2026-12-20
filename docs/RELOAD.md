@@ -200,13 +200,17 @@ await api.slothlet.api.remove("shop", "modA"); // → true; api.shop.a gone, api
 
 At a top-level key where two modules added at the api root placed a value and one of the values is a primitive, a `merge` keeps the value already there. The module whose value lost does not come back when the module that kept the key is removed: its value stayed off the api when the merge lost, so the key goes with the winner (when a later module's `wn` lost a `merge` to the `wn` an earlier module placed, removing the earlier module leaves `api.wn` gone, in either order of a primitive and a namespace, function, object or other primitive). Removing the module whose value lost leaves the winner's value at the key, and the winner as its owner.
 
-A module that took the key with `replace` (a forced `merge-replace` included) gives it back when it is removed: the earlier value returns, owned by its module again, whatever the two values are. A primitive comes back as itself, a namespace or an object comes back with the members it held, and a function comes back without the members of the namespace that replaced it:
+A module that took the key with `replace` (a forced add is one) gives it back when it is removed: the earlier value returns, owned by its module again, whatever the two values are. A primitive comes back as itself. Any other value comes back as the node its module placed, as that module has it: a namespace or an object with the members it held and the members written on it, before the replace and on a reference to it while it was off the api (through a reload of its module too), and a function without the members of the namespace that replaced it. A namespace a function replaced comes back with no function to call: the node stays callable and a call throws `API_PATH_NOT_CALLABLE`. Members written on the replacing module's own value leave with it:
 
 ```javascript
 await api.slothlet.api.add("", "./w", { id: "W" }); // api.wn.wops.op() → "wops"
-await api.slothlet.api.add("", "./p", { id: "P", collision: { mode: "replace", force: true } }); // api.wn → 5
-await api.slothlet.api.remove("P"); // api.wn.wops.op() → "wops"; W owns wn again
+const held = api.wn;
+held.note = 1;
+await api.slothlet.api.add("", "./p", { id: "P", collision: { force: true } }); // api.wn → 5
+await api.slothlet.api.remove("P"); // api.wn.wops.op() → "wops"; api.wn.note → 1; W owns wn again
 ```
+
+With replaces stacked at the key, removing them in any order leaves, each time, the value of the latest module still loaded: removing the one in the middle leaves the last one's value, and removing that one then puts back the first one's node. A node whose module is removed while another module's value holds the key does not come back.
 
 A path removed whole is gone for every module that held something under it: a later `add()` at that path is then its only owner, so removing that add removes the path again rather than bringing back what the first removal took.
 

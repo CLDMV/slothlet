@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:35:14-08:00 (1797744914)
+ *	@Last modified time: 2026-12-20T00:35:13-08:00 (1797755713)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -586,6 +586,29 @@ export class OwnershipManager extends ComponentBase {
 				// every value overwrite in register() and restoreEntry().
 				entry.frontsUserProxy = impl !== null && typeof impl === "object" && frontsUserProxy(impl);
 			}
+		}
+	}
+
+	/**
+	 * Point the entries at `apiPath` that record `from` by reference at `to` instead.
+	 *
+	 * @description
+	 * A module reloaded while another module's `replace` kept its node off the api records the node its reload built;
+	 * when the node it had is put back, taking what the reload built, the module's record names that node again.
+	 * @param {string} apiPath - API path of the entries.
+	 * @param {object} from - The raw wrapper the entries record now.
+	 * @param {object} to - The value to record instead.
+	 * @param {Function} resolve - Maps a recorded value to its raw wrapper (or null).
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.retargetEntries("wn", freshWrapper, node.____slothletInternal.proxy, resolveWrapper);
+	 */
+	retargetEntries(apiPath, from, to, resolve) {
+		for (let ofIndex = 0, ofList = MapMethods.get(this.pathToModule, apiPath) ?? []; ofIndex < ofList.length; ofIndex++) {
+			const entry = ofList[ofIndex];
+			if (resolve(entry.value) === from) entry.value = to;
 		}
 	}
 

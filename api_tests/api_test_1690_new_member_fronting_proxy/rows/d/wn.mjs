@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:35:14-08:00 (1797744914)
+ *	@Last modified time: 2026-12-20T00:35:13-08:00 (1797755713)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview The module's root contributor: its default function collapses onto the module's root (C23) rather than
- * landing at `wn`, so the module places nothing there and only records the key.
+ * landing at `wn`, so the module places nothing there and records nothing there.
  */
 
 /**
