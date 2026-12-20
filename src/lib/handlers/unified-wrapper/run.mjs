@@ -1203,6 +1203,22 @@ function outsideViewTrap(fn, a, b, c, d, e, f) {
 }
 treeBorrow.outside = outsideViewTrap;
 
+/**
+ * Ask something of a node without using up the pass a run's view set for the call it is making ({@link VIEW_PASS}): the
+ * pass is for the trap that makes the call, and a check made before it leaves it as it was.
+ * @param {function(): *} ask - The question.
+ * @returns {*} Its answer.
+ * @private
+ */
+treeBorrow.keepingPass = (ask) => {
+	const pass = VIEW_PASS;
+	try {
+		return ask();
+	} finally {
+		VIEW_PASS = pass;
+	}
+};
+
 // The host's `api` root read of a key the run borrows is the run's view of it.
 treeBorrow.startHost = (slothlet, key) => (hostOnInstance(slothlet, rootGate(slothlet)) ? borrowStart(slothlet, key, true) : undefined);
 
