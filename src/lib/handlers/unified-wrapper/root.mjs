@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:33:08-08:00 (1797748388)
+ *	@Last modified time: 2026-12-20T00:09:42-08:00 (1797754182)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -473,6 +473,19 @@ function rootWrittenNode(api, prop) {
 }
 
 /**
+ * The modules whose ownership entry at a member of an api root a runtime write added, while the record of who wrote the
+ * member stands (see {@link ROOT_WRITERS}).
+ * @param {object|Function} api - The api object.
+ * @param {string|symbol} prop - The member.
+ * @returns {Array<string>} Their ids, none when no record stands.
+ * @internal
+ */
+function rootWriterEntries(api, prop) {
+	const record = MapMethods.get(WeakMapMethods.get(ROOT_WRITERS, api) ?? EMPTY_WRITERS, prop);
+	return record === undefined ? [] : setToArray(record.entries);
+}
+
+/**
  * No records: what {@link ROOT_WRITERS} answers for an api object nothing was written into.
  * @type {Map<string|symbol, RootWriter>}
  * @private
@@ -594,16 +607,26 @@ function forgetReplacedRootWriters(api, replaced, since) {
  * place, so the write is no longer what the member holds, as a reload that puts its module's members into that node
  * takes the write away (see {@link forgetReplacedRootWriters}). The record of who wrote the member stays: a delete reads
  * it against the latest add that placed the key, and announces nothing for a write that add came after.
+ * A write made at the member after the add placed it, while the add had yet to record itself, is no write the add's
+ * members stand in: its entry stays, and its record names the add as the latest that had placed the key.
  * @param {object|Function} api - The api object.
  * @param {string} key - The member's key.
  * @param {string} kept - The add's module, whose own entry at the key stays.
+ * @param {object} add - The add's history record.
+ * @param {number|undefined} placed - The count of the api object's runtime changes as the add placed the key (see
+ *   {@link rootChangeStamp}), or undefined for none.
  * @returns {string|null} The module whose runtime-added entry is taken back, or null for none.
  * @internal
  */
-function takeAddedRootWriterEntry(api, key, kept) {
+function takeAddedRootWriterEntry(api, key, kept, add, placed) {
 	const record = MapMethods.get(WeakMapMethods.get(ROOT_WRITERS, api) ?? EMPTY_WRITERS, key);
-	if (record === undefined || record.module === null || record.module === kept || !SetMethods.has(record.entries, record.module))
+	if (record === undefined) return null;
+	// A change made since the add placed the key that left a record is a write: the latest made at the key.
+	if (rootChangedSince(api, key, placed)) {
+		record.add = add;
 		return null;
+	}
+	if (record.module === null || record.module === kept || !SetMethods.has(record.entries, record.module)) return null;
 	SetMethods.delete(record.entries, record.module);
 	return record.module;
 }
@@ -1552,12 +1575,11 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (#1717). A
 	// definition is reported by what the member holds after it: its value, or an accessor's getter (its setter when it has
 	// none), which is never called, whichever half the definition named.
-	// A node module code puts back at its own path where a delete left nothing is announced as a change of what the path
-	// holds, as a node put back at any path is (#1490).
+	// A member a delete left empty is created again by whatever is put there, as on a plain object: a node module code puts
+	// back at its own path is announced as a creation, as the host's put-back is.
 	if (announce) {
 		const impl = op === "set" ? stored : "value" in held ? held.value : (held.get ?? held.set);
-		const putBack = before === undefined && apiManager.ownedWriteInFlight(prop)?.putBack === true;
-		emitRootMember(slothlet, before === undefined && !putBack ? "impl:created" : "impl:changed", prop, impl, writerModule);
+		emitRootMember(slothlet, before === undefined ? "impl:created" : "impl:changed", prop, impl, writerModule);
 	}
 	return true;
 }
@@ -2109,7 +2131,9 @@ export function RootLayer(Base) {
 					keepTreeWrites,
 					forgetReplacedRootWriters,
 					rootChangedSince,
+					rootChangeStamp,
 					rootWrittenNode,
+					rootWriterEntries,
 					readNodeMembers,
 					changedNodeMembers,
 					forgetRootWritersOf,

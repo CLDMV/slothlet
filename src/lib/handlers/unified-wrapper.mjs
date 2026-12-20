@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:33:08-08:00 (1797748388)
+ *	@Last modified time: 2026-12-20T00:09:42-08:00 (1797754182)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1130,8 +1130,28 @@ function forgetReplacedRootWriters(api, keys, since) {
  * @returns {*} What it returns.
  * @internal
  */
-function takeAddedRootWriterEntry(api, key, kept) {
-	return M.root.takeAddedRootWriterEntry(api, key, kept);
+function takeAddedRootWriterEntry(api, key, kept, add, placed) {
+	return M.root.takeAddedRootWriterEntry(api, key, kept, add, placed);
+}
+
+/**
+ * Forwards to the Root layer's `rootChangeStamp`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootChangeStamp(api) {
+	return M.root.rootChangeStamp(api);
+}
+
+/**
+ * Forwards to the Root layer's `rootWriterEntries`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootWriterEntries(api, prop) {
+	return M.root.rootWriterEntries(api, prop);
 }
 
 /**
@@ -2354,6 +2374,8 @@ export function internals(consumer) {
 				changedNodeMembers,
 				forgetRootWritersOf,
 				takeAddedRootWriterEntry,
+				rootChangeStamp,
+				rootWriterEntries,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind,

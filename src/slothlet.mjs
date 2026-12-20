@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:01:37-08:00 (1797742897)
+ *	@Last modified time: 2026-12-20T00:09:43-08:00 (1797754183)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3874,7 +3874,7 @@ class Slothlet {
 		if (kind === "reload") {
 			const runtimeWrites = this.#runtimeWritesOf(view.api);
 			this.#keepRuntimeWrites(this.api, runtimeWrites);
-			handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+			handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites), runtimeWrites.root);
 		}
 		if (kind === "reload") {
 			const savedHooks = oldHandlers.hookManager?.exportHooks?.();
@@ -4598,7 +4598,7 @@ class Slothlet {
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
-		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites), runtimeWrites.root);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
