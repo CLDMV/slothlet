@@ -458,6 +458,8 @@
 		"DEBUG_VERSION_UNREGISTERED": "Version {version} désinscrite de {logicalPath}",
 		"PERMISSION_DENIED": "Accès refusé : l'appelant '{caller}' n'est pas autorisé à accéder à '{target}'",
 		"HINT_PERMISSION_DENIED": "Vérifiez les règles d'autorisation pour ce couple appelant/cible. Utilisez api.slothlet.permissions.global.rules.path('{target}') pour inspecter les règles actives.",
+		"WALK_WINDOW_AMBIGUOUS": "Un appel effectué pendant que {walks} adds se montaient n'a pas pu être attribué au parcours d'un add précis, donc tous refusent plutôt qu'un seul ne le revendique.",
+		"HINT_WALK_WINDOW_AMBIGUOUS": "Laissez un add se terminer avant un travail dont les appels ne peuvent être distingués de ceux de son parcours, ou effectuez l'appel quand aucun add ne se monte.",
 		"PERMISSION_CAPABILITY_REFUSED": "La capacité intégrée '{capability}' ({route}) est refusée à '{caller}' tant que le système d'autorisations est actif : {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "L'hôte l'ouvre avec une règle dont le target est 'capability:{capability}' et l'effect 'allow', nommant '{caller}' ou un motif qui le couvre.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "aucune règle ne l'ouvre pour cet appelant",

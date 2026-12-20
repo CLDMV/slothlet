@@ -458,6 +458,8 @@
 		"DEBUG_VERSION_UNREGISTERED": "Version {version} von {logicalPath} abgemeldet",
 		"PERMISSION_DENIED": "Zugriff verweigert: Aufrufer '{caller}' darf nicht auf '{target}' zugreifen",
 		"HINT_PERMISSION_DENIED": "Prüfen Sie die Berechtigungsregeln für dieses Aufrufer/Ziel-Paar. Verwenden Sie api.slothlet.permissions.global.rules.path('{target}'), um die aktiven Regeln einzusehen.",
+		"WALK_WINDOW_AMBIGUOUS": "Ein Aufruf, der während {walks} gleichzeitiger Add-Mounts gemacht wurde, konnte keinem der Durchläufe eindeutig zugeordnet werden, also verweigern alle, statt dass einer ihn für sich beansprucht.",
+		"HINT_WALK_WINDOW_AMBIGUOUS": "Lassen Sie ein Add abschließen, bevor Sie Arbeit ausführen, deren Aufrufe sich nicht vom Durchlauf des Adds unterscheiden lassen, oder führen Sie den Aufruf aus, wenn kein Add gemountet wird.",
 		"PERMISSION_CAPABILITY_REFUSED": "Die eingebaute Fähigkeit '{capability}' ({route}) wird '{caller}' verweigert, solange das Berechtigungssystem aktiv ist: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "Der Host gibt sie mit einer Regel frei, deren target 'capability:{capability}' und effect 'allow' ist und die '{caller}' oder ein passendes Muster nennt.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "keine Regel gibt sie für diesen Aufrufer frei",

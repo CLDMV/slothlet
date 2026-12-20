@@ -458,6 +458,8 @@
 		"DEBUG_VERSION_UNREGISTERED": "संस्करण {version} को {logicalPath} से हटाया गया",
 		"PERMISSION_DENIED": "पहुँच अस्वीकृत: कॉलर '{caller}' को '{target}' तक पहुँचने की अनुमति नहीं है",
 		"HINT_PERMISSION_DENIED": "इस कॉलर/लक्ष्य जोड़ी के लिए अनुमति नियम जाँचें। सक्रिय नियमों का निरीक्षण करने के लिए api.slothlet.permissions.global.rules.path('{target}') का उपयोग करें।",
+		"WALK_WINDOW_AMBIGUOUS": "जिस समय {walks} add माउंट हो रहे थे, उस समय की गई एक कॉल को किसी एक add के वॉक से नहीं जोड़ा जा सका, इसलिए वे सभी अस्वीकार करते हैं न कि कोई एक उसे अपना बताए।",
+		"HINT_WALK_WINDOW_AMBIGUOUS": "ऐसा काम शुरू करने से पहले एक add के पूरा होने दें जिसकी कॉल उसके वॉक की कॉल से अलग नहीं पहचानी जा सकतीं, या कॉल तब करें जब कोई add माउंट नहीं हो रहा हो।",
 		"PERMISSION_CAPABILITY_REFUSED": "अनुमति प्रणाली चालू रहने तक अंतर्निहित क्षमता '{capability}' ({route}) '{caller}' के लिए अस्वीकृत है: {reason}।",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "होस्ट इसे ऐसे नियम से खोलता है जिसका target 'capability:{capability}' और effect 'allow' हो, और जो '{caller}' या उससे मेल खाता पैटर्न बताए।",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "कोई नियम इसे इस कॉलर के लिए नहीं खोलता",

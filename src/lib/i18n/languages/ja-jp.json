@@ -458,6 +458,8 @@
 		"DEBUG_VERSION_UNREGISTERED": "バージョン {version} が {logicalPath} から登録解除されました",
 		"PERMISSION_DENIED": "アクセス拒否: 呼び出し元 '{caller}' は '{target}' へのアクセスが許可されていません",
 		"HINT_PERMISSION_DENIED": "この呼び出し元/ターゲットのペアのパーミッションルールを確認してください。api.slothlet.permissions.global.rules.path('{target}') を使用してアクティブなルールを検査できます。",
+		"WALK_WINDOW_AMBIGUOUS": "{walks} 個の add がマウント中に行われた呼び出しは、どの add のウォークに属するか判別できなかったため、どれかが自分のものとするのではなく、すべてが拒否します。",
+		"HINT_WALK_WINDOW_AMBIGUOUS": "自分のウォークの呼び出しと区別できない呼び出しを伴う作業の前に、1 つの add が完了するのを待つか、どの add もマウントしていないときに呼び出しを行ってください。",
 		"PERMISSION_CAPABILITY_REFUSED": "パーミッションシステムが有効な間、組み込み機能 '{capability}' ({route}) は '{caller}' に拒否されます: {reason}。",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "ホストは target が 'capability:{capability}'、effect が 'allow' で、'{caller}' またはそれに一致するパターンを指定するルールで開放します。",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "この呼び出し元に開放するルールがありません",
