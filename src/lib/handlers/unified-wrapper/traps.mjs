@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:06:42-08:00 (1797750402)
+ *	@Last modified time: 2026-12-20T01:31:20-08:00 (1797759080)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -323,6 +323,7 @@ let reservedKeysOwn,
 	givenAsIs,
 	givenViewOn,
 	SEALED_SHELL_READER,
+	madeOriginal,
 	callingModule,
 	isSlothletValue,
 	INTRINSICS,
@@ -1886,6 +1887,7 @@ export function TrapsLayer(Base) {
 					givenAsIs = methods.given.asIs;
 					givenViewOn = methods.given.viewOn;
 					SEALED_SHELL_READER = methods.membrane.SEALED_SHELL_READER;
+					madeOriginal = methods.membrane.madeOriginal;
 					callingModule = methods.views.callingModule;
 					isSlothletValue = methods.is.slothletValue;
 					INTRINSICS = methods.values.INTRINSICS;
@@ -2179,7 +2181,14 @@ export function TrapsLayer(Base) {
 							// below resolves the member the array holds now.
 							// The member is read once, as a read of the array does: a getter the array holds runs once, and a
 							// proxy array answers through its own get trap even for a key it does not hold (#603 review).
-							const element = Reflect.get(arrImpl, prop, arrImpl);
+							let element = Reflect.get(arrImpl, prop, arrImpl);
+							// An element a module's own Proxy over an array answered comes back as the stand-in the module's view of it
+							// hands out: the element is the object the array holds, as an element of the array itself is, and it is
+							// a node of its own at its index, gated as one (#1469).
+							if (element !== null && typeof element === "object" && util.types.isProxy(element)) {
+								const behind = madeOriginal(element);
+								if (behind !== element && behind !== null && typeof behind === "object" && !util.types.isProxy(behind)) element = behind;
+							}
 							if (hasOwn(wrapper, prop)) {
 								const cached = Objects.getOwnPropertyDescriptor(wrapper, prop).value;
 								const cachedSource = resolveWrapper(cached)?.____slothletInternal.sourceValue;
@@ -2963,7 +2972,8 @@ export function TrapsLayer(Base) {
 					// endpoint. Wrapping one listed it among the node's keys and gave it an api path, where a `__`-prefixed
 					// name read as a module-private export and was denied with permissions on (#630). A member of a class
 					// the module wrote is still the module's, and stays a child.
-					if (currentImpl !== null && typeof currentImpl === "object") {
+					// An array's element is its own member, read from the array above: never one it inherits from the engine.
+					if (currentImpl !== null && typeof currentImpl === "object" && arrayElement === null) {
 						const inherited = inheritedEngineMember(currentImpl, prop, value);
 						if (inherited) return inherited.value;
 						// A built-in data object keeps what it holds out of its own listing as plain JavaScript does: a member it holds
@@ -3007,19 +3017,6 @@ export function TrapsLayer(Base) {
 					}
 					// Propagate lazy adoption so a wrap-on-set subtree stays lazy on deep access (#329).
 					const wrapped = wrapper.___createChildWrapper(prop, value, null, wrapperInternal.deferChildAdopt);
-					// `___createChildWrapper` wraps ordinary object/function values — the only outcome reachable
-					// from THIS call site, so `wrapped` is always truthy here in practice. It can also return
-					// null for an opaque built-in (Map/Set/…) or a cycle bail-out, but neither is reachable via
-					// this call: getTrap's own instanceof check just above already filters every opaque built-in
-					// before `value` gets here, and the cycle guard can only trip when a value is already an
-					// ANCESTOR on an in-progress recursive descent (a `visited` set threaded through an ongoing
-					// walk, the way `___adoptImplChildren`'s own eager adoption does it) — this call always
-					// passes a literal `null`, i.e. a fresh, empty guard, so `visited.has(value)` can never be
-					// true here. A primitive never reaches this call either: getTrap's own earlier terminal-value
-					// fast path (above) already returns it directly, before `value` gets here (#340). The
-					// null-fallback branch below is kept only for defensive symmetry with `___adoptImplChildren`'s
-					// and setTrap's analogous null handling, should a future change ever thread a real
-					// cycle-guard set through here.
 					// A value a getter returned is not cached: the getter runs again on the next read, as it would in
 					// plain JavaScript, so a member it reads stays live (#590).
 					if (wrapped && isInherited) {
@@ -3033,7 +3030,8 @@ export function TrapsLayer(Base) {
 						noteAnswerNode(wrapper, prop, wrapped);
 						return wrapped;
 					}
-					/* v8 ignore start */
+					// Any other member read from the impl (an element of an array: one a module's Proxy answers, or one the module
+					// put on its own array after the node was built) is kept on the wrapper as its child, so the next read finds it.
 					if (wrapped) {
 						Objects.defineProperty(wrapper, prop, {
 							__proto__: null,
@@ -3044,9 +3042,10 @@ export function TrapsLayer(Base) {
 						});
 						return wrapped;
 					}
-
+					// ___createChildWrapper declines only an opaque built-in, filtered above, or a value on a cycle its guard is
+					// walking, and this read hands it a fresh guard: unreachable.
+					/* v8 ignore next */
 					return value;
-					/* v8 ignore stop */
 				};
 
 				/**

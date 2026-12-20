@@ -1193,7 +1193,10 @@ function followPosition(internal, parent, key, byIndex) {
 	// An element the array holds no descriptor for at its index (a proxy's get trap supplied it) keeps the index it was
 	// read at once nothing else holds it. Recorded now, from what the array holds, not rediscovered by proxy detection.
 	const parentArray = parent.____slothletInternal.impl;
-	const isVirtual = byIndex && Arrays.isArray(parentArray) && elementAt(parentArray, key) !== internal.sourceValue;
+	// A module's own Proxy over an array answers each element through its traps: resolving a path runs none of its code, so
+	// an element read from one keeps the index it was read at, as one it supplied from a trap does (#1469).
+	const proxied = byIndex && Arrays.isArray(parentArray) && util.types.isProxy(layerUnderlying(parentArray));
+	const isVirtual = byIndex && !proxied && Arrays.isArray(parentArray) && elementAt(parentArray, key) !== internal.sourceValue;
 	Objects.defineProperty(internal, "apiPath", {
 		__proto__: null,
 		configurable: true,
@@ -1201,6 +1204,7 @@ function followPosition(internal, parent, key, byIndex) {
 		get() {
 			const base = parent.____slothletInternal.apiPath;
 			if (!byIndex) return `${base}.${typeof key === "symbol" ? String(key) : key}`;
+			if (proxied) return `${base}.${index}`;
 			const array = parent.____slothletInternal.impl;
 			// The array is read through its own descriptors, so resolving a path never runs the array's code:
 			// not an `indexOf` it holds, nor an element's getter (#603 review). An element held through a getter

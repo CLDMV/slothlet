@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:06:45-08:00 (1797750405)
+ *	@Last modified time: 2026-12-20T01:31:21-08:00 (1797759081)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -47,7 +47,7 @@ const KEPT = 1000;
  * The share of a kept node each read may leave behind: far below one node per read, far above the engine's own tables
  * growing in steps.
  */
-const SHARE = 0.25;
+const SHARE = 0.1;
 
 /**
  * Load the base, `ns` and `user`.

@@ -195,12 +195,14 @@ function recordImplWrapper(impl, wrapper) {
 		WeakMapMethods.set(implWrappers, impl, wrapper);
 		return;
 	}
-	// A node standing for what a getter answered (#1469) records a function once, while no live node stands for it: a getter
-	// answering the same function again answers the node made for it, and the function's own node (its export's) stays the
-	// one recorded. Its instance does not list it (see implKeysOf): a getter answering a new function on each read would
-	// otherwise hold every one of them for the instance's whole life.
+	// A node standing for what a getter answered (#1469) records a function once per instance, while no live node of that
+	// instance stands for it: a getter answering the same function again answers the node made for it, and the function's
+	// own node (its export's) stays the one recorded. A node of another instance gives way to it, as a regular record does:
+	// every reader of the record holds the node to its own instance, so a function both instances read is gated by the one
+	// that read it last, never handed out ungated. Its instance does not list it (see implKeysOf): a getter answering a new
+	// function on each read would otherwise hold every one of them for the instance's whole life.
 	if (wrapper.____slothletInternal?.unindexed === true) {
-		if (implWrapperOf(impl) !== undefined) return;
+		if (implWrapperOf(impl)?.____slothlet === owner) return;
 		const ref = new WeakRef(wrapper);
 		WeakSetMethods.add(IMPL_REFS, ref);
 		WeakSetMethods.add(ANSWER_REFS, ref);

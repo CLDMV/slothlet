@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:06:40-08:00 (1797750400)
+ *	@Last modified time: 2026-12-20T01:31:20-08:00 (1797759080)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -309,6 +309,9 @@ function syncArrayIntegrity(wrapper, target) {
 	// Sealing or freezing the node reads its members' descriptors, which would start another sync meanwhile.
 	if (internal.integritySyncing || !Arrays.isArray(impl) || !Arrays.isArray(target)) return;
 	const array = layerUnderlying(impl);
+	// A module's own Proxy over an array answers its integrity through its traps, which would run on every touch of the node:
+	// the node follows only what the module did to an array of its own (#1469).
+	if (util.types.isProxy(array)) return;
 	const extensible = Reflect.isExtensible(array);
 	const lengthFixed = Reflect.getOwnPropertyDescriptor(array, "length").writable === false;
 	const shellLengthFixed = Reflect.getOwnPropertyDescriptor(target, "length").writable === false;
@@ -2359,7 +2362,9 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.userAssignedKeys == null ? undefined : SetMethods.has(this.____slothletInternal.userAssignedKeys, key)
 				)
 					return true;
-				return resolveWrapper(this[key])?.____slothletInternal?.userAssigned === true;
+				// Told from the member's description: an accessor adopted from the module is never run to ask (#1469).
+				const held = Reflect.getOwnPropertyDescriptor(this, key);
+				return held !== undefined && "value" in held && resolveWrapper(held.value)?.____slothletInternal?.userAssigned === true;
 			}
 
 			/**
@@ -2796,11 +2801,12 @@ export function MaterializeLayer(Base) {
 							SetMethods.add(observedKeys, key);
 							continue;
 						}
-						const child = this[key];
+						const descriptor = Objects.getOwnPropertyDescriptor(this, key);
+						// A child node is a data member of the wrapper; an accessor adopted from the module is not run to see (#1469).
+						const child = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
 						if (resolveWrapper(child) !== null) {
 							MapMethods.set(savedChildren, key, child);
 						}
-						const descriptor = Objects.getOwnPropertyDescriptor(this, key);
 						if (descriptor?.configurable) {
 							delete this[key];
 						}
@@ -3623,32 +3629,36 @@ export function MaterializeLayer(Base) {
 				let childModuleId = null;
 
 				if (!childFilePath) {
-					// No existing metadata on child - try ____childFilePaths map from lazy materialization
+					// No existing metadata on child - try ____childFilePaths map from lazy materialization. The map rides on a
+					// folder's own impl; a module's own Proxy is never one, and asking it would run its get trap (#1469).
+					const parentImpl = this.____slothletInternal.impl;
+					const childFilePaths =
+						parentImpl &&
+						(typeof parentImpl === "object" || typeof parentImpl === "function") &&
+						!util.types.isProxy(layerUnderlying(parentImpl))
+							? parentImpl.____childFilePaths
+							: undefined;
 					// A symbol key is logged by its description.
 					const keyStr = typeof key === "symbol" ? String(key) : key;
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_WRAP_CHILD_PATH_CHECK",
 						apiPath: this.____slothletInternal.apiPath,
 						propKey: keyStr,
-						has_impl: !!this.____slothletInternal.impl,
-						has__childFilePaths: !!(this.____slothletInternal.impl && this.____slothletInternal.impl.____childFilePaths),
+						has_impl: !!parentImpl,
+						has__childFilePaths: !!childFilePaths,
 						has__childFilePathsPreMaterialize: !!this.____slothletInternal.childFilePathsPreMaterialize,
 						parentFilePath: parentMetadata?.filePath
 					});
-					if (this.____slothletInternal.impl && this.____slothletInternal.impl.____childFilePaths) {
+					if (childFilePaths) {
 						this.____slothlet.debug("wrapper", {
 							key: "DEBUG_MODE_WRAP_CHILD_PATH_AVAILABLE",
-							keys: ArrayMethods.join(Objects.keys(this.____slothletInternal.impl.____childFilePaths), ","),
+							keys: ArrayMethods.join(Objects.keys(childFilePaths), ","),
 							propKey: keyStr,
-							found: !!this.____slothletInternal.impl.____childFilePaths[key]
+							found: !!childFilePaths[key]
 						});
 					}
-					if (
-						this.____slothletInternal.impl &&
-						this.____slothletInternal.impl.____childFilePaths &&
-						this.____slothletInternal.impl.____childFilePaths[key]
-					) {
-						childFilePath = this.____slothletInternal.impl.____childFilePaths[key];
+					if (childFilePaths && childFilePaths[key]) {
+						childFilePath = childFilePaths[key];
 						this.____slothlet.debug("wrapper", {
 							key: "DEBUG_MODE_WRAP_CHILD_PATH_USING",
 							childFilePath
@@ -3771,14 +3781,18 @@ export function MaterializeLayer(Base) {
 				// element its cached child fronts is still the one at that index (#602).
 				nestedWrapper.____slothletInternal.sourceValue = value;
 				nestedWrapper.____slothletInternal.instanceSource = false;
-				// A node standing for what a getter answered, and every node below one, belongs to the tree of the node it was
-				// made below, whenever it is made: a read made through a run's tree answers it as that tree's own node, never
-				// forwarding to the reader's tree at its path, which runs the getter again and makes it again. One made below a
-				// node a reload re-pointed was reached through that node answering as itself, and answers as itself too.
-				if (nestedWrapper.____slothletInternal.unindexed === true && this.____slothletInternal.repointed !== true) {
+				// A child belongs to the tree of the node it was made below, whenever it is made: one a read inside a run made
+				// below a node of the instance's tree (a member the module's code replaced since, a getter's answer) is the
+				// instance's node, which a run borrowing the key reads as itself, never forwarding back to it at its path
+				// (#1469). One made below a node a reload re-pointed was reached through that node answering as itself, and
+				// answers as itself too.
+				if (this.____slothletInternal.repointed !== true) {
 					nestedWrapper.____slothletInternal.epoch = this.____slothletInternal.epoch;
 					nestedWrapper.____slothletInternal.lazyTally = this.____slothletInternal.lazyTally;
 				}
+				// The node it was made below, which no file index finds it through: a read made through it in another tree finds
+				// the node standing for its own object there from it (see ownObjectSite in values).
+				if (nestedWrapper.____slothletInternal.unindexed === true) nestedWrapper.____slothletInternal.parentNode = this;
 				// A node standing for what a run held before the instance replaced it holds what that was, and so does every node below it.
 				if (this.____slothletInternal.heldNode === true) {
 					nestedWrapper.____slothletInternal.heldNode = true;
