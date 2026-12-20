@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:01:37-08:00 (1797742897)
+ *	@Last modified time: 2026-12-19T21:54:19-08:00 (1797746059)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1120,18 +1120,48 @@ function keepTreeWrites(root, writes) {
  * @returns {*} What it returns.
  * @internal
  */
-function forgetReplacedRootWriters(api, keys, shapes) {
-	return M.root.forgetReplacedRootWriters(api, keys, shapes);
+function forgetReplacedRootWriters(api, keys, since) {
+	return M.root.forgetReplacedRootWriters(api, keys, since);
 }
 
 /**
- * Forwards to the Root layer's `rootWriterShapes`: this file hands it out (see {@link internals}) before the chain may
+ * Forwards to the Root layer's `rootChangedSince`: this file hands it out (see {@link internals}) before the chain may
  * exist.
  * @returns {*} What it returns.
  * @internal
  */
-function rootWriterShapes(api) {
-	return M.root.rootWriterShapes(api);
+function rootChangedSince(api, prop, since) {
+	return M.root.rootChangedSince(api, prop, since);
+}
+
+/**
+ * Forwards to the Root layer's `rootWrittenNode`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function rootWrittenNode(api, prop) {
+	return M.root.rootWrittenNode(api, prop);
+}
+
+/**
+ * Forwards to the Root layer's `readNodeMembers`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function readNodeMembers(node, restored) {
+	return M.root.readNodeMembers(node, restored);
+}
+
+/**
+ * Forwards to the Root layer's `changedNodeMembers`: this file hands it out (see {@link internals}) before the chain may
+ * exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function changedNodeMembers(reading) {
+	return M.root.changedNodeMembers(reading);
 }
 
 /**
@@ -2308,7 +2338,10 @@ export function internals(consumer) {
 				treeWrites,
 				keepTreeWrites,
 				forgetReplacedRootWriters,
-				rootWriterShapes,
+				rootChangedSince,
+				rootWrittenNode,
+				readNodeMembers,
+				changedNodeMembers,
 				forgetRootWritersOf,
 				nodeVersion,
 				sameSnapshotMember,

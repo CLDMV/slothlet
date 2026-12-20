@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:01:37-08:00 (1797742897)
+ *	@Last modified time: 2026-12-19T21:54:18-08:00 (1797746058)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,6 +96,8 @@ import {
 	String,
 	StringMethods,
 	Symbol,
+	WeakMap,
+	WeakMapMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -380,6 +382,15 @@ export class ApiManager extends ComponentBase {
 	 * @type {WeakSet<object>}
 	 */
 	#syncing = new WeakSet();
+
+	/**
+	 * The count of the api root's runtime changes each path or module-id reload read as it started, by the record of
+	 * the members it puts a module's value back at, which its own calls are handed: a member code changes after that
+	 * count stands as the change left it (see ApiManager#_restoreApiTree).
+	 * @type {WeakMap<Map<string, object>, number>}
+	 * @private
+	 */
+	#reloadSince = new WeakMap();
 
 	/**
 	 * The ids of the modules built under the current instance ID.
@@ -6811,17 +6822,17 @@ export class ApiManager extends ComponentBase {
 			// the reload built for a run (#1136).
 			const target = this.slothlet.api;
 			const runtimeWrites = unifiedWrapperOwn.treeWrites(target);
-			// What each node a runtime write stored at a root member holds now: a write the reload leaves standing still holds it.
-			const writerShapes = unifiedWrapperOwn.rootWriterShapes(target);
 			// The api root's members this reload puts a module's value back at (see ApiManager#_restoreApiTree), handed down
-			// the reload's own calls: reloads made at once each keep their own.
+			// the reload's own calls: reloads made at once each keep their own. With it goes the count of the root's runtime
+			// changes as the reload starts: a member code changes while the reload runs stands as that change left it.
 			const replaced = new Map();
+			WeakMapMethods.set(this.#reloadSince, replaced, runtimeWrites.since);
 			// ModuleID-based reload: rebuild single cache and restore all paths
 			if (moduleID) await this._reloadByModuleID(moduleID, { replaced });
 			// ApiPath-based reload: rebuild all contributing caches
 			else await this._reloadByApiPath(apiPath, options, replaced);
 			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
-			this.#forgetReplacedWriters(target, replaced, writerShapes);
+			this.#forgetReplacedWriters(target, replaced, runtimeWrites.since);
 			return;
 		}
 
@@ -6839,19 +6850,20 @@ export class ApiManager extends ComponentBase {
 	 * on the tree: a write still standing keeps its record and its writer's entry, whoever made it (the host or any
 	 * module), when the reload rebuilt only another module's part of the member and left that write in place. The module
 	 * whose value the reload put there keeps its own entry, and so does a module that holds the member by its own load or
-	 * mount: only an entry a runtime write added is dropped.
+	 * mount: only an entry a runtime write added is dropped. A change code made at a member while the reload ran stands,
+	 * with its record.
 	 * @param {object|Function} api - The api object the reload rebuilt.
-	 * @param {Map<string, {module: string, shared: boolean}>} replaced - The members the reload put a module's value back
-	 *   at: that module, and whether the reload rebuilt only its part of the member.
-	 * @param {Map<string|symbol, object>} shapes - What each node a runtime write stored at a root member held before the
-	 *   reload.
+	 * @param {Map<string, {module: string, shared: boolean, wrote: boolean}>} replaced - The members the reload put a
+	 *   module's value back at: that module, whether the reload rebuilt only its part of the member, and whether its build
+	 *   wrote into the node a runtime write stored there.
+	 * @param {number} since - The count of the api root's runtime changes as the reload started.
 	 * @returns {void}
 	 * @private
 	 */
-	#forgetReplacedWriters(api, replaced, shapes) {
+	#forgetReplacedWriters(api, replaced, since) {
 		if (MapMethods.size(replaced) === 0) return;
 		const ownership = this.slothlet.handlers.ownership;
-		const dropped = unifiedWrapperOwn.forgetReplacedRootWriters(api, mapEntriesToArray(replaced), shapes);
+		const dropped = unifiedWrapperOwn.forgetReplacedRootWriters(api, mapEntriesToArray(replaced), since);
 		for (let index = 0; index < dropped.length; index++) {
 			const key = dropped[index][0];
 			const module = dropped[index][1];
@@ -6871,7 +6883,7 @@ export class ApiManager extends ComponentBase {
 	 * @param {?Set<string>} [options.reloadGroup=null] - Every moduleID rebuilt at this endpoint in
 	 *   the same reload cycle. A forced replace keeps children owned by any other module (#525).
 	 *   Omitted for a single-module reload, where only this moduleID is rebuilt.
-	 * @param {?Map<string, {module: string, shared: boolean}>} [options.replaced=null] - The reload's record of the api
+	 * @param {?Map<string, {module: string, shared: boolean, wrote: boolean}>} [options.replaced=null] - The reload's record of the api
 	 *   root's members it puts a module's value back at (see {@link ApiManager#_restoreApiTree}).
 	 * @returns {Promise<void>}
 	 * @private
@@ -6998,7 +7010,7 @@ export class ApiManager extends ComponentBase {
 	 * @param {string} apiPath - API path or "." for base module
 	 * @param {Object} [options] - Optional reload options
 	 * @param {Object} [options.metadata] - Metadata to merge for the reloaded path after rebuild
-	 * @param {?Map<string, {module: string, shared: boolean}>} [replaced=null] - The reload's record of the api root's
+	 * @param {?Map<string, {module: string, shared: boolean, wrote: boolean}>} [replaced=null] - The reload's record of the api root's
 	 *   members it puts a module's value back at (see {@link ApiManager#_restoreApiTree}).
 	 * @returns {Promise<void>}
 	 * @private
@@ -7835,7 +7847,10 @@ export class ApiManager extends ComponentBase {
 	 *   stacks from before the rebuild (null when ownership tracking is off).
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement] - Other modules' mounts, and the ones that replaced what was there
 	 *   (from `_foreignPlacement`).
-	 * @returns {Promise<void>}
+	 * @param {{node: object|Function, restored: Set<string>}|null} [scope.watch=null] - The node, as the api root holds it,
+	 *   whose own members this level's application is watched for (the node a runtime write stored at a root member), and
+	 *   the members the caller puts back as they were afterwards (its custom properties), which are not counted.
+	 * @returns {Promise<boolean>} Whether this level's application changed the watched node's own members.
 	 * @private
 	 */
 	async _applyScopedImpl(
@@ -7843,11 +7858,14 @@ export class ApiManager extends ComponentBase {
 		apiPath,
 		implForReload,
 		moduleID,
-		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement }
+		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement, watch = null }
 	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
-		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return;
+		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return false;
+		// The watched node is read before anything below changes it: from here to its application the level runs in one
+		// synchronous step, so what changes in it is this build's own write.
+		const watched = watch === null ? null : unifiedWrapperOwn.readNodeMembers(watch.node, watch.restored);
 		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement) : null;
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
@@ -7914,6 +7932,7 @@ export class ApiManager extends ComponentBase {
 			wrapper.____slothletInternal.impl = previousImpl;
 			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
 		}
+		const wrote = watched !== null && unifiedWrapperOwn.changedNodeMembers(watched);
 
 		// Rebuild each subfolder both sides contribute to, one level down.
 		for (const ofEntry of mapEntries(split?.shared)) {
@@ -7938,6 +7957,7 @@ export class ApiManager extends ComponentBase {
 			}
 			this._restoreCustomProperties(descriptor.value, customProps);
 		}
+		return wrote;
 	}
 
 	/**
@@ -8286,7 +8306,7 @@ export class ApiManager extends ComponentBase {
 	 *   Ownership stacks from before the rebuild, which decide what the reload keeps.
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement=null] - Other modules' mounts, and the ones that replaced what was
 	 *   there (#530).
-	 * @param {?Map<string, {module: string, shared: boolean}>} [scope.replaced=null] - The reload's record of the api root's
+	 * @param {?Map<string, {module: string, shared: boolean, wrote: boolean}>} [scope.replaced=null] - The reload's record of the api root's
 	 *   members it puts a module's value back at: the module, and whether only that module's part of a member shared with
 	 *   other modules is rebuilt. The record of who wrote over each is dropped once the reload ends.
 	 * @returns {Promise<void>}
@@ -8324,6 +8344,14 @@ export class ApiManager extends ComponentBase {
 				// framework's own member stays.
 				if (key === "slothlet" || key === "shutdown" || key === "destroy") continue;
 
+				// A member code changed while this reload runs (written or deleted, by the host or by module code) stands as
+				// that change left it, as one changed while a full reload runs does: the reload puts nothing back there.
+				if (
+					replaced !== null &&
+					unifiedWrapperOwn.rootChangedSince(this.slothlet.api, key, WeakMapMethods.get(this.#reloadSince, replaced))
+				)
+					continue;
+
 				const existingAtKey = this.slothlet.api[key];
 				const freshValue = freshApi[key];
 
@@ -8341,25 +8369,34 @@ export class ApiManager extends ComponentBase {
 					const customProps = this._collectCustomProperties(existingAtKey, freshChild);
 					const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
 					wrapper.____slothletInternal.state.collisionMode = "replace";
+					// Whether the build writes into the node a runtime write stored at the member: a write it put its module's
+					// values into stands no more (see forgetReplacedRootWriters in unified-wrapper/root).
+					const watched = replaced !== null && unifiedWrapperOwn.rootWrittenNode(this.slothlet.api, key) === wrapper;
+					let wrote;
 					try {
-						await this._applyScopedImpl(wrapper, key, freshChild, moduleID, {
+						wrote = await this._applyScopedImpl(wrapper, key, freshChild, moduleID, {
 							forceReplace: true,
 							reloadGroup,
 							previousApi: typeof wrapper.____slothletInternal.impl === "function" ? previousApi?.[key] : undefined,
 							ownershipBefore,
-							placement
+							placement,
+							watch: watched ? { node: existingAtKey, restored: setFrom(Objects.keys(customProps)) } : null
 						});
 					} finally {
 						wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
 					}
 					this._restoreCustomProperties(existingAtKey, customProps);
-					if (replaced !== null) MapMethods.set(replaced, key, { __proto__: null, module: moduleID, shared: true });
+					if (replaced !== null) {
+						// A path reload rebuilds each module contributing to the member in turn: any of them writing into the node counts.
+						const wroteBefore = MapMethods.get(replaced, key)?.wrote === true;
+						MapMethods.set(replaced, key, { __proto__: null, module: moduleID, shared: true, wrote: wrote || wroteBefore });
+					}
 					continue;
 				}
 
 				if (existingAtKey && resolveWrapper(existingAtKey) !== null) {
 					// The member holds this module's value from here on: a reload drops the record of who wrote over it.
-					if (replaced !== null) MapMethods.set(replaced, key, { __proto__: null, module: moduleID, shared: false });
+					if (replaced !== null) MapMethods.set(replaced, key, { __proto__: null, module: moduleID, shared: false, wrote: true });
 					// Existing wrapper found - collect custom props before any modification
 					const customProps = this._collectCustomProperties(existingAtKey, freshValue);
 

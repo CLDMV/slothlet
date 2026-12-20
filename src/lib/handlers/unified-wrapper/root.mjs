@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:01:37-08:00 (1797742897)
+ *	@Last modified time: 2026-12-19T21:54:19-08:00 (1797746059)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -426,6 +426,85 @@ const ROOT_WRITERS = new WeakMap();
  */
 
 /**
+ * When code last changed each member of an api root at runtime, by the api object changed: a count of the runtime
+ * changes made to it (a write or a delete; the framework's and a build's own make none), and the count each member was
+ * last changed at. A path or module-id reload reads the count as it starts, so a change made while it runs, by the
+ * host or by module code, is told apart from what it rebuilds: the change stands (see {@link rootChangedSince}).
+ * @type {WeakMap<object, {count: number, keys: Map<string|symbol, number>}>}
+ * @private
+ */
+const ROOT_CHANGE_STAMPS = new WeakMap();
+
+/**
+ * How many runtime changes code has made to an api root so far (see {@link ROOT_CHANGE_STAMPS}).
+ * @param {object|Function|null} api - The api object.
+ * @returns {number} The count, 0 for an api object nothing changed.
+ * @internal
+ */
+function rootChangeStamp(api) {
+	if (api === null || api === undefined) return 0;
+	return WeakMapMethods.get(ROOT_CHANGE_STAMPS, api)?.count ?? 0;
+}
+
+/**
+ * Whether code changed a member of an api root at runtime after a count read from it (see {@link rootChangeStamp}): a
+ * write or a delete made while a reload that read the count runs.
+ * @param {object|Function} api - The api object.
+ * @param {string|symbol} prop - The member.
+ * @param {number|undefined} since - The count read, or undefined for none.
+ * @returns {boolean} Whether it was changed since.
+ * @internal
+ */
+function rootChangedSince(api, prop, since) {
+	if (since === undefined) return false;
+	const stamps = WeakMapMethods.get(ROOT_CHANGE_STAMPS, api);
+	return stamps !== undefined && (MapMethods.get(stamps.keys, prop) ?? 0) > since;
+}
+
+/**
+ * The node a runtime write stored at a member of an api root, while its record stands (see {@link ROOT_WRITERS}).
+ * @param {object|Function} api - The api object.
+ * @param {string|symbol} prop - The member.
+ * @returns {object|null} The node, or null for none (no record, or one of a primitive or an accessor).
+ * @internal
+ */
+function rootWrittenNode(api, prop) {
+	return MapMethods.get(WeakMapMethods.get(ROOT_WRITERS, api) ?? EMPTY_WRITERS, prop)?.node ?? null;
+}
+
+/**
+ * No records: what {@link ROOT_WRITERS} answers for an api object nothing was written into.
+ * @type {Map<string|symbol, RootWriter>}
+ * @private
+ */
+const EMPTY_WRITERS = new Map();
+
+/**
+ * What a node holds, for a build to tell whether it changed it (see {@link changedNodeMembers}): its own members, each
+ * with what it holds (a value, a node by the node it stands for, or an accessor's functions), but the ones the build
+ * puts back as they were afterwards.
+ * @param {object|Function} node - The node, as the api root holds it.
+ * @param {Set<string|symbol>} [restored] - The members the build puts back as they were afterwards.
+ * @returns {{node: object|Function, restored: Set<string|symbol>, members: Array<Array<*>>}} The reading.
+ * @internal
+ */
+function readNodeMembers(node, restored = EMPTY_KEYS) {
+	return { node, restored, members: nodeMembers(node, restored) };
+}
+
+/**
+ * Whether a build changed a node since it read it (see {@link readNodeMembers}): a member added, removed, or holding
+ * another value or accessor. The build reads the node and changes it in one synchronous step, so nothing else changes
+ * the node in between: what changed is the build's own write (see {@link forgetReplacedRootWriters}).
+ * @param {{node: object|Function, restored: Set<string|symbol>, members: Array<Array<*>>}} reading - The reading.
+ * @returns {boolean} Whether it changed the node.
+ * @internal
+ */
+function changedNodeMembers(reading) {
+	return !sameNodeMembers(reading.members, nodeMembers(reading.node, reading.restored));
+}
+
+/**
  * Record the runtime write code made at a member of an api root (see {@link ROOT_WRITERS}). The modules whose entry a
  * runtime write added stay recorded across the writes made after it, until the member is deleted.
  * @param {object|Function} api - The api object written.
@@ -465,42 +544,42 @@ function rootEntriesBefore(slothlet, prop) {
  * Drop the record of who wrote the members of an api root a reload put a module's value back at (see
  * {@link ROOT_WRITERS}): the value standing there is the module's again, so it is no runtime write for a later reload to
  * keep either (see {@link ROOT_WRITES}). A reload that rebuilt only its own module's part of a member another writer
- * wrote over (the host, or any module) leaves that write standing: the member still holds the node it stored, and its
- * record stays.
+ * wrote over (the host, or any module) leaves that write standing when the member still holds the node it stored and
+ * the reload's own build wrote nothing into that node: its record stays. A change code made at the member while the
+ * reload ran (a write or a delete) stands too, with its record.
  * @param {object|Function} api - The api object the reload rebuilt.
- * @param {Array<Array<*>>} replaced - `[key, {module, shared}]` for each member the reload put a module's value back
- *   at: the module, and whether the reload rebuilt only that module's part of the member.
- * @param {Map<string|symbol, {record: RootWriter, shape: Array<Array<*>>}>|null} [shapes] - What each written node held
- *   before the reload (see {@link rootWriterShapes}).
+ * @param {Array<Array<*>>} replaced - `[key, {module, shared, wrote}]` for each member the reload put a module's value
+ *   back at: the module, whether the reload rebuilt only that module's part of the member, and whether its build wrote
+ *   into the node a runtime write stored there.
+ * @param {number} [since] - The count of the api object's runtime changes read as the reload started (see
+ *   {@link rootChangeStamp}).
  * @returns {Array<Array<*>>} `[key, module, added]` for each member whose writer record was dropped: the module that had
  *   written it, or null for the host, and whether its ownership entry at the key was one a runtime write added.
  * @internal
  */
-function forgetReplacedRootWriters(api, replaced, shapes = null) {
+function forgetReplacedRootWriters(api, replaced, since) {
 	const dropped = [];
 	const writers = WeakMapMethods.get(ROOT_WRITERS, api);
 	const writes = WeakMapMethods.get(ROOT_WRITES, api);
 	for (let index = 0; index < replaced.length; index++) {
 		const key = replaced[index][0];
 		const by = replaced[index][1];
+		// A change made while the reload ran is the latest at the member: it stands, with the record of who made it.
+		if (rootChangedSince(api, key, since)) continue;
 		const record = writers === undefined ? undefined : MapMethods.get(writers, key);
 		// A write still standing at the member through a reload that rebuilt only another module's part of it keeps its
 		// record, whoever made it: the host, a module that holds the member by its own load or mount, or one whose entry
-		// there a runtime write added. It stands while the member is the node it stored, holding what it held before the
-		// reload: a reload that put its module's values into that node took the write away.
-		if (record !== undefined && by.shared && record.module !== by.module && record.node !== null) {
-			const value = api[key];
-			const before = shapes === null ? undefined : MapMethods.get(shapes, key);
-			// What the reload kept went back with a record of its own (see keepRootWrites): the write is told by its writer and node.
-			if (
-				heldNode(value) === record.node &&
-				before !== undefined &&
-				before.record.node === record.node &&
-				before.record.module === record.module &&
-				sameRootShape(before.shape, rootShape(value))
-			)
-				continue;
-		}
+		// there a runtime write added. It stands while the member is the node it stored and the reload's build put
+		// nothing into that node: a reload that put its module's values into it took the write away.
+		if (
+			record !== undefined &&
+			by.shared &&
+			!by.wrote &&
+			record.module !== by.module &&
+			record.node !== null &&
+			heldNode(api[key]) === record.node
+		)
+			continue;
 		if (writes !== undefined) SetMethods.delete(writes, key);
 		if (record === undefined) continue;
 		MapMethods.delete(writers, key);
@@ -510,51 +589,32 @@ function forgetReplacedRootWriters(api, replaced, shapes = null) {
 }
 
 /**
- * What each node a runtime write stored at a member of an api root holds, read before a reload (see
- * {@link forgetReplacedRootWriters}): the record of the write, and the node's own members.
- * @param {object|Function} api - The api object.
- * @returns {Map<string|symbol, {record: RootWriter, shape: Array<Array<*>>}>} By member.
- * @internal
- */
-function rootWriterShapes(api) {
-	const shapes = new Map();
-	const writers = WeakMapMethods.get(ROOT_WRITERS, api);
-	if (writers === undefined) return shapes;
-	for (let index = 0, list = mapEntriesToArray(writers); index < list.length; index++) {
-		const record = list[index][1];
-		if (record.node === null) continue;
-		const value = api[list[index][0]];
-		if (heldNode(value) !== record.node) continue;
-		MapMethods.set(shapes, list[index][0], { __proto__: null, record, shape: rootShape(value) });
-	}
-	return shapes;
-}
-
-/**
  * A node's own members, each with what it holds: a value (a node by the node it stands for), or an accessor's functions.
  * @param {object|Function} value - The node, as the api root holds it.
+ * @param {Set<string|symbol>} skipped - Members left out.
  * @returns {Array<Array<*>>} `[key, held, setter]` entries.
  * @private
  */
-function rootShape(value) {
-	const shape = [];
+function nodeMembers(value, skipped) {
+	const members = [];
 	for (let index = 0, keys = Reflect.ownKeys(value); index < keys.length; index++) {
+		if (SetMethods.has(skipped, keys[index])) continue;
 		const descriptor = Reflect.getOwnPropertyDescriptor(value, keys[index]);
 		if (descriptor === undefined) continue;
-		if ("value" in descriptor) listPush(shape, [keys[index], heldNode(descriptor.value) ?? descriptor.value, undefined]);
-		else listPush(shape, [keys[index], descriptor.get, descriptor.set]);
+		if ("value" in descriptor) listPush(members, [keys[index], heldNode(descriptor.value) ?? descriptor.value, undefined]);
+		else listPush(members, [keys[index], descriptor.get, descriptor.set]);
 	}
-	return shape;
+	return members;
 }
 
 /**
- * Whether a node holds the same members, holding the same, as it did (see {@link rootShape}).
+ * Whether a node holds the same members, holding the same, as it did (see {@link nodeMembers}).
  * @param {Array<Array<*>>} before - What it held.
  * @param {Array<Array<*>>} after - What it holds.
  * @returns {boolean} Whether they are the same.
  * @private
  */
-function sameRootShape(before, after) {
+function sameNodeMembers(before, after) {
 	if (before.length !== after.length) return false;
 	for (let index = 0; index < before.length; index++) {
 		const was = before[index];
@@ -610,6 +670,7 @@ const EMPTY_KEYS = new Set();
 function noteRootWrite(slothlet, api, prop, written) {
 	// A change code outside a reload's build makes while it runs is that code's, not the build's (see inRootBuild).
 	const own = isOwnRootWrite(slothlet);
+	if (!own) stampRootChange(api, prop);
 	if (!written) {
 		const keys = WeakMapMethods.get(ROOT_WRITES, api);
 		if (keys !== undefined) SetMethods.delete(keys, prop);
@@ -620,6 +681,20 @@ function noteRootWrite(slothlet, api, prop, written) {
 	if (deleted !== undefined) SetMethods.delete(deleted, prop);
 	if (own) return;
 	noteRootKey(ROOT_WRITES, api, prop);
+}
+
+/**
+ * Count a runtime change code made at a member of an api root (see {@link ROOT_CHANGE_STAMPS}).
+ * @param {object|Function} api - The api object.
+ * @param {string|symbol} prop - The member.
+ * @returns {void}
+ * @private
+ */
+function stampRootChange(api, prop) {
+	let stamps = WeakMapMethods.get(ROOT_CHANGE_STAMPS, api);
+	if (stamps === undefined) WeakMapMethods.set(ROOT_CHANGE_STAMPS, api, (stamps = { count: 0, keys: new Map() }));
+	stamps.count++;
+	MapMethods.set(stamps.keys, prop, stamps.count);
 }
 
 /**
@@ -642,17 +717,21 @@ function noteRootKey(records, api, prop) {
  * (a null descriptor) is taken off it again and noted as deleted (#1132). A member the reloaded api holds fixed stays
  * as it is. On the api object the writes were read from (a path or module-id reload), a write whose record changed
  * since they were read is left as it now is: a later write, or another reload made at the same time that put a
- * module's value back there and dropped the record, decided it since.
+ * module's value back there and dropped the record, decided it since. A member code changed there since they were read
+ * (written or deleted while the reload ran) is left as that change left it too.
  * @param {object|Function} api - The reloaded api object.
  * @param {Array<Array<*>>} writes - `[key, descriptor, writer]` entries.
  * @param {boolean} [sameApi] - Whether `api` is the api object the writes were read from.
+ * @param {number} [since] - The count of the api object's runtime changes read with the writes (see
+ *   {@link rootChangeStamp}).
  * @returns {void}
  * @internal
  */
-function keepRootWrites(api, writes, sameApi = false) {
+function keepRootWrites(api, writes, sameApi = false, since = undefined) {
 	for (let index = 0; index < writes.length; index++) {
 		const key = writes[index][0];
 		const descriptor = writes[index][1];
+		if (sameApi && rootChangedSince(api, key, since)) continue;
 		// A record read with the writes means the api object has records: only whether it is still the current one is read.
 		if (sameApi && writes[index][2] !== undefined && MapMethods.get(WeakMapMethods.get(ROOT_WRITERS, api), key) !== writes[index][2])
 			continue;
@@ -703,15 +782,16 @@ function rootWrites(api) {
  * a node is kept as that member, not walked.
  * @param {object|Function|null} root - The tree's root.
  * @param {boolean} [rootOnly] - Read only the members written onto and deleted from the root itself, not the nodes below.
- * @returns {{nodes: Map<string, object>, held: Map<string, PropertyDescriptor|undefined>, root: Array<Array<*>>, from: *}} The
- *   changes in the root's nodes, by key, what the root held at each of those keys, the members written onto or deleted
- *   from the root itself, and the root they were read from.
+ * @returns {{nodes: Map<string, object>, held: Map<string, PropertyDescriptor|undefined>, root: Array<Array<*>>, from: *, since: number}}
+ *   The changes in the root's nodes, by key, what the root held at each of those keys, the members written onto or
+ *   deleted from the root itself, the root they were read from, and the count of its runtime changes then (see
+ *   {@link rootChangeStamp}).
  * @internal
  */
 function treeWrites(root, rootOnly = false) {
 	const nodes = new Map();
 	const held = new Map();
-	const writes = { nodes, held, root: rootWrites(root), from: root };
+	const writes = { nodes, held, root: rootWrites(root), from: root, since: rootChangeStamp(root) };
 	if (root === null || root === undefined || rootOnly) return writes;
 	for (let index = 0, keys = Objects.keys(root); index < keys.length; index++) {
 		const key = keys[index];
@@ -744,7 +824,7 @@ function treeWrites(root, rootOnly = false) {
  */
 function keepTreeWrites(root, writes) {
 	if (root === null || root === undefined) return;
-	keepRootWrites(root, writes.root, writes.from === root);
+	keepRootWrites(root, writes.root, writes.from === root, writes.since);
 	for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) {
 		let value;
 		try {
@@ -2008,7 +2088,10 @@ export function RootLayer(Base) {
 					treeWrites,
 					keepTreeWrites,
 					forgetReplacedRootWriters,
-					rootWriterShapes,
+					rootChangedSince,
+					rootWrittenNode,
+					readNodeMembers,
+					changedNodeMembers,
 					forgetRootWritersOf
 				});
 				Base.linkLayer(this, (methods, registered) => {
