@@ -1632,7 +1632,7 @@ function memberHoldsCode(member, depth, budget) {
  */
 function gateLeafCopy(slothlet, original, args, thisArg, ownToo = false) {
 	if (typeof original !== "function" || !slothlet?.handlers?.permissionManager?.isEnabled?.()) return;
-	const leaf = trustedRootOwn.implWrapperOf(original);
+	const leaf = trustedRootOwn.implWrapperOf(original, slothlet);
 	if (leaf !== undefined) {
 		if (ownToo && WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf) && leaf.____slothlet === slothlet)
 			enforcePermission(leaf, args, false, null, null, null, thisArg);

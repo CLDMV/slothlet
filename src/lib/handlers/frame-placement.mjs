@@ -2747,7 +2747,7 @@ function handedLeafFunctions(thisArg, args, slothlet = null) {
 		value = inboundOriginal(value);
 		if (typeof value === "function") {
 			// A module's copy of a leaf's function (see leafOfCopy) is the leaf's function as well.
-			const wrapper = trustedRootOwn.implWrapperOf(value) ?? (slothlet === null ? null : leafOfCopy(slothlet, value));
+			const wrapper = trustedRootOwn.implWrapperOf(value, slothlet) ?? (slothlet === null ? null : leafOfCopy(slothlet, value));
 			if (wrapper) listPush((found ??= []), wrapper);
 			return;
 		}
@@ -7783,7 +7783,7 @@ function runtime_runnerCopies(instanceID, file) {
 function runtime_indexCopy(slothlet, file, copy) {
 	const reference = new WeakRef(slothlet);
 	const add = (fn, key) => {
-		if (typeof fn !== "function" || trustedRootOwn.hasImplWrapper(fn) || WeakMapMethods.has(COPY_FUNCTIONS, fn)) return;
+		if (typeof fn !== "function" || trustedRootOwn.hasImplWrapper(fn, slothlet) || WeakMapMethods.has(COPY_FUNCTIONS, fn)) return;
 		WeakMapMethods.set(COPY_FUNCTIONS, fn, { slothlet: reference, file, key });
 	};
 	const members = (holder, prefix) => {

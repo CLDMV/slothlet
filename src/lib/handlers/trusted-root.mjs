@@ -134,20 +134,75 @@ const implWrappers = new WeakMap();
 const IMPL_REFS = new WeakSet();
 
 /**
- * The wrapper a leaf function is the function of (see {@link implWrappers}).
+ * Each leaf function's wrapper in each instance that recorded one (#1791), held as {@link implWrappers} holds one. Two
+ * instances whose modules share a function (a module-level object both export) each find their own node for it, so
+ * each instance's rules hold for its own code whatever the other read, and after the other shuts down.
+ * @type {WeakMap<Function, WeakMap<object, object>>}
+ * @private
+ */
+const implWrappersByInstance = new WeakMap();
+
+/**
+ * The wrapper an instance recorded for a leaf function (see {@link implWrappersByInstance}).
  * @param {*} impl - The function.
+ * @param {object} slothlet - The instance.
+ * @returns {object|undefined} The wrapper, or undefined when the instance recorded none, it is gone, or the instance shut down.
+ * @private
+ */
+function instanceImplWrapper(impl, slothlet) {
+	if (WeakSetMethods.has(RELEASED, slothlet)) return undefined;
+	const byInstance = WeakMapMethods.get(implWrappersByInstance, impl);
+	const entry = byInstance === undefined ? undefined : WeakMapMethods.get(byInstance, slothlet);
+	return entry === undefined ? undefined : WeakRefMethods.deref(entry);
+}
+
+/**
+ * The function each stand-in made of a module's function stands for. A stand-in is made once and kept, while the function
+ * may be recorded as a node's later, when a getter that answers it is first read (#1469): the record is looked up through
+ * here each time, so a stand-in handed out before that read is the node's function from then on.
+ * @type {WeakMap<Function, Function>}
+ * @private
+ */
+const STAND_IN_FUNCTIONS = new WeakMap();
+
+/**
+ * Note the function a stand-in stands for (see {@link STAND_IN_FUNCTIONS}).
+ * @param {*} standIn - The stand-in.
+ * @param {*} original - What it stands for.
+ * @returns {void}
+ * @internal
+ */
+function recordStandInFunction(standIn, original) {
+	if (typeof standIn === "function" && typeof original === "function") WeakMapMethods.set(STAND_IN_FUNCTIONS, standIn, original);
+}
+
+/**
+ * The wrapper a leaf function is the function of (see {@link implWrappers}). Given an instance, the wrapper that instance
+ * recorded for it first (see {@link implWrappersByInstance}): another instance's record never stands in for the asking
+ * instance's own. Otherwise, or when the instance recorded none, the wrapper recorded last. A stand-in with no record of
+ * its own answers for the function it stands for.
+ * @param {*} impl - The function.
+ * @param {object|null} [slothlet] - The instance asking.
  * @returns {object|undefined} The wrapper, or undefined when none is recorded or its instance is gone.
  * @internal
  */
-function implWrapperOf(impl) {
+function implWrapperOf(impl, slothlet) {
+	if (slothlet !== undefined && slothlet !== null && (typeof slothlet === "object" || typeof slothlet === "function")) {
+		const own = instanceImplWrapper(impl, slothlet);
+		if (own !== undefined) return own;
+	}
 	const entry = WeakMapMethods.get(implWrappers, impl);
-	if (entry === undefined || !WeakSetMethods.has(IMPL_REFS, entry)) return entry;
-	const wrapper = WeakRefMethods.deref(entry);
-	// A node standing for what a getter answered is not taken out as its instance shuts down (see recordImplWrapper): it has
-	// no standing after it.
-	return wrapper !== undefined && WeakSetMethods.has(ANSWER_REFS, entry) && WeakSetMethods.has(RELEASED, wrapper.____slothlet)
-		? undefined
-		: wrapper;
+	let wrapper = entry;
+	if (entry !== undefined && WeakSetMethods.has(IMPL_REFS, entry)) {
+		wrapper = WeakRefMethods.deref(entry);
+		// A node standing for what a getter answered is not taken out as its instance shuts down (see recordImplWrapper): it
+		// has no standing after it.
+		if (wrapper !== undefined && WeakSetMethods.has(ANSWER_REFS, entry) && WeakSetMethods.has(RELEASED, wrapper.____slothlet))
+			wrapper = undefined;
+	}
+	if (wrapper !== undefined) return wrapper;
+	const original = WeakMapMethods.get(STAND_IN_FUNCTIONS, impl);
+	return original === undefined ? undefined : implWrapperOf(original, slothlet);
 }
 
 /**
@@ -165,13 +220,14 @@ const ANSWER_REFS = new WeakSet();
 const RELEASED = new WeakSet();
 
 /**
- * Whether a leaf function has a wrapper recorded (see {@link implWrappers}).
+ * Whether a leaf function has a wrapper recorded (see {@link implWrappers}), in the instance given when one is.
  * @param {*} impl - The function.
+ * @param {object|null} [slothlet] - The instance asking.
  * @returns {boolean} True when it has one.
  * @internal
  */
-function hasImplWrapper(impl) {
-	return implWrapperOf(impl) !== undefined;
+function hasImplWrapper(impl, slothlet) {
+	return implWrapperOf(impl, slothlet) !== undefined;
 }
 
 /**
@@ -181,6 +237,23 @@ function hasImplWrapper(impl) {
  * @private
  */
 const implKeysOf = new WeakMap();
+
+/**
+ * Hold a wrapper's reference for a leaf function under the wrapper's instance (see {@link implWrappersByInstance}).
+ * @param {Function} impl - The function.
+ * @param {object} owner - The wrapper's instance.
+ * @param {WeakRef<object>} ref - The reference to the wrapper.
+ * @returns {void}
+ * @private
+ */
+function recordForInstance(impl, owner, ref) {
+	let byInstance = WeakMapMethods.get(implWrappersByInstance, impl);
+	if (byInstance === undefined) {
+		byInstance = new WeakMap();
+		WeakMapMethods.set(implWrappersByInstance, impl, byInstance);
+	}
+	WeakMapMethods.set(byInstance, owner, ref);
+}
 
 /**
  * Record a leaf function as the function of a wrapper (see {@link implWrappers}), under the wrapper's instance.
@@ -197,20 +270,22 @@ function recordImplWrapper(impl, wrapper) {
 	}
 	// A node standing for what a getter answered (#1469) records a function once per instance, while no live node of that
 	// instance stands for it: a getter answering the same function again answers the node made for it, and the function's
-	// own node (its export's) stays the one recorded. A node of another instance gives way to it, as a regular record does:
-	// every reader of the record holds the node to its own instance, so a function both instances read is gated by the one
-	// that read it last, never handed out ungated. Its instance does not list it (see implKeysOf): a getter answering a new
-	// function on each read would otherwise hold every one of them for the instance's whole life.
+	// own node (its export's) stays the one recorded. Each instance keeps its own record (see implWrappersByInstance), so a
+	// function two instances read is gated in each by that instance's node, whichever read it last. Its instance does not
+	// list it (see implKeysOf): a getter answering a new function on each read would otherwise hold every one of them for
+	// the instance's whole life.
 	if (wrapper.____slothletInternal?.unindexed === true) {
-		if (implWrapperOf(impl)?.____slothlet === owner) return;
+		if (instanceImplWrapper(impl, owner) !== undefined) return;
 		const ref = new WeakRef(wrapper);
 		WeakSetMethods.add(IMPL_REFS, ref);
 		WeakSetMethods.add(ANSWER_REFS, ref);
-		WeakMapMethods.set(implWrappers, impl, ref);
+		recordForInstance(impl, owner, ref);
+		if (implWrapperOf(impl)?.____slothlet !== owner) WeakMapMethods.set(implWrappers, impl, ref);
 		return;
 	}
 	const ref = new WeakRef(wrapper);
 	WeakSetMethods.add(IMPL_REFS, ref);
+	recordForInstance(impl, owner, ref);
 	WeakMapMethods.set(implWrappers, impl, ref);
 	let keys = WeakMapMethods.get(implKeysOf, owner);
 	if (keys === undefined) {
@@ -237,6 +312,8 @@ function releaseImplWrappers(slothlet) {
 	WeakMapMethods.delete(implKeysOf, slothlet);
 	for (const impl of mapKeys(keys)) {
 		if (implWrapperOf(impl)?.____slothlet === slothlet) WeakMapMethods.delete(implWrappers, impl);
+		const byInstance = WeakMapMethods.get(implWrappersByInstance, impl);
+		if (byInstance !== undefined) WeakMapMethods.delete(byInstance, slothlet);
 	}
 }
 
@@ -262,6 +339,12 @@ function releaseImplRecords(slothlet, fn, wrapper) {
 			const target = WeakRefMethods.deref(held);
 			if (target === undefined || target === wrapper) MapMethods.delete(keys, fn);
 		}
+	}
+	const byInstance = WeakMapMethods.get(implWrappersByInstance, fn);
+	const own = byInstance === undefined ? undefined : WeakMapMethods.get(byInstance, slothlet);
+	if (own !== undefined) {
+		const target = WeakRefMethods.deref(own);
+		if (target === undefined || target === wrapper) WeakMapMethods.delete(byInstance, slothlet);
 	}
 	const held = WeakMapMethods.get(implWrappers, fn);
 	if (held !== undefined) {
@@ -766,6 +849,7 @@ export function internals(consumer) {
 		implWrapperOf,
 		hasImplWrapper,
 		recordImplWrapper,
+		recordStandInFunction,
 		releaseImplWrappers,
 		releaseImplRecords,
 		readProtectedContextValue,
