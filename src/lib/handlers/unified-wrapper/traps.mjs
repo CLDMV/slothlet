@@ -5129,7 +5129,8 @@ export function TrapsLayer(Base) {
 						// answers the holder's call rule as outside a run (#1624).
 						if (!runKeptMemberWrite(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop)) {
 							const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
-							if (held !== undefined && !("value" in held)) wrapper[prop];
+							// The read alone is for the getter's gate: its answer is discarded (#1391).
+							if (held !== undefined && !("value" in held)) void wrapper[prop];
 						}
 						return runSink({ op: "delete" });
 					}
