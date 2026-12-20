@@ -635,6 +635,49 @@ function keepInheritedMemberNode(wrapper, prop, value, node) {
 }
 
 /**
+ * The nodes a node holding a module's own Proxy made for the values the Proxy answered for a member, by key and then by
+ * value: the Proxy may answer another value on each read (a description another than its `get`, a fresh object each
+ * time), and each value keeps its own node, so the same value read again is the same node and a fresh value a fresh one,
+ * as plain JS answers it. Nothing here keeps a value alive.
+ * @type {WeakMap<object, Map<PropertyKey, WeakMap<object, *>>>}
+ * @private
+ */
+const PROXY_MEMBER_NODES = new WeakMap();
+
+/**
+ * Keep the node made for a value a module's own Proxy answered for a member (see {@link PROXY_MEMBER_NODES}). The last one
+ * made is also kept as the member's node (see {@link keepInheritedMemberNode}), the node a walk to its path finds.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {PropertyKey} prop - The member's key.
+ * @param {object|Function} value - The value the Proxy answered.
+ * @param {*} node - The node made for it.
+ * @returns {*} `node`.
+ * @private
+ */
+function keepProxyMemberNode(wrapper, prop, value, node) {
+	let byKey = WeakMapMethods.get(PROXY_MEMBER_NODES, wrapper);
+	if (byKey === undefined) WeakMapMethods.set(PROXY_MEMBER_NODES, wrapper, (byKey = new Map()));
+	let byValue = MapMethods.get(byKey, prop);
+	if (byValue === undefined) MapMethods.set(byKey, prop, (byValue = new WeakMap()));
+	WeakMapMethods.set(byValue, value, node);
+	return keepInheritedMemberNode(wrapper, prop, value, node);
+}
+
+/**
+ * The node made before for a value a module's own Proxy answered for a member (see {@link keepProxyMemberNode}).
+ * @param {object} wrapper - The node's wrapper.
+ * @param {PropertyKey} prop - The member's key.
+ * @param {*} value - The value the Proxy answers now.
+ * @returns {*} The node, or `undefined`.
+ * @private
+ */
+function proxyMemberNode(wrapper, prop, value) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
+	const byValue = MapMethods.get(WeakMapMethods.get(PROXY_MEMBER_NODES, wrapper) ?? EMPTY_INHERITED_NODES, prop);
+	return byValue === undefined ? undefined : WeakMapMethods.get(byValue, value);
+}
+
+/**
  * The node a node made before for a member it inherits, while that member still has the same value.
  * @param {object} wrapper - The node's wrapper.
  * @param {PropertyKey} prop - The member's key.
@@ -707,7 +750,8 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	// layer still hands the value it was kept for, as the ordinary path answers a member it inherits (#913).
 	// Without this a layer whose value under it holds no descriptor for the member (a `Map` with a member held
 	// beside it) rebuilt the node on every read, and nothing of the member was ever the walk's to find.
-	const keptNode = inheritedMemberNode(wrapper, prop, value);
+	const holdsModuleProxy = wrapper.___holdsModuleProxy();
+	const keptNode = holdsModuleProxy ? proxyMemberNode(wrapper, prop, value) : inheritedMemberNode(wrapper, prop, value);
 	if (keptNode !== undefined) {
 		// A member holding the module's code is checked as a call of the node before the kept node is handed out
 		// (#632). A member that is a class instance is not: reading it is a read, as reading any node is — the
@@ -756,6 +800,11 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 			// kept, since the getter runs again on the next read. A live view drops a cached member the value
 			// under the layer has moved on from, so an instance replacing its field is followed, and one value
 			// hands out one node.
+			// A member of a module's own Proxy is never held on the wrapper: the Proxy answers it on every read, through its
+			// `get` trap, and a node held there would answer the next read in its place. It is kept per member and value, so the
+			// same value read again hands out the same node and a fresh one a fresh node, as plain JS answers the same object or
+			// a fresh one.
+			if (holdsModuleProxy) return keepProxyMemberNode(wrapper, prop, value, wrapped);
 			const underlyingDescriptor = Objects.getOwnPropertyDescriptor(layerUnderlying(impl), prop);
 			if (typeof underlyingDescriptor?.get === "function") return wrapped;
 			if (underlyingDescriptor !== undefined && "value" in underlyingDescriptor) {
@@ -819,7 +868,10 @@ function describedMemberNode(wrapper, prop, implDescriptor, kept, access, readNo
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager || !permissionManager.isEnabled()) return undefined;
 	if (!kept && !wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID)?.currentWrapper) return undefined;
-	if (implDescriptor === null || implDescriptor === undefined || !("value" in implDescriptor) || typeof prop !== "string") return undefined;
+	if (!("value" in implDescriptor) || typeof prop !== "string") return undefined;
+	// A member of a module's own Proxy is what its `get` trap answers on each read, never what a description held: a node
+	// made of the description's value would answer later reads in place of the trap.
+	if (wrapper.___holdsModuleProxy()) return undefined;
 	const value = implDescriptor.value;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
 	if (resolveWrapper(value) !== null || isTerminalData(value) || isErrorValue(value)) return undefined;

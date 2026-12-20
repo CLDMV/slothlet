@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:33:30-08:00 (1797737610)
+ *	@Last modified time: 2026-12-19T20:32:08-08:00 (1797741128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -518,12 +518,19 @@ function captureNode(wrapper) {
 			// A module's own Proxy answers for itself: its members are read live.
 		} else if (layerOverModuleProxy(impl)) {
 			// So does one a composition layer holds, directly or through the stand-in its maker reads it through: each
-			// member it holds is read live, as the layer hands it out (a node of it, whose call is checked when made).
+			// member it holds is read live, as the layer hands it out (a node of it, whose call is checked when made). The
+			// members are listed in the order the Proxy lists them, as plain JS lists it, with what the node holds itself
+			// beside them (a mount, an assigned value) after them.
 			const keys = Reflect.ownKeys(layerUnderlying(impl));
+			const ordered = new Map();
 			for (let index = 0; index < keys.length; index++) {
-				if (!isFrameworkReservedKey(keys[index]) && !MapMethods.has(members, keys[index]))
-					MapMethods.set(members, keys[index], SNAPSHOT_LIVE_MEMBER);
+				const key = keys[index];
+				if (isFrameworkReservedKey(key) || MapMethods.has(ordered, key)) continue;
+				MapMethods.set(ordered, key, MapMethods.has(members, key) ? MapMethods.get(members, key) : SNAPSHOT_LIVE_MEMBER);
 			}
+			for (let index = 0, held = mapEntriesToArray(members); index < held.length; index++)
+				if (!MapMethods.has(ordered, held[index][0])) MapMethods.set(ordered, held[index][0], held[index][1]);
+			return { members: ordered, extensible: open, prototype };
 		} else {
 			const held = layerUnderlying(impl);
 			const keys = Reflect.ownKeys(held);
@@ -588,6 +595,21 @@ function staleCachedMember(wrapper, key, described, held) {
 	if (hasOwn(cachedInternal, "sourceValue") && cachedInternal.sourceValue === value) return undefined;
 	if (cachedInternal.layerSource === value) return undefined;
 	return { __proto__: null, value, writable: now.writable, enumerable: described.enumerable, configurable: described.configurable };
+}
+
+/**
+ * Whether a node describes a member as a module's own Proxy describes it: the node holds the Proxy (see
+ * {@link UnifiedWrapper#___holdsModuleProxy}) and holds no member of its own at the key (a mount, a value assigned to
+ * it). Such a description carries the value the Proxy's `getOwnPropertyDescriptor` answers, which may differ from what
+ * its `get` answers, as plain JS describes it.
+ * @param {object} node - The node described.
+ * @param {string|symbol} prop - The member.
+ * @returns {boolean} True for a member the Proxy describes.
+ * @private
+ */
+function describedByModuleProxy(node, prop) {
+	const wrapper = nodeWrapperOf(node);
+	return wrapper !== null && wrapper.___holdsModuleProxy() && !hasOwn(wrapper, prop);
 }
 
 /**
@@ -7219,6 +7241,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										: heldFixed;
 							}
 							if (!("value" in desc)) return { __proto__: null, ...desc, configurable: true };
+							if (!forked() && describedByModuleProxy(node, prop))
+								return { __proto__: null, ...desc, value: handOut(prop, desc.value, false), configurable: true };
 							return {
 								__proto__: null,
 								...desc,

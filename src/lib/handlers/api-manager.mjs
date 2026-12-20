@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:51:58-08:00 (1797713518)
+ *	@Last modified time: 2026-12-19T20:41:18-08:00 (1797741678)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3228,6 +3228,29 @@ export class ApiManager extends ComponentBase {
 				if (assignedKeys != null) SetMethods.delete(assignedKeys, finalKey);
 				existing = readApiMember(parent, finalKey);
 			}
+		}
+		// A member a module's own Proxy answers is no member the node holds itself: the Proxy answers it on every read. A mount
+		// that lands on it holds it, so it is held on the node as the mount's, as a read made it, for as long as it is mounted
+		// (see #markMountedOver): the node stays the member's, never a value the host assigned.
+		if (
+			typeof moduleID === "string" &&
+			(collisionMode === "merge" || collisionMode === "merge-replace" || collisionMode === "replace") &&
+			parentWrapper &&
+			resolveWrapper(existing) !== null &&
+			resolveWrapper(existing) !== parentWrapper &&
+			!Objects.hasOwn(parentWrapper, finalKey) &&
+			parentWrapper.___holdsModuleProxy()
+		) {
+			Objects.defineProperty(parentWrapper, finalKey, {
+				__proto__: null,
+				value: existing,
+				writable: false,
+				enumerable: true,
+				configurable: true
+			});
+			const internal = parentWrapper.____slothletInternal;
+			if (!(internal.proxyAdopted instanceof Map)) internal.proxyAdopted = new Map();
+			MapMethods.set(internal.proxyAdopted, finalKey, existing);
 		}
 		// #441: addApiComponent writes to BOTH the api and boundApi trees in two separate
 		// setValueAtPath calls (boundApi is a pass-through proxy over api, so the same underlying
