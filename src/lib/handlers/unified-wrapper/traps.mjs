@@ -693,6 +693,38 @@ function settlesDuringCall(wrapper) {
 }
 
 /**
+ * What a function called on a node holding a composition layer over a class instance runs on (#1579): the instance,
+ * standing for the node when it comes back, as the receiver is on the same node with no layer (see
+ * {@link liveReceiver}) — a method of the instance, or one of another node's steered onto this one with `.call()`. A
+ * view `self` handed out counts only when it is a view of the node the method was read from, and a node of a run's tree
+ * holding members the run gave it stays the receiver, as {@link liveReceiver} decides for a node with no layer. A
+ * function the file exports beside the default, which the layer holds itself, runs on the node as given.
+ * @param {*} thisArg - The receiver the call was made on.
+ * @param {object} thisArgWrapper - Its wrapper.
+ * @param {object} layer - The composition layer the receiver's node holds.
+ * @param {object} methodNode - The wrapper of the function called.
+ * @returns {object|undefined} The instance, or `undefined` when the call runs on `thisArg` as given.
+ * @private
+ */
+function layerReceiver(thisArg, thisArgWrapper, layer, methodNode) {
+	const underlying = layerUnderlying(layer);
+	if (!isClassInstance(underlying)) return undefined;
+	const internal = thisArgWrapper.____slothletInternal;
+	if (internal.runHeldKeys !== undefined || internal.runHiddenKeys !== undefined) return undefined;
+	const methodPath = methodNode?.____slothletInternal?.apiPath;
+	const holderPath = internal.apiPath;
+	if (typeof methodPath === "string" && typeof holderPath === "string" && StringMethods.startsWith(methodPath, holderPath + ".")) {
+		const key = StringMethods.slice(methodPath, holderPath.length + 1);
+		if (!StringMethods.includes(key, ".") && !layerForwards(layer, key)) return undefined;
+	}
+	if (WeakMapMethods.has(SELF_VIEW_NODES, thisArg) && !selfIsMethodNode(thisArg, methodNode)) return undefined;
+	// A method running on the instance changes it where no trap sees it: the node is saved first for the runs open.
+	if (anyRunOpen()) snapshotBarrier(thisArgWrapper);
+	WeakMapMethods.set(SELF_INSTANCE_NODES, underlying, unwrapSelfView(thisArg));
+	return underlying;
+}
+
+/**
  * What `this` is when a node's own code runs on a value a node fronts: a method called on the node, or the hook the
  * value holds under `util.inspect.custom` (#1395). One decision for both, so they cannot drift apart. The value itself
  * for a node fronting a value a module keeps whole (and, for a view `self` handed out, only when it is a view of
@@ -715,6 +747,11 @@ function liveReceiver(thisArg, methodNode) {
 		thisArgImpl !== null &&
 		(typeof thisArgImpl === "object" || typeof thisArgImpl === "function") &&
 		thisArgWrapper?.____slothletInternal?.invalid !== true;
+	// A node holding a composition layer over a class instance (a default export beside named ones, #1579): a method of
+	// the instance runs on the instance, which stands for the node when it comes back, as it does for the same node with
+	// no layer; any other function called on the node runs on the node.
+	if (thisArgImplIsUsable && isCompositionLayer(thisArgImpl))
+		return layerReceiver(thisArg, thisArgWrapper, thisArgImpl, methodNode) ?? thisArg;
 	const thisArgIsLiveIdentity =
 		thisArgWrapper &&
 		thisArgImplIsUsable &&
@@ -3251,9 +3288,12 @@ export function TrapsLayer(Base) {
 								const cycle = nodeInCycle(wrapper, proxied);
 								if (cycle !== null) return cycle.___createProxy();
 							}
-							// A method of that instance its class gives it is a node of its own, as it is on a node with no layer:
-							// its calls run as the node's, so an instance it returns comes back as the node the method was read
-							// from (#1448), not the raw instance, while the method still runs on the instance itself.
+							// A method of that instance — one its class or a class it extends gives it, or one it holds of its
+							// own — is a node of its own, as it is on a node with no layer: its calls run as the node's, so an
+							// instance it returns comes back as the node the method was read from (#1448). The node holds the
+							// method itself, not the layer's copy bound to the instance, so a call steered onto another receiver
+							// (`.call(o)`, `.bind(o)`, a bare call of the method taken off the node) runs on that receiver, as in
+							// plain JS; a call on the node runs on the instance (see {@link layerReceiver}).
 							if (
 								typeof proxied === "function" &&
 								isCompositionLayer(wrapperInternal.impl) &&
@@ -3261,17 +3301,14 @@ export function TrapsLayer(Base) {
 								layerMethodOriginal(proxied) !== undefined
 							) {
 								const underlying = layerUnderlying(wrapperInternal.impl);
-								// Only the module's own code: a method the instance inherits from the engine or from a class
-								// Node ships (an emitter's `listenerCount`) stays as the layer hands it, as before.
-								if (
-									isClassInstance(underlying) &&
-									!hasOwn(underlying, prop) &&
-									!inheritedEngineMember(underlying, prop, proxied) &&
-									memberHoldsCode(layerMethodOriginal(proxied), searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet))
-								) {
+								// A method a class Node ships gives it (an emitter's `on`, `listenerCount`) is one too, as it is on
+								// the same instance alone in its file: a call of it is checked as a call of the node, and `on`
+								// hands back the node. A member `Object.prototype` gives every object, and a built-in data
+								// object's own members (a `Map`'s `get`), stay as the layer hands them, as they do with no layer.
+								if (isClassInstance(underlying) && !holdsDataKind(underlying) && !inheritedEngineMember(underlying, prop, proxied)) {
 									const held = inheritedMemberNode(wrapper, prop, proxied);
 									if (held !== undefined) return held;
-									const method = wrapper.___createChildWrapper(prop, proxied, null, wrapperInternal.deferChildAdopt);
+									const method = wrapper.___createChildWrapper(prop, layerMethodOriginal(proxied), null, wrapperInternal.deferChildAdopt);
 									if (method) return keepInheritedMemberNode(wrapper, prop, proxied, method);
 								}
 							}
