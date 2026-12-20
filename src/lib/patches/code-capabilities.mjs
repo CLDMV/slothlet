@@ -15,8 +15,8 @@
 
 /**
  * @fileoverview The built-in capability entry points: the function constructors by every route, the `vm` compile
- * functions, `Module.prototype._compile`, `process.binding`, `module.register`/`registerHooks` and the heap snapshots
- * of `node:v8`, wrapped while any instance holds the patch. Its body is in `helpers/capability-context`.
+ * functions, `Module.prototype._compile`, `process.binding`, `module.register`/`registerHooks`, and the heap snapshots,
+ * `queryObjects()` and `setFlagsFromString()` of `node:v8`, wrapped while any instance holds the patch. Its body is in `helpers/capability-context`.
  * @module @cldmv/slothlet/patches/code-capabilities
  * @internal
  *
@@ -61,7 +61,8 @@ export default definePatch({
 		["node:v8", "getHeapSnapshot"],
 		["node:v8", "writeHeapSnapshot"],
 		["node:v8", "setHeapSnapshotNearHeapLimit"],
-		["node:v8", "queryObjects"]
+		["node:v8", "queryObjects"],
+		["node:v8", "setFlagsFromString"]
 	],
 	install: installCapabilityWrappers,
 	uninstall: removeCapabilityWrappers,

@@ -393,7 +393,7 @@ export const TIER2_KEYS = (() => {
 	add("node:module.Module.prototype", ["_compile"]);
 	add("process", ["binding"]);
 	add("node:module", ["register", "registerHooks"]);
-	add("node:v8", ["getHeapSnapshot", "writeHeapSnapshot", "setHeapSnapshotNearHeapLimit", "queryObjects"]);
+	add("node:v8", ["getHeapSnapshot", "writeHeapSnapshot", "setHeapSnapshotNearHeapLimit", "queryObjects", "setFlagsFromString"]);
 	// promise, function-source, clone
 	add("Promise.prototype", ["then"]);
 	add("Function.prototype", ["toString"]);

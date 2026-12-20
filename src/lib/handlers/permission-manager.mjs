@@ -143,8 +143,8 @@ const CAPABILITY_PREFIX = "capability:";
  *   `contextify` binding);
  * - `imports`: importing a `data:` or `blob:` URL;
  * - `loader`: registering module hooks (`module.registerHooks()`, `module.register()`), and taking a heap snapshot
- *   (`v8.getHeapSnapshot()`, `v8.writeHeapSnapshot()`, `v8.setHeapSnapshotNearHeapLimit()`), and querying the heap's
- *   live objects (`v8.queryObjects()`).
+ *   (`v8.getHeapSnapshot()`, `v8.writeHeapSnapshot()`, `v8.setHeapSnapshotNearHeapLimit()`), querying the heap's
+ *   live objects (`v8.queryObjects()`), and setting V8's flags (`v8.setFlagsFromString()`).
  * @type {ReadonlyArray<string>}
  */
 const CAPABILITIES = Objects.freeze(["code", "imports", "loader"]);

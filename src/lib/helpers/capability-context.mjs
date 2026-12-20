@@ -35,7 +35,8 @@
  * - `capability:imports`: an `import()` of a `data:` or `blob:` URL (see the resolve hook in `instance-imports`).
  * - `capability:loader`: `module.registerHooks()` and `module.register()`, and the heap reads of `node:v8`: its
  *   snapshots (`getHeapSnapshot()`, `writeHeapSnapshot()`, `setHeapSnapshotNearHeapLimit()`), which hold every source
- *   loaded, and `queryObjects()`, which describes the live objects of a class, slothlet's own included.
+ *   loaded, `queryObjects()`, which describes the live objects of a class, slothlet's own included, and
+ *   `setFlagsFromString()`, whose `--allow-natives-syntax` lets code compiled after it read any script's source.
  *
  * Direct `eval` is not wrapped: wrapping the global would make every direct `eval` an indirect one. Its code names no
  * file, so it already has no module's standing.
@@ -564,12 +565,14 @@ function runtime_enable() {
 		runtime_install(NODE_MODULE, "registerHooks", () => checkCapability("loader", "module.registerHooks"));
 		runtime_install(NODE_MODULE, "register", () => checkCapability("loader", "module.register"));
 	}
-	// A heap snapshot holds the text of every source loaded, slothlet's seals and tickets included, and `queryObjects()`
-	// describes the live objects of a class, slothlet's own maps of seals and loaded sources included: both read what a
-	// loader hook would.
+	// A heap snapshot holds the text of every source loaded, slothlet's seals and tickets included, `queryObjects()`
+	// describes the live objects of a class, slothlet's own maps of seals and loaded sources included, and V8's flags
+	// (`--allow-natives-syntax`) let code compiled after them read any script's source: each reads what a loader hook
+	// would.
 	if (V8) {
 		for (
-			let ofIndex = 0, ofList = ["getHeapSnapshot", "writeHeapSnapshot", "setHeapSnapshotNearHeapLimit", "queryObjects"];
+			let ofIndex = 0,
+				ofList = ["getHeapSnapshot", "writeHeapSnapshot", "setHeapSnapshotNearHeapLimit", "queryObjects", "setFlagsFromString"];
 			ofIndex < ofList.length;
 			ofIndex++
 		) {
