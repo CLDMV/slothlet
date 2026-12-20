@@ -4344,6 +4344,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// the wrappers of the nodes the run made (a value it wrote that the node written took in as a node of its own, and the
 		// members such a node made of the values written to it): the run's own objects, never a reference to an instance node
 		madeNodes: new WeakSet(),
+		// each plain object or array the run wrote, by the node the run made of it first: the same value written again is that
+		// object, as plain JS keeps one object wherever it is stored (see madeOfValue)
+		madeOfValues: new WeakMap(),
+		// the value the change being made now writes, for the node it is taken in as (see noteMadeOf)
+		writing: undefined,
 		// the changes that store one of those nodes under a key (see madeLocation), by the node's wrapper, in the order made
 		madeKeys: new WeakMap(),
 		// the nodes tracked (see trackedNodes) and where each lives for the run (see currentPlaces), kept until a change can
@@ -4494,6 +4499,112 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (WeakSetMethods.has(run.madeNodes, wrapper)) return;
 		WeakSetMethods.add(run.madeNodes, wrapper);
 		changedTracking();
+	};
+	/**
+	 * Note the node the run made of a plain object or array it wrote, unless it made one of the value already.
+	 * @param {*} value - The value written.
+	 * @param {object|Function} real - The node made of it.
+	 * @returns {void}
+	 */
+	const noteMadeOf = (value, real) => {
+		if (value === null || typeof value !== "object" || WeakMapMethods.has(run.madeOfValues, value)) return;
+		WeakMapMethods.set(run.madeOfValues, value, real);
+	};
+	/**
+	 * The node the run made of a plain object or array it wrote before, when it wrote the value already: written again,
+	 * the value is that object, so every slot holding it reads one object with what was written to it. Undefined for any
+	 * other value.
+	 * @param {*} value - The value written.
+	 * @returns {object|Function|undefined} The node.
+	 */
+	const madeOfValue = (value) => {
+		if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) return undefined;
+		const real = WeakMapMethods.get(run.madeOfValues, value);
+		if (real !== undefined && WeakSetMethods.has(run.madeNodes, nodeWrapperOf(real))) return real;
+		return undefined;
+	};
+	/**
+	 * Note each member of a node the run made that holds a node of the instance, or a view of one, as the run stores the
+	 * node (#1577): the member is a reference to that node from then on, so the changes the run makes to the node move to
+	 * the member once the run removes or replaces the node at its own path, before anything reads it through the member.
+	 * A literal, a spread and an array the run writes hold what was in them when written, as plain JS holds it.
+	 * @param {object|Function} holder - The node's wrapper.
+	 * @returns {void}
+	 */
+	const noteHeldMembers = (holder) => {
+		if (noteHeld(holder, new Set())) changedTracking();
+	};
+	/**
+	 * Whether a plain object or array the run wrote holds a node of the instance, or a view of one, at any depth.
+	 * @param {*} value - The value.
+	 * @param {Set<object>} seen - The objects walked already.
+	 * @returns {boolean} Whether it does.
+	 */
+	const holdsNodeView = (value, seen) => {
+		if (value === null || typeof value !== "object" || SetMethods.has(seen, value)) return false;
+		if (WeakMapMethods.has(RUN_OF_VIEW, value) || isApiNode(value)) return true;
+		if (util.types.isProxy(value)) return false;
+		const prototype = Reflect.getPrototypeOf(value);
+		if (prototype !== Objects.prototype && prototype !== Arrays.prototype && prototype !== null) return false;
+		SetMethods.add(seen, value);
+		const keys = Reflect.ownKeys(value);
+		for (let index = 0; index < keys.length; index++) {
+			const described = Reflect.getOwnPropertyDescriptor(value, keys[index]);
+			if (described !== undefined && "value" in described && holdsNodeView(described.value, seen)) return true;
+		}
+		return false;
+	};
+	/**
+	 * Note the members of a node the run made, and of the nodes it made of the plain objects and arrays it holds, that
+	 * hold a node of the instance (see noteHeldMembers).
+	 * @param {object|Function} holder - The node's wrapper.
+	 * @param {Set<object|Function>} walked - The nodes walked already.
+	 * @returns {boolean} Whether one was noted.
+	 */
+	const noteHeld = (holder, walked) => {
+		if (SetMethods.has(walked, holder)) return false;
+		SetMethods.add(walked, holder);
+		const impl = holder.____slothletInternal.impl;
+		// A node keeps a member as a node of its own, which stands for the value written there, once it has made one; until
+		// then (and an array, for its elements, always) it holds the value as it was given it.
+		const array = Arrays.isArray(impl);
+		const given = impl !== null && (typeof impl === "object" || typeof impl === "function") ? impl : null;
+		const keys = array ? Reflect.ownKeys(impl) : concatLists(Reflect.ownKeys(holder), given === null ? [] : Reflect.ownKeys(given));
+		const done = new Set();
+		let noted = false;
+		for (let index = 0; index < keys.length; index++) {
+			const prop = keys[index];
+			if (typeof prop !== "string" || SetMethods.has(done, prop)) continue;
+			SetMethods.add(done, prop);
+			const ownMember = array ? undefined : Reflect.getOwnPropertyDescriptor(holder, prop);
+			const described = ownMember ?? (given === null ? undefined : Reflect.getOwnPropertyDescriptor(given, prop));
+			const value = described === undefined || !("value" in described) ? undefined : described.value;
+			if (value === null || (typeof value !== "object" && typeof value !== "function")) continue;
+			const child = ownMember === undefined ? null : resolveWrapper(value);
+			const source = child === null || child === undefined ? value : child.____slothletInternal.sourceValue;
+			if (source === null || (typeof source !== "object" && typeof source !== "function") || isOwnRoot(source)) continue;
+			if (WeakMapMethods.has(RUN_OF_VIEW, source) || isApiNode(source)) {
+				const node = referenceNodeOf(source);
+				if (node === undefined) continue;
+				listPush(run.localReferences, { __proto__: null, holder, prop, wrapper: nodeWrapperOf(node), live: true });
+				WeakSetMethods.add(run.referencedNodes, nodeWrapperOf(node));
+				noted = true;
+				continue;
+			}
+			// A plain object or array written inside it is a node the run made too, below the holder, once it holds such a node.
+			if (!holdsNodeView(source, new Set())) continue;
+			const innerReal = child === null || child === undefined ? Reflect.get(holder, prop) : value;
+			const inner = resolveWrapper(innerReal);
+			if (inner === null || inner === undefined || inner === holder || inner.____slothletInternal.sourceValue !== source) continue;
+			if (!WeakSetMethods.has(run.madeNodes, inner)) {
+				WeakSetMethods.add(run.madeNodes, inner);
+				noteMadeOf(source, innerReal);
+				listPush(run.localReferences, { __proto__: null, holder, prop, wrapper: inner, live: true });
+			}
+			noteHeld(inner, walked);
+			noted = true;
+		}
+		return noted;
 	};
 	/**
 	 * Note that what trackedNodes answers, or where a node it lists lives, may have changed.
@@ -5031,7 +5142,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const wrapper = real === undefined ? null : nodeWrapperOf(real);
 			if (wrapper !== null && wrapper !== undefined && wrapper.____slothlet === slothlet && !inRunTree(wrapper)) {
 				// A node itself, not a view of one, is one the node written made of the value: no instance node is stored bare here.
-				if (real === value && !isMade(wrapper)) noteMade(wrapper);
+				if (real === value && !isMade(wrapper)) {
+					noteMade(wrapper);
+					noteMadeOf(run.writing, real);
+					noteHeldMembers(wrapper);
+				}
 				if (WeakSetMethods.has(run.madeNodes, wrapper)) entry.madeNode = wrapper;
 			}
 		}
@@ -5724,15 +5839,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				? keyBorrowed(slothlet, run, prop) && borrowHostGate(slothlet, rootGate(slothlet))
 				: !forked() && borrowedHere() && hostWritesHere();
 		/**
-		 * The node a member read here is when the run made it (see isMade): one noted made already, or one a node the run
-		 * made took in of a value written to it (its own member, which it made a node of as it was read). Undefined for any
-		 * other value, and for a node a run this one is opened in made, which that run's view reads.
-		 * @param {string|symbol} prop - The member.
-		 * @param {*} value - What was read.
-		 * @param {boolean} childLocal - Whether it is the run's own.
-		 * @returns {object|Function|undefined} The node.
-		 */
-		/**
 		 * What a member of a node the run made stands for, when the node took it in of a value that stood for another object
 		 * (see handOut): the run's root view itself, the run's view of a node the run made, or the run's view of a node of the
 		 * instance at the node's own path, which the member is then tracked as holding (see homeOf). Undefined for any other
@@ -5767,6 +5873,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			return referenceView(node, host) ?? viewAt(concatLists(parts, [prop]), nodeBase(node, host), false, host);
 		};
+		/**
+		 * The node a member read here is when the run made it (see isMade): one noted made already, or one a node the run
+		 * made took in of a value written to it (its own member, which it made a node of as it was read), or the node the run
+		 * made first of the same value written into another slot (see madeOfValue). Undefined for any other value, and for a
+		 * node a run this one is opened in made, which that run's view reads.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} value - What was read.
+		 * @param {boolean} childLocal - Whether it is the run's own.
+		 * @returns {object|Function|undefined} The node.
+		 */
 		const madeMember = (prop, value, childLocal) => {
 			const madeReal = nodeRealOf(value);
 			const wrapper = madeReal === undefined ? null : nodeWrapperOf(madeReal);
@@ -5794,10 +5910,33 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				(own !== undefined &&
 					"value" in own &&
 					resolveWrapper(own.value) === wrapper &&
-					wrapper.____slothletInternal.userAssigned === true &&
-					wrapper.____slothletInternal.apiPath === `${holder.____slothletInternal.apiPath}.${prop}`);
+					wrapper.____slothletInternal.apiPath === `${holder.____slothletInternal.apiPath}.${prop}` &&
+					(wrapper.____slothletInternal.userAssigned === true ||
+						// A plain object or array a literal the run wrote held: the node stands for it, which is the run's object.
+						(source !== null &&
+							typeof source === "object" &&
+							!util.types.isProxy(source) &&
+							!WeakMapMethods.has(RUN_OF_VIEW, source) &&
+							!isApiNode(source))));
 			if (!madeHere) return undefined;
+			// The same value the run wrote into another slot first is that slot's object (see madeOfValue).
+			const written = kept !== undefined && "value" in kept && kept.value !== undefined ? kept.value : source;
+			const first = madeOfValue(written);
+			const firstWrapper = first === undefined ? null : nodeWrapperOf(first);
+			if (firstWrapper !== null && firstWrapper !== undefined && firstWrapper !== wrapper) {
+				let known = false;
+				for (let index = 0; index < run.localReferences.length && !known; index++) {
+					const entry = run.localReferences[index];
+					known = entry.live && entry.holder === holder && entry.prop === prop && entry.wrapper === firstWrapper;
+				}
+				if (!known) {
+					listPush(run.localReferences, { __proto__: null, holder, prop, wrapper: firstWrapper, live: true });
+					changedTracking();
+				}
+				return first;
+			}
 			noteMade(wrapper);
+			noteMadeOf(written, madeReal);
 			listPush(run.localReferences, { __proto__: null, holder, prop, wrapper, live: true });
 			return madeReal;
 		};
@@ -6584,8 +6723,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const child = own !== undefined && "value" in own ? resolveWrapper(own.value) : null;
 				if (child !== null && child !== undefined && child.____slothletInternal.impl === held) {
 					noteMade(child);
+					noteMadeOf(held, own.value);
 					wrapper = child;
 				}
+				if (child !== null && child !== undefined && WeakSetMethods.has(run.madeNodes, child)) noteHeldMembers(child);
 			}
 			if (wrapper !== null) {
 				listPush(run.localReferences, { __proto__: null, holder, prop, wrapper, live: true });
@@ -6604,6 +6745,36 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const makeChange = (op, prop, payload, instanceMade = false) => {
+			// A plain object or array the run wrote before is the object the run made of it (see madeOfValue): stored again, it
+			// is stored as that object.
+			const written =
+				op === "set"
+					? payload
+					: op === "define" && payload !== null && typeof payload === "object" && "value" in payload
+						? payload.value
+						: undefined;
+			const again = instanceMade || typeof prop !== "string" ? undefined : madeOfValue(written);
+			if (again !== undefined) {
+				const stored = madeView(again, concatLists(parts, [prop]), host);
+				payload = op === "set" ? stored : { __proto__: null, ...payload, value: stored };
+			}
+			const writing = run.writing;
+			run.writing = again === undefined ? written : undefined;
+			try {
+				return changeMade(op, prop, payload, instanceMade);
+			} finally {
+				run.writing = writing;
+			}
+		};
+		/**
+		 * Make a change through a view (see makeChange), once a value the run wrote before is the object made of it.
+		 * @param {"set"|"define"|"delete"} op - The change.
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} payload - The value or descriptor.
+		 * @param {boolean} [instanceMade=false] - Whether the host made the change on the instance already.
+		 * @returns {boolean} Whether it was made.
+		 */
+		const changeMade = (op, prop, payload, instanceMade = false) => {
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)

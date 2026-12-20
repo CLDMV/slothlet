@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:29:57-08:00 (1797740997)
+ *	@Last modified time: 2026-12-19T22:23:08-08:00 (1797747788)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,10 +16,12 @@
 /**
  * @fileoverview An object a run made is one object wherever the run holds it (#1577): an element of an array the run
  * made follows its object when an array method moves it, an object nothing holds any more keeps its members and its
- * identity, an object keeps its members once a member that held it is removed or replaced, the run's root view stored
- * in an object the run made is the root, a spread is shallow, and a change a run opened inside a run makes to an object
- * the outer run made stays in the inner run. Each row runs in a run and in runs opened two and three deep, with
- * permissions off and on, against a plain-JS twin, and the instance is unchanged after.
+ * identity, a node of the instance an object the run made holds keeps its changes once the run removes or replaces it
+ * at its own path, a plain value stored in several places is one object, an object keeps its members once a member
+ * that held it is removed or replaced, the run's root view stored in an object the run made is the root, a spread is
+ * shallow, and a change a run opened inside a run makes to an object the outer run made stays in the inner run. Each
+ * row runs in a run and in runs opened two and three deep, with permissions off and on, against a plain-JS twin, and
+ * the instance is unchanged after.
  *
  * Fixture: `api_tests/api_test_run_stored_node_reference`.
  */
@@ -224,6 +226,19 @@ describe.each(CONFIGS)(
 					[{ a: 1, b: 2 }]
 				);
 			});
+
+			it("takes a write once the object literal that held it is replaced, and serializes with it", async () => {
+				await same(
+					(v) => {
+						v.k = { p: { q: 1 } };
+						const x = v.k.p;
+						v.k = null;
+						x.q = 2;
+						return [x.q, shape(x), Object.keys(x), JSON.stringify(x)];
+					},
+					[2, { q: 2 }, ["q"], '{"q":2}']
+				);
+			});
 		});
 
 		describe("an object the run made keeps its members once a member that held it is removed or replaced", () => {
@@ -387,6 +402,213 @@ describe.each(CONFIGS)(
 						return [v.a.p.q, v.b.p === v.a.p];
 					},
 					[2, true]
+				);
+			});
+		});
+
+		describe("a node of the instance an object the run made holds keeps its changes once the run removes it at its own path", () => {
+			it("reads them through a member of an object literal", async () => {
+				await same(
+					(v) => {
+						v.c = { b: v.data.box };
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						return [v.c.b.inner.n, "box" in v.data];
+					},
+					[5, false]
+				);
+			});
+
+			it("reads them through a member of an object literal after the run moved the literal", async () => {
+				await same(
+					(v) => {
+						v.c = { b: v.data.box };
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						v.d = v.c;
+						return [v.d.b.inner.n, v.d === v.c];
+					},
+					[5, true]
+				);
+			});
+
+			it("reads them through a member of a spread", async () => {
+				await same(
+					(v) => {
+						v.c = { ...v.data };
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						return [v.c.box.inner.n];
+					},
+					[5]
+				);
+			});
+
+			it("reads them through a member of a spread after the run moved the spread", async () => {
+				await same(
+					(v) => {
+						v.c = { ...v.data };
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						v.d = v.c;
+						return [v.d.box.inner.n];
+					},
+					[5]
+				);
+			});
+
+			it("reads them through an element of an array", async () => {
+				await same(
+					(v) => {
+						v.c = [v.data.box];
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						return [v.c[0].inner.n, v.c.length];
+					},
+					[5, 1]
+				);
+			});
+
+			it("keeps them when the run writes through the member after removing the node", async () => {
+				await same(
+					(v) => {
+						v.c = { b: v.data.box };
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						v.c.b.top = 2;
+						return [v.c.b.inner.n, v.c.b.top, shape(v.c.b)];
+					},
+					[5, 2, { inner: { n: 5 }, top: 2 }]
+				);
+			});
+
+			it("keeps them once the run replaces the node at its own path", async () => {
+				await same(
+					(v) => {
+						v.c = { b: v.data.box };
+						v.data.box.inner.n = 5;
+						v.data.box = { other: 1 };
+						return [v.c.b.inner.n, shape(v.data.box)];
+					},
+					[5, { other: 1 }]
+				);
+			});
+
+			it("reads them through a literal inside a literal", async () => {
+				await same(
+					(v) => {
+						v.c = { x: { b: v.data.box }, y: [v.data.box] };
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						return [v.c.x.b.inner.n, v.c.y[0].inner.n, v.c.x.b === v.c.y[0]];
+					},
+					[5, 5, true]
+				);
+			});
+
+			it("reads them through a literal the run wrote into an object it made", async () => {
+				await same(
+					(v) => {
+						v.c = {};
+						v.c.k = { b: v.data.box };
+						v.data.box.inner.n = 5;
+						delete v.data.box;
+						return [v.c.k.b.inner.n];
+					},
+					[5]
+				);
+			});
+		});
+
+		describe("a plain value the run stores in several places is one object", () => {
+			it("is one object in each slot an array's fill wrote it to", async () => {
+				await same(
+					(v) => {
+						const o = { f: 1 };
+						v.arr = [1, 2, 3];
+						v.arr.fill(o);
+						v.arr[0].f = 2;
+						return [v.arr[1].f, v.arr[0] === v.arr[2], shape(v.arr)];
+					},
+					[2, true, [{ f: 2 }, { f: 2 }, { f: 2 }]]
+				);
+			});
+
+			it("is one object under two keys written apart", async () => {
+				await same(
+					(v) => {
+						const o = { f: 1 };
+						v.a = o;
+						v.b = o;
+						v.a.f = 2;
+						return [v.b.f, v.a === v.b];
+					},
+					[2, true]
+				);
+			});
+
+			it("is one object twice in an array literal", async () => {
+				await same(
+					(v) => {
+						const o = { f: 1 };
+						v.arr = [o, o];
+						v.arr[0].f = 2;
+						return [v.arr[1].f, v.arr[0] === v.arr[1]];
+					},
+					[2, true]
+				);
+			});
+
+			it("is one object twice in an object literal", async () => {
+				await same(
+					(v) => {
+						const o = { f: 1 };
+						v.k = { p: o, q: o };
+						v.k.p.f = 2;
+						return [v.k.q.f, v.k.p === v.k.q];
+					},
+					[2, true]
+				);
+			});
+
+			it("is one object in a literal and under a key written after it", async () => {
+				await same(
+					(v) => {
+						const o = { f: 1 };
+						v.k = { p: o };
+						v.a = o;
+						v.a.f = 2;
+						return [v.k.p.f, v.k.p === v.a];
+					},
+					[2, true]
+				);
+			});
+
+			it("is one object under two members of an object the run made", async () => {
+				await same(
+					(v) => {
+						const o = { f: 1 };
+						v.c = {};
+						v.c.x = o;
+						v.c.y = o;
+						v.c.y.f = 2;
+						return [v.c.x.f, v.c.x === v.c.y];
+					},
+					[2, true]
+				);
+			});
+
+			it("keeps what was written to it once the key that held it first is replaced", async () => {
+				await same(
+					(v) => {
+						const o = { f: 1 };
+						v.a = o;
+						v.a.f = 2;
+						v.a = null;
+						v.b = o;
+						return [v.b.f, v.a];
+					},
+					[2, null]
 				);
 			});
 		});
