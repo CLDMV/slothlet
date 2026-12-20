@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:02:22-08:00 (1797739342)
+ *	@Last modified time: 2026-12-19T20:15:05-08:00 (1797740105)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -203,8 +203,10 @@ describe.each(CONFIGS)("new members on a node fronting a module's own Proxy — 
 				await reload(api);
 				const answer = await api.pw.write("m", 1);
 				if (live === "topp") {
-					// The primitive kept the key: writing a member of a number throws, as in plain JavaScript.
-					expect(answer).toBe("TypeError");
+					// The primitive kept the key, so the write is one on the module's own primitive: the owner grant lets
+					// it through to plain JavaScript, where writing a member of a number throws, and without the grant the
+					// deny policy refuses it first, as it does before the reload.
+					expect(answer).toBe(permissions.owner ? "TypeError" : "PERMISSION_DENIED");
 					expect(api.wn).toBe(5);
 				} else {
 					expect(answer).toBe("PERMISSION_DENIED");
