@@ -430,6 +430,25 @@ setCloneModuleProxyReader((value) => {
 });
 
 /**
+ * The module's own Proxy a full-isolation run's view stands for: the one the node it reads through holds, under the layer
+ * the node holds it in when the file exports more beside it. Undefined for a view of anything else, which is copied
+ * through the view as before.
+ * @param {object} view - The run's view.
+ * @returns {object|undefined} The module's Proxy, or undefined.
+ * @private
+ */
+function runViewModuleProxy(view) {
+	let real = view;
+	while (WeakMapMethods.has(RUN_VIEWS, real)) real = WeakMapMethods.get(RUN_VIEWS, real);
+	if (real === null || (typeof real !== "object" && typeof real !== "function")) return undefined;
+	const wrapper = viewedNodeWrapper(real);
+	if (wrapper === null || !wrapper.___holdsModuleProxy()) return undefined;
+	let held = wrapper.____slothletInternal.impl;
+	while (isCompositionLayer(held)) held = layerUnderlying(held);
+	return util.types.isProxy(held) ? held : undefined;
+}
+
+/**
  * The module's own Proxy a value is, or that a stand-in slothlet handed out for it stands for (#1096).
  * @param {*} value - The value.
  * @returns {object|undefined} The module's Proxy, or undefined for anything else.
@@ -447,8 +466,13 @@ function moduleProxyIn(value) {
 setCloneNodeReader((value) => {
 	// A run's view (of a node, or of an object it reached as itself) is copied member by member through the view: what
 	// the run reads, as of its start, with what it wrote. A callable one is a function, which the platform refuses.
-	if (WeakMapMethods.has(RUN_VIEWS, value) || isRawRunView(value))
+	if (WeakMapMethods.has(RUN_VIEWS, value) || isRawRunView(value)) {
+		// A view of a node holding a module's own Proxy stands for that Proxy, which the platform refuses before anything of
+		// it is read, as it refuses the Proxy itself in plain JavaScript.
+		const ownProxy = WeakMapMethods.has(RUN_VIEWS, value) ? runViewModuleProxy(value) : undefined;
+		if (ownProxy !== undefined) return { value: ownProxy };
 		return typeof value === "function" ? { value } : { list: Arrays.isArray(value) };
+	}
 	// A view `self` handed a module over a built-in data object or an error a module holds: while the permission system is
 	// on it is copied from reads of it (see `runtime_slotCopy` in clone-context), off it is the platform's to clone.
 	const record = WeakMapMethods.get(SELF_MEMBER_VIEWS, value);

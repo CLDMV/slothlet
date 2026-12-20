@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:41:18-08:00 (1797741678)
+ *	@Last modified time: 2026-12-19T22:44:56-08:00 (1797749096)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6019,9 +6019,11 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Hand a node a mount covered back to the module's own Proxy that holds its parent: with no mount left on it, it is
-	 * the member the Proxy answered for again, listed while the Proxy lists it and no longer once the Proxy drops it,
-	 * whether the mount landed on a node a read had made or made the node itself.
+	 * Hand a member a mount covered back to the module's own Proxy that holds its parent: with no mount left on it, the node
+	 * the mount held is let go, so the Proxy answers the member again on every read, through its `get` trap, as it did
+	 * before the mount, whatever it answers now (a reload, or a Proxy that answers another value since). The member is
+	 * listed while the Proxy lists it and no longer once the Proxy drops it, whether the mount landed on a node a read had
+	 * made or made the node itself. A value the host assigned there is the host's, and stays.
 	 * @param {string} nodePath - The api path of the node.
 	 * @param {object} node - The node's wrapper.
 	 * @returns {void}
@@ -6031,14 +6033,15 @@ export class ApiManager extends ComponentBase {
 		const parts = this.#modulePathParts(nodePath);
 		if (parts.length < 2) return;
 		const key = parts[parts.length - 1];
+		if (node.____slothletInternal.userAssigned === true) return;
 		for (let treeIndex = 0, trees = [this.slothlet.api, this.slothlet.boundApi]; treeIndex < trees.length; treeIndex++) {
 			const parent = resolveWrapper(this.#memberAtPath(trees[treeIndex], copyList(parts, 0, -1)));
 			if (parent === null || !parent.___holdsModuleProxy()) continue;
 			const held = Reflect.getOwnPropertyDescriptor(parent, key);
-			if (held === undefined || !("value" in held) || resolveWrapper(held.value) !== node) continue;
+			if (held === undefined || !("value" in held) || resolveWrapper(held.value) !== node || !held.configurable) continue;
 			const internal = parent.____slothletInternal;
-			if (!(internal.proxyAdopted instanceof Map)) internal.proxyAdopted = new Map();
-			if (!MapMethods.has(internal.proxyAdopted, key)) MapMethods.set(internal.proxyAdopted, key, held.value);
+			if (internal.proxyAdopted instanceof Map) MapMethods.delete(internal.proxyAdopted, key);
+			Reflect.deleteProperty(parent, key);
 		}
 	}
 
@@ -7973,7 +7976,16 @@ export class ApiManager extends ComponentBase {
 		}
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (implForReload is never null here — the caller checked the build).
-		if (split && (MapMethods.size(split.foreign) > 0 || MapMethods.size(split.shared) > 0) && typeof implForReload === "object") {
+		// A module's own Proxy is applied whole: a copy of the members it answered now would answer them in place of its `get`
+		// trap from here on. The members set aside stay the node's own, answered before the Proxy is asked (see
+		// `_reattachSetAsideChildren`).
+		const keepsModuleProxy = util.types.isProxy(implForReload) && wrapper.___holdsModuleProxy();
+		if (
+			split &&
+			(MapMethods.size(split.foreign) > 0 || MapMethods.size(split.shared) > 0) &&
+			typeof implForReload === "object" &&
+			!keepsModuleProxy
+		) {
 			const withoutSetAside = {};
 			for (let ofIndex = 0, ofList = Objects.keys(implForReload); ofIndex < ofList.length; ofIndex++) {
 				const k = ofList[ofIndex];
@@ -8124,6 +8136,9 @@ export class ApiManager extends ComponentBase {
 		}
 		const impl = nodeWrapper.____slothletInternal.impl;
 		if (typeof impl === "function") return impl;
+		// A module's own Proxy is the namespace's value whole, with what the node holds beside it: a copy of the members it
+		// answers now would answer them in place of its `get` trap from here on.
+		if (nodeWrapper.___holdsModuleProxy()) return unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(nodeWrapper);
 		const children = {};
 		for (let ofIndex = 0, ofList = Objects.keys(nodeWrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];

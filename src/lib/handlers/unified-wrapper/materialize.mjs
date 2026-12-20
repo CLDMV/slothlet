@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:33:30-08:00 (1797737610)
+ *	@Last modified time: 2026-12-19T22:44:57-08:00 (1797749097)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1209,9 +1209,11 @@ export function MaterializeLayer(Base) {
 				// what serializes, and the serializer has already made the call check for the Proxy before it asks.
 				const exportPath = wrapper.____slothletInternal.exportPath;
 				const isMemberOfExport = Arrays.isArray(exportPath) && exportPath.length > (exportPath[0] === "default" ? 1 : 0);
+				// A node made of a module's own Proxy that a read handed out (no composition layer over it) is handed over the same way,
+				// lazy as eager: its members are what its `get` trap answers, never what a description of its target holds.
 				if (
 					readMember &&
-					isMemberOfExport &&
+					(isMemberOfExport || !isCompositionLayer(impl)) &&
 					wrapper.___holdsModuleProxy() &&
 					!ArrayMethods.some(Objects.keys(wrapper), (key) => {
 						if (SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)) return false;
@@ -3851,6 +3853,13 @@ export function MaterializeLayer(Base) {
 					recordObjectCycleNode(nestedWrapper, value);
 					nestedWrapper.____slothletInternal.moduleObject = null;
 				}
+				// A node made of what a module's own Proxy answered for a member, and every node beneath it, stands for a value the
+				// Proxy may answer afresh on every read: it is not indexed by its file (see `registerLeafFile`), which would make a
+				// weak reference to it on each read, and a weak reference keeps its target alive until the current job ends, so a
+				// loop reading such a member kept every node it made until the loop returned. Code running from the file is the
+				// file's own node's, which is indexed.
+				if (this.____slothletInternal.proxyAnswer === true || (deferChildAdopt && this.___holdsModuleProxy()))
+					nestedWrapper.____slothletInternal.proxyAnswer = true;
 				// Return proxy to maintain consistency with external assignments
 				// Children are stored as proxies on wrapper, getTrap returns them as-is
 				return nestedWrapper.___createProxy();

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T04:22:10-08:00 (1797078130)
+ *	@Last modified time: 2026-12-19T22:44:56-08:00 (1797749096)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -467,10 +467,12 @@ export class Metadata extends ComponentBase {
 	 * this.#ownFacts(api.math.add).apiPath; // "math.add"
 	 */
 	#ownFacts(target) {
-		const actualTarget = resolveWrapper(target) ?? target;
+		const wrapper = resolveWrapper(target);
+		const actualTarget = wrapper ?? target;
+		// Only a node holds an impl: a value that is none is never read for one, so a module's own Proxy runs no trap here.
 		return (
 			WeakMapMethods.get(this.#secureMetadata, actualTarget) ||
-			WeakMapMethods.get(this.#secureMetadata, actualTarget.____slothletInternal?.impl)
+			(wrapper ? WeakMapMethods.get(this.#secureMetadata, wrapper.____slothletInternal?.impl) : undefined)
 		);
 	}
 
@@ -523,8 +525,10 @@ export class Metadata extends ComponentBase {
 	 */
 	getSystemMetadata(target) {
 		if (!target || (typeof target !== "object" && typeof target !== "function")) return null;
-		const actualTarget = resolveWrapper(target) ?? target;
-		const impl = actualTarget.____slothletInternal?.impl;
+		const wrapper = resolveWrapper(target);
+		const actualTarget = wrapper ?? target;
+		// Only a node holds an impl: a value that is none is never read for one, so a module's own Proxy runs no trap here.
+		const impl = wrapper ? wrapper.____slothletInternal?.impl : undefined;
 		return (
 			WeakMapMethods.get(this.#secureMetadata, actualTarget) ||
 			(impl && (typeof impl === "object" || typeof impl === "function") ? WeakMapMethods.get(this.#secureMetadata, impl) : undefined) ||
