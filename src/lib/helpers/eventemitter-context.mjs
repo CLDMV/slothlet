@@ -799,14 +799,15 @@ function runtime_patchRawListeners() {
 		const raw = FunctionMethods.call(original, this, event);
 		for (let ofIndex = 0; ofIndex < raw.length; ofIndex++) {
 			const entry = raw[ofIndex];
-			if (
-				typeof entry === "function" &&
-				entry.____slothletOriginal !== undefined &&
-				entry.____slothletOnce !== true &&
-				entry.listener === entry.____slothletOriginal
-			) {
-				raw[ofIndex] = entry.____slothletOriginal;
+			if (typeof entry !== "function" || entry.____slothletOriginal === undefined) continue;
+			let unwraps;
+			try {
+				unwraps = entry.____slothletOnce !== true && entry.listener === entry.____slothletOriginal;
+			} catch {
+				// A listener the reader may not have, handed as a stand-in that refuses the read: it is handed as it is.
+				continue;
 			}
+			if (unwraps) raw[ofIndex] = entry.____slothletOriginal;
 		}
 		return raw;
 	};

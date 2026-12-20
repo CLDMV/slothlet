@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:02:17-08:00 (1797739337)
+ *	@Last modified time: 2026-12-19T23:17:12-08:00 (1797751032)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -204,4 +204,195 @@ export function routeInRun(name, how) {
  */
 export function ownRouteInRun(name, how) {
 	return self.slothlet.context.run({}, () => ownRoute(name, how));
+}
+
+/**
+ * Write a new list holding the first listener for `evt` into the emitter's table and run the list's own entry.
+ * @param {string} name - Which emitter.
+ * @param {string} how - `set` for an assignment, `define` for `Object.defineProperty`.
+ * @returns {{mine: *, back: *}} What running the list's entry did, and what running the entry read back did.
+ */
+export function copyWrite(name, how) {
+	const emitter = EMITTERS[name]();
+	const list = [emitter._events.evt];
+	try {
+		if (how === "set") emitter._events.__x = list;
+		else Object.defineProperty(emitter._events, "__x", { value: list, writable: true, enumerable: true, configurable: true });
+	} catch {
+		// A write the rules refuse leaves the list as it was built.
+	}
+	return {
+		mine: attempt(() => list[0]()),
+		back: attempt(() => {
+			const read = emitter._events.__x;
+			return typeof read === "function" ? read() : read?.[0]?.();
+		})
+	};
+}
+
+/** What {@link keep} kept. */
+let kept;
+
+/**
+ * Keep the emitter's table, or a list of two listeners of the reader's own in it, before anything else is registered.
+ * @param {string} name - Which emitter.
+ * @param {string} what - `table` or `list`.
+ * @returns {string} What was kept.
+ */
+export function keep(name, what) {
+	const emitter = EMITTERS[name]();
+	if (what === "table") kept = emitter._events;
+	else {
+		emitter.on("evt", function firstOwn() {
+			return "own";
+		});
+		emitter.on("evt", function secondOwn() {
+			return "own";
+		});
+		kept = emitter._events.evt;
+	}
+	return typeof kept;
+}
+
+/**
+ * Run what {@link keep} kept reaches now: the table's `evt` listener, or the third entry of the list.
+ * @param {string} what - `table` or `list`.
+ * @returns {*} What running it did.
+ */
+export function runKept(what) {
+	if (what === "mine") return typeof kept.evt === "function" ? attempt(() => kept.evt()) : "untouched";
+	if (what === "list" && kept[2] === undefined) return "absent";
+	return attempt(() => (what === "table" ? kept.evt() : kept[2]()));
+}
+
+/**
+ * Put a table of the reader's own in place of the emitter's, and keep it.
+ * @param {string} name - Which emitter.
+ * @param {string} how - `set` for an assignment, `define` for `Object.defineProperty`.
+ * @returns {string} A marker.
+ */
+export function replaceTable(name, how) {
+	const emitter = EMITTERS[name]();
+	if (how === "setter") {
+		// A table whose `evt` is an accessor of the reader's own, which would see whatever is stored there.
+		const box = {};
+		emitter._events = {
+			__proto__: null,
+			get evt() {
+				return box.evt;
+			},
+			set evt(value) {
+				box.evt = value;
+			}
+		};
+		kept = box;
+		return "replaced";
+	}
+	const mine = { __proto__: null };
+	if (how === "set") emitter._events = mine;
+	else Object.defineProperty(emitter, "_events", { value: mine, writable: true, enumerable: true, configurable: true });
+	kept = mine;
+	return "replaced";
+}
+
+/**
+ * Write the emitter's table, as the reader reads it, back in its place.
+ * @param {string} name - Which emitter.
+ * @returns {string} A marker.
+ */
+export function rewriteTable(name) {
+	const emitter = EMITTERS[name]();
+	const table = emitter._events;
+	emitter._events = table;
+	return "rewritten";
+}
+
+/**
+ * Register a once listener of the reader's own and read the table's entry for it.
+ * @param {string} name - Which emitter.
+ * @returns {{wrapped: boolean, result: *}} Whether the entry is a wrapper, and what running it did.
+ */
+export function ownOnce(name) {
+	const emitter = EMITTERS[name]();
+	const listener = function onceOwn() {
+		return "own";
+	};
+	try {
+		emitter.once("own", listener);
+		const entry = emitter._events.own;
+		return { wrapped: entry !== listener, result: attempt(() => entry()) };
+	} finally {
+		emitter.removeAllListeners("own");
+	}
+}
+
+/**
+ * Put a Proxy over the emitter's table in its place.
+ * @param {string} name - Which emitter.
+ * @returns {string} A marker.
+ */
+export function proxyTable(name) {
+	const emitter = EMITTERS[name]();
+	emitter._events = new Proxy(emitter._events, {});
+	return "installed";
+}
+
+/**
+ * Add a listener and remove it with Node's own methods run with the emitter as `this`.
+ * @param {string} name - Which emitter.
+ * @returns {*} How many listeners for the event are left, or `{ error: code }`.
+ */
+export function protoRemove(name) {
+	try {
+		const emitter = EMITTERS[name]();
+		const listener = function removedListener() {};
+		EventEmitter.prototype.on.call(emitter, "removed", listener);
+		EventEmitter.prototype.removeListener.call(emitter, "removed", listener);
+		return emitter.listenerCount("removed");
+	} catch (error) {
+		return { error: error?.code ?? error?.message };
+	}
+}
+
+/**
+ * Read whether the first listener for `evt` is a once wrapper, through the table and through `rawListeners`.
+ * @param {string} name - Which emitter.
+ * @returns {{table: *, reader: *}} What each read gave.
+ */
+export function onceFlag(name) {
+	const emitter = EMITTERS[name]();
+	return {
+		table: attempt(() => emitter._events.evt.____slothletOnce),
+		reader: attempt(() => emitter.rawListeners("evt")[0].____slothletOnce)
+	};
+}
+
+/**
+ * Register a listener of the reader's own, read it back through the table and write what was read into the table
+ * under another key.
+ * @param {string} name - Which emitter.
+ * @returns {boolean} Whether the table handed back the listener registered.
+ */
+export function ownWriteBack(name) {
+	const emitter = EMITTERS[name]();
+	const listener = function writtenBack() {
+		return "own";
+	};
+	emitter.on("ownw", listener);
+	const read = emitter._events.ownw;
+	emitter._events.copied = read;
+	return read === listener;
+}
+
+/** Each function a run this leaf opens can call. */
+const IN_RUN = { copyWrite, keep, runKept, replaceTable, protoRemove, onceFlag };
+
+/**
+ * Call one of this file's functions inside a run this leaf opens itself.
+ * @param {string} fn - The function's name.
+ * @param {...*} args - Its arguments.
+ * @returns {Promise<*>} What it answered.
+ */
+export function inRun(fn, ...args) {
+	return self.slothlet.context.run({}, () => IN_RUN[fn](...args));
 }

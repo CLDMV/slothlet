@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:34:37-08:00 (1797741277)
+ *	@Last modified time: 2026-12-19T23:17:13-08:00 (1797751033)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -107,6 +107,7 @@ let runtime_unwrapClassInstance,
 	runtime_classInstanceCreator,
 	listenerTableAnswer,
 	eventsTableAnswer,
+	eventsTableWritten,
 	readsEventsTable,
 	trustedRootOwn,
 	isLeafFileFunction,
@@ -3849,6 +3850,8 @@ const CROSSING_HANDLER = {
 			else crossAssertWrite(state, prop, "set");
 		}
 		const into = own ? state.original : crossIn(state, receiver);
+		// A write of an emitter's listener table stores what the rules let the writer put there (#1761).
+		if (own && readsEventsTable(state.original, prop)) value = eventsTableWritten(value);
 		const done = Reflect.set(state.original, prop, crossIn(state, value), into);
 		const fixed = Reflect.getOwnPropertyDescriptor(state.original, prop);
 		if (fixed && (!fixed.configurable || state.pinned)) crossSync(shadow, state, prop, crossDescribe(state, fixed));
@@ -3908,7 +3911,9 @@ const CROSSING_HANDLER = {
 		const absorbed = absorbsFrameworkName(shadow, prop, descriptor);
 		if (absorbed !== undefined) return absorbed;
 		const into = { ...descriptor };
-		if ("value" in descriptor) into.value = crossIn(state, descriptor.value);
+		// A definition of an emitter's listener table stores what the rules let the writer put there (#1761).
+		if ("value" in descriptor)
+			into.value = crossIn(state, readsEventsTable(state.original, prop) ? eventsTableWritten(descriptor.value) : descriptor.value);
 		if ("get" in descriptor) into.get = crossIn(state, descriptor.get);
 		if ("set" in descriptor) into.set = crossIn(state, descriptor.set);
 		const done = Reflect.defineProperty(state.original, prop, into);
@@ -4143,6 +4148,7 @@ export function MembraneLayer(Base) {
 					behindMemberView = methods.views.behindMemberView;
 					listenerTableAnswer = methods.views.listenerTableAnswer;
 					eventsTableAnswer = methods.views.eventsTableAnswer;
+					eventsTableWritten = methods.views.eventsTableWritten;
 					readsEventsTable = methods.views.readsEventsTable;
 					capturedView = methods.captured.view;
 					frontingNode = methods.views.frontingNode;

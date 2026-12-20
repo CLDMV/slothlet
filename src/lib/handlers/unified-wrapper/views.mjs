@@ -731,6 +731,9 @@ function selfMemberOf(value, reader, slothlet, parts, prop, through) {
 	// A reader's view of a prototype a node was given, and a stand-in a closed node holds for its code, are handed on
 	// as they are: each checks every read and change itself.
 	if (WeakMapMethods.has(GIVEN_VIEWS, value) || WeakMapMethods.has(PINNED_CODE_MEMBERS, value)) return value;
+	// A listener an emitter's held table or list hands as the function that was registered is that function (#1761).
+	if (through !== undefined && WeakMapMethods.has(HELD_TABLE_RAWS, through.value) && WeakSetMethods.has(HANDED_LISTENERS, value))
+		return value;
 	// A prototype's handle is the same object to every reader it is handed to, as a node is, and the object behind it to
 	// code nothing could refuse an access through it.
 	if (isPrototypeHandle(value)) return prototypeForHolder(slothlet, reader, value);
@@ -3164,18 +3167,36 @@ function listenerOwnerOf(entry, slothlet) {
 }
 
 /**
+ * Whether the code reading now is the leaf that registered a listener (#1761): a leaf's own listener is handed to it as
+ * the function itself, never a view of it, so it is the function the leaf registered.
+ * @param {object} slothlet - The instance.
+ * @param {object} owner - The registering leaf's wrapper.
+ * @returns {boolean} True when it is.
+ * @private
+ */
+function readsOwnListener(slothlet, owner) {
+	const reader = slothlet.contextManager?.getCallerIdentity?.()?.currentWrapper;
+	if (!reader?.____slothletInternal) return false;
+	return (
+		reader === owner ||
+		(reader.____slothlet === owner.____slothlet && reader.____slothletInternal.apiPath === owner.____slothletInternal.apiPath)
+	);
+}
+
+/**
  * One listener of an emitter's table as the code reading the table gets it (#700, #1761): the function itself while
  * the reader may call the node of the module that registered it (the reader's own listener among them) or no module
- * of the instance registered it, and otherwise a stand-in every use of which is checked as a call of that node. The
- * stand-in answers a read of `listener` (which Node's own `listeners()` makes of each entry to unwrap a `once`
- * wrapper) with the wrapped listener held the same way, so a read of the table that unwraps entries hands stand-ins too.
+ * of the instance registered it, and otherwise a stand-in every use of which is checked as a call of that node. The stand-in answers a read of `listener` (which Node's own `listeners()` makes of
+ * each entry to unwrap a `once` wrapper) with the wrapped listener held the same way, so a read of the table that
+ * unwraps entries hands stand-ins too.
  * @param {object} slothlet - The instance.
  * @param {*} entry - The entry.
  * @returns {*} The entry as the reader gets it.
  * @private
  */
 function heldListener(slothlet, entry) {
-	if (typeof entry !== "function" || WeakMapMethods.has(PINNED_CODE_MEMBERS, entry)) return entry;
+	if (typeof entry !== "function" || WeakMapMethods.has(LISTENER_STAND_IN_TARGETS, entry) || WeakMapMethods.has(PINNED_CODE_MEMBERS, entry))
+		return entry;
 	const owner = listenerOwnerOf(entry, slothlet);
 	if (!owner) return entry;
 	// The function itself is what is checked: a layer of slothlet's around it (a view of it) holds no code of its own.
@@ -3206,12 +3227,13 @@ function heldListener(slothlet, entry) {
 			const wrapped = Reflect.get(target, prop);
 			return typeof wrapped === "function" ? heldListener(slothlet, wrapped) : undefined;
 		}
-		if (prop === "____slothletOnce") return Reflect.get(target, prop) === true;
 		check();
+		if (prop === "____slothletOnce") return Reflect.get(target, prop) === true;
 		return Reflect.get(target, prop, receiver);
 	};
 	const standIn = new NativeProxy(entry, handler);
 	WeakMapMethods.set(PINNED_CODE_MEMBERS, standIn, entry);
+	WeakMapMethods.set(LISTENER_STAND_IN_TARGETS, standIn, entry);
 	MapMethods.set(byInstance, slothlet, standIn);
 	return standIn;
 }
@@ -3222,6 +3244,22 @@ function heldListener(slothlet, entry) {
  * @private
  */
 const LISTENER_STAND_INS = new WeakMap();
+
+/**
+ * What each stand-in {@link heldListener} made stands for: the entry as the read handed it. A write through a held
+ * table or list takes these off, and only these.
+ * @type {WeakMap<Function, Function>}
+ * @private
+ */
+const LISTENER_STAND_IN_TARGETS = new WeakMap();
+
+/**
+ * The entry of an emitter's table a listener was handed in place of ({@link handedListener}): slothlet's wrapper of it,
+ * which a write of the listener through a held table or list puts back.
+ * @type {WeakMap<Function, Function>}
+ * @private
+ */
+const HANDED_OWN_LISTENERS = new WeakMap();
 
 /**
  * Every trap of a listener's stand-in ({@link heldListener}), each checked before it runs.
@@ -3245,113 +3283,175 @@ const STAND_IN_TRAPS = [
 ];
 
 /**
+ * One entry written through a held table or list as the emitter's table holds it: a listener's stand-in as the entry it
+ * stands for, and a module's own listener handed in place of slothlet's wrapper of it as that wrapper.
+ * @param {*} entry - The entry written.
+ * @returns {*} What the table holds.
+ * @private
+ */
+function unheldEntry(entry) {
+	if (typeof entry !== "function") return entry;
+	if (WeakMapMethods.has(LISTENER_STAND_IN_TARGETS, entry)) return WeakMapMethods.get(LISTENER_STAND_IN_TARGETS, entry);
+	if (WeakMapMethods.has(HANDED_OWN_LISTENERS, entry)) return WeakMapMethods.get(HANDED_OWN_LISTENERS, entry);
+	return entry;
+}
+
+/**
  * The value a held table or list stands for once a listener's stand-in is taken off: what a write through one stores.
+ * A list the writer built (`[existing, listener]`, as Node builds one) is stored as a copy of it holding the entries
+ * the table holds, so the writer's own list is never changed and never becomes the emitter's: a listener registered
+ * later is never added to a list the writer still holds.
  * @param {*} value - The value written.
  * @returns {*} What the emitter's table holds.
  * @private
  */
 function unheldListener(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
-	if (WeakMapMethods.has(PINNED_CODE_MEMBERS, value)) return WeakMapMethods.get(PINNED_CODE_MEMBERS, value);
-	if (WeakMapMethods.has(HELD_TABLE_TARGETS, value)) return WeakMapMethods.get(HELD_TABLE_TARGETS, value);
-	// A new list Node builds of entries it read through the view (`[existing, listener]`) holds the listeners themselves.
-	if (Arrays.isArray(value) && !util.types.isProxy(value))
-		for (let index = 0; index < value.length; index++) {
-			const entry = value[index];
-			if (typeof entry === "function" && WeakMapMethods.has(PINNED_CODE_MEMBERS, entry))
-				value[index] = WeakMapMethods.get(PINNED_CODE_MEMBERS, entry);
-		}
-	return value;
+	if (typeof value === "function") return unheldEntry(value);
+	// A held list (`events[type] = list`, as Node writes one it read) is the emitter's own list.
+	if (WeakMapMethods.has(HELD_TABLE_RAWS, value)) return WeakMapMethods.get(HELD_TABLE_RAWS, value);
+	if (!Arrays.isArray(value)) return value;
+	const copy = [];
+	for (let index = 0; index < value.length; index++) listPush(copy, unheldEntry(value[index]));
+	return copy;
 }
 
 /**
- * What each held table or list ({@link eventsTableAnswer}) stands for: the table or list as the read handed it.
+ * What each held table or list ({@link eventsTableAnswer}) stands for: the table or list as the emitter holds it.
  * @type {WeakMap<object, object>}
  * @private
  */
-const HELD_TABLE_TARGETS = new WeakMap();
+const HELD_TABLE_RAWS = new WeakMap();
 
 /**
- * The held table or list made for each table (or list of listeners in it) as a read handed it, by instance.
+ * The table a module's write of an emitter's `_events` through a view it was handed stores (#1761): a table of the
+ * writer's own is stored as a copy of its data members holding the entries the table holds (see
+ * {@link unheldListener}), so the writer never holds the emitter's table and a listener registered later is never
+ * added to an object the writer still holds; a held table written back is the emitter's own table.
+ * @param {*} value - The value written.
+ * @returns {*} What the emitter holds.
+ * @private
+ */
+function eventsTableWritten(value) {
+	if (value === null || typeof value !== "object") return value;
+	if (WeakMapMethods.has(HELD_TABLE_RAWS, value)) return WeakMapMethods.get(HELD_TABLE_RAWS, value);
+	const copy = { __proto__: null };
+	const keys = Reflect.ownKeys(value);
+	for (let index = 0; index < keys.length; index++) {
+		const described = Reflect.getOwnPropertyDescriptor(value, keys[index]);
+		if (described === undefined || !("value" in described)) continue;
+		Reflect.defineProperty(copy, keys[index], {
+			__proto__: null,
+			value: unheldListener(described.value),
+			writable: true,
+			enumerable: true,
+			configurable: true
+		});
+	}
+	return copy;
+}
+
+/**
+ * The held table or list made for each table (or list of listeners in it) a read through the emitter's own node handed,
+ * by instance.
  * @type {WeakMap<object, Map<object, object>>}
  * @private
  */
 const HELD_TABLES = new WeakMap();
 
 /**
- * Whether a list of listeners in an emitter's table holds one the code reading it now may not have as itself.
- * @param {object} slothlet - The instance.
- * @param {Array<*>} list - The list, as the emitter holds it.
- * @returns {boolean} True when one is held.
+ * The held table or list made for each table (or list of listeners in it) a read through a view handed across a module
+ * line handed, by instance.
+ * @type {WeakMap<object, Map<object, object>>}
  * @private
  */
-function listHolds(slothlet, list) {
-	for (let index = 0; index < list.length; index++) {
-		const entry = list[index];
-		if (typeof entry === "function" && heldListener(slothlet, entry) !== entry) return true;
-	}
-	return false;
+const HELD_VIEW_TABLES = new WeakMap();
+
+/**
+ * The function a module registered, read off what its emitter's table holds for it: slothlet's wrapper of a listener
+ * (not a once wrapper, which the table holds without slothlet too) stands for the function it wraps.
+ * @param {Function} held - The table's entry.
+ * @returns {Function} The function the module registered.
+ * @private
+ */
+function ownListenerOf(held) {
+	const original = held.____slothletOriginal;
+	if (typeof original === "function" && held.____slothletOnce !== true && held.listener === original) return original;
+	return held;
 }
 
 /**
- * Whether an emitter's table holds a listener, alone or in a list, that the code reading it now may not have as itself.
- * @param {object} slothlet - The instance.
- * @param {object} table - The table, as the emitter holds it.
- * @returns {boolean} True when one is held.
+ * A listener of an emitter's table handed to a reader as the function that was registered ({@link ownListenerOf}),
+ * with every layer of slothlet's taken off it; a write of it back through a held table or list stores the entry the
+ * emitter held ({@link unheldEntry}).
+ * @param {Function} held - The table's entry.
+ * @returns {Function} The function that was registered.
  * @private
  */
-function tableHolds(slothlet, table) {
-	const keys = Reflect.ownKeys(table);
-	for (let index = 0; index < keys.length; index++) {
-		const described = Reflect.getOwnPropertyDescriptor(table, keys[index]);
-		if (described === undefined || !("value" in described)) continue;
-		const value = described.value;
-		if (typeof value === "function" && heldListener(slothlet, value) !== value) return true;
-		if (Arrays.isArray(value) && listHolds(slothlet, value)) return true;
-	}
-	return false;
+function handedListener(held) {
+	const registered = underlyingValue(ownListenerOf(held));
+	if (registered !== held) WeakMapMethods.set(HANDED_OWN_LISTENERS, registered, held);
+	WeakSetMethods.add(HANDED_LISTENERS, registered);
+	return registered;
 }
+
+/**
+ * Every function {@link handedListener} handed a reader as the function that was registered: read through the view
+ * `self` hands out of a held table or list, it is handed on as it is.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const HANDED_LISTENERS = new WeakSet();
 
 /**
  * An emitter's listener table, `_events`, as code reading it through the emitter's node or a view of it gets it
- * (#1761): as the read handed it while the table holds nothing the reader may not have, and otherwise a view of what
- * the read handed that hands each listener the reader may not have, alone or in a list, as a stand-in every use of
- * which is checked as a call of the node of the module that registered it ({@link heldListener}). A write through the
- * view reaches the table with stand-ins taken off, so Node's own methods run with the node as `this` work on the
- * emitter as they would. The host gets the emitter's own table; every reader while the permission system is off, and
- * a reader allowed every listener, get the table as the read handed it.
+ * (#1761): a view of what the read handed that hands each listener the reader may not have, alone or in a list, as a
+ * stand-in every use of which is checked as a call of the node of the module that registered it ({@link heldListener}),
+ * decided at each read, and the reader's own listener, and through the emitter's own node every listener the reader may
+ * have, as the function that was registered. A write through the view reaches
+ * the table with stand-ins taken off and a list stored as a copy, so Node's own methods run with the node as `this`
+ * work on the emitter as they would. The host gets the emitter's own table, and every reader while the permission
+ * system is off gets the table as the read handed it.
  * @param {object} slothlet - The instance.
  * @param {*} table - What reading `_events` gave.
  * @param {object} emitter - The emitter it was read from.
+ * @param {boolean} [direct=false] - Whether the read was made through the emitter's own node, which hands each listener
+ *   the reader may have as the function that was registered; a read through a view handed across a module line hands
+ *   it as the view does.
  * @returns {*} The table as the reader gets it.
  * @private
  */
-function eventsTableAnswer(slothlet, table, emitter) {
+function eventsTableAnswer(slothlet, table, emitter, direct = false) {
 	if (table === null || typeof table !== "object" || !slothlet?.handlers?.permissionManager?.isEnabled()) return table;
-	// The emitter's own table, read off the emitter without running any code: what the read handed may be a layer of
-	// slothlet's over it, whose entries are layers too.
-	const raw = Reflect.getOwnPropertyDescriptor(emitter, "_events")?.value;
-	if (raw === null || typeof raw !== "object" || util.types.isProxy(raw)) return table;
+	// The emitter's own table, read off the emitter: what the read handed may be a layer of slothlet's over it, whose
+	// entries are layers too. Whatever the emitter holds there is held, a Proxy put in place of the table among them;
+	// a table the emitter reports through an accessor is the one the read handed, with slothlet's layers taken off.
+	let raw = Reflect.getOwnPropertyDescriptor(emitter, "_events")?.value;
+	if (raw === null || typeof raw !== "object") raw = underlyingValue(table);
 	// The host reads the emitter's own table, and so the functions themselves.
 	if (!slothlet.contextManager?.getCallerIdentity?.()?.currentWrapper) return raw;
-	if (!tableHolds(slothlet, raw)) return table;
-	return heldTable(slothlet, table, raw, 0);
+	// Every module reader gets the held view, whatever the table holds now: each read is decided as it is made, so a
+	// table, or a list in it, kept before a listener is registered holds that listener to the rules once it is.
+	return heldTable(slothlet, table, raw, 0, direct);
 }
 
 /**
  * The held view of a table, or of a list in it (see {@link eventsTableAnswer}), the same one for each table as a read
  * handed it. Each read is decided on what the emitter holds at that key, as the code reading it at that moment may have
- * it; one the reader may have is answered as the read handed the table.
+ * it; one the reader may have is answered as the function that was registered or as the read handed it (see
+ * {@link eventsTableAnswer}).
  * @param {object} slothlet - The instance.
  * @param {object} shown - The table or list as the read handed it.
  * @param {object} raw - The table or list as the emitter holds it.
  * @param {number} depth - 0 for the table, 1 for a list in it.
+ * @param {boolean} direct - Whether the read was made through the emitter's own node (see {@link eventsTableAnswer}).
  * @returns {object} The view.
  * @private
  */
-function heldTable(slothlet, shown, raw, depth) {
-	let byInstance = WeakMapMethods.get(HELD_TABLES, shown);
-	if (byInstance === undefined) WeakMapMethods.set(HELD_TABLES, shown, (byInstance = new Map()));
+function heldTable(slothlet, shown, raw, depth, direct) {
+	const tables = direct ? HELD_TABLES : HELD_VIEW_TABLES;
+	let byInstance = WeakMapMethods.get(tables, shown);
+	if (byInstance === undefined) WeakMapMethods.set(tables, shown, (byInstance = new Map()));
 	const known = MapMethods.get(byInstance, slothlet);
 	if (known !== undefined) return known;
 	/**
@@ -3366,11 +3466,19 @@ function heldTable(slothlet, shown, raw, depth) {
 		if (described === undefined || !("value" in described)) return value;
 		const held = described.value;
 		if (typeof held === "function") {
-			const standIn = heldListener(slothlet, held);
-			return standIn !== held ? standIn : value;
+			const owner = listenerOwnerOf(held, slothlet);
+			if (!owner) return value;
+			// The reader's own listener, and through the emitter's node every listener the reader may have, is the
+			// function that was registered (`_events.evt === listener`, as without slothlet).
+			if (!readsOwnListener(slothlet, owner)) {
+				const standIn = heldListener(slothlet, held);
+				if (standIn !== held) return standIn;
+				if (!direct) return value;
+			}
+			return handedListener(held);
 		}
-		if (depth === 0 && Arrays.isArray(held) && value !== null && typeof value === "object" && listHolds(slothlet, held))
-			return heldTable(slothlet, value, held, 1);
+		if (depth === 0 && Arrays.isArray(held) && value !== null && typeof value === "object")
+			return heldTable(slothlet, value, held, 1, direct);
 		return value;
 	};
 	const view = new NativeProxy(shown, {
@@ -3395,7 +3503,7 @@ function heldTable(slothlet, shown, raw, depth) {
 				"value" in descriptor ? { __proto__: null, ...descriptor, value: unheldListener(descriptor.value) } : descriptor
 			)
 	});
-	WeakMapMethods.set(HELD_TABLE_TARGETS, view, shown);
+	WeakMapMethods.set(HELD_TABLE_RAWS, view, raw);
 	MapMethods.set(byInstance, slothlet, view);
 	return view;
 }
@@ -3424,7 +3532,7 @@ function nodeEventsRead(wrapper, prop, value) {
 	if (prop !== "_events" || value === null || typeof value !== "object") return value;
 	const emitter = underlyingValue(wrapper.____slothletInternal.impl);
 	if (!readsEventsTable(emitter, prop)) return value;
-	return eventsTableAnswer(wrapper.____slothlet, value, emitter);
+	return eventsTableAnswer(wrapper.____slothlet, value, emitter, true);
 }
 
 /**
@@ -4646,6 +4754,7 @@ export function ViewsLayer(Base) {
 					emitterOwnPrototype,
 					listenerTableAnswer,
 					eventsTableAnswer,
+					eventsTableWritten,
 					readsEventsTable,
 					nodeEventsRead,
 					readsEngineProto,

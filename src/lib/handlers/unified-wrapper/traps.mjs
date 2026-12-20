@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:34:37-08:00 (1797741277)
+ *	@Last modified time: 2026-12-19T23:17:13-08:00 (1797751033)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2065,12 +2065,8 @@ export function TrapsLayer(Base) {
 					// read runs (a getter, a Proxy's trap) could take it, and handed to this read's own gate (#661) and to a getter
 					// of the node's this read runs (see runAccessor).
 					const kept = takeCapturedAccess(wrapper);
-					const read = !kept
-						? getTrapFor(null, target, prop, ____receiver, access)
-						: withKeptAccessorRead(kept, () => getTrapFor(kept, target, prop, ____receiver, access));
-					// An emitter's listener table read through its node holds each listener another module registered to the
-					// rules, as its `listeners()` does (#1761).
-					return prop === "_events" ? nodeEventsRead(wrapper, prop, read) : read;
+					if (!kept) return getTrapFor(null, target, prop, ____receiver, access);
+					return withKeptAccessorRead(kept, () => getTrapFor(kept, target, prop, ____receiver, access));
 				};
 				const getTrapFor = (kept, target, prop, ____receiver, access = null) => {
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
@@ -5805,7 +5801,9 @@ export function TrapsLayer(Base) {
 						const internal = wrapper.____slothletInternal;
 						const fronted = hostFront(wrapper.____slothlet, inRunTree(wrapper), internal.apiPath ?? "", prop, value);
 						if (fronted !== value) return fronted;
-						return bindCapturedIdentity(wrapper, prop, value, access);
+						// An emitter's listener table read through its node holds each listener another module registered to the
+						// rules, as its `listeners()` does (#1761); the view bound to the reader is what it reads the rest through.
+						return nodeEventsRead(wrapper, prop, bindCapturedIdentity(wrapper, prop, value, access));
 					},
 					// The generator objects the node's module handed out are matched to their stand-ins around each call (#965).
 					apply: (target, thisArg, args) => runMirrored(wrapper, nodeApply, target, thisArg, args),

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:34:39-08:00 (1797741279)
+ *	@Last modified time: 2026-12-19T23:17:14-08:00 (1797751034)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -323,12 +323,11 @@ const PLACES = ["outside", "full", "partial", "leafRun"];
 const NODE_SHAPES = ["layAlone", "plainAlone", "layNest", "plainNest", "sharedLay", "sharedPlain"];
 const HELD = { kind: "function", result: { refused: "PERMISSION_DENIED" } };
 const OWN = { found: true, result: "own" };
-/** The routes that hand the listener as the emitter's readers return it; the rest read the table through the node. */
-const READER_ROUTES = ["listeners", "rawListeners", "call", "bind", "reflect", "getEventListeners"];
 
 /**
- * What the reader's own listener answers by each route at every place: a function that runs as it, never a stand-in,
- * and outside a run the listener itself from the emitter's readers.
+ * What the reader's own listener answers by each route at every place: the function it registered outside a run and in
+ * a partial-isolation one, and in a full-isolation run (the host's, and one the leaf opens) a function of the run's that
+ * runs as it.
  * @returns {Record<string, Record<string, *>>} The answers by place and route.
  */
 const ownAnswers = () =>
@@ -336,11 +335,10 @@ const ownAnswers = () =>
 		PLACES.map((place) => [
 			place,
 			Object.fromEntries(
-				ROUTES.map((how) => [how, place === "outside" && READER_ROUTES.includes(how) ? OWN : expect.objectContaining({ result: "own" })])
+				ROUTES.map((how) => [how, place === "full" || place === "leafRun" ? expect.objectContaining({ result: "own" }) : OWN])
 			)
 		])
 	);
-
 const SECRET = { kind: "function", result: "secret" };
 
 /**
@@ -385,9 +383,10 @@ describe.each(CROSS_MATRIX)(
 		/**
 		 * Boot the fixture, mount the `api.add` modules, load every node and register the registrar's listeners.
 		 * @param {object} permissions - The permissions config, without the attribution.
+		 * @param {boolean} [register=true] - Whether the registrar registers its listeners.
 		 * @returns {Promise<void>}
 		 */
-		const boot = async (permissions) => {
+		const boot = async (permissions, register = true) => {
 			api = await slothlet({
 				base: BASE,
 				mode: settings.mode,
@@ -412,7 +411,7 @@ describe.each(CROSS_MATRIX)(
 				["ext", "probe"]
 			])
 				await api[folder][file];
-			await api.registrar.reg.register();
+			if (register) await api.registrar.reg.register();
 		};
 
 		/** How many times the registrar's listeners have run. */
@@ -441,6 +440,33 @@ describe.each(CROSS_MATRIX)(
 			}
 			return out;
 		};
+
+		/**
+		 * Call one of the guest's functions at each place.
+		 * @param {string} fn - The function's name.
+		 * @param {Array<*>} args - Its arguments.
+		 * @param {string[]} [places] - The places.
+		 * @returns {Promise<Record<string, *>>} The answers by place.
+		 */
+		const at = async (fn, args, places = PLACES) => {
+			const out = {};
+			for (const place of places) {
+				out[place] = await withSuppressedSlothletErrorOutput(() => {
+					if (place === "outside") return api.guest.probe[fn](...args);
+					if (place === "leafRun") return api.guest.probe.inRun(fn, ...args);
+					return api.slothlet.context.scope({ context: {}, isolation: place, fn: () => api.guest.probe[fn](...args) });
+				});
+			}
+			return out;
+		};
+
+		/**
+		 * The same answer at every place given.
+		 * @param {*} answer - The answer.
+		 * @param {string[]} [places] - The places.
+		 * @returns {Record<string, *>} The answers by place.
+		 */
+		const everyPlace = (answer, places = PLACES) => Object.fromEntries(places.map((place) => [place, answer]));
 
 		it.each(NODE_SHAPES)("a module refused the registering leaf gets a stand-in by every route, in runs and out: %s", async (name) => {
 			await boot({ policy: "allow", rules: DENY_REGISTRAR });
@@ -481,8 +507,8 @@ describe.each(CROSS_MATRIX)(
 			async (name) => {
 				await boot({ policy: "allow", rules: DENY_EXT });
 				const before = runs();
-				expect(await take(api.ext.probe, name, false, ["outside", "leafRun"])).toEqual(everyRoute(SECRET, ["outside", "leafRun"]));
-				expect(runs()).toBe(before + 2 * ROUTES.length);
+				expect(await take(api.ext.probe, name, false)).toEqual(everyRoute(SECRET));
+				expect(runs()).toBe(before + PLACES.length * ROUTES.length);
 			}
 		);
 
@@ -491,10 +517,13 @@ describe.each(CROSS_MATRIX)(
 			expect(await take(api.guest.probe, name, true)).toEqual(ownAnswers());
 		});
 
-		it.each(["layRet", "plainRet"])("a leaf refused writes there gets its own listener by every route: %s", async (name) => {
-			await boot({ policy: "allow", rules: [...DENY_REGISTRAR, ...DENY_WRITES] });
-			expect(await take(api.guest.probe, name, true)).toEqual(ownAnswers());
-		});
+		it.each([...NODE_SHAPES.filter((name) => name !== "layAlone"), "layRet", "plainRet"])(
+			"a module refused the registering leaf and writes there gets its own listener as itself by every route: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: [...DENY_REGISTRAR, ...DENY_WRITES] });
+				expect(await take(api.guest.probe, name, true)).toEqual(ownAnswers());
+			}
+		);
 
 		it.each(["relayLayRet", "relayPlainRet"])("a module mounted with api.add gets its own listener by every route: %s", async (name) => {
 			await boot({ policy: "allow", rules: DENY_EXT });
@@ -539,6 +568,195 @@ describe.each(CROSS_MATRIX)(
 			const inRun = await api.slothlet.context.run({}, hostRoutes);
 			expect({ outside, inRun }).toEqual({ outside: everyRoute(SECRET, ["x"]).x, inRun: everyRoute(SECRET, ["x"]).x });
 			expect(runs()).toBe(before + 2 * ROUTES.length);
+		});
+
+		/** Each emitter a module refused the registering leaf reads, with the rules it is read under. */
+		const REFUSED_READS = [
+			...NODE_SHAPES.map((name) => [name, "a deny of the registering leaf", DENY_REGISTRAR]),
+			...[...NODE_SHAPES, "layRet", "plainRet"].map((name) => [name, "a deny of writes there too", [...DENY_REGISTRAR, ...DENY_WRITES]])
+		];
+		const REFUSED_CALL = { refused: "PERMISSION_DENIED" };
+		const WRITES = [];
+		for (const [name, label, rules] of REFUSED_READS) for (const how of ["set", "define"]) WRITES.push([name, how, label, rules]);
+
+		it.each(WRITES)(
+			"a stand-in a refused module puts in a list it writes into the table stays a stand-in in its list: %s by %s, %s",
+			async (name, how, _label, rules) => {
+				await boot({ policy: "allow", rules });
+				const before = runs();
+				const answers = await at("copyWrite", [name, how]);
+				expect(Object.fromEntries(Object.entries(answers).map(([place, answer]) => [place, answer.mine]))).toEqual(
+					everyPlace(REFUSED_CALL)
+				);
+				expect(runs()).toBe(before);
+			}
+		);
+
+		it.each(
+			NODE_SHAPES.flatMap((name) => [
+				[name, "set"],
+				[name, "define"]
+			])
+		)("a list a refused module writes into the table reaches it with the listener itself, read back held: %s by %s", async (name, how) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR });
+			const before = runs();
+			expect(await withSuppressedSlothletErrorOutput(() => api.guest.probe.copyWrite(name, how))).toEqual({
+				mine: REFUSED_CALL,
+				back: REFUSED_CALL
+			});
+			expect(runs()).toBe(before);
+			const written = EMITTERS[name](api)._events.__x;
+			expect(Array.isArray(written)).toBe(true);
+			expect(written).toHaveLength(1);
+			expect(written[0]()).toBe("secret");
+			expect(runs()).toBe(before + 1);
+		});
+
+		it.each(REFUSED_READS)(
+			"a table a refused module keeps before anything is registered holds what is registered later: %s, %s",
+			async (name, _label, rules) => {
+				await boot({ policy: "allow", rules }, false);
+				const before = runs();
+				const out = {};
+				for (const place of PLACES) {
+					await at("keep", [name, "table"], [place]);
+					await api.registrar.reg.register();
+					out[place] = (await at("runKept", ["table"], [place]))[place];
+					await api.registrar.reg.clear();
+				}
+				expect(out).toEqual(everyPlace(REFUSED_CALL));
+				expect(runs()).toBe(before);
+			}
+		);
+
+		it.each(NODE_SHAPES)("a list of a refused module's own listeners it keeps holds a listener registered later: %s", async (name) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR }, false);
+			const before = runs();
+			const out = {};
+			for (const place of PLACES) {
+				await at("keep", [name, "list"], [place]);
+				await api.registrar.reg.register();
+				const answer = (await at("runKept", ["list"], [place]))[place];
+				// A full-isolation run may read a copy of the list of its own, which a listener registered outside it never
+				// joins: the listener is not run either way.
+				out[place] = answer === "absent" && (place === "full" || place === "leafRun") ? REFUSED_CALL : answer;
+				await api.registrar.reg.clear();
+			}
+			expect(out).toEqual(everyPlace(REFUSED_CALL));
+			expect(runs()).toBe(before);
+		});
+
+		it.each(NODE_SHAPES)("a Proxy a module puts over the table is held as the table is: %s", async (name) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR }, false);
+			expect(await api.guest.probe.proxyTable(name)).toBe("installed");
+			await api.registrar.reg.register();
+			const before = runs();
+			expect(await take(api.guest.probe, name, false)).toEqual(everyRoute(HELD));
+			expect(runs()).toBe(before);
+		});
+
+		it.each(REFUSED_READS)("a stand-in refuses telling whether it is a once wrapper: %s, %s", async (name, _label, rules) => {
+			await boot({ policy: "allow", rules });
+			expect(await at("onceFlag", [name])).toEqual(everyPlace({ table: REFUSED_CALL, reader: REFUSED_CALL }));
+		});
+
+		it.each(
+			NODE_SHAPES.flatMap((name) => [
+				[name, "set"],
+				[name, "define"]
+			])
+		)("a table a module puts in place of the emitter's never holds what is registered later: %s by %s", async (name, how) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR }, false);
+			const before = runs();
+			const out = {};
+			for (const place of PLACES) {
+				await at("replaceTable", [name, how], [place]);
+				await api.registrar.reg.register();
+				out[place] = (await at("runKept", ["mine"], [place]))[place];
+				await api.registrar.reg.clear();
+			}
+			expect(out).toEqual(everyPlace("untouched"));
+			expect(runs()).toBe(before);
+		});
+
+		it.each(
+			["relayLayRet", "relayPlainRet"].flatMap((name) => [
+				[name, "set"],
+				[name, "define"],
+				[name, "setter"]
+			])
+		)(
+			"a table a module mounted with api.add puts in place of the emitter's never holds what is registered later: %s by %s",
+			async (name, how) => {
+				await boot({ policy: "allow", rules: DENY_EXT }, false);
+				const before = runs();
+				expect(await api.ext.probe.replaceTable(name, how)).toBe("replaced");
+				await api.registrar.reg.register();
+				expect(await withSuppressedSlothletErrorOutput(() => api.ext.probe.runKept())).toBe("untouched");
+				expect(await withSuppressedSlothletErrorOutput(() => api.ext.probe.route(name, "events"))).toEqual(HELD);
+				expect(runs()).toBe(before);
+			}
+		);
+
+		it.each(["relayLayRet", "relayPlainRet"])(
+			"a Proxy a module mounted with api.add puts over the table is held as the table is: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: DENY_EXT });
+				expect(await api.ext.probe.proxyTable(name)).toBe("installed");
+				const before = runs();
+				expect(await take(api.ext.probe, name, false)).toEqual(everyRoute(HELD));
+				expect(runs()).toBe(before);
+			}
+		);
+
+		it.each(NODE_SHAPES)("a table a module writes back as it reads it is the emitter's own, still held: %s", async (name) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR });
+			expect(await api.guest.probe.rewriteTable(name)).toBe("rewritten");
+			const before = runs();
+			expect(await take(api.guest.probe, name, false, ["outside"])).toEqual(everyRoute(HELD, ["outside"]));
+			expect(runs()).toBe(before);
+			expect(EMITTERS[name](api).listeners("evt")[0]()).toBe("secret");
+		});
+
+		it.each(NODE_SHAPES)("a module's own once listener is read through the table as the once wrapper running it: %s", async (name) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR });
+			expect(await api.guest.probe.ownOnce(name)).toEqual({ wrapped: true, result: "own" });
+		});
+
+		it("a table the emitter reports through an accessor is held as one it holds", async () => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR });
+			const emitter = api.plain.alone;
+			let table = emitter._events;
+			Object.defineProperty(emitter, "_events", {
+				get: () => table,
+				set: (value) => {
+					table = value;
+				},
+				enumerable: true,
+				configurable: true
+			});
+			const before = runs();
+			expect(await take(api.guest.probe, "plainAlone", false, ["outside"])).toEqual(everyRoute(HELD, ["outside"]));
+			expect(runs()).toBe(before);
+		});
+
+		it.each(["relayLayRet", "relayPlainRet"])(
+			"a table a module mounted with api.add writes back as it reads it is the emitter's own, still held: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: DENY_EXT });
+				expect(await api.ext.probe.rewriteTable(name)).toBe("rewritten");
+				const before = runs();
+				expect(await withSuppressedSlothletErrorOutput(() => api.ext.probe.route(name, "events"))).toEqual(HELD);
+				expect(runs()).toBe(before);
+				expect(api[name === "relayLayRet" ? "lay" : "plain"].ret.get().listeners("evt")[0]()).toBe("secret");
+			}
+		);
+
+		it.each(NODE_SHAPES)("a module's own listener written back into the table is stored as the emitter held it: %s", async (name) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR });
+			expect(await api.guest.probe.ownWriteBack(name)).toBe(true);
+			const table = EMITTERS[name](api)._events;
+			expect(table.copied).toBe(table.ownw);
 		});
 	}
 );

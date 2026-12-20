@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:02:18-08:00 (1797739338)
+ *	@Last modified time: 2026-12-19T23:17:13-08:00 (1797751033)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -169,4 +169,68 @@ export function routeInRun(name, how) {
  */
 export function ownRouteInRun(name, how) {
 	return self.slothlet.context.run({}, () => ownRoute(name, how));
+}
+
+/** What {@link replaceTable} kept. */
+let kept;
+
+/**
+ * Put a table of this module's own in place of the emitter's, and keep it.
+ * @param {string} name - Which emitter.
+ * @param {string} how - `set` for an assignment, `define` for `Object.defineProperty`.
+ * @returns {string} A marker.
+ */
+export function replaceTable(name, how) {
+	const emitter = EMITTERS[name]();
+	if (how === "setter") {
+		// A table whose `evt` is an accessor of this module's own, which would see whatever is stored there.
+		const box = {};
+		emitter._events = {
+			__proto__: null,
+			get evt() {
+				return box.evt;
+			},
+			set evt(value) {
+				box.evt = value;
+			}
+		};
+		kept = box;
+		return "replaced";
+	}
+	const mine = { __proto__: null };
+	if (how === "set") emitter._events = mine;
+	else Object.defineProperty(emitter, "_events", { value: mine, writable: true, enumerable: true, configurable: true });
+	kept = mine;
+	return "replaced";
+}
+
+/**
+ * What the table {@link replaceTable} kept holds for `evt` now.
+ * @returns {*} What running it did, or `untouched` when it holds nothing there.
+ */
+export function runKept() {
+	return typeof kept.evt === "function" ? attempt(() => kept.evt()) : "untouched";
+}
+
+/**
+ * Put a Proxy over the emitter's table in its place.
+ * @param {string} name - Which emitter.
+ * @returns {string} A marker.
+ */
+export function proxyTable(name) {
+	const emitter = EMITTERS[name]();
+	emitter._events = new Proxy(emitter._events, {});
+	return "installed";
+}
+
+/**
+ * Write the emitter's table, as this module reads it, back in its place.
+ * @param {string} name - Which emitter.
+ * @returns {string} A marker.
+ */
+export function rewriteTable(name) {
+	const emitter = EMITTERS[name]();
+	const table = emitter._events;
+	emitter._events = table;
+	return "rewritten";
 }
