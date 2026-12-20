@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:47:49-08:00 (1797720469)
+ *	@Last modified time: 2026-12-19T16:05:43-08:00 (1797725143)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3136,6 +3136,7 @@ export function RulesLayer(Base) {
 					fixedDescriptor,
 					arrayKeyHolder,
 					enforcePermission,
+					loadHeldRead,
 					registerLeafFunction,
 					bindCapturedIdentity,
 					canDefine,
