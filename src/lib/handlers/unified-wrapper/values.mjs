@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T17:06:31-08:00 (1797728791)
+ *	@Last modified time: 2026-12-19T19:52:02-08:00 (1797738722)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1402,12 +1402,17 @@ function answerNode(wrapper, prop, raw) {
 	let node = WeakMapMethods.get(byValue, raw);
 	if (node === undefined) {
 		const slothlet = wrapper.____slothlet;
-		// A node standing for what a getter answered is no new member: it emits no event and registers no owner.
+		// A node standing for what a getter answered is no new member: it emits no event and registers no owner. It is not
+		// indexed at its file, nor is any node made below it: a getter that answers a new object on each read makes a node on
+		// each read, and the index's reference to each would hold every one of them until the code reading them returns.
+		// Code running from the file is the module's, found through the nodes its build indexed.
 		slothlet.____quietBuild = (slothlet.____quietBuild ?? 0) + 1;
+		slothlet.____unindexedBuild = (slothlet.____unindexedBuild ?? 0) + 1;
 		try {
 			node = wrapper.___createChildWrapper(prop, raw);
 		} finally {
 			slothlet.____quietBuild -= 1;
+			slothlet.____unindexedBuild -= 1;
 		}
 		if (node === undefined || node === null || resolveWrapper(node) === null) node = null;
 		else adoptAnswerMembers(resolveWrapper(node), raw);
@@ -1462,6 +1467,20 @@ function noteAnswerNode(wrapper, prop, node) {
 		WeakMapMethods.set(ANSWER_RECORDS, wrapper, records);
 	}
 	MapMethods.set(records, prop, { getter, node: held });
+}
+
+/**
+ * Forget the node recorded for what a getter of a node last answered (see {@link noteAnswerNode}): the getter answered
+ * something no node stands for (a primitive, a built-in data object, an error), so the path below it holds no object of
+ * the module's data any more, as the same value stored as data would hold none.
+ * @param {object} wrapper - The wrapper of the node the getter belongs to.
+ * @param {string|symbol} prop - The member the getter answered.
+ * @returns {void}
+ * @private
+ */
+function forgetAnswerNode(wrapper, prop) {
+	const records = WeakMapMethods.get(ANSWER_RECORDS, wrapper);
+	if (records !== undefined) MapMethods.delete(records, prop);
 }
 
 /**
@@ -3836,6 +3855,7 @@ export function ValuesLayer(Base) {
 					dataReadOptions,
 					answerNode,
 					noteAnswerNode,
+					forgetAnswerNode,
 					accessorGetterOf,
 					ASSIGNED_DATA,
 					valueHoldsName,

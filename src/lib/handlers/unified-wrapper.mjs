@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:43-08:00 (1797702823)
+ *	@Last modified time: 2026-12-19T19:52:01-08:00 (1797738721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1401,6 +1401,8 @@ class UnifiedWrapper extends TrapsLayer(
 	 * @param {{parent: object, key: PropertyKey, byIndex: boolean, sourceValue: *}|null} [options.__position=null] - Internal:
 	 *   set by ___createChildWrapper for a child whose path follows an array position; applied before the constructor
 	 *   adopts members, so the child's own members are built under the position-following path too.
+	 * @param {boolean} [options.__unindexed=false] - Internal: the node stands for what a getter answered, or lies below
+	 *   one, so it is not indexed at its file nor recorded as its function's node.
 	 *
 	 * @description
 	 * Creates a unified wrapper instance for a specific API path. Extends ComponentBase
@@ -1444,6 +1446,9 @@ class UnifiedWrapper extends TrapsLayer(
 			// `{ parent, key, byIndex, sourceValue }`, applied before the constructor adopts members, so the
 			// child's own members are built under the position-following path too.
 			__position = null,
+			// Set by ___createChildWrapper for a node standing for what a getter answered, and every node below one: the node
+			// is not indexed at its file nor recorded as its function's node (see answerNode in unified-wrapper/values).
+			__unindexed = false,
 			// `{ value }` for a node built from a file whose module value is `null` or `undefined` (#792): a read of
 			// the node answers that value (see holdsNullish). initialImpl alone cannot say which it was.
 			nullishDefault = null
@@ -1467,6 +1472,7 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.id = StringMethods.substr(NumberMethods.toString(Math.random(), 36), 2, 9); // Unique ID for debugging
 		internal.mode = mode;
 		internal.apiPath = apiPath;
+		if (__unindexed) internal.unindexed = true;
 		if (__position) {
 			internal.sourceValue = __position.sourceValue;
 			followPosition(internal, __position.parent, __position.key, __position.byIndex);

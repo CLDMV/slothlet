@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T17:06:31-08:00 (1797728791)
+ *	@Last modified time: 2026-12-19T19:52:01-08:00 (1797738721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -273,7 +273,9 @@ let reservedKeysOwn,
 	ordinaryKeyOrder,
 	runMirrored,
 	isModuleProxy,
-	noteAnswerNode;
+	noteAnswerNode,
+	forgetAnswerNode,
+	answerNode;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -1669,6 +1671,8 @@ export function TrapsLayer(Base) {
 					inheritedEngineMember = methods.inherited.engineMember;
 					inherits = methods.values.inherits;
 					noteAnswerNode = methods.values.noteAnswerNode;
+					forgetAnswerNode = methods.values.forgetAnswerNode;
+					answerNode = methods.values.answerNode;
 					inspectShown = methods.inspect.shown;
 					inspectReceiver = methods.inspect.receiver;
 					ownHookShown = methods.inspect.ownHook;
@@ -2809,11 +2813,14 @@ export function TrapsLayer(Base) {
 						valueType === "bigint" ||
 						valueType === "symbol"
 					) {
+						// A getter that answered a node before and answers a primitive now no longer decides the path below it (#1469).
+						forgetAnswerNode(wrapper, prop);
 						return value;
 					}
 
 					// Return built-in objects that require proper 'this' binding directly without wrapping.
 					if (dataKind(value) !== null || isErrorValue(value)) {
+						forgetAnswerNode(wrapper, prop);
 						return value;
 					}
 
@@ -2885,6 +2892,18 @@ export function TrapsLayer(Base) {
 						if (held !== undefined) return held;
 					}
 
+					// What the module's own getter answered is the node standing for it at the getter's path (#1469): the same
+					// answer read again is the same node, as the same object stored as data is, and a new answer is a new node.
+					if (
+						!isInherited &&
+						typeof prop === "string" &&
+						currentImpl !== null &&
+						(typeof currentImpl === "object" || typeof currentImpl === "function") &&
+						typeof Objects.getOwnPropertyDescriptor(currentImpl, prop)?.get === "function"
+					) {
+						const answered = answerNode(wrapper, prop, value);
+						if (answered !== null) return answered;
+					}
 					// Propagate lazy adoption so a wrap-on-set subtree stays lazy on deep access (#329).
 					const wrapped = wrapper.___createChildWrapper(prop, value, null, wrapperInternal.deferChildAdopt);
 					// `___createChildWrapper` wraps ordinary object/function values — the only outcome reachable
@@ -5941,8 +5960,9 @@ export function TrapsLayer(Base) {
 				// Register this wrapper instance as genuine so permission enforcement can distinguish a real
 				// caller identity (`ctx.currentWrapper`) from a forged object and fail closed on the latter.
 				WeakSetMethods.add(trustedRootOwn.genuineWrappers, wrapper);
-				// Indexed by its file, so code running from that file elsewhere is known to be this leaf's (#597).
-				registerLeafFile(wrapper);
+				// Indexed by its file, so code running from that file elsewhere is known to be this leaf's (#597). A node standing
+				// for what a getter answered is not (see answerNode in values).
+				if (wrapper.____slothletInternal.unindexed !== true) registerLeafFile(wrapper);
 				return wrapper.____slothletInternal.proxy;
 			}
 		}

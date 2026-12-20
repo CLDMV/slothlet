@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T17:06:31-08:00 (1797728791)
+ *	@Last modified time: 2026-12-19T19:52:01-08:00 (1797738721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -164,6 +164,7 @@ let trustedRootOwn,
 	unwrapSelfView,
 	answerNode,
 	accessorGetterOf,
+	forgetAnswerNode,
 	isTerminalData,
 	madeOriginal,
 	selfView,
@@ -5281,7 +5282,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const getterAnswer = (gate, prop, answer) => {
 			// What the module's code answered reaches the run through the membrane, as the object it hands out: it is read as
 			// the object behind it.
-			if (gate) enforceRead(gate, prop, madeOriginal(unwrapSelfView(answer)));
+			const behind = madeOriginal(unwrapSelfView(answer));
+			if (gate) enforceRead(gate, prop, behind);
+			// An answer no node stands for leaves no node deciding the path below the getter.
+			if (gate && (behind === null || (typeof behind !== "object" && typeof behind !== "function") || isTerminalData(behind)))
+				forgetAnswerNode(gate, prop);
 			const node = answerNodeView(gate, prop, answer);
 			return node !== undefined ? node : handOut(prop, getterCopy(prop, answer), local);
 		};
@@ -7716,6 +7721,7 @@ export function RunLayer(Base) {
 					unwrapSelfView = methods.views.unwrapSelfView;
 					answerNode = methods.values.answerNode;
 					accessorGetterOf = methods.values.accessorGetterOf;
+					forgetAnswerNode = methods.values.forgetAnswerNode;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
 					viewsShared = methods.views.viewsShared;
 					viewsShared.frontTarget = frontTargetNow;
