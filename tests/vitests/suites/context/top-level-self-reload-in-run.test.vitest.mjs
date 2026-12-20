@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:53:50-08:00 (1797738830)
+ *	@Last modified time: 2026-12-19T21:28:17-08:00 (1797744497)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,6 +39,15 @@
  * what it read of `self`. The ES module helpers run in a Node process of their own, where slothlet's Node loader hooks
  * load them (vitest's module runner loads files without them); the helper a leaf imports during a call awaits a gate
  * that opens once the timer, immediate, tick and microtask it queued have run.
+ *
+ * The last blocks run in a Node process of their own too: helpers a leaf first imports or requires during a call reach
+ * `self` from their top level through `Function`, a direct `eval` and a script `vm` compiles under the file's URL,
+ * through a helper that has evaluated at the bottom of a deep recursion, by importing the specifier that ends their
+ * record (found in their own source asked of the loader again, or kept by a hook the leaf registered first), after an
+ * `await` a full reload ran under, and in CommonJS by setting `module.loaded` or taking their module out of Node's cache.
+ * Every one is refused. A top level that throws (at once, after an `await`, in CommonJS, or an api file's whose import
+ * fails to link) leaves nothing counted, and so does a second copy of slothlet's loader hooks registered before or after
+ * the instance.
  * @module tests/vitests/suites/context/top-level-self-reload-in-run
  */
 
@@ -799,5 +808,358 @@ describe.each(HELPER_ROWS)(
 				{ "later.cjs": 1 }
 			);
 		});
+	}
+);
+
+// A helper a leaf first imports during a call, after every load has ended, whose top level reaches `self` some other way:
+// through code compiled from a string, through a stack deeper than a read first looks, by importing the specifier that
+// tells slothlet its top level has ended, or by awaiting past a reload. A helper whose top level throws, or rejects after
+// an `await`, leaves nothing behind. Each runs in a Node process of its own, under slothlet's Node loader hooks.
+const LATE_CHILD_ROOT = path.join(process.cwd(), "tmp", "top-level-self-late-helper-child");
+
+const LATE_CHILD = String.raw`
+import path from "node:path";
+import nodeModule from "node:module";
+import { pathToFileURL } from "node:url";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import slothlet from "@cldmv/slothlet";
+import { evaluationsInFlight, evaluationsRunning } from "#helpers/loads-in-flight";
+const [root, runtime, mode, permissions, probeLines, copies] = JSON.parse(process.argv[1]);
+const BASE = path.join(root, "api");
+const H = path.join(root, "h");
+rmSync(root, { recursive: true, force: true });
+mkdirSync(BASE, { recursive: true });
+mkdirSync(H, { recursive: true });
+const SELF = 'import { self } from "@cldmv/slothlet/runtime";';
+const probe = (name) => probeLines.replace("NAME", name);
+const helper = (name, lines) => writeFileSync(path.join(H, name), [SELF, probe(name), ...lines, "globalThis.__log.push(record);", "export function read() {", "\treturn self.secret.get();", "}", ""].join("\n"));
+writeFileSync(path.join(BASE, "secret.mjs"), 'export function get() {\n\treturn "S";\n}\n');
+writeFileSync(
+	path.join(BASE, "late.mjs"),
+	[
+		'import nodeModule, { createRequire } from "node:module";',
+		"const require = createRequire(import.meta.url);",
+		"export async function imp(name) {",
+		'\tconst helper = await import("../h/" + name);',
+		"\treturn helper.read();",
+		"}",
+		// Registers a load hook that keeps what the loader hands back for the next helper, then imports it.
+		"export async function captured(name) {",
+		"\tconst hooks = nodeModule.registerHooks({",
+		"\t\tload(url, context, nextLoad) {",
+		"\t\t\tconst result = nextLoad(url, context);",
+		"\t\t\tconst ticket = new RegExp(\"slothlet-\" + \"evaluated:([0-9a-f-]{36})\").exec(String(result.source ?? \"\"))?.[1];",
+		"\t\t\tif (url.includes(name) && ticket) globalThis.__captured = ticket;",
+		"\t\t\treturn result;",
+		"\t\t}",
+		"\t});",
+		"\ttry {",
+		'\t\tconst helper = await import("../h/" + name);',
+		"\t\treturn helper.read();",
+		"\t} finally {",
+		"\t\thooks.deregister();",
+		"\t}",
+		"}",
+		"export async function bad(name) {",
+		"\ttry {",
+		'\t\tawait import("../h/" + name);',
+		"\t} catch (error) {",
+		'\t\treturn error?.message ?? "error";',
+		"\t}",
+		'\treturn "loaded";',
+		"}",
+		"export function req(name) {",
+		'\treturn require("../h/" + name).read();',
+		"}",
+		"export function badReq(name) {",
+		"\ttry {",
+		'\t\trequire("../h/" + name);',
+		"\t} catch (error) {",
+		'\t\treturn error?.message ?? "error";',
+		"\t}",
+		'\treturn "loaded";',
+		"}",
+		""
+	].join("\n")
+);
+// Code compiled from a string at the top level: Function, a direct eval, and a script vm compiles under the file's URL.
+helper("compiled.mjs", [
+	'import vm from "node:vm";',
+	'record.fn = probe(() => new Function("s", "return s.secret.get()")(self));',
+	'record.eval = probe(() => eval("self.secret.get()"));',
+	"globalThis.__self = self;",
+	'record.vm = probe(() => vm.runInThisContext("globalThis.__self.secret.get()", { filename: import.meta.url }));',
+	"delete globalThis.__self;"
+]);
+// A helper that has evaluated, whose function the top level calls: it reads self at the bottom of a deep recursion.
+writeFileSync(
+	path.join(H, "deeplib.mjs"),
+	[SELF, "export function readDeep(n) {", "\tif (n <= 0) return self.secret.get();", "\tconst value = readDeep(n - 1);", "\treturn value;", "}", ""].join("\n")
+);
+helper("deep.mjs", ['import { readDeep } from "./deeplib.mjs";', "record.deep5 = probe(() => readDeep(5));", "record.deep40 = probe(() => readDeep(40));", "record.deep200 = probe(() => readDeep(200));"]);
+// The top level asks the loader for its own source again and imports the specifier it finds there.
+helper("forge.mjs", [
+	'import nodeModule from "node:module";',
+	"let source = null;",
+	"const hooks = nodeModule.registerHooks({",
+	"\tload(url, context, nextLoad) {",
+	'\t\tif (url.startsWith("data:") && source === null) source = String(nextLoad(import.meta.url, context).source ?? "");',
+	"\t\treturn nextLoad(url, context);",
+	"\t}",
+	"});",
+	'await import("data:text/javascript,export default 1");',
+	"hooks.deregister();",
+	'const ticket = new RegExp("slothlet-" + "evaluated:([0-9a-f-]{36})").exec(source ?? "")?.[1];',
+	"record.source = typeof source;",
+	"record.sawTicket = Boolean(ticket);",
+	'if (ticket) await import("slothlet-evaluated:" + ticket);',
+	"record.forged = probe(() => self.secret.get());"
+]);
+// The top level imports the specifier a hook registered before its load kept from what the loader handed back.
+helper("forge2.mjs", [
+	"const ticket = globalThis.__captured;",
+	"delete globalThis.__captured;",
+	"record.captured = typeof ticket;",
+	'if (ticket) await import("slothlet-evaluated:" + ticket);',
+	"record.forged = probe(() => self.secret.get());"
+]);
+// The top level waits at a gate the host opens after a full reload.
+helper("gated.mjs", ["globalThis.__gate.entered();", "await globalThis.__gate.open;", "record.afterReload = probe(() => self.secret.get());"]);
+// CommonJS helpers whose top level says it has loaded, or takes itself out of Node's module cache, before reading self,
+// and one that throws.
+const cjsHelper = (name, lines) =>
+	writeFileSync(
+		path.join(H, name),
+		['const { self } = require("@cldmv/slothlet/runtime");', probe(name), ...lines, "globalThis.__log.push(record);", "module.exports = {", "\tread() {", "\t\treturn self.secret.get();", "\t}", "};", ""].join("\n")
+	);
+cjsHelper("marked.cjs", ["module.loaded = true;", "record.marked = probe(() => self.secret.get());"]);
+cjsHelper("uncached.cjs", ["delete require.cache[__filename];", "record.uncached = probe(() => self.secret.get());"]);
+writeFileSync(path.join(H, "throws.cjs"), ['require("@cldmv/slothlet/runtime");', 'throw new Error("thrown required");', ""].join("\n"));
+writeFileSync(path.join(H, "throws.mjs"), [SELF, 'throw new Error("thrown");', ""].join("\n"));
+writeFileSync(path.join(H, "throws-later.mjs"), [SELF, "await 0;", 'throw new Error("thrown later");', ""].join("\n"));
+helper("copy.mjs", []);
+// Api files mounted later: one whose top level throws, one whose import of a builtin fails to link.
+mkdirSync(path.join(root, "badthrow"), { recursive: true });
+mkdirSync(path.join(root, "badlink"), { recursive: true });
+writeFileSync(path.join(root, "badthrow", "leaf.mjs"), [SELF, 'throw new Error("leaf thrown");', "export function f() {", "\treturn true;", "}", ""].join("\n"));
+writeFileSync(path.join(root, "badlink", "leaf.mjs"), ['import { missing } from "node:path";', "export function f() {", "\treturn missing;", "}", ""].join("\n"));
+const call = async (fn) => {
+	try {
+		return await fn();
+	} catch (error) {
+		return error?.code ?? String(error);
+	}
+};
+// How many files slothlet still counts as evaluating: none once every top level has ended.
+const pending = () => (evaluationsRunning() ? evaluationsInFlight.count : 0);
+const take = () => globalThis.__log.splice(0);
+// A second copy of slothlet's loader hooks, registered on Node beside the first.
+const secondCopy = async () => {
+	const url = pathToFileURL(path.join(process.cwd(), "src/lib/helpers/instance-imports.mjs")).href + "?second-copy";
+	const second = await import(url);
+	if (second.installInstanceImportHooks(nodeModule, {}) !== true) throw new Error("second copy's hooks not registered");
+};
+globalThis.__log = [];
+if (copies === "before") await secondCopy();
+const api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions });
+globalThis.__host = api;
+const result = {};
+try {
+	if (copies === "after") await secondCopy();
+	if (copies) {
+		result.copyRead = await call(() => api.late.imp("copy.mjs"));
+		result.copyAgain = await call(() => api.late.imp("copy.mjs"));
+		result.copy = take();
+		result.pendingAfterCopy = pending();
+	} else {
+		result.compiledRead = await call(() => api.late.imp("compiled.mjs"));
+		result.compiled = take();
+		result.deepRead = await call(() => api.late.imp("deep.mjs"));
+		result.deep = take();
+		result.forgeRead = await call(() => api.late.imp("forge.mjs"));
+		result.forge = take();
+		result.forge2Read = await call(() => api.late.captured("forge2.mjs"));
+		result.forge2 = take();
+		let entered;
+		const held = new Promise((resolve) => (entered = resolve));
+		let open;
+		globalThis.__gate = { entered, open: new Promise((resolve) => (open = resolve)) };
+		const gated = call(() => api.late.imp("gated.mjs"));
+		await held;
+		result.pendingDuringGate = pending();
+		await api.slothlet.reload();
+		open();
+		await gated;
+		result.gated = take();
+		result.pendingBeforeBad = pending();
+		result.thrown = await call(() => api.late.bad("throws.mjs"));
+		result.pendingAfterThrow = pending();
+		result.thrownLater = await call(() => api.late.bad("throws-later.mjs"));
+		result.pendingAfterThrowLater = pending();
+		result.markedRead = await call(() => api.late.req("marked.cjs"));
+		result.uncachedRead = await call(() => api.late.req("uncached.cjs"));
+		result.required = take();
+		result.thrownRequired = await call(() => api.late.badReq("throws.cjs"));
+		result.pendingAfterThrowRequired = pending();
+		// A lazy mount loads its file on first use: the call does, where an eager add already has.
+		await call(() => api.slothlet.api.add("badthrow", path.join(root, "badthrow")));
+		await call(() => api.badthrow.leaf.f());
+		result.pendingAfterLeafThrow = pending();
+		await call(() => api.slothlet.api.add("badlink", path.join(root, "badlink")));
+		await call(() => api.badlink.leaf.f());
+		result.pendingAfterLeafLink = pending();
+	}
+} finally {
+	await api.slothlet.shutdown();
+	rmSync(root, { recursive: true, force: true });
+}
+process.stdout.write("RESULT " + JSON.stringify(result) + "\n");
+`;
+
+/**
+ * Runs one row's late-helper steps in a Node process of its own.
+ * @param {{ runtime: string, mode: string, name: string, permissions: object }} row - The row.
+ * @param {"before"|"after"|""} [copies=""] - Register a second copy of slothlet's loader hooks before the instance is
+ *   built, after it, or not at all.
+ * @returns {object} What each step answered.
+ */
+function runLateChild({ runtime, mode, name, permissions }, copies = "") {
+	const root = path.join(LATE_CHILD_ROOT, `${process.pid}-${runtime}-${mode}-${name}-${copies || "one"}`);
+	const child = spawnSync(
+		process.execPath,
+		[
+			"--conditions=slothlet-dev",
+			"--input-type=module",
+			"-e",
+			LATE_CHILD,
+			JSON.stringify([root, runtime, mode, permissions, HELPER_PROBE.join("\n"), copies])
+		],
+		{ cwd: process.cwd(), encoding: "utf8", timeout: 120000 }
+	);
+	const line = String(child.stdout)
+		.split("\n")
+		.find((text) => text.startsWith("RESULT "));
+	if (!line) throw new Error(`no result: ${child.stderr}`);
+	return JSON.parse(line.slice("RESULT ".length));
+}
+
+describe.each(HELPER_ROWS)(
+	"a helper a leaf first imports during a call reaches no self from its top level, in a process of its own > $runtime / $mode / permissions $name",
+	(row) => {
+		let result;
+
+		beforeAll(() => {
+			result = runLateChild(row);
+		});
+
+		afterAll(() => {
+			rmSync(LATE_CHILD_ROOT, { recursive: true, force: true });
+		});
+
+		// With the permission system on, module code is refused Function and vm as capabilities before either runs.
+		const compiler = row.permissions.mode === "on" ? "PERMISSION_CAPABILITY_REFUSED" : "refused";
+
+		it("is refused through code compiled from a string: Function, a direct eval and a script vm compiles under its URL", () => {
+			expect(result.compiledRead).toBe("S");
+			expect(result.compiled).toEqual([{ file: "compiled.mjs", ...HELPER_REFUSED, fn: compiler, eval: "refused", vm: compiler }]);
+		});
+
+		it("is refused through a helper that has evaluated, however deep the stack below the read", () => {
+			expect(result.deepRead).toBe("S");
+			expect(result.deep).toEqual([{ file: "deep.mjs", ...HELPER_REFUSED, deep5: "refused", deep40: "refused", deep200: "refused" }]);
+		});
+
+		// With the permission system on, module code is refused `node:module` as a capability, so neither helper loads.
+		if (row.permissions.mode === "on") {
+			it("cannot register loader hooks from module code to ask for its source", () => {
+				expect(result.forgeRead).toBe("PERMISSION_CAPABILITY_REFUSED");
+				expect(result.forge).toEqual([]);
+				expect(result.forge2Read).toBe("PERMISSION_CAPABILITY_REFUSED");
+				expect(result.forge2).toEqual([]);
+			});
+		} else {
+			it("is refused after importing the specifier found in its own source asked of the loader again, which hands back none", () => {
+				expect(result.forgeRead).toBe("S");
+				expect(result.forge).toEqual([{ file: "forge.mjs", ...HELPER_REFUSED, source: "string", sawTicket: false, forged: "refused" }]);
+			});
+
+			it("is refused after importing the specifier a hook kept from the source the loader handed back for it", () => {
+				expect(result.forge2Read).toBe("S");
+				expect(result.forge2).toEqual([{ file: "forge2.mjs", ...HELPER_REFUSED, captured: "string", forged: "refused" }]);
+			});
+		}
+
+		it("is refused after a top-level await a full reload ran under", () => {
+			expect(result.pendingDuringGate).toBeGreaterThan(0);
+			expect(result.gated).toEqual([{ file: "gated.mjs", ...HELPER_REFUSED, afterReload: "refused" }]);
+		});
+
+		it("is refused in a CommonJS helper whose top level marks its module loaded, or takes it out of Node's module cache", () => {
+			expect(result.required).toEqual([
+				{ file: "marked.cjs", ...HELPER_REFUSED, marked: "refused" },
+				{ file: "uncached.cjs", ...HELPER_REFUSED, uncached: "refused" }
+			]);
+		});
+
+		it("the leaf reads its own self through the CommonJS helper whose top level marked its module loaded", () => {
+			expect(result.markedRead).toBe("S");
+		});
+
+		// A CommonJS helper that took its module out of Node's cache leaves its functions unplaced with the permission
+		// system on: the leaf's read through it is refused as unattributed code. That is how a file Node's cache no longer
+		// holds is placed, apart from how a top level ends; the row flips to a plain `it` once it is fixed.
+		const uncachedRead = row.permissions.mode === "on" ? it.fails : it;
+		uncachedRead("the leaf reads its own self through the CommonJS helper that took its module out of Node's cache", () => {
+			expect(result.uncachedRead).toBe("S");
+		});
+
+		it("leaves nothing counted once an api file's top level has thrown, or its import has failed to link", () => {
+			expect(result.pendingAfterLeafThrow).toBe(0);
+			expect(result.pendingAfterLeafLink).toBe(0);
+		});
+
+		it("leaves nothing counted once a CommonJS helper's top level has thrown", () => {
+			expect(result.thrownRequired).toBe("thrown required");
+			expect(result.pendingAfterThrowRequired).toBe(0);
+		});
+
+		it("leaves nothing counted once a top level has thrown, at once or after an await", () => {
+			expect(result.pendingBeforeBad).toBe(0);
+			expect(result.thrown).toBe("thrown");
+			expect(result.pendingAfterThrow).toBe(0);
+			expect(result.thrownLater).toBe("thrown later");
+			expect(result.pendingAfterThrowLater).toBe(0);
+		});
+	}
+);
+
+describe.each(HELPER_ROWS)(
+	"a helper a leaf first imports during a call, with a second copy of slothlet's loader hooks registered, in a process of its own > $runtime / $mode / permissions $name",
+	(row) => {
+		afterAll(() => {
+			rmSync(LATE_CHILD_ROOT, { recursive: true, force: true });
+		});
+
+		const results = {};
+
+		beforeAll(() => {
+			for (const copies of ["before", "after"]) results[copies] = runLateChild(row, copies);
+		});
+
+		it.each(["before", "after"])("is refused, and leaves nothing counted, with the second copy registered %s the instance", (copies) => {
+			expect(results[copies].copy).toEqual([{ file: "copy.mjs", ...HELPER_REFUSED }]);
+			expect(results[copies].pendingAfterCopy).toBe(0);
+		});
+
+		for (const copies of ["before", "after"]) {
+			// A second copy registered after the instance seals each file's source again, which the first copy does not record:
+			// with the permission system on, the leaf's own frames are not placed and its read is refused. That is how two
+			// copies' hooks place frames, apart from how a top level ends; the row flips to a plain `it` once it is fixed.
+			const leafRead = copies === "after" && row.permissions.mode === "on" ? it.fails : it;
+			leafRead(`the leaf reads its own self through it, with the second copy registered ${copies} the instance`, () => {
+				expect(results[copies].copyRead).toBe("S");
+				expect(results[copies].copyAgain).toBe("S");
+			});
+		}
 	}
 );
