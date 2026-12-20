@@ -8356,6 +8356,7 @@ export function internals(consumer) {
 		runningOutsideFlow,
 		runtime_captureFrames,
 		runtime_captureBudget,
+		framesOf,
 		scopeEnteredByCode,
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,

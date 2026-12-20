@@ -84,7 +84,7 @@ import { internals as framePlacementInternals } from "#handlers/frame-placement"
 
 // This file's share of #handlers/frame-placement's internal bindings (taken once, as it loads): the frame
 // capture the walk window reads to tell the calls its walk made from the calls anything else made (#1705).
-const { runtime_captureFrames } = framePlacementInternals("lib/handlers/unified-wrapper/waiting");
+const { runtime_captureFrames, framesOf } = framePlacementInternals("lib/handlers/unified-wrapper/waiting");
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { registryKind, enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/waiting");
@@ -225,8 +225,8 @@ function walkQueuesTheCall() {
 	try {
 		const frames = runtime_captureFrames(WALK_FRAME_BUDGET);
 		if (frames.truncated) return true;
-		for (let ofIndex = 0; ofIndex < frames.length; ofIndex++) {
-			if (StringMethods.endsWith(frames[ofIndex].path, WALK_MACHINE_FILE)) return true;
+		for (const frameOnStack of framesOf(frames)) {
+			if (StringMethods.endsWith(frameOnStack.path, WALK_MACHINE_FILE)) return true;
 		}
 	} catch {
 		// Unreadable: collect, rather than drop the walk's own call.
