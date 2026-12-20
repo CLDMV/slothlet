@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:52:01-08:00 (1797738721)
+ *	@Last modified time: 2026-12-19T20:21:30-08:00 (1797740490)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -165,6 +165,7 @@ let trustedRootOwn,
 	answerNode,
 	accessorGetterOf,
 	forgetAnswerNode,
+	answerNodesBelow,
 	isTerminalData,
 	madeOriginal,
 	selfView,
@@ -7722,6 +7723,7 @@ export function RunLayer(Base) {
 					answerNode = methods.values.answerNode;
 					accessorGetterOf = methods.values.accessorGetterOf;
 					forgetAnswerNode = methods.values.forgetAnswerNode;
+					answerNodesBelow = methods.values.answerNodesBelow;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
 					viewsShared = methods.views.viewsShared;
 					viewsShared.frontTarget = frontTargetNow;
@@ -7849,6 +7851,12 @@ export function RunLayer(Base) {
 				// which is what the runs open read, and it spares every later call the work of telling whether it runs in one.
 				checkpointOnce(domain, filePath, () => {
 					const nodes = fileNodes(slothlet, filePath);
+					// The nodes standing for what the getters of the file's nodes answered are the file's too: no file index holds
+					// them (see answerNode in values), so they are found through the nodes the file's build made (#1469).
+					for (let index = 0, count = nodes.length; index < count; index++) {
+						const below = answerNodesBelow(nodes[index]);
+						for (let at = 0; at < below.length; at++) if (!ArrayMethods.includes(nodes, below[at])) listPush(nodes, below[at]);
+					}
 					for (let index = 0; index < nodes.length; index++) {
 						const node = nodes[index];
 						if (node.____slothlet !== slothlet) continue;
