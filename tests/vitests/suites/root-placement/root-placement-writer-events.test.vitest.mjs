@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:33:08-08:00 (1797748388)
+ *	@Last modified time: 2026-12-19T23:52:07-08:00 (1797753127)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,8 +18,9 @@
  * @description
  * A member of the api root changed at runtime is announced once, by the runtime event, naming the module that wrote
  * the value the event is about (`null` for the host):
- * - a node module code puts back at its top-level path is announced once, as a change of what the path holds, whether
- *   another value or nothing stood there; a node written over itself announces nothing, by the host as by module code;
+ * - a node module code puts back at its top-level path is announced once: as a change of what the path holds where
+ *   another value stood, and as a creation where a delete left nothing, as the host's put-back is; a node written over
+ *   itself announces nothing, by the host as by module code;
  * - a member created at a key an add placed after a delete emptied it names its writer, not the add's module;
  * - a delete names the module that wrote the value it removes, on a key an add placed and on any other key alike, and
  *   still does after a full reload kept the value, whichever events are subscribed;
@@ -33,7 +34,12 @@
  *   stored, or into a node that node holds, takes the write away, as an add at the root that merges into it does, and
  *   the ownership entry the write added goes with it;
  * - a write made while a module-id reload and a full reload run at once, either started during the other, stands after
- *   both, and the delete names its writer;
+ *   both, with the entries at the member, and the delete names its writer;
+ * - a full reload, one that keeps the instance id included, keeps a write still standing with its writer and the
+ *   ownership entry the write added; an add made while it runs that merges into the node the write stored takes the write
+ *   and its entry away;
+ * - a write made at a key an add at the root placed, while the add has yet to return, stands with its writer and its
+ *   entry, and the delete names its writer;
  * - a change made while a path or module-id reload runs, by the host or by module code, stands after the reload, and the
  *   delete names the writer of the later value: a write and a delete of the very member the reload rebuilds included;
  * - an assignment that only runs an accessor's setter keeps the accessor's writer.
@@ -107,7 +113,7 @@ describe.each(MATRIX)(
 				config.permissions = {
 					mode: "on",
 					policy: "allow",
-					rules: ["x", "y", "z", "seed", "tools", "acc"].map((key) => ({ caller: "m2.**", target: `${key}:write`, effect: "allow" }))
+					rules: ["x", "y", "z", "seed", "tools", "acc", "act"].map((key) => ({ caller: "m2.**", target: `${key}:write`, effect: "allow" }))
 				};
 			api = await slothlet(config);
 			return record(heard);
@@ -198,7 +204,7 @@ describe.each(MATRIX)(
 				expect(events).toEqual([`changed:w:${module}:runtime`]);
 			});
 
-			it("module code's put-back after a delete is one impl:changed, from the runtime, naming the module", async () => {
+			it("module code's put-back after a delete is one impl:created, from the runtime, naming the module", async () => {
 				const events = await load(PUT_BACK);
 				const module = moduleOf(api.r.act);
 				await api.r.act.set({ t: 1 });
@@ -208,7 +214,7 @@ describe.each(MATRIX)(
 				events.length = 0;
 				await api.r.act.restore();
 				expect(api.w.t).toBe(1);
-				expect(events).toEqual([`changed:w:${module}:runtime`]);
+				expect(events).toEqual([`created:w:${module}:runtime`]);
 			});
 
 			it("module code's node written over itself announces nothing", async () => {
@@ -769,7 +775,7 @@ describe.each(MATRIX)(
 						await reload.release();
 						await other;
 						expect(api.seed.v).toBe(5);
-						if (writer === "null") expect(history("seed")).toEqual([module, "m3"]);
+						expect(history("seed")).toEqual(writer === "null" ? [module, "m3"] : [module, "m3", "m2"]);
 						// The full reload gives the instance new lifecycle handlers: the record is subscribed to them.
 						const events = record(heard);
 						expect(delete api.seed).toBe(true);
@@ -779,6 +785,106 @@ describe.each(MATRIX)(
 				);
 			}
 		);
+
+		describe.each(HEARD)("a full reload of a member a write stands at, with %s subscribed", (_name, heard) => {
+			/**
+			 * Load base, which places `seed`, add base again at the root as module `m3`, merged into `seed`, and add `m2`.
+			 * @returns {Promise<void>}
+			 */
+			async function loadMerged() {
+				await load(path.join(FIXTURE, "base"), heard);
+				await api.slothlet.api.add("", path.join(FIXTURE, "base"), { id: "m3" });
+				await addSecond();
+			}
+
+			describe.each([
+				["a full reload", () => api.slothlet.reload()],
+				["a full reload that keeps the instance id", () => api.slothlet.reload({ instance: "keep" })]
+			])("by %s", (_how, reload) => {
+				it.each([
+					["the host", () => (api.seed = { v: 5 }), "null"],
+					["module code", () => api.m2.act.change("assign", "seed", { v: 5 }), "m2"]
+				])("keeps the write by %s with the entries at the member, and the delete names its writer", async (_who, write, writer) => {
+					await loadMerged();
+					const module = moduleOf(api.act);
+					write();
+					const entries = writer === "null" ? [module, "m3"] : [module, "m3", "m2"];
+					expect(history("seed")).toEqual(entries);
+					await reload();
+					expect(api.seed.v).toBe(5);
+					expect(history("seed")).toEqual(entries);
+					// The full reload gives the instance new lifecycle handlers: the record is subscribed to them.
+					const events = record(heard);
+					expect(delete api.seed).toBe(true);
+					expect("seed" in api).toBe(false);
+					expect(events).toEqual([`removed:seed:${writer}:runtime`]);
+				});
+			});
+
+			it.each([
+				["the host", () => (api.seed = { v: 5 })],
+				["module code", () => api.m2.act.change("assign", "seed", { v: 5 })]
+			])("takes the write by %s and its entry away when an add made while it runs merges into the node it stored", async (_who, write) => {
+				await loadMerged();
+				const module = moduleOf(api.act);
+				write();
+				const reload = await startReload(null);
+				const adding = api.slothlet.api.add("", NEST, { id: "m4" });
+				await reload.release();
+				await adding;
+				expect(api.seed.sub.a()).toBe("a");
+				expect(history("seed")).toEqual([module, "m3", "m4"]);
+				const events = record(heard);
+				expect(delete api.seed).toBe(true);
+				expect("seed" in api).toBe(false);
+				expect(events).toEqual([]);
+			});
+		});
+
+		describe.each(HEARD)("a write made at a key an add at the root placed, before the add returns, with %s subscribed", (_name, heard) => {
+			it.each([
+				["the host", () => (api.act = { v: 5 }), "null"],
+				["module code", () => api.m2.act.change("assign", "act", { v: 5 }), "m2"]
+			])("the write by %s stands with its writer's entry, and the delete names its writer", async (_who, write, writer) => {
+				const events = await load(path.join(FIXTURE, "base"), heard);
+				await addSecond();
+				const module = moduleOf(api.act);
+				// The add places `act`, then `seed`: base's `seed` merged into this node shows `v` once `seed` is placed.
+				api.seed = { w: 9 };
+				// base/seed.mjs, which the add loads, waits at its top level on the gate: the add is under way until it opens.
+				let enter;
+				let open;
+				const entered = new Promise((resolve) => (enter = resolve));
+				globalThis[GATE] = { enter, opened: new Promise((resolve) => (open = resolve)) };
+				openGate = () => {
+					delete globalThis[GATE];
+					open();
+				};
+				let done = false;
+				const adding = api.slothlet.api.add("", path.join(FIXTURE, "base"), { id: "m4" });
+				const settled = adding.then(
+					() => (done = true),
+					() => (done = true)
+				);
+				await Promise.race([entered, settled]);
+				expect(done).toBe(false);
+				openGate();
+				openGate = null;
+				// What is left of the add once the gate opens runs in promise turns: the write is made in the first turn after
+				// the add placed `seed`, so after it placed `act`, and before the add returns.
+				for (let turn = 0; api.seed.v !== 1 && !done && turn < 10000; turn++) await null;
+				expect(done).toBe(false);
+				expect(api.seed.v).toBe(1);
+				write();
+				await adding;
+				expect(api.act.v).toBe(5);
+				expect(history("act")).toEqual(writer === "null" ? [module, "m4"] : [module, "m4", "m2"]);
+				events.length = 0;
+				expect(delete api.act).toBe(true);
+				expect("act" in api).toBe(false);
+				expect(events).toEqual([`removed:act:${writer}:runtime`]);
+			});
+		});
 
 		describe("two path reloads made at once", () => {
 			it("each puts its module's value back at its own member and drops the record of who wrote over it", async () => {
