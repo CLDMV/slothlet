@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:53:27-08:00 (1797746007)
+ *	@Last modified time: 2026-12-19T23:43:00-08:00 (1797752580)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -38,6 +38,17 @@
  *   upper add's node does not bring stay off the api.
  * - Removing an add gives back what was written below a member it replaced, and a write the host made on the base node
  *   inside a run.
+ * - Removing an add gives back the function and members the remaining adds leave below a member: a merging add's
+ *   function never takes the slot of one already there, and a write goes with the node it was made on.
+ * - Members a module's code created go with the module, whichever add is removed first; an accessor it defined is no
+ *   member it created, and stays on the node it was defined on.
+ * - A reload keeps a write below a replacing add's node with that node, and each member's descriptor and place; a
+ *   removal gives members back in the places they had.
+ * - A write the host made on the base node stays through a replacing add made while a full reload builds, held by a
+ *   gate on the fixture's root file, and that add's removal; the host's change in a run open across a full reload
+ *   reaches the instance.
+ * - In a plain process, a write the host made in a held run stays through an add made while the run is open and the
+ *   add's removal.
  *
  * Every row runs in eager and lazy mode, on the async and live runtimes, with permissions off, on with the allow
  * policy, and on with the deny policy and the owner grant (with rules that let the fixture's code reach the tree).
@@ -48,13 +59,16 @@
  * answers "mf" or "mg", and a `writer.mjs` whose default function writes on `self.tree.first.cns` as module code (an
  * assigned member, one that does not list, a read-only one and an accessor, each named with the folder's letter), and
  * the folders `mh/first` and `mi/first`, whose `cns/cns.mjs` has a default function answering "mh" or "mi" and a named
- * export `y` of its own (answering "hy" or "iy").
+ * export `y` of its own (answering "hy" or "iy"), the folders `w1/first` and `w2/first` (a `cns.mjs` answering "w1" or
+ * "w2", and a writer `wr1`/`wr2` named with "1" or "2"), `n1/first` (a namespace folder `cns/` and the writer `wr1`), and
+ * a copy of the base in `gated/` with a root file that waits on a gate the test sets.
  *
  * @module tests/vitests/suites/core/remove-replacing-node-writes
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { makeTestTmpDirSync } from "../../setup/test-fixtures-tmp.mjs";
@@ -63,6 +77,41 @@ vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
 
 let root = null;
 let base = null;
+let gatedBase = null;
+
+/** The global the gated fixture's root file waits on, while a test sets it. */
+const GATE = Symbol.for("remove-replacing-node-writes.gate");
+
+/**
+ * The script a child process runs: the host writes h1 on the base node in a run it holds open, an inline add lands on
+ * the node while the run is open, and the add is removed after the run ends. It prints what the node holds then.
+ */
+const CHILD_SOURCE = [
+	'import slothlet from "@cldmv/slothlet";',
+	"const [base, mode, collision] = process.argv.slice(2);",
+	"const settle = async (api) => {",
+	"\tawait api.tree;",
+	"\tawait api.tree.first;",
+	"\tawait api.tree.first.cns;",
+	"};",
+	"const api = await slothlet({ mode, base, silent: true, api: { collision: { override: true } } });",
+	"await settle(api);",
+	"let open;",
+	"const gate = new Promise((resolve) => (open = resolve));",
+	"const ran = api.slothlet.context.run.self({}, () => {",
+	"\tapi.tree.first.cns.h1 = 1;",
+	"\treturn gate;",
+	"});",
+	'const added = api.slothlet.api.add("tree.first", { exports: { cns: () => "f1" } }, { id: "m1", collision: { mode: collision } });',
+	"open();",
+	"await ran;",
+	"await added;",
+	"await settle(api);",
+	'await api.slothlet.api.remove("m1");',
+	"process.stdout.write(JSON.stringify({ h1: api.tree.first.cns.h1 ?? null, call: api.tree.first.cns() }));",
+	"await api.slothlet.shutdown();",
+	""
+].join("\n");
 
 /**
  * The source of a writer file: its function writes on `self.tree.first.cns` as module code.
@@ -109,6 +158,30 @@ beforeAll(() => {
 		writeFileSync(path.join(folder, "cns.mjs"), `export default function () {\n\treturn "${name}";\n}\n`);
 		writeFileSync(path.join(folder, "writer.mjs"), writerSource(name));
 	}
+	for (const tag of ["1", "2"]) {
+		const folder = path.join(root, `w${tag}`, "first");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(path.join(folder, "cns.mjs"), `export default function () {\n\treturn "w${tag}";\n}\n`);
+		writeFileSync(path.join(folder, `wr${tag}.mjs`), writerSource(tag));
+	}
+	const namespaceFolder = path.join(root, "n1", "first");
+	mkdirSync(path.join(namespaceFolder, "cns"), { recursive: true });
+	writeFileSync(path.join(namespaceFolder, "cns", "extra1.mjs"), 'export function extra1() {\n\treturn "e1";\n}\n');
+	writeFileSync(path.join(namespaceFolder, "wr1.mjs"), writerSource("1", "wr1"));
+	writeFileSync(path.join(namespaceFolder, "pad1.mjs"), 'export function pad1() {\n\treturn "p";\n}\n');
+	gatedBase = path.join(root, "gated");
+	mkdirSync(path.join(gatedBase, "tree", "first", "cns"), { recursive: true });
+	writeFileSync(
+		path.join(gatedBase, "tree", "first", "cns", "cns.mjs"),
+		'export default function () {\n\treturn "cns";\n}\nexport function y() {\n\treturn "cy";\n}\n'
+	);
+	writeFileSync(path.join(gatedBase, "tree", "first", "deep.mjs"), 'export function deep() {\n\treturn "deep";\n}\n');
+	// A root file that holds a build of the tree while the test keeps a gate on it: a reload reads it again.
+	writeFileSync(
+		path.join(gatedBase, "gate.mjs"),
+		'const wait = globalThis[Symbol.for("remove-replacing-node-writes.gate")];\nif (wait) await wait();\nexport function gate() {\n\treturn "gate";\n}\n'
+	);
+	writeFileSync(path.join(root, "child.mjs"), CHILD_SOURCE);
 });
 
 afterAll(() => {
@@ -189,6 +262,61 @@ async function read(api) {
 		} else members[key] = { get: node[key], set: typeof descriptor.set, enumerable: descriptor.enumerable };
 	}
 	return { call, members };
+}
+
+/**
+ * What a node reads as: what calling it answers, the members it lists in its own order (leaving out a function's own
+ * `length`, `name` and `prototype`), and each of them by its descriptor, as {@link read} reads `tree.first.cns`.
+ * @param {Function} node - The node.
+ * @returns {{call: unknown, keys: string[], members: object}} The reading.
+ */
+function readNode(node) {
+	let call;
+	try {
+		call = node();
+	} catch (error) {
+		call = `throws ${error?.code ?? error?.message}`;
+	}
+	const keys = [];
+	const members = {};
+	for (const key of Reflect.ownKeys(node)) {
+		if (typeof key !== "string" || key === "length" || key === "name" || key === "prototype") continue;
+		keys.push(key);
+		const descriptor = Object.getOwnPropertyDescriptor(node, key);
+		if ("value" in descriptor) {
+			const value = typeof descriptor.value === "function" ? `fn:${descriptor.value()}` : descriptor.value;
+			members[key] = { value, writable: descriptor.writable, enumerable: descriptor.enumerable };
+		} else members[key] = { get: node[key], set: typeof descriptor.set, enumerable: descriptor.enumerable };
+	}
+	return { call, keys, members };
+}
+
+/**
+ * What `tree.first` lists, in its order, with what `tree.first.cns` and its `y` read as, members in their order.
+ * @param {object} api - The api.
+ * @returns {Promise<object>} The reading.
+ */
+async function readAll(api) {
+	await settle(api);
+	const cns = api.tree.first.cns;
+	return { first: Object.keys(api.tree.first), cns: readNode(cns), y: typeof cns.y === "function" ? readNode(cns.y) : cns.y };
+}
+
+/**
+ * Define `kacc_<tag>` on `tree.first.cns` as the host, as a writer's code defines it: an accessor is no member a module
+ * creates, so it stays on the node it was defined on when the module that defined it is removed.
+ * @param {object} api - The api.
+ * @param {string} tag - The letter it is named with.
+ * @returns {void}
+ */
+function defineAccessor(api, tag) {
+	Object.defineProperty(api.tree.first.cns, `kacc_${tag}`, {
+		get() {
+			return "g";
+		},
+		enumerable: true,
+		configurable: true
+	});
 }
 
 /**
@@ -810,4 +938,475 @@ for (const { name, config } of CONFIGS) {
 			});
 		}
 	});
+
+	/**
+	 * Read the twin of a row by {@link readAll}: a fresh instance that makes only the given steps.
+	 * @param {(api: object) => Promise<void>} [steps] - The steps.
+	 * @returns {Promise<object>} The reading.
+	 */
+	async function twinAll(steps) {
+		const api = await make();
+		try {
+			if (steps) await steps(api);
+			return await readAll(api);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	}
+
+	/**
+	 * Run the steps on a fresh instance and read it by {@link readAll}.
+	 * @param {(api: object) => Promise<void>} steps - The steps.
+	 * @returns {Promise<object>} The reading.
+	 */
+	async function stepsAll(steps) {
+		const api = await make();
+		try {
+			await steps(api);
+			return await readAll(api);
+		} finally {
+			await api.slothlet.shutdown();
+		}
+	}
+
+	/**
+	 * Add a module at `tree.first` under a collision mode and wait for `tree.first.cns`.
+	 * @param {object} api - The api.
+	 * @param {string} id - The module ID.
+	 * @param {string|object} source - The folder, or an inline module.
+	 * @param {string|object} collision - The mode, or the collision options.
+	 * @returns {Promise<void>}
+	 */
+	async function addAt(api, id, source, collision) {
+		await api.slothlet.api.add("tree.first", source, { id, collision: typeof collision === "string" ? { mode: collision } : collision });
+		await settle(api);
+	}
+
+	/**
+	 * Assign `y.<key>` on `tree.first.cns` as the host.
+	 * @param {object} api - The api.
+	 * @param {string} key - The member.
+	 * @returns {void}
+	 */
+	const writeY = (api, key) => {
+		api.tree.first.cns.y[key] = 1;
+	};
+
+	describe(`removing an add brings back the function and members the remaining adds leave below a member (#1446) - ${name}`, () => {
+		const ROWS = [
+			[
+				"merge-replace m1 and m2, removing m1 then m2",
+				async (api) => writeY(api, "w0"),
+				async (api) => {
+					writeY(api, "w0");
+					await addAt(api, "m1", ADDS.file("mh"), "merge-replace");
+					writeY(api, "w1");
+					await addAt(api, "m2", ADDS.file("mi"), "merge-replace");
+					writeY(api, "w2");
+					await api.slothlet.api.remove("m1");
+					await api.slothlet.api.remove("m2");
+				}
+			],
+			[
+				"merge-replace m1 and m2, removing m2 then m1",
+				async (api) => writeY(api, "w0"),
+				async (api) => {
+					writeY(api, "w0");
+					await addAt(api, "m1", ADDS.file("mh"), "merge-replace");
+					writeY(api, "w1");
+					await addAt(api, "m2", ADDS.file("mi"), "merge-replace");
+					writeY(api, "w2");
+					await api.slothlet.api.remove("m2");
+					await api.slothlet.api.remove("m1");
+				}
+			],
+			[
+				"merge-replace m1, merge m2, removing m1",
+				async (api) => {
+					writeY(api, "w0");
+					await addAt(api, "m2", ADDS.file("mi"), "merge");
+				},
+				async (api) => {
+					writeY(api, "w0");
+					await addAt(api, "m1", ADDS.file("mh"), "merge-replace");
+					writeY(api, "w1");
+					await addAt(api, "m2", ADDS.file("mi"), "merge");
+					writeY(api, "w2");
+					await api.slothlet.api.remove("m1");
+				}
+			],
+			[
+				"merge m1, merge-replace m2, removing m2",
+				async (api) => {
+					writeY(api, "w0");
+					await addAt(api, "m1", ADDS.file("mh"), "merge");
+					writeY(api, "w1");
+				},
+				async (api) => {
+					writeY(api, "w0");
+					await addAt(api, "m1", ADDS.file("mh"), "merge");
+					writeY(api, "w1");
+					await addAt(api, "m2", ADDS.file("mi"), "merge-replace");
+					writeY(api, "w2");
+					await api.slothlet.api.remove("m2");
+				}
+			],
+			[
+				"replace m1, merge-replace m2, removing m1",
+				async (api) => {
+					writeY(api, "w0");
+					await addAt(api, "m2", ADDS.file("mi"), "merge-replace");
+					writeY(api, "w2");
+				},
+				async (api) => {
+					writeY(api, "w0");
+					await addAt(api, "m1", ADDS.file("mh"), "replace");
+					writeY(api, "w1");
+					await addAt(api, "m2", ADDS.file("mi"), "merge-replace");
+					writeY(api, "w2");
+					await api.slothlet.api.remove("m1");
+				}
+			]
+		];
+		for (const [label, twinSteps, steps] of ROWS) {
+			it(`reads y as the twin does: ${label}`, async () => {
+				expect(await stepsAll(steps)).toEqual(await twinAll(twinSteps));
+			});
+		}
+	});
+
+	describe(`removing a replacing add over a namespace merged into the base node gives the base node back (#1446) - ${name}`, () => {
+		/**
+		 * The base node written on by the host and the base module's code, a merge-replace add merging a namespace `cns`
+		 * into it, written on by the host and the add's code.
+		 * @param {object} api - The api.
+		 * @returns {Promise<void>}
+		 */
+		const mergedBase = async (api) => {
+			hostWrite(api, "0");
+			expect(await api.bw()).toBe("written");
+			await addAt(api, "m1", ADDS.file("n1"), "merge-replace");
+			hostWrite(api, "1");
+			expect(await api.tree.first.wr1()).toBe("written");
+		};
+		const replaceOver = async (api) => {
+			await addAt(api, "m2", ADDS.file("w2"), "replace");
+			hostWrite(api, "2");
+			expect(await api.tree.first.wr2()).toBe("written");
+		};
+		// m1's code created k_1, kne_1 and kro_1, which go with it; the accessor it defined stays on the base node.
+		const baseOnly = async (api) => {
+			hostWrite(api, "0");
+			expect(await api.bw()).toBe("written");
+			hostWrite(api, "1");
+			defineAccessor(api, "1");
+		};
+		for (const [label, order, twinSteps] of [
+			["removing m2", ["m2"], mergedBase],
+			["removing m1 then m2", ["m1", "m2"], baseOnly],
+			["removing m2 then m1", ["m2", "m1"], baseOnly]
+		]) {
+			it(`reads as the twin does: ${label}`, async () => {
+				const actual = await stepsAll(async (api) => {
+					await mergedBase(api);
+					await replaceOver(api);
+					for (const moduleID of order) await api.slothlet.api.remove(moduleID);
+				});
+				expect(actual).toEqual(await twinAll(twinSteps));
+			});
+		}
+	});
+
+	describe(`a write made on the base node stays through a replacing add made while a full reload builds, and that add's removal (#1446) - ${name}`, () => {
+		/**
+		 * An instance on the gated fixture with `tree.first.cns` loaded.
+		 * @returns {Promise<object>} The api.
+		 */
+		async function makeGated() {
+			const api = await slothlet({ ...config, base: gatedBase, silent: true, api: { collision: { override: true } } });
+			await settle(api);
+			return api;
+		}
+
+		const runWrite = (api) =>
+			api.slothlet.context.run.self({}, () => {
+				api.tree.first.cns.h1 = 1;
+			});
+
+		for (const reloadFirst of [true, false])
+			for (const addWhen of ["while the reload builds", "before the reload starts"]) {
+				it(`keeps h1 written in a held run, the add made ${addWhen}, the reload awaited ${reloadFirst ? "before" : "after"} the run ends`, async () => {
+					const twinApi = await makeGated();
+					let expected;
+					try {
+						await runWrite(twinApi);
+						expected = await readAll(twinApi);
+					} finally {
+						await twinApi.slothlet.shutdown();
+					}
+					expect(expected.cns.members.h1).toEqual({ value: 1, writable: true, enumerable: true });
+					const api = await makeGated();
+					try {
+						let openRun;
+						const runGate = new Promise((resolve) => (openRun = resolve));
+						const ran = api.slothlet.context.run.self({}, () => {
+							api.tree.first.cns.h1 = 1;
+							return runGate;
+						});
+						let openBuild;
+						const buildGate = new Promise((resolve) => (openBuild = resolve));
+						let entered;
+						const inBuild = new Promise((resolve) => (entered = resolve));
+						globalThis[GATE] = () => {
+							entered();
+							return buildGate;
+						};
+						const addM1 = () => api.slothlet.api.add("tree.first", ADDS.inline("f1"), { id: "m1", collision: { mode: "replace" } });
+						let added = addWhen === "before the reload starts" ? addM1() : null;
+						const reloaded = api.slothlet.reload();
+						await inBuild;
+						if (added === null) added = addM1();
+						await added;
+						delete globalThis[GATE];
+						openBuild();
+						if (reloadFirst) {
+							await reloaded;
+							openRun();
+							await ran;
+						} else {
+							openRun();
+							await ran;
+							await reloaded;
+						}
+						await settle(api);
+						await api.slothlet.api.remove("m1");
+						expect(await readAll(api)).toEqual(expected);
+					} finally {
+						delete globalThis[GATE];
+						await api.slothlet.shutdown();
+					}
+				});
+			}
+	});
+
+	describe(`a full reload keeps what was written below a replacing add's node with that node (#1446) - ${name}`, () => {
+		for (const [label, reload] of RELOADS.slice(0, 2)) {
+			it(`gives m1's y back without m2's write after replace m1, replace m2, ${label} and m2's removal`, async () => {
+				const addM1 = async (api) => {
+					await addAt(api, "m1", ADDS.file("mh"), "replace");
+					writeY(api, "w1");
+				};
+				const actual = await stepsAll(async (api) => {
+					await addM1(api);
+					await addAt(api, "m2", ADDS.file("mi"), "replace");
+					writeY(api, "w2");
+					await reload(api);
+					await settle(api);
+					await api.slothlet.api.remove("m2");
+				});
+				expect(actual).toEqual(await twinAll(addM1));
+			});
+
+			it(`gives the base y back without m1's writes after replace m1, merge m2, ${label} and m1's removal`, async () => {
+				const actual = await stepsAll(async (api) => {
+					writeY(api, "w0");
+					await addAt(api, "m1", ADDS.file("mh"), "replace");
+					writeY(api, "w1");
+					await addAt(api, "m2", ADDS.file("mi"), "merge");
+					writeY(api, "w2");
+					await reload(api);
+					await settle(api);
+					await api.slothlet.api.remove("m1");
+				});
+				expect(actual).toEqual(
+					await twinAll(async (api) => {
+						writeY(api, "w0");
+						await addAt(api, "m2", ADDS.file("mi"), "merge");
+					})
+				);
+			});
+		}
+	});
+
+	describe(`what a module's code created on a node goes with the module, whichever is removed first (#1446) - ${name}`, () => {
+		const addW1 = async (api, mode) => {
+			await addAt(api, "m1", ADDS.file("w1"), mode);
+			expect(await api.tree.first.wr1()).toBe("written");
+		};
+		const addW2 = async (api, mode, written = true) => {
+			await addAt(api, "m2", ADDS.file("w2"), mode);
+			if (written) expect(await api.tree.first.wr2()).toBe("written");
+		};
+		// What each removal leaves: the remaining adds with what their code wrote on a node that stands, and the accessors
+		// a removed module defined on such a node (an accessor is no member a module creates).
+		const TWINS = {
+			"merge/merge": {
+				m1: async (api) => {
+					defineAccessor(api, "1");
+					await addW2(api, "merge");
+				},
+				m2: async (api) => {
+					await addW1(api, "merge");
+					defineAccessor(api, "2");
+				},
+				both: async (api) => {
+					defineAccessor(api, "1");
+					defineAccessor(api, "2");
+				}
+			},
+			"merge/replace": {
+				m1: async (api) => {
+					defineAccessor(api, "1");
+					await addW2(api, "replace");
+				},
+				m2: async (api) => addW1(api, "merge"),
+				both: async (api) => defineAccessor(api, "1")
+			},
+			"merge-replace/merge": {
+				m1: async (api) => addW2(api, "merge", false),
+				m2: async (api) => {
+					await addW1(api, "merge-replace");
+					defineAccessor(api, "2");
+				},
+				both: undefined
+			}
+		};
+		for (const [modes, twins] of Object.entries(TWINS)) {
+			const [m1Mode, m2Mode] = modes.split("/");
+			for (const order of [["m1"], ["m2"], ["m1", "m2"], ["m2", "m1"]]) {
+				it(`reads as the twin does under ${modes}, removing ${order.join(" then ")}`, async () => {
+					const actual = await stepsAll(async (api) => {
+						await addW1(api, m1Mode);
+						await addW2(api, m2Mode);
+						for (const moduleID of order) await api.slothlet.api.remove(moduleID);
+					});
+					expect(actual).toEqual(await twinAll(order.length === 2 ? twins.both : twins[order[0]]));
+				});
+			}
+		}
+	});
+
+	describe(`each member keeps its descriptor and place through a reload by path and a removal under a replacing add (#1446) - ${name}`, () => {
+		it("keeps the read-only members and accessors of the base node and a merge-replace add's node through a reload by path", async () => {
+			const steps = async (api) => {
+				hostWrite(api, "0");
+				await addAt(api, "m1", ADDS.file("mh"), "merge-replace");
+				hostWrite(api, "1");
+			};
+			const actual = await stepsAll(async (api) => {
+				await steps(api);
+				await api.slothlet.api.reload("tree.first");
+			});
+			expect(actual).toEqual(await twinAll(steps));
+		});
+
+		const replaceM2 = async (api) => {
+			await addAt(api, "m2", ADDS.file("w2"), "replace");
+			hostWrite(api, "2");
+			expect(await api.tree.first.wr2()).toBe("written");
+		};
+
+		it("leaves m2's node as written after removing a merge-replace m1 under it", async () => {
+			const actual = await stepsAll(async (api) => {
+				await addAt(api, "m1", ADDS.file("w1"), "merge-replace");
+				expect(await api.tree.first.wr1()).toBe("written");
+				await replaceM2(api);
+				await api.slothlet.api.remove("m1");
+			});
+			expect(actual).toEqual(await twinAll(replaceM2));
+		});
+
+		it("gives the base node back with the host's members after merge m1, replace m2, removing m2 then m1", async () => {
+			const actual = await stepsAll(async (api) => {
+				hostWrite(api, "0");
+				await addAt(api, "m1", ADDS.file("w1"), "merge");
+				expect(await api.tree.first.wr1()).toBe("written");
+				await replaceM2(api);
+				await api.slothlet.api.remove("m2");
+				await api.slothlet.api.remove("m1");
+			});
+			expect(actual).toEqual(
+				await twinAll(async (api) => {
+					hostWrite(api, "0");
+					defineAccessor(api, "1");
+				})
+			);
+		});
+	});
+
+	describe(`members come back in the places they had (#1446) - ${name}`, () => {
+		/**
+		 * Define and assign members on `tree.first.cns` in turn.
+		 * @param {object} api - The api.
+		 * @returns {void}
+		 */
+		const interleaved = (api) => {
+			const node = api.tree.first.cns;
+			Object.defineProperty(node, "d_a", { value: 1, writable: true, enumerable: true, configurable: true });
+			node.s_b = 2;
+			Object.defineProperty(node, "d_c", { value: 3, writable: false, enumerable: true, configurable: true });
+			node.s_d = 4;
+		};
+
+		it("lists tree.first as the twin does after a forced add there is removed", async () => {
+			const actual = await stepsAll(async (api) => {
+				await addAt(api, "m1", ADDS.inline("f1"), { force: true });
+				await api.slothlet.api.remove("m1");
+			});
+			const expected = await twinAll();
+			expect(expected.first).toEqual(["deep", "cns"]);
+			expect(actual).toEqual(expected);
+		});
+
+		for (const [label, reload] of RELOADS) {
+			it(`keeps members defined and assigned in turn in their order through ${label}`, async () => {
+				const actual = await stepsAll(async (api) => {
+					interleaved(api);
+					await reload(api);
+				});
+				const expected = await twinAll(async (api) => interleaved(api));
+				expect(expected.cns.keys).toEqual(["y", "d_a", "s_b", "d_c", "s_d"]);
+				expect(actual).toEqual(expected);
+			});
+		}
+	});
+
+	describe(`the host's change in a run open across a full reload reaches the instance (#1446) - ${name}`, () => {
+		for (const [label, reload] of RELOADS.slice(0, 2)) {
+			it(`keeps h1 written in a run after ${label} that started while the run was open`, async () => {
+				const actual = await stepsAll(async (api) => {
+					let openRun;
+					const runGate = new Promise((resolve) => (openRun = resolve));
+					const ran = api.slothlet.context.run.self({}, async () => {
+						await runGate;
+						api.tree.first.cns.h1 = 1;
+					});
+					await reload(api);
+					openRun();
+					await ran;
+				});
+				expect(actual).toEqual(
+					await twinAll(async (api) => {
+						api.tree.first.cns.h1 = 1;
+					})
+				);
+			});
+		}
+	});
 }
+
+describe("an add made while a held run is open, then removed, keeps the host's write in the run (#1446) - in a plain process", () => {
+	for (const mode of ["eager", "lazy"])
+		for (const collision of ["replace", "merge-replace"]) {
+			it(`keeps h1 written in the run, ${mode}, ${collision}`, () => {
+				const result = spawnSync(process.execPath, ["--conditions=slothlet-dev", path.join(root, "child.mjs"), base, mode, collision], {
+					cwd: process.cwd(),
+					env: process.env,
+					encoding: "utf8",
+					timeout: 120000
+				});
+				expect(result.status, result.stderr).toBe(0);
+				expect(JSON.parse(result.stdout)).toEqual({ h1: 1, call: "cns" });
+			});
+		}
+});
