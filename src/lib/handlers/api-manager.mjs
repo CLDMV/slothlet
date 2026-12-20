@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T09:01:44-08:00 (1797786104)
+ *	@Last modified time: 2026-12-20T11:21:52-08:00 (1797794512)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4920,7 +4920,13 @@ export class ApiManager extends ComponentBase {
 		// the default "merge" recorded it as a merge loser wherever another module's function already sat
 		// (#524). Restored if the add is abandoned.
 		const priorPlacementMode = this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, collisionMode);
-		const restorePlacementMode = () => this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, priorPlacementMode);
+		// The place this add takes in the order, before it builds: every entry it registers carries it. A module added again
+		// at this mount under a merging mode keeps its earlier place.
+		const { mark: addMark, previous: priorAddMark } = this.slothlet.handlers.ownership.beginAdd(moduleID, effectivePath, collisionMode);
+		const restorePlacementMode = () => {
+			this.slothlet.handlers.ownership.setPlacementMode(moduleID, effectivePath, priorPlacementMode);
+			this.slothlet.handlers.ownership.restoreAdd(moduleID, effectivePath, priorAddMark);
+		};
 		// Revert whatever speculative ownership/raw state this candidate build has created for
 		// moduleID so far. Unlike the skip/warn cleanup calls elsewhere in this function (which walk
 		// a concrete apiToMerge value), this is also the recovery path for buildAPI()/setValueAtPath()
@@ -5508,6 +5514,8 @@ export class ApiManager extends ComponentBase {
 					options: { ...restOptions, metadata, moduleID, [PERMISSION_RULE_LAYERS]: ruleLayers, [MOUNTED_BY]: mountedBy },
 					moduleID,
 					versionConfig: versionConfig || null,
+					// The add's place in the order: a full reload gives the replayed add its old place back.
+					seq: addMark.seq,
 					// What the add did at each member its module brought, for a reload under way to drop the changes it
 					// replaced and replay it as it ran (null for any add but a `merge-replace` one).
 					brought

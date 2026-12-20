@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:25:36-08:00 (1797711936)
+ *	@Last modified time: 2026-12-20T11:21:52-08:00 (1797794512)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,7 @@ import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
+import { kindOfValue } from "#helpers/api-layers";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -364,6 +365,176 @@ export class OwnershipManager extends ComponentBase {
 		this.exportIndex = new Map();
 		// clone → the value it was cloned from, so an origin lookup sees through an eager-mode clone.
 		this.cloneSources = new WeakMap();
+		// The place in the order: one counter for the instance. The base load is 0; each add and each write takes the next.
+		this._seq = 1;
+		// moduleID → Map<mount, { seq, mode }>: the place each of the module's adds took, and the mode it really used.
+		/** @type {Map<string, Map<string, {seq: number, mode: string}>>} */
+		this.moduleAdds = new Map();
+		// api path → Set<child api path>: the members recorded under a path, so they are found without scanning every path.
+		/** @type {Map<string, Set<string>>} */
+		this.children = new Map();
+		// container api path → Map<key, write layer[]>: what code assigned, defined or deleted on a node, in the order it did.
+		/** @type {Map<string, Map<string|symbol, object[]>>} */
+		this.writes = new Map();
+	}
+
+	/**
+	 * Take the next place in the order.
+	 * @returns {number} A number no layer has had on this instance.
+	 * @public
+	 *
+	 * @example
+	 * const seq = ownership.nextSeq();
+	 */
+	nextSeq() {
+		return this._seq++;
+	}
+
+	/**
+	 * Record the place an `api.add()` takes, before it builds, so every entry the add registers carries it.
+	 * @param {string} moduleID - The module the add mounts.
+	 * @param {string} mount - The add's mount path (`""` for the root).
+	 * @param {string} mode - The collision mode the add really uses.
+	 * @returns {{mark: {seq: number, mode: string}, previous: {seq: number, mode: string}|null}} The place the add has, and
+	 *   what the module had at this mount before, to give back with {@link OwnershipManager#restoreAdd} if the add is abandoned.
+	 * @public
+	 *
+	 * @description
+	 * A module added again at the same mount keeps its place under a merging mode and takes a new one under a replacing mode.
+	 *
+	 * @example
+	 * const { mark } = ownership.beginAdd("tools", "util", "replace");
+	 */
+	beginAdd(moduleID, mount, mode) {
+		let marks = MapMethods.get(this.moduleAdds, moduleID);
+		if (!marks) {
+			marks = new Map();
+			MapMethods.set(this.moduleAdds, moduleID, marks);
+		}
+		const previous = MapMethods.get(marks, mount) ?? null;
+		const replacing = mode === "replace" || mode === "merge-replace";
+		const mark = previous && !replacing ? previous : { seq: this.nextSeq(), mode: replacing ? mode : "merge" };
+		MapMethods.set(marks, mount, mark);
+		return { mark, previous };
+	}
+
+	/**
+	 * Give back the place a module had at a mount before {@link OwnershipManager#beginAdd}.
+	 * @param {string} moduleID - The module.
+	 * @param {string} mount - The mount path.
+	 * @param {{seq: number, mode: string}|null} previous - What `beginAdd` returned as `previous`.
+	 * @returns {void}
+	 * @public
+	 */
+	restoreAdd(moduleID, mount, previous) {
+		const marks = MapMethods.get(this.moduleAdds, moduleID);
+		if (!marks) return;
+		if (previous) MapMethods.set(marks, mount, previous);
+		else MapMethods.delete(marks, mount);
+		if (MapMethods.size(marks) === 0) MapMethods.delete(this.moduleAdds, moduleID);
+	}
+
+	/**
+	 * The place an entry registered for `moduleID` at `apiPath` takes: the base load's, the add's that mounts the path, or a
+	 * place of its own for a registration no add announced.
+	 * @param {string} moduleID - The registering module.
+	 * @param {string} apiPath - The path registered.
+	 * @param {string} collisionMode - The collision mode the registration carries.
+	 * @returns {{seq: number, mode: string, mount: string}} The place, the mode and the mount.
+	 * @private
+	 */
+	#markFor(moduleID, apiPath, collisionMode) {
+		if (moduleID === this.slothlet?.baseModuleID) return { seq: 0, mode: "base", mount: "" };
+		let marks = MapMethods.get(this.moduleAdds, moduleID);
+		let match = null;
+		let matchLength = -1;
+		if (marks) {
+			for (const ofEntry of mapEntries(marks)) {
+				const mount = ofEntry[0];
+				const covers = mount === "" || apiPath === mount || StringMethods.startsWith(apiPath, `${mount}.`);
+				if (covers && mount.length > matchLength) {
+					match = { seq: ofEntry[1].seq, mode: ofEntry[1].mode, mount };
+					matchLength = mount.length;
+				}
+			}
+		}
+		if (match) return match;
+		// A registration no add announced (a host's member, a test): its own place, shared by the module's later ones.
+		const mode = collisionMode === "replace" || collisionMode === "merge-replace" ? collisionMode : "merge";
+		if (!marks) {
+			marks = new Map();
+			MapMethods.set(this.moduleAdds, moduleID, marks);
+		}
+		const mark = { seq: this.nextSeq(), mode };
+		MapMethods.set(marks, "", mark);
+		return { seq: mark.seq, mode, mount: "" };
+	}
+
+	/**
+	 * The path one level above `apiPath`.
+	 * @param {string} apiPath - A non-root api path.
+	 * @returns {string} Its parent; `""` for a top-level path.
+	 * @private
+	 */
+	#parentOf(apiPath) {
+		const at = StringMethods.lastIndexOf(apiPath, ".");
+		return at === -1 ? "" : StringMethods.slice(apiPath, 0, at);
+	}
+
+	/**
+	 * Record `apiPath` and each path above it in the children index.
+	 * @param {string} apiPath - A path that now has an entry.
+	 * @returns {void}
+	 * @private
+	 */
+	#linkPath(apiPath) {
+		let child = apiPath;
+		while (child !== "") {
+			const parent = this.#parentOf(child);
+			let members = MapMethods.get(this.children, parent);
+			if (!members) {
+				members = new Set();
+				MapMethods.set(this.children, parent, members);
+			}
+			if (SetMethods.has(members, child)) return;
+			SetMethods.add(members, child);
+			child = parent;
+		}
+	}
+
+	/**
+	 * Take `apiPath` out of the children index once nothing is recorded at it or under it, and the paths above it that hold
+	 * nothing else.
+	 * @param {string} apiPath - A path that lost its entries.
+	 * @returns {void}
+	 * @private
+	 */
+	#unlinkPath(apiPath) {
+		let child = apiPath;
+		while (child !== "") {
+			if (MapMethods.has(this.pathToModule, child) || (MapMethods.get(this.children, child)?.size ?? 0) > 0) return;
+			MapMethods.delete(this.children, child);
+			const parent = this.#parentOf(child);
+			const members = MapMethods.get(this.children, parent);
+			if (members) {
+				SetMethods.delete(members, child);
+				if (SetMethods.size(members) === 0) MapMethods.delete(this.children, parent);
+			}
+			child = parent;
+		}
+	}
+
+	/**
+	 * The paths recorded directly under `apiPath`, found through the index.
+	 * @param {string} apiPath - The parent path; `""` for the root.
+	 * @returns {string[]} The child paths.
+	 * @public
+	 *
+	 * @example
+	 * ownership.childPaths("math"); // ["math.add", "math.sub"]
+	 */
+	childPaths(apiPath) {
+		return setToArray(MapMethods.get(this.children, apiPath));
 	}
 
 	/**
@@ -915,6 +1086,7 @@ export class OwnershipManager extends ComponentBase {
 		// Add to pathToModule stack
 		if (!MapMethods.has(this.pathToModule, apiPath)) {
 			MapMethods.set(this.pathToModule, apiPath, []);
+			this.#linkPath(apiPath);
 		}
 
 		// Check for duplicate registration - if this moduleID is already in the stack, don't add again
@@ -924,6 +1096,13 @@ export class OwnershipManager extends ComponentBase {
 			// Update existing entry instead of creating duplicate
 			existingEntry.source = source;
 			existingEntry.timestamp = this.clock.now();
+			// A module added again at this mount under a replacing mode takes the new place; under a merging mode it keeps its old one.
+			const mark = this.#markFor(moduleID, apiPath, collisionMode);
+			if ((mark.mode === "replace" || mark.mode === "merge-replace") && existingEntry.seq !== mark.seq) {
+				existingEntry.seq = mark.seq;
+				existingEntry.mode = mark.mode;
+				existingEntry.mount = mark.mount;
+			}
 			// Do not downgrade a known value to `undefined`: the same path is registered more than
 			// once for a leaf (a namespace/marker registration omits the value while the leaf's own
 			// registration carries the callable), and under lazy the value-less one can arrive last.
@@ -1065,6 +1244,7 @@ export class OwnershipManager extends ComponentBase {
 				(isLeafValue(currentOwner.value) && typeof value === "object" && value !== null) ||
 				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null));
 
+		const mark = this.#markFor(moduleID, apiPath, collisionMode);
 		const entry = {
 			moduleID,
 			source,
@@ -1073,7 +1253,11 @@ export class OwnershipManager extends ComponentBase {
 			filePath,
 			exportPath,
 			memberExportPaths,
-			isMergeLoss
+			isMergeLoss,
+			// Where the add that brought this sits in the order, how it really placed, and where it was mounted.
+			seq: mark.seq,
+			mode: mark.mode,
+			mount: mark.mount
 		};
 		// The same mark the duplicate branch keeps current (#1627): whatever site recorded the node — the load's
 		// confirming walk, the generic impl:created subscriber a lazy materialization fires, a merge — an entry whose
@@ -1210,6 +1394,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.delete(this.moduleEndpoints, moduleID);
 		MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
+		MapMethods.delete(this.moduleAdds, moduleID);
 		// The module is gone, so nothing it took off the api with a replace stays hidden: the removal puts
 		// those members back (rollback and shadow re-attach), and their modules own them again.
 		this.unshadowSubtree("", moduleID);
@@ -1247,6 +1432,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.delete(this.moduleEndpoints, moduleID);
 		MapMethods.delete(this.moduleMounts, moduleID);
 		MapMethods.delete(this.placementModes, moduleID);
+		MapMethods.delete(this.moduleAdds, moduleID);
 	}
 
 	/**
@@ -1319,12 +1505,14 @@ export class OwnershipManager extends ComponentBase {
 			SetMethods.delete(pathSet, apiPath);
 			if (SetMethods.size(pathSet) === 0) {
 				MapMethods.delete(this.moduleToPath, removedModuleId);
+				MapMethods.delete(this.moduleAdds, removedModuleId);
 			}
 		}
 
 		// If stack empty, delete path entirely
 		if (stack.length === 0) {
 			MapMethods.delete(this.pathToModule, apiPath);
+			this.#unlinkPath(apiPath);
 			return { action: "delete", removedModuleId, restoreModuleId: null, wasCurrent };
 		}
 
@@ -1373,9 +1561,13 @@ export class OwnershipManager extends ComponentBase {
 				/* v8 ignore if */
 				if (!pathSet) continue;
 				SetMethods.delete(pathSet, path);
-				if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, entry.moduleID);
+				if (SetMethods.size(pathSet) === 0) {
+					MapMethods.delete(this.moduleToPath, entry.moduleID);
+					MapMethods.delete(this.moduleAdds, entry.moduleID);
+				}
 			}
 			MapMethods.delete(this.pathToModule, path);
+			this.#unlinkPath(path);
 		}
 	}
 
@@ -1403,9 +1595,254 @@ export class OwnershipManager extends ComponentBase {
 			/* v8 ignore if */
 			if (!pathSet) continue;
 			SetMethods.delete(pathSet, apiPath);
-			if (SetMethods.size(pathSet) === 0) MapMethods.delete(this.moduleToPath, ofList[ofIndex].moduleID);
+			if (SetMethods.size(pathSet) === 0) {
+				MapMethods.delete(this.moduleToPath, ofList[ofIndex].moduleID);
+				MapMethods.delete(this.moduleAdds, ofList[ofIndex].moduleID);
+			}
 		}
 		MapMethods.delete(this.pathToModule, apiPath);
+		this.#unlinkPath(apiPath);
+	}
+
+	/**
+	 * The write layers recorded at one key of a container, in the order they were made.
+	 * @param {string} container - The api path of the container; `""` for the root.
+	 * @param {string|symbol} key - The key.
+	 * @param {boolean} [create=false] - Make the list when there is none.
+	 * @returns {object[]|undefined} The list, or `undefined` when none is recorded and `create` is false.
+	 * @private
+	 */
+	#writeList(container, key, create = false) {
+		let keys = MapMethods.get(this.writes, container);
+		if (!keys) {
+			if (!create) return undefined;
+			keys = new Map();
+			MapMethods.set(this.writes, container, keys);
+		}
+		let list = MapMethods.get(keys, key);
+		if (!list && create) {
+			list = [];
+			MapMethods.set(keys, key, list);
+		}
+		return list;
+	}
+
+	/**
+	 * Forget a key's write list once it is empty, and the container's table once that is empty.
+	 * @param {string} container - The container path.
+	 * @param {string|symbol} key - The key.
+	 * @returns {void}
+	 * @private
+	 */
+	#pruneWrites(container, key) {
+		const keys = MapMethods.get(this.writes, container);
+		if (!keys) return;
+		if ((MapMethods.get(keys, key)?.length ?? 0) === 0) MapMethods.delete(keys, key);
+		if (MapMethods.size(keys) === 0) MapMethods.delete(this.writes, container);
+	}
+
+	/**
+	 * Record a write layer: code assigned, defined or deleted a key on a node.
+	 * @param {object} write - The write.
+	 * @param {string} write.container - The api path of the node written on; `""` for the root.
+	 * @param {string|symbol} write.key - The key written.
+	 * @param {string|null} [write.writer=null] - The module id whose code wrote, or `null` for the host.
+	 * @param {number|null} [write.on=null] - The `seq` of the layer whose value the container held when the write was made.
+	 * @param {PropertyDescriptor|null} write.descriptor - The descriptor as defined, never read through a getter; `null` for a delete.
+	 * @returns {object} The layer: `{ seq, write: true, writer, on, descriptor }`.
+	 * @public
+	 *
+	 * @description
+	 * A key holds at most one write per writer and value: a newer write by the same writer on the same value takes the
+	 * place of the older one, so the table does not grow with how often a key is written.
+	 *
+	 * @example
+	 * ownership.recordWrite({ container: "math", key: "pi", writer: null, on: 1, descriptor: { value: 3, writable: true } });
+	 */
+	recordWrite({ container, key, writer = null, on = null, descriptor }) {
+		const list = this.#writeList(container, key, true);
+		for (let index = list.length - 1; index >= 0; index--) {
+			if (list[index].writer === writer && list[index].on === on) listSplice(list, index, 1);
+		}
+		const layer = { seq: this.nextSeq(), write: true, writer, on, descriptor };
+		listPush(list, layer);
+		return layer;
+	}
+
+	/**
+	 * Take the delete layers off a key: its node was put back.
+	 * @param {string} container - The api path of the container.
+	 * @param {string|symbol} key - The key.
+	 * @returns {number} How many delete layers were removed.
+	 * @public
+	 *
+	 * @example
+	 * ownership.clearDelete("pair", "second");
+	 */
+	clearDelete(container, key) {
+		const list = this.#writeList(container, key);
+		if (!list) return 0;
+		let removed = 0;
+		for (let index = list.length - 1; index >= 0; index--) {
+			if (list[index].descriptor === null) {
+				listSplice(list, index, 1);
+				removed++;
+			}
+		}
+		this.#pruneWrites(container, key);
+		return removed;
+	}
+
+	/**
+	 * The layers recorded at a key of a container, in order: what each add brought there and what code wrote.
+	 * @param {string} container - The api path of the container; `""` for the root.
+	 * @param {string|symbol} key - The key.
+	 * @returns {object[]} The layers, oldest first, in the form {@link foldLayers} reads. An add layer is
+	 *   `{ seq, mode, kind, members, moduleID, path, entry }`; a write layer is as {@link OwnershipManager#recordWrite} made it.
+	 * @public
+	 *
+	 * @example
+	 * foldLayers(ownership.layersAt("math", "add"));
+	 */
+	layersAt(container, key) {
+		const out = [];
+		if (typeof key === "string") {
+			const path = container === "" ? key : `${container}.${key}`;
+			const stack = MapMethods.get(this.pathToModule, path) ?? [];
+			for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
+				const entry = ofList[ofIndex];
+				listPush(out, {
+					seq: entry.seq,
+					mode: entry.mode,
+					kind: kindOfValue(entry.value),
+					members: this.#bringsMembers(entry, path),
+					moduleID: entry.moduleID,
+					path,
+					entry
+				});
+			}
+		}
+		const writes = this.#writeList(container, key) ?? [];
+		for (let ofIndex = 0, ofList = writes; ofIndex < ofList.length; ofIndex++) listPush(out, ofList[ofIndex]);
+		return ArrayMethods.sort(out, (a, b) => a.seq - b.seq);
+	}
+
+	/**
+	 * Whether the module that registered `entry` also registered something under its path (a function with members of its own).
+	 * @param {object} entry - An add layer's entry.
+	 * @param {string} path - Its api path.
+	 * @returns {boolean} True when a path directly below has an entry of the same module.
+	 * @private
+	 */
+	#bringsMembers(entry, path) {
+		for (const child of setValues(MapMethods.get(this.children, path) ?? new Set())) {
+			const stack = MapMethods.get(this.pathToModule, child);
+			if (stack && ArrayMethods.some(stack, (candidate) => candidate.moduleID === entry.moduleID)) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Take a module's layers out of the record: its adds at `underPath` and below, and the writes it made there.
+	 * @param {string} moduleID - The module.
+	 * @param {string|null} [underPath=null] - Limit to this path and below; `null` for every path.
+	 * @returns {{adds: Array<{path: string, entry: object}>, writes: Array<{container: string, key: string|symbol, layer: object}>}}
+	 *   What was dropped.
+	 * @public
+	 *
+	 * @example
+	 * const { adds } = ownership.dropModule("plugin", "tools");
+	 */
+	dropModule(moduleID, underPath = null) {
+		const under = (path) => underPath === null || underPath === "" || path === underPath || StringMethods.startsWith(path, `${underPath}.`);
+		const adds = [];
+		const owned = MapMethods.get(this.moduleToPath, moduleID);
+		for (let ofIndex = 0, ofList = setToArray(owned); ofIndex < ofList.length; ofIndex++) {
+			const path = ofList[ofIndex];
+			if (!under(path)) continue;
+			const stack = MapMethods.get(this.pathToModule, path);
+			const index = stack ? ArrayMethods.findIndex(stack, (entry) => entry.moduleID === moduleID) : -1;
+			if (index !== -1) {
+				listPush(adds, { path, entry: stack[index] });
+				listSplice(stack, index, 1);
+				for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
+					if (ofList[ofIndex].shadowedBy === moduleID) delete ofList[ofIndex].shadowedBy;
+				}
+				if (stack.length === 0) {
+					MapMethods.delete(this.pathToModule, path);
+					this.#unlinkPath(path);
+				}
+			}
+			SetMethods.delete(owned, path);
+		}
+		if (owned && SetMethods.size(owned) === 0) {
+			MapMethods.delete(this.moduleToPath, moduleID);
+			MapMethods.delete(this.moduleAdds, moduleID);
+		}
+		const writes = this.#dropWrites((container, layer) => layer.writer === moduleID && under(container));
+		return { adds, writes };
+	}
+
+	/**
+	 * Take the add layers a failed add placed out of the record, with the writes made on what they brought.
+	 * @param {number} seq - The add's place in the order.
+	 * @returns {{adds: Array<{path: string, entry: object}>, writes: Array<{container: string, key: string|symbol, layer: object}>}}
+	 *   What was dropped.
+	 * @public
+	 *
+	 * @example
+	 * ownership.dropAdd(7);
+	 */
+	dropAdd(seq) {
+		const adds = [];
+		for (let ofIndex = 0, ofList = mapEntriesToArray(this.pathToModule); ofIndex < ofList.length; ofIndex++) {
+			const path = ofList[ofIndex][0],
+				stack = ofList[ofIndex][1];
+			for (let index = stack.length - 1; index >= 0; index--) {
+				const entry = stack[index];
+				if (entry.seq !== seq) continue;
+				listPush(adds, { path, entry });
+				listSplice(stack, index, 1);
+				const owned = MapMethods.get(this.moduleToPath, entry.moduleID);
+				if (owned) {
+					SetMethods.delete(owned, path);
+					if (SetMethods.size(owned) === 0) {
+						MapMethods.delete(this.moduleToPath, entry.moduleID);
+						MapMethods.delete(this.moduleAdds, entry.moduleID);
+					}
+				}
+			}
+			if (stack.length === 0) {
+				MapMethods.delete(this.pathToModule, path);
+				this.#unlinkPath(path);
+			}
+		}
+		const writes = this.#dropWrites((container, layer) => layer.on === seq);
+		return { adds, writes };
+	}
+
+	/**
+	 * Remove every write layer `matches` accepts.
+	 * @param {function(string, object): boolean} matches - Receives the container path and the layer.
+	 * @returns {Array<{container: string, key: string|symbol, layer: object}>} The layers removed.
+	 * @private
+	 */
+	#dropWrites(matches) {
+		const dropped = [];
+		for (let ofIndex = 0, ofList = mapEntriesToArray(this.writes); ofIndex < ofList.length; ofIndex++) {
+			const container = ofList[ofIndex][0];
+			for (let ofKey = 0, keyList = mapEntriesToArray(ofList[ofIndex][1]); ofKey < keyList.length; ofKey++) {
+				const key = keyList[ofKey][0],
+					list = keyList[ofKey][1];
+				for (let index = list.length - 1; index >= 0; index--) {
+					if (!matches(container, list[index])) continue;
+					listPush(dropped, { container, key, layer: list[index] });
+					listSplice(list, index, 1);
+				}
+				this.#pruneWrites(container, key);
+			}
+		}
+		return dropped;
 	}
 
 	/**
@@ -1986,6 +2423,10 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.clear(this.moduleMounts);
 		MapMethods.clear(this.placementModes);
 		MapMethods.clear(this.exportIndex);
+		MapMethods.clear(this.moduleAdds);
+		MapMethods.clear(this.children);
+		MapMethods.clear(this.writes);
+		this._seq = 1;
 	}
 
 	/**
@@ -2000,7 +2441,10 @@ export class OwnershipManager extends ComponentBase {
 					paths = entry5[1];
 				return [id, setToArray(paths)];
 			}),
-			pathToModule: mapEntriesToArray(this.pathToModule)
+			pathToModule: mapEntriesToArray(this.pathToModule),
+			moduleAdds: mapList(mapEntriesToArray(this.moduleAdds), (entry6) => [entry6[0], mapEntriesToArray(entry6[1])]),
+			writes: mapList(mapEntriesToArray(this.writes), (entry7) => [entry7[0], mapEntriesToArray(entry7[1])]),
+			seq: this._seq
 		};
 	}
 
@@ -2022,6 +2466,15 @@ export class OwnershipManager extends ComponentBase {
 		// Restore pathToModule
 		for (let i = 0; i < state.pathToModule.length; i++) {
 			MapMethods.set(this.pathToModule, state.pathToModule[i][0], state.pathToModule[i][1]);
+			this.#linkPath(state.pathToModule[i][0]);
 		}
+		// The layers' places and the writes, when the state carries them (an older export has none).
+		for (let i = 0; i < (state.moduleAdds ?? []).length; i++) {
+			MapMethods.set(this.moduleAdds, state.moduleAdds[i][0], mapFrom(state.moduleAdds[i][1]));
+		}
+		for (let i = 0; i < (state.writes ?? []).length; i++) {
+			MapMethods.set(this.writes, state.writes[i][0], mapFrom(state.writes[i][1]));
+		}
+		if (typeof state.seq === "number") this._seq = state.seq;
 	}
 }
