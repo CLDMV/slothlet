@@ -838,6 +838,25 @@ Reads through the bound `api` object returned by `slothlet()` are unaffected: no
 
 Code a module wrote, run by the host outside any call — a closure the module returned, a function in data it returned — is the exception: it reads `self` as its definer (see [Code a module hands out runs as its definer](#code-a-module-hands-out-runs-as-its-definer)). A script of the host's own has no definer and gets no `self`.
 
+A file's own top level has no `self` either, whenever it runs: an api file's and a helper file's, on the first load, on every reload (of a path, a folder, a module or the whole instance, inside the host's `run()` or `scope()` too), and when a leaf first imports or requires a helper file during a call, long after every load has ended. The top level runs before anything it would read exists, and it is no leaf's call, so it reads, lists, describes and writes nothing through `self` (`CONTEXT_NOT_ACTIVE_SELF`), in the async and the live runtime alike. The same goes for the code the top level runs before it ends: a function it calls, a callback it hands a leaf, and a microtask, tick, immediate or timer it queued that runs while the file is still evaluating. A leaf's own code keeps its `self`, and so do the helper's exported functions once its top level has run: called by a leaf, they read that leaf's `self`.
+
+```js
+// api/a.mjs
+export async function later() {
+	const { read } = await import("../h/later.mjs");
+	return read(); // "S": read() runs for later(), with its self
+}
+
+// h/later.mjs, first imported during a call of later()
+import { self } from "@cldmv/slothlet/runtime";
+self.secret.get(); // throws CONTEXT_NOT_ACTIVE_SELF, inside later()'s call as on a load
+export function read() {
+	return self.secret.get();
+}
+```
+
+Under Node's own loader slothlet is told when an ES module's top level ends by a statement its load hook writes after the file's own code (after the comment it seals the source with, so no line or column moves), and when a CommonJS file's ends by the module Node marks loaded. A top level that throws ends nothing: the file counts as evaluating until its instance shuts down or reloads. Under vitest's module runner, which loads ES modules without those hooks, an ES module helper's top level is known only while a load of the instance runs.
+
 Reaching the api from outside a module is what the bound object returned by `slothlet()` is for. It carries the host's own standing, and is unaffected:
 
 ```js

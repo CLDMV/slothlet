@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:02:02-08:00 (1797735722)
+ *	@Last modified time: 2026-12-19T19:53:50-08:00 (1797738830)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
-import { loadsInFlight } from "#helpers/loads-in-flight";
+import { evaluatingAt, evaluationsRunning, loadsInFlight } from "#helpers/loads-in-flight";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { fromQueryTag } from "#helpers/query-tag";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
@@ -5809,11 +5809,15 @@ function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers
  * still be evaluating; once an api file that imported that copy has been built, its code runs for the code that called
  * it (a leaf's own code keeps the leaf's `self`, the top level's call of it is refused). Every loader of the instance is
  * asked: a reload started inside the host's `run()` loads the file with the run's tree's loader, which the file's top
- * level, running in its load's store, does not read through the instance.
+ * level, running in its load's store, does not read through the instance. A file whose top level the load hook saw
+ * start and not yet end counts whenever it runs, a helper a leaf first imports during a call included (see
+ * {@link runtime_evaluatingTopLevelRunning}).
  * @returns {boolean} True when it is.
  * @internal
  */
 function runtime_readAtLoadingTopLevel() {
+	// A file whose own top level is evaluating, whenever it runs: a helper a leaf first imports during a call included.
+	if (evaluationsRunning() && runtime_evaluatingTopLevelRunning()) return true;
 	// No file loads anywhere: nothing's top level runs, so skip the walk over the instances and their loaders.
 	if (loadsInFlight.count === 0) return false;
 	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
@@ -5825,6 +5829,42 @@ function runtime_readAtLoadingTopLevel() {
 			if (loader?.isLoading?.() !== true) continue;
 			if (runtime_loadingFileRunning(slothlet, null, true, loader) !== null) return true;
 		}
+	}
+	return false;
+}
+
+/**
+ * Whether the code running now is the code of a file whose own top level is evaluating (see `helpers/loads-in-flight`),
+ * whatever started the evaluation: a load, a reload, or a leaf's first import or require of a helper during a call
+ * after every load has ended (#1696). The innermost code that is not slothlet's or Node's tells it: the evaluating
+ * file's own code (its top level, a function it called, a closure it handed a leaf, a microtask, tick, immediate or
+ * timer it queued that runs before its top level ends) has no `self`. A leaf's own code keeps its `self`, so the walk
+ * stops at it; the code of a helper that has evaluated runs for its caller, so the walk goes on to the code further
+ * out.
+ * @returns {boolean} True when it is.
+ * @private
+ */
+function runtime_evaluatingTopLevelRunning() {
+	for (const frame of framesOf(runtime_captureFrames(24))) {
+		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
+		if (frame.evaluated || isForeignScript(frame)) return false;
+		if (evaluatingAt(frame.location ?? null, frame.path, toComparablePath)) return true;
+		if (runtime_isLeafFile(frame.path)) return false;
+	}
+	return false;
+}
+
+/**
+ * Whether a file holds a leaf of any running instance.
+ * @param {string} path - The file, in comparable form.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function runtime_isLeafFile(path) {
+	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
+		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
+		const files = slothlet ? WeakMapMethods.get(LEAF_FILES, slothlet) : undefined;
+		if (files !== undefined && MapMethods.has(files, path)) return true;
 	}
 	return false;
 }
