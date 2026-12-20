@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T17:06:30-08:00 (1797728790)
+ *	@Last modified time: 2026-12-19T19:52:01-08:00 (1797738721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2666,7 +2666,9 @@ function guardOn(slothlet) {
  */
 function madeOriginal(value) {
 	let current = value;
-	for (let depth = 0; depth < 4 && current !== null && (typeof current === "object" || typeof current === "function"); depth++) {
+	// Each step goes from a view to the object it was made over, which existed before it, so the walk ends at an object no
+	// view stands over, however many views are stacked.
+	while (current !== null && (typeof current === "object" || typeof current === "function")) {
 		const member = behindMemberView(current);
 		const behind =
 			WeakMapMethods.get(CROSSINGS, current)?.original ??
