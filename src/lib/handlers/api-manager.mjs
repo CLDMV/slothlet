@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:47:19-08:00 (1797749239)
+ *	@Last modified time: 2026-12-20T00:35:13-08:00 (1797755713)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2461,7 +2461,12 @@ export class ApiManager extends ComponentBase {
 			// #3: capture the first module's exclusive members BEFORE ___setImpl detaches them, so
 			// removing the overriding module restores its FULL mount (see _recordReplaceShadows).
 			this._recordReplaceShadows(existingWrapper, existingChildKeys, nextChildKeys, moduleID);
-			this.#recordReplacedNode(existingProxy, existingWrapper, nextWrapper.____slothletInternal.impl, moduleID);
+			this.#recordReplacedNode(
+				existingProxy,
+				existingWrapper,
+				{ existingChildKeys, nextChildKeys, userAssignedKeys, inPlace: !isPrimitiveValue(nextWrapper.____slothletInternal.impl) },
+				moduleID
+			);
 			// CRITICAL: Use ___setImpl to trigger lifecycle events for ownership tracking
 			// This ensures impl:changed fires with the correct moduleID
 			// existingWrapper always has ___setImpl and impl is never undefined; the else-if/else branches are unreachable.
@@ -2832,80 +2837,201 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * Keep what a node held when another module's `replace` puts a primitive in its place, so removing that module can put
-	 * the node back at its key (O14).
+	 * Keep the node another module placed at a path when a `replace` puts the overriding module's value in its place, so
+	 * removing that module can put the node back as its module had it (O14).
 	 * @param {object} existingProxy - The node's proxy, as its parent holds it.
 	 * @param {object} existingWrapper - The node (raw).
-	 * @param {*} nextImpl - What the overriding module places there.
+	 * @param {{existingChildKeys: string[], nextChildKeys: string[], userAssignedKeys: Set<string>, inPlace: boolean}} keys -
+	 *   The node's members, the overriding value's, and the node's user-assigned ones, as {@link ApiManager#syncWrapper}
+	 *   read them, and whether the node stays at the path holding the overriding value (anything but a primitive).
 	 * @param {string|null} moduleID - The overriding module's id.
 	 * @returns {void}
 	 * @private
 	 *
 	 * @description
-	 * A primitive holds no members, so it takes the key's place itself: the node another module placed there leaves the
-	 * tree, with its members kept by {@link ApiManager#_recordReplaceShadows}, and its own impl is overwritten by the
-	 * primitive. Its record still names the node, so the impl it held is kept here with the node itself.
+	 * The replace writes the overriding value into the node and drops the node's members: those a module placed are kept
+	 * by {@link ApiManager#_recordReplaceShadows}, and user-assigned ones stay on the node. What the node held itself is
+	 * kept here: its impl, and the members written on it at runtime that are plain values (a number written on a
+	 * namespace), which the replace would otherwise drop. A node a primitive replaced leaves the tree, so writes made on
+	 * a reference to it while it is off the api land on the node and come back with it. A node that stays at the path
+	 * holds the overriding module's value: what is written on it from then on is written on that value, and leaves with it.
 	 *
 	 * @example
-	 * this.#recordReplacedNode(existingProxy, existingWrapper, 5, "topq");
+	 * this.#recordReplacedNode(existingProxy, existingWrapper, keys, "topq");
 	 */
-	#recordReplacedNode(existingProxy, existingWrapper, nextImpl, moduleID) {
+	#recordReplacedNode(existingProxy, existingWrapper, keys, moduleID) {
 		const ownership = this.slothlet.handlers.ownership;
-		if (!ownership || !moduleID || !isPrimitiveValue(nextImpl) || resolveWrapper(existingProxy) !== existingWrapper) return;
-		const impl = existingWrapper.____slothletInternal.impl;
-		if (isPrimitiveValue(impl)) return;
+		if (!ownership || !moduleID || resolveWrapper(existingProxy) !== existingWrapper) return;
 		const overwriter = String(moduleID);
 		const apiPath = existingWrapper.____slothletInternal.apiPath;
-		const placed = ArrayMethods.some(
-			ownership.getPathHistory(apiPath),
-			(entry) => String(entry.moduleID) !== overwriter && resolveWrapper(entry.value) === existingWrapper
-		);
-		if (!placed) return;
-		const list = filterList(MapMethods.get(this.state.replacedNodes, overwriter) ?? [], (entry) => entry.apiPath !== apiPath);
-		listPush(list, { proxy: existingProxy, node: existingWrapper, impl, apiPath });
+		// The module whose value the node held before the replace: the overriding module's entry is on the path's record
+		// already, so the latest live entry of another module. None when the node is the overriding module's own (a
+		// reload, a same-id re-add), which drops what it held.
+		const stack = ownership.getPathHistory(apiPath);
+		let current = null;
+		for (let i = stack.length - 1; i >= 0 && current === null; i--) {
+			const entry = stack[i];
+			if (String(entry.moduleID) !== overwriter && !entry.isMergeLoss && !entry.shadowedBy) current = entry;
+		}
+		const holding = existingWrapper.____slothletInternal.moduleID;
+		if (current === null || (holding != null && splitText(String(holding), MODULE_ID_SEPARATOR)[0] === overwriter)) return;
+		const ownerID = String(current.moduleID);
+		const shadowed = new Set();
+		for (let i = 0, list = MapMethods.get(this.state.replaceShadows, overwriter) ?? []; i < list.length; i++) {
+			if (list[i].container === existingWrapper) SetMethods.add(shadowed, list[i].key);
+		}
+		const nextSet = setFrom(keys.nextChildKeys);
+		const members = [];
+		for (let i = 0; i < keys.existingChildKeys.length; i++) {
+			const key = keys.existingChildKeys[i];
+			if (SetMethods.has(keys.userAssignedKeys, key) || SetMethods.has(nextSet, key) || SetMethods.has(shadowed, key)) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(existingWrapper, key);
+			if (descriptor === undefined || ("value" in descriptor && this.isWrapperProxy(descriptor.value))) continue;
+			listPush(members, [key, descriptor]);
+		}
+		const list = MapMethods.get(this.state.replacedNodes, overwriter) ?? [];
+		// The add syncs each tree the node is reached through: the first sync kept what the node held.
+		if (ArrayMethods.some(list, (entry) => entry.node === existingWrapper && entry.ownerID === ownerID)) return;
+		listPush(list, {
+			proxy: existingProxy,
+			node: existingWrapper,
+			impl: existingWrapper.____slothletInternal.impl,
+			apiPath,
+			ownerID,
+			ownerValue: current.value,
+			members,
+			inPlace: keys.inPlace,
+			kept: setFrom(keys.userAssignedKeys)
+		});
 		MapMethods.set(this.state.replacedNodes, overwriter, list);
 	}
 
 	/**
-	 * Put back at its key each node `overwriterID`'s `replace` put a primitive in place of, with what it held, where the
-	 * node's module is the key's owner again (O14). Its members come back with the replace's shadows.
-	 * @param {string} overwriterID - The module being removed.
-	 * @returns {void}
+	 * Put back each node `removedID`'s `replace` kept off its path, where the node's module holds the path again (O14).
+	 * A node a later module's replace now keeps off the path goes to that module, which puts it back when it is removed
+	 * in turn, and a node of `removedID`'s own, kept by another module's replace, is dropped: nothing of it comes back.
+	 * @param {string} removedID - The module being removed.
+	 * @returns {Promise<void>}
 	 * @private
 	 *
 	 * @example
-	 * this.#reinstateReplacedNodes("topq");
+	 * await this.#reinstateReplacedNodes("topq");
 	 */
-	#reinstateReplacedNodes(overwriterID) {
-		const list = MapMethods.get(this.state.replacedNodes, overwriterID);
+	async #reinstateReplacedNodes(removedID) {
+		for (const ofEntry of mapEntries(this.state.replacedNodes)) {
+			if (ofEntry[0] === removedID) continue;
+			const kept = filterList(ofEntry[1], (entry) => entry.ownerID !== removedID);
+			if (kept.length > 0) MapMethods.set(this.state.replacedNodes, ofEntry[0], kept);
+			else MapMethods.delete(this.state.replacedNodes, ofEntry[0]);
+		}
+		const list = MapMethods.get(this.state.replacedNodes, removedID);
 		if (!list) return;
-		MapMethods.delete(this.state.replacedNodes, overwriterID);
+		MapMethods.delete(this.state.replacedNodes, removedID);
 		const ownership = this.slothlet.handlers.ownership;
 		for (let i = 0; i < list.length; i++) {
-			const { proxy, node, impl, apiPath } = list[i];
-			const owner = ownership.getCurrentOwner(apiPath);
-			if (!owner || resolveWrapper(owner.value) !== node) continue;
-			const { parts } = this.normalizeApiPath(apiPath);
-			const key = parts[parts.length - 1];
-			node.___setImpl(impl, owner.moduleID);
-			for (let ofIndex = 0, ofList = [this.slothlet.api, this.slothlet.boundApi]; ofIndex < ofList.length; ofIndex++) {
-				const tree = ofList[ofIndex];
-				const above = parts.length === 1 ? tree : this.#memberAtPath(tree, copyList(parts, 0, -1));
-				const holder = parts.length === 1 ? above : resolveWrapper(above);
-				if (!holder) continue;
-				const descriptor = Objects.getOwnPropertyDescriptor(holder, key);
-				if (descriptor !== undefined && "value" in descriptor && resolveWrapper(descriptor.value) === node) continue;
+			const entry = list[i];
+			const owner = ownership.getCurrentOwner(entry.apiPath);
+			if (!owner) continue;
+			const holderID = String(owner.moduleID);
+			if (holderID !== entry.ownerID) {
+				// Another module's replace holds the path now; the node's module is still loaded (its own removal dropped
+				// the entries above), so the node waits for that module's removal.
+				const held = filterList(
+					MapMethods.get(this.state.replacedNodes, holderID) ?? [],
+					(other) => other.node !== entry.node || other.ownerID !== entry.ownerID
+				);
+				listPush(held, entry);
+				MapMethods.set(this.state.replacedNodes, holderID, held);
+				continue;
+			}
+			await this.#putNodeBack(entry, owner);
+		}
+	}
+
+	/**
+	 * Put a node a `replace` kept off its path back at the path, as its module has it (see
+	 * {@link ApiManager#reinstateReplacedNodes}).
+	 * @param {{proxy: object, node: object, impl: *, apiPath: string, ownerID: string, ownerValue: *, members: Array,
+	 *   inPlace: boolean, kept: Set<string>}} entry - What {@link ApiManager#recordReplacedNode} kept.
+	 * @param {object} owner - The path's current ownership entry, the node's module's.
+	 * @returns {Promise<void>}
+	 * @private
+	 *
+	 * @description
+	 * The node takes back the impl it held and the plain members written on it that the replace dropped; what was written
+	 * on it while it was off the api is on it already. A module reloaded while its node was off the api recorded what the
+	 * reload built in place of the node: the node takes that impl and those members, keeping the ones written on it, and
+	 * the module's record names the node again.
+	 *
+	 * @example
+	 * await this.#putNodeBack(entry, ownership.getCurrentOwner("wn"));
+	 */
+	async #putNodeBack(entry, owner) {
+		const { node, apiPath, members } = entry;
+		const ownership = this.slothlet.handlers.ownership;
+		let impl = entry.impl;
+		if (owner.value !== entry.ownerValue) {
+			const fresh = resolveWrapper(owner.value);
+			if (fresh === null) impl = owner.value;
+			else if (fresh !== node) {
+				if (fresh.____slothletInternal.mode === "lazy" && !fresh.____slothletInternal.state.materialized) await fresh.___materialize();
+				impl = fresh.____slothletInternal.impl;
+				const freshKeys = filterList(Objects.keys(fresh), (key) => !isFrameworkReservedKey(key));
+				frameworkWrite(node, () => {
+					for (let i = 0, keys = Objects.keys(node); i < keys.length; i++) {
+						const key = keys[i];
+						if (isFrameworkReservedKey(key)) continue;
+						const descriptor = Objects.getOwnPropertyDescriptor(node, key);
+						const child = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+						if (child !== null && !child.____slothletInternal.userAssigned) Reflect.deleteProperty(node, key);
+					}
+					for (let i = 0; i < freshKeys.length; i++) {
+						if (Objects.hasOwn(node, freshKeys[i])) continue;
+						Objects.defineProperty(node, freshKeys[i], { __proto__: null, ...Objects.getOwnPropertyDescriptor(fresh, freshKeys[i]) });
+					}
+				});
+				ownership.retargetEntries(apiPath, fresh, node.____slothletInternal.proxy, resolveWrapper);
+			}
+		}
+		node.___setImpl(impl, owner.moduleID);
+		frameworkWrite(node, () => {
+			// A node that stayed at the path held the overriding module's value: the members written on it since are that
+			// value's, and leave with it. The members its modules placed are put back by the restore that follows.
+			if (entry.inPlace) {
+				for (let i = 0, keys = Objects.keys(node); i < keys.length; i++) {
+					const key = keys[i];
+					if (isFrameworkReservedKey(key) || SetMethods.has(entry.kept, key)) continue;
+					const descriptor = Objects.getOwnPropertyDescriptor(node, key);
+					const child = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+					if (child === null || child.____slothletInternal.userAssigned) Reflect.deleteProperty(node, key);
+				}
+			}
+			for (let i = 0; i < members.length; i++) {
+				if (!Objects.hasOwn(node, members[i][0])) Objects.defineProperty(node, members[i][0], { __proto__: null, ...members[i][1] });
+			}
+		});
+		const { parts } = this.normalizeApiPath(apiPath);
+		const key = parts[parts.length - 1];
+		for (let ofIndex = 0, ofList = [this.slothlet.api, this.slothlet.boundApi]; ofIndex < ofList.length; ofIndex++) {
+			const tree = ofList[ofIndex];
+			const above = parts.length === 1 ? tree : this.#memberAtPath(tree, copyList(parts, 0, -1));
+			const holder = parts.length === 1 ? above : resolveWrapper(above);
+			if (!holder) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(holder, key);
+			if (descriptor === undefined || !("value" in descriptor) || resolveWrapper(descriptor.value) !== node) {
 				this.#beforeRootChange(holder);
 				frameworkWrite(holder, () =>
 					Objects.defineProperty(holder, key, {
 						__proto__: null,
-						value: proxy,
+						value: entry.proxy,
 						writable: descriptor?.writable !== false,
 						enumerable: descriptor?.enumerable !== false,
 						configurable: true
 					})
 				);
 			}
+			// A lazy node loaded on the way to the replace stands on another proxy than the one kept: the path takes it.
+			node.___settleInHolder(holder, key);
 		}
 	}
 
@@ -3213,8 +3339,14 @@ export class ApiManager extends ComponentBase {
 		// (and fails on the write below, as a write on null does). A member read (#571): a wrapper's own answer for
 		// `name` / `length` is not an existing value.
 		const existing = parent ? readApiMember(parent, finalKey) : undefined;
-		// A call that names no collision mode merges.
-		const collisionMode = options.collisionMode || "merge";
+		// A call that names no collision mode merges. Under merge-replace a primitive on either side is a leaf, which the
+		// incoming value replaces (O02): a primitive holds no members to merge, nor anything to merge into.
+		const requestedMode = options.collisionMode || "merge";
+		const holdsPrimitive = (held) => isPrimitiveValue(held) || isPrimitiveValue(resolveWrapper(held)?.____slothletInternal.impl);
+		const collisionMode =
+			requestedMode === "merge-replace" && existing !== undefined && (holdsPrimitive(existing) || holdsPrimitive(value))
+				? "replace"
+				: requestedMode;
 		const moduleID = options.moduleID; // Extract moduleID for lifecycle events
 		// #441: addApiComponent writes to BOTH the api and boundApi trees in two separate
 		// setValueAtPath calls (boundApi is a pass-through proxy over api, so the same underlying
@@ -5689,6 +5821,13 @@ export class ApiManager extends ComponentBase {
 				if (node && !ArrayMethods.includes(holders, node)) listPush(holders, node);
 			}
 		}
+		// A member written on a node another module's replace keeps off the api is kept with the node, to come back with it.
+		for (const entries of mapValues(this.state.replacedNodes)) {
+			for (let ofIndex = 0; ofIndex < entries.length; ofIndex++) {
+				const entry = entries[ofIndex];
+				if (entry.apiPath === parentPath) entry.members = filterList(entry.members, (member) => member[0] !== key);
+			}
+		}
 		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
 			const holder = ofList[ofIndex];
 			if (Objects.hasOwn(holder, key)) {
@@ -6289,9 +6428,9 @@ export class ApiManager extends ComponentBase {
 			// the fallback is unreachable.
 			const result = /* v8 ignore next */ this.slothlet.handlers.ownership?.unregister?.(moduleIDKey) || { removed: [], rolledBack: [] };
 			if (suppressedKeys.length > 0) this.#dropSuppressedLosers(suppressedKeys, result);
-			// A node this module's replace put a primitive in place of goes back at its key before anything is restored
-			// into the key, so the restore below finds that node there.
-			this.#reinstateReplacedNodes(moduleIDKey);
+			// A node this module's replace kept off its path goes back there before anything is restored into the path, so
+			// the restore below finds that node there.
+			await this.#reinstateReplacedNodes(moduleIDKey);
 			// A merge-loser's raw routine contribution is never pruned by impl:removed (it was never
 			// the live property at its path), so it must be pruned explicitly here alongside the
 			// ownership removal that just discarded every path this module owned (#372).

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:03:33-08:00 (1797044613)
+ *	@Last modified time: 2026-12-20T00:35:13-08:00 (1797755713)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2807,9 +2807,10 @@ export class ModesProcessor extends ComponentBase {
 						message: await t("DEBUG_MODE_ROOT_CONTRIBUTOR", { mode, functionName: defaultFunc.name || "anonymous" })
 					});
 				}
-				// An add at the api root keeps only the root function's members (the api root is no function of the
-				// module's), so nothing of the file is placed at its key and the module owns nothing there (C23).
-				if (this.slothlet.handlers.ownership && (apiPathPrefix || collisionContext !== "api")) {
+				// The root contributor's function collapses onto the module's root (C23), so nothing of the file is placed at
+				// its key and the module owns nothing there: an add at the api root keeps only the function's members (the api
+				// root is no function of the module's), and at a mount the function is the mount's own, which the mount records.
+				if (this.slothlet.handlers.ownership && !apiPathPrefix && collisionContext !== "api") {
 					this.slothlet.handlers.ownership.register({
 						moduleID: moduleID || file.moduleID,
 						apiPath: memberPath(moduleName, file.path),

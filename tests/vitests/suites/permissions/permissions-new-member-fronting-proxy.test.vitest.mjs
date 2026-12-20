@@ -59,8 +59,9 @@
  * namespace onto the function `owner.write.conn.fresh` and a writer `cw` on it. `rows/` holds one module per value at
  * `wn`, each with a reader `r<id>` naming what it reads at `self.wn`: `p` (5), `q` (7), `w` (a namespace holding
  * `wops`), `w2` (a namespace holding `w2ops`), `f` (a function), `o` (an object holding `a`), and `d`, whose file `wn`
- * is its root contributor and places nothing at the key, with a writer `dw` setting `self.wn`. Each module is added at
- * the api root with `collision: { mode: "merge" }` unless a row says otherwise.
+ * is its root contributor and places nothing at the key, with a writer `dw` setting `self.wn`; `x` places nothing at
+ * `wn` and holds a writer `xw` setting a member of `self.wn`. Each module is added at the api root with
+ * `collision: { mode: "merge" }` unless a row says otherwise.
  *
  * @module tests/vitests/suites/permissions/permissions-new-member-fronting-proxy
  */
@@ -698,6 +699,21 @@ describe.each(CONFIGS.flatMap((config) => HOLDER_POLICIES.map(([label, permissio
 				expect("duringObject" in api.wn).toBe(false);
 			}
 		);
+
+		it("leaves a member another module wrote on W's namespace off it when that module is removed while a primitive holds the key", async () => {
+			// X created the member, so it is X's and goes with X, even off the api; under the deny policy W's namespace is
+			// W's to create members on, and X is refused.
+			await start();
+			await addRow("W");
+			await addRow("X");
+			const answer = await api.xw.write("made", 1);
+			expect(answer).toBe(permissions.mode === "off" ? "done" : "PERMISSION_DENIED");
+			await addRow("P", FORCED);
+			await api.slothlet.api.remove("X");
+			await api.slothlet.api.remove("P");
+			await expectHeldBy("W", ["W"]);
+			expect("made" in api.wn).toBe(false);
+		});
 
 		// Collision modes set with `api.collision.override`, so a per-call mode takes effect: with a primitive on one side,
 		// `merge-replace` and `replace` both give the incoming value the key (a primitive holds no members to merge).
