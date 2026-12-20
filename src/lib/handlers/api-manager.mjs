@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:21:52-08:00 (1797794512)
+ *	@Last modified time: 2026-12-20T12:36:13-08:00 (1797798973)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,6 +103,24 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
+/**
+ * Whether a value can be a node of the api: an object or a function.
+ * @param {*} value - The value.
+ * @returns {boolean} True for an object or a function.
+ * @private
+ */
+function isNodeValue(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+/**
+ * What a held reference to a deleted member answers (an open ruling): whether a node written back where a change took it
+ * off puts the member as it was. `false` makes every write of a node a new write, and the delete traps as they are are
+ * then the whole of what a delete does to the node.
+ * @type {boolean}
+ * @private
+ */
+const DELETE_KEEPS_NODE = true;
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
 const {
 	resolveWrapper,
@@ -1647,61 +1665,81 @@ export class ApiManager extends ComponentBase {
 	 * Record a write layer: code assigned, defined or deleted a member of a node. The node traps and the root traps call it
 	 * for what code changes at runtime, never for a write the framework makes.
 	 *
-	 * @param {string} container - The api path of the node written on; `""` for the root.
+	 * @param {string|string[]} container - The api path of the node written on, or its segments when a key holds a dot; `""` for the root.
 	 * @param {string|symbol} key - The member.
 	 * @param {PropertyDescriptor|null} descriptor - The member as the node holds it after the write, read as a descriptor and
 	 *   never through a getter; `null` for a delete.
 	 * @param {object|null} [writer=null] - The wrapper of the module whose code wrote; `null` for host code.
+	 * @param {object|null} [node=null] - The raw wrapper of the node written on. The write is made on the layer that brought
+	 *   that node, even when the key holds another value by now; without it, on the layer whose value the container holds now.
+	 * @param {object|null} [was=null] - The raw wrapper of the node the member held before the write.
 	 * @returns {object|null} The layer recorded; `null` when the write put a deleted node back, or nothing could record it.
 	 * @public
 	 *
 	 * @description
 	 * A node's value is the root module's at the root; below it the write is made on the layer whose value the node holds
-	 * now (see {@link OwnershipManager#holderOf}), so it goes with that value.
+	 * (see {@link OwnershipManager#holderOfNode} and {@link OwnershipManager#holderOf}), so it goes with that value.
 	 *
 	 * @example
 	 * apiManager.recordWrite("tools.math", "pi", { value: 3, writable: true, enumerable: true, configurable: true }, null);
 	 */
-	recordWrite(container, key, descriptor, writer = null) {
+	recordWrite(container, key, descriptor, writer = null, node = null, was = null) {
 		const ownership = this.slothlet.handlers.ownership;
 		if (!ownership) return null;
-		// A node written back where it stood is a put-back, not a new write: the delete is undone, and nothing else here
-		// changes the node (see putBack).
-		if (descriptor !== null && typeof key === "string" && "value" in descriptor) {
+		const writerID = this.#writerID(writer);
+		// A node written back where it was taken off is a put-back, not a new write: what took it off is undone, and nothing
+		// else here changes the node (see putBack).
+		if (descriptor !== null && typeof key === "string" && "value" in descriptor && isNodeValue(descriptor.value)) {
 			const stored = resolveWrapper(descriptor.value);
-			if (
-				stored !== null &&
-				stored.___nodePathOf(descriptor.value) === (container === "" ? key : `${container}.${key}`) &&
-				this.putBack(container, key)
-			)
-				return null;
+			// A node that stands at this member's own path and was taken off by a change that did not record which node it was
+			// (it had not loaded) is the one that change took off.
+			const standsHere =
+				stored !== null && (stored.____slothletInternal?.apiPath === typeof container) === "string"
+					? container === ""
+						? key
+						: `${container}.${key}`
+					: ArrayMethods.join(concatLists(container, [key]), ".");
+			if (stored !== null && this.putBack(container, key, stored, writer, descriptor, standsHere)) return null;
 		}
-		const moduleID = writer?.____slothletInternal?.moduleID;
-		const holder = ownership.holderOf(container);
-		return ownership.recordWrite({
-			container,
-			key,
-			writer: typeof moduleID === "string" ? splitText(moduleID, MODULE_ID_SEPARATOR)[0] : null,
-			on: holder === null ? 0 : holder.seq,
-			descriptor
-		});
+		const holder = (node === null ? null : ownership.holderOfNode(node)) ?? ownership.holderOf(container);
+		return ownership.recordWrite({ container, key, writer: writerID, on: holder === null ? 0 : holder.seq, descriptor, was });
 	}
 
 	/**
-	 * A node written back where it was deleted: the delete is undone. This is the one place the answer to what a held
-	 * reference to a deleted member holds goes: a put-back takes the delete layers off the key, and nothing else here
-	 * changes the node.
+	 * A node written back where it was taken off a member: what took it off is undone. This is the one place the answer to
+	 * what a held reference to a deleted member holds goes: when {@link DELETE_KEEPS_NODE} is true, a put-back takes off
+	 * the layers of the writer that took that node off (compared by identity), and nothing else here changes the node; when
+	 * it is false, a write of a node is always a new write.
 	 *
-	 * @param {string} container - The api path of the node written on; `""` for the root.
+	 * @param {string|string[]} container - The api path of the node written on, or its segments; `""` for the root.
 	 * @param {string|symbol} key - The member.
-	 * @returns {boolean} Whether a delete was undone.
+	 * @param {object} node - The raw wrapper of the node written back.
+	 * @param {object|null} [writer=null] - The wrapper of the module whose code wrote; `null` for the host.
+	 * @param {PropertyDescriptor|null} [descriptor=null] - What the write defines. One that hides the member or fixes it is a
+	 *   write of its own, and records as one.
+	 * @param {boolean} [byPath=false] - A change that did not record the node it took off is undone too: the caller has seen
+	 *   that the node written back stands at this member's own path (a node that had not loaded when it was taken off).
+	 * @returns {boolean} Whether the put-back undid what took the node off.
 	 * @public
 	 *
 	 * @example
-	 * apiManager.putBack("pair", "second");
+	 * apiManager.putBack("pair", "second", rawNode, null);
 	 */
-	putBack(container, key) {
-		return (this.slothlet.handlers.ownership?.clearDelete(container, key) ?? 0) > 0;
+	putBack(container, key, node, writer = null, descriptor = null, byPath = false) {
+		if (!DELETE_KEEPS_NODE) return false;
+		if (descriptor !== null && (descriptor.writable === false || descriptor.enumerable === false)) return false;
+		return (this.slothlet.handlers.ownership?.clearDelete(container, key, this.#writerID(writer), node, byPath) ?? 0) > 0;
+	}
+
+	/**
+	 * The module id a write is recorded under: the module the writing wrapper belongs to, `null` for host code.
+	 * @param {object|null} writer - The wrapper of the module whose code wrote.
+	 * @returns {string|null} The id.
+	 * @private
+	 */
+	#writerID(writer) {
+		const moduleID = writer?.____slothletInternal?.moduleID;
+		return typeof moduleID === "string" ? splitText(moduleID, MODULE_ID_SEPARATOR)[0] : null;
 	}
 
 	/**

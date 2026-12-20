@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:21:51-08:00 (1797794511)
+ *	@Last modified time: 2026-12-20T12:36:15-08:00 (1797798975)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,6 +42,7 @@ import {
 	setToArray,
 	setValues,
 	String,
+	StringMethods,
 	WeakMap,
 	WeakMapMethods,
 	WeakSetMethods,
@@ -408,10 +409,11 @@ const ROOT_DELETES = new WeakMap();
  * @param {object|Function} api - The api object written.
  * @param {string|symbol} prop - The member.
  * @param {boolean} written - Whether it was written (false: removed).
+ * @param {PropertyDescriptor|undefined} [before] - The member as the root held it before the change.
  * @returns {void}
  * @private
  */
-function noteRootWrite(slothlet, api, prop, written) {
+function noteRootWrite(slothlet, api, prop, written, before = undefined) {
 	// A change the host makes while a full reload builds the new copy is the host's, not the build's, though the build is running.
 	const own = (slothlet.____buildDepth > 0 && slothlet[HOST_IN_RELOAD]?.() !== true) || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
 	if (!written) {
@@ -419,7 +421,7 @@ function noteRootWrite(slothlet, api, prop, written) {
 		if (keys !== undefined) SetMethods.delete(keys, prop);
 		if (!own) {
 			noteRootKey(ROOT_DELETES, api, prop);
-			recordRootWrite(slothlet, api, prop, false);
+			recordRootWrite(slothlet, api, prop, false, before);
 		}
 		return;
 	}
@@ -427,7 +429,7 @@ function noteRootWrite(slothlet, api, prop, written) {
 	if (deleted !== undefined) SetMethods.delete(deleted, prop);
 	if (own) return;
 	noteRootKey(ROOT_WRITES, api, prop);
-	recordRootWrite(slothlet, api, prop, true);
+	recordRootWrite(slothlet, api, prop, true, before);
 }
 
 /**
@@ -438,15 +440,43 @@ function noteRootWrite(slothlet, api, prop, written) {
  * @param {object|Function} api - The api object written.
  * @param {string|symbol} prop - The member.
  * @param {boolean} written - Whether it was written (false: removed).
+ * @param {PropertyDescriptor|undefined} before - The member as the root held it before the change.
  * @returns {void}
  * @private
  */
-function recordRootWrite(slothlet, api, prop, written) {
+function recordRootWrite(slothlet, api, prop, written, before) {
 	const apiManager = slothlet.handlers?.apiManager;
 	if (!apiManager) return;
 	const descriptor = written ? (Reflect.getOwnPropertyDescriptor(api, prop) ?? null) : null;
 	if (written && descriptor === null) return;
-	apiManager.recordWrite("", prop, descriptor, rootChangeWriter(slothlet));
+	// A member left as it was (a node written over itself, an equal value) and a deletion of a member the root did not hold
+	// change nothing.
+	if (written ? rootMemberUnchanged(before, descriptor) : before === undefined) return;
+	const was = before !== undefined && "value" in before && isNodeValue(before.value) ? resolveWrapper(before.value) : null;
+	apiManager.recordWrite("", prop, descriptor, rootChangeWriter(slothlet), null, was);
+}
+
+/**
+ * Whether a change left a member of the api root as it was: the same value, or the same getter and setter.
+ * @param {PropertyDescriptor|undefined} before - The member before the change.
+ * @param {PropertyDescriptor} after - The member after it.
+ * @returns {boolean} True when the member is as it was.
+ * @private
+ */
+function rootMemberUnchanged(before, after) {
+	if (before === undefined) return false;
+	if ("value" in before !== "value" in after) return false;
+	return "value" in before ? Objects.is(before.value, after.value) : before.get === after.get && before.set === after.set;
+}
+
+/**
+ * Whether a value can be a node of the api: an object or a function.
+ * @param {*} value - The value.
+ * @returns {boolean} True for an object or a function.
+ * @private
+ */
+function isNodeValue(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function");
 }
 
 /**
@@ -764,6 +794,8 @@ function rootMemberNode(slothlet, prop, value) {
 		moduleID: null,
 		isCallable: typeof value === "function"
 	});
+	// A key holding a dot is one segment of the node's path, which the joined path does not say.
+	if (StringMethods.includes(prop, ".")) node.____slothletInternal.apiSegments = [prop];
 	// What the host assigns to the root is data, as an object assigned on any node is (#826).
 	node.____slothletInternal.assignedData = true;
 	node.___setImpl(value, null);
@@ -1061,9 +1093,10 @@ function rootDefine(slothlet, target, prop, descriptor) {
 			? rootChangeWriter(slothlet)
 			: null;
 	const placed = creator === null ? null : slothlet.handlers.apiManager.writeOwnerOf([prop], creator);
+	const before = Reflect.getOwnPropertyDescriptor(api, prop);
 	if (!Reflect.defineProperty(api, prop, descriptor)) return false;
 	if (placed?.created) slothlet.handlers.apiManager.recordCreated([prop], placed.owner, defined);
-	noteRootWrite(slothlet, api, prop, true);
+	noteRootWrite(slothlet, api, prop, true, before);
 	const held = Reflect.getOwnPropertyDescriptor(api, prop);
 	// What the target holds fixed follows the definition: the root's own `prototype` stays fixed, its writable state kept.
 	if (fixedPrototype)
@@ -1118,8 +1151,9 @@ function rootAssign(slothlet, target, prop, value) {
 	const runSink = takeRunWrite(slothlet.boundApi, prop);
 	if (runSink !== null) return runSink({ op: "set", value: stored });
 	const api = slothlet.api;
+	const before = Reflect.getOwnPropertyDescriptor(api, prop);
 	if (!Reflect.set(api, prop, stored)) return false;
-	noteRootWrite(slothlet, api, prop, true);
+	noteRootWrite(slothlet, api, prop, true, before);
 	return true;
 }
 
@@ -1421,8 +1455,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					const runSink = takeRunWrite(slothlet.boundApi, prop);
 					if (runSink !== null) return runSink({ op: "delete" });
 					const held = Objects.hasOwn(slothlet.api, prop);
+					const before = held ? Reflect.getOwnPropertyDescriptor(slothlet.api, prop) : undefined;
 					if (!Reflect.deleteProperty(slothlet.api, prop)) return false;
-					noteRootWrite(slothlet, slothlet.api, prop, false);
+					noteRootWrite(slothlet, slothlet.api, prop, false, before);
 					// A member deleted drops the record of it when it was one module code created (see
 					// ApiManager#forgetCreated; #1483), whoever deleted it — a module, a root view's reader, the host —
 					// as a delete through a node's own trap does: nothing is left to own, so a module no longer reads

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T09:01:46-08:00 (1797786106)
+ *	@Last modified time: 2026-12-20T12:36:15-08:00 (1797798975)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -700,7 +700,7 @@ function assertOwnedWrite(wrapper, prop) {
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
 	if (typeof prop === "string") listPush(parts, prop);
-	assertOwnedWriteAt(wrapper, parts);
+	assertOwnedWriteAt(wrapper, parts, prop);
 }
 
 /**
@@ -734,17 +734,25 @@ function enforceCallAtPath(wrapper, targetPath, args) {
  *
  * @param {object} wrapper - A wrapper of the instance the change is made in.
  * @param {string[]} parts - Segments of the api path changed.
+ * @param {string|symbol|null} [prop] - The member changed, when the check is one a node trap makes: the identity found is then
+ *   kept for the record of the change.
  * @returns {void}
  * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
  *   {@link assertOwnedWrite}.
  * @private
  */
-function assertOwnedWriteAt(wrapper, parts) {
+function assertOwnedWriteAt(wrapper, parts, prop = undefined) {
 	const slothlet = wrapper.____slothlet;
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
 	// names whichever call entered last, which is not who is running once calls overlap.
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	// The record of the change this check is part of finds who made it here, as it finds nothing it did not make.
+	if (prop !== undefined) {
+		rulesShared.writeNode = wrapper;
+		rulesShared.writeProp = prop;
+		rulesShared.writeIdentity = identity;
+	}
 	// Code the live runtime cannot attribute to one of several suspended calls is module code with no
 	// owner to check against: refused, rather than handed the host's standing.
 	if (identity?.unresolved) {
@@ -776,7 +784,12 @@ const rulesShared = {
 	__proto__: null,
 	capturedAccess: null,
 	describingAsHeld: null,
-	handedEntry: null
+	handedEntry: null,
+	// Who the write checks of one node trap found making the change, handed to the record of it: the node, the member
+	// and the identity, set by the checks and taken by the record in the same trap call (see `recordWriteLayer`).
+	writeNode: null,
+	writeProp: null,
+	writeIdentity: null
 };
 
 /**

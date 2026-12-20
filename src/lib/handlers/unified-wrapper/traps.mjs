@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:21:50-08:00 (1797794510)
+ *	@Last modified time: 2026-12-20T12:36:16-08:00 (1797798976)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1224,36 +1224,73 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 }
 
 /**
+ * Whether a value can be a node of the api: an object or a function.
+ * @param {*} value - The value.
+ * @returns {boolean} True for an object or a function.
+ * @private
+ */
+function isNodeValue(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+/**
  * Record a write layer for a member code changed on a node (see {@link ApiManager#recordWrite}): the member as the node
  * holds it after the change, read as a descriptor and never through a getter, or the delete. An array node's elements and
  * `length` are its array's and record nothing, nor does a change a run's own tree keeps, or one a queued stand-in change
- * recorded when it was made. A node written back where it was deleted undoes the delete instead (see
- * {@link ApiManager#putBack}).
+ * recorded when it was made, nor one that left the member as it was (a closing, a node written over itself, an equal
+ * value, a deletion of an absent member) or ran a setter. A node written back where it was taken off undoes the change
+ * that took it off instead (see {@link ApiManager#putBack}).
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {string|symbol} prop - The member.
  * @param {boolean} deleted - Whether the change is a deletion.
+ * @param {PropertyDescriptor|undefined} before - The member as the node held it before the change.
+ * @param {"set"|"define"|"delete"} operation - The trap that made the change.
  * @returns {void}
  * @private
  */
-function recordWriteLayer(wrapper, prop, deleted) {
+function recordWriteLayer(wrapper, prop, deleted, before, operation) {
 	const internal = wrapper.____slothletInternal;
 	const slothlet = wrapper.____slothlet;
+	// The identity the write checks found is taken here, once, and never carried to another change.
+	const found = rulesShared.writeNode === wrapper && rulesShared.writeProp === prop;
+	const checked = found ? rulesShared.writeIdentity : undefined;
+	rulesShared.writeNode = null;
+	rulesShared.writeIdentity = null;
 	if (internal.quietWrite === true || typeof internal.apiPath !== "string" || inRunTree(wrapper)) return;
 	if (Arrays.isArray(internal.impl) && (prop === "length" || isPosition(prop))) return;
+	// A setter the member held ran: it changed what its code changed, and no member of the node.
+	if (operation === "set" && before !== undefined && !("value" in before) && typeof before.set === "function") return;
 	const apiManager = slothlet.handlers?.apiManager;
 	if (!apiManager) return;
-	const container = internal.apiPath;
 	let descriptor = null;
 	if (!deleted) {
 		// The member as the node reports it (a write it holds read-only reports so), never read through a getter.
 		const held = heldMemberDescriptor(wrapper, prop);
 		// The member is not there to record: the trap changed nothing the node holds.
 		if (held === undefined) return;
+		// The member as it was, not changed by this write: it is no write.
+		if (memberUnchanged(before, held)) return;
 		descriptor = wrapper.___reportedDescriptor(prop, held);
+		// An array node's member takes a write as the array's own definition says.
+		if (Arrays.isArray(internal.impl) && "value" in descriptor) {
+			const writable = reportsWritable(wrapper, prop);
+			if (descriptor.writable !== writable)
+				descriptor = {
+					__proto__: null,
+					value: descriptor.value,
+					writable,
+					enumerable: descriptor.enumerable,
+					configurable: descriptor.configurable
+				};
+		}
+	} else if (before === undefined) {
+		// A deletion of a member the node did not hold changes nothing.
+		return;
 	}
-	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	const identity = found ? checked : slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
-	apiManager.recordWrite(container, prop, descriptor, writer);
+	const was = before !== undefined && "value" in before && isNodeValue(before.value) ? resolveWrapper(before.value) : null;
+	apiManager.recordWrite(internal.apiSegments ?? internal.apiPath, prop, descriptor, writer, wrapper, was);
 }
 
 /**
@@ -1273,35 +1310,36 @@ function recordWriteLayer(wrapper, prop, deleted) {
  * @returns {Function} The trap, noting what it changed.
  * @private
  */
-function notingTrap(wrapper, trap) {
+function notingTrap(wrapper, trap, operation) {
 	// The receiver a write was made on rides along (#1278): an object that inherits from the node writing a member
 	// hands the trap its own receiver, and the trap underneath decides where the write lands. A write that lands on
 	// its own receiver changes nothing of the node's, so nothing is noted for it.
 	return function (target, prop, value, receiver) {
 		const deleted = arguments.length === 2;
 		if (!deleted && receiverIsForeign(wrapper, receiver)) return trap(target, prop, value, receiver);
-		// A member noted needs no gate and reads nothing: it stays a change, and the capture drops it when it is back at
-		// its built state, so a write on a noted member checks one map and nothing more. One not noted passes the gate —
-		// a write the framework makes (a build, a mount, a sibling file merged on) and one a full-isolation run keeps in
-		// its own record take no note — and reads the state it was built with before the trap runs, to note the change
-		// with it. Read off the descriptors, not through the members, so no accessor of the module's runs. A deletion is
-		// the one write whose note is settled here: a member absent at build is back at its built state once deleted, and
-		// nothing else would take the note off before the capture.
+		// A member noted needs no gate: it stays a change, and the capture drops it when it is back at its built state.
+		// One not noted passes the gate — a write the framework makes (a build, a mount, a sibling file merged on) and one
+		// a full-isolation run keeps in its own record take no note — and reads the state it was built with before the trap
+		// runs, to note the change with it. Read off the descriptors, not through the members, so no accessor of the
+		// module's runs. A deletion is the one write whose note is settled here: a member absent at build is back at its
+		// built state once deleted, and nothing else would take the note off before the capture.
 		const internal = wrapper.____slothletInternal;
 		const built = internal.runtimeBuilt;
 		const wasNoted = built != null && MapMethods.has(built, prop);
-		const pending = wasNoted ? null : runShared.RUN_WRITE;
-		const noted =
-			wasNoted ||
-			(!isFrameworkReservedKey(prop) &&
-				!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
-				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
-		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
+		const pending = runShared.RUN_WRITE;
+		// What the framework writes, and what a full-isolation run keeps in its own record, are no change code made on the
+		// node: they are never recorded as a write, whether or not the member was noted before.
+		const code =
+			!isFrameworkReservedKey(prop) &&
+			!(pending !== null && pending.node === wrapper && pending.prop === prop) &&
+			!MapMethods.has(FRAMEWORK_WRITES, wrapper);
+		const noted = wasNoted || code;
+		// Read before the trap runs: the member as it stood, for the note and for the record of the change.
+		const before = code || (noted && !wasNoted) ? heldMemberDescriptor(wrapper, prop) : undefined;
+		rulesShared.writeNode = null;
 		const changed = deleted ? trap(target, prop) : trap(target, prop, value, receiver);
-		if (changed && noted) {
-			wrapper.___noteWrittenOn(prop);
-			recordWriteLayer(wrapper, prop, deleted);
-		}
+		if (changed && noted) wrapper.___noteWrittenOn(prop);
+		if (changed && code) recordWriteLayer(wrapper, prop, deleted, before, operation);
 		if (!wasNoted && (!changed || !noted)) return changed;
 		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
 		return changed;
@@ -5927,9 +5965,9 @@ export function TrapsLayer(Base) {
 					}
 				};
 				// What code changes on the node at runtime is noted, so a reload keeps it (#1132).
-				proxyHandler.set = notingTrap(wrapper, proxyHandler.set);
-				proxyHandler.defineProperty = notingTrap(wrapper, proxyHandler.defineProperty);
-				proxyHandler.deleteProperty = notingTrap(wrapper, proxyHandler.deleteProperty);
+				proxyHandler.set = notingTrap(wrapper, proxyHandler.set, "set");
+				proxyHandler.defineProperty = notingTrap(wrapper, proxyHandler.defineProperty, "define");
+				proxyHandler.deleteProperty = notingTrap(wrapper, proxyHandler.deleteProperty, "delete");
 				// A run that started before a change reads the node as it was (see helpers/run-snapshot): every trap that changes
 				// the node saves it first, once per window, while a run is open.
 				{

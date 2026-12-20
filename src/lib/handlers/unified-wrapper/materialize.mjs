@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T09:01:46-08:00 (1797786106)
+ *	@Last modified time: 2026-12-20T12:36:14-08:00 (1797798974)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,6 +54,7 @@ import {
 	setToArray,
 	splitText,
 	String,
+	StringMethods,
 	WeakMap,
 	WeakRef,
 	WeakRefMethods,
@@ -3765,6 +3766,16 @@ export function MaterializeLayer(Base) {
 				} finally {
 					if (trackCycle) {
 						WeakSetMethods.delete(visited, value);
+					}
+				}
+				// A key holding a dot is one segment of the child's path, as is anything below it: the joined path does not say so.
+				{
+					const parentSegments = this.____slothletInternal.apiSegments;
+					if (parentSegments !== undefined || (typeof key === "string" && StringMethods.includes(key, "."))) {
+						nestedWrapper.____slothletInternal.apiSegments = concatLists(
+							parentSegments ?? filterList(splitText(String(this.____slothletInternal.apiPath), "."), Boolean),
+							[String(key)]
+						);
 					}
 				}
 				// The value the child was built from (before any clone), so a parent array can tell whether the

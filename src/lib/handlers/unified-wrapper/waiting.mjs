@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:21:51-08:00 (1797794511)
+ *	@Last modified time: 2026-12-20T12:36:16-08:00 (1797798976)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2816,7 +2816,7 @@ export function WaitingLayer(Base) {
 						if (
 							held !== null &&
 							held.___nodePathOf(change.payload) === (container === "" ? change.prop : `${container}.${change.prop}`) &&
-							wrapper.____slothlet.handlers?.apiManager?.putBack(container, change.prop)
+							wrapper.____slothlet.handlers?.apiManager?.putBack(container, change.prop, held, captured.writer ?? null, descriptor, true)
 						) {
 							captured.recorded = true;
 							descriptor = undefined;

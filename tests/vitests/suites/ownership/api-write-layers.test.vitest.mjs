@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:21:49-08:00 (1797794509)
+ *	@Last modified time: 2026-12-20T12:36:17-08:00 (1797798977)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -129,9 +129,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "EAGER" || name =
 		for (const key of ["a", "b", "c", "d"]) expect(writesAt(ownership, "core.alpha", key)).toHaveLength(1);
 		expect(writesAt(ownership, "core.alpha", "c")[0].descriptor.value).toBe(3);
 		delete api.core.alpha.a;
-		const layers = writesAt(ownership, "core.alpha", "a");
-		expect(layers).toHaveLength(1);
-		expect(layers[0].descriptor).toBeNull();
+		expect(writesAt(ownership, "core.alpha", "a")).toHaveLength(0);
 	});
 
 	it("records a write through a held reference to the node as the node's own", async () => {
@@ -177,7 +175,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "EAGER" || name =
 		expect(writesAt(ownership, "", "rootKey")[0]).toMatchObject({ writer: null, on: 0, descriptor: { value: 5 } });
 		expect(writesAt(ownership, "", sym)).toHaveLength(1);
 		delete api.rootKey;
-		expect(writesAt(ownership, "", "rootKey")[0].descriptor).toBeNull();
+		expect(writesAt(ownership, "", "rootKey")).toHaveLength(0);
 	});
 
 	it("records a write made on a node that has not loaded when it is made, and once", async () => {

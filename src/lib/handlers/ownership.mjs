@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:21:52-08:00 (1797794512)
+ *	@Last modified time: 2026-12-20T12:36:13-08:00 (1797798973)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -52,6 +52,7 @@ import {
 	WeakRef,
 	WeakRefMethods,
 	WeakSet,
+	regExpReplace,
 	WeakSetMethods
 } from "#helpers/intrinsics";
 const { resolveWrapper } = unifiedWrapperInternals("lib/handlers/ownership");
@@ -326,6 +327,79 @@ function readWithoutMaterializing(proxy, inner, key) {
 }
 
 /**
+ * The segments of a container: an array is taken as it is, a path string is split at its dots (and at no escaped one).
+ * @param {string|string[]} container - A container's api path, or its segments.
+ * @returns {string[]} The segments; none for the root.
+ * @private
+ */
+function containerSegments(container) {
+	if (Arrays.isArray(container)) return container;
+	if (container === "") return [];
+	if (!StringMethods.includes(container, "\\")) return segmentsOf(container);
+	const out = [];
+	let current = "";
+	for (let index = 0; index < container.length; index++) {
+		const char = container[index];
+		if (char === "\\" && index + 1 < container.length) current += container[++index];
+		else if (char === ".") {
+			listPush(out, current);
+			current = "";
+		} else current += char;
+	}
+	listPush(out, current);
+	return out;
+}
+
+/**
+ * Add a segment to a container's key, escaping the dots and backslashes in it so a segment that holds a dot stays one
+ * segment.
+ * @param {string} segment - The segment.
+ * @param {string} [upTo=""] - The container's key so far.
+ * @returns {string} The key with the segment added.
+ * @private
+ */
+function escapeSegment(segment, upTo = "") {
+	const escaped =
+		StringMethods.includes(segment, ".") || StringMethods.includes(segment, "\\") ? regExpReplace(/[\\.]/g, segment, "\\$&") : segment;
+	return upTo === "" ? escaped : `${upTo}.${escaped}`;
+}
+
+/**
+ * The key a container is kept under in the write table: its segments joined with the dots inside them escaped, so
+ * `api["box.h"]` and `api.box.h` are two containers. A path without such a dot reads as it is written.
+ * @param {string|string[]} container - A container's api path, or its segments.
+ * @returns {string} The key.
+ * @private
+ */
+function containerKey(container) {
+	if (!Arrays.isArray(container)) return container;
+	let key = "";
+	for (let index = 0; index < container.length; index++) key = escapeSegment(container[index], key);
+	return key;
+}
+
+/**
+ * Whether a value can be a node of the api: an object or a function.
+ * @param {*} value - The value.
+ * @returns {boolean} True for an object or a function.
+ * @private
+ */
+function isNodeValue(value) {
+	return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+/**
+ * Whether a write's descriptor can change what a container below its key holds: it stores an object or a function.
+ * @param {PropertyDescriptor} descriptor - The descriptor as defined.
+ * @returns {boolean} True for a node or a function.
+ * @private
+ */
+function writeShapes(descriptor) {
+	if (!("value" in descriptor)) return false;
+	return isNodeValue(descriptor.value);
+}
+
+/**
  * Summary result of an unregister operation.
  * @typedef {Object} UnregisterResult
  * @property {string[]} removed - API paths that were removed.
@@ -376,6 +450,26 @@ export class OwnershipManager extends ComponentBase {
 		// container api path → Map<key, write layer[]>: what code assigned, defined or deleted on a node, in the order it did.
 		/** @type {Map<string, Map<string|symbol, object[]>>} */
 		this.writes = new Map();
+		// container → the layer whose value the container holds now, worked out once and kept until a layer changes the answer.
+		/** @type {Map<string, object|null>} */
+		this._holders = new Map();
+		// A node's raw wrapper → the entry that brought it and the path it was registered at.
+		/** @type {WeakMap<object, {entry: object, path: string, version: number, valid: boolean}>} */
+		this._nodeEntries = new WeakMap();
+		// How many times a layer has changed what a container may hold: an answer kept with the count it was found at stands
+		// while the count has not moved.
+		/** @type {number} */
+		this._version = 0;
+	}
+
+	/**
+	 * Forget the holders worked out so far: a layer changed what a container may hold.
+	 * @returns {void}
+	 * @private
+	 */
+	_touch() {
+		this._version++;
+		if (this._holders.size > 0) MapMethods.clear(this._holders);
 	}
 
 	/**
@@ -427,6 +521,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	restoreAdd(moduleID, mount, previous) {
+		this._touch();
 		const marks = MapMethods.get(this.moduleAdds, moduleID);
 		if (!marks) return;
 		if (previous) MapMethods.set(marks, mount, previous);
@@ -818,6 +913,7 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.pinLiveEntries("plugins", wrapper, previousImpl, resolveWrapper);
 	 */
 	pinLiveEntries(apiPath, wrapper, impl, resolve) {
+		this._touch();
 		for (let ofIndex = 0, ofList = MapMethods.get(this.pathToModule, apiPath) ?? []; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
 			if (resolve(entry.value) === wrapper) {
@@ -844,6 +940,7 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.unpinBelow("ns", moduleID);
 	 */
 	unpinBelow(apiPath, moduleID) {
+		this._touch();
 		const prefix = `${apiPath}.`;
 		for (const ofEntry of mapEntries(this.pathToModule)) {
 			if (!StringMethods.startsWith(ofEntry[0], prefix)) continue;
@@ -871,6 +968,7 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.keepHold(entry, ownership.register({ moduleID, apiPath, value: entry.value, source }));
 	 */
 	keepHold(fromEntry, toEntry) {
+		this._touch();
 		const weakHold = WeakMapMethods.get(WEAK_HOLDS, fromEntry);
 		if (!weakHold || !toEntry || toEntry === fromEntry) return;
 		const descriptor = Objects.getOwnPropertyDescriptor(toEntry, "value");
@@ -1024,7 +1122,28 @@ export class OwnershipManager extends ComponentBase {
 	 * @returns {Object|null} Registration entry or null if skipped
 	 * @public
 	 */
-	register({
+	register(options) {
+		// A module's entry registered again at the same path is the same layer holding another value (a node assigned over
+		// it): the nodes it brought first stay the ones it brought.
+		const stack = MapMethods.get(this.pathToModule, options.apiPath);
+		const again = stack !== undefined && ArrayMethods.find(stack, (held) => held.moduleID === options.moduleID) !== undefined;
+		const entry = this.#registerEntry(options);
+		this._touch();
+		// The node the entry brought, so a write made on it is made on this layer's value, wherever the key stands now.
+		if (entry && !again) {
+			const node = resolveWrapper(options.node ?? options.value);
+			if (node) WeakMapMethods.set(this._nodeEntries, node, { entry, path: options.apiPath, version: -1, valid: false });
+		}
+		return entry;
+	}
+
+	/**
+	 * Register an entry (see {@link OwnershipManager#register}).
+	 * @param {object} options - The options `register` takes.
+	 * @returns {Object|null} Registration entry or null if skipped
+	 * @private
+	 */
+	#registerEntry({
 		moduleID,
 		apiPath,
 		value,
@@ -1318,6 +1437,7 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.shadowSubtree("p.shared.count", "b");
 	 */
 	shadowSubtree(apiPath, byModuleID) {
+		this._touch();
 		const prefix = `${apiPath}.`;
 		for (let ofIndex = 0, ofList = mapEntriesToArray(this.pathToModule); ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
@@ -1341,6 +1461,7 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.unshadowSubtree("p.shared.count", "b");
 	 */
 	unshadowSubtree(apiPath, byModuleID) {
+		this._touch();
 		const prefix = `${apiPath}.`;
 		for (let ofIndex = 0, ofList = mapEntriesToArray(this.pathToModule); ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
@@ -1364,6 +1485,7 @@ export class OwnershipManager extends ComponentBase {
 	 * const result = ownership.unregister("module-a");
 	 */
 	unregister(moduleID) {
+		this._touch();
 		const paths = MapMethods.get(this.moduleToPath, moduleID);
 		if (!paths) {
 			return { removed: [], rolledBack: [] };
@@ -1477,6 +1599,7 @@ export class OwnershipManager extends ComponentBase {
 	 * const result = ownership.removePath("plugins.tools", "module-a");
 	 */
 	removePath(apiPath, moduleID = null) {
+		this._touch();
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		if (!stack) {
 			return { action: "none", removedModuleId: null, restoreModuleId: null };
@@ -1547,6 +1670,7 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.removeSubtree("extra"); // "extra.ping" is no longer anyone's
 	 */
 	removeSubtree(apiPath) {
+		this._touch();
 		const prefix = `${apiPath}.`;
 		for (let ofIndex = 0, ofList = mapEntriesToArray(this.pathToModule); ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
@@ -1586,6 +1710,7 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.forgetPath("p"); // "p" is no longer anyone's
 	 */
 	forgetPath(apiPath) {
+		this._touch();
 		this.removeSubtree(apiPath);
 		const stack = MapMethods.get(this.pathToModule, apiPath);
 		if (!stack) return;
@@ -1606,7 +1731,7 @@ export class OwnershipManager extends ComponentBase {
 
 	/**
 	 * The write layers recorded at one key of a container, in the order they were made.
-	 * @param {string} container - The api path of the container; `""` for the root.
+	 * @param {string} container - The container's key (see {@link containerKey}); `""` for the root.
 	 * @param {string|symbol} key - The key.
 	 * @param {boolean} [create=false] - Make the list when there is none.
 	 * @returns {object[]|undefined} The list, or `undefined` when none is recorded and `create` is false.
@@ -1629,7 +1754,7 @@ export class OwnershipManager extends ComponentBase {
 
 	/**
 	 * Forget a key's write list once it is empty, and the container's table once that is empty.
-	 * @param {string} container - The container path.
+	 * @param {string} container - The container's key.
 	 * @param {string|symbol} key - The key.
 	 * @returns {void}
 	 * @private
@@ -1642,77 +1767,134 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether anything is recorded under a key, for a delete to hide: an add layer at the key or below it, or a write
+	 * layer of another writer or value.
+	 * @param {string[]} segments - The container's segments.
+	 * @param {string|symbol} key - The key.
+	 * @param {object[]|undefined} list - The write layers left at the key.
+	 * @returns {boolean} True when there is something to hide.
+	 * @private
+	 */
+	#holdsBeneath(segments, key, list) {
+		if (list !== undefined && list.length > 0) return true;
+		if (typeof key !== "string") return false;
+		const path = ArrayMethods.join(concatLists(segments, [key]), ".");
+		return MapMethods.has(this.pathToModule, path) || MapMethods.has(this.children, path);
+	}
+
+	/**
 	 * Record a write layer: code assigned, defined or deleted a key on a node.
 	 * @param {object} write - The write.
-	 * @param {string} write.container - The api path of the node written on; `""` for the root.
+	 * @param {string|string[]} write.container - The api path of the node written on, or its segments when a key holds a dot;
+	 *   `""` for the root.
 	 * @param {string|symbol} write.key - The key written.
 	 * @param {string|null} [write.writer=null] - The module id whose code wrote, or `null` for the host.
 	 * @param {number|null} [write.on=null] - The `seq` of the layer whose value the container held when the write was made.
 	 * @param {PropertyDescriptor|null} write.descriptor - The descriptor as defined, never read through a getter; `null` for a delete.
-	 * @returns {object} The layer: `{ seq, write: true, writer, on, descriptor }`.
+	 * @param {object|Function|null} [write.was=null] - The node the key held before the write, so a write of that node back
+	 *   puts the key as it was (see {@link OwnershipManager#clearDelete}).
+	 * @returns {object|null} The layer: `{ seq, write: true, writer, on, descriptor }`; `null` for a delete of a key nothing
+	 *   is recorded under.
 	 * @public
 	 *
 	 * @description
 	 * A key holds at most one write per writer and value: a newer write by the same writer on the same value takes the
-	 * place of the older one, so the table does not grow with how often a key is written.
+	 * place of the older one, so the table does not grow with how often a key is written. A delete takes the same place,
+	 * and leaves no layer of its own when nothing is recorded under the key for it to hide.
 	 *
 	 * @example
 	 * ownership.recordWrite({ container: "math", key: "pi", writer: null, on: 1, descriptor: { value: 3, writable: true } });
 	 */
-	recordWrite({ container, key, writer = null, on = null, descriptor }) {
-		const list = this.#writeList(container, key, true);
-		for (let index = list.length - 1; index >= 0; index--) {
-			if (list[index].writer === writer && list[index].on === on) listSplice(list, index, 1);
+	recordWrite({ container, key, writer = null, on = null, descriptor, was = null }) {
+		const at = containerKey(container);
+		const list = this.#writeList(at, key);
+		let took = was === null || was === undefined ? null : new WeakRef(was);
+		let reshaped = descriptor === null || writeShapes(descriptor);
+		let replacedWrite = false;
+		if (list) {
+			for (let index = list.length - 1; index >= 0; index--) {
+				if (list[index].writer !== writer || list[index].on !== on) continue;
+				// A change over a key holding nothing took nothing off: what the layer it replaces took off stays what this one did.
+				if (took === null && list[index].was) took = list[index].was;
+				replacedWrite = true;
+				if (list[index].descriptor === null || writeShapes(list[index].descriptor)) reshaped = true;
+				listSplice(list, index, 1);
+			}
+		}
+		// A delete that only takes away this writer's own write, over a key nothing else brought, leaves the key as it was before.
+		if (descriptor === null && replacedWrite && !this.#holdsBeneath(containerSegments(container), key, list)) {
+			this.#pruneWrites(at, key);
+			if (reshaped) this._touch();
+			return null;
 		}
 		const layer = { seq: this.nextSeq(), write: true, writer, on, descriptor };
-		listPush(list, layer);
+		if (took !== null) layer.was = took;
+		listPush(this.#writeList(at, key, true), layer);
+		if (reshaped || (typeof key === "string" && MapMethods.has(this._holders, escapeSegment(key, at)))) this._touch();
 		return layer;
 	}
 
 	/**
 	 * Take one write layer off a key: the write it stood for did not stand.
-	 * @param {string} container - The api path of the container.
+	 * @param {string|string[]} container - The api path of the container, or its segments.
 	 * @param {string|symbol} key - The key.
 	 * @param {object} layer - The layer {@link OwnershipManager#recordWrite} returned.
 	 * @returns {boolean} Whether the layer was there.
 	 * @public
 	 */
 	dropWrite(container, key, layer) {
-		const list = this.#writeList(container, key);
+		const at = containerKey(container);
+		const list = this.#writeList(at, key);
 		const index = list ? ArrayMethods.indexOf(list, layer) : -1;
 		if (index === -1) return false;
 		listSplice(list, index, 1);
-		this.#pruneWrites(container, key);
+		this.#pruneWrites(at, key);
+		this._touch();
 		return true;
 	}
 
 	/**
-	 * Take the delete layers off a key: its node was put back.
-	 * @param {string} container - The api path of the container.
+	 * Take off a key what a writer's change took off it, because that very node was written back.
+	 * @param {string|string[]} container - The api path of the container, or its segments.
 	 * @param {string|symbol} key - The key.
-	 * @returns {number} How many delete layers were removed.
+	 * @param {string|null} writer - The module id whose code wrote, or `null` for the host.
+	 * @param {object|Function} [node] - The node written back. Without one, every delete layer of the writer goes.
+	 * @param {boolean} [byPath=false] - A layer that did not record which node it took off goes too: the caller has seen that the
+	 *   node written back stands at this key's own path.
+	 * @returns {number} How many layers were removed.
 	 * @public
 	 *
+	 * @description
+	 * Only the writer's own layers go, and with a node only those that took that node off: a delete of it, or the write
+	 * that stood in place of the delete.
+	 *
 	 * @example
-	 * ownership.clearDelete("pair", "second");
+	 * ownership.clearDelete("pair", "second", null, node);
 	 */
-	clearDelete(container, key) {
-		const list = this.#writeList(container, key);
+	clearDelete(container, key, writer = null, node = undefined, byPath = false) {
+		const at = containerKey(container);
+		const list = this.#writeList(at, key);
 		if (!list) return 0;
 		let removed = 0;
 		for (let index = list.length - 1; index >= 0; index--) {
-			if (list[index].descriptor === null) {
-				listSplice(list, index, 1);
-				removed++;
-			}
+			const layer = list[index];
+			if (layer.writer !== writer) continue;
+			if (node === undefined) {
+				if (layer.descriptor !== null) continue;
+			} else if (layer.was) {
+				if (WeakRefMethods.deref(layer.was) !== node) continue;
+			} else if (!byPath || layer.descriptor !== null) continue;
+			listSplice(list, index, 1);
+			removed++;
 		}
-		this.#pruneWrites(container, key);
+		this.#pruneWrites(at, key);
+		if (removed > 0) this._touch();
 		return removed;
 	}
 
 	/**
 	 * The layers recorded at a key of a container, in order: what each add brought there and what code wrote.
-	 * @param {string} container - The api path of the container; `""` for the root.
+	 * @param {string|string[]} container - The api path of the container, or its segments; `""` for the root.
 	 * @param {string|symbol} key - The key.
 	 * @returns {object[]} The layers, oldest first, in the form {@link foldLayers} reads. An add layer is
 	 *   `{ seq, mode, kind, members, moduleID, path, entry }`; a write layer is as {@link OwnershipManager#recordWrite} made it.
@@ -1724,7 +1906,7 @@ export class OwnershipManager extends ComponentBase {
 	layersAt(container, key) {
 		const out = [];
 		if (typeof key === "string") {
-			const path = container === "" ? key : `${container}.${key}`;
+			const path = ArrayMethods.join(concatLists(containerSegments(container), [key]), ".");
 			const stack = MapMethods.get(this.pathToModule, path) ?? [];
 			for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
 				const entry = ofList[ofIndex];
@@ -1739,43 +1921,69 @@ export class OwnershipManager extends ComponentBase {
 				});
 			}
 		}
-		const writes = this.#writeList(container, key) ?? [];
+		const writes = this.#writeList(containerKey(container), key) ?? [];
 		for (let ofIndex = 0, ofList = writes; ofIndex < ofList.length; ofIndex++) listPush(out, ofList[ofIndex]);
 		return ArrayMethods.sort(out, (a, b) => a.seq - b.seq);
 	}
 
 	/**
 	 * The layer whose value a container holds now: what a write made on it is made `on`.
-	 * @param {string} container - The container's api path; `""` for the root.
+	 * @param {string|string[]} container - The container's api path, or its segments; `""` for the root.
 	 * @returns {object|null} The layer, or `null` when nothing is recorded on the way to the container (the root's value is
 	 *   the base's, place 0).
 	 * @public
 	 *
 	 * @description
 	 * Goes down the path one key at a time, handing each level the floor and the standing layers of the one above. A level
-	 * nothing is recorded at keeps the holder of the level above.
+	 * nothing is recorded at keeps the holder of the level above. The answer is kept for each container on the way until a
+	 * layer is added or removed that can change it, so a write finds its holder with one lookup.
 	 *
 	 * @example
 	 * ownership.holderOf("tools.math"); // the add layer whose node `tools.math` is
 	 */
 	holderOf(container) {
+		const at = containerKey(container);
+		if (MapMethods.has(this._holders, at)) return MapMethods.get(this._holders, at);
 		let holder = null;
 		let since = 0;
 		let standing = null;
-		let at = "";
-		const keys = container === "" ? [] : segmentsOf(container);
+		let upTo = "";
+		const keys = containerSegments(container);
 		for (let ofIndex = 0, ofList = keys; ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			const layers = this.layersAt(at, key);
+			const layers = this.layersAt(copyList(keys, 0, ofIndex), key);
 			if (layers.length > 0) {
 				const fold = foldLayers(layers, since, { standing });
 				if (fold.holder !== null) holder = fold.holder;
 				since = fold.floor;
 				standing = setFrom(fold.standing);
 			}
-			at = at === "" ? key : `${at}.${key}`;
+			upTo = escapeSegment(key, upTo);
+			MapMethods.set(this._holders, upTo, holder);
 		}
+		MapMethods.set(this._holders, at, holder);
 		return holder;
+	}
+
+	/**
+	 * The layer whose value a node is: what a write made on that node is made `on`, whatever the node's key holds now.
+	 * @param {object|Function} node - The node's raw wrapper.
+	 * @returns {object|null} The layer that brought the node, or `null` when the node was not brought by a layer still
+	 *   recorded (a node a write built, or one whose module is gone).
+	 * @public
+	 *
+	 * @example
+	 * ownership.holderOfNode(rawWrapper)?.seq;
+	 */
+	holderOfNode(node) {
+		const held = WeakMapMethods.get(this._nodeEntries, node);
+		if (held === undefined) return null;
+		if (held.version !== this._version) {
+			const stack = MapMethods.get(this.pathToModule, held.path);
+			held.valid = stack !== undefined && ArrayMethods.includes(stack, held.entry);
+			held.version = this._version;
+		}
+		return held.valid ? held.entry : null;
 	}
 
 	/**
@@ -1805,6 +2013,7 @@ export class OwnershipManager extends ComponentBase {
 	 * const { adds } = ownership.dropModule("plugin", "tools");
 	 */
 	dropModule(moduleID, underPath = null) {
+		this._touch();
 		const under = (path) => underPath === null || underPath === "" || path === underPath || StringMethods.startsWith(path, `${underPath}.`);
 		const adds = [];
 		const owned = MapMethods.get(this.moduleToPath, moduleID);
@@ -1845,6 +2054,7 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.dropAdd(7);
 	 */
 	dropAdd(seq) {
+		this._touch();
 		const adds = [];
 		for (let ofIndex = 0, ofList = mapEntriesToArray(this.pathToModule); ofIndex < ofList.length; ofIndex++) {
 			const path = ofList[ofIndex][0],
@@ -2105,6 +2315,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @private
 	 */
 	#confirm(moduleID, apiPath, value, claim) {
+		this._touch();
 		const entry = this.register({
 			moduleID,
 			apiPath,
@@ -2180,6 +2391,7 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.restoreEntry("same-mod", "thing", snapshot.get("thing"));
 	 */
 	restoreEntry(moduleID, apiPath, snapshot) {
+		this._touch();
 		const entry =
 			MapMethods.get(this.pathToModule, apiPath) == null
 				? undefined
@@ -2361,6 +2573,7 @@ export class OwnershipManager extends ComponentBase {
 	 * }
 	 */
 	revertSpeculativeState(moduleID, priorEntries) {
+		this._touch();
 		for (let ofIndex = 0, ofList = setToArray(MapMethods.get(this.moduleToPath, moduleID)); ofIndex < ofList.length; ofIndex++) {
 			const path = ofList[ofIndex];
 			const prior = MapMethods.get(priorEntries, path);
@@ -2434,6 +2647,7 @@ export class OwnershipManager extends ComponentBase {
 	 * goes beneath them. Paths the reloaded modules owned are left as the rebuild registered them.
 	 */
 	restoreStacks(snapshot, moduleIDs) {
+		this._touch();
 		for (const ofEntry of mapEntries(snapshot)) {
 			const path = ofEntry[0],
 				prior = ofEntry[1];
@@ -2467,6 +2681,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	clear() {
+		this._touch();
 		MapMethods.clear(this.moduleToPath);
 		MapMethods.clear(this.pathToModule);
 		SetMethods.clear(this._unregisteredModules);
@@ -2505,6 +2720,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	importState(state) {
+		this._touch();
 		// Clear current state
 		this.clear();
 
