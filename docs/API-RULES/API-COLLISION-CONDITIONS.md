@@ -27,7 +27,7 @@ Collision-resolution conditions — which value wins when two contributions land
 **Related Rule**: [Rule 17](../API-RULES.md#rule-17-collision-resolution)
 **Status**: ✅ Active
 
-**Pattern**: New properties are added and conflicting ones overwritten (namespaces merge recursively, leaves are replaced).
+**Pattern**: New properties are added and conflicting ones overwritten (namespaces merge recursively, leaves are replaced). A primitive is a leaf: where either value is a primitive, which holds no members to merge, the incoming value replaces the one there, as under `replace` (O03), and removing its module puts the earlier value back.
 
 **Source(s)**: `src/lib/builders/api-assignment.mjs:405-406` (`isMergeReplace`) · `src/lib/handlers/api-manager.mjs:840-890`
 
@@ -227,12 +227,14 @@ The change to a callable proxy is one-way: when no function is left (`remove()` 
 **Related Rule**: [Rule 12](../API-RULES.md#rule-12-module-ownership-and-selective-api-overwriting)
 **Status**: ✅ Active
 
-**Pattern**: When a cross-module `replace` drops a first module's exclusive members, those detached child wrappers are captured; removing the overriding module re-attaches them, restoring the first module's mount.
+**Pattern**: When a cross-module `replace` drops a first module's exclusive members, those detached child wrappers are captured; removing the overriding module re-attaches them, restoring the first module's mount. The node the first module placed at the path is kept as well, with its own value and the plain members written on it at runtime; removing the overriding module puts that node back at the path, as its module has it: its value, its members, and what was written on it before the replace and while it was off the api, through a reload of its module too (what that reload built is taken into the node). Members written on the overriding module's own value leave with it.
 
-**Source(s)**: `src/lib/handlers/api-manager.mjs:941-974` (capture, #3) · `:3214-3233` (restore)
+With replaces stacked at one path, removing a module in the middle hands the node it kept to the module whose value holds the path now, so removing that module puts the node back; a node whose own module is removed first is dropped and never comes back.
 
-**Trigger**: `replace` detaches foreign-owned members / the overrider is later removed
-**Result**: shadowed members stashed in `replaceShadows`, re-defined on removal.
+**Source(s)**: `src/lib/handlers/api-manager.mjs` `_recordReplaceShadows` / `#recordReplacedNode` (capture, #3) · `#reattachShadows` / `#reinstateReplacedNodes` (restore)
+
+**Trigger**: `replace` detaches foreign-owned members or replaces another module's node / the overrider is later removed
+**Result**: shadowed members stashed in `replaceShadows` and the node in `replacedNodes`, both put back on removal.
 
 ---
 
