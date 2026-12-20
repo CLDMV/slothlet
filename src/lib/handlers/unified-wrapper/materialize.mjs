@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:35:14-08:00 (1797744914)
+ *	@Last modified time: 2026-12-19T22:47:20-08:00 (1797749240)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,7 +30,8 @@ import {
 	layerMethodOriginal,
 	layerUnderlying,
 	layerOnto,
-	holdMember
+	holdMember,
+	isPrimitiveValue
 } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
@@ -127,16 +128,6 @@ let trustedRootOwn,
 	noteInstanceSource;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
-
-/**
- * Whether a node's impl is a string, number, boolean, bigint or symbol: one value, holding no members.
- * @param {*} impl - The node's impl.
- * @returns {boolean} True for such a primitive (null and undefined are not).
- * @private
- */
-function isPrimitiveImpl(impl) {
-	return impl !== null && impl !== undefined && typeof impl !== "object" && typeof impl !== "function";
-}
 
 /**
  * Put a module's accessor on a wrapper as one that runs its getter and setter with the api node as
@@ -1474,7 +1465,7 @@ export function MaterializeLayer(Base) {
 				if (!replaceExisting && UnifiedWrapper._isCallableImpl(internal.impl)) return false;
 				// A node holding a primitive is a leaf, not a namespace: under `merge` the existing leaf keeps the key, as a
 				// function already there does (O01).
-				if (!replaceExisting && isPrimitiveImpl(internal.impl)) return false;
+				if (!replaceExisting && isPrimitiveValue(internal.impl)) return false;
 				// The module(s) that built this namespace record the wrapper itself as their value; pin that to the
 				// impl they actually supplied (their function, or their plain namespace), so removing the incoming
 				// module reverts to it.

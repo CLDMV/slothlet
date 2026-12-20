@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:49-08:00 (1796113189)
+ *	@Last modified time: 2026-12-19T22:47:19-08:00 (1797749239)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -111,6 +111,21 @@ const COPY_SOURCES = new WeakMap();
  * @private
  */
 let isApiNode = () => false;
+
+/**
+ * Whether a value is a string, number, boolean, bigint or symbol: one value, with no members of its own to merge or to
+ * compose onto.
+ * @param {unknown} value - The value.
+ * @returns {boolean} True for such a primitive (null and undefined are not).
+ * @package
+ *
+ * @example
+ * isPrimitiveValue(5); // true
+ * isPrimitiveValue({}); // false
+ */
+export function isPrimitiveValue(value) {
+	return value !== null && value !== undefined && typeof value !== "object" && typeof value !== "function";
+}
 
 /**
  * Whether a value is a layer {@link copyForComposition} or {@link relayer} returned.
