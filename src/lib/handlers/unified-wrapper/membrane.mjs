@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T03:03:06-08:00 (1797246186)
+ *	@Last modified time: 2026-12-19T19:13:44-08:00 (1797736424)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,7 +25,7 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
-import { isNode, util } from "#helpers/platform";
+import { EventEmitter, isNode, util } from "#helpers/platform";
 import { SlothletError } from "#errors";
 import { identityCeilings } from "#handlers/trusted-root";
 import { handsOutAsModule } from "#handlers/frame-placement";
@@ -105,6 +105,7 @@ const {
  */
 let runtime_unwrapClassInstance,
 	runtime_classInstanceCreator,
+	listenerTableAnswer,
 	trustedRootOwn,
 	isLeafFileFunction,
 	SELF_VIEW_NODES,
@@ -3629,6 +3630,9 @@ function crossEngineMethod(state, fn) {
 				util.types.isMapIterator(original) ||
 				util.types.isSetIterator(original) ||
 				util.types.isGeneratorObject(original));
+		// An emitter's listener-table readers hand the table as a read of it through the emitter's node does (#700,
+		// #1761): each listener a module of the instance registered is held to the rules as a call of its node.
+		const listenerTable = !!EventEmitter && (engine === EventEmitter.prototype.listeners || engine === EventEmitter.prototype.rawListeners);
 		method = {
 			[name](...args) {
 				const receiver = this === state.view ? original : this;
@@ -3652,6 +3656,8 @@ function crossEngineMethod(state, fn) {
 				} catch (error) {
 					throw crossOut(state, error);
 				}
+				// The emitter's own listener table, read through the view, holds each listener as its registering module's.
+				if (listenerTable && receiver === original) result = listenerTableAnswer(state.slothlet, result);
 				// The step's result is no one's value: the reader gets a result of its own, holding what the step gave as
 				// the reader gets it. Viewing the result itself would make a view for every element stepped over.
 				if (steps && isStepResult(result)) return { value: crossOut(state, result.value), done: result.done };
@@ -4126,6 +4132,7 @@ export function MembraneLayer(Base) {
 					PROTOTYPE_PATHS = methods.views.PROTOTYPE_PATHS;
 					atClassSite = methods.views.atClassSite;
 					behindMemberView = methods.views.behindMemberView;
+					listenerTableAnswer = methods.views.listenerTableAnswer;
 					capturedView = methods.captured.view;
 					frontingNode = methods.views.frontingNode;
 					permissionsOn = methods.views.permissionsOn;
