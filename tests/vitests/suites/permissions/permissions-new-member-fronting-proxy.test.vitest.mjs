@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:15:48-08:00 (1797754548)
+ *	@Last modified time: 2026-12-20T00:18:45-08:00 (1797754725)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -676,6 +676,28 @@ describe.each(CONFIGS.flatMap((config) => HOLDER_POLICIES.map(([label, permissio
 			expect(held.pre).toBe(1);
 			expect(held.mid).toBe(2);
 		});
+
+		it.each(["F", "O"])(
+			"puts W's own members back and lets the members written on the replacing value leave with it when %s, which replaced W's namespace by force, is removed",
+			async (over) => {
+				// The namespace stays at the key holding the replacing value, so what is written on it meanwhile is written on
+				// that value.
+				await start();
+				await addRow("W");
+				const held = api.wn;
+				held.pre = 1;
+				held.kept = { z: 1 };
+				await addRow(over, FORCED);
+				api.wn.during = 3;
+				api.wn.duringObject = { y: 1 };
+				await api.slothlet.api.remove(over);
+				await expectHeldBy("W", ["W"]);
+				expect(api.wn.pre).toBe(1);
+				expect(api.wn.kept.z).toBe(1);
+				expect("during" in api.wn).toBe(false);
+				expect("duringObject" in api.wn).toBe(false);
+			}
+		);
 
 		// Collision modes set with `api.collision.override`, so a per-call mode takes effect: with a primitive on one side,
 		// `merge-replace` and `replace` both give the incoming value the key (a primitive holds no members to merge).
