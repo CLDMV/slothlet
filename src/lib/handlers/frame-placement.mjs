@@ -8717,6 +8717,7 @@ export function internals(consumer) {
 		runtime_captureBudget,
 		runtime_windowHoldsOnlyOwn,
 		runtime_ownFramePast,
+		framesOf,
 		scopeEnteredByCode,
 		sampleStoreScripts,
 		runtime_codeWritersOnStack,
