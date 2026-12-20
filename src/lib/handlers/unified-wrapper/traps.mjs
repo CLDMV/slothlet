@@ -800,7 +800,8 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
  * node of. Nothing is checked for the description itself: the read of what the node holds is gated when it is made, and
  * the call of the node when it runs, as for the eager node, which made the member's node when it loaded. Undefined for
  * any other member (an accessor, a primitive, a built-in data object, a member handed out as itself, a module's own
- * Proxy's), and for a member whose read is refused, which the description then decides as before.
+ * Proxy's), for a member whose read is refused, which the description then decides as before, and for a description
+ * the host or slothlet itself takes, or one taken while the permission system is off, which nothing checks.
  * @param {UnifiedWrapper} wrapper - The node described.
  * @param {string|symbol} prop - The member's key.
  * @param {PropertyDescriptor|null|undefined} implDescriptor - How the node's value holds the member, if it holds it itself.
@@ -811,6 +812,12 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
  * @private
  */
 function describedMemberNode(wrapper, prop, implDescriptor, kept, access, readNode) {
+	// Only a description module code takes, with the permission system on: what it is handed is checked when used. The
+	// host and slothlet's own walks (a removal asking whether the node holds a member) are handed what the value holds,
+	// as before, and make no node.
+	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
+	if (!permissionManager || !permissionManager.isEnabled()) return undefined;
+	if (!kept && !wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID)?.currentWrapper) return undefined;
 	if (implDescriptor === null || implDescriptor === undefined || !("value" in implDescriptor) || typeof prop !== "string") return undefined;
 	const value = implDescriptor.value;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
@@ -4914,18 +4921,6 @@ export function TrapsLayer(Base) {
 						for (const key of setValues(keys)) {
 							const targetDesc = Objects.getOwnPropertyDescriptor(target, key);
 							if (targetDesc && !targetDesc.configurable) continue;
-							// A member the node makes a node of when it is read is listed as that node, as the eager node, which
-							// made it when it loaded, lists it: what the rules leave of a member of the module's data is judged on
-							// the member's node, so it is made first if no read made it yet (see describedMemberNode).
-							if (typeof key === "string" && !hasOwn(wrapper, key)) {
-								const implDescriptor = onImpl(wrapper, (impl) => (hasOwn(impl, key) ? Objects.getOwnPropertyDescriptor(impl, key) : null));
-								if (implDescriptor != null)
-									describedMemberNode(wrapper, key, implDescriptor, kept, access, () =>
-										kept
-											? wrapper.___accessAsKept(kept.reader, () => wrapper.____slothletInternal.proxy[key])
-											: wrapper.____slothletInternal.proxy[key]
-									);
-							}
 							const redacted = isReadRedacted(wrapper, key, kept, access, true);
 							if (redacted) SetMethods.delete(keys, key);
 						}
