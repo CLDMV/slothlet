@@ -195,6 +195,7 @@ let runtime_unwrapClassInstance,
 	standInNode,
 	readGateDecision,
 	answerNode,
+	forgetAnswerNode,
 	accessorGetterOf,
 	isApiNode,
 	madeOriginal,
@@ -3799,6 +3800,9 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			)
 				return reported;
 		}
+		// What a getter of the node answers that no node stands for leaves no node deciding the path below it (#1469).
+		if (isMember && (resolved === null || (typeof resolved !== "object" && typeof resolved !== "function") || isTerminalData(resolved)))
+			forgetAnswerNode(inner, prop);
 		if (value !== undefined && isMember && isTerminalData(value)) {
 			// Terminal data read off a captured namespace: gate it against the module that captured
 			// it, using the same override the lazy waiting-proxy resolver uses for its own snapshot.
@@ -3821,6 +3825,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			accessorGetterOf(inner, prop) !== null
 		)
 			answered = answerNode(inner, prop, madeOriginal(resolved)) ?? resolved;
+
 		// The node's `toJSON` serializes as the module that kept the node, through this view, wherever it is called.
 		const serialize = typeof resolved === "function" ? WeakMapMethods.get(SERIALIZERS, resolved) : undefined;
 		// It also serializes for whoever serializes it, as each read through the view is gated for both.
@@ -4472,6 +4477,7 @@ export function ViewsLayer(Base) {
 					enforceRead = methods.rules.enforceRead;
 					readGateDecision = methods.read.gateDecision;
 					answerNode = methods.values.answerNode;
+					forgetAnswerNode = methods.values.forgetAnswerNode;
 					isApiNode = methods.is.apiNode;
 					madeOriginal = methods.membrane.madeOriginal;
 					accessorGetterOf = methods.values.accessorGetterOf;

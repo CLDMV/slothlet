@@ -170,6 +170,7 @@ let trustedRootOwn,
 	accessorAnswerView,
 	answerNode,
 	accessorGetterOf,
+	forgetAnswerNode,
 	isTerminalData,
 	madeOriginal,
 	selfView,
@@ -5450,7 +5451,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const getterAnswer = (gate, prop, answer) => {
 			// What the module's code answered reaches the run through the membrane, as the object it hands out: it is read as
 			// the object behind it.
-			if (gate) enforceRead(gate, prop, madeOriginal(unwrapSelfView(answer)));
+			const behind = madeOriginal(unwrapSelfView(answer));
+			if (gate) enforceRead(gate, prop, behind);
+			// An answer no node stands for leaves no node deciding the path below the getter.
+			if (gate && (behind === null || (typeof behind !== "object" && typeof behind !== "function") || isTerminalData(behind)))
+				forgetAnswerNode(gate, prop);
 			const node = answerNodeView(gate, prop, answer);
 			return node !== undefined ? node : handOut(prop, getterCopy(prop, answer), local);
 		};
@@ -8254,6 +8259,7 @@ export function RunLayer(Base) {
 					accessorAnswerView = methods.views.accessorAnswerView;
 					answerNode = methods.values.answerNode;
 					accessorGetterOf = methods.values.accessorGetterOf;
+					forgetAnswerNode = methods.values.forgetAnswerNode;
 					HOST_FRONTS = methods.views.HOST_FRONTS;
 					viewsShared = methods.views.viewsShared;
 					viewsShared.frontTarget = frontTargetNow;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-19T19:52:01-08:00 (1797738721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3757,7 +3757,10 @@ export function MaterializeLayer(Base) {
 						__quiet: this.____slothletInternal.heldNode === true,
 						// Propagate lazy adoption down a wrap-on-set subtree so deep grafts never recurse (#329).
 						deferChildAdopt,
-						__position: position
+						__position: position,
+						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
+						// answerNode in values).
+						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0
 					});
 				} finally {
 					if (trackCycle) {
