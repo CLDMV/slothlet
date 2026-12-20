@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T06:19:00-08:00 (1797689940)
+ *	@Last modified time: 2026-12-19T20:45:24-08:00 (1797741924)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1265,6 +1265,7 @@ function notingTrap(wrapper, trap) {
 				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
 		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
 		const changed = deleted ? trap(target, prop) : trap(target, prop, value, receiver);
+		if (changed && noted) wrapper.___noteWrittenOn(prop);
 		if (!wasNoted && (!changed || !noted)) return changed;
 		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
 		return changed;
@@ -5535,7 +5536,7 @@ export function TrapsLayer(Base) {
 						return filterList(keys, (key) => !runTreeHides(wrapper, key) || isFixedOnTarget(target, key));
 					},
 					// What a module's write stores is owned by the module owning the member, or by the writer for one it creates.
-					set: placingTrap(wrapper, setTrap, (args) => args[2], "set"),
+					set: placingTrap(wrapper, setTrap, (args) => args[2]),
 					// A callable `then` is refused here, as in the set trap. A callable node's target is a bare function shell
 					// while its members live on the wrapper, so a definition lands on the wrapper, where reads find
 					// it; the shell takes it too only when the proxy invariants bind it there (a non-configurable
@@ -5743,11 +5744,10 @@ export function TrapsLayer(Base) {
 							if (heldNode !== null || definedBeforeLoad()) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
 							return true;
 						},
-						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE),
-						"define"
+						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE)
 					),
 					// A member a module created at runtime is no one's once deleted.
-					deleteProperty: placingTrap(wrapper, deletePropertyTrap, null, "delete"),
+					deleteProperty: placingTrap(wrapper, deletePropertyTrap, null),
 					// Array-targeted wrappers expose Array.prototype so array methods and `instanceof Array`
 					// resolve. Generalized beyond arrays for a wrap-on-set/add() GRAFTED subtree (#340,
 					// gated on `deferChildAdopt` — the same flag that marks that whole subtree), AND for any
@@ -5913,6 +5913,10 @@ export function TrapsLayer(Base) {
 				WeakMapMethods.set(NODE_TARGETS, wrapper, proxyTarget);
 				if (Arrays.isArray(proxyTarget)) adoptArrayIntegrity(wrapper);
 				else adoptObjectIntegrity(wrapper);
+				// Kept whatever the proxy's target: a reload that takes a callable node's function away builds the object shell
+				// from the same handler (#1449, see ___downgradeToObjectProxy).
+				wrapper.____slothletInternal.shellHandler = proxyHandler;
+				wrapper.____slothletInternal.shellTraps = proxyTraps;
 				// Kept only for a proxy that is not callable yet: ___upgradeToCallableProxy() builds the callable
 				// replacement from the same handler and re-points these traps at it (#533).
 				if (typeof proxyTarget !== "function") {

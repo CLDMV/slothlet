@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T01:41:03-08:00 (1797673263)
+ *	@Last modified time: 2026-12-19T23:46:59-08:00 (1797752819)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,10 @@
  *   a string given to `setTimeout` / `setInterval` (see the scheduler patch), the `vm` functions that compile a string,
  *   `Module.prototype._compile` called by anything but Node's own loader, and Node's `contextify` binding.
  * - `capability:imports`: an `import()` of a `data:` or `blob:` URL (see the resolve hook in `instance-imports`).
- * - `capability:loader`: `module.registerHooks()` and `module.register()`.
+ * - `capability:loader`: `module.registerHooks()` and `module.register()`, and the heap reads of `node:v8`: its
+ *   snapshots (`getHeapSnapshot()`, `writeHeapSnapshot()`, `setHeapSnapshotNearHeapLimit()`), which hold every source
+ *   loaded, `queryObjects()`, which describes the live objects of a class, slothlet's own included, and
+ *   `setFlagsFromString()`, whose `--allow-natives-syntax` lets code compiled after it read any script's source.
  *
  * Direct `eval` is not wrapped: wrapping the global would make every direct `eval` an indirect one. Its code names no
  * file, so it already has no module's standing.
@@ -334,9 +337,10 @@ function runtime_runnerCompile(key, args, filename) {
 	}
 }
 
-/** `node:vm`, `node:module` and `module.syncBuiltinESMExports`, as slothlet loaded. */
+/** `node:vm`, `node:module`, `node:v8` and `module.syncBuiltinESMExports`, as slothlet loaded. */
 const VM = runtime_builtin("node:vm");
 const NODE_MODULE = runtime_builtin("node:module");
+const V8 = runtime_builtin("node:v8");
 const SYNC_BUILTIN_ESM_EXPORTS = NODE_MODULE?.syncBuiltinESMExports;
 const MODULE_PROTOTYPE = NODE_MODULE?.Module?.prototype ?? null;
 
@@ -560,6 +564,21 @@ function runtime_enable() {
 	if (NODE_MODULE) {
 		runtime_install(NODE_MODULE, "registerHooks", () => checkCapability("loader", "module.registerHooks"));
 		runtime_install(NODE_MODULE, "register", () => checkCapability("loader", "module.register"));
+	}
+	// A heap snapshot holds the text of every source loaded, slothlet's seals and tickets included, `queryObjects()`
+	// describes the live objects of a class, slothlet's own maps of seals and loaded sources included, and V8's flags
+	// (`--allow-natives-syntax`) let code compiled after them read any script's source: each reads what a loader hook
+	// would.
+	if (V8) {
+		for (
+			let ofIndex = 0,
+				ofList = ["getHeapSnapshot", "writeHeapSnapshot", "setHeapSnapshotNearHeapLimit", "queryObjects", "setFlagsFromString"];
+			ofIndex < ofList.length;
+			ofIndex++
+		) {
+			const key = ofList[ofIndex];
+			runtime_install(V8, key, () => checkCapability("loader", `v8.${key}`));
+		}
 	}
 	runtime_syncBuiltins();
 }
@@ -818,7 +837,13 @@ function runnerCompilesLoad(slothlet, filename, runnerCompile) {
 	// over. A name no load can take stays refused.
 	for (let index = 0; index < loads.length; index++) {
 		const load = loads[index];
-		if (load.stamp !== stamp || WeakSetMethods.has(RUNNER_COMPILED_LOADS, load) || !namesLoadURL(filename, load.url)) continue;
+		if (
+			load.stamp !== stamp ||
+			WeakSetMethods.has(RUNNER_COMPILED_LOADS, load) ||
+			typeof load.url !== "string" ||
+			!namesLoadURL(filename, load.url)
+		)
+			continue;
 		WeakSetMethods.add(RUNNER_COMPILED_LOADS, load);
 		WeakMapMethods.set(RUNNER_COMPILED_LOAD_NAMES, load, filename);
 		if (compiledNames === undefined) WeakMapMethods.set(RUNNER_COMPILED_NAMES, slothlet, (compiledNames = new Set()));
@@ -957,6 +982,29 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 	}
 	// A file of the instance's linking an import: its own code, whatever the stack says (nothing of the file's runs yet).
 	if (caller === null && moduleFile !== null) caller = UNATTRIBUTED_READER;
+	// The top-level code of a file the loader is reading runs as the file's module path, as on its first load, also when nodes
+	// of an earlier load of the file still stand (a reload that keeps the nodes it rebuilds): none of them is the code running.
+	if (caller !== null && caller !== UNATTRIBUTED_READER && moduleFile === null) {
+		if (runtime_loadingFileRunning(slothlet, null)?.paths?.length) caller = UNATTRIBUTED_READER;
+		else {
+			// A function an earlier copy of a CommonJS file handed out, called while a load of the file runs (as the new copy's top
+			// level does): its frame says which leaf the code is, where the load's flow names the module.
+			const loader = slothlet.processors?.loader;
+			const definer =
+				typeof loader?.loadingCommonJS === "function" && loader.loadingCommonJS()
+					? frameDefiner(contextManager?.runningInstanceID?.() ?? null)
+					: null;
+			// Only a function of a file a CommonJS load runs now: the load's flow names the module for no other code.
+			const definerFile = definer?.wrapper?.____slothletInternal?.filePath;
+			if (
+				definer?.wrapper &&
+				definer.wrapper.____slothlet === slothlet &&
+				definerFile &&
+				ArrayMethods.some(loader.loadsOfFile(toComparablePath(definerFile)), (e) => e.seal !== undefined)
+			)
+				caller = definer.wrapper;
+		}
+	}
 	// A file's own top-level code as it first loads, or an import it links, before any node stands for it: decided as the
 	// file's module path (S4), as the loader reads it ahead of the build. Code that names no file loading (a helper's top
 	// level, code no load accounts for) stays refused.

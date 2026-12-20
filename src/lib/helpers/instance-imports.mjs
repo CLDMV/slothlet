@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:10-08:00 (1797666070)
+ *	@Last modified time: 2026-12-19T22:23:11-08:00 (1797747791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -94,6 +94,8 @@ import {
 	NativeProcess,
 	Objects,
 	Processes,
+	PromiseMethods,
+	Promises,
 	PrototypeFunctions,
 	Reflect,
 	RegExpMethods,
@@ -125,6 +127,7 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { readStack, stackText, unreadError } from "#helpers/stack-read";
+import { endModuleEvaluation, startCommonJSEvaluation, startModuleEvaluation } from "#helpers/loads-in-flight";
 import { fromQueryTag, queryTag } from "#helpers/query-tag";
 
 /**
@@ -308,6 +311,15 @@ const STATE_REF = `globalThis[Symbol.for(${JSON.stringify(SymbolMethods.descript
  * @private
  */
 const SCOPES = new Map();
+
+/**
+ * Per instance ID: the CommonJS files its scope loaded (see {@link noteScopeLoad}), by path, recorded as Node loads each
+ * one. Which files are the instance's code is read from here as well as from the copies its scope keeps, so a file that
+ * takes its own module out of Node's require cache as it runs, and so is never kept, is still the instance's code.
+ * @type {Map<string, Set<string>>}
+ * @private
+ */
+const SCOPE_FILES = new Map();
 
 /**
  * Per instance ID and importing api file (with its mount): that file's private CommonJS module copies
@@ -1021,14 +1033,17 @@ const COMMONJS_READER = Objects.freeze({
 		const files = concatLists(mapKeysToArray(scope), setToArray(MapMethods.get(LEAVES, instanceID)));
 		// The copies kept per importing api file (`helpers: "module"`).
 		for (const copies of mapValues(MapMethods.get(COPIES, instanceID))) appendList(files, mapKeysToArray(copies));
-		return files;
+		// The files the scope loaded, Node's require cache keeping them or not.
+		appendList(files, setToArray(MapMethods.get(SCOPE_FILES, instanceID)));
+		return setToArray(setFrom(files));
 	},
 	version: (instanceID) => {
 		const key = MapMethods.get(SCOPE_KEYS, instanceID);
 		if (!key) return null;
 		const scoped = MapMethods.get(SCOPES, instanceID);
 		const leaves = MapMethods.get(LEAVES, instanceID);
-		let count = (scoped ? MapMethods.size(scoped) : 0) + (leaves ? SetMethods.size(leaves) : 0);
+		const loaded = MapMethods.get(SCOPE_FILES, instanceID);
+		let count = (scoped ? MapMethods.size(scoped) : 0) + (leaves ? SetMethods.size(leaves) : 0) + (loaded ? SetMethods.size(loaded) : 0);
 		for (const held of mapValues(MapMethods.get(COPIES, instanceID))) count += MapMethods.size(held);
 		return { key, count };
 	}
@@ -3953,6 +3968,31 @@ function scopeRequire(filePath, instanceID, { fresh = false, importer = null, mo
 }
 
 /**
+ * Record a CommonJS file an instance's scope is loading as one of the instance's files (see {@link SCOPE_FILES}), as
+ * Node loads it: one of the scope's own files (see {@link isInstanceScopedFile}), not the leaf the scope loads. Nothing
+ * outside every scope is recorded.
+ * @param {string} url - The file's URL.
+ * @returns {void}
+ * @private
+ */
+function noteScopeLoad(url) {
+	const active = ACTIVE;
+	if (active === null) return;
+	let filePath;
+	try {
+		filePath = NODE.url.fileURLToPath(splitQuery(url)[0]);
+	} catch {
+		return;
+	}
+	// The leaf the scope loads is listed with the instance's leaves already.
+	if (active.fresh && filePath === active.anchor) return;
+	if (filePath !== active.anchor && !isInstanceScopedFile(filePath, active.anchor)) return;
+	let files = MapMethods.get(SCOPE_FILES, active.instanceID);
+	if (!files) MapMethods.set(SCOPE_FILES, active.instanceID, (files = new Set()));
+	SetMethods.add(files, filePath);
+}
+
+/**
  * How an instance's scope loads a CommonJS file Node is loading (see {@link scopeRequire}): `"leaf"` for the file the
  * scope is loading as its leaf, `"helper"` for any other file required while a scope is active (a helper file, or a
  * leaf's file an api file requires itself, before or after slothlet loads that leaf), null outside every scope.
@@ -4122,6 +4162,7 @@ function instanceCommonJSVersion(instanceID) {
  */
 function releaseScope(instanceID) {
 	MapMethods.delete(SCOPES, instanceID);
+	MapMethods.delete(SCOPE_FILES, instanceID);
 	MapMethods.delete(INSTANCE_ESM_URLS, instanceID);
 	for (let ofIndex = 0, ofList = setToArray(LEAF_URLS); ofIndex < ofList.length; ofIndex++) {
 		const url = ofList[ofIndex];
@@ -4135,6 +4176,7 @@ function releaseScope(instanceID) {
 	MapMethods.delete(GRAPH_VIEWS, instanceID);
 	MapMethods.delete(CLAIMS, instanceID);
 	SetMethods.delete(OWN_CLAIMS, instanceID);
+	forgetEndedEvaluations(instanceID);
 	for (const ofEntry of mapEntries(TICKETS)) {
 		const ticket = ofEntry[0],
 			held = ofEntry[1];
@@ -4766,13 +4808,21 @@ function loadInstanceModule(url, context, nextLoad) {
 	}
 	const result = nextLoad(url, context);
 	if (!StringMethods.startsWith(url, "file:")) return result;
+	noteCommonJSEvaluation(url, result, context);
 	const unpacked6 = splitQuery(url),
 		base = unpacked6[0],
 		query = unpacked6[1] === undefined ? "" : unpacked6[1];
 	const params = new URLSearchParams(query);
 	// A CommonJS file's source is recorded as it is loaded, as an ES module's is below (#597) — but not a package's
 	// under `node_modules` as written: frame placement hashes such a file from disk when it needs to.
-	if (shouldRecordCommonJS(base, result)) recordLoadedSource(url, result);
+	// A `.js` CommonJS file `require()`d in a scope is sealed below under its plain path, as a `.cjs` file is: the unsealed
+	// record under the query URL would leave its frames unplaced.
+	const sealedBelow =
+		URLSearchParamsMethods.has(params, REQUIRE_PARAM) &&
+		!URLSearchParamsMethods.has(params, MODULE_REQUIRE_PARAM) &&
+		isCommonJSLoad(result) &&
+		scopeLoadKind(url) !== null;
+	if (!sealedBelow && shouldRecordCommonJS(base, result)) recordLoadedSource(url, result);
 	if (URLSearchParamsMethods.has(params, MODULE_REQUIRE_PARAM)) {
 		// require() made by an instance's ES module: the instance's copy, from a stub that leaves Node's cache (#755).
 		URLSearchParamsMethods.delete(params, MODULE_REQUIRE_PARAM);
@@ -4788,7 +4838,13 @@ function loadInstanceModule(url, context, nextLoad) {
 	if (URLSearchParamsMethods.has(params, REQUIRE_PARAM)) {
 		// require() of a file in an instance scope: an ES module is served the instance's copy;
 		// anything else is CommonJS (or JSON/addon) and already served by the scope's private cache.
-		if (result?.format !== "module") return result;
+		if (result?.format !== "module") {
+			const kind = scopeLoadKind(url);
+			if (kind !== null) noteScopeLoad(url);
+			if (kind !== null && shouldRecordCommonJS(base, result))
+				return sealLoadedSource(base, result, kind === "helper", kind === "leaf" ? (ACTIVE?.seal ?? null) : null);
+			return result;
+		}
 		URLSearchParamsMethods.delete(params, REQUIRE_PARAM);
 		const target = `${base}?${params}`;
 		const ticket = mintTicket(URLSearchParamsMethods.get(params, "slothlet_instance"), () => requireESM(target));
@@ -4801,7 +4857,8 @@ function loadInstanceModule(url, context, nextLoad) {
 	const instanceID = URLSearchParamsMethods.get(params, "slothlet_instance");
 	if ((result?.format === "module" || result?.format === "module-typescript") && instanceID !== null) {
 		noteInstanceModule(instanceID, base, url);
-		return sealLoadedSource(url, result);
+		// The file's own top level may run from here until its last statement has run (#1696).
+		return sealLoadedSource(url, result, false, null, evaluationTrailer(url, instanceID, context));
 	}
 	if (result?.format !== "commonjs" || instanceID === null) return result;
 	const filePath = NODE.url.fileURLToPath(base);
@@ -4813,6 +4870,311 @@ function loadInstanceModule(url, context, nextLoad) {
 		shortCircuit: true,
 		source: wrapperSource(filePath, instanceID, result.source, importer, mount, `${STATE_REF}.redeem(${JSON.stringify(ticket)})`)
 	};
+}
+
+/**
+ * The ES modules of an instance's whose top level Node is to run and has not run to its last statement (see
+ * {@link evaluationTrailer}), by URL: the ticket drawn for the module's load, the line its trailer stands on, the
+ * instance, and whether its evaluation has begun.
+ * @type {Map<string, {ticket: string, line: number, instanceID: string, begun: boolean}>}
+ * @private
+ */
+const PENDING_EVALUATIONS = new Map();
+
+/**
+ * The module each ticket of {@link PENDING_EVALUATIONS} was drawn for.
+ * @type {Map<string, string>}
+ * @private
+ */
+const EVALUATION_TICKETS = new Map();
+
+/**
+ * The ES modules whose top level has run to its end (or failed), by URL, with the instance each was loaded for: Node
+ * loads a URL once, so a load of one of them again is not Node's own and gets no trailer. Dropped with the instance's
+ * scope.
+ * @type {Map<string, string>}
+ * @private
+ */
+const ENDED_EVALUATIONS = new Map();
+
+/**
+ * The specifier prefix a module's last statement imports to say its top level has run (see {@link evaluationTrailer}).
+ * The resolve hook answers it before anything else, with a module of its own that has no code.
+ * @type {string}
+ * @private
+ */
+const EVALUATED_PREFIX = "slothlet-evaluated:";
+
+/**
+ * The specifier prefix of the module a module's trailer imports statically (see {@link evaluationTrailer}): Node
+ * evaluates it after the module's other imports, just before the module's own code, and its one statement imports
+ * {@link BEGUN_PREFIX} with the same ticket.
+ * @type {string}
+ * @private
+ */
+const EVALUATING_PREFIX = "slothlet-evaluating:";
+
+/**
+ * The specifier prefix the module of {@link EVALUATING_PREFIX} imports to say the module's evaluation has begun.
+ * @type {string}
+ * @private
+ */
+const BEGUN_PREFIX = "slothlet-begun:";
+
+/**
+ * The specifier prefix this file imports to wait on a module's evaluation once it has begun (see
+ * {@link evaluationBegun}): it resolves to the module's own URL, so the import settles as the module's evaluation does.
+ * @type {string}
+ * @private
+ */
+const OBSERVE_PREFIX = "slothlet-observe:";
+
+/**
+ * How many lines a text spans, as the engine counts them for a frame's line number: `\r\n`, `\n`, `\r`, U+2028 and
+ * U+2029 each end a line.
+ * @param {string} text - The text.
+ * @returns {number} The count.
+ * @private
+ */
+function lineCount(text) {
+	let lines = 1;
+	for (let index = 0; index < text.length; index++) {
+		const code = StringMethods.charCodeAt(text, index);
+		if (code === 0x0d) {
+			if (StringMethods.charCodeAt(text, index + 1) === 0x0a) index++;
+			lines++;
+		} else if (code === 0x0a || code === 0x2028 || code === 0x2029) lines++;
+	}
+	return lines;
+}
+
+/**
+ * The statement the load hook writes after an instance's ES module's own code (on the line after the seal comment), so
+ * the hook is told the moment the module's top level has run to its end, whenever Node runs it (a leaf's first
+ * `import()` of a helper during a call included): an `import()` of a specifier carrying a ticket drawn for the module,
+ * which Node resolves as the statement runs. It is syntax, so nothing a module replaced on the global object changes
+ * it, and only the statement itself ends the record (see {@link moduleEvaluated}): the module's own code can name the
+ * ticket and still end nothing. The same line imports a module statically (see {@link EVALUATING_PREFIX}) that says
+ * when the module's evaluation begins, so a top level that throws, at once or after an `await`, ends the record as the
+ * evaluation fails (see {@link evaluationBegun}). From the load until then a read of `self` reads the stack to tell
+ * whether the module's top level is what runs (see `helpers/loads-in-flight`). Only Node's own load for an `import` is
+ * followed, whose context names the import conditions: a caller driving the hook by hand gets the source as it is, and
+ * a `require()` of an ES module, which Node evaluates there and then under a module of its cache, is followed as a
+ * CommonJS file is (see {@link noteCommonJSEvaluation}). Node loads a URL once: a load of a URL whose record is open,
+ * or has ended, is not Node's own, and gets no trailer, so no ticket is handed out twice.
+ * @param {string} url - The module's URL, query included.
+ * @param {string} instanceID - The instance the module is loaded for.
+ * @param {object|undefined} context - Node's load context.
+ * @returns {function(string): string} What writes the statement for the module's text: nothing, or the statement.
+ * @private
+ */
+function evaluationTrailer(url, instanceID, context) {
+	const conditions = context?.conditions;
+	if (!Arrays.isArray(conditions) || !ArrayMethods.includes(conditions, "import")) return () => "";
+	if (MapMethods.has(PENDING_EVALUATIONS, url) || MapMethods.has(ENDED_EVALUATIONS, url)) return () => "";
+	return (text) => {
+		const ticket = HOST.randomUUID();
+		// The module's text, then a line break, the seal comment and another: the statement stands two lines below the text.
+		const line = lineCount(text) + 2;
+		MapMethods.set(PENDING_EVALUATIONS, url, { ticket, line, instanceID, begun: false });
+		MapMethods.set(EVALUATION_TICKETS, ticket, url);
+		startModuleEvaluation(url);
+		// A leaf's file is imported by slothlet's loader alone, which ends the record itself when the import fails (see
+		// leafImportFailed): it needs no module to say when its evaluation begins.
+		const begun = SetMethods.has(LEAF_URLS, url) ? "" : `import ${JSON.stringify(EVALUATING_PREFIX + ticket)}; `;
+		return `${begun}void import(${JSON.stringify(EVALUATED_PREFIX + ticket)});\n`;
+	};
+}
+
+/**
+ * The module of no code a ticket's specifier resolves to, which no hook further down the chain answered.
+ * @param {string} prefix - The specifier's prefix.
+ * @returns {{url: string, format: string, shortCircuit: true}} The resolution.
+ * @private
+ */
+function emptyModule(prefix) {
+	return { url: prefix, format: "module", shortCircuit: true };
+}
+
+/**
+ * Hand a ticket's specifier this copy did not draw to the hooks further down the chain: another copy of slothlet's
+ * hooks may have. One no hook answers resolves to the module of no code, so the statement importing it never rejects.
+ * @param {string} specifier - The specifier.
+ * @param {object} context - Node's resolve context.
+ * @param {Function} nextResolve - The next resolve hook.
+ * @param {string} prefix - The specifier's prefix.
+ * @returns {object} The resolution.
+ * @private
+ */
+function passTicketOn(specifier, context, nextResolve, prefix) {
+	let resolved;
+	try {
+		resolved = nextResolve(specifier, context);
+	} catch {
+		return emptyModule(prefix);
+	}
+	// Handed back as it was: no hook claimed it. The module a trailer imports statically is claimed under its own name.
+	return prefix !== EVALUATING_PREFIX && resolved?.url === specifier ? emptyModule(prefix) : resolved;
+}
+
+/**
+ * End a module's record: its top level has run to its end, or its evaluation has failed.
+ * @param {string} url - The module's URL, query included.
+ * @param {string} ticket - The ticket drawn for the load being ended; a record drawn for another load stays.
+ * @returns {void}
+ * @private
+ */
+function endEvaluation(url, ticket) {
+	const pending = MapMethods.get(PENDING_EVALUATIONS, url);
+	if (!pending || pending.ticket !== ticket) return;
+	MapMethods.delete(PENDING_EVALUATIONS, url);
+	MapMethods.delete(EVALUATION_TICKETS, ticket);
+	MapMethods.set(ENDED_EVALUATIONS, url, pending.instanceID);
+	endModuleEvaluation(url);
+}
+
+/**
+ * Whether the code importing a ticket's specifier now is the trailer of the module it was drawn for: the frame that
+ * made the import runs in the module's own script, under the module's own URL, on the trailer's line, and was run by
+ * Node's module loader (the frame outward of it, if any, is Node's own module code). Code the module compiles from a
+ * string, or a script `vm` compiles under the module's URL, is not that frame.
+ * @param {string} url - The module's URL, query included.
+ * @param {number} line - The trailer's line.
+ * @returns {boolean} True when it is.
+ * @private
+ */
+function trailerRunning(url, line) {
+	const read = readStack(
+		(_error, sites) => {
+			for (let index = 0; index < sites.length; index++) {
+				const site = sites[index];
+				if (site.getFileName?.() !== url || site.getScriptNameOrSourceURL?.() !== url) continue;
+				if (site.isEval?.() || site.getLineNumber?.() !== line) continue;
+				const outer = sites[index + 1];
+				return outer === undefined || StringMethods.startsWith(String(outer.getFileName?.() ?? ""), "node:internal/modules/");
+			}
+			return false;
+		},
+		{ limit: 200 }
+	);
+	return read?.value === true;
+}
+
+/**
+ * Answer the specifier a module's trailer imports (see {@link evaluationTrailer}): the module's top level has run. The
+ * record ends only when the import is the trailer's own (see {@link trailerRunning}); a ticket this copy did not draw
+ * is handed on (see {@link passTicketOn}).
+ * @param {string} specifier - The specifier.
+ * @param {object} context - Node's resolve context.
+ * @param {Function} nextResolve - The next resolve hook.
+ * @returns {object} The resolution: the module of no code, or what a hook further down answered.
+ * @private
+ */
+function moduleEvaluated(specifier, context, nextResolve) {
+	const ticket = StringMethods.slice(specifier, EVALUATED_PREFIX.length);
+	const url = MapMethods.get(EVALUATION_TICKETS, ticket);
+	if (url === undefined) return passTicketOn(specifier, context, nextResolve, EVALUATED_PREFIX);
+	const pending = MapMethods.get(PENDING_EVALUATIONS, url);
+	if (pending && context?.parentURL === url && trailerRunning(url, pending.line)) endEvaluation(url, ticket);
+	return emptyModule(EVALUATED_PREFIX);
+}
+
+/**
+ * Answer the specifier the module a trailer imports statically itself imports (see {@link EVALUATING_PREFIX}): the
+ * module's evaluation has begun. From the next microtask this file imports the module too (see
+ * {@link OBSERVE_PREFIX}), which joins the evaluation Node is running rather than starting one, and the record ends when
+ * that import settles: a top level that throws, at once or after an `await`, ends it as it fails. A top level that
+ * never settles keeps it.
+ * @param {string} specifier - The specifier.
+ * @param {object} context - Node's resolve context.
+ * @param {Function} nextResolve - The next resolve hook.
+ * @returns {object} The resolution.
+ * @private
+ */
+function evaluationBegun(specifier, context, nextResolve) {
+	const ticket = StringMethods.slice(specifier, BEGUN_PREFIX.length);
+	const url = MapMethods.get(EVALUATION_TICKETS, ticket);
+	if (url === undefined) return passTicketOn(specifier, context, nextResolve, BEGUN_PREFIX);
+	const pending = MapMethods.get(PENDING_EVALUATIONS, url);
+	if (pending && pending.ticket === ticket && !pending.begun) {
+		pending.begun = true;
+		const end = () => endEvaluation(url, ticket);
+		PromiseMethods.then(Promises.resolve(), () => {
+			PromiseMethods.then(import(/* @vite-ignore */ OBSERVE_PREFIX + ticket), end, end);
+		});
+	}
+	return emptyModule(BEGUN_PREFIX);
+}
+
+/**
+ * Resolve this file's import of a module whose evaluation has begun (see {@link evaluationBegun}) to the module itself.
+ * @param {string} specifier - The specifier.
+ * @param {object} context - Node's resolve context.
+ * @param {Function} nextResolve - The next resolve hook.
+ * @returns {object} The resolution.
+ * @private
+ */
+function observedModule(specifier, context, nextResolve) {
+	const url = MapMethods.get(EVALUATION_TICKETS, StringMethods.slice(specifier, OBSERVE_PREFIX.length));
+	if (url === undefined || context?.parentURL !== import.meta.url) return passTicketOn(specifier, context, nextResolve, OBSERVE_PREFIX);
+	return { url, shortCircuit: true };
+}
+
+/**
+ * End the record of a leaf's file whose import by slothlet's loader failed: its top level threw, at once or after an
+ * `await`, or Node never evaluated it (an import it makes failed to link). Node evaluates a URL once, so nothing of it
+ * runs again.
+ * @param {string} url - The URL the loader imported.
+ * @returns {void}
+ * @internal
+ */
+function leafImportFailed(url) {
+	const pending = MapMethods.get(PENDING_EVALUATIONS, url);
+	if (pending) endEvaluation(url, pending.ticket);
+}
+
+/**
+ * Forget the ES modules of an instance whose top level has ended, as its scope is released. A module still evaluating
+ * keeps its record whatever is released (a reload's included), until its trailer runs or its evaluation fails.
+ * @param {string} instanceID - The instance.
+ * @returns {void}
+ * @private
+ */
+function forgetEndedEvaluations(instanceID) {
+	for (const ofEntry of mapEntries(ENDED_EVALUATIONS)) if (ofEntry[1] === instanceID) MapMethods.delete(ENDED_EVALUATIONS, ofEntry[0]);
+}
+
+/**
+ * Node's module cache, read once: where a CommonJS file's module says whether its top level has run.
+ * @type {object|null}
+ * @private
+ */
+let MODULE_CACHE = null;
+
+/**
+ * Record a file Node is loading for a `require()`: a CommonJS file, or an ES module `require()` evaluates there and then
+ * under a module of Node's cache. Its top level runs as soon as the hook returns, until Node marks that module loaded,
+ * and a read of `self` in that time is refused, whenever the file is first required (#1696).
+ * @param {string} url - The file's URL.
+ * @param {object|undefined} result - The load result.
+ * @param {object|undefined} context - Node's load context.
+ * @returns {void}
+ * @private
+ */
+function noteCommonJSEvaluation(url, result, context) {
+	const required =
+		(result?.format === "module" || result?.format === "module-typescript") &&
+		Arrays.isArray(context?.conditions) &&
+		!ArrayMethods.includes(context.conditions, "import");
+	if (!required && !isCommonJSLoad(result)) return;
+	let file;
+	try {
+		file = NODE.url.fileURLToPath(splitQuery(url)[0]);
+		MODULE_CACHE ??= NODE.module.createRequire(file).cache;
+	} catch {
+		return;
+	}
+	startCommonJSEvaluation(file, MODULE_CACHE, url);
 }
 
 /**
@@ -5002,7 +5364,8 @@ function loadedText(result) {
  * {@link recordLoadedSource}). V8 reports a frame's script by the hash of the text it compiled, and anyone can read a
  * file and compile it again under its name (`vm.compileFunction`, `Module#_compile`, `vm.SourceTextModule`): the
  * comment, a random value drawn for the file's script key (see {@link SEALS}), makes the script slothlet loaded hash
- * as no copy made from the file can (#691). It ends the text, so no line or column of the file's own code moves.
+ * as no copy made from the file can (#691). It ends the text, so no line or column of the file's own code moves. A
+ * copy of slothlet that does not keep the record hands on a source the keeping copy has sealed already as it is.
  * @param {string} url - The module URL, query included.
  * @param {object} result - The load hook's result.
  * @param {boolean} [helper=false] - A helper load of the file (see {@link HELPER_SCRIPTS}), sealed with the key's helper
@@ -5010,13 +5373,19 @@ function loadedText(result) {
  * @param {{stamp: string}|null} [seal=null] - For a CommonJS leaf a run's own restart, or a reload in the run after it,
  *   loads, the run build seal: the source is sealed with the value drawn for it and recorded with it (see
  *   {@link SEALED_BUILDS}).
+ * @param {function(string): string} [trailer] - What writes a statement to run after the file's own code, given the
+ *   file's text: written after the comment, so no line or column of the file's code moves (see {@link evaluationTrailer}).
  * @returns {object} The result to hand on: the sealed source, or the result as it was when it carries no source text.
  * @private
  */
-function sealLoadedSource(url, result, helper = false, seal = null) {
+function sealLoadedSource(url, result, helper = false, seal = null, trailer = null) {
 	const text = loadedText(result);
 	if (text === null) return result;
 	const key = scriptKeyOf(url);
+	// A source the copy that keeps the record has sealed and recorded already, handed on by a hook registered before
+	// this copy's: the script frame placement knows. Sealed again, it would hash as no recorded source and leave every
+	// frame running it unplaced, so it is handed on as it is.
+	if (!isKeeper() && loadedScriptLookup(key, HOST.sha256(compiledText(result) ?? text)).has === true) return result;
 	const build = !helper && seal !== null && COLLECTED_BUILDS !== null;
 	let seals;
 	if (!build) seals = helper ? HELPER_SEALS : SEALS;
@@ -5026,7 +5395,7 @@ function sealLoadedSource(url, result, helper = false, seal = null) {
 	}
 	let value = MapMethods.get(seals, key);
 	if (value === undefined) MapMethods.set(seals, key, (value = HOST.randomUUID()));
-	const sealed = { ...result, source: `${text}\n/* ${value} */\n` };
+	const sealed = { ...result, source: `${text}\n/* ${value} */\n${trailer === null ? "" : trailer(text)}` };
 	if (build) recordSealedBuild(url, sealed, seal);
 	else recordLoadedSource(url, sealed, helper);
 	return sealed;
@@ -5217,6 +5586,15 @@ function installInstanceImportHooks(nodeModule, registry = globalThis) {
  */
 const HOOKS = Objects.freeze({
 	resolve: (specifier, context, nextResolve) => {
+		// An instance's ES module saying its top level has run, or has begun to, and this file waiting on it (#1696).
+		if (StringMethods.startsWith(specifier, EVALUATED_PREFIX)) return moduleEvaluated(specifier, context, nextResolve);
+		if (StringMethods.startsWith(specifier, BEGUN_PREFIX)) return evaluationBegun(specifier, context, nextResolve);
+		if (StringMethods.startsWith(specifier, OBSERVE_PREFIX)) return observedModule(specifier, context, nextResolve);
+		if (StringMethods.startsWith(specifier, EVALUATING_PREFIX)) {
+			if (!MapMethods.has(EVALUATION_TICKETS, StringMethods.slice(specifier, EVALUATING_PREFIX.length)))
+				return passTicketOn(specifier, context, nextResolve, EVALUATING_PREFIX);
+			return { url: specifier, format: "module", shortCircuit: true };
+		}
 		// The two virtual modules behind require(esm) (#534) resolve to themselves.
 		if (
 			StringMethods.startsWith(specifier, ESM_PREFIX) ||
@@ -5280,6 +5658,26 @@ const HOOKS = Objects.freeze({
 	// Only instance-marked URLs are touched; every other load passes straight through, a CommonJS file's
 	// source hash recorded on the way (#597).
 	load: (url, context, nextLoad) => {
+		// The modules an instance's ES module's trailer imports (#1696): of no code, but for the one Node evaluates just
+		// before the module's own code, which says the module's evaluation has begun.
+		if (url === EVALUATED_PREFIX || url === BEGUN_PREFIX || url === OBSERVE_PREFIX || url === EVALUATING_PREFIX)
+			return { format: "module", shortCircuit: true, source: "" };
+		if (
+			StringMethods.startsWith(url, EVALUATING_PREFIX) ||
+			StringMethods.startsWith(url, EVALUATED_PREFIX) ||
+			StringMethods.startsWith(url, BEGUN_PREFIX) ||
+			StringMethods.startsWith(url, OBSERVE_PREFIX)
+		) {
+			const ticket = StringMethods.slice(url, EVALUATING_PREFIX.length);
+			if (StringMethods.startsWith(url, EVALUATING_PREFIX) && MapMethods.has(EVALUATION_TICKETS, ticket))
+				return { format: "module", shortCircuit: true, source: `void import(${JSON.stringify(BEGUN_PREFIX + ticket)});\n` };
+			// Another copy's, or one no hook answers: the module of no code.
+			try {
+				return nextLoad(url, context);
+			} catch {
+				return { format: "module", shortCircuit: true, source: "" };
+			}
+		}
 		// An instance's require() of a file no instance tags: the file's one module, from a stub that leaves Node's caches.
 		if (StringMethods.startsWith(url, SHARED_REQUIRE_PREFIX)) {
 			const target = StringMethods.slice(url, SHARED_REQUIRE_PREFIX.length);
@@ -5305,9 +5703,11 @@ const HOOKS = Objects.freeze({
 		if (ArrayMethods.includes(SINGLE_COPY_FILES, url) && !MapMethods.has(OWN_MODULES, url)) SetMethods.add(NODE_LOADED, url);
 		if (StringMethods.includes(url, MARKER)) return loadInstanceModule(url, context, nextLoad);
 		const result = nextLoad(url, context);
+		if (StringMethods.startsWith(url, "file:")) noteCommonJSEvaluation(url, result, context);
 		// A CommonJS file an instance's scope loads is recorded as it loads (#597). A `require()` of the file anywhere else
 		// is another module of the file (#691). A leaf's file an api file requires itself is a helper of that file's.
 		const kind = StringMethods.startsWith(url, "file:") ? scopeLoadKind(url) : null;
+		if (kind !== null) noteScopeLoad(url);
 		if (kind !== null && shouldRecordCommonJS(url, result))
 			return sealLoadedSource(url, result, kind === "helper", kind === "leaf" ? (ACTIVE?.seal ?? null) : null);
 		return result;
@@ -5976,6 +6376,7 @@ export function internals(consumer) {
 		noteLeafFiles,
 		noteModuleFile,
 		noteModuleRoot,
+		leafImportFailed,
 		packageImporters,
 		refuseLeafEdge,
 		registerOwnModule,

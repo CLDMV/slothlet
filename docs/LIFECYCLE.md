@@ -753,7 +753,7 @@ Map.prototype.get.call(api.cache.entries, "k"); // 1, as in eager mode
 
 ### Reloads
 
-`api.slothlet.api.reload()` first loads the nodes that hold changes queued at or below the reloaded module's mount path (or the reloaded path), so each change is made, or refused and reported, before the reload rebuilds the module. From then on it is a change made on a loaded node: in lazy mode a module reload builds fresh nodes, and changes made on the old ones, queued or not, do not carry over (eager mode keeps them). `api.slothlet.reload()` of the whole instance drops queued changes and refusals, as eager mode drops the changes made on the nodes it replaces.
+`api.slothlet.api.reload()` first loads the nodes that hold changes queued at or below the reloaded module's mount path (or the reloaded path), so each change is made, or refused and reported, before the reload rebuilds the module. From then on it is a change made on a loaded node: in lazy mode, as in eager mode, a reload keeps the nodes it rebuilds: a node held across the reload is the same node afterwards, and the changes made on it, queued or not, carry over (a node that changes kind, such as a folder that becomes callable, gets a new reference). `api.slothlet.reload()` of the whole instance drops queued changes and refusals, as eager mode drops the changes made on the nodes it replaces.
 
 ### What a stand-in reports before the node loads
 

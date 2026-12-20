@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:02:38-08:00 (1797663758)
+ *	@Last modified time: 2026-12-19T09:20:46-08:00 (1797700846)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,7 +86,9 @@ const {
 } = runtimeTraps(asyncRuntime, {
 	current: () => {
 		const ctx = safeGetContext();
-		return ctx?.self ? ctx : null;
+		// A file's own load, while the file is still being evaluated, has no `self` (#1696): its top level runs before its
+		// leaves exist, on a reload as on the first load.
+		return ctx?.self && ctx.moduleLoad?.evaluating !== true ? ctx : null;
 	},
 	store: safeGetContext,
 	loadingInstance: () => {

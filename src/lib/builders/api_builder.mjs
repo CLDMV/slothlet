@@ -4172,7 +4172,13 @@ export class ApiBuilder extends ComponentBase {
 							? (fn, args) =>
 									slothlet.contextManager.runInContext(slothlet.instanceID, fn, null, args, currentWrapper, true, false, ceiling)
 							: null;
-						permissionManager.registerPrincipal(name, definition, claimants, invoke);
+						permissionManager.registerPrincipal(
+							name,
+							definition,
+							claimants,
+							invoke,
+							currentWrapper?.____slothletInternal?.filePath ?? null
+						);
 
 						recordOperation(slothlet, {
 							type: "registerPrincipal",

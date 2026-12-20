@@ -199,6 +199,8 @@ export class ApiAssignment extends ComponentBase {
 	 * @param {string} [options.collisionMode="merge"] - Mode used by the mutateExisting/hot-reload path (Case 1) when syncing two existing wrappers
 	 * @param {string|null} [options.collisionModeOverride=null] - Per-call override (e.g. `api.add()`'s `forceOverwrite`) for the collision-detection branch (Case 2); takes precedence over `config.api.collision.mode[collisionContext]`
 	 * @param {string|null} [options.moduleID=null] - Module id to associate with this assignment, forwarded to `syncWrapper`
+	 * @param {Map<string, object>|null} [options.bringing=null] - Where a `merge-replace` add notes what it does at each member
+	 *   its module brings, forwarded to `syncWrapper`
 	 * @returns {Promise<boolean>} True if assignment succeeded, false if blocked by collision or other constraint
 	 *
 	 * @description
@@ -254,7 +256,9 @@ export class ApiAssignment extends ComponentBase {
 			// option) so a caller can override ONLY the config-derived collision-detection decision
 			// without also having to supply a `collisionMode` meant for the other branch (#365/#366).
 			collisionModeOverride = null,
-			moduleID = null
+			moduleID = null,
+			// Where a `merge-replace` add notes what it does at each member its module brings, carried to `syncWrapper`.
+			bringing = null
 		} = options;
 
 		// Get existing value
@@ -268,7 +272,7 @@ export class ApiAssignment extends ComponentBase {
 				// success) before the actual materialization/merge work has completed, and a
 				// rejection inside syncWrapper becomes an unhandled promise rejection instead of
 				// propagating to the caller.
-				await syncWrapper(existing, value, config, collisionMode, moduleID);
+				await syncWrapper(existing, value, config, collisionMode, moduleID, false, bringing);
 				return true;
 			}
 			// If not mutating, fall through to collision detection

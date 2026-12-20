@@ -156,9 +156,18 @@ describe.each(lazyConfigs)("a reload keeps what a stand-in wrote > $name", ({ mo
 		await loadUnwarmed();
 		api.data.list.push(3);
 		delete api.data.list[2];
-		await api.slothlet.api.reload("other");
+		await api.slothlet.api.reload(".");
 		await loaded();
 		expect([...api.data.list]).toEqual([1, 2]);
+	});
+
+	it("a deletion made after a call through a stand-in is kept by a reload of another path, which leaves the node as it is", async () => {
+		await loadUnwarmed();
+		api.data.list.push(3);
+		delete api.data.list[2];
+		await api.slothlet.api.reload("other");
+		await loaded();
+		expect([...api.data.list]).toEqual([1, 2, undefined]);
 	});
 
 	it("a definition made after a call through the same stand-in lands after the call", async () => {

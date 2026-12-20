@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
+ *	@Last modified time: 2026-12-19T18:10:02-08:00 (1797732602)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,6 +37,7 @@ import {
 	SetMethods,
 	String,
 	concatLists,
+	WeakMap,
 	WeakSet,
 	WeakSetMethods,
 	WeakMapMethods,
@@ -69,6 +70,7 @@ let trustedRootOwn,
 	RUNTIME_SELVES,
 	SELF_FRAMEWORK_ROOTS,
 	frameDefiner,
+	readAtLoadingTopLevel,
 	makerInstanceID,
 	readOnBehalf,
 	CROSSINGS,
@@ -293,6 +295,15 @@ function assertFrameworkRootChange(slothlet, prop) {
 const OWN_TARGETS = new WeakSet();
 
 /**
+ * How each runtime's shared `self` forms read the running call's context: what {@link selfReadAsDefiner} hands a trap's
+ * `use` is the `self` of the runtime the definer's instance runs, and the context it set up is read through that
+ * runtime's stores, not through those of the runtime whose `self` was touched (#1762).
+ * @type {WeakMap<object, Function>}
+ * @private
+ */
+const RUNTIME_READERS = new WeakMap();
+
+/**
  * Build a runtime's `self` (both forms) and `context`, and register them for reads made while no call runs (#726).
  * @param {object} contextManager - The runtime's context manager.
  * @param {RuntimeAccess} runtime - How the runtime reads its stores.
@@ -303,7 +314,21 @@ const OWN_TARGETS = new WeakSet();
  * const { objectSelf, callableSelf, context } = runtimeTraps(asyncRuntime, access);
  */
 function runtimeTraps(contextManager, runtime) {
-	const { current, store, loadingInstance, refuseUnknown, hostFlow, access, bindKey, bind } = runtime;
+	const { current: runningContext, store, loadingInstance, refuseUnknown, hostFlow, access, bindKey, bind } = runtime;
+	// A file's own top level, while the file loads, has no `self` whatever store its flow holds (#1696): code it queued
+	// (a microtask) and code it handed a leaf to run (a closure, which runs as the code that made it, #717) are its own
+	// code too, so the store a leaf call it made left behind, or the node an earlier load left at its path, never gives
+	// them one. The innermost code running tells it, as frame placement tells a definer from the leaf it handed code to:
+	// a leaf's own code keeps its `self`.
+	const current = (resolved) => (readAtLoadingTopLevel() ? null : runningContext(resolved));
+
+	/**
+	 * The api root a `self` handed to a trap's `use` stands for now: read through the runtime that `self` belongs to,
+	 * which is the definer's (see {@link RUNTIME_READERS}).
+	 * @param {object} self - The `self` handed to `use`.
+	 * @returns {*} The root, or nothing.
+	 */
+	const rootOf = (self) => (WeakMapMethods.get(RUNTIME_READERS, self) ?? current)(null)?.self;
 
 	/**
 	 * What `self` hands out for a member read off the api root.
@@ -328,11 +353,16 @@ function runtimeTraps(contextManager, runtime) {
 	 * @param {function(object): *|null} [use] - What to do with `self` as the module; null reads `prop` of it.
 	 * @param {boolean} [outsideAnyFlow=true] - Whether code running with no context at all is taken as its definer too (a read is;
 	 *   a change with no context keeps being refused as it was).
-	 * @returns {{ctx: object|null, resolved: object, read: {value: *}|null}} The context, and what `use` gave as the module.
+	 * @returns {{ctx: object|null, resolved: object, read: {value: *}|null, atTopLevel?: boolean}} The context, what `use` gave as
+	 *   the module, and whether the code touching `self` is a loading file's own top level.
 	 */
 	const asDefiner = (prop, use = null, outsideAnyFlow = true) => {
 		const resolved = {};
-		const ctx = current(resolved);
+		// What {@link current} answers, with the top-level read kept: a file's own top level is no definer of anything, and
+		// is given no `self` to read or change as one (#1696).
+		const atTopLevel = readAtLoadingTopLevel();
+		const ctx = atTopLevel ? null : runningContext(resolved);
+		if (atTopLevel) return { ctx, resolved, read: null, atTopLevel };
 		// Code a module handed out, run while no call runs, reads `self` as its definer, told by its frames (#726).
 		// Code a file started while it loaded has a store of its own: without a module to run as, it has no `self`.
 		// Another instance's code running in that flow (a function an instance built by the loading file handed
@@ -412,7 +442,10 @@ function runtimeTraps(contextManager, runtime) {
 		get(_, prop) {
 			// The binder an instance's file is given its own `self` through (#803), answered whoever reads it.
 			if (prop === bindKey) return bind;
-			const { ctx, resolved, read } = asDefiner(prop);
+			const { ctx, resolved, read, atTopLevel } = asDefiner(prop);
+			// A file's own top level, while the file loads, runs before its leaves exist: it has no `self`, on a reload as on
+			// the first load (#1696). Setup that needs the api belongs in a lifecycle routine.
+			if (atTopLevel) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			if (read) return read.value;
 			if (!ctx) {
 				refuseUnknown(prop);
@@ -426,7 +459,7 @@ function runtimeTraps(contextManager, runtime) {
 		},
 		ownKeys(target) {
 			// Read as its definer, the keys are made of the definer's own `self` the same way: `target` is this trap's.
-			const { ctx, read } = asDefiner("", () => ownKeysOf(current(null)?.self, target));
+			const { ctx, read } = asDefiner("", (self) => ownKeysOf(rootOf(self), target));
 			if (read) return read.value;
 			return ownKeysOf(ctx?.self, target);
 		},
@@ -437,7 +470,7 @@ function runtimeTraps(contextManager, runtime) {
 			return prop in ctx.self;
 		},
 		getOwnPropertyDescriptor(target, prop) {
-			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop));
+			const { ctx, read } = asDefiner(prop, (self) => describeOwn(rootOf(self), target, prop));
 			if (read) return read.value;
 			return describeOwn(ctx?.self, target, prop);
 		},
@@ -541,8 +574,11 @@ function runtimeTraps(contextManager, runtime) {
 	 */
 	const selfUse = (use) => {
 		const resolved = {};
-		const ctx = current(resolved);
+		// What {@link current} answers, with the top-level read kept for the refusal below.
+		const atTopLevel = readAtLoadingTopLevel();
+		const ctx = atTopLevel ? null : runningContext(resolved);
 		if (!ctx) {
+			if (atTopLevel) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			const read = selfReadAsDefiner(objectSelf, "", loadingInstance(), null, use);
 			if (read) return read.value;
 			refuseUnknown("");
@@ -654,6 +690,8 @@ function runtimeTraps(contextManager, runtime) {
 
 	// A read of `self` made while no call runs, through any runtime's `self`, reads through the `self` of the runtime the
 	// definer's instance runs (#726); a read of `context` likewise.
+	WeakMapMethods.set(RUNTIME_READERS, objectSelf, current);
+	WeakMapMethods.set(RUNTIME_READERS, callableSelf, current);
 	MapMethods.set(RUNTIME_SELVES, contextManager, objectSelf);
 	MapMethods.set(RUNTIME_CALLABLE_SELVES, contextManager, callableSelf);
 	MapMethods.set(RUNTIME_CONTEXTS, contextManager, context);
@@ -690,6 +728,7 @@ export function RuntimeBridgeLayer(Base) {
 					RUNTIME_SELVES = methods.views.RUNTIME_SELVES;
 					SELF_FRAMEWORK_ROOTS = methods.views.SELF_FRAMEWORK_ROOTS;
 					frameDefiner = methods.uw.frameDefiner;
+					readAtLoadingTopLevel = methods.uw.runtime_readAtLoadingTopLevel;
 					makerInstanceID = methods.nodes.makerInstanceID;
 					readOnBehalf = methods.read.onBehalf;
 					CROSSINGS = methods.membrane.CROSSINGS;
