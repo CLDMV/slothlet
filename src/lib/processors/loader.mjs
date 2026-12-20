@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:20:45-08:00 (1797700845)
+ *	@Last modified time: 2026-12-19T20:21:17-08:00 (1797740477)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -77,6 +77,7 @@ import {
 	splitText,
 	String,
 	StringMethods,
+	Symbol,
 	URL,
 	URLMethods,
 	URLSearchParamsMethods
@@ -97,23 +98,46 @@ const {
 const { createModuleLoad } = framePlacementInternals("lib/processors/loader");
 
 /**
- * The flow each file load runs in (see {@link Loader#loadModule}): a storage of the loader's own, apart from every
- * context slothlet keeps, whose value in a flow is the load that flow belongs to. The file's top level and every
- * continuation of it carry the load; code of the host's running in a flow of its own carries none. Null where the
- * platform has no `AsyncLocalStorage` (a browser), and its `run` and `getStore` as slothlet loaded them.
+ * The mark each file load's flow carries on the live runtime (see {@link Loader#loadModule}): the live context manager
+ * carries it with the load's flow as it carries slothlet's other marks.
+ * @type {symbol}
+ * @private
+ */
+const LOAD_FLOW_MARK = Symbol("slothlet.loadFlow");
+
+/**
+ * The flow each file load of an async-runtime instance runs in (see {@link Loader#loadModule}): a storage of the
+ * loader's own, apart from every context slothlet keeps, whose value in a flow is the load that flow belongs to. The
+ * file's top level and every continuation of it carry the load; code of the host's running in a flow of its own carries
+ * none. Made by the first such load (see {@link asyncLoadFlows}), so a process whose instances all run on the live
+ * runtime makes none. Null until then, and where the platform has no `AsyncLocalStorage` (a browser); its `run` and
+ * `getStore` as slothlet loaded them.
  * @type {{storage: object, run: Function, getStore: Function}|null}
  * @private
  */
-const LOAD_FLOWS =
-	typeof AsyncLocalStorage === "function" &&
-	typeof AsyncLocalStorage.prototype?.run === "function" &&
-	typeof AsyncLocalStorage.prototype?.getStore === "function"
-		? Objects.freeze({
-				storage: new AsyncLocalStorage(),
-				run: AsyncLocalStorage.prototype.run,
-				getStore: AsyncLocalStorage.prototype.getStore
-			})
-		: null;
+let LOAD_FLOWS = null;
+
+/**
+ * The flows file loads of async-runtime instances run in (see {@link LOAD_FLOWS}), made on first use.
+ * @returns {{storage: object, run: Function, getStore: Function}|null} The flows, or null where the platform has no
+ *   `AsyncLocalStorage`.
+ * @private
+ */
+function asyncLoadFlows() {
+	if (
+		LOAD_FLOWS === null &&
+		typeof AsyncLocalStorage === "function" &&
+		typeof AsyncLocalStorage.prototype?.run === "function" &&
+		typeof AsyncLocalStorage.prototype?.getStore === "function"
+	) {
+		LOAD_FLOWS = Objects.freeze({
+			storage: new AsyncLocalStorage(),
+			run: AsyncLocalStorage.prototype.run,
+			getStore: AsyncLocalStorage.prototype.getStore
+		});
+	}
+	return LOAD_FLOWS;
+}
 /**
  * Whether a file or folder name is hidden from the api scan by default: it starts with `.` or `__`
  * (docs/MODULE-STRUCTURE.md). This is the rule for entries on disk or in a manifest; it does not apply
@@ -635,8 +659,17 @@ export class Loader extends ComponentBase {
 		SetMethods.add(this.#loadingFiles, entry);
 		try {
 			const load = () => this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
-			// The load runs in a flow of its own (see LOAD_FLOWS), which changes nothing the file's code sees.
-			return await (LOAD_FLOWS === null ? load() : Reflect.apply(LOAD_FLOWS.run, LOAD_FLOWS.storage, [entry, load]));
+			// The load runs in a flow of its own, which changes nothing the file's code sees: on the live runtime a flow
+			// the live context manager carries the load's mark in, on the async runtime one of LOAD_FLOWS.
+			const live = this.#liveFlows();
+			if (live !== null) {
+				const ownerID = this.slothlet.instanceID;
+				// An instance the manager holds no flow of yet runs the load bare (see LiveContextManager#runMarked).
+				entry.flowless = live.runParent(ownerID) === undefined;
+				return await live.runMarked(ownerID, LOAD_FLOW_MARK, entry, load);
+			}
+			const flows = asyncLoadFlows();
+			return await (flows === null ? load() : Reflect.apply(flows.run, flows.storage, [entry, load]));
 		} finally {
 			SetMethods.delete(this.#loadingFiles, entry);
 		}
@@ -645,8 +678,9 @@ export class Loader extends ComponentBase {
 	/**
 	 * The files this loader is loading now (see {@link Loader#loadModule}), each with the reload stamp its URL carries
 	 * (`stamp`, null for a URL with none) and the URL it imports (`url`, absent until the load names it, just before its top
-	 * level runs), and for a CommonJS load the seal of its script (`seal`).
-	 * @type {Set<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url?: string, seal?: ({stamp: string}|null)}>}
+	 * level runs), for a CommonJS load the seal of its script (`seal`), and on the live runtime whether it runs bare
+	 * (`flowless`, see {@link Loader#inLoadFlow}).
+	 * @type {Set<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url?: string, seal?: ({stamp: string}|null), flowless?: boolean}>}
 	 * @private
 	 */
 	#loadingFiles = new Set();
@@ -721,9 +755,30 @@ export class Loader extends ComponentBase {
 	 * loader.inLoadFlow(); // false outside any load
 	 */
 	inLoadFlow() {
+		const live = this.#liveFlows();
+		if (live !== null) {
+			const load = live.markOf(this.slothlet.instanceID, LOAD_FLOW_MARK);
+			if (load !== undefined && SetMethods.has(this.#loadingFiles, load)) return true;
+			// A load that runs bare (see loadModule) leaves the flows of its code untold.
+			for (const entry of setValues(this.#loadingFiles)) if (entry.flowless === true) return null;
+			return false;
+		}
 		if (LOAD_FLOWS === null) return null;
 		const load = Reflect.apply(LOAD_FLOWS.getStore, LOAD_FLOWS.storage, []);
 		return load !== undefined && SetMethods.has(this.#loadingFiles, load);
+	}
+
+	/**
+	 * The live context manager when this loader's instance runs on the live runtime, which carries a load's mark with its
+	 * flow (see {@link LOAD_FLOW_MARK}); null on the async runtime.
+	 * @returns {object|null} The manager, or null.
+	 * @private
+	 */
+	#liveFlows() {
+		const manager = this.slothlet?.contextManager;
+		return manager !== null && manager !== undefined && typeof manager.runMarked === "function" && typeof manager.markOf === "function"
+			? manager
+			: null;
 	}
 
 	/**
