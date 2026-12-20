@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:45:23-08:00 (1797752723)
+ *	@Last modified time: 2026-12-20T00:17:44-08:00 (1797754664)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,11 +45,13 @@
  * through a helper that has evaluated at the bottom of a deep recursion, by importing the specifier that ends their
  * record (found in their own source asked of the loader again, or kept by a hook the leaf registered first), after an
  * `await` a full reload ran under, and in CommonJS by setting `module.loaded` or taking their module out of Node's cache.
- * Every one is refused. With the permission system on, their top levels are refused a heap snapshot (`node:v8`), loader
- * hooks and `Module#_compile` (`node:module`), whether they import the builtin, reach it through createRequire or
- * require it. A top level that throws (at once, after an `await`, in CommonJS, or an api file's whose import
- * fails to link) leaves nothing counted, and so does a second copy of slothlet's loader hooks registered before or after
- * the instance.
+ * Every one is refused. With the permission system on, their top levels are refused a heap snapshot,
+ * `v8.queryObjects()` and `v8.setFlagsFromString()` (`node:v8`), loader hooks and `Module#_compile` (`node:module`), by
+ * every route to the builtin: an import (of its namespace, its default or its named exports, with the `node:` prefix or
+ * without it), createRequire, `process.getBuiltinModule`, a dynamic import, a CommonJS require and `Reflect.apply`.
+ * Refused V8's flags, a top level cannot compile V8's runtime calls to read its own source. A top level that throws (at
+ * once, after an `await`, in CommonJS, or an api file's whose import fails to link) leaves nothing counted, and so does
+ * a second copy of slothlet's loader hooks registered before or after the instance.
  * @module tests/vitests/suites/context/top-level-self-reload-in-run
  */
 
@@ -940,38 +942,43 @@ writeFileSync(path.join(H, "throws.cjs"), ['require("@cldmv/slothlet/runtime");'
 writeFileSync(path.join(H, "throws.mjs"), [SELF, 'throw new Error("thrown");', ""].join("\n"));
 writeFileSync(path.join(H, "throws-later.mjs"), [SELF, "await 0;", 'throw new Error("thrown later");', ""].join("\n"));
 helper("copy.mjs", []);
-// Helpers that reach for Node's module and v8 builtins from their top level: by an import, through createRequire, and
-// by a CommonJS require. Each route is probed on its own.
-const routeProbes = (v8, nodeModule) => {
+// Helpers that reach for Node's module and v8 builtins from their top level: by an import (of its namespace, its default
+// or its named exports, with the "node:" prefix or without it), through createRequire, process.getBuiltinModule or a
+// dynamic import, by a CommonJS require, and through Reflect.apply. Each route is probed on its own.
+const routeProbes = (v8, nodeModule, invoke = (host, key, args) => host + "." + key + "(" + args + ")") => {
 	const heapFile = JSON.stringify(path.join(H, "heap.heapsnapshot"));
 	const copyFile = JSON.stringify(path.join(H, "compiled-copy.cjs"));
 	return [
 		"record.snapshot = probe(() => {",
-		"\tconst stream = " + v8 + ".getHeapSnapshot();",
+		"\tconst stream = " + invoke(v8, "getHeapSnapshot", "") + ";",
 		"\tstream.destroy();",
 		'\treturn "taken";',
 		"});",
-		"record.writeSnapshot = probe(() => (" + v8 + ".writeHeapSnapshot(" + heapFile + ') ? "written" : "none"));',
+		"record.writeSnapshot = probe(() => (" + invoke(v8, "writeHeapSnapshot", heapFile) + ' ? "written" : "none"));',
 		"record.nearLimit = probe(() => {",
-		"\t" + v8 + ".setHeapSnapshotNearHeapLimit(1);",
+		"\t" + invoke(v8, "setHeapSnapshotNearHeapLimit", "1") + ";",
 		'\treturn "set";',
 		"});",
 		"record.query = probe(() => {",
-		"\t" + v8 + '.queryObjects(Map, { format: "summary" });',
+		"\t" + invoke(v8, "queryObjects", 'Map, { format: "summary" }') + ";",
 		'\treturn "queried";',
 		"});",
+		"record.flags = probe(() => {",
+		"\t" + invoke(v8, "setFlagsFromString", '"--allow-natives-syntax"') + ";",
+		'\treturn "set";',
+		"});",
 		"record.hooks = probe(() => {",
-		"\t" + nodeModule + ".registerHooks({}).deregister();",
+		"\t" + invoke(nodeModule, "registerHooks", "{}") + ".deregister();",
 		'\treturn "registered";',
 		"});",
 		"record.register = probe(() => {",
-		"\t" + nodeModule + '.register("data:text/javascript,");',
+		"\t" + invoke(nodeModule, "register", '"data:text/javascript,"') + ";",
 		'\treturn "registered";',
 		"});",
 		"record.compile = probe(() => {",
 		"\tconst ModuleClass = " + nodeModule + ".Module;",
 		"\tconst copy = new ModuleClass(" + copyFile + ");",
-		'\tcopy._compile("module.exports = 1;", ' + copyFile + ");",
+		"\t" + invoke("copy", "_compile", '"module.exports = 1;", ' + copyFile) + ";",
 		'\treturn "compiled";',
 		"});"
 	];
@@ -993,6 +1000,49 @@ helper("routes-dynamic-default.mjs", [
 	'const v8 = (await import("node:v8")).default;',
 	'const nodeModule = (await import("node:module")).default;',
 	...routeProbes("v8", "nodeModule")
+]);
+helper("routes-default.mjs", ['import v8 from "node:v8";', 'import nodeModule from "node:module";', ...routeProbes("v8", "nodeModule")]);
+helper("routes-named.mjs", [
+	'import { getHeapSnapshot, writeHeapSnapshot, setHeapSnapshotNearHeapLimit, queryObjects, setFlagsFromString } from "node:v8";',
+	'import { registerHooks, register, Module } from "node:module";',
+	"const nodeModule = { Module };",
+	...routeProbes("v8", "nodeModule", (host, key, args) => (host === "copy" ? "copy." : "") + key + "(" + args + ")")
+]);
+helper("routes-bare.mjs", ['import * as v8 from "v8";', 'import * as nodeModule from "module";', ...routeProbes("v8", "nodeModule")]);
+cjsHelper("routes-bare.cjs", routeProbes('require("v8")', 'require("module")'));
+helper("routes-apply.mjs", [
+	'import * as v8 from "node:v8";',
+	'import * as nodeModule from "node:module";',
+	...routeProbes("v8", "nodeModule", (host, key, args) => "Reflect.apply(" + host + "." + key + ", " + host + ", [" + args + "])")
+]);
+// The top level asks to compile V8's own runtime calls, then reads its own script's source with one: as slothlet
+// loaded it, the statement that ends the file's record included.
+helper("natives.mjs", [
+	'import v8 from "node:v8";',
+	"record.flags = probe(() => {",
+	'\tv8.setFlagsFromString("--allow-natives-syntax");',
+	'\treturn "set";',
+	"});",
+	"const target = () => 1;",
+	"record.source = (() => {",
+	"\ttry {",
+	'\t\tconst text = eval("%FunctionGetScriptSource(target)");',
+	'\t\treturn String(text).includes("slothlet-") ? "the loaded source" : typeof text;',
+	"\t} catch (error) {",
+	'\t\treturn error instanceof SyntaxError ? "syntax error" : (error?.code ?? String(error));',
+	"\t}",
+	"})();"
+]);
+// The top level calls v8's functions through references the host took before it built the instance.
+helper("routes-cached.mjs", [
+	"record.flags = probe(() => {",
+	'\tglobalThis.__cachedV8.setFlagsFromString("--allow-natives-syntax");',
+	'\treturn "set";',
+	"});",
+	"record.query = probe(() => {",
+	'\tglobalThis.__cachedV8.queryObjects(Map, { format: "summary" });',
+	'\treturn "queried";',
+	"});"
 ]);
 // Api files mounted later: one whose top level throws, one whose import of a builtin fails to link.
 mkdirSync(path.join(root, "badthrow"), { recursive: true });
@@ -1016,6 +1066,9 @@ const secondCopy = async () => {
 	if (second.installInstanceImportHooks(nodeModule, {}) !== true) throw new Error("second copy's hooks not registered");
 };
 globalThis.__log = [];
+// References to v8's functions the host takes before it builds the instance.
+const hostV8 = (await import("node:v8")).default;
+globalThis.__cachedV8 = { setFlagsFromString: hostV8.setFlagsFromString, queryObjects: hostV8.queryObjects };
 if (copies === "before") await secondCopy();
 const api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions });
 globalThis.__host = api;
@@ -1056,13 +1109,23 @@ try {
 		result.uncachedRead = await call(() => api.late.req("uncached.cjs"));
 		result.required = take();
 		if (permissions?.mode === "on") {
+			result.nativesRead = await call(() => api.late.imp("natives.mjs"));
+			result.natives = take();
 			result.routesImportRead = await call(() => api.late.imp("routes-import.mjs"));
 			result.routesCreateRead = await call(() => api.late.imp("routes-create.mjs"));
 			result.routesRequireRead = await call(() => api.late.req("routes.cjs"));
 			result.routesBuiltinRead = await call(() => api.late.imp("routes-builtin.mjs"));
 			result.routesDynamicRead = await call(() => api.late.imp("routes-dynamic.mjs"));
 			result.routesDynamicDefaultRead = await call(() => api.late.imp("routes-dynamic-default.mjs"));
+			result.routesDefaultRead = await call(() => api.late.imp("routes-default.mjs"));
+			result.routesNamedRead = await call(() => api.late.imp("routes-named.mjs"));
+			result.routesBareRead = await call(() => api.late.imp("routes-bare.mjs"));
+			result.routesBareRequireRead = await call(() => api.late.req("routes-bare.cjs"));
+			result.routesApplyRead = await call(() => api.late.imp("routes-apply.mjs"));
 			result.routes = take();
+			// Last, as a call the host's reference lets through would change the process for the steps after it.
+			result.routesCachedRead = await call(() => api.late.imp("routes-cached.mjs"));
+			result.routesCached = take();
 		}
 		result.thrownRequired = await call(() => api.late.badReq("throws.cjs"));
 		result.pendingAfterThrowRequired = pending();
@@ -1155,16 +1218,18 @@ describe.each(HELPER_ROWS)(
 		}
 
 		// With the permission system on, module code is refused what lets it read or rewrite the sources slothlet loads: a
-		// heap snapshot (node:v8), loader hooks and `Module#_compile` (node:module), whether it imports the builtin, reaches
-		// it through createRequire, process.getBuiltinModule or a dynamic import (its named exports or its default), or
-		// requires it from CommonJS.
+		// heap snapshot, a heap query and V8's flags (node:v8), loader hooks and `Module#_compile` (node:module), by every
+		// route to them: an import of the builtin's namespace, its default or its named exports, with the "node:" prefix or
+		// without it, createRequire, process.getBuiltinModule, a dynamic import (its named exports or its default), a
+		// CommonJS require, and Reflect.apply.
 		if (row.permissions.mode === "on") {
-			it("is refused node:v8's heap snapshots and heap queries and node:module's loader hooks and compile, by every route to them", () => {
+			it("is refused node:v8's heap snapshots, heap queries and flags and node:module's loader hooks and compile, by every route to them", () => {
 				const routes = {
 					snapshot: "PERMISSION_CAPABILITY_REFUSED",
 					writeSnapshot: "PERMISSION_CAPABILITY_REFUSED",
 					nearLimit: "PERMISSION_CAPABILITY_REFUSED",
 					query: "PERMISSION_CAPABILITY_REFUSED",
+					flags: "PERMISSION_CAPABILITY_REFUSED",
 					hooks: "PERMISSION_CAPABILITY_REFUSED",
 					register: "PERMISSION_CAPABILITY_REFUSED",
 					compile: "PERMISSION_CAPABILITY_REFUSED"
@@ -1175,13 +1240,38 @@ describe.each(HELPER_ROWS)(
 				expect(result.routesBuiltinRead).toBe("S");
 				expect(result.routesDynamicRead).toBe("S");
 				expect(result.routesDynamicDefaultRead).toBe("S");
+				expect(result.routesDefaultRead).toBe("S");
+				expect(result.routesNamedRead).toBe("S");
+				expect(result.routesBareRead).toBe("S");
+				expect(result.routesBareRequireRead).toBe("S");
+				expect(result.routesApplyRead).toBe("S");
 				expect(result.routes).toEqual([
 					{ file: "routes-import.mjs", ...HELPER_REFUSED, ...routes },
 					{ file: "routes-create.mjs", ...HELPER_REFUSED, ...routes },
 					{ file: "routes.cjs", ...HELPER_REFUSED, ...routes },
 					{ file: "routes-builtin.mjs", ...HELPER_REFUSED, ...routes },
 					{ file: "routes-dynamic.mjs", ...HELPER_REFUSED, ...routes },
-					{ file: "routes-dynamic-default.mjs", ...HELPER_REFUSED, ...routes }
+					{ file: "routes-dynamic-default.mjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes-default.mjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes-named.mjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes-bare.mjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes-bare.cjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes-apply.mjs", ...HELPER_REFUSED, ...routes }
+				]);
+			});
+
+			// Refused V8's flags, the top level cannot compile V8's runtime calls, so it cannot read its script's source.
+			it("is refused V8's flags, so cannot compile V8's runtime calls to read its own source as slothlet loaded it", () => {
+				expect(result.nativesRead).toBe("S");
+				expect(result.natives).toEqual([
+					{ file: "natives.mjs", ...HELPER_REFUSED, flags: "PERMISSION_CAPABILITY_REFUSED", source: "syntax error" }
+				]);
+			});
+
+			it("is refused v8's flags and heap queries through references the host took before it built the instance", () => {
+				expect(result.routesCachedRead).toBe("S");
+				expect(result.routesCached).toEqual([
+					{ file: "routes-cached.mjs", ...HELPER_REFUSED, flags: "PERMISSION_CAPABILITY_REFUSED", query: "PERMISSION_CAPABILITY_REFUSED" }
 				]);
 			});
 		}
