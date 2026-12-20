@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:54:19-08:00 (1797746059)
+ *	@Last modified time: 2026-12-19T22:33:08-08:00 (1797748388)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -586,6 +586,26 @@ function forgetReplacedRootWriters(api, replaced, since) {
 		listPush(dropped, [key, record.module, record.module !== null && SetMethods.has(record.entries, record.module)]);
 	}
 	return dropped;
+}
+
+/**
+ * Take back the ownership entry a runtime write at a member of an api root added for its module, once an add placed the
+ * member after the write (see {@link ROOT_WRITERS}): the add's members stand in the node the write stored, or in its
+ * place, so the write is no longer what the member holds, as a reload that puts its module's members into that node
+ * takes the write away (see {@link forgetReplacedRootWriters}). The record of who wrote the member stays: a delete reads
+ * it against the latest add that placed the key, and announces nothing for a write that add came after.
+ * @param {object|Function} api - The api object.
+ * @param {string} key - The member's key.
+ * @param {string} kept - The add's module, whose own entry at the key stays.
+ * @returns {string|null} The module whose runtime-added entry is taken back, or null for none.
+ * @internal
+ */
+function takeAddedRootWriterEntry(api, key, kept) {
+	const record = MapMethods.get(WeakMapMethods.get(ROOT_WRITERS, api) ?? EMPTY_WRITERS, key);
+	if (record === undefined || record.module === null || record.module === kept || !SetMethods.has(record.entries, record.module))
+		return null;
+	SetMethods.delete(record.entries, record.module);
+	return record.module;
 }
 
 /**
@@ -2092,7 +2112,8 @@ export function RootLayer(Base) {
 					rootWrittenNode,
 					readNodeMembers,
 					changedNodeMembers,
-					forgetRootWritersOf
+					forgetRootWritersOf,
+					takeAddedRootWriterEntry
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;

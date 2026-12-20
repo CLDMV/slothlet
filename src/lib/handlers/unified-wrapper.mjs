@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:54:19-08:00 (1797746059)
+ *	@Last modified time: 2026-12-19T22:33:08-08:00 (1797748388)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1122,6 +1122,16 @@ function keepTreeWrites(root, writes) {
  */
 function forgetReplacedRootWriters(api, keys, since) {
 	return M.root.forgetReplacedRootWriters(api, keys, since);
+}
+
+/**
+ * Forwards to the Root layer's `takeAddedRootWriterEntry`: this file hands it out (see {@link internals}) before the
+ * chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function takeAddedRootWriterEntry(api, key, kept) {
+	return M.root.takeAddedRootWriterEntry(api, key, kept);
 }
 
 /**
@@ -2343,6 +2353,7 @@ export function internals(consumer) {
 				readNodeMembers,
 				changedNodeMembers,
 				forgetRootWritersOf,
+				takeAddedRootWriterEntry,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:54:18-08:00 (1797746058)
+ *	@Last modified time: 2026-12-19T22:33:08-08:00 (1797748388)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5364,6 +5364,7 @@ export class ApiManager extends ComponentBase {
 					[ADD_PLACED_KEYS]: placedKeys
 				};
 				listPush(history.addHistory, recordedAdd);
+				this.#takeWritesUnderAdd(recordedAdd, moduleID);
 
 				// Track in operation history for reload replay
 				// Use normalizedPath (not effectivePath) so replay can re-apply versionConfig correctly;
@@ -6873,6 +6874,28 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Take back the ownership entries runtime writes added at the api root's members an add placed (#1717): a module that
+	 * wrote over a member before the add put its members there holds the entry its write added no longer, as a reload that
+	 * puts its module's members into the node a write stored drops it (see {@link ApiManager#forgetReplacedWriters}). The
+	 * entry of a module that holds the member by its own load or mount stays.
+	 * @param {object} recordedAdd - The add's history record.
+	 * @param {string} moduleID - The add's module.
+	 * @returns {void}
+	 * @private
+	 */
+	#takeWritesUnderAdd(recordedAdd, moduleID) {
+		const ownership = this.slothlet.handlers.ownership;
+		const placedKeys = recordedAdd[ADD_PLACED_KEYS];
+		const keys = setFrom(placedKeys);
+		const head = splitText(String(recordedAdd.apiPath), ".")[0];
+		if (head !== "") SetMethods.add(keys, head);
+		for (let index = 0, list = setToArray(keys); index < list.length; index++) {
+			const module = unifiedWrapperOwn.takeAddedRootWriterEntry(this.slothlet.api, list[index], moduleID);
+			if (module !== null) ownership?.removePath(list[index], module);
+		}
+	}
+
+	/**
 	 * Reload by moduleID - rebuild cache and restore all paths
 	 * @param {string} moduleID - Module identifier
 	 * @param {Object} [options] - Reload options
@@ -7850,7 +7873,8 @@ export class ApiManager extends ComponentBase {
 	 * @param {{node: object|Function, restored: Set<string>}|null} [scope.watch=null] - The node, as the api root holds it,
 	 *   whose own members this level's application is watched for (the node a runtime write stored at a root member), and
 	 *   the members the caller puts back as they were afterwards (its custom properties), which are not counted.
-	 * @returns {Promise<boolean>} Whether this level's application changed the watched node's own members.
+	 * @returns {Promise<boolean>} Whether this level's application changed the watched node's own members, or those of a
+	 *   node below it a shared subfolder's rebuild put members into.
 	 * @private
 	 */
 	async _applyScopedImpl(
@@ -7932,9 +7956,10 @@ export class ApiManager extends ComponentBase {
 			wrapper.____slothletInternal.impl = previousImpl;
 			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
 		}
-		const wrote = watched !== null && unifiedWrapperOwn.changedNodeMembers(watched);
+		let wrote = watched !== null && unifiedWrapperOwn.changedNodeMembers(watched);
 
-		// Rebuild each subfolder both sides contribute to, one level down.
+		// Rebuild each subfolder both sides contribute to, one level down. Below a watched node each one is watched in
+		// turn: a build that puts its module's members into a node the watched one holds writes into the watched node.
 		for (const ofEntry of mapEntries(split?.shared)) {
 			const key = ofEntry[0],
 				descriptor = ofEntry[1];
@@ -7945,13 +7970,15 @@ export class ApiManager extends ComponentBase {
 			const originalCollisionMode = child.____slothletInternal.state.collisionMode;
 			child.____slothletInternal.state.collisionMode = "replace";
 			try {
-				await this._applyScopedImpl(child, `${apiPath}.${key}`, freshChild, moduleID, {
+				const wroteBelow = await this._applyScopedImpl(child, `${apiPath}.${key}`, freshChild, moduleID, {
 					forceReplace: true,
 					reloadGroup,
 					previousApi: previousChild,
 					ownershipBefore,
-					placement
+					placement,
+					watch: watched === null ? null : { node: descriptor.value, restored: setFrom(Objects.keys(customProps)) }
 				});
+				wrote = wrote || wroteBelow;
 			} finally {
 				child.____slothletInternal.state.collisionMode = originalCollisionMode;
 			}
