@@ -145,7 +145,7 @@ Selects the context-propagation runtime.
 - **`"async"`** - Uses AsyncLocalStorage (Node.js built-in). Recommended for all production use.
 - **`"live"`** - Experimental live bindings mode. Has known limitations; do not use in production.
 
-The live runtime creates no `AsyncLocalStorage`: slothlet makes its store when the first instance on the async runtime is created. Where Node runs with `--no-async-context-frame`, a store that has run switches async hooks on for the whole process, so a process whose instances all use the live runtime leaves async hooks off.
+The live runtime creates no `AsyncLocalStorage`: slothlet makes its store when the first instance on the async runtime is created. Where Node runs with `--no-async-context-frame`, a store that has run switches async hooks on for the whole process, so a process whose instances all use the live runtime leaves async hooks off, except in Node without `v8.promiseHooks.createHook`, where each file load runs in an `AsyncLocalStorage` of the loader's (which under `--no-async-context-frame` turns async hooks on for the process).
 
 Aliases, matched case-insensitively:
 
