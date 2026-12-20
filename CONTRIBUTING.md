@@ -63,6 +63,12 @@ These documents ensure that changes to API generation logic maintain consistency
 - Ensure TypeScript declaration types are accurate when modifying public APIs — and note that JSDoc `@param`/`@returns` types must parse under **both** tsc and jsdoc2md, so prefer Closure-style function types (`function(T): R`) over TypeScript arrow types with function-typed parameters
 - Commit messages must follow [Conventional Commits](https://www.conventionalcommits.org/) format
 
+## File Headers
+
+Run `npm run fix:headers` before committing any new or changed file, and don't copy a header block from another file. The tool writes the header for you: `@Author` comes from the name on your git signing key (or your git identity when no signing key is readable), and `@Last modified by` follows the edits you make.
+
+The `<CLDMV>` company tag is added only for names that come from the maintainer's signing key (`company.signers` in the shared `@cldmv/configs` settings). Everyone else gets no company tag by default. To add your own, run `git config fixheaders.company "<name>"` (add `--global` to use it in every repository) or set the `FIX_HEADERS_COMPANY` environment variable. Set either to `none` to leave the company out explicitly. This needs `@cldmv/fix-headers` 2.7.0 or later, which `npm ci` installs.
+
 ## i18n Conventions
 
 All user-facing error messages, debug messages, and warnings must go through the i18n system:

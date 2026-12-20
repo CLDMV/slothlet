@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/permissions/data-member-run-define.test.vitest.mjs
  *	@Date: 2026-12-02T00:00:00-08:00 (1796198400)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T11:07:50-08:00 (1796238470)
+ *	@Last modified time: 2026-12-19T23:23:55-08:00 (1797751435)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/context/buffer-through-context-state.test.vitest.mjs
  *	@Date: 2026-11-30T00:54:20-08:00 (1796028860)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T02:55:29-08:00 (1796036129)
+ *	@Last modified time: 2026-12-19T23:23:54-08:00 (1797751434)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

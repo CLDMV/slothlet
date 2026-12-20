@@ -104,5 +104,5 @@ const beforeShutdown = classify();
 await apiB.slothlet.shutdown();
 const afterShutdown = classify();
 
-console.log(JSON.stringify({ registered, hops, beforeShutdown, afterShutdown }));
+process.stdout.write(`${JSON.stringify({ registered, hops, beforeShutdown, afterShutdown })}\n`);
 fs.rmSync(dir, { recursive: true, force: true });

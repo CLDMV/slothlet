@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: src/lib/patches/builtins/constructors.mjs
  *	@Date: 2026-11-30T21:12:14-08:00 (1796101934)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:49:46-08:00 (1796104186)
+ *	@Last modified time: 2026-12-19T23:23:52-08:00 (1797751432)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

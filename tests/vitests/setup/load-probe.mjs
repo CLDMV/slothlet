@@ -53,7 +53,7 @@ if (process.argv[2] === "--child") {
 		globalThis.gc();
 		let kept = 0;
 		for (const reference of references) if (reference.deref() !== undefined) kept++;
-		console.log(`PROBE_RESULT ${JSON.stringify({ kept, rounds: references.length })}`);
+		process.stdout.write(`PROBE_RESULT ${JSON.stringify({ kept, rounds: references.length })}\n`);
 		// The answer is on a pipe: a macrotask lets it flush before the child ends.
 		await new Promise((resolve) => setImmediate(resolve));
 		process.exit(0);
@@ -100,7 +100,7 @@ if (process.argv[2] === "--child") {
 			};
 		});
 	}
-	console.log(`PROBE_RESULT ${JSON.stringify(answers)}`);
+	process.stdout.write(`PROBE_RESULT ${JSON.stringify(answers)}\n`);
 	if (typeof api.shutdown === "function") await api.shutdown();
 	process.exit(0);
 }

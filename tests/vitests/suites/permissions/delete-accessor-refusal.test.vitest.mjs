@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/permissions/delete-accessor-refusal.test.vitest.mjs
  *	@Date: 2026-12-18T06:31:35-08:00 (1797604295)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T07:01:24-08:00 (1797606084)
+ *	@Last modified time: 2026-12-19T23:23:55-08:00 (1797751435)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

@@ -106,9 +106,6 @@ describe("the file registry across reloads (#1236)", () => {
 			counts.push(leafFileRegistryCount(sl, ADD_FILE));
 		}
 		const ms = performance.now() - start;
-		// The row's raw cost, for the reload-time record (#1236): the same 20 rounds measured on the base for
-		// before, here for after.
-		console.log(`REGISTRY1236 ${mode}/${runtime}: 20 reloads ${ms.toFixed(1)} ms counts=[${counts.join(",")}]`);
 		return { counts, ms };
 	}
 

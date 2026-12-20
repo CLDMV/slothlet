@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: src/lib/patches/builtins/shared-array-buffer.mjs
  *	@Date: 2026-11-30T21:11:45-08:00 (1796101905)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:46:07-08:00 (1796114767)
+ *	@Last modified time: 2026-12-19T23:23:53-08:00 (1797751433)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
