@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:09:42-08:00 (1797754182)
+ *	@Last modified time: 2026-12-20T01:31:34-08:00 (1797759094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -607,13 +607,13 @@ function forgetReplacedRootWriters(api, replaced, since) {
  * place, so the write is no longer what the member holds, as a reload that puts its module's members into that node
  * takes the write away (see {@link forgetReplacedRootWriters}). The record of who wrote the member stays: a delete reads
  * it against the latest add that placed the key, and announces nothing for a write that add came after.
- * A write made at the member after the add placed it, while the add had yet to record itself, is no write the add's
+ * A write made at the member after the add began placing it, while the add had yet to record itself, is no write the add's
  * members stand in: its entry stays, and its record names the add as the latest that had placed the key.
  * @param {object|Function} api - The api object.
  * @param {string} key - The member's key.
  * @param {string} kept - The add's module, whose own entry at the key stays.
  * @param {object} add - The add's history record.
- * @param {number|undefined} placed - The count of the api object's runtime changes as the add placed the key (see
+ * @param {number|undefined} placed - The count of the api object's runtime changes as the add began placing the key (see
  *   {@link rootChangeStamp}), or undefined for none.
  * @returns {string|null} The module whose runtime-added entry is taken back, or null for none.
  * @internal

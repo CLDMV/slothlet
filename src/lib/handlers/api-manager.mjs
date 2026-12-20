@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:09:41-08:00 (1797754181)
+ *	@Last modified time: 2026-12-20T01:31:34-08:00 (1797759094)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1005,8 +1005,10 @@ export class ApiManager extends ComponentBase {
 		});
 		// The parent answers the write as an object does: a closed parent or a read-only member refuses it with false, which
 		// the set trap hands back, rather than a TypeError from this (strict) code whatever the caller's mode (#960).
-		// What the path holds before a node is put back, to tell a change from a write of the node over itself.
-		const priorHeld = isOwnNode ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
+		// What the path holds before a node is put back, to tell a change from a write of the node over itself, and whether
+		// it holds anything: a node put back where a delete left nothing creates the member again, as on a plain object.
+		const priorStood = isOwnNode && Reflect.has(parent, finalKey);
+		const priorHeld = priorStood ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
 		// A write at the top of the api reaches the root's placement (see ApiManager#placeRootMember), which leaves the owner
 		// of what it creates to this write: the writing module, recorded below, or no one for host code.
 		const previous = this.#ownedWrite;
@@ -1018,16 +1020,17 @@ export class ApiManager extends ComponentBase {
 		} finally {
 			this.#ownedWrite = previous;
 		}
-		// A node put back where another value stood changes what the path holds, as a new value stored there does.
-		if (written && isOwnNode && priorHeld !== own && this.slothlet.handlers?.lifecycle) {
+		// A node put back where another value stood changes what the path holds, as a new value stored there does; put back
+		// where a delete left nothing, it creates the member again, as on a plain object.
+		if (written && isOwnNode && (!priorStood || priorHeld !== own) && this.slothlet.handlers?.lifecycle) {
 			const metadata = this.slothlet.handlers.metadata.getSystemMetadata(own);
-			this.slothlet.handlers.lifecycle.emitInternal("impl:changed", {
+			this.slothlet.handlers.lifecycle.emitInternal(priorStood ? "impl:changed" : "impl:created", {
 				apiPath: own.____slothletInternal.apiPath,
 				wrapper: Objects.freeze({ ____impl: own.____slothletInternal.impl }),
 				____wrapperRef: own,
 				source: "hot-reload",
 				// At the top of the api the root's placement announces the put-back (see placeRootMember): the public
-				// re-emit of this change is left to it.
+				// re-emit of this change or creation is left to it.
 				announced: parts.length === 1,
 				moduleID: callerModuleID || metadata?.baseModuleID || null,
 				filePath: metadata?.filePath,
@@ -5032,9 +5035,9 @@ export class ApiManager extends ComponentBase {
 		// Declared in this outer scope (like rootKeys) so the ownership registration below can look
 		// up each succeeded key's own value without re-deriving the isSynthetic conditional.
 		let rootSource = null;
-		// The count of the api root's runtime changes as each root key the add placed was placed (see rootChangeStamp): a
-		// write made at the key after that, while the add has yet to record itself, is no write the add's members stand in
-		// (see ApiManager#takeWritesUnderAdd).
+		// The count of the api root's runtime changes as the placement of each root key the add placed began (see
+		// rootChangeStamp): a write made at the key after that, while the add has yet to record itself, is no write the add's
+		// members stand in (see ApiManager#takeWritesUnderAdd), a write into the node the placement merges into included.
 		const placedAt = new Map();
 
 		// The "error" collisionMode branch inside setValueAtPath() throws synchronously from within
@@ -5093,6 +5096,9 @@ export class ApiManager extends ComponentBase {
 				}
 				for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
+					// Read as the key's placement begins: a merge into a node already at the key changes it in place, so a
+					// write made there while the placement runs is made during the add, not before it.
+					const placing = unifiedWrapperOwn.rootChangeStamp(this.slothlet.api);
 					const result1 = await this.setValueAtPath(this.slothlet.api, [key], rootSource[key], {
 						mutateExisting,
 						collisionMode,
@@ -5111,7 +5117,7 @@ export class ApiManager extends ComponentBase {
 					if (result1 || result2) {
 						anyAssignmentSucceeded = true;
 						SetMethods.add(rootSucceededKeys, key);
-						MapMethods.set(placedAt, key, unifiedWrapperOwn.rootChangeStamp(this.slothlet.api));
+						MapMethods.set(placedAt, key, placing);
 					} else {
 						// Both the api and boundApi assignments were rejected (skip/warn): the live tree
 						// never adopted this key, so revert the speculative registrations buildAPI's
@@ -5157,6 +5163,8 @@ export class ApiManager extends ComponentBase {
 					apiToMerge = containerWrapper.___createProxy();
 				}
 
+				// Read as the placement begins, as a root key's is above.
+				const placing = unifiedWrapperOwn.rootChangeStamp(this.slothlet.api);
 				const result1 = await this.setValueAtPath(this.slothlet.api, effectiveParts, apiToMerge, {
 					mutateExisting,
 					collisionMode,
@@ -5174,7 +5182,7 @@ export class ApiManager extends ComponentBase {
 				// If at least one succeeded, mark as successful
 				if (result1 || result2) {
 					anyAssignmentSucceeded = true;
-					MapMethods.set(placedAt, effectiveParts[0], unifiedWrapperOwn.rootChangeStamp(this.slothlet.api));
+					MapMethods.set(placedAt, effectiveParts[0], placing);
 				} else {
 					// Both the api and boundApi assignments were rejected (skip/warn): the live tree never
 					// adopted this subtree, so revert the speculative registrations buildAPI's construction
@@ -6927,11 +6935,11 @@ export class ApiManager extends ComponentBase {
 	 * wrote over a member before the add put its members there holds the entry its write added no longer, as a reload that
 	 * puts its module's members into the node a write stored drops it (see {@link ApiManager#forgetReplacedWriters}). The
 	 * entry of a module that holds the member by its own load or mount stays. A write made at a member after the add
-	 * placed it, while the add had yet to record itself (the add awaits the lazy loads it started, and each key's placement
+	 * began placing it, while the add had yet to record itself (the add awaits the lazy loads it started, and each key's placement
 	 * before the next), is the latest write over the add's key: it keeps its entry, and its record names this add.
 	 * @param {object} recordedAdd - The add's history record.
 	 * @param {string} moduleID - The add's module.
-	 * @param {Map<string, number>} placedAt - The count of the api root's runtime changes as each key was placed.
+	 * @param {Map<string, number>} placedAt - The count of the api root's runtime changes as the placement of each key began.
 	 * @returns {void}
 	 * @private
 	 */

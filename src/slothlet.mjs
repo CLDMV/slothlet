@@ -1442,7 +1442,9 @@ class Slothlet {
 				// A merge-loser or a skipped/"warn" registration never becomes the current owner, so it
 				// never fires publicly (fixing "impl:created announces a leaf that merge then discards").
 				// The public payload carries the wrapped callable + metadata, never the raw impl.
-				if (ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
+				// A member the root's placement announces itself (a node module code puts back at the top of the api after a
+				// delete, #1717) is not announced again here.
+				if (data.announced !== true && ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID) {
 					// Fire-and-forget: keeps this handler synchronous (see the note above) — emit() isolates
 					// its own handler errors and never rejects, so no unhandled rejection can escape.
 					void this.handlers.lifecycle.emit(
