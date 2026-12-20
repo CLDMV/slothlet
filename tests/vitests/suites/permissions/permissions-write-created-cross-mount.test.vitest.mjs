@@ -309,6 +309,24 @@ describe.each(CONFIGS)("a module creating a member on the node of a module mount
 			}
 		});
 
+		it("removes the member C created on A's node when C's mount point is removed scoped to C", async () => {
+			for (const kind of ["value", "fn", "obj"]) {
+				await load(permissions());
+				expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.create(kind))).toBe("done");
+				const removed = await api.slothlet.api.remove("q", "C");
+				expect({ kind, removed, made: api.p.store.made, owners: ownersOf("p.store.made"), x: api.p.store.x }).toEqual({
+					kind,
+					removed: true,
+					made: undefined,
+					owners: [],
+					x: 1
+				});
+				expect(ownersOf("p.store.made.v")).toEqual([]);
+				expect(typeof api.p.peer.replaceMade).toBe("function");
+				expect(typeof api.q?.maker?.create).toBe("undefined");
+			}
+		});
+
 		it("removes the member a full reload kept", async () => {
 			for (const how of ["mount", "id", "scoped"]) {
 				await load(permissions());
@@ -425,6 +443,27 @@ describe.each(CONFIGS)("a module creating a member on the node of a module mount
 				owners: ["C"],
 				replace: peerWrite
 			});
+		});
+
+		it.each([
+			["outside a run", null, false],
+			["in a run with partial isolation", "partial", false],
+			["in a run with full isolation that has no tree of its own", "full", false],
+			["in a run with full isolation that has a tree of its own", "full", true]
+		])("lets A create the member on its own node once C deleted the one it created, %s", async (_label, isolation, ownTree) => {
+			await load(permissions());
+			expect(withSuppressedSlothletErrorOutputSync(() => api.q.maker.create("value"))).toBe("done");
+			const steps = async () => {
+				if (ownTree) await api.slothlet.api.add("t", path.join(FIXTURE, "s"), { id: "T" });
+				return withSuppressedSlothletErrorOutputSync(() => {
+					const remove = api.q.maker.deleteMade();
+					const owners = ownersOf("p.store.made");
+					const create = api.p.peer.replaceMade();
+					return { remove, owners, create, read: api.q.maker.readMade() };
+				});
+			};
+			const outcomes = isolation === null ? await steps() : await api.slothlet.context.scope({ context: {}, isolation, fn: steps });
+			expect(outcomes).toEqual({ remove: "done", owners: [], create: "done", read: "peer" });
 		});
 	});
 });
