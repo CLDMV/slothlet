@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:21:17-08:00 (1797740477)
+ *	@Last modified time: 2026-12-19T21:08:00-08:00 (1797743280)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -664,9 +664,11 @@ export class Loader extends ComponentBase {
 			const live = this.#liveFlows();
 			if (live !== null) {
 				const ownerID = this.slothlet.instanceID;
-				// An instance the manager holds no flow of yet runs the load bare (see LiveContextManager#runMarked).
-				entry.flowless = live.runParent(ownerID) === undefined;
-				return await live.runMarked(ownerID, LOAD_FLOW_MARK, entry, load);
+				// The load runs bare where a mark would not tell its code's flow: a manager that carries no flow across an
+				// `await` (a browser) reads, after one, the mark of whichever flow was entered last, and an instance the
+				// manager holds no flow of yet has none to carry the mark in (see LiveContextManager#runMarked).
+				entry.flowless = live.carriesAwaits !== true || live.runParent(ownerID) === undefined;
+				return await (entry.flowless ? load() : live.runMarked(ownerID, LOAD_FLOW_MARK, entry, load));
 			}
 			const flows = asyncLoadFlows();
 			return await (flows === null ? load() : Reflect.apply(flows.run, flows.storage, [entry, load]));
@@ -748,7 +750,11 @@ export class Loader extends ComponentBase {
 	/**
 	 * Whether the code running now runs in the flow of a load of this loader's that is still running (see
 	 * {@link Loader#loadModule}): the load's own code and its continuations do, code that runs in a flow of its own (the
-	 * host's, say, while a load waits) does not. Null where the platform cannot tell flows apart.
+	 * host's, say, while a load waits) does not. Null where the platform cannot tell flows apart: on the async runtime
+	 * where there is no `AsyncLocalStorage`; on the live runtime in a browser, whose manager carries no flow across an
+	 * `await`, so a mark read after one is the mark of whichever flow was entered last (a `run()` the host opened while
+	 * the load waited, say); and while a load runs bare, one that started while its instance had no flow in the manager
+	 * (between a restart's teardown of the instance's context and its rebuild's).
 	 * @returns {boolean|null} Whether it does, or null.
 	 * @public
 	 * @example
@@ -757,12 +763,23 @@ export class Loader extends ComponentBase {
 	inLoadFlow() {
 		const live = this.#liveFlows();
 		if (live !== null) {
+			// No flow is carried across an `await` (a browser): the mark read would be the last flow entered's.
+			if (live.carriesAwaits !== true) return null;
 			const load = live.markOf(this.slothlet.instanceID, LOAD_FLOW_MARK);
 			if (load !== undefined && SetMethods.has(this.#loadingFiles, load)) return true;
-			// A load that runs bare (see loadModule) leaves the flows of its code untold.
-			for (const entry of setValues(this.#loadingFiles)) if (entry.flowless === true) return null;
+			// A load that runs bare (see loadModule) leaves the flows of its code untold. In Node one runs bare only when it
+			// started while its instance had no flow in the manager: code called a node of the instance's tree after a
+			// restart tore the instance's context down and before its rebuild set it up again. That window opens and closes
+			// inside the restart's own awaits, which nothing a test drives can hold open, so it is not reproduced in the
+			// suite.
+			for (const entry of setValues(this.#loadingFiles)) {
+				/* v8 ignore if */
+				if (entry.flowless === true) return null;
+			}
 			return false;
 		}
+		// No load of an async-runtime instance has made the storage yet (see asyncLoadFlows), or the platform has none:
+		// this is only asked while a load runs, so a load of this loader's that runs on the async runtime made it already.
 		if (LOAD_FLOWS === null) return null;
 		const load = Reflect.apply(LOAD_FLOWS.getStore, LOAD_FLOWS.storage, []);
 		return load !== undefined && SetMethods.has(this.#loadingFiles, load);
