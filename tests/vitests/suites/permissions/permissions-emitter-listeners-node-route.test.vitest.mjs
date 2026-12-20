@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:13:42-08:00 (1797736422)
+ *	@Last modified time: 2026-12-19T20:02:18-08:00 (1797739338)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,7 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
+import { EventEmitter, getEventListeners } from "node:events";
 import slothlet from "@cldmv/slothlet";
 import { withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
 
@@ -56,7 +57,11 @@ const METHODS = [
 	"prependListener",
 	"prependOnceListener",
 	"removeAllListeners",
-	"setMaxListeners"
+	"setMaxListeners",
+	"addListener",
+	"eventNames",
+	"getMaxListeners",
+	"listenerCount"
 ];
 
 describe.each(MATRIX)("Permissions > an emitter node's listener table (#700, #1761) > $mode / $runtime", (settings) => {
@@ -285,6 +290,248 @@ describe.each(CROSS_MATRIX)(
 			expect(await api.guest.probe.table(name, reader)).toEqual(RAN);
 			expect(await api.ext.probe.table(relayed(name), reader)).toEqual(RAN);
 			expect(runs()).toBe(before + 2);
+		});
+	}
+);
+
+/**
+ * #1761 — every route a module can take to an emitter's listener table, outside a run and inside one: the host's
+ * `run()` with full and with partial isolation, and one the reading leaf opens itself with `self.slothlet.context.run`.
+ * The emitter's own `listeners` and `rawListeners`, called on it and steered onto it (`.call`, `.bind`,
+ * `Reflect.apply`), Node's `getEventListeners`, Node's own readers run with the emitter as `this`, and the table
+ * `_events` read, listed and described: a module the rules refuse the leaf that registered a listener gets a stand-in
+ * that refuses every use by each of them, read through an emitter node of every shape, with and without a rule
+ * refusing it writes there, and through the view a module is handed of an emitter a method returns. Its own listener
+ * comes back as itself by each route; a module the rules allow, the host and every module with the permission system
+ * disabled get the functions themselves; an emitter handed over as itself is read as the reader holds it.
+ */
+const ROUTES = [
+	"listeners",
+	"rawListeners",
+	"call",
+	"bind",
+	"reflect",
+	"getEventListeners",
+	"protoListeners",
+	"protoRawListeners",
+	"events",
+	"reflectEvents",
+	"valuesEvents",
+	"describedEvents"
+];
+const PLACES = ["outside", "full", "partial", "leafRun"];
+const NODE_SHAPES = ["layAlone", "plainAlone", "layNest", "plainNest", "sharedLay", "sharedPlain"];
+const HELD = { kind: "function", result: { refused: "PERMISSION_DENIED" } };
+const OWN = { found: true, result: "own" };
+const SECRET = { kind: "function", result: "secret" };
+
+/**
+ * The same answer for every route at every place given.
+ * @param {*} answer - The answer.
+ * @param {string[]} [places] - The places.
+ * @returns {Record<string, Record<string, *>>} The answers by place and route.
+ */
+const everyRoute = (answer, places = PLACES) =>
+	Object.fromEntries(places.map((place) => [place, Object.fromEntries(ROUTES.map((how) => [how, answer]))]));
+
+/**
+ * The host's own routes to an emitter's first listener for `evt`.
+ * @type {Record<string, function(EventEmitter): *>}
+ */
+const HOST_ROUTES = {
+	listeners: (em) => em.listeners("evt")[0],
+	rawListeners: (em) => em.rawListeners("evt")[0],
+	call: (em) => em.listeners.call(em, "evt")[0],
+	bind: (em) => em.listeners.bind(em)("evt")[0],
+	reflect: (em) => Reflect.apply(em.listeners, em, ["evt"])[0],
+	getEventListeners: (em) => getEventListeners(em, "evt")[0],
+	protoListeners: (em) => EventEmitter.prototype.listeners.call(em, "evt")[0],
+	protoRawListeners: (em) => EventEmitter.prototype.rawListeners.call(em, "evt")[0],
+	events: (em) => em._events.evt,
+	reflectEvents: (em) => Reflect.get(em._events, "evt"),
+	valuesEvents: (em) => Object.values(em._events)[Object.keys(em._events).indexOf("evt")],
+	describedEvents: (em) => Object.getOwnPropertyDescriptor(em, "_events").value.evt
+};
+
+describe.each(CROSS_MATRIX)(
+	"Permissions > every route to an emitter's listener table (#1761) > $mode / $runtime / $attribution",
+	(settings) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.registrar.reg.clear();
+			await api?.slothlet.shutdown();
+			api = undefined;
+		});
+
+		/**
+		 * Boot the fixture, mount the `api.add` modules, load every node and register the registrar's listeners.
+		 * @param {object} permissions - The permissions config, without the attribution.
+		 * @returns {Promise<void>}
+		 */
+		const boot = async (permissions) => {
+			api = await slothlet({
+				base: BASE,
+				mode: settings.mode,
+				runtime: settings.runtime,
+				silent: true,
+				permissions: { ...permissions, caller: { attribution: settings.attribution } }
+			});
+			await api.slothlet.api.add("relay", RELAY, { id: "relay" });
+			await api.slothlet.api.add("ext", EXT, { id: "ext" });
+			for (const [folder, file] of [
+				["lay", "alone"],
+				["plain", "alone"],
+				["lay", "nest"],
+				["plain", "nest"],
+				["shared", "lay"],
+				["shared", "plain"],
+				["lay", "ret"],
+				["plain", "ret"],
+				["registrar", "reg"],
+				["guest", "probe"],
+				["relay", "hub"],
+				["ext", "probe"]
+			])
+				await api[folder][file];
+			await api.registrar.reg.register();
+		};
+
+		/** How many times the registrar's listeners have run. */
+		const runs = () => globalThis.__s1761Runs ?? 0;
+
+		/**
+		 * Take every route at each place, as a reader's leaf does.
+		 * @param {object} reader - The reading leaf's node (`api.guest.probe` or `api.ext.probe`).
+		 * @param {string} name - Which emitter.
+		 * @param {boolean} own - Whether to take the routes back to the reader's own listener.
+		 * @param {string[]} [places] - The places.
+		 * @returns {Promise<Record<string, Record<string, *>>>} The answers by place and route.
+		 */
+		const take = async (reader, name, own, places = PLACES) => {
+			const out = {};
+			for (const place of places) {
+				out[place] = {};
+				for (const how of ROUTES) {
+					const once = () => (own ? reader.ownRoute(name, how) : reader.route(name, how));
+					out[place][how] = await withSuppressedSlothletErrorOutput(() => {
+						if (place === "outside") return once();
+						if (place === "leafRun") return own ? reader.ownRouteInRun(name, how) : reader.routeInRun(name, how);
+						return api.slothlet.context.scope({ context: {}, isolation: place, fn: once });
+					});
+				}
+			}
+			return out;
+		};
+
+		it.each(NODE_SHAPES)("a module refused the registering leaf gets a stand-in by every route, in runs and out: %s", async (name) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR });
+			const before = runs();
+			expect(await take(api.guest.probe, name, false)).toEqual(everyRoute(HELD));
+			expect(runs()).toBe(before);
+		});
+
+		it.each([...NODE_SHAPES, "layRet", "plainRet"])(
+			"a module refused writes there and refused the registering leaf gets a stand-in by every route: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: [...DENY_REGISTRAR, ...DENY_WRITES] });
+				const before = runs();
+				expect(await take(api.guest.probe, name, false)).toEqual(everyRoute(HELD));
+				expect(runs()).toBe(before);
+			}
+		);
+
+		it.each(["relayLayRet", "relayPlainRet"])(
+			"a module mounted with api.add refused the registering leaf gets a stand-in by every route: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: DENY_EXT });
+				const before = runs();
+				expect(await take(api.ext.probe, name, false)).toEqual(everyRoute(HELD));
+				expect(runs()).toBe(before);
+			}
+		);
+
+		it.each(["layRet", "plainRet"])(
+			"a module mounted with api.add reads a returned emitter in the host's run as a view: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: DENY_EXT });
+				const before = runs();
+				expect(await take(api.ext.probe, name, false, ["full", "partial"])).toEqual(everyRoute(HELD, ["full", "partial"]));
+				expect(runs()).toBe(before);
+			}
+		);
+
+		it.each(["layRet", "plainRet"])("a leaf handed the emitter as itself gets the listener itself by every route: %s", async (name) => {
+			await boot({ policy: "allow", rules: DENY_REGISTRAR });
+			const before = runs();
+			expect(await take(api.guest.probe, name, false)).toEqual(everyRoute(SECRET));
+			expect(runs()).toBe(before + PLACES.length * ROUTES.length);
+		});
+
+		it.each(["layRet", "plainRet"])(
+			"a module the root module may write is handed the emitter as itself by every route: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: DENY_EXT });
+				const before = runs();
+				expect(await take(api.ext.probe, name, false, ["outside", "leafRun"])).toEqual(everyRoute(SECRET, ["outside", "leafRun"]));
+				expect(runs()).toBe(before + 2 * ROUTES.length);
+			}
+		);
+
+		it.each([...NODE_SHAPES, "layRet", "plainRet"])(
+			"a module refused the registering leaf gets its own listener as itself by every route: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: [...DENY_REGISTRAR, ...DENY_WRITES] });
+				expect(await take(api.guest.probe, name, true)).toEqual(everyRoute(OWN));
+			}
+		);
+
+		it.each(["relayLayRet", "relayPlainRet"])(
+			"a module mounted with api.add gets its own listener as itself by every route: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: DENY_EXT });
+				expect(await take(api.ext.probe, name, true)).toEqual(everyRoute(OWN));
+			}
+		);
+
+		it.each([...NODE_SHAPES, "layRet", "plainRet"])(
+			"a module the rules allow gets the listener itself by every route: %s",
+			async (name) => {
+				await boot({ policy: "allow", rules: DENY_WRITES });
+				const before = runs();
+				expect(await take(api.guest.probe, name, false)).toEqual(everyRoute(SECRET));
+				expect(runs()).toBe(before + PLACES.length * ROUTES.length);
+			}
+		);
+
+		it.each([...NODE_SHAPES, "layRet", "plainRet"])(
+			"nothing is held by any route with the permission system disabled: %s",
+			async (name) => {
+				await boot({ mode: "disabled", rules: [...DENY_REGISTRAR, ...DENY_WRITES] });
+				const before = runs();
+				expect(await take(api.guest.probe, name, false)).toEqual(everyRoute(SECRET));
+				expect(runs()).toBe(before + PLACES.length * ROUTES.length);
+			}
+		);
+
+		it.each(Object.keys(EMITTERS))("the host gets the listener itself by every route, in a run and out: %s", async (name) => {
+			await boot({ policy: "allow", rules: [...DENY_REGISTRAR, ...DENY_WRITES] });
+			const before = runs();
+			/**
+			 * Take every host route and run what each found.
+			 * @returns {Record<string, *>} The answers by route.
+			 */
+			const hostRoutes = () =>
+				Object.fromEntries(
+					ROUTES.map((how) => {
+						const entry = HOST_ROUTES[how](EMITTERS[name](api));
+						return [how, { kind: typeof entry, result: typeof entry === "function" ? entry() : null }];
+					})
+				);
+			const outside = hostRoutes();
+			const inRun = await api.slothlet.context.run({}, hostRoutes);
+			expect({ outside, inRun }).toEqual({ outside: everyRoute(SECRET, ["x"]).x, inRun: everyRoute(SECRET, ["x"]).x });
+			expect(runs()).toBe(before + 2 * ROUTES.length);
 		});
 	}
 );
