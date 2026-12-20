@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:10:12-08:00 (1797732612)
+ *	@Last modified time: 2026-12-19T20:34:37-08:00 (1797741277)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -273,6 +273,7 @@ let reservedKeysOwn,
 	behindMemberView,
 	emitterOwnPrototype,
 	listenerTableAnswer,
+	nodeEventsRead,
 	readsEngineProto,
 	instanceClassNode,
 	UNLOADED_HAS_INSTANCE,
@@ -1881,6 +1882,7 @@ export function TrapsLayer(Base) {
 					capturedReader = methods.captured.reader;
 					emitterOwnPrototype = methods.views.emitterOwnPrototype;
 					listenerTableAnswer = methods.views.listenerTableAnswer;
+					nodeEventsRead = methods.views.nodeEventsRead;
 					functionOf = methods.function.of;
 					readsEngineProto = methods.views.readsEngineProto;
 					selfIsMethodNode = methods.self.isMethodNode;
@@ -2063,8 +2065,12 @@ export function TrapsLayer(Base) {
 					// read runs (a getter, a Proxy's trap) could take it, and handed to this read's own gate (#661) and to a getter
 					// of the node's this read runs (see runAccessor).
 					const kept = takeCapturedAccess(wrapper);
-					if (!kept) return getTrapFor(null, target, prop, ____receiver, access);
-					return withKeptAccessorRead(kept, () => getTrapFor(kept, target, prop, ____receiver, access));
+					const read = !kept
+						? getTrapFor(null, target, prop, ____receiver, access)
+						: withKeptAccessorRead(kept, () => getTrapFor(kept, target, prop, ____receiver, access));
+					// An emitter's listener table read through its node holds each listener another module registered to the
+					// rules, as its `listeners()` does (#1761).
+					return prop === "_events" ? nodeEventsRead(wrapper, prop, read) : read;
 				};
 				const getTrapFor = (kept, target, prop, ____receiver, access = null) => {
 					// The wrapper's internal record, read once for this call: the wrapper holds the same record for its whole life.
@@ -5821,7 +5827,7 @@ export function TrapsLayer(Base) {
 						if (!descriptor || !("value" in descriptor)) return descriptor;
 						const fixed = target !== wrapper ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
 						if (fixed && "value" in fixed && !fixed.configurable && !fixed.writable) return descriptor;
-						const bound = bindCapturedIdentity(wrapper, prop, descriptor.value, access);
+						const bound = nodeEventsRead(wrapper, prop, bindCapturedIdentity(wrapper, prop, descriptor.value, access));
 						return bound === descriptor.value ? descriptor : { __proto__: null, ...descriptor, value: bound };
 					},
 					ownKeys: (target) => {

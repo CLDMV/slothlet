@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:13:44-08:00 (1797736424)
+ *	@Last modified time: 2026-12-19T20:34:37-08:00 (1797741277)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -106,6 +106,8 @@ const {
 let runtime_unwrapClassInstance,
 	runtime_classInstanceCreator,
 	listenerTableAnswer,
+	eventsTableAnswer,
+	readsEventsTable,
 	trustedRootOwn,
 	isLeafFileFunction,
 	SELF_VIEW_NODES,
@@ -3656,8 +3658,9 @@ function crossEngineMethod(state, fn) {
 				} catch (error) {
 					throw crossOut(state, error);
 				}
-				// The emitter's own listener table, read through the view, holds each listener as its registering module's.
-				if (listenerTable && receiver === original) result = listenerTableAnswer(state.slothlet, result);
+				// The listener table, read through the view on the emitter or steered onto another receiver (`.call()`,
+				// `.bind()`, `Reflect.apply`), holds each listener as its registering module's.
+				if (listenerTable) result = listenerTableAnswer(state.slothlet, result);
 				// The step's result is no one's value: the reader gets a result of its own, holding what the step gave as
 				// the reader gets it. Viewing the result itself would make a view for every element stepped over.
 				if (steps && isStepResult(result)) return { value: crossOut(state, result.value), done: result.done };
@@ -3833,6 +3836,9 @@ const CROSSING_HANDLER = {
 			const handed = crossHandedMember(state, prop, value);
 			if (handed !== undefined) return handed;
 		}
+		// An emitter's listener table read through the view holds each listener another module registered to the rules,
+		// as its `listeners()` read through the view does (#1761).
+		if (readsEventsTable(original, prop)) return eventsTableAnswer(state.slothlet, crossOut(state, value), original);
 		return crossEngineMethod(state, value) ?? crossOut(state, value);
 	},
 	set(shadow, prop, value, receiver) {
@@ -3890,6 +3896,9 @@ const CROSSING_HANDLER = {
 		}
 		const result = crossDescribe(state, Reflect.getOwnPropertyDescriptor(state.original, prop));
 		crossSync(shadow, state, prop, result);
+		// The listener table described through the view is held as a read of it is (#1761).
+		if (result !== undefined && "value" in result && result.configurable && readsEventsTable(state.original, prop))
+			result.value = eventsTableAnswer(state.slothlet, result.value, state.original);
 		return result;
 	},
 	defineProperty(shadow, prop, descriptor) {
@@ -4133,6 +4142,8 @@ export function MembraneLayer(Base) {
 					atClassSite = methods.views.atClassSite;
 					behindMemberView = methods.views.behindMemberView;
 					listenerTableAnswer = methods.views.listenerTableAnswer;
+					eventsTableAnswer = methods.views.eventsTableAnswer;
+					readsEventsTable = methods.views.readsEventsTable;
 					capturedView = methods.captured.view;
 					frontingNode = methods.views.frontingNode;
 					permissionsOn = methods.views.permissionsOn;
