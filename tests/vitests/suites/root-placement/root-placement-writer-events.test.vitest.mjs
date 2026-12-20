@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:02:30-08:00 (1797735750)
+ *	@Last modified time: 2026-12-19T19:53:58-08:00 (1797738838)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,10 @@
  * - a value written over itself (the same node, or a primitive by `Object.is`) announces nothing and records no new
  *   writer; `-0` over `+0` is a change;
  * - a path or module-id reload that puts a module's value back at a member drops the record of who wrote over it, and
- *   a remove of the module that wrote a member drops the record naming it.
+ *   a remove of the module that wrote a member drops the record naming it; a module-id reload that rebuilds only its own
+ *   part of a member another module wrote over keeps that module's entry, and two path reloads made at once each drop
+ *   the record at their own member;
+ * - an assignment that only runs an accessor's setter keeps the accessor's writer.
  * Eager and lazy, async and live, permissions off and on. The answers each change gives match a plain object's.
  *
  * Fixtures: `api_tests/api_test_put_back` (`r/act.mjs` sets, keeps, puts back and deletes `self.w`), and
@@ -79,11 +82,21 @@ describe.each(MATRIX)(
 				config.permissions = {
 					mode: "on",
 					policy: "allow",
-					rules: ["x", "y", "z", "seed", "tools"].map((key) => ({ caller: "m2.**", target: `${key}:write`, effect: "allow" }))
+					rules: ["x", "y", "z", "seed", "tools", "acc"].map((key) => ({ caller: "m2.**", target: `${key}:write`, effect: "allow" }))
 				};
 			api = await slothlet(config);
 			return record(heard);
 		}
+
+		/**
+		 * The modules recorded at a root member, in order.
+		 * @param {string} key - The member's key.
+		 * @returns {Array<string>} Their ids.
+		 */
+		const history = (key) =>
+			resolveWrapper(api.act)
+				.____slothlet.handlers.ownership.getPathHistory(key)
+				.map((entry) => entry.moduleID);
 
 		/**
 		 * Record `impl:*` events from now on.
@@ -374,6 +387,69 @@ describe.each(MATRIX)(
 				expect(delete api.tools).toBe(true);
 				expect("tools" in api).toBe(false);
 				expect(events).toEqual([]);
+			});
+		});
+
+		describe("a module-id reload of a module merged into a member another module wrote over", () => {
+			it("keeps the entry of the module whose write still stands, and its owner grant", async () => {
+				// The owner grant: base code reads `seed` under policy deny only while base is recorded at it.
+				const config = { base: path.join(FIXTURE, "base"), mode, runtime, silent: true };
+				if (permissions === "on") config.permissions = { mode: "on", policy: "deny", owner: true };
+				api = await slothlet(config);
+				const module = moduleOf(api.act);
+				expect(api.act.change("assign", "seed", { v: 7 })).toBe("done");
+				await api.slothlet.api.add("", path.join(FIXTURE, "base"), { id: "m3" });
+				expect(history("seed")).toEqual([module, "m3"]);
+				expect(api.act.readV("seed")).toBe(7);
+				await api.slothlet.api.reload("m3");
+				expect(api.seed.v).toBe(7);
+				expect(history("seed")).toEqual([module, "m3"]);
+				expect(api.act.readV("seed")).toBe(7);
+			});
+		});
+
+		describe("two path reloads made at once", () => {
+			it("each puts its module's value back at its own member and drops the record of who wrote over it", async () => {
+				await load(path.join(FIXTURE, "base"));
+				await addSecond();
+				expect(api.m2.act.change("assign", "seed", { v: 9 })).toBe("done");
+				await api.slothlet.api.add("", path.join(FIXTURE, "other"), { id: "o1" });
+				expect(api.m2.act.change("assign", "tools", { v: 9 })).toBe("done");
+				await Promise.all([api.slothlet.api.reload("seed"), api.slothlet.api.reload("tools")]);
+				expect(api.seed.v).toBe(1);
+				expect(api.tools.ping()).toBe("pong");
+				expect(history("seed")).not.toContain("m2");
+				expect(history("tools")).not.toContain("m2");
+				const events = record(["impl:removed"]);
+				expect(delete api.seed).toBe(true);
+				expect(delete api.tools).toBe(true);
+				expect(events).toEqual([`removed:seed:${moduleOf(api.act)}:runtime`]);
+			});
+		});
+
+		describe.each([
+			["impl:removed alone", ["impl:removed"]],
+			["impl:removed and impl:changed", ["impl:removed", "impl:changed"]],
+			["every impl:* event", ["impl:created", "impl:changed", "impl:removed"]]
+		])("an assignment that only runs an accessor's setter, with %s subscribed", (_name, heard) => {
+			it("keeps the accessor's writer: the host's accessor names no module when deleted", async () => {
+				await load(path.join(FIXTURE, "base"));
+				await addSecond();
+				let held;
+				Object.defineProperty(api, "acc", {
+					get: () => held,
+					set: (value) => {
+						held = value;
+					},
+					configurable: true,
+					enumerable: true
+				});
+				const events = record(heard);
+				expect(api.m2.act.change("reflectSet", "acc", 3)).toBe("done");
+				expect(held).toBe(3);
+				expect(api.acc).toBe(3);
+				expect(delete api.acc).toBe(true);
+				expect(events).toEqual(["removed:acc:null:runtime"]);
 			});
 		});
 
