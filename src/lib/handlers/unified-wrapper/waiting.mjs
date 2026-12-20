@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-13T22:33:43-08:00 (1797230023)
+ *	@Last modified time: 2026-12-20T10:46:42-08:00 (1797792402)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1022,8 +1022,9 @@ export function WaitingLayer(Base) {
 					// A full-isolation run's `self` changing a node that has not loaded yet (see runWrite): checked as above,
 					// and kept in the run's own record instead of being made on the node as it loads. A set the run's own
 					// record refuses (#1493) is refused here as the loaded node's set trap refuses it: a member the record
-					// holds read-only, or as an accessor with no setter, takes no write.
-					const recordWritable = op === "set" && typeof prop === "string" ? pendingRunWriteRecord(wrapper, prop) : undefined;
+					// holds read-only, or as an accessor with no setter, takes no write. A symbol member is decided the
+					// same way a string one is (#1601).
+					const recordWritable = op === "set" ? pendingRunWriteRecord(wrapper, prop) : undefined;
 					const runSink = takeRunWrite(wrapper, op === "setPrototypeOf" ? null : prop);
 					if (runSink !== null) {
 						if (op === "set") {
