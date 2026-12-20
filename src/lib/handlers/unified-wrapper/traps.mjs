@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T12:36:16-08:00 (1797798976)
+ *	@Last modified time: 2026-12-20T14:42:43-08:00 (1797806563)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1256,7 +1256,14 @@ function recordWriteLayer(wrapper, prop, deleted, before, operation) {
 	const checked = found ? rulesShared.writeIdentity : undefined;
 	rulesShared.writeNode = null;
 	rulesShared.writeIdentity = null;
-	if (internal.quietWrite === true || typeof internal.apiPath !== "string" || inRunTree(wrapper)) return;
+	// A change a queued write already recorded when it was made is not recorded again as it lands: only that member, by that
+	// operation. A setter it runs writes other members, and those are recorded.
+	const landing = internal.quietWrite;
+	if (landing !== null && landing !== undefined && landing.prop === prop && landing.op === operation) {
+		internal.quietWrite = null;
+		return;
+	}
+	if (typeof internal.apiPath !== "string" || inRunTree(wrapper)) return;
 	if (Arrays.isArray(internal.impl) && (prop === "length" || isPosition(prop))) return;
 	// A setter the member held ran: it changed what its code changed, and no member of the node.
 	if (operation === "set" && before !== undefined && !("value" in before) && typeof before.set === "function") return;

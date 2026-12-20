@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:09:43-08:00 (1797793783)
+ *	@Last modified time: 2026-12-20T14:42:46-08:00 (1797806566)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -70,8 +70,8 @@ describe("decide: one step of the calculation", () => {
 		["nothing", "primitive", "replace", [true, false, true, "none"]],
 		["primitive", "primitive", "merge", [false, false, false, "none"]],
 		["primitive", "namespace", "merge", [false, false, false, "none"]],
-		["primitive", "function", "merge", [false, false, false, "none"]],
-		["null", "namespace", "merge", [true, false, false, "none"]],
+		["primitive", "function", "merge", [true, false, false, "incoming"]],
+		["null", "namespace", "merge", [false, false, false, "none"]],
 		["null", "namespace", "merge-replace", [true, false, true, "none"]],
 		["primitive", "primitive", "merge-replace", [true, false, true, "none"]],
 		["primitive", "function", "replace", [true, false, true, "incoming"]],
@@ -250,9 +250,9 @@ describe("foldLayers: what a key holds", () => {
 		expect(foldLayers([a, b]).placed).toBe(1);
 	});
 
-	it("null under merge counts as nothing there; under merge-replace it is replaced", () => {
+	it("null under merge keeps its place, as an add leaves it; under merge-replace it is replaced", () => {
 		const a = add(0, "base", "null");
-		expect(foldLayers([a, add(1, "merge", "primitive")]).holder.seq).toBe(1);
+		expect(foldLayers([a, add(1, "merge", "primitive")]).holder.seq).toBe(0);
 		expect(foldLayers([a, add(1, "merge-replace", "primitive")]).holder.seq).toBe(1);
 	});
 });

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T09:01:48-08:00 (1797786108)
+ *	@Last modified time: 2026-12-20T14:42:45-08:00 (1797806565)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1424,6 +1424,7 @@ class Slothlet {
 					moduleID: data.moduleID,
 					apiPath: data.apiPath,
 					value: recordedValue(data, implValue),
+					node: data.____wrapperRef,
 					source: data.source,
 					filePath: data.filePath,
 					// Where the value sits in its file's module namespace (#484), resolved by the wrapper.
@@ -1499,6 +1500,7 @@ class Slothlet {
 						moduleID: data.moduleID,
 						apiPath: data.apiPath,
 						value: recordedValue(data, implValue),
+						node: data.____wrapperRef,
 						source: data.source,
 						filePath: data.filePath,
 						exportPath: data.exportPath ?? null,
@@ -4564,6 +4566,8 @@ class Slothlet {
 		//    the new copy takes from them (history, hooks, metadata, the permission state) is read as late as it can be,
 		//    and takes in changes calls made while the reload ran. Without one, load() replaces them on the instance.
 		const oldHandlers = { ...this.handlers };
+		// The id the replaced tree's root module had: writes made on its own values are made on the new tree's root module.
+		const replacedBaseID = this.baseModuleID;
 		// A loaded instance always has an api manager with state; the `?? null` fallback is never taken.
 		/* v8 ignore next */
 		const oldApiState = oldHandlers.apiManager?.state ?? null;
@@ -4766,6 +4770,8 @@ class Slothlet {
 		this.handlers.apiManager._keepHiddenNodeWrites(oldHandlers.apiManager._replacedNodeWrites());
 		this.handlers.apiManager._keepHiddenNodeWrites(this.#handHiddenWrites(replacedApi, handedWrites));
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		// The writes stay on the tree the reload keeps them on, so they stay on record, above the adds it has replayed.
+		this.handlers.ownership?.carryWrites?.(oldHandlers.ownership.exportState().writes, replacedBaseID);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.

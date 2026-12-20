@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T12:36:13-08:00 (1797798973)
+ *	@Last modified time: 2026-12-20T14:42:42-08:00 (1797806562)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,7 +55,8 @@ import {
 	regExpReplace,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-const { resolveWrapper } = unifiedWrapperInternals("lib/handlers/ownership");
+const wrapperOwn = unifiedWrapperInternals("lib/handlers/ownership");
+const { resolveWrapper } = wrapperOwn;
 
 /**
  * `register()`'s `source` value for a post-hoc "confirm this moduleID still owns this subtree"
@@ -159,6 +160,19 @@ const WEAK_HOLDS = new WeakMap();
  */
 function holdByRef(entry, hold) {
 	WeakMapMethods.set(WEAK_HOLDS, entry, hold);
+	// The node the entry recorded is held no more strongly than its value: it answers while anything else holds the node.
+	Objects.defineProperty(entry, "node", {
+		__proto__: null,
+		configurable: true,
+		enumerable: true,
+		get: () => {
+			const held = WeakRefMethods.deref(hold.ref);
+			return held === undefined ? null : resolveWrapper(held);
+		},
+		set: (value) => {
+			Objects.defineProperty(entry, "node", { __proto__: null, configurable: true, enumerable: true, writable: true, value });
+		}
+	});
 	Objects.defineProperty(entry, "value", {
 		__proto__: null,
 		configurable: true,
@@ -167,6 +181,28 @@ function holdByRef(entry, hold) {
 		set: (value) => {
 			WeakMapMethods.delete(WEAK_HOLDS, entry);
 			Objects.defineProperty(entry, "value", { __proto__: null, configurable: true, enumerable: true, writable: true, value });
+		}
+	});
+}
+
+/**
+ * Record the node an entry brought on the entry, held no more strongly than the tree holds it: it answers while anything else
+ * holds the node, so a reload or a removal that lets a tree go lets it be collected whatever the record says.
+ * @param {object} entry - The entry.
+ * @param {object|Function} node - The node.
+ * @returns {void}
+ * @private
+ */
+function holdNode(entry, node) {
+	if (WeakMapMethods.has(WEAK_HOLDS, entry)) return;
+	const ref = new WeakRef(node);
+	Objects.defineProperty(entry, "node", {
+		__proto__: null,
+		configurable: true,
+		enumerable: true,
+		get: () => resolveWrapper(WeakRefMethods.deref(ref) ?? null),
+		set: (value) => {
+			Objects.defineProperty(entry, "node", { __proto__: null, configurable: true, enumerable: true, writable: true, value });
 		}
 	});
 }
@@ -453,13 +489,9 @@ export class OwnershipManager extends ComponentBase {
 		// container → the layer whose value the container holds now, worked out once and kept until a layer changes the answer.
 		/** @type {Map<string, object|null>} */
 		this._holders = new Map();
-		// A node's raw wrapper → the entry that brought it and the path it was registered at.
-		/** @type {WeakMap<object, {entry: object, path: string, version: number, valid: boolean}>} */
-		this._nodeEntries = new WeakMap();
-		// How many times a layer has changed what a container may hold: an answer kept with the count it was found at stands
-		// while the count has not moved.
+		// The order of the members within one add: each entry takes the next number when it is registered.
 		/** @type {number} */
-		this._version = 0;
+		this._n = 0;
 	}
 
 	/**
@@ -468,7 +500,6 @@ export class OwnershipManager extends ComponentBase {
 	 * @private
 	 */
 	_touch() {
-		this._version++;
 		if (this._holders.size > 0) MapMethods.clear(this._holders);
 	}
 
@@ -489,7 +520,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {string} moduleID - The module the add mounts.
 	 * @param {string} mount - The add's mount path (`""` for the root).
 	 * @param {string} mode - The collision mode the add really uses.
-	 * @returns {{mark: {seq: number, mode: string}, previous: {seq: number, mode: string}|null}} The place the add has, and
+	 * @returns {{mark: {seq: number, mode: string}, previous: {seq: number, mode: string}|null, fresh: boolean}} The place the add has, and
 	 *   what the module had at this mount before, to give back with {@link OwnershipManager#restoreAdd} if the add is abandoned.
 	 * @public
 	 *
@@ -508,8 +539,20 @@ export class OwnershipManager extends ComponentBase {
 		const previous = MapMethods.get(marks, mount) ?? null;
 		const replacing = mode === "replace" || mode === "merge-replace";
 		const mark = previous && !replacing ? previous : { seq: this.nextSeq(), mode: replacing ? mode : "merge" };
+		// Open while the add places its members.
+		mark.open = true;
 		MapMethods.set(marks, mount, mark);
-		return { mark, previous };
+		return { mark, previous, fresh: previous === null };
+	}
+
+	/**
+	 * The add that took `mark` has placed its members: what registers under the module later is placed by where it hangs.
+	 * @param {{open?: boolean}} mark - The mark {@link OwnershipManager#beginAdd} returned.
+	 * @returns {void}
+	 * @public
+	 */
+	endAdd(mark) {
+		mark.open = false;
 	}
 
 	/**
@@ -524,9 +567,16 @@ export class OwnershipManager extends ComponentBase {
 		this._touch();
 		const marks = MapMethods.get(this.moduleAdds, moduleID);
 		if (!marks) return;
-		if (previous) MapMethods.set(marks, mount, previous);
-		else MapMethods.delete(marks, mount);
-		if (MapMethods.size(marks) === 0) MapMethods.delete(this.moduleAdds, moduleID);
+		const mark = MapMethods.get(marks, mount);
+		if (previous) {
+			previous.open = false;
+			MapMethods.set(marks, mount, previous);
+		} else {
+			MapMethods.delete(marks, mount);
+			// A place the abandoned add took itself: what it recorded under it goes with it.
+			if (mark) this.dropAdd(mark.seq);
+		}
+		if (MapMethods.get(this.moduleAdds, moduleID) === marks && MapMethods.size(marks) === 0) MapMethods.delete(this.moduleAdds, moduleID);
 	}
 
 	/**
@@ -538,22 +588,43 @@ export class OwnershipManager extends ComponentBase {
 	 * @returns {{seq: number, mode: string, mount: string}} The place, the mode and the mount.
 	 * @private
 	 */
-	#markFor(moduleID, apiPath, collisionMode) {
+	#markFor(moduleID, apiPath, collisionMode, source = "core") {
 		if (moduleID === this.slothlet?.baseModuleID) return { seq: 0, mode: "base", mount: "" };
 		let marks = MapMethods.get(this.moduleAdds, moduleID);
 		let match = null;
 		let matchLength = -1;
+		let building = null;
+		let buildingLength = -1;
 		if (marks) {
 			for (const ofEntry of mapEntries(marks)) {
 				const mount = ofEntry[0];
 				const covers = mount === "" || apiPath === mount || StringMethods.startsWith(apiPath, `${mount}.`);
-				if (covers && mount.length > matchLength) {
+				if (!covers) continue;
+				if (mount.length > matchLength) {
 					match = { seq: ofEntry[1].seq, mode: ofEntry[1].mode, mount };
 					matchLength = mount.length;
 				}
+				if (ofEntry[1].open === true && mount.length > buildingLength) {
+					building = { seq: ofEntry[1].seq, mode: ofEntry[1].mode, mount };
+					buildingLength = mount.length;
+				}
 			}
 		}
-		if (match) return match;
+		// The module's earliest add that covers the path. Eager placement is first come: a module added again over what it already
+		// holds keeps its place, so a member a lazy node registers later, or a deeper mount registers first, is placed the same.
+		let first = match;
+		if (marks) {
+			for (const ofEntry of mapEntries(marks)) {
+				const mount = ofEntry[0];
+				const covers = mount === "" || apiPath === mount || StringMethods.startsWith(apiPath, `${mount}.`);
+				if (covers && (first === null || ofEntry[1].seq < first.seq)) first = { seq: ofEntry[1].seq, mode: ofEntry[1].mode, mount };
+			}
+		}
+		// What an add is placing now is that add's, when it replaces; one that merges leaves the earlier place.
+		if (building && (building.mode === "replace" || building.mode === "merge-replace" || first === null)) return building;
+		if (first !== null) return first;
+		// A member module code created takes no place of its own in the order: it has no add, and its write layer stands for it.
+		if (source === "created") return { seq: this.nextSeq(), mode: "merge", mount: apiPath };
 		// A registration no add announced (a host's member, a test): its own place, shared by the module's later ones.
 		const mode = collisionMode === "replace" || collisionMode === "merge-replace" ? collisionMode : "merge";
 		if (!marks) {
@@ -1123,16 +1194,13 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	register(options) {
-		// A module's entry registered again at the same path is the same layer holding another value (a node assigned over
-		// it): the nodes it brought first stay the ones it brought.
-		const stack = MapMethods.get(this.pathToModule, options.apiPath);
-		const again = stack !== undefined && ArrayMethods.find(stack, (held) => held.moduleID === options.moduleID) !== undefined;
 		const entry = this.#registerEntry(options);
 		this._touch();
-		// The node the entry brought, so a write made on it is made on this layer's value, wherever the key stands now.
-		if (entry && !again) {
+		if (entry) {
+			// Where the member stands among the others of its add, and the module's own node at this path: kept on the entry,
+			// so the node is known whether the key holds it now or another module's value hid it.
 			const node = resolveWrapper(options.node ?? options.value);
-			if (node) WeakMapMethods.set(this._nodeEntries, node, { entry, path: options.apiPath, version: -1, valid: false });
+			if (node !== null && (entry.node === null || entry.node.____slothletInternal.invalid === true)) holdNode(entry, node);
 		}
 		return entry;
 	}
@@ -1216,7 +1284,7 @@ export class OwnershipManager extends ComponentBase {
 			existingEntry.source = source;
 			existingEntry.timestamp = this.clock.now();
 			// A module added again at this mount under a replacing mode takes the new place; under a merging mode it keeps its old one.
-			const mark = this.#markFor(moduleID, apiPath, collisionMode);
+			const mark = this.#markFor(moduleID, apiPath, collisionMode, source);
 			if ((mark.mode === "replace" || mark.mode === "merge-replace") && existingEntry.seq !== mark.seq) {
 				existingEntry.seq = mark.seq;
 				existingEntry.mode = mark.mode;
@@ -1363,7 +1431,7 @@ export class OwnershipManager extends ComponentBase {
 				(isLeafValue(currentOwner.value) && typeof value === "object" && value !== null) ||
 				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null));
 
-		const mark = this.#markFor(moduleID, apiPath, collisionMode);
+		const mark = this.#markFor(moduleID, apiPath, collisionMode, source);
 		const entry = {
 			moduleID,
 			source,
@@ -1376,7 +1444,10 @@ export class OwnershipManager extends ComponentBase {
 			// Where the add that brought this sits in the order, how it really placed, and where it was mounted.
 			seq: mark.seq,
 			mode: mark.mode,
-			mount: mark.mount
+			mount: mark.mount,
+			// The place among the members of its add, and the module's own node at the path (set by register()).
+			n: ++this._n,
+			node: null
 		};
 		// The same mark the duplicate branch keeps current (#1627): whatever site recorded the node — the load's
 		// confirming walk, the generic impl:created subscriber a lazy materialization fires, a merge — an entry whose
@@ -1793,6 +1864,10 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {PropertyDescriptor|null} write.descriptor - The descriptor as defined, never read through a getter; `null` for a delete.
 	 * @param {object|Function|null} [write.was=null] - The node the key held before the write, so a write of that node back
 	 *   puts the key as it was (see {@link OwnershipManager#clearDelete}).
+	 * @param {string|null} [write.onModule=null] - The module of the add layer the write was made on, when it was made on one.
+	 * @param {string|null} [write.onMount=null] - The mount that add took.
+	 * @param {object[]|null} [write.replaced=null] - A list that takes the layers this one replaced, for a write that may
+	 *   not stand to give them back (see {@link OwnershipManager#undoWrite}).
 	 * @returns {object|null} The layer: `{ seq, write: true, writer, on, descriptor }`; `null` for a delete of a key nothing
 	 *   is recorded under.
 	 * @public
@@ -1805,7 +1880,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @example
 	 * ownership.recordWrite({ container: "math", key: "pi", writer: null, on: 1, descriptor: { value: 3, writable: true } });
 	 */
-	recordWrite({ container, key, writer = null, on = null, descriptor, was = null }) {
+	recordWrite({ container, key, writer = null, on = null, onModule = null, onMount = null, descriptor, was = null, replaced = null }) {
 		const at = containerKey(container);
 		const list = this.#writeList(at, key);
 		let took = was === null || was === undefined ? null : new WeakRef(was);
@@ -1818,6 +1893,7 @@ export class OwnershipManager extends ComponentBase {
 				if (took === null && list[index].was) took = list[index].was;
 				replacedWrite = true;
 				if (list[index].descriptor === null || writeShapes(list[index].descriptor)) reshaped = true;
+				if (replaced !== null) listPush(replaced, list[index]);
 				listSplice(list, index, 1);
 			}
 		}
@@ -1828,6 +1904,11 @@ export class OwnershipManager extends ComponentBase {
 			return null;
 		}
 		const layer = { seq: this.nextSeq(), write: true, writer, on, descriptor };
+		// The add the write was made on, so a full reload can find that add again under the number it takes then.
+		if (onModule !== null) {
+			layer.onModule = onModule;
+			layer.onMount = onMount;
+		}
 		if (took !== null) layer.was = took;
 		listPush(this.#writeList(at, key, true), layer);
 		if (reshaped || (typeof key === "string" && MapMethods.has(this._holders, escapeSegment(key, at)))) this._touch();
@@ -1843,6 +1924,8 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	dropWrite(container, key, layer) {
+		// A layer taken off is not given back by a write that replaced it and is refused later.
+		layer.gone = true;
 		const at = containerKey(container);
 		const list = this.#writeList(at, key);
 		const index = list ? ArrayMethods.indexOf(list, layer) : -1;
@@ -1854,6 +1937,70 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Take the write layers a replaced tree held into this one, after a full reload has replayed the adds: the writes stay
+	 * live on the nodes the reload keeps, so they stay on record. They take places above the replayed adds, in the order they
+	 * were made, and each is made on the add layer it was made on, found again by its module and mount.
+	 * @param {Array<[string, Array<[string|symbol, object[]]>]>} exported - The `writes` of {@link OwnershipManager#exportState}.
+	 * @param {string|null} [replacedBase=null] - The base module id of the replaced tree, whose adds are this tree's base load.
+	 * @returns {number} How many layers were carried.
+	 * @public
+	 */
+	carryWrites(exported, replacedBase = null) {
+		const all = [];
+		for (let ofIndex = 0; ofIndex < exported.length; ofIndex++) {
+			const keys = exported[ofIndex][1];
+			for (let ofKey = 0; ofKey < keys.length; ofKey++) {
+				for (let at = 0; at < keys[ofKey][1].length; at++)
+					listPush(all, { container: exported[ofIndex][0], key: keys[ofKey][0], layer: keys[ofKey][1][at] });
+			}
+		}
+		ArrayMethods.sort(all, (a, b) => a.layer.seq - b.layer.seq);
+		const renumbered = new Map();
+		let carried = 0;
+		for (let ofIndex = 0; ofIndex < all.length; ofIndex++) {
+			const { container, key, layer } = all[ofIndex];
+			let on = layer.on;
+			if (layer.onModule !== undefined) {
+				const mark =
+					layer.onModule === replacedBase
+						? { seq: 0 }
+						: MapMethods.get(MapMethods.get(this.moduleAdds, layer.onModule) ?? new Map(), layer.onMount);
+				// The add the write was made on is not in the new tree: the write has nothing to stand on.
+				if (mark === undefined) continue;
+				on = mark.seq;
+			} else if (on !== null && on !== 0 && MapMethods.has(renumbered, on)) {
+				on = MapMethods.get(renumbered, on);
+			}
+			const next = { ...layer, seq: this.nextSeq(), on };
+			MapMethods.set(renumbered, layer.seq, next.seq);
+			listPush(this.#writeList(container, key, true), next);
+			carried++;
+		}
+		if (carried > 0) this._touch();
+		return carried;
+	}
+
+	/**
+	 * Take a write layer off a key, and give back the layers it replaced and the deletes it took off: the write did not stand.
+	 * @param {string|string[]} container - The api path of the container, or its segments.
+	 * @param {string|symbol} key - The key.
+	 * @param {object|null} layer - The layer {@link OwnershipManager#recordWrite} returned; `null` for a write that recorded none.
+	 * @param {object[]} given - The layers to give back, as `recordWrite` (`replaced`) and `clearDelete` (`taken`) collected them.
+	 * @returns {void}
+	 * @public
+	 */
+	undoWrite(container, key, layer, given) {
+		const at = containerKey(container);
+		if (layer) this.dropWrite(container, key, layer);
+		const back = filterList(given, (earlier) => earlier.gone !== true);
+		if (back.length === 0) return;
+		const list = this.#writeList(at, key, true);
+		for (let ofIndex = 0; ofIndex < back.length; ofIndex++) listPush(list, back[ofIndex]);
+		ArrayMethods.sort(list, (a, b) => a.seq - b.seq);
+		this._touch();
+	}
+
+	/**
 	 * Take off a key what a writer's change took off it, because that very node was written back.
 	 * @param {string|string[]} container - The api path of the container, or its segments.
 	 * @param {string|symbol} key - The key.
@@ -1861,6 +2008,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {object|Function} [node] - The node written back. Without one, every delete layer of the writer goes.
 	 * @param {boolean} [byPath=false] - A layer that did not record which node it took off goes too: the caller has seen that the
 	 *   node written back stands at this key's own path.
+	 * @param {object[]|null} [taken=null] - A list that takes the layers removed, to give back with {@link OwnershipManager#undoWrite}.
 	 * @returns {number} How many layers were removed.
 	 * @public
 	 *
@@ -1871,7 +2019,7 @@ export class OwnershipManager extends ComponentBase {
 	 * @example
 	 * ownership.clearDelete("pair", "second", null, node);
 	 */
-	clearDelete(container, key, writer = null, node = undefined, byPath = false) {
+	clearDelete(container, key, writer = null, node = undefined, byPath = false, taken = null) {
 		const at = containerKey(container);
 		const list = this.#writeList(at, key);
 		if (!list) return 0;
@@ -1884,6 +2032,7 @@ export class OwnershipManager extends ComponentBase {
 			} else if (layer.was) {
 				if (WeakRefMethods.deref(layer.was) !== node) continue;
 			} else if (!byPath || layer.descriptor !== null) continue;
+			if (taken !== null) listPush(taken, layer);
 			listSplice(list, index, 1);
 			removed++;
 		}
@@ -1910,11 +2059,14 @@ export class OwnershipManager extends ComponentBase {
 			const stack = MapMethods.get(this.pathToModule, path) ?? [];
 			for (let ofIndex = 0, ofList = stack; ofIndex < ofList.length; ofIndex++) {
 				const entry = ofList[ofIndex];
+				// A member module code created is no add: the write layer that made it stands for it.
+				if (entry.source === "created") continue;
 				listPush(out, {
 					seq: entry.seq,
 					mode: entry.mode,
-					kind: kindOfValue(entry.value),
+					kind: this.#kindOf(entry),
 					members: this.#bringsMembers(entry, path),
+					atMount: entry.mount === path,
 					moduleID: entry.moduleID,
 					path,
 					entry
@@ -1924,6 +2076,23 @@ export class OwnershipManager extends ComponentBase {
 		const writes = this.#writeList(containerKey(container), key) ?? [];
 		for (let ofIndex = 0, ofList = writes; ofIndex < ofList.length; ofIndex++) listPush(out, ofList[ofIndex]);
 		return ArrayMethods.sort(out, (a, b) => a.seq - b.seq);
+	}
+
+	/**
+	 * The kind of what an add brought, read from the node it brought when it brought one: a function stays a function whatever
+	 * proxy stands for it, and a namespace a namespace.
+	 * @param {object} entry - An add layer's entry.
+	 * @returns {string} The kind (see {@link kindOfValue}).
+	 * @private
+	 */
+	#kindOf(entry) {
+		const node = entry.node !== null && entry.node !== undefined ? entry.node : resolveWrapper(entry.value);
+		if (node === null) return kindOfValue(entry.value);
+		const impl = node.____slothletInternal.impl;
+		// A node that has not loaded holds no value yet: it is a namespace until it does.
+		if (impl === undefined || impl === null) return node.____slothletInternal.state.materialized ? "null" : "namespace";
+		if (typeof impl === "function" || (typeof impl === "object" && typeof impl.default === "function")) return "function";
+		return kindOfValue(impl) === "primitive" ? "primitive" : "namespace";
 	}
 
 	/**
@@ -1976,14 +2145,10 @@ export class OwnershipManager extends ComponentBase {
 	 * ownership.holderOfNode(rawWrapper)?.seq;
 	 */
 	holderOfNode(node) {
-		const held = WeakMapMethods.get(this._nodeEntries, node);
-		if (held === undefined) return null;
-		if (held.version !== this._version) {
-			const stack = MapMethods.get(this.pathToModule, held.path);
-			held.valid = stack !== undefined && ArrayMethods.includes(stack, held.entry);
-			held.version = this._version;
-		}
-		return held.valid ? held.entry : null;
+		const path = node.____slothletInternal?.apiPath;
+		if (typeof path !== "string") return null;
+		const stack = MapMethods.get(this.pathToModule, path);
+		return stack === undefined ? null : (ArrayMethods.find(stack, (entry) => entry.node === node) ?? null);
 	}
 
 	/**
@@ -2234,6 +2399,7 @@ export class OwnershipManager extends ComponentBase {
 	 *   live api under. `"replace"`/`"merge-replace"` make `moduleID` the current owner of every path the
 	 *   walk reaches (#524); any other value only confirms the paths without changing their order.
 	 * @param {WeakSet} [options.visited] - Visited objects (prevents circular refs)
+	 * @param {boolean} [options.top=true] - The call is the add's own root, not a member walked from one.
 	 * @returns {void}
 	 * @public
 	 *
@@ -2253,16 +2419,21 @@ export class OwnershipManager extends ComponentBase {
 	 * @example
 	 * ownership.registerSubtree(apiToMerge, "shadow", "launcher.session", { collisionMode: "replace" });
 	 */
-	registerSubtree(api, moduleID, path, { collisionMode = "merge", visited = new WeakSet() } = {}) {
-		if (!api || typeof api !== "object") return;
+	registerSubtree(api, moduleID, path, { collisionMode = "merge", visited = new WeakSet(), top = true } = {}) {
+		if (api === undefined) return;
+		const claims = collisionMode === "replace" || collisionMode === "merge-replace";
+		// A member that is no object (a primitive, `null`, a plain function) is one entry and has nothing under it. A function
+		// node an add mounts itself carries its members like an object does.
+		if (api === null || (typeof api !== "object" && !(typeof api === "function" && top && resolveWrapper(api) !== null))) {
+			if (path) this.#confirm(moduleID, path, api, claims);
+			return;
+		}
 
 		// Prevent infinite recursion on circular references
 		if (WeakSetMethods.has(visited, api)) {
 			return;
 		}
 		WeakSetMethods.add(visited, api);
-
-		const claims = collisionMode === "replace" || collisionMode === "merge-replace";
 
 		// Register this level if path exists
 		if (path) {
@@ -2298,7 +2469,7 @@ export class OwnershipManager extends ComponentBase {
 				// plain JavaScript. Walking them ran the Proxy's traps at load in eager mode only — a lazy node is never
 				// walked below — so what the module's own code saw differed by mode.
 				if (value !== null && typeof value === "object" && !Arrays.isArray(value) && !frontsUserProxy(value)) {
-					this.registerSubtree(value, moduleID, childPath, { collisionMode, visited });
+					this.registerSubtree(value, moduleID, childPath, { collisionMode, visited, top: false });
 				}
 			}
 		}
@@ -2324,6 +2495,8 @@ export class OwnershipManager extends ComponentBase {
 			collisionMode: "merge",
 			filePath: null
 		});
+		// The walk goes in key order: that is the order of the members within the add.
+		if (entry) entry.n = ++this._n;
 		if (!claim || !entry) return;
 		entry.isMergeLoss = false;
 		// Claimed: the module's content is live at the path again.
@@ -2371,7 +2544,10 @@ export class OwnershipManager extends ComponentBase {
 				exportPath: entry.exportPath ?? null,
 				memberExportPaths: entry.memberExportPaths ?? null,
 				source: entry.source,
-				isMergeLoss: entry.isMergeLoss
+				isMergeLoss: entry.isMergeLoss,
+				seq: entry.seq,
+				mode: entry.mode,
+				mount: entry.mount
 			});
 		}
 		return snapshot;
@@ -2411,6 +2587,12 @@ export class OwnershipManager extends ComponentBase {
 		entry.memberExportPaths = snapshot.memberExportPaths ?? null;
 		entry.source = snapshot.source;
 		entry.isMergeLoss = snapshot.isMergeLoss;
+		// The place the entry had in the order, which a replacing add that was abandoned moved.
+		if (snapshot.seq !== undefined) {
+			entry.seq = snapshot.seq;
+			entry.mode = snapshot.mode;
+			entry.mount = snapshot.mount;
+		}
 	}
 
 	/**
@@ -2454,7 +2636,10 @@ export class OwnershipManager extends ComponentBase {
 			exportPath: entry.exportPath ?? null,
 			memberExportPaths: entry.memberExportPaths ?? null,
 			source: entry.source,
-			isMergeLoss: entry.isMergeLoss
+			isMergeLoss: entry.isMergeLoss,
+			seq: entry.seq,
+			mode: entry.mode,
+			mount: entry.mount
 		};
 	}
 
@@ -2693,6 +2878,7 @@ export class OwnershipManager extends ComponentBase {
 		MapMethods.clear(this.children);
 		MapMethods.clear(this.writes);
 		this._seq = 1;
+		this._n = 0;
 	}
 
 	/**
@@ -2707,10 +2893,20 @@ export class OwnershipManager extends ComponentBase {
 					paths = entry5[1];
 				return [id, setToArray(paths)];
 			}),
-			pathToModule: mapEntriesToArray(this.pathToModule),
-			moduleAdds: mapList(mapEntriesToArray(this.moduleAdds), (entry6) => [entry6[0], mapEntriesToArray(entry6[1])]),
-			writes: mapList(mapEntriesToArray(this.writes), (entry7) => [entry7[0], mapEntriesToArray(entry7[1])]),
-			seq: this._seq
+			// The lists and the layers are copies: an entry or a layer recorded after the export is not in it. An entry stays the one
+			// entry, since the hold of one that holds its value weakly is kept by its identity (see keepHold), and a hold that is
+			// let go of later is let go of in every copy.
+			pathToModule: mapList(mapEntriesToArray(this.pathToModule), (entry4) => [entry4[0], mapList(entry4[1], (entry) => entry)]),
+			moduleAdds: mapList(mapEntriesToArray(this.moduleAdds), (entry6) => [
+				entry6[0],
+				mapList(mapEntriesToArray(entry6[1]), (mark) => [mark[0], { ...mark[1] }])
+			]),
+			writes: mapList(mapEntriesToArray(this.writes), (entry7) => [
+				entry7[0],
+				mapList(mapEntriesToArray(entry7[1]), (keyed) => [keyed[0], mapList(keyed[1], (layer) => ({ ...layer }))])
+			]),
+			seq: this._seq,
+			n: this._n
 		};
 	}
 
@@ -2743,5 +2939,6 @@ export class OwnershipManager extends ComponentBase {
 			MapMethods.set(this.writes, state.writes[i][0], mapFrom(state.writes[i][1]));
 		}
 		if (typeof state.seq === "number") this._seq = state.seq;
+		if (typeof state.n === "number") this._n = state.n;
 	}
 }

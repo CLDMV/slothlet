@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:09:44-08:00 (1797793784)
+ *	@Last modified time: 2026-12-20T14:42:44-08:00 (1797806564)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -96,14 +96,14 @@ export function decide(held, incoming, atMount = false) {
 	if (mode === "delete") return { takes: false, joins: false, replaces: true, call: "none" };
 	if (mode === "write") return take(true, kind === "function" ? "incoming" : "none");
 	if (mode === "replace") return take(true, kind === "function" ? "incoming" : "none");
-	// `null` under `merge` counts as nothing there, as an add treats it.
-	const empty = held === "nothing" || (held === "null" && mode === "merge");
+	// Only a key holding nothing is empty: `null` held keeps its place against a merge, as an add leaves it.
+	const empty = held === "nothing";
 	if (empty) return take(false, kind === "function" ? "incoming" : "none");
 	if (mode === "merge") {
 		// A function holds its place: it keeps the call and the incoming node's members merge onto it.
 		if (held === "function") return kind === "function" || kind === "namespace" ? join("held") : lose();
-		// A primitive holds its place against anything.
-		if (isLeaf(held)) return lose();
+		// A primitive holds its place against a namespace; a function merged onto it takes the place, as an add does.
+		if (isLeaf(held)) return held === "primitive" && kind === "function" ? take(false, "incoming") : lose();
 		// A namespace held.
 		if (kind === "namespace") return join("none");
 		if (kind === "function") return join("incoming");
@@ -140,6 +140,7 @@ export function decide(held, incoming, atMount = false) {
  * @property {object|null} owner - The holder for a function or data; the last layer that took part for a namespace.
  * @property {object|null} value - The write layer whose data stands, or `null`.
  * @property {number} placed - The `seq` of the layer that last placed the key; the key order follows it.
+ * @property {object|null} placedBy - The layer that last placed the key; of two keys placed by one add, its `n` orders them.
  * @property {object[]} layers - The layers that took part, in order.
  */
 
@@ -149,7 +150,8 @@ export function decide(held, incoming, atMount = false) {
  *   descriptor }`) of one key.
  * @param {number} [since=0] - The floor handed down by the parent: layers placed before it are hidden.
  * @param {object} [options] - Options.
- * @param {boolean} [options.atMount=false] - Whether the key is an add's own mount point.
+ * @param {boolean} [options.atMount=false] - Whether the key is an add's own mount point, for a layer that does not say (a layer
+ *   from the ownership stack carries its own `atMount`).
  * @param {Set<number>|null} [options.standing=null] - The `seq` of the container's layers whose value stands; a write made
  *   `on` any other layer is hidden. `null` hides nothing.
  * @returns {FoldResult} What the key holds.
@@ -167,6 +169,7 @@ export function foldLayers(layers, since = 0, { atMount = false, standing = null
 		owner: null,
 		value: null,
 		placed: -1,
+		placedBy: null,
 		layers: []
 	};
 	for (let ofIndex = 0, ofList = ordered; ofIndex < ofList.length; ofIndex++) {
@@ -176,7 +179,7 @@ export function foldLayers(layers, since = 0, { atMount = false, standing = null
 		if (isWrite && standing !== null && layer.on !== undefined && layer.on !== null && !SetMethods.has(standing, layer.on)) continue;
 		const incomingKind = isWrite ? kindOfDescriptor(layer.descriptor) : layer.kind;
 		const mode = isWrite ? (layer.descriptor === null ? "delete" : "write") : layer.mode === "base" ? "replace" : layer.mode;
-		const decision = decide(state.kind, { kind: incomingKind, mode, members: layer.members }, atMount);
+		const decision = decide(state.kind, { kind: incomingKind, mode, members: layer.members }, layer.atMount ?? atMount);
 		if (mode === "delete") {
 			state.kind = "nothing";
 			state.holder = null;
@@ -186,6 +189,7 @@ export function foldLayers(layers, since = 0, { atMount = false, standing = null
 			state.owner = null;
 			state.value = null;
 			state.placed = layer.seq;
+			state.placedBy = layer;
 			state.layers = [];
 			continue;
 		}
@@ -198,9 +202,15 @@ export function foldLayers(layers, since = 0, { atMount = false, standing = null
 			state.value = null;
 		}
 		if (decision.takes) {
+			// A value put over another keeps the key's place; a key that was empty, or one a merge-replace leaf took without
+			// joining, takes the place of the layer that put it there.
+			const moves = state.kind === "nothing" || (mode === "merge-replace" && !decision.joins);
 			state.kind = incomingKind;
 			state.holder = layer;
-			state.placed = layer.seq;
+			if (moves) {
+				state.placed = layer.seq;
+				state.placedBy = layer;
+			}
 		} else if (decision.call === "incoming") {
 			// A function arriving at a namespace makes it callable.
 			state.kind = "function";
@@ -210,7 +220,8 @@ export function foldLayers(layers, since = 0, { atMount = false, standing = null
 		state.value = isWrite && decision.takes ? layer : state.value;
 		listPush(state.standing, layer.seq);
 		listPush(state.layers, layer);
-		state.owner = state.kind === "namespace" ? layer : (state.holder ?? layer);
+		// A function merged onto a namespace answers the call: it is the owner, as the tree's own owner is.
+		state.owner = state.kind === "namespace" || (decision.joins && decision.call === "incoming") ? layer : (state.holder ?? layer);
 	}
 	return state;
 }

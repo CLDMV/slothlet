@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T12:36:14-08:00 (1797798974)
+ *	@Last modified time: 2026-12-20T14:42:43-08:00 (1797806563)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2238,7 +2238,14 @@ export function MaterializeLayer(Base) {
 				releaseLeafFileRefs(this);
 				// A discarded wrapper never loads, so it stops counting toward the materialization total (#588).
 				this.___trackLazyLoad("discard");
-				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653).
+				// Nor takes the changes queued for it, and the refusals of those made on it go with it (#653). A queued change that
+				// recorded a write layer when it was made leaves no write: its node is gone.
+				const queued = this.____slothletInternal.pendingChanges;
+				if (queued)
+					for (let ofIndex = 0; ofIndex < queued.length; ofIndex++) {
+						if (queued[ofIndex].layer)
+							this.____slothlet.handlers?.ownership?.dropWrite(queued[ofIndex].container, queued[ofIndex].prop, queued[ofIndex].layer);
+					}
 				this.____slothletInternal.pendingChanges = null;
 				WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
 					? undefined
