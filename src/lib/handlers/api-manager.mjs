@@ -1952,6 +1952,105 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether the member a path held before an add placed anything there is another node stored there, whose own
+	 * api path is not the path it was reached at (#625): the add then merged into the node the alias stands for,
+	 * and a rollback leaves the member, with the ownership revert taking back what the add registered inside.
+	 * @param {*} value - The member's value.
+	 * @param {string} path - The api path the member was reached at.
+	 * @returns {boolean} Whether it is an alias.
+	 * @private
+	 */
+	#isAliasNode(value, path) {
+		const wrapper = resolveWrapper(value);
+		return wrapper !== null && String(wrapper.____slothletInternal.apiPath ?? "") !== path;
+	}
+
+	/**
+	 * The node `parts` of the live api reaches, read the way a removal's walk reads: member reads, never an
+	 * accessor's getter, and never a member a module's own Proxy would answer from its traps (#597) — those run
+	 * module code.
+	 * @param {string[]} parts - Path segments from the api root.
+	 * @returns {undefined|*} The node, or undefined when a segment on the way holds nothing.
+	 * @private
+	 */
+	#nodeAt(parts) {
+		let node = this.slothlet.api;
+		for (let index = 0; index < parts.length; index++) {
+			if (!node || (typeof node !== "object" && typeof node !== "function")) return undefined;
+			node = readApiMember(node, parts[index]);
+		}
+		return node;
+	}
+
+	/**
+	 * Take the member `parts` holds back off the live tree, the way a removal's detach does — from the wrapper,
+	 * its impl and the node itself — without reading the member: a module's own Proxy answers a read of it from
+	 * its traps, which are module code, and a refused add's cleanup runs none (#1705). A frozen or sealed holder
+	 * answers `false` rather than throwing (#485).
+	 * @param {string[]} parts - Path segments from the api root.
+	 * @returns {void}
+	 * @private
+	 */
+	#detachMember(parts) {
+		let parent = this.slothlet.api;
+		for (let index = 0; index < parts.length - 1; index++) {
+			const member = readApiMember(parent, parts[index]);
+			if (!member || (typeof member !== "object" && typeof member !== "function")) return;
+			parent = member;
+		}
+		const key = parts[parts.length - 1];
+		const wrapper = resolveWrapper(parent);
+		if (wrapper && !isFrameworkReservedKey(key) && Objects.hasOwn(wrapper, key)) delete wrapper[key];
+		const impl = wrapper?.____slothletInternal?.impl;
+		if (impl && typeof impl === "object") Reflect.deleteProperty(impl, key);
+		this.#beforeRootChange(parent);
+		frameworkWrite(parent, () => Reflect.deleteProperty(parent, key));
+	}
+
+	/**
+	 * Take a member a refused add placed back off the live tree (#1705), and prune the ancestors the add created
+	 * with it, deepest first, each only once nothing holds it any more — the way a removal's detach and prune do.
+	 * @param {string[]} parts - Path segments of the member, from the api root.
+	 * @param {string[][]} absentAncestors - The ancestor paths the add created, shallowest first.
+	 * @returns {void}
+	 * @private
+	 */
+	#detachMemberAt(parts, absentAncestors) {
+		this.#detachMember(parts);
+		for (let index = absentAncestors.length - 1; index >= 0; index--) {
+			const ancestorParts = absentAncestors[index];
+			const node = this.#nodeAt(ancestorParts);
+			const raw = resolveWrapper(node);
+			const callable = Boolean(raw) && unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(raw.____slothletInternal?.impl);
+			if (node && (typeof node === "object" || typeof node === "function") && !holdsApiMembers(node) && !callable) {
+				this.#detachMember(ancestorParts);
+			}
+		}
+	}
+
+	/**
+	 * Put a prior member back on the live tree the framework's own write takes (#1705): the write a removal's
+	 * restore makes through the tree, with no registration of its own — for a prior value no owner is registered
+	 * under, where a restore through setValueAtPath would have no module to register it for.
+	 * @param {string[]} parts - Path segments of the member, from the api root.
+	 * @param {*} value - The prior value.
+	 * @returns {void}
+	 * @private
+	 */
+	#writeMemberBack(parts, value) {
+		let parent = this.slothlet.api;
+		for (let index = 0; index < parts.length - 1; index++) {
+			const member = readApiMember(parent, parts[index]);
+			if (!member || (typeof member !== "object" && typeof member !== "function")) return;
+			parent = member;
+		}
+		this.#beforeRootChange(parent);
+		frameworkWrite(parent, () => {
+			parent[parts[parts.length - 1]] = value;
+		});
+	}
+
+	/**
 	 * Walk the live tree along `parts` the way a write there reaches it (#625). A node whose own api path is not the
 	 * path it was reached at is another node stored there, an alias, and the rest of the path continues from where
 	 * that node really is; a version dispatcher stands for the versioned node it routes to. Each such real path, with
@@ -4074,29 +4173,14 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
-		// The walk of the add reads the tree it mounts into, and a read that runs module code — the code of a member
-		// whose value is the module's own Proxy (#597) — runs that module's outbound calls with it. Eager runs such a
-		// call inline, so a rule refusing it throws out of the read and refuses the add. Lazy queues the call behind the
-		// target's materialization, and the add would finish first, the refusal landing on a promise nothing awaits
-		// (#1705). The window below keeps the calls the walk queues, and the add settles them before it settles: a
-		// refusal of one refuses the add, as eager's throw does, and none of their settlements reports afterwards.
-		const walk = beginWalkCalls(this.slothlet);
-		let outcome;
 		try {
 			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-			const result = await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
-			const refusal = await endWalkCalls(this.slothlet, walk);
-			outcome = refusal === undefined ? { result } : { refusal };
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
 		} finally {
-			// Whatever left the window open — a throw of the body's own, or a refusal found above — closes it here: the
-			// add is already refused, and nothing of its walk's calls reports afterwards (#1705).
-			await endWalkCalls(this.slothlet, walk);
 			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
 			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
 			this.slothlet?._bumpFrontEpoch();
 		}
-		if (outcome.refusal !== undefined) throw outcome.refusal;
-		return outcome.result;
 	}
 
 	/**
@@ -4870,160 +4954,259 @@ export class ApiManager extends ComponentBase {
 			}
 		}
 
-		try {
-			if (parts.length === 0) {
-				// Root level - merge each key from newApi directly into api
-				// For a synthetic add (#117) the exports were unwrapped out of the placeholder "synthetic"
-				// key into apiToMerge; iterate that so they land at root, not nested under the placeholder.
-				// File adds keep newApi (each file is already a top-level key).
-				rootSource = isSynthetic ? apiToMerge : newApi;
-				rootKeys = Objects.keys(rootSource);
-				// Nothing to mount at root: an empty synthetic export map, an empty directory, or a callable
-				// default with no named exports flattens to a value with no enumerable keys, so the merge
-				// loop below assigns nothing. A root add is allowed — this is a no-op, not a hard error
-				// (#136 review r3360502555): it follows the same warn-on-empty rule a normal directory add
-				// does. A directory source is already warned by the Loader (WARNING_FOLDER_EMPTY); a
-				// synthetic source has no scan, so surface the equivalent warning here, then fall through
-				// (the merge loop iterates nothing and the add completes having mounted nothing).
-				if (rootKeys.length === 0 && isSynthetic) {
-					// Console warning prints unless the instance is silent; the impl:warning event fires regardless of `silent`
-					// so a no-op root add is still observable programmatically (#148).
-					new this.SlothletWarning("WARNING_INLINE_ROOT_EMPTY", {
-						path: segmentsOf(normalizedPath)
-					});
-					await this.emitImplDiagnostic("warning", {
-						apiPath: normalizedPath,
-						code: "WARNING_INLINE_ROOT_EMPTY",
-						context: { path: segmentsOf(normalizedPath) },
-						source: "addApi",
-						moduleID
-					});
+		// What the mount paths held before this add placed anything there (#1705): a refusal the walk's reads meet
+		// after the assignments — the walk's own, or one of the calls it queued — rolls the mount back, so a refused
+		// add changes nothing, the way the collision decisions above leave the tree holding the PRIOR value. The
+		// members are read by the raw member read the tree walk answers: a module's own Proxy answers a read from its
+		// traps, which are module code, and the snapshot runs none of it.
+		const mountPriors = new Map();
+		if (parts.length === 0) {
+			const rootSourcePrior = isSynthetic ? apiToMerge : newApi;
+			for (let ofIndex = 0, ofList = Objects.keys(rootSourcePrior); ofIndex < ofList.length; ofIndex++) {
+				const key = ofList[ofIndex];
+				const member = this.#rawMember(this.slothlet.api, key);
+				MapMethods.set(mountPriors, key, {
+					parts: [key],
+					path: key,
+					existed: member.found,
+					alias: member.found && this.#isAliasNode(member.value, key),
+					value: member.value,
+					owner: this.slothlet.handlers.ownership?.getCurrentOwner?.(key)?.moduleID ?? null
+				});
+			}
+		} else {
+			// The ancestors the walk created: a segment with nothing at it before the add is a container the mount
+			// path needed, and a refused add takes it back off the api with the mount.
+			const absentAncestors = [];
+			let node = this.slothlet.api;
+			let reachable = true;
+			for (let index = 0; index < effectiveParts.length - 1; index++) {
+				const ancestor = this.#rawMember(node, effectiveParts[index]);
+				if (ancestor.accessor || !ancestor.found) {
+					for (let rest = index; rest < effectiveParts.length - 1; rest++) listPush(absentAncestors, copyList(effectiveParts, 0, rest + 1));
+					reachable = false;
+					break;
 				}
-				for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					const result1 = await this.setValueAtPath(this.slothlet.api, [key], rootSource[key], {
+				node = ancestor.value;
+			}
+			const member = reachable ? this.#rawMember(node, effectiveParts[effectiveParts.length - 1]) : { found: false, value: undefined };
+			MapMethods.set(mountPriors, null, {
+				parts: effectiveParts,
+				path: effectivePath,
+				existed: member.found,
+				alias: member.found && this.#isAliasNode(member.value, effectivePath),
+				value: member.value,
+				absentAncestors,
+				owner: this.slothlet.handlers.ownership?.getCurrentOwner?.(effectivePath)?.moduleID ?? null
+			});
+		}
+
+		// Roll the mount the add placed back off the instance (#1705): the ownership and routine registrations the
+		// add made for moduleID go back to what it owned before it (revertSpeculativeState, which restores the
+		// placement mode with them), the mounted subtree's wrappers are invalidated, and the tree member the add
+		// placed — or the prior value a replace took off the api — is put back, so a refused add changes nothing.
+		// The walk to the member runs the reads a removal's walk runs; the member itself is put back or detached
+		// without being read, so a module's own Proxy answers none of it.
+		const rollbackMount = async () => {
+			revertSpeculativeState();
+			for (const ofEntry of mapEntries(mountPriors)) {
+				const key = ofEntry[0];
+				const prior = ofEntry[1];
+				if (parts.length === 0 ? !SetMethods.has(rootSucceededKeys, key) : !anyAssignmentSucceeded) continue;
+				const mounted = parts.length === 0 ? rootSource[key] : apiToMerge;
+				if (mounted !== undefined) this.invalidateSpeculativeWrappers(mounted);
+				// The mount ran through an alias and merged into the node it stands for (#625): the member at the
+				// path was there before, and stays — the ownership revert above takes back what the add registered
+				// inside it.
+				if (prior.alias) continue;
+				if (prior.existed) {
+					// The mount replaced a member: put the prior value back under its owner, the way a removal's
+					// restore does — unshadowing what the replace held off the api first.
+					this.slothlet.handlers.ownership?.unshadowSubtree(prior.path, moduleID);
+					if (prior.owner) {
+						const restoreOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: prior.owner };
+						await this.setValueAtPath(this.slothlet.api, prior.parts, prior.value, restoreOptions);
+						await this.setValueAtPath(this.slothlet.boundApi, prior.parts, prior.value, restoreOptions);
+					} else {
+						this.#writeMemberBack(prior.parts, prior.value);
+					}
+				} else {
+					this.#detachMemberAt(prior.parts, prior.absentAncestors ?? []);
+				}
+			}
+		};
+
+		// The add's walk reads the tree it mounts into — down to the mount path in setValueAtPath's collision
+		// probe, and over the mounted subtree in the collect pass below — and a read that runs module code, the
+		// code of a member whose value is the module's own Proxy (#597), runs that module's outbound calls with
+		// it. Eager runs such a call inline, so a rule refusing it throws out of the read and out of the add.
+		// Lazy queues the call behind the target's materialization, and the add would finish first, the refusal
+		// landing on a promise nothing awaits (#1705). The window is open from the walk's first read to the drain
+		// below: the calls the walk queues are collected into it, and the add settles them before it settles — a
+		// refusal of one refuses the add, as eager's throw does, and none of their settlements reports
+		// afterwards. A call anything else queues while the add runs — a host call, another module's — made while
+		// the add still builds, or after the window closes, is its own caller's, not this walk's.
+		const walk = beginWalkCalls(this.slothlet);
+		try {
+			try {
+				if (parts.length === 0) {
+					// Root level - merge each key from newApi directly into api
+					// For a synthetic add (#117) the exports were unwrapped out of the placeholder "synthetic"
+					// key into apiToMerge; iterate that so they land at root, not nested under the placeholder.
+					// File adds keep newApi (each file is already a top-level key).
+					rootSource = isSynthetic ? apiToMerge : newApi;
+					rootKeys = Objects.keys(rootSource);
+					// Nothing to mount at root: an empty synthetic export map, an empty directory, or a callable
+					// default with no named exports flattens to a value with no enumerable keys, so the merge
+					// loop below assigns nothing. A root add is allowed — this is a no-op, not a hard error
+					// (#136 review r3360502555): it follows the same warn-on-empty rule a normal directory add
+					// does. A directory source is already warned by the Loader (WARNING_FOLDER_EMPTY); a
+					// synthetic source has no scan, so surface the equivalent warning here, then fall through
+					// (the merge loop iterates nothing and the add completes having mounted nothing).
+					if (rootKeys.length === 0 && isSynthetic) {
+						// Console warning prints unless the instance is silent; the impl:warning event fires regardless of `silent`
+						// so a no-op root add is still observable programmatically (#148).
+						new this.SlothletWarning("WARNING_INLINE_ROOT_EMPTY", {
+							path: segmentsOf(normalizedPath)
+						});
+						await this.emitImplDiagnostic("warning", {
+							apiPath: normalizedPath,
+							code: "WARNING_INLINE_ROOT_EMPTY",
+							context: { path: segmentsOf(normalizedPath) },
+							source: "addApi",
+							moduleID
+						});
+					}
+					for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						const result1 = await this.setValueAtPath(this.slothlet.api, [key], rootSource[key], {
+							mutateExisting,
+							collisionMode,
+							moduleID,
+							sourceFolder: resolvedFolderPath
+						});
+
+						const result2 = await this.setValueAtPath(this.slothlet.boundApi, [key], rootSource[key], {
+							mutateExisting,
+							collisionMode,
+							moduleID,
+							sourceFolder: resolvedFolderPath
+						});
+
+						// If at least one succeeded, mark as successful
+						if (result1 || result2) {
+							anyAssignmentSucceeded = true;
+							SetMethods.add(rootSucceededKeys, key);
+						} else {
+							// Both the api and boundApi assignments were rejected (skip/warn): the live tree
+							// never adopted this key, so revert the speculative registrations buildAPI's
+							// construction triggered via impl:created before this decision ran — restoring a
+							// genuinely pre-existing entry rather than deleting it (#366 review, #372/#373).
+							// An add cannot complete without the ownership handler (it reads module mounts unguarded), so
+							// the ownership FALSE arm is unreachable; the routine handler is optional, and without it there is nothing to revert.
+							/* v8 ignore else */
+							if (this.slothlet.handlers.ownership) {
+								this.slothlet.handlers.ownership.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorEntriesForModule);
+							}
+							if (this.slothlet.handlers.routineManager) {
+								this.slothlet.handlers.routineManager.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorRawEntriesForModule);
+							}
+							// Also invalidate any wrapper in this rejected key's subtree: with
+							// loader.materialize: true its materialization may already be in flight, and
+							// left alone its later completion would re-emit impl:changed and re-capture this
+							// never-mounted content, undoing the revert above (#372 review).
+							this.invalidateSpeculativeWrappers(rootSource[key]);
+						}
+					}
+				} else {
+					// Nested path - wrap apiToMerge in a UnifiedWrapper for the container
+					// This ensures metadata.get(api.lookup) and slothlet.node(api.lookup) work
+					// The wrapper acts as a namespace container for the loaded API modules
+					if (resolveWrapper(apiToMerge) === null) {
+						// Check if apiToMerge is a function (root contributor pattern).
+						// Functions with properties should remain callable even when loaded at nested paths.
+						// This supports patterns like: api.logger() callable + api.logger.utils.debug()
+						const isCallableNamespace = typeof apiToMerge === "function";
+
+						const containerWrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
+							apiPath: effectivePath,
+							mode: this.____config.mode,
+							isCallable: isCallableNamespace, // Preserve callable nature
+							moduleID: moduleID,
+							filePath: resolvedFolderPath,
+							sourceFolder: resolvedFolderPath
+						});
+						// Set apiToMerge as the impl (function or object)
+						containerWrapper.___setImpl(apiToMerge, moduleID);
+						// Replace apiToMerge with the wrapped proxy
+						apiToMerge = containerWrapper.___createProxy();
+					}
+
+					const result1 = await this.setValueAtPath(this.slothlet.api, effectiveParts, apiToMerge, {
 						mutateExisting,
 						collisionMode,
-						moduleID,
-						sourceFolder: resolvedFolderPath
+						moduleID, // Pass moduleID for lifecycle events
+						sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
 					});
 
-					const result2 = await this.setValueAtPath(this.slothlet.boundApi, [key], rootSource[key], {
+					const result2 = await this.setValueAtPath(this.slothlet.boundApi, effectiveParts, apiToMerge, {
 						mutateExisting,
 						collisionMode,
-						moduleID,
-						sourceFolder: resolvedFolderPath
+						moduleID, // Pass moduleID for lifecycle events (boundApi container needs it too)
+						sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
 					});
 
 					// If at least one succeeded, mark as successful
 					if (result1 || result2) {
 						anyAssignmentSucceeded = true;
-						SetMethods.add(rootSucceededKeys, key);
 					} else {
-						// Both the api and boundApi assignments were rejected (skip/warn): the live tree
-						// never adopted this key, so revert the speculative registrations buildAPI's
-						// construction triggered via impl:created before this decision ran — restoring a
-						// genuinely pre-existing entry rather than deleting it (#366 review, #372/#373).
+						// Both the api and boundApi assignments were rejected (skip/warn): the live tree never
+						// adopted this subtree, so revert the speculative registrations buildAPI's construction
+						// triggered via impl:created before this decision ran — restoring a genuinely
+						// pre-existing entry rather than deleting it (#366 review, #372/#373).
 						// An add cannot complete without the ownership handler (it reads module mounts unguarded), so
 						// the ownership FALSE arm is unreachable; the routine handler is optional, and without it there is nothing to revert.
 						/* v8 ignore else */
 						if (this.slothlet.handlers.ownership) {
-							this.slothlet.handlers.ownership.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorEntriesForModule);
+							this.slothlet.handlers.ownership.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorEntriesForModule);
 						}
 						if (this.slothlet.handlers.routineManager) {
-							this.slothlet.handlers.routineManager.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorRawEntriesForModule);
+							this.slothlet.handlers.routineManager.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorRawEntriesForModule);
 						}
-						// Also invalidate any wrapper in this rejected key's subtree: with
-						// loader.materialize: true its materialization may already be in flight, and
-						// left alone its later completion would re-emit impl:changed and re-capture this
-						// never-mounted content, undoing the revert above (#372 review).
+						this.invalidateSpeculativeWrappers(apiToMerge);
+					}
+				}
+			} catch (err) {
+				// Not the blanket revertSpeculativeState() the buildAPI() try/catch above uses: for a
+				// root-level add, an EARLIER key in this same loop may have already succeeded and gone
+				// fully live before a LATER key's collision throws (a mixed batch under a global "error"
+				// policy) — reverting moduleID's entire current state would incorrectly wipe out that
+				// already-live, legitimate key too, since it has no entry in priorEntriesForModule
+				// (it's genuinely new, not pre-existing) and would read as purely speculative. Revert
+				// only the keys NOT in rootSucceededKeys instead; a nested (single-value, all-or-nothing)
+				// add has nothing that could have partially succeeded before the same throw, so the
+				// original apiToMerge/effectivePath subtree is always the correct, complete scope there.
+				if (parts.length === 0) {
+					for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
+						const key = ofList[ofIndex];
+						if (SetMethods.has(rootSucceededKeys, key)) continue;
+						this.slothlet.handlers.ownership?.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorEntriesForModule);
+						this.slothlet.handlers.routineManager?.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorRawEntriesForModule);
 						this.invalidateSpeculativeWrappers(rootSource[key]);
 					}
-				}
-			} else {
-				// Nested path - wrap apiToMerge in a UnifiedWrapper for the container
-				// This ensures metadata.get(api.lookup) and slothlet.node(api.lookup) work
-				// The wrapper acts as a namespace container for the loaded API modules
-				if (resolveWrapper(apiToMerge) === null) {
-					// Check if apiToMerge is a function (root contributor pattern).
-					// Functions with properties should remain callable even when loaded at nested paths.
-					// This supports patterns like: api.logger() callable + api.logger.utils.debug()
-					const isCallableNamespace = typeof apiToMerge === "function";
-
-					const containerWrapper = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
-						apiPath: effectivePath,
-						mode: this.____config.mode,
-						isCallable: isCallableNamespace, // Preserve callable nature
-						moduleID: moduleID,
-						filePath: resolvedFolderPath,
-						sourceFolder: resolvedFolderPath
-					});
-					// Set apiToMerge as the impl (function or object)
-					containerWrapper.___setImpl(apiToMerge, moduleID);
-					// Replace apiToMerge with the wrapped proxy
-					apiToMerge = containerWrapper.___createProxy();
-				}
-
-				const result1 = await this.setValueAtPath(this.slothlet.api, effectiveParts, apiToMerge, {
-					mutateExisting,
-					collisionMode,
-					moduleID, // Pass moduleID for lifecycle events
-					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
-				});
-
-				const result2 = await this.setValueAtPath(this.slothlet.boundApi, effectiveParts, apiToMerge, {
-					mutateExisting,
-					collisionMode,
-					moduleID, // Pass moduleID for lifecycle events (boundApi container needs it too)
-					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
-				});
-
-				// If at least one succeeded, mark as successful
-				if (result1 || result2) {
-					anyAssignmentSucceeded = true;
 				} else {
-					// Both the api and boundApi assignments were rejected (skip/warn): the live tree never
-					// adopted this subtree, so revert the speculative registrations buildAPI's construction
-					// triggered via impl:created before this decision ran — restoring a genuinely
-					// pre-existing entry rather than deleting it (#366 review, #372/#373).
-					// An add cannot complete without the ownership handler (it reads module mounts unguarded), so
-					// the ownership FALSE arm is unreachable; the routine handler is optional, and without it there is nothing to revert.
-					/* v8 ignore else */
-					if (this.slothlet.handlers.ownership) {
-						this.slothlet.handlers.ownership.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorEntriesForModule);
-					}
-					if (this.slothlet.handlers.routineManager) {
-						this.slothlet.handlers.routineManager.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorRawEntriesForModule);
-					}
+					this.slothlet.handlers.ownership?.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorEntriesForModule);
+					this.slothlet.handlers.routineManager?.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorRawEntriesForModule);
 					this.invalidateSpeculativeWrappers(apiToMerge);
 				}
+				restorePlacementMode();
+				// A refused add changes nothing (#1705): a permission refusal the walk's read met — eager's inline
+				// run of the call it made, thrown out of the assignment's own collision probe — takes the mount a
+				// succeeded assignment placed back off the instance, in both modes. Any other failure keeps them,
+				// as it did.
+				if (err?.code === "PERMISSION_DENIED") await rollbackMount();
+				throw err;
 			}
-		} catch (err) {
-			// Not the blanket revertSpeculativeState() the buildAPI() try/catch above uses: for a
-			// root-level add, an EARLIER key in this same loop may have already succeeded and gone
-			// fully live before a LATER key's collision throws (a mixed batch under a global "error"
-			// policy) — reverting moduleID's entire current state would incorrectly wipe out that
-			// already-live, legitimate key too, since it has no entry in priorEntriesForModule
-			// (it's genuinely new, not pre-existing) and would read as purely speculative. Revert
-			// only the keys NOT in rootSucceededKeys instead; a nested (single-value, all-or-nothing)
-			// add has nothing that could have partially succeeded before the same throw, so the
-			// original apiToMerge/effectivePath subtree is always the correct, complete scope there.
-			if (parts.length === 0) {
-				for (let ofIndex = 0, ofList = rootKeys; ofIndex < ofList.length; ofIndex++) {
-					const key = ofList[ofIndex];
-					if (SetMethods.has(rootSucceededKeys, key)) continue;
-					this.slothlet.handlers.ownership?.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorEntriesForModule);
-					this.slothlet.handlers.routineManager?.revertSpeculativeSubtree(rootSource[key], moduleID, key, priorRawEntriesForModule);
-					this.invalidateSpeculativeWrappers(rootSource[key]);
-				}
-			} else {
-				this.slothlet.handlers.ownership?.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorEntriesForModule);
-				this.slothlet.handlers.routineManager?.revertSpeculativeSubtree(apiToMerge, moduleID, effectivePath, priorRawEntriesForModule);
-				this.invalidateSpeculativeWrappers(apiToMerge);
-			}
-			restorePlacementMode();
-			throw err;
-		}
 
 		// CRITICAL: Await any fire-and-forget materializations before proceeding
 		// During collision handling, lazy folder wrappers trigger materialization in the background
@@ -5034,8 +5217,33 @@ export class ApiManager extends ComponentBase {
 		// The drain is the framework's own bookkeeping walk: its reads are marked as bookkeeping reads
 		// (see readApiMember), so a member a module's own Proxy answers is not refused as a call by the
 		// walk that carries no caller (#1548). Code the answers themselves run resolves its own caller.
+		// The pass's own reads run module code too (a member whose value is the module's own Proxy,
+		// #597): eager's inline run of a call one makes throws out of the read — held here so the
+		// window below closes first, and the add refuses with it after (#1705).
 		if (anyAssignmentSucceeded) {
-			await unifiedWrapperOwn.asBookRead(() => this.#drainPendingMaterializations(effectiveParts, rootKeys, normalizedPath));
+			let walkFailure = null;
+			try {
+				await unifiedWrapperOwn.asBookRead(() => this.#drainPendingMaterializations(effectiveParts, rootKeys, normalizedPath));
+			} catch (error) {
+				walkFailure = error;
+			}
+			// Close the window: the calls the walk queued settle here, oldest first, before the add settles
+			// (#1705). A refusal of one is the walk's own answer, the way eager's inline run of the same call
+			// throws into the walk, and none of their settlements reports afterwards.
+			const refusal = await endWalkCalls(this.slothlet, walk);
+			const failure = walkFailure ?? refusal;
+			if (failure !== undefined) {
+				// A refused add changes nothing (#1705): the mount the add placed comes back off the instance
+				// before it rejects, in both modes.
+				if (failure?.code === "PERMISSION_DENIED") await rollbackMount();
+				throw failure;
+			}
+		}
+	} finally {
+		// Whatever left the window open — a throw of the assignment's own, or a refusal found at the
+		// drain — closes it here: the add is already refusing, and nothing of its walk's calls reports
+		// afterwards (#1705). A window already closed takes nothing.
+		await endWalkCalls(this.slothlet, walk);
 		}
 
 		// Only register user metadata if the API was actually set (not skipped due to collision)
