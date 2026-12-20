@@ -1268,11 +1268,11 @@ describe.each(HELPER_ROWS)(
 				]);
 			});
 
-			it("is refused v8's flags and heap queries through references the host took before it built the instance", () => {
+			// A reference the host took before it built the instance is node:v8's own function, from before slothlet wrapped
+			// the member: the host handing it to module code (here on a global) hands its own access.
+			it("calls v8's flags and heap queries through references the host took before it built the instance, as the host's own", () => {
 				expect(result.routesCachedRead).toBe("S");
-				expect(result.routesCached).toEqual([
-					{ file: "routes-cached.mjs", ...HELPER_REFUSED, flags: "PERMISSION_CAPABILITY_REFUSED", query: "PERMISSION_CAPABILITY_REFUSED" }
-				]);
+				expect(result.routesCached).toEqual([{ file: "routes-cached.mjs", ...HELPER_REFUSED, flags: "set", query: "queried" }]);
 			});
 		}
 
