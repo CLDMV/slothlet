@@ -117,7 +117,7 @@ describe("Permissions > module code in a flow the host opened", () => {
 	}
 
 	// As module code the host runs outside any flow is refused: the write is outside what the module owns.
-	const REFUSED = { control: "PERMISSION_DENIED", write: "CONTEXT_NOT_ACTIVE_SELF" };
+	const REFUSED = { control: "PERMISSION_DENIED", write: "LOOSE_SET_NOT_OWNED" };
 
 	it("is refused outside any flow (reference)", async () => {
 		await make();
