@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:00:00-08:00 (1797753600)
+ *	@Last modified time: 2026-12-20T02:28:03-08:00 (1797762483)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,7 +24,9 @@
  * included, comes back as the function it registered by every route; a listener it adds and takes off, with the
  * emitter's methods or Node's own run on the node, is gone; a table it puts in place of the emitter's reaches the
  * emitter; a setter, getter or prototype it puts on the table sees what Node stores there only as the module may have
- * it; too many listeners warn once; and a list it writes into the table keeps its data members. A module refused writes
+ * it; too many listeners warn once (twice at a limit of 1, where Node marks the list it built and the table holds a
+ * copy); a list it writes or copies into the table keeps its data members and is stored as a copy, never as the list
+ * the module holds. A module refused writes
  * where the emitter is is refused each change.
  *
  * The cases are spread over the `suites/permissions/permissions-emitter-listeners-node-route-modes-*.test.vitest.mjs`
@@ -92,6 +94,9 @@ const MODES = {
  * @returns {boolean} True when a write there is refused.
  */
 const writeRefused = (name) => !name.startsWith("shared");
+
+/** How a module copies an object of its own onto the table (see `copyInto` in the guest probe). */
+const COPY_VIAS = ["extend", "assign", "forIn"];
 
 /** How a module puts something on the table that sees what Node stores there (see `capture` in the guest probe). */
 const CAPTURES = ["define", "proto", "proxyProto"];
@@ -232,6 +237,31 @@ export function describeNodeRouteModes({
 				return out;
 			};
 
+			/**
+			 * Add two more listeners than the limit allows at each place, counting the warnings about too many listeners.
+			 * @param {string} name - Which emitter.
+			 * @param {string} how - `proto` or `mixed`.
+			 * @param {number} limit - The most listeners allowed.
+			 * @returns {Promise<Record<string, {added: *, warned: number}>>} The answers by place.
+			 */
+			const overMaxAt = async (name, how, limit) => {
+				const answers = {};
+				for (const place of PLACES) {
+					let warned = 0;
+					const emitWarning = process.emitWarning;
+					process.emitWarning = (warning, ...rest) => {
+						if (warning?.name === "MaxListenersExceededWarning") warned++;
+						else Reflect.apply(emitWarning, process, [warning, ...rest]);
+					};
+					try {
+						answers[place] = { added: (await at("overMax", [name, how, limit], [place]))[place], warned };
+					} finally {
+						process.emitWarning = emitWarning;
+					}
+				}
+				return answers;
+			};
+
 			it.each(NODE_SHAPES)("a module's own once listener is read through the table as the once wrapper running it: %s", async (name) => {
 				const out = await eachMode(MODES, () => at("ownOnce", [name]));
 				expect(out).toEqual(allModes(everyPlace({ wrapped: true, listener: true, rawListener: true, result: "own" })));
@@ -293,29 +323,77 @@ export function describeNodeRouteModes({
 				expect(out).toEqual({ deny: held, denyWrite: writeRefused(name) ? refused : held, allow: plain, off: plain, disabled: plain });
 			});
 
-			it.each(NODE_SHAPES.flatMap((name) => ["proto", "mixed"].map((how) => [name, how])))(
-				"too many listeners added through the node warn once, as without slothlet: %s by %s",
-				async (name, how) => {
-					const out = await eachMode(MODES, async () => {
-						const answers = {};
-						for (const place of PLACES) {
-							let warned = 0;
-							const emitWarning = process.emitWarning;
-							process.emitWarning = (warning, ...rest) => {
-								if (warning?.name === "MaxListenersExceededWarning") warned++;
-								else Reflect.apply(emitWarning, process, [warning, ...rest]);
-							};
-							try {
-								answers[place] = { added: (await at("overMax", [name, how], [place]))[place], warned };
-							} finally {
-								process.emitWarning = emitWarning;
-							}
-						}
-						return answers;
-					});
+			it.each(NODE_SHAPES.flatMap((name) => ["proto", "mixed"].flatMap((how) => [2, 3].map((limit) => [name, how, limit]))))(
+				"too many listeners added through the node warn once, as without slothlet: %s by %s at a limit of %s",
+				async (name, how, limit) => {
+					const out = await eachMode(MODES, () => overMaxAt(name, how, limit));
 					expect(out).toEqual({
 						...allModes(everyPlace({ added: "added", warned: 1 })),
 						denyWrite: everyPlace(writeRefused(name) ? { added: REFUSED_WRITE, warned: 0 } : { added: "added", warned: 1 })
+					});
+				}
+			);
+
+			it.each(NODE_SHAPES.flatMap((name) => ["proto", "mixed"].map((how) => [name, how])))(
+				"too many listeners added through the node at a limit of 1 warn twice while a module's list is stored as a copy: %s by %s",
+				async (name, how) => {
+					const out = await eachMode(MODES, () => overMaxAt(name, how, 1));
+					// Node marks the list it built itself as warned, and the table holds a copy of that list, so the next listener
+					// warns again; off or disabled the list is stored as it is and warns once, as without slothlet.
+					const twice = everyPlace({ added: "added", warned: 2 });
+					expect(out).toEqual({
+						deny: twice,
+						denyWrite: writeRefused(name) ? everyPlace({ added: REFUSED_WRITE, warned: 0 }) : twice,
+						allow: twice,
+						off: everyPlace({ added: "added", warned: 1 }),
+						disabled: everyPlace({ added: "added", warned: 1 })
+					});
+				}
+			);
+
+			it.each(NODE_SHAPES.flatMap((name) => COPY_VIAS.map((via) => [name, via])))(
+				"a list a module copies onto the table keeps the stand-in it holds: %s by %s",
+				async (name, via) => {
+					const out = await eachMode(MODES, () => at("copyInto", [name, via, "copy"]));
+					const held = everyPlace({ mine: REFUSED_CALL, back: REFUSED_CALL });
+					const plain = everyPlace({ mine: "secret", back: "secret" });
+					expect(out).toEqual({
+						deny: held,
+						denyWrite: writeRefused(name) ? everyPlace(REFUSED_WRITE) : held,
+						allow: plain,
+						off: plain,
+						disabled: plain
+					});
+				}
+			);
+
+			it.each(NODE_SHAPES.flatMap((name) => COPY_VIAS.map((via) => [name, via])))(
+				"a list a module copies onto the table never takes a listener registered later: %s by %s",
+				async (name, via) => {
+					const out = await eachMode(
+						MODES,
+						async () => {
+							const answers = {};
+							for (const place of PLACES) {
+								const planted = (await at("copyInto", [name, via, "plant"], [place]))[place];
+								await api.registrar.reg.register("late");
+								answers[place] = { planted, ran: (await at("runPlanted", [], [place]))[place] };
+								await api.registrar.reg.clear();
+							}
+							return answers;
+						},
+						false
+					);
+					// With the permission system on the table holds a copy of the module's list; off or disabled it holds the
+					// module's list itself, as without slothlet.
+					const kept = everyPlace({ planted: "planted", ran: "absent" });
+					const live = everyPlace({ planted: "planted", ran: "secret" });
+					expect(out).toEqual({
+						deny: kept,
+						denyWrite: writeRefused(name) ? everyPlace({ planted: REFUSED_WRITE, ran: "absent" }) : kept,
+						allow: kept,
+						off: live,
+						disabled: live
 					});
 				}
 			);

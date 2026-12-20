@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T01:06:18-08:00 (1797757578)
+ *	@Last modified time: 2026-12-20T02:28:02-08:00 (1797762482)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@
  * getter or prototype of the reader's own on it, and add and take off listeners with the emitter's methods and Node's.
  */
 import { EventEmitter, getEventListeners } from "node:events";
+import util from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
 
 /** How the reader reaches each emitter. */
@@ -437,20 +438,20 @@ export function runCaptured() {
 }
 
 /**
- * Add three listeners for one event with Node's own `on` run with the emitter as `this` (the third called on the
- * emitter with `mixed`) while at most one is allowed, then take them off again.
+ * Add two more listeners for one event than the limit allows, with Node's own `on` run with the emitter as `this` (the
+ * last called on the emitter with `mixed`), then take them off again.
  * @param {string} name - Which emitter.
  * @param {string} how - `proto` or `mixed`.
+ * @param {number} [limit=1] - The most listeners allowed.
  * @returns {*} A marker, or `{ error: code }`.
  */
-export function overMax(name, how) {
+export function overMax(name, how, limit = 1) {
 	const emitter = EMITTERS[name]();
 	try {
-		emitter.setMaxListeners(1);
-		EventEmitter.prototype.on.call(emitter, "many", function manyFirst() {});
-		EventEmitter.prototype.on.call(emitter, "many", function manySecond() {});
-		if (how === "mixed") emitter.on("many", function manyThird() {});
-		else EventEmitter.prototype.on.call(emitter, "many", function manyThird() {});
+		emitter.setMaxListeners(limit);
+		for (let index = 0; index <= limit; index++) EventEmitter.prototype.on.call(emitter, "many", function manyBefore() {});
+		if (how === "mixed") emitter.on("many", function manyLast() {});
+		else EventEmitter.prototype.on.call(emitter, "many", function manyLast() {});
 		return "added";
 	} catch (error) {
 		return { error: error?.code ?? error?.message };
@@ -458,6 +459,52 @@ export function overMax(name, how) {
 		attempt(() => emitter.removeAllListeners("many"));
 		attempt(() => emitter.setMaxListeners(10));
 	}
+}
+
+/** Each way the reader copies the members of an object of its own onto the emitter's table. */
+const COPIES = {
+	extend: (target, source) => util._extend(target, source),
+	assign: (target, source) => Object.assign(target, source),
+	forIn: (target, source) => {
+		for (const key in source) target[key] = source[key];
+		return target;
+	}
+};
+
+/** The list {@link copyInto} planted. */
+let planted = [];
+
+/**
+ * Copy a list of the reader's own onto the emitter's table with Node's `util._extend`, `Object.assign` or a loop of the
+ * reader's own: `copy` a list holding the first listener for `evt` as the reader read it, and run the list's entry and
+ * the one read back; `plant` an empty list under `late`, kept for {@link runPlanted}.
+ * @param {string} name - Which emitter.
+ * @param {string} via - `extend`, `assign` or `forIn`.
+ * @param {string} how - `copy` or `plant`.
+ * @returns {*} What running the entries did, a marker, or `{ error: code }`.
+ */
+export function copyInto(name, via, how) {
+	const emitter = EMITTERS[name]();
+	planted = [];
+	try {
+		if (how === "plant") {
+			COPIES[via](emitter._events, { late: planted });
+			return "planted";
+		}
+		const list = [emitter._events.evt];
+		COPIES[via](emitter._events, { copied: list });
+		return { mine: attempt(() => list[0]()), back: attempt(() => emitter._events.copied[0]()) };
+	} catch (error) {
+		return { error: error?.code ?? error?.message };
+	}
+}
+
+/**
+ * Run the first entry of the list {@link copyInto} planted, once a listener for `late` has been registered.
+ * @returns {*} What running it did, or `absent` when the list is still empty.
+ */
+export function runPlanted() {
+	return planted[0] === undefined ? "absent" : attempt(() => planted[0]());
 }
 
 /**
@@ -541,7 +588,22 @@ export function ownWriteBack(name) {
 }
 
 /** Each function a run this leaf opens can call. */
-const IN_RUN = { copyWrite, keep, runKept, replaceTable, protoRemove, onceFlag, ownOnce, onOff, capture, runCaptured, overMax, taggedList };
+const IN_RUN = {
+	copyWrite,
+	keep,
+	runKept,
+	replaceTable,
+	protoRemove,
+	onceFlag,
+	ownOnce,
+	onOff,
+	capture,
+	runCaptured,
+	overMax,
+	taggedList,
+	copyInto,
+	runPlanted
+};
 
 /**
  * Call one of this file's functions inside a run this leaf opens itself.

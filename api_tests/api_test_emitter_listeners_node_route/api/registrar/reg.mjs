@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T00:00:00-08:00 (1797667200)
+ *	@Last modified time: 2026-12-20T02:28:03-08:00 (1797762483)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,11 +21,12 @@ import * as buses from "../../lib/buses.mjs";
 
 /**
  * Register one listener on each emitter, a new function for each.
+ * @param {string} [evt="evt"] - The event.
  * @returns {string} A marker.
  */
-export function register() {
+export function register(evt = "evt") {
 	for (const bus of Object.values(buses)) {
-		bus.on("evt", function registrarListener() {
+		bus.on(evt, function registrarListener() {
 			globalThis.__s1761Runs = (globalThis.__s1761Runs ?? 0) + 1;
 			return "secret";
 		});
