@@ -853,7 +853,8 @@ function rootFixedMember(slothlet, prop, fixed, described) {
 		if (described) return fixed;
 		const decision = rootHalfDecision(slothlet, prop, fixed, "get");
 		if (decision?.allowed === false) refuseRootAccessor(slothlet, prop, decision);
-		return Reflect.get(slothlet.api, prop);
+		// The read itself is a member read off the root, so a file's top level taking it is told as such (see rootRead).
+		return rootMemberRead(slothlet, prop, rootRead(slothlet, prop));
 	}
 	if (!fixed.writable) {
 		// A stand-in for the root function's code is described to anyone: each use of it is checked.

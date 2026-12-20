@@ -6834,8 +6834,7 @@ const UNKNOWN_LOAD = Objects.freeze({ path: null, moduleID: null, paths: null })
  * {@link runtime_topLevelRunning}): the file's own code calling a package is the file's, and so is a package's code
  * resumed past an `await` the file's code is waiting on. The walk passes such frames, up to 1024 frames read; past them
  * nothing says whose access it is, and a load whose paths are not known is answered for code running in a load's own
- * flow (see `Loader#inLoadFlow`); code in a flow of no load (the host's, while a load waits) is no load's, and null is
- * answered. Code of a leaf's file, or another
+ * flow. Code of a leaf's file, or another
  * instance's file, stops the walk, and so does a call slothlet entered (a leaf the host added, whose function may be a
  * package's): that code is not the file's top level. A copy of a file loading now that this instance loaded before a
  * full reload (an earlier id of the instance's) is the file's code too: its load is answered, as a reload keeps the
@@ -6872,8 +6871,10 @@ function runtime_loadingFileCalling(slothlet) {
 	if (near !== undefined) return near;
 	const far = decide(runtime_captureFrames(FAR_FRAMES));
 	if (far !== undefined) return far;
-	// Code running in a flow of its own while a load waits (the host's, say) is no load's, however deep it goes.
-	return loader.inLoadFlow?.() === false ? null : UNKNOWN_LOAD;
+	// Code running in a flow of its own while a load waits (the host's, say) is no load's, however deep it goes. The
+	// context managers carry the load flows (see runModuleLoad) and do not answer the question here, so a walk that ran
+	// out is refused as unknown, never guessed.
+	return UNKNOWN_LOAD;
 }
 
 /**
