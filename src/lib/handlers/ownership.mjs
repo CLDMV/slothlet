@@ -1448,9 +1448,18 @@ export class OwnershipManager extends ComponentBase {
 
 		const claims = collisionMode === "replace" || collisionMode === "merge-replace";
 
-		// Register this level if path exists
+		// Register this level if path exists. A wrapper holding a primitive — a file at the top of its module exporting a
+		// string or number, which an add at the api root hands over wrapped — records the primitive, as the walk below
+		// records one a level down and as the module's load-time registration did: recording the wrapper made the
+		// primitive read as a namespace on the path's record.
 		if (path) {
-			this.#confirm(moduleID, path, api, claims);
+			const held = resolveWrapper(api)?.____slothletInternal?.impl;
+			this.#confirm(
+				moduleID,
+				path,
+				held !== null && held !== undefined && typeof held !== "object" && typeof held !== "function" ? held : api,
+				claims
+			);
 		}
 
 		// Recursively register children. Reads go through the proxy (its get trap produces the values
