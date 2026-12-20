@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:26:14-08:00 (1797733574)
+ *	@Last modified time: 2026-12-19T19:02:30-08:00 (1797735750)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,11 +22,15 @@
  *   another value or nothing stood there; a node written over itself announces nothing, by the host as by module code;
  * - a member created at a key an add placed after a delete emptied it names its writer, not the add's module;
  * - a delete names the module that wrote the value it removes, on a key an add placed and on any other key alike, and
- *   still does after a full reload kept the value.
+ *   still does after a full reload kept the value, whichever events are subscribed;
+ * - a value written over itself (the same node, or a primitive by `Object.is`) announces nothing and records no new
+ *   writer; `-0` over `+0` is a change;
+ * - a path or module-id reload that puts a module's value back at a member drops the record of who wrote over it, and
+ *   a remove of the module that wrote a member drops the record naming it.
  * Eager and lazy, async and live, permissions off and on. The answers each change gives match a plain object's.
  *
  * Fixtures: `api_tests/api_test_put_back` (`r/act.mjs` sets, keeps, puts back and deletes `self.w`), and
- * `api_tests/api_test_root_placement` (`base/`, `other/`).
+ * `api_tests/api_test_root_placement` (`base/`, also added as module `m2`, and `other/`).
  *
  * @module tests/vitests/suites/root-placement/root-placement-writer-events
  */
@@ -63,24 +67,32 @@ describe.each(MATRIX)(
 		});
 
 		/**
-		 * Load a base and record every `impl:*` event from then on.
+		 * Load a base and record `impl:*` events from then on.
 		 * @param {string} base - The base folder.
+		 * @param {Array<string>} [heard] - The events subscribed to, every `impl:*` event by default.
 		 * @returns {Promise<Array<string>>} The record, one `event:path:module:source` line per event.
 		 */
-		async function load(base) {
+		async function load(base, heard) {
 			const config = { base, mode, runtime, silent: true };
-			if (permissions === "on") config.permissions = { mode: "on", policy: "allow" };
+			// Module `m2` (see addSecond) writes outside its own subtree only where a rule grants it.
+			if (permissions === "on")
+				config.permissions = {
+					mode: "on",
+					policy: "allow",
+					rules: ["x", "y", "z", "seed", "tools"].map((key) => ({ caller: "m2.**", target: `${key}:write`, effect: "allow" }))
+				};
 			api = await slothlet(config);
-			return record();
+			return record(heard);
 		}
 
 		/**
-		 * Record every `impl:*` event from now on.
+		 * Record `impl:*` events from now on.
+		 * @param {Array<string>} [heard] - The events subscribed to, every `impl:*` event by default.
 		 * @returns {Array<string>} The record, one `event:path:module:source` line per event.
 		 */
-		function record() {
+		function record(heard = ["impl:created", "impl:changed", "impl:removed"]) {
 			const events = [];
-			for (const event of ["impl:created", "impl:changed", "impl:removed"])
+			for (const event of heard)
 				api.slothlet.lifecycle.on(event, (data) => {
 					events.push(`${event.slice(5)}:${data.path.join(".")}:${data.module}:${data.source}`);
 				});
@@ -93,6 +105,12 @@ describe.each(MATRIX)(
 		 * @returns {string} Its module id.
 		 */
 		const moduleOf = (node) => resolveWrapper(node).____slothletInternal.moduleID;
+
+		/**
+		 * Add the base folder again as module `m2`, whose `act.change` writes the api root as `m2`.
+		 * @returns {Promise<void>}
+		 */
+		const addSecond = () => api.slothlet.api.add("m2", path.join(FIXTURE, "base"), { id: "m2" });
 
 		describe("a node put back at its top-level path", () => {
 			it("module code's put-back over another value is one impl:changed, from the runtime, naming the module", async () => {
@@ -232,6 +250,145 @@ describe.each(MATRIX)(
 				expect(api.act.change("assign", "x", { v: 1 })).toBe("done");
 				expect(delete api.x).toBe(true);
 				expect(events).toEqual([`created:x:${module}:runtime`, `removed:x:${module}:runtime`]);
+			});
+		});
+
+		describe("a value written over itself records no new writer", () => {
+			describe.each([
+				["impl:removed alone", ["impl:removed"]],
+				["impl:removed and impl:changed", ["impl:removed", "impl:changed"]]
+			])("with %s subscribed", (_name, heard) => {
+				it("a primitive the host wrote and module code writes again names no module when deleted", async () => {
+					const events = await load(path.join(FIXTURE, "base"), heard);
+					await addSecond();
+					api.x = 5;
+					expect(api.m2.act.change("assign", "x", 5)).toBe("done");
+					events.length = 0;
+					expect(delete api.x).toBe(true);
+					expect(events).toEqual(["removed:x:null:runtime"]);
+				});
+
+				it("a node the host created that module code writes back over itself names no module when deleted", async () => {
+					const events = await load(path.join(FIXTURE, "base"), heard);
+					await addSecond();
+					api.y = { v: 1 };
+					const held = api.y;
+					expect(api.m2.act.change("assign", "y", held)).toBe("done");
+					expect(api.y).toBe(held);
+					events.length = 0;
+					expect(delete api.y).toBe(true);
+					expect(events).toEqual(["removed:y:null:runtime"]);
+				});
+			});
+		});
+
+		describe("a primitive written over a root member", () => {
+			it("the same primitive written over itself by the host announces nothing", async () => {
+				const events = await load(path.join(FIXTURE, "base"));
+				api.x = 5;
+				events.length = 0;
+				api.x = 5;
+				expect(api.x).toBe(5);
+				expect(events).toEqual([]);
+			});
+
+			it("the same primitive written over itself by module code announces nothing", async () => {
+				const events = await load(path.join(FIXTURE, "base"));
+				expect(api.act.change("assign", "x", 5)).toBe("done");
+				events.length = 0;
+				expect(api.act.change("assign", "x", 5)).toBe("done");
+				expect(api.x).toBe(5);
+				expect(events).toEqual([]);
+			});
+
+			it("NaN written over NaN announces nothing", async () => {
+				const events = await load(path.join(FIXTURE, "base"));
+				api.x = NaN;
+				events.length = 0;
+				api.x = NaN;
+				expect(Number.isNaN(api.x)).toBe(true);
+				expect(events).toEqual([]);
+			});
+
+			it("-0 written over +0 is announced as a change", async () => {
+				const events = await load(path.join(FIXTURE, "base"));
+				api.x = 0;
+				events.length = 0;
+				api.x = -0;
+				expect(Object.is(api.x, -0)).toBe(true);
+				expect(events).toEqual(["changed:x:null:runtime"]);
+			});
+		});
+
+		describe("a reload that puts a module's value back at a root member", () => {
+			it("a path reload names the module whose value it put back when the member is deleted", async () => {
+				await load(path.join(FIXTURE, "base"));
+				await addSecond();
+				expect(api.m2.act.change("assign", "seed", { v: 9 })).toBe("done");
+				await api.slothlet.api.reload("seed");
+				expect(api.seed.v).toBe(1);
+				const events = record(["impl:removed"]);
+				expect(delete api.seed).toBe(true);
+				expect(events).toEqual([`removed:seed:${moduleOf(api.act)}:runtime`]);
+			});
+
+			it("a path reload names the module whose value it put back over a node the host wrote", async () => {
+				await load(path.join(FIXTURE, "base"));
+				api.seed = { v: 9 };
+				await api.slothlet.api.reload("seed");
+				expect(api.seed.v).toBe(1);
+				const events = record(["impl:removed"]);
+				expect(delete api.seed).toBe(true);
+				expect(events).toEqual([`removed:seed:${moduleOf(api.act)}:runtime`]);
+			});
+
+			it("a path reload names the module whose value it put back over a node that module's code wrote", async () => {
+				await load(path.join(FIXTURE, "base"));
+				expect(api.act.change("assign", "seed", { v: 9 })).toBe("done");
+				await api.slothlet.api.reload("seed");
+				expect(api.seed.v).toBe(1);
+				const events = record(["impl:removed"]);
+				expect(delete api.seed).toBe(true);
+				expect(events).toEqual([`removed:seed:${moduleOf(api.act)}:runtime`]);
+			});
+
+			it("a path reload that keeps a primitive module code wrote names that module when the member is deleted", async () => {
+				await load(path.join(FIXTURE, "base"));
+				await addSecond();
+				expect(api.m2.act.change("assign", "seed", 5)).toBe("done");
+				await api.slothlet.api.reload("seed");
+				expect(api.seed).toBe(5);
+				const events = record(["impl:removed"]);
+				expect(delete api.seed).toBe(true);
+				expect(events).toEqual(["removed:seed:m2:runtime"]);
+			});
+
+			it("a module-id reload of an add at the root puts the add's member back, and its delete announces nothing", async () => {
+				await load(path.join(FIXTURE, "base"));
+				await addSecond();
+				await api.slothlet.api.add("", path.join(FIXTURE, "other"), { id: "o1" });
+				expect(api.m2.act.change("assign", "tools", { v: 9 })).toBe("done");
+				await api.slothlet.api.reload("o1");
+				expect(api.tools.ping()).toBe("pong");
+				const events = record(["impl:removed"]);
+				expect(delete api.tools).toBe(true);
+				expect("tools" in api).toBe(false);
+				expect(events).toEqual([]);
+			});
+		});
+
+		describe("a remove of the module that wrote a root member", () => {
+			it("a primitive the removed module wrote names no module when deleted, as one the host wrote still does", async () => {
+				await load(path.join(FIXTURE, "base"));
+				await addSecond();
+				api.w = 1;
+				expect(api.m2.act.change("assign", "z", 7)).toBe("done");
+				await api.slothlet.api.remove("m2");
+				expect(api.z).toBe(7);
+				const events = record(["impl:removed"]);
+				expect(delete api.z).toBe(true);
+				expect(delete api.w).toBe(true);
+				expect(events).toEqual(["removed:z:null:runtime", "removed:w:null:runtime"]);
 			});
 		});
 	}
