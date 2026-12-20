@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T16:05:43-08:00 (1797725143)
+ *	@Last modified time: 2026-12-19T16:55:34-08:00 (1797728134)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2333,15 +2333,46 @@ function loadHeldNodeView(value, node, holder) {
  * as a node a leaf reads through `self` is held to that leaf. Otherwise the node itself.
  * @param {object} wrapper - The node whose member was read.
  * @param {object} value - The member's node.
+ * @param {boolean} [closed=false] - Whether the member is held fixed and read-only, so no view can stand in for it (see
+ *   {@link loadHeldClosed}).
  * @returns {object} What the read hands out.
+ * @throws {SlothletError} PERMISSION_DENIED when `closed` and a rule could refuse the file something at the node.
  * @private
  */
-function loadHeldRead(wrapper, value) {
+function loadHeldRead(wrapper, value, closed = false) {
 	const slothlet = wrapper.____slothlet;
 	const load = loadingTopLevel(slothlet);
 	if (load === null || !load.paths?.length) return value;
 	const decision = resolveEnforcedCaller(wrapper);
-	return loadHeldValue(value, loadHolder(slothlet, load, loadCallCeilings(load, decision)), 1, { remaining: 1 });
+	const holder = loadHolder(slothlet, load, loadCallCeilings(load, decision));
+	if (closed) return loadHeldClosed(value, holder);
+	return loadHeldValue(value, holder, 1, { remaining: 1 });
+}
+
+/**
+ * A node a file's top-level code reads off an object that holds it fixed and read-only (the api root the host closed),
+ * where no view held to the file can be handed out in its place (proxy invariant): the node itself, when no rule could
+ * refuse the file's paths, or the calls its code runs under, anything at the node or beneath it, since a view would
+ * answer every call made through it as the node does; otherwise the read is refused.
+ * @param {object} value - The node read.
+ * @param {object} holder - The file (see {@link loadHolder}).
+ * @returns {object} `value`.
+ * @throws {SlothletError} PERMISSION_DENIED naming the first caller a rule could refuse something at the node or beneath.
+ * @private
+ */
+function loadHeldClosed(value, holder) {
+	const node = loadHeldNodeOf(value, holder.slothlet);
+	const permissionManager = holder.slothlet.handlers?.permissionManager;
+	if (node === null || !permissionManager?.isEnabled?.()) return value;
+	const nodePath = String(node.____slothletInternal.apiPath ?? "");
+	const callers = copyList(holder.paths);
+	for (let i = 0; i < holder.ceilings.length; i++) listPush(callers, String(holder.ceilings[i].____slothletInternal?.apiPath ?? ""));
+	for (let i = 0; i < callers.length; i++) {
+		if (permissionManager.readMayRefuseBeneath(callers[i], nodePath)) {
+			throw new node.____SlothletError("PERMISSION_DENIED", { caller: callers[i], target: segmentsOf(nodePath) });
+		}
+	}
+	return value;
 }
 
 /**
