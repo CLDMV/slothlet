@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:23:13-08:00 (1797747793)
+ *	@Last modified time: 2026-12-19T23:45:23-08:00 (1797752723)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -956,6 +956,10 @@ const routeProbes = (v8, nodeModule) => {
 		"\t" + v8 + ".setHeapSnapshotNearHeapLimit(1);",
 		'\treturn "set";',
 		"});",
+		"record.query = probe(() => {",
+		"\t" + v8 + '.queryObjects(Map, { format: "summary" });',
+		'\treturn "queried";',
+		"});",
 		"record.hooks = probe(() => {",
 		"\t" + nodeModule + ".registerHooks({}).deregister();",
 		'\treturn "registered";',
@@ -979,6 +983,17 @@ helper("routes-create.mjs", [
 	...routeProbes('required("node:v8")', 'required("node:module")')
 ]);
 cjsHelper("routes.cjs", routeProbes('require("node:v8")', 'require("node:module")'));
+helper("routes-builtin.mjs", [
+	'const v8 = process.getBuiltinModule("node:v8");',
+	'const nodeModule = process.getBuiltinModule("node:module");',
+	...routeProbes("v8", "nodeModule")
+]);
+helper("routes-dynamic.mjs", ['const v8 = await import("node:v8");', 'const nodeModule = await import("node:module");', ...routeProbes("v8", "nodeModule")]);
+helper("routes-dynamic-default.mjs", [
+	'const v8 = (await import("node:v8")).default;',
+	'const nodeModule = (await import("node:module")).default;',
+	...routeProbes("v8", "nodeModule")
+]);
 // Api files mounted later: one whose top level throws, one whose import of a builtin fails to link.
 mkdirSync(path.join(root, "badthrow"), { recursive: true });
 mkdirSync(path.join(root, "badlink"), { recursive: true });
@@ -1044,6 +1059,9 @@ try {
 			result.routesImportRead = await call(() => api.late.imp("routes-import.mjs"));
 			result.routesCreateRead = await call(() => api.late.imp("routes-create.mjs"));
 			result.routesRequireRead = await call(() => api.late.req("routes.cjs"));
+			result.routesBuiltinRead = await call(() => api.late.imp("routes-builtin.mjs"));
+			result.routesDynamicRead = await call(() => api.late.imp("routes-dynamic.mjs"));
+			result.routesDynamicDefaultRead = await call(() => api.late.imp("routes-dynamic-default.mjs"));
 			result.routes = take();
 		}
 		result.thrownRequired = await call(() => api.late.badReq("throws.cjs"));
@@ -1138,13 +1156,15 @@ describe.each(HELPER_ROWS)(
 
 		// With the permission system on, module code is refused what lets it read or rewrite the sources slothlet loads: a
 		// heap snapshot (node:v8), loader hooks and `Module#_compile` (node:module), whether it imports the builtin, reaches
-		// it through createRequire or requires it from CommonJS.
+		// it through createRequire, process.getBuiltinModule or a dynamic import (its named exports or its default), or
+		// requires it from CommonJS.
 		if (row.permissions.mode === "on") {
-			it("is refused node:v8's heap snapshots and node:module's loader hooks and compile, by import, createRequire and require", () => {
+			it("is refused node:v8's heap snapshots and heap queries and node:module's loader hooks and compile, by every route to them", () => {
 				const routes = {
 					snapshot: "PERMISSION_CAPABILITY_REFUSED",
 					writeSnapshot: "PERMISSION_CAPABILITY_REFUSED",
 					nearLimit: "PERMISSION_CAPABILITY_REFUSED",
+					query: "PERMISSION_CAPABILITY_REFUSED",
 					hooks: "PERMISSION_CAPABILITY_REFUSED",
 					register: "PERMISSION_CAPABILITY_REFUSED",
 					compile: "PERMISSION_CAPABILITY_REFUSED"
@@ -1152,10 +1172,16 @@ describe.each(HELPER_ROWS)(
 				expect(result.routesImportRead).toBe("S");
 				expect(result.routesCreateRead).toBe("S");
 				expect(result.routesRequireRead).toBe("S");
+				expect(result.routesBuiltinRead).toBe("S");
+				expect(result.routesDynamicRead).toBe("S");
+				expect(result.routesDynamicDefaultRead).toBe("S");
 				expect(result.routes).toEqual([
 					{ file: "routes-import.mjs", ...HELPER_REFUSED, ...routes },
 					{ file: "routes-create.mjs", ...HELPER_REFUSED, ...routes },
-					{ file: "routes.cjs", ...HELPER_REFUSED, ...routes }
+					{ file: "routes.cjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes-builtin.mjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes-dynamic.mjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes-dynamic-default.mjs", ...HELPER_REFUSED, ...routes }
 				]);
 			});
 		}
