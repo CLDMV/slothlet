@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:01:19-08:00 (1797732079)
+ *	@Last modified time: 2026-12-19T19:33:30-08:00 (1797737610)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -58,4 +58,47 @@ export async function swapThenCall(route, readFirst) {
  */
 export async function swapThenCallInRun(route, readFirst) {
 	return self.slothlet.context.scope({ context: {}, isolation: "full", fn: () => swapThenCall(route, readFirst) });
+}
+
+/**
+ * The key of the code member the instance holds under a symbol.
+ * @type {symbol}
+ */
+const SYM = Symbol.for("slothlet.test.instance-member-raw-swap.sym");
+
+/**
+ * The routes that take a member and call it: by a read and a call in one, by a description, by a spread and by handing
+ * it to another module that calls it.
+ */
+const CALLS = {
+	direct: (node, key) => node[key](),
+	descriptor: (node, key) => Reflect.getOwnPropertyDescriptor(node, key)?.value(),
+	spread: (node, key) => ({ ...node })[key](),
+	handed: (node, key) => self.relay.call(node[key])
+};
+
+/**
+ * Replace `ns.fn` and the symbol-keyed member through `ns.rswap()`, then call the member by the route.
+ * @param {string} which - "fn", or "sym" for the symbol-keyed member.
+ * @param {string} route - A key of {@link CALLS}.
+ * @returns {Promise<string>} What the call answers, or the error's code.
+ */
+export async function swapThenCallMember(which, route) {
+	try {
+		const ns = await self.ns;
+		await ns.rswap();
+		return await CALLS[route](ns, which === "sym" ? SYM : "fn");
+	} catch (error) {
+		return error.code ?? error.constructor.name;
+	}
+}
+
+/**
+ * {@link swapThenCallMember} inside a full run this module opens.
+ * @param {string} which - "fn" or "sym".
+ * @param {string} route - A key of {@link CALLS}.
+ * @returns {Promise<string>} What the call answers.
+ */
+export async function swapThenCallMemberInRun(which, route) {
+	return self.slothlet.context.scope({ context: {}, isolation: "full", fn: () => swapThenCallMember(which, route) });
 }

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:23:31-08:00 (1797733411)
+ *	@Last modified time: 2026-12-19T19:33:31-08:00 (1797737611)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,26 +17,40 @@
  * @fileoverview A module's own Proxy runs none of its traps for a reader that may not call its node.
  *
  * @description
- * The node is the self-named `rpx/rpx.mjs`, whose default is a Proxy every trap of which notes itself in a shared record
- * (`lib/log.mjs`) before it answers as its target does, with a named export beside it. The `user` module awaits the node
- * (`await self.rpx`, which looks `then` up on it) and then reads `box`, asks `"box" in`, describes `box` or lists the
- * keys. Under rules that refuse `user` the call of `rpx` (the node and everything below it, or only its calls), the
- * route is refused and the record holds nothing for it: the reader is checked before the Proxy is asked anything, the
- * `then` lookup of the await included, which answers as a Proxy holding no `then` does.
+ * The nodes are the self-named `rpx/rpx.mjs`, whose default is a Proxy over a plain object, and `cpx/cpx.mjs` (in its
+ * own tree), whose default is a Proxy over a class instance. Every trap of either notes itself in a shared record
+ * (`lib/log.mjs`) before it answers as its target does, with a named export beside it. The `user` module of each tree
+ * awaits the node (`await self.rpx`, which looks `then` up on it) and then reads `box`, asks `"box" in`, describes `box`,
+ * lists the keys, serializes the node (`JSON.stringify`, which looks `toJSON` up), converts it to a string (`String`,
+ * which looks `Symbol.toPrimitive` up), tests it with `instanceof`, asks its prototype or asks whether it takes new
+ * members. Under rules that refuse `user` the call of the node (the node and everything below it, or only its calls),
+ * the route is refused with `PERMISSION_DENIED` (`instanceof` throws, as a read of the node's members does) and the
+ * record holds nothing for it: the reader is checked before the Proxy is asked anything, the `then` lookup of the await
+ * included, which answers as a Proxy holding no `then` does. Whether the node takes new members is answered by the node
+ * itself, which asks the Proxy nothing, so that route is answered for every reader.
  *
  * The one place the Proxy runs is a lazy node's first load, which the reader's await starts: the load reads the
  * Proxy as its definer under no caller, apart from the read that asked for it (docs/PERMISSIONS.md). Those rows hold the
  * record up to the await to what the same load records when it runs in the background (`loader.materialize`) with no
  * reader at all, and the record after the await to nothing. Eager and lazy; async and live; before and after the first load.
- * @module tests/vitests/suites/permissions/module-proxy-refused-reader-traps
+ *
+ * A reader the rules allow runs the traps it always ran, in the same order: the record of its await, membership test,
+ * `instanceof`, prototype and extensibility question is the one slothlet recorded for those routes before refused readers
+ * were checked first.
  */
-
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { calls, reset } from "../../../../api_tests/api_test_module_proxy_traps/lib/log.mjs";
 
-const BASE = resolve("api_tests/api_test_module_proxy_traps/api");
+/**
+ * The nodes the rows touch, each with the tree it lives in.
+ * @type {Array<{name: string, base: string}>}
+ */
+const TARGETS = [
+	{ name: "rpx", base: resolve("api_tests/api_test_module_proxy_traps/api") },
+	{ name: "cpx", base: resolve("api_tests/api_test_module_proxy_traps/class-api") }
+];
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 
@@ -44,17 +58,39 @@ const deny = (target) => ({ caller: "user.**", target, effect: "deny" });
 
 /**
  * The rules that refuse `user` the call of the node.
- * @type {Record<string, Array<object>>}
+ * @type {Object<string, function(string): object[]>}
  */
 const RULES = {
-	"the node and below": [deny("rpx"), deny("rpx.**")],
-	"the node's calls": [deny("rpx:call"), deny("rpx.**:call")]
+	"the node and below": (name) => [deny(name), deny(`${name}.**`)],
+	"the node's calls": (name) => [deny(`${name}:call`), deny(`${name}.**:call`)]
 };
 
-const ROUTES = ["await", "read", "has", "descriptor", "keys"];
+const ROUTES = ["await", "read", "has", "descriptor", "keys", "json", "string", "instanceof", "prototype", "extensible"];
 
 /** What the record holds where the await settled. @type {string} */
 const AWAITED = "awaited";
+
+/**
+ * What the Proxy's traps record for a reader the rules allow, as slothlet recorded it before a refused reader was checked
+ * first: for the `then` lookup of an await of the loaded node, and for each route after it.
+ */
+const ALLOWED_THEN = [
+	"getOwnPropertyDescriptor:then",
+	"isExtensible",
+	"has:then",
+	"getOwnPropertyDescriptor:then",
+	"isExtensible",
+	"getOwnPropertyDescriptor:then",
+	"isExtensible",
+	"getPrototypeOf"
+];
+const ALLOWED_ROUTES = {
+	await: [],
+	has: ["has:box"],
+	instanceof: ["getPrototypeOf", "getPrototypeOf", "getPrototypeOf"],
+	prototype: ["getPrototypeOf", "getPrototypeOf", "getPrototypeOf"],
+	extensible: []
+};
 
 const instances = [];
 
@@ -67,34 +103,27 @@ afterEach(async () => {
 });
 
 /**
- * Build the api under the rules.
- * @param {{mode: string, runtime: string}} config - The mode and runtime.
- * @param {Array<object>} rules - The rules.
- * @param {object} [extra] - More options.
- * @returns {Promise<object>} The api.
+ * Build the api of a tree under the rules.
  */
-async function boot({ mode, runtime }, rules, extra = {}) {
-	const api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { mode: "on", policy: "allow", rules }, ...extra });
+async function boot({ mode, runtime }, base, rules, extra = {}) {
+	const api = await slothlet({ base, mode, runtime, silent: true, permissions: { mode: "on", policy: "allow", rules }, ...extra });
 	instances.push(api);
 	return api;
 }
 
 /**
  * What a lazy node's first load records with no reader: the load the background materialization runs.
- * @param {{mode: string, runtime: string}} config - The mode and runtime.
- * @param {Array<object>} rules - The rules.
- * @returns {Promise<Array<string>>} The record.
  */
-async function loadAlone(config, rules) {
+async function loadAlone(config, base, rules) {
 	reset();
-	const api = await boot(config, rules, { loader: { materialize: true } });
+	const api = await boot(config, base, rules, { loader: { materialize: true } });
 	await api.slothlet.materialize.wait();
 	return [...calls];
 }
 
 describe("the record holds the traps the Proxy runs", () => {
-	it("for a reader that may call the node", async () => {
-		const api = await boot({ mode: "eager", runtime: "async" }, [deny("nothing.here")]);
+	it.each(TARGETS)("for a reader that may call the node $name", async ({ base }) => {
+		const api = await boot({ mode: "eager", runtime: "async" }, base, [deny("nothing.here")]);
 		await api.user;
 		reset();
 		expect(await api.user.touch("read")).toBe("answered");
@@ -103,21 +132,43 @@ describe("the record holds the traps the Proxy runs", () => {
 });
 
 describe.each(CONFIGS)("a reader refused the call of a node holding a module's own Proxy ($mode, $runtime)", (config) => {
-	const cases = Object.keys(RULES).flatMap((rules) =>
-		["before the first load", "after the first load"].flatMap((load) => ROUTES.map((route) => [rules, load, route]))
+	const cases = TARGETS.flatMap(({ name }) =>
+		Object.keys(RULES).flatMap((rules) =>
+			["before the first load", "after the first load"].flatMap((load) => ROUTES.map((route) => [name, rules, load, route]))
+		)
 	);
 
-	it.each(cases)("rules on %s, %s, by %s: refused, and the Proxy runs no trap for it", async (rules, load, route) => {
+	it.each(cases)("%s, rules on %s, %s, by %s: the Proxy runs no trap for it", async (name, rules, load, route) => {
+		const { base } = TARGETS.find((target) => target.name === name);
 		const loading = config.mode === "lazy" && load === "before the first load";
-		const alone = loading ? await loadAlone(config, RULES[rules]) : [];
-		const api = await boot(config, RULES[rules]);
+		const alone = loading ? await loadAlone(config, base, RULES[rules](name)) : [];
+		const api = await boot(config, base, RULES[rules](name));
 		await api.user;
-		if (load === "after the first load") await api.rpx;
+		if (load === "after the first load") await api[name];
 		reset();
-		expect(await api.user.touch(route)).toBe(route === "await" ? "answered" : "PERMISSION_DENIED");
+		expect(await api.user.touch(route)).toBe(route === "await" || route === "extensible" ? "answered" : "PERMISSION_DENIED");
 		const mark = calls.indexOf(AWAITED);
 		expect(mark).toBeGreaterThanOrEqual(0);
 		expect(calls.slice(mark + 1)).toEqual([]);
 		expect(calls.slice(0, mark)).toEqual(alone);
+	});
+});
+
+describe.each(CONFIGS)("a reader the rules allow runs the traps it always ran ($mode, $runtime)", (config) => {
+	const cases = TARGETS.flatMap(({ name }) =>
+		["before the first load", "after the first load"].flatMap((load) => Object.keys(ALLOWED_ROUTES).map((route) => [name, load, route]))
+	);
+
+	it.each(cases)("%s, %s, by %s", async (name, load, route) => {
+		const { base } = TARGETS.find((target) => target.name === name);
+		const api = await boot(config, base, [deny("nothing.here")]);
+		await api.user;
+		if (load === "after the first load") await api[name];
+		reset();
+		expect(await api.user.touch(route)).toBe("answered");
+		const mark = calls.indexOf(AWAITED);
+		expect(calls.slice(mark + 1)).toEqual(ALLOWED_ROUTES[route]);
+		// The loaded node's `then` lookup; a lazy node's first load, which the await starts, records the load before it.
+		if (config.mode === "eager" || load === "after the first load") expect(calls.slice(0, mark)).toEqual(ALLOWED_THEN);
 	});
 });

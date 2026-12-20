@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T01:37:03-08:00 (1797673023)
+ *	@Last modified time: 2026-12-19T19:33:30-08:00 (1797737610)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,7 @@ import { internals as brandRecordInternals } from "#handlers/unified-wrapper/bra
 import {
 	copyForComposition,
 	isCompositionLayer,
+	layerForwards,
 	layerHeldKeys,
 	layerMethodOriginal,
 	layerUnderlying,
@@ -3682,30 +3683,35 @@ export function MaterializeLayer(Base) {
 				if (!childFilePath) {
 					// No existing metadata on child - try ____childFilePaths map from lazy materialization
 					// A symbol key is logged by its description.
+					// The map is the framework's record on a value it built. A module's own Proxy answers the key with its traps,
+					// so it is read only off a value that holds it itself: never through the Proxy, nor through a layer over it
+					// that forwards the key to it.
+					const pathsHolder = this.____slothletInternal.impl;
+					const childPaths =
+						pathsHolder &&
+						!(this.___holdsModuleProxy() && (!isCompositionLayer(pathsHolder) || layerForwards(pathsHolder, "____childFilePaths")))
+							? pathsHolder.____childFilePaths
+							: undefined;
 					const keyStr = typeof key === "symbol" ? String(key) : key;
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_WRAP_CHILD_PATH_CHECK",
 						apiPath: this.____slothletInternal.apiPath,
 						propKey: keyStr,
 						has_impl: !!this.____slothletInternal.impl,
-						has__childFilePaths: !!(this.____slothletInternal.impl && this.____slothletInternal.impl.____childFilePaths),
+						has__childFilePaths: !!childPaths,
 						has__childFilePathsPreMaterialize: !!this.____slothletInternal.childFilePathsPreMaterialize,
 						parentFilePath: parentMetadata?.filePath
 					});
-					if (this.____slothletInternal.impl && this.____slothletInternal.impl.____childFilePaths) {
+					if (childPaths) {
 						this.____slothlet.debug("wrapper", {
 							key: "DEBUG_MODE_WRAP_CHILD_PATH_AVAILABLE",
-							keys: ArrayMethods.join(Objects.keys(this.____slothletInternal.impl.____childFilePaths), ","),
+							keys: ArrayMethods.join(Objects.keys(childPaths), ","),
 							propKey: keyStr,
-							found: !!this.____slothletInternal.impl.____childFilePaths[key]
+							found: !!childPaths[key]
 						});
 					}
-					if (
-						this.____slothletInternal.impl &&
-						this.____slothletInternal.impl.____childFilePaths &&
-						this.____slothletInternal.impl.____childFilePaths[key]
-					) {
-						childFilePath = this.____slothletInternal.impl.____childFilePaths[key];
+					if (childPaths && childPaths[key]) {
+						childFilePath = childPaths[key];
 						this.____slothlet.debug("wrapper", {
 							key: "DEBUG_MODE_WRAP_CHILD_PATH_USING",
 							childFilePath
