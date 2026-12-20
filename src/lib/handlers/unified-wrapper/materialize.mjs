@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:43:01-08:00 (1797752581)
+ *	@Last modified time: 2026-12-20T09:01:46-08:00 (1797786106)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,7 @@ import {
 	layerOnto,
 	holdMember
 } from "#helpers/composition";
-import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
+import { isFrameworkName, isFrameworkReservedKey, memberNamesInOrder as memberOrder } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
 	Arrays,
@@ -130,23 +130,6 @@ let trustedRootOwn,
 	noteInstanceSource;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
-
-/**
- * The members a node lists by name, in its own order, leaving out the framework's own and the integer-like names the
- * language always lists first.
- * @param {object} node - The raw node.
- * @returns {string[]} The names.
- * @private
- */
-function memberOrder(node) {
-	const names = [];
-	for (let index = 0, keys = Reflect.ownKeys(node); index < keys.length; index++) {
-		const key = keys[index];
-		if (typeof key !== "string" || isFrameworkReservedKey(key) || String(key >>> 0) === key) continue;
-		listPush(names, key);
-	}
-	return names;
-}
 
 /**
  * Put a node's members back in the order a reload read them in (#1496): the members listed then take, in that order, the

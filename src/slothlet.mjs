@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:43:02-08:00 (1797752582)
+ *	@Last modified time: 2026-12-20T09:01:48-08:00 (1797786108)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1406,6 +1406,10 @@ class Slothlet {
 				// `____wrapperRef` now carries that same reference (#398). Ownership's kind detection needs a
 				// non-null value here, or a lazy leaf registers with no recorded kind.
 				const implValue = data.wrapper?.____impl ?? data.____wrapperRef;
+				// A node a removal puts back adopts the members of the function the remaining adds left it, and the nodes that
+				// adoption makes give way to the ones the restore places: they record nothing (see the api manager's restoreInto).
+				const restoring = this.handlers.apiManager?._restoringBelow ?? null;
+				if (restoring !== null && typeof data.apiPath === "string" && StringMethods.startsWith(data.apiPath, restoring)) return;
 				// RoutineManager#rebuildStacks() installs a stacked callable directly onto the live
 				// tree (`target[key] = ...`), guarding only ITS OWN raw capture via `recording = false`
 				// — this subscriber has no equivalent guard, so without this check the write is
@@ -1464,6 +1468,10 @@ class Slothlet {
 				// Read at dispatch, as the impl:created subscriber above does.
 				const ownership = this.handlers.ownership;
 				if (!ownership) return;
+				// A node a removal puts back takes the function the remaining adds left it, and the nodes below it are
+				// adopted again from it: they keep the owners they have (see the api manager's restoreInto).
+				const restoring = this.handlers.apiManager?._restoringBelow ?? null;
+				if (restoring !== null && typeof data.apiPath === "string" && StringMethods.startsWith(data.apiPath, restoring)) return;
 				// Get collision mode from config or use default
 				// config.api.collision.mode.api is always set after normalization; "merge" fallback never reached.
 				/* v8 ignore next */
@@ -4753,6 +4761,9 @@ class Slothlet {
 		}
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
 		this.handlers.apiManager._keepHiddenNodeWrites(hiddenWrites);
+		// What was written on a node a replacing add took over in place, read as late as this, with what was written there
+		// before an add made while the reload ran.
+		this.handlers.apiManager._keepHiddenNodeWrites(oldHandlers.apiManager._replacedNodeWrites());
 		this.handlers.apiManager._keepHiddenNodeWrites(this.#handHiddenWrites(replacedApi, handedWrites));
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 

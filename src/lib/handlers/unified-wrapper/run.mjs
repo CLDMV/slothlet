@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:58:00-08:00 (1797703080)
+ *	@Last modified time: 2026-12-20T09:01:47-08:00 (1797786107)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1336,6 +1336,25 @@ function hostOnInstance(slothlet, gate) {
 	// The framework's own operations in the run (an add, a remove, a reload) read and change the run's tree through the
 	// root, as `api.slothlet.api.add()` does (see asFrameworkOp).
 	if (record.frameworkOps > 0) return false;
+	return isHostRead(gate);
+}
+
+/**
+ * Whether the code running now is the host's, changing a node through its own `api`, as {@link hostOnInstance} asks,
+ * without asking for a run with a tree of its own: a run open across a full reload reads the tree it kept from before it,
+ * which is no tree of its own, and the host's change on that tree through `api` reaches the instance's tree (see
+ * `instanceNodeFor` in the rules layer). A change made through the run's view, the run's `self`, a build or the
+ * framework's own operations in the run stays in the run.
+ * @param {object} slothlet - The instance.
+ * @param {object} gate - The node's wrapper, whose caller is resolved.
+ * @returns {boolean} True when the change is the host's through `api`.
+ * @internal
+ */
+function hostOnKeptTree(slothlet, gate) {
+	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
+	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) || slothlet[IN_BUILD]?.() === true) return false;
+	const record = runningRecord(slothlet);
+	if (record !== null && record.frameworkOps > 0) return false;
 	return isHostRead(gate);
 }
 
@@ -7604,6 +7623,7 @@ export function RunLayer(Base) {
 					makeRunSelf,
 					RUN_VIEW_ACCESS,
 					hostOnInstance,
+					hostOnKeptTree,
 					hostChange,
 					hostFront,
 					asHostInstanceChange,

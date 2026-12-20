@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T03:35:29-08:00 (1796816129)
+ *	@Last modified time: 2026-12-20T09:01:45-08:00 (1797786105)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -966,7 +966,7 @@ export class RoutineManager extends ComponentBase {
 		// removal decides — after its restore/delete pass — whether it actually leaves the tree (#555).
 		const liveKept = [];
 		for (const wrapper of mapValues(moduleWrappers)) {
-			this.slothlet.handlers.apiManager?.invalidateSpeculativeWrappers(wrapper, undefined, liveKept);
+			this.slothlet.handlers.apiManager?.invalidateSpeculativeWrappers(wrapper, undefined, liveKept, moduleID);
 		}
 		MapMethods.delete(this.rawWrappers, moduleID);
 		return liveKept;

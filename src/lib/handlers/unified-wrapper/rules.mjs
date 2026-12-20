@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:39:15-08:00 (1797755955)
+ *	@Last modified time: 2026-12-20T09:01:46-08:00 (1797786106)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,6 +147,7 @@ let trustedRootOwn,
 	inherits,
 	isPrivateFunctionMember,
 	hostOnInstance,
+	hostOnKeptTree,
 	hostChange,
 	asHostInstanceChange,
 	noteInstanceChange,
@@ -656,10 +657,10 @@ function placingTrap(wrapper, trap, valueOf) {
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
 		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
-		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
-		// nothing is created for anyone to own.
-		const stored = valueOf(args);
-		if (stored === NO_STORED_VALUE) return FunctionMethods.apply(trap, undefined, args);
+		// An accessor defined on the node stores no value, so no node is built for it, but a new one is a member the
+		// module created as a value it assigned is: it is the module's own, and goes when the module is removed.
+		const defined = valueOf(args);
+		const stored = defined === NO_STORED_VALUE ? undefined : defined;
 		// The node loads first, as the trap would load it, so what it already holds is known and adopted as its own.
 		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
 		const placed = apiManager.writeOwnerOf(parts, writer);
@@ -2302,9 +2303,12 @@ function instanceNodeFor(wrapper) {
 	const apiPath = internal.apiPath;
 	if (typeof apiPath !== "string" || apiPath === "" || apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet."))
 		return null;
-	// Only the host's change: not the framework's, a build's, or module code's (the run's own record is the copy's, so the
-	// caller is read off the flow, as a write rule reads it).
+	// Only the host's change through its `api`: not the framework's, a build's, module code's, or one made through a run's
+	// view (the run's `self`, the view `run.self()` and `scope({ self: true })` hand), which keeps to the run's tree (see
+	// `hostOnKeptTree` in the run layer). The run's own record is the copy's, so the caller is read off the flow too, as a
+	// write rule reads it.
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper) || slothlet.____buildDepth > 0) return null;
+	if (!hostOnKeptTree(slothlet, wrapper)) return null;
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	if (identity && !identity.unresolved && identity.currentWrapper != null) return null;
 	let node = instanceRoot;
@@ -2783,6 +2787,7 @@ export function RulesLayer(Base) {
 					prototypeGiven = methods.prototype.given;
 					runAsMaker = methods.run.asMaker;
 					hostOnInstance = methods.run.hostOnInstance;
+					hostOnKeptTree = methods.run.hostOnKeptTree;
 					hostChange = methods.run.hostChange;
 					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:43:00-08:00 (1797752580)
+ *	@Last modified time: 2026-12-20T09:01:48-08:00 (1797786108)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -40,8 +40,7 @@
  *   inside a run.
  * - Removing an add gives back the function and members the remaining adds leave below a member: a merging add's
  *   function never takes the slot of one already there, and a write goes with the node it was made on.
- * - Members a module's code created go with the module, whichever add is removed first; an accessor it defined is no
- *   member it created, and stays on the node it was defined on.
+ * - Members a module's code created go with the module, whichever add is removed first, an accessor it defined too.
  * - A reload keeps a write below a replacing add's node with that node, and each member's descriptor and place; a
  *   removal gives members back in the places they had.
  * - A write the host made on the base node stays through a replacing add made while a full reload builds, held by a
@@ -88,13 +87,16 @@ const GATE = Symbol.for("remove-replacing-node-writes.gate");
  */
 const CHILD_SOURCE = [
 	'import slothlet from "@cldmv/slothlet";',
-	"const [base, mode, collision] = process.argv.slice(2);",
+	"const [base, mode, collision, runtime, permissions] = process.argv.slice(2);",
 	"const settle = async (api) => {",
 	"\tawait api.tree;",
 	"\tawait api.tree.first;",
 	"\tawait api.tree.first.cns;",
 	"};",
-	"const api = await slothlet({ mode, base, silent: true, api: { collision: { override: true } } });",
+	'const rules = [{ caller: "tree.**", target: "tree.**", effect: "allow" }];',
+	"const permissionsConfig =",
+	'\tpermissions === "allow" ? { mode: "on", policy: "allow", rules: [] } : permissions === "deny" ? { mode: "on", policy: "deny", owner: true, rules } : undefined;',
+	"const api = await slothlet({ mode, runtime, base, silent: true, api: { collision: { override: true } }, ...(permissionsConfig ? { permissions: permissionsConfig } : {}) });",
 	"await settle(api);",
 	"let open;",
 	"const gate = new Promise((resolve) => (open = resolve));",
@@ -109,6 +111,47 @@ const CHILD_SOURCE = [
 	"await settle(api);",
 	'await api.slothlet.api.remove("m1");',
 	"process.stdout.write(JSON.stringify({ h1: api.tree.first.cns.h1 ?? null, call: api.tree.first.cns() }));",
+	"await api.slothlet.shutdown();",
+	""
+].join("\n");
+
+/**
+ * The script a child process runs with a garbage collector it can call: cycles of adding m1 under `replace`, a reload
+ * and m1's removal, first with nothing written on m1's node, then with a blob of about 1 MB written on it each cycle. It
+ * prints the heap in use after each cycle of each phase, once collected.
+ */
+const HEAP_SOURCE = [
+	'import slothlet from "@cldmv/slothlet";',
+	"const [base, mode, runtime, permissions, reloadKind] = process.argv.slice(2);",
+	'const rules = [{ caller: "tree.**", target: "tree.**", effect: "allow" }];',
+	"const permissionsConfig =",
+	'\tpermissions === "allow" ? { mode: "on", policy: "allow", rules: [] } : permissions === "deny" ? { mode: "on", policy: "deny", owner: true, rules } : undefined;',
+	"const settle = async (api) => {",
+	"\tawait api.tree;",
+	"\tawait api.tree.first;",
+	"\tawait api.tree.first.cns;",
+	"};",
+	"const api = await slothlet({ mode, runtime, base, silent: true, api: { collision: { override: true } }, ...(permissionsConfig ? { permissions: permissionsConfig } : {}) });",
+	"await settle(api);",
+	"const phases = {};",
+	'for (const phase of ["none", "write"]) {',
+	"\tconst heap = (phases[phase] = []);",
+	"\tfor (let cycle = 0; cycle < 12; cycle++) {",
+	'\t\tawait api.slothlet.api.add("tree.first", { exports: { cns: () => "f1" } }, { id: "m1", collision: { mode: "replace" } });',
+	"\t\tawait settle(api);",
+	'\t\tif (phase === "write") api.tree.first.cns.blob = "x".repeat(1 << 20) + cycle;',
+	'\t\tawait api.slothlet.reload(reloadKind === "keep" ? { instance: "keep" } : undefined);',
+	"\t\tawait settle(api);",
+	'\t\tawait api.slothlet.api.remove("m1");',
+	"\t\tawait settle(api);",
+	"\t\tfor (let pass = 0; pass < 4; pass++) {",
+	"\t\t\tglobalThis.gc();",
+	"\t\t\tawait new Promise((resolve) => setImmediate(resolve));",
+	"\t\t}",
+	"\t\theap.push(process.memoryUsage().heapUsed);",
+	"\t}",
+	"}",
+	"process.stdout.write(JSON.stringify({ ...phases, blob: api.tree.first.cns.blob === undefined }));",
 	"await api.slothlet.shutdown();",
 	""
 ].join("\n");
@@ -182,6 +225,7 @@ beforeAll(() => {
 		'const wait = globalThis[Symbol.for("remove-replacing-node-writes.gate")];\nif (wait) await wait();\nexport function gate() {\n\treturn "gate";\n}\n'
 	);
 	writeFileSync(path.join(root, "child.mjs"), CHILD_SOURCE);
+	writeFileSync(path.join(root, "heap.mjs"), HEAP_SOURCE);
 });
 
 afterAll(() => {
@@ -300,23 +344,6 @@ async function readAll(api) {
 	await settle(api);
 	const cns = api.tree.first.cns;
 	return { first: Object.keys(api.tree.first), cns: readNode(cns), y: typeof cns.y === "function" ? readNode(cns.y) : cns.y };
-}
-
-/**
- * Define `kacc_<tag>` on `tree.first.cns` as the host, as a writer's code defines it: an accessor is no member a module
- * creates, so it stays on the node it was defined on when the module that defined it is removed.
- * @param {object} api - The api.
- * @param {string} tag - The letter it is named with.
- * @returns {void}
- */
-function defineAccessor(api, tag) {
-	Object.defineProperty(api.tree.first.cns, `kacc_${tag}`, {
-		get() {
-			return "g";
-		},
-		enumerable: true,
-		configurable: true
-	});
 }
 
 /**
@@ -1094,12 +1121,11 @@ for (const { name, config } of CONFIGS) {
 			hostWrite(api, "2");
 			expect(await api.tree.first.wr2()).toBe("written");
 		};
-		// m1's code created k_1, kne_1 and kro_1, which go with it; the accessor it defined stays on the base node.
+		// m1's code created k_1, kne_1, kro_1 and the accessor kacc_1, which go with it.
 		const baseOnly = async (api) => {
 			hostWrite(api, "0");
 			expect(await api.bw()).toBe("written");
 			hostWrite(api, "1");
-			defineAccessor(api, "1");
 		};
 		for (const [label, order, twinSteps] of [
 			["removing m2", ["m2"], mergedBase],
@@ -1189,6 +1215,158 @@ for (const { name, config } of CONFIGS) {
 			}
 	});
 
+	describe(`a write made on the node a replacing add takes the place of while a full reload builds stays through the add's removal (#1446) - ${name}`, () => {
+		/**
+		 * Write on `tree.first` as the host: an assigned member, a read-only one and one that does not list.
+		 * @param {object} api - The api.
+		 * @returns {void}
+		 */
+		const writeFirst = (api) => {
+			const node = api.tree.first;
+			node.wd = 1;
+			Object.defineProperty(node, "wro", { value: "r", writable: false, enumerable: true, configurable: true });
+			Object.defineProperty(node, "wne", { value: "n", writable: true, enumerable: false, configurable: true });
+		};
+
+		it("keeps the writes on tree.first made while the reload builds after the replacing add made then is removed", async () => {
+			const makeGated = async () => {
+				const api = await slothlet({ ...config, base: gatedBase, silent: true, api: { collision: { override: true } } });
+				await settle(api);
+				return api;
+			};
+			const twinApi = await makeGated();
+			let expected;
+			try {
+				writeFirst(twinApi);
+				expected = { first: readNode(twinApi.tree.first), all: await readAll(twinApi) };
+			} finally {
+				await twinApi.slothlet.shutdown();
+			}
+			expect(expected.first.members.wro).toEqual({ value: "r", writable: false, enumerable: true });
+			const api = await makeGated();
+			try {
+				let openBuild;
+				const buildGate = new Promise((resolve) => (openBuild = resolve));
+				let entered;
+				const inBuild = new Promise((resolve) => (entered = resolve));
+				globalThis[GATE] = () => {
+					entered();
+					return buildGate;
+				};
+				const reloaded = api.slothlet.reload();
+				await inBuild;
+				writeFirst(api);
+				await api.slothlet.api.add("tree.first", ADDS.inline("f1"), { id: "m1", collision: { mode: "replace" } });
+				delete globalThis[GATE];
+				openBuild();
+				await reloaded;
+				await settle(api);
+				await api.slothlet.api.remove("m1");
+				expect({ first: readNode(api.tree.first), all: await readAll(api) }).toEqual(expected);
+			} finally {
+				delete globalThis[GATE];
+				await api.slothlet.shutdown();
+			}
+		});
+	});
+
+	describe(`a write made on the node a replacing add takes over goes off the api with it and comes back (#1446) - ${name}`, () => {
+		/**
+		 * Write on `tree.first` as the host: an assigned member, a read-only one and one that does not list.
+		 * @param {object} api - The api.
+		 * @param {string} tag - The letter the members are named with.
+		 * @returns {void}
+		 */
+		const writeNode = (api, tag) => {
+			const node = api.tree.first;
+			node[`wd${tag}`] = 1;
+			Object.defineProperty(node, `wro${tag}`, { value: "r", writable: false, enumerable: true, configurable: true });
+			Object.defineProperty(node, `wne${tag}`, { value: "n", writable: true, enumerable: false, configurable: true });
+		};
+		/**
+		 * What `tree.first` reads as after the steps.
+		 * @param {(api: object) => Promise<void>} steps - The steps.
+		 * @returns {Promise<object>} The reading.
+		 */
+		const reading = async (steps) => {
+			const api = await slothlet({ ...config, base, silent: true, api: { collision: { override: true } } });
+			try {
+				await settle(api);
+				await steps(api);
+				await api.tree.first;
+				return readNode(api.tree.first);
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		};
+		const add = (api, id) => api.slothlet.api.add("tree.first", ADDS.inline(`f${id}`), { id, collision: { mode: "replace" } });
+		const RELOAD_STEPS = [
+			["no reload", async () => {}],
+			["a reload by path", (api) => api.slothlet.api.reload("tree.first")],
+			["a full reload", (api) => api.slothlet.reload()],
+			["a full reload that keeps the instance ID", (api) => api.slothlet.reload({ instance: "keep" })]
+		];
+		for (const [label, reload] of RELOAD_STEPS) {
+			it(`takes the writes off with the node and gives them back with it: one add, ${label}`, async () => {
+				const onlyAdd = await reading((api) => add(api, "m1"));
+				const onlyWrites = await reading(async (api) => writeNode(api, "0"));
+				let standing;
+				const after = await reading(async (api) => {
+					writeNode(api, "0");
+					await add(api, "m1");
+					await reload(api);
+					await api.tree.first;
+					standing = readNode(api.tree.first);
+					await api.slothlet.api.remove("m1");
+				});
+				expect({ standing, after }).toEqual({ standing: onlyAdd, after: onlyWrites });
+			});
+
+			it(`gives the writes back when the add is removed by its path and ID: one add, ${label}`, async () => {
+				const onlyWrites = await reading(async (api) => writeNode(api, "0"));
+				const after = await reading(async (api) => {
+					writeNode(api, "0");
+					await add(api, "m1");
+					writeNode(api, "1");
+					await reload(api);
+					await api.tree.first;
+					await api.slothlet.api.remove("tree.first", "m1");
+				});
+				expect(after).toEqual(onlyWrites);
+			});
+
+			for (const order of [
+				["m1", "m2"],
+				["m2", "m1"]
+			]) {
+				it(`gives each write back with the node it was made on: two adds, ${label}, removing ${order.join(" then ")}`, async () => {
+					const other = order[1];
+					const expectedFirst = await reading(async (api) => {
+						writeNode(api, "0");
+						await add(api, other);
+						writeNode(api, other.slice(1));
+					});
+					const expectedLast = await reading(async (api) => writeNode(api, "0"));
+					let first;
+					const last = await reading(async (api) => {
+						writeNode(api, "0");
+						await add(api, "m1");
+						writeNode(api, "1");
+						await add(api, "m2");
+						writeNode(api, "2");
+						await reload(api);
+						await api.tree.first;
+						await api.slothlet.api.remove(order[0]);
+						await api.tree.first;
+						first = readNode(api.tree.first);
+						await api.slothlet.api.remove(other);
+					});
+					expect({ first, last }).toEqual({ first: expectedFirst, last: expectedLast });
+				});
+			}
+		}
+	});
+
 	describe(`a full reload keeps what was written below a replacing add's node with that node (#1446) - ${name}`, () => {
 		for (const [label, reload] of RELOADS.slice(0, 2)) {
 			it(`gives m1's y back without m2's write after replace m1, replace m2, ${label} and m2's removal`, async () => {
@@ -1228,6 +1406,44 @@ for (const { name, config } of CONFIGS) {
 		}
 	});
 
+	describe(`an accessor a module's code defines on a node is that module's own, as a value it creates is (#1446) - ${name}`, () => {
+		it("takes the accessor off when its path is removed, and leaves the node it was on", async () => {
+			const api = await slothlet({ ...config, base, silent: true, api: { collision: { override: true } } });
+			try {
+				await settle(api);
+				await addAt(api, "m1", ADDS.file("w1"), "merge");
+				expect(await api.tree.first.wr1()).toBe("written");
+				await api.slothlet.api.remove("tree.first.cns.kacc_1");
+				const node = api.tree.first.cns;
+				expect({ accessor: "kacc_1" in node, value: node.k_1, call: node(), y: node.y() }).toEqual({
+					accessor: false,
+					value: 1,
+					call: "cns",
+					y: "cy"
+				});
+			} finally {
+				await api.slothlet.shutdown();
+			}
+		});
+
+		for (const [label, reload] of [["no reload", async () => {}], ...RELOADS.slice(0, 2)]) {
+			it(`records the module as the owner of both, with ${label}`, async () => {
+				const api = await slothlet({ ...config, base, silent: true, api: { collision: { override: true } }, diagnostics: true });
+				try {
+					await settle(api);
+					await addAt(api, "m1", ADDS.file("w1"), "merge");
+					expect(await api.tree.first.wr1()).toBe("written");
+					await reload(api);
+					await settle(api);
+					const ownersOf = (member) => [...(api.slothlet.diag.owner.get(`tree.first.cns.${member}`) ?? [])];
+					expect({ value: ownersOf("k_1"), accessor: ownersOf("kacc_1") }).toEqual({ value: ["m1"], accessor: ["m1"] });
+				} finally {
+					await api.slothlet.shutdown();
+				}
+			});
+		}
+	});
+
 	describe(`what a module's code created on a node goes with the module, whichever is removed first (#1446) - ${name}`, () => {
 		const addW1 = async (api, mode) => {
 			await addAt(api, "m1", ADDS.file("w1"), mode);
@@ -1237,37 +1453,22 @@ for (const { name, config } of CONFIGS) {
 			await addAt(api, "m2", ADDS.file("w2"), mode);
 			if (written) expect(await api.tree.first.wr2()).toBe("written");
 		};
-		// What each removal leaves: the remaining adds with what their code wrote on a node that stands, and the accessors
-		// a removed module defined on such a node (an accessor is no member a module creates).
+		// What each removal leaves: the remaining adds with what their code wrote on a node that stands. What a removed
+		// module's code created goes with it, an accessor it defined too.
 		const TWINS = {
 			"merge/merge": {
-				m1: async (api) => {
-					defineAccessor(api, "1");
-					await addW2(api, "merge");
-				},
-				m2: async (api) => {
-					await addW1(api, "merge");
-					defineAccessor(api, "2");
-				},
-				both: async (api) => {
-					defineAccessor(api, "1");
-					defineAccessor(api, "2");
-				}
+				m1: async (api) => addW2(api, "merge"),
+				m2: async (api) => addW1(api, "merge"),
+				both: undefined
 			},
 			"merge/replace": {
-				m1: async (api) => {
-					defineAccessor(api, "1");
-					await addW2(api, "replace");
-				},
+				m1: async (api) => addW2(api, "replace"),
 				m2: async (api) => addW1(api, "merge"),
-				both: async (api) => defineAccessor(api, "1")
+				both: undefined
 			},
 			"merge-replace/merge": {
 				m1: async (api) => addW2(api, "merge", false),
-				m2: async (api) => {
-					await addW1(api, "merge-replace");
-					defineAccessor(api, "2");
-				},
+				m2: async (api) => addW1(api, "merge-replace"),
 				both: undefined
 			}
 		};
@@ -1328,7 +1529,6 @@ for (const { name, config } of CONFIGS) {
 			expect(actual).toEqual(
 				await twinAll(async (api) => {
 					hostWrite(api, "0");
-					defineAccessor(api, "1");
 				})
 			);
 		});
@@ -1369,6 +1569,63 @@ for (const { name, config } of CONFIGS) {
 				expect(actual).toEqual(expected);
 			});
 		}
+
+		/**
+		 * Assign members on `tree.first.cns` under names around the largest array index, in turn with others.
+		 * @param {object} api - The api.
+		 * @returns {void}
+		 */
+		const largeNames = (api) => {
+			const node = api.tree.first.cns;
+			node.a = 1;
+			node["4294967295"] = 2;
+			node.b = 3;
+			node["4294967296"] = 4;
+			node["7"] = 5;
+		};
+
+		it("keeps members named 4294967295 and 4294967296 in their places after a replacing add is removed", async () => {
+			const actual = await stepsAll(async (api) => {
+				largeNames(api);
+				await addAt(api, "m1", ADDS.inline("f1"), "replace");
+				await api.slothlet.api.remove("m1");
+			});
+			const expected = await twinAll(async (api) => largeNames(api));
+			expect(expected.cns.keys).toEqual(["7", "y", "a", "4294967295", "b", "4294967296"]);
+			expect(actual).toEqual(expected);
+		});
+
+		for (const mode of ["merge", "merge-replace", "replace"]) {
+			it(`keeps a member named 4294967295 in its place when a removed ${mode} add's node gives back members of two modules`, async () => {
+				// A module's member stands between the host's writes, so giving the node back has members to put in their places.
+				const mixed = async (api) => {
+					api.tree.first.cns.a = 1;
+					api.tree.first.cns["4294967295"] = 2;
+					await api.slothlet.api.add("tree.first.cns", { z: () => "z" }, { id: "mz", collision: { mode: "merge" } });
+					await settle(api);
+					api.tree.first.cns.b = 3;
+				};
+				const actual = await stepsAll(async (api) => {
+					await mixed(api);
+					await api.slothlet.api.add("tree.first.cns", { f2: () => "f2" }, { id: "m1", collision: { mode } });
+					await settle(api);
+					await api.slothlet.api.remove("m1");
+				});
+				const expected = await twinAll(mixed);
+				expect(expected.cns.keys).toEqual(["y", "a", "4294967295", "z", "b"]);
+				expect(actual).toEqual(expected);
+			});
+		}
+
+		for (const [label, reload] of RELOADS) {
+			it(`keeps members named 4294967295 and 4294967296 in their places through ${label}`, async () => {
+				const actual = await stepsAll(async (api) => {
+					largeNames(api);
+					await reload(api);
+				});
+				expect(actual).toEqual(await twinAll(async (api) => largeNames(api)));
+			});
+		}
 	});
 
 	describe(`the host's change in a run open across a full reload reaches the instance (#1446) - ${name}`, () => {
@@ -1391,22 +1648,74 @@ for (const { name, config } of CONFIGS) {
 					})
 				);
 			});
+
+			it(`keeps h written in a run that made an add first, after ${label} that started while the run was open`, async () => {
+				let inRun;
+				const actual = await stepsAll(async (api) => {
+					let openRun;
+					const runGate = new Promise((resolve) => (openRun = resolve));
+					const ran = api.slothlet.context.run.self({}, async () => {
+						await api.slothlet.api.add("extra", { exports: { e: () => "e" } }, { id: "mx" });
+						await runGate;
+						api.tree.first.cns.h = 1;
+						await settle(api);
+						inRun = api.tree.first.cns.h;
+					});
+					await reload(api);
+					openRun();
+					await ran;
+				});
+				expect({ inRun, h: actual.cns.members.h ?? null }).toEqual({ inRun: 1, h: { value: 1, writable: true, enumerable: true } });
+			});
 		}
 	});
 }
 
 describe("an add made while a held run is open, then removed, keeps the host's write in the run (#1446) - in a plain process", () => {
 	for (const mode of ["eager", "lazy"])
-		for (const collision of ["replace", "merge-replace"]) {
-			it(`keeps h1 written in the run, ${mode}, ${collision}`, () => {
-				const result = spawnSync(process.execPath, ["--conditions=slothlet-dev", path.join(root, "child.mjs"), base, mode, collision], {
-					cwd: process.cwd(),
-					env: process.env,
-					encoding: "utf8",
-					timeout: 120000
-				});
-				expect(result.status, result.stderr).toBe(0);
-				expect(JSON.parse(result.stdout)).toEqual({ h1: 1, call: "cns" });
-			});
-		}
+		for (const runtime of ["async", "live"])
+			for (const permissions of ["off", "allow", "deny"])
+				for (const collision of ["replace", "merge-replace"]) {
+					const configName = `${mode}/${runtime}/permissions ${permissions === "off" ? "off" : `on (${permissions})`}`;
+					it(`keeps h1 written in the run, ${configName}, ${collision}`, () => {
+						const args = ["--conditions=slothlet-dev", path.join(root, "child.mjs"), base, mode, collision, runtime, permissions];
+						const result = spawnSync(process.execPath, args, {
+							cwd: process.cwd(),
+							env: process.env,
+							encoding: "utf8",
+							timeout: 120000
+						});
+						expect(result.status, result.stderr).toBe(0);
+						expect(JSON.parse(result.stdout)).toEqual({ h1: 1, call: "cns" });
+					});
+				}
+});
+
+describe("cycles of adding, writing on the add's node, reloading and removing the add keep nothing written (#1446) - in a plain process", () => {
+	for (const mode of ["eager", "lazy"])
+		for (const runtime of ["async", "live"])
+			for (const permissions of ["off", "allow", "deny"])
+				for (const reloadKind of ["full", "keep"]) {
+					const configName = `${mode}/${runtime}/permissions ${permissions === "off" ? "off" : `on (${permissions})`}`;
+					it(`holds the heap steady, ${configName}, ${reloadKind === "keep" ? "a reload that keeps the instance ID" : "a full reload"}`, () => {
+						const args = [
+							"--expose-gc",
+							"--conditions=slothlet-dev",
+							path.join(root, "heap.mjs"),
+							base,
+							mode,
+							runtime,
+							permissions,
+							reloadKind
+						];
+						const result = spawnSync(process.execPath, args, { cwd: process.cwd(), env: process.env, encoding: "utf8", timeout: 240000 });
+						expect(result.status, result.stderr).toBe(0);
+						const { none, write, blob } = JSON.parse(result.stdout);
+						expect(blob).toBe(true);
+						// Each phase from its fourth cycle on, once warmed up: a blob a cycle kept adds a megabyte a cycle to what the
+						// cycles with nothing written keep.
+						const grown = (heap) => heap[heap.length - 1] - heap[3];
+						expect(grown(write) - grown(none), JSON.stringify({ none, write })).toBeLessThan(1024 * 1024);
+					});
+				}
 });
