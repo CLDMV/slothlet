@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:32:09-08:00 (1797741129)
+ *	@Last modified time: 2026-12-19T22:44:58-08:00 (1797749098)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -449,6 +449,65 @@ function proxyMemberRefused(wrapper, targetPath, member, callerOverride, kept) {
 }
 
 /**
+ * What {@link plainSnapshot} answers for a member left out.
+ * @type {symbol}
+ * @private
+ */
+const SNAPSHOT_OMITTED = Symbol("slothlet.snapshotOmitted");
+
+/**
+ * Read what a module's own Proxy holds into plain data, each member read once, in the order `JSON.stringify` reads it:
+ * a value's `toJSON` first (called when it is a function), then an array's `length` and its elements, or an object's
+ * enumerable keys and each member. The redaction and the serialization that follow read the plain data, never the Proxy
+ * again: `JSON.stringify` of the snapshot writes the values the redaction decided on, and a Proxy that answers another
+ * value on each read is read as many times as plain JS reads it. A module's own Proxy held beneath the node that the
+ * reader may not call is left out before anything of it is read (see {@link proxyMemberRefused}).
+ * @param {object} value - The Proxy (or the composition layer over it) the node holds.
+ * @param {string} basePath - The node's api path.
+ * @param {function(string, *): boolean} refused - Whether a member at a path is a module's own Proxy the reader may not call.
+ * @returns {object} The plain snapshot.
+ * @private
+ */
+function plainSnapshot(value, basePath, refused) {
+	const building = new Map();
+	const members = (holder, path) => {
+		if (MapMethods.has(building, holder)) return MapMethods.get(building, holder);
+		if (Arrays.isArray(holder)) {
+			const copy = [];
+			MapMethods.set(building, holder, copy);
+			const length = holder.length;
+			for (let index = 0; index < length; index++) {
+				const element = snap(holder[index], String(index), `${path}.${index}`);
+				listPush(copy, element === SNAPSHOT_OMITTED ? undefined : element);
+			}
+			MapMethods.delete(building, holder);
+			return copy;
+		}
+		const copy = {};
+		MapMethods.set(building, holder, copy);
+		for (let ofIndex = 0, ofList = Objects.keys(holder); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			const member = snap(holder[key], key, `${path}.${key}`);
+			if (member !== SNAPSHOT_OMITTED) copy[key] = member;
+		}
+		MapMethods.delete(building, holder);
+		return copy;
+	};
+	const snap = (member, key, path) => {
+		if (member !== null && (typeof member === "object" || typeof member === "function") && refused(path, member)) return SNAPSHOT_OMITTED;
+		if ((member !== null && typeof member === "object") || typeof member === "bigint") {
+			const toJSON = member.toJSON;
+			if (typeof toJSON === "function") member = FunctionMethods.call(toJSON, member, key);
+		}
+		if (member === null || typeof member !== "object") return typeof member === "function" ? undefined : member;
+		// A boxed primitive is written as the primitive it holds, which `JSON.stringify` of the snapshot reads as it would.
+		if (isTerminalData(member)) return member;
+		return members(member, path);
+	};
+	return members(value, basePath);
+}
+
+/**
  * A serialized snapshot of the wrapper tree with the terminal leaves the reader may not read left out.
  *
  * `toJSON` reconstructs the underlying data directly from the impl tree, so it bypasses the
@@ -561,6 +620,20 @@ function keepProxyMemberNode(wrapper, prop, value, node) {
 }
 
 /**
+ * Whether the get trap hands a member read to the Proxy the node holds: any Proxy an object node holds, and a module's own
+ * Proxy a function node holds, whose members are read through its `get` trap and checked as an object Proxy's are.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {*} impl - The value the node holds.
+ * @returns {boolean} Whether the read goes to the Proxy.
+ * @private
+ */
+function holdsProxyToDelegate(wrapper, impl) {
+	if (impl === null || !util.types.isProxy(impl)) return false;
+	if (typeof impl === "object") return true;
+	return typeof impl === "function" && wrapper.___holdsModuleProxy();
+}
+
+/**
  * The node made before for a value a module's own Proxy answered for a member (see {@link keepProxyMemberNode}).
  * @param {object} wrapper - The node's wrapper.
  * @param {PropertyKey} prop - The member's key.
@@ -663,7 +736,8 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	// but is the language's) stays the value under the layer's to use, and is handed out as it is, below.
 	if (
 		impl !== null &&
-		typeof impl === "object" &&
+		// A callable layer over a module's own Proxy holds its members as the object layer does (#1729).
+		(typeof impl === "object" || (typeof impl === "function" && holdsModuleProxy)) &&
 		isCompositionLayer(impl) &&
 		!isModuleProxy(impl) &&
 		value !== null &&
@@ -2963,7 +3037,16 @@ export function TrapsLayer(Base) {
 									throw error;
 								}
 							};
-							const data = UnifiedWrapper._extractFullImpl(wrapper, readMember);
+							let data = UnifiedWrapper._extractFullImpl(wrapper, readMember);
+							// A module's own Proxy is read once into plain data: the redaction below decides on the values it read, and
+							// `JSON.stringify` writes those same values, as many reads of each member as plain JS makes.
+							const ownProxy = data !== null && typeof data === "object" && util.types.isProxy(data) && wrapper.___holdsModuleProxy();
+							if (ownProxy) {
+								data = plainSnapshot(data, wrapperInternal.apiPath, (path, member) => {
+									for (let r = 0; r < readers.length; r++) if (proxyMemberRefused(wrapper, path, member, readers[r], kept)) return true;
+									return false;
+								});
+							}
 							// _extractFullImpl re-adds reload-only metadata (____childFilePaths — absolute file
 							// paths — for lazy folder leaves) that must never leak into serialization output.
 							if (data && typeof data === "object") {
@@ -2977,7 +3060,15 @@ export function TrapsLayer(Base) {
 								let redacted = data;
 								for (let r = 0; r < readers.length; r++) {
 									const reader = readers[r];
-									redacted = redactSerialized(wrapper, redacted, wrapperInternal.apiPath, node, new WeakSet(), reader, kept);
+									redacted = redactSerialized(
+										wrapper,
+										redacted,
+										wrapperInternal.apiPath,
+										ownProxy ? data : node,
+										new WeakSet(),
+										reader,
+										kept
+									);
 								}
 								return redacted;
 							}
@@ -3097,7 +3188,7 @@ export function TrapsLayer(Base) {
 					if (wrapperInternal.impl !== null && wrapperInternal.impl !== undefined) {
 						// If ____impl is a custom Proxy, delegate property access directly to it
 						// Custom proxies handle their own property access logic (array indices, computed properties, etc.)
-						if (!arrayElement && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
+						if (!arrayElement && holdsProxyToDelegate(wrapper, wrapperInternal.impl)) {
 							// A module's own Proxy answers as that module, whoever reads it (#597). A member the composition layer
 							// over a module's value hands out is made a node of, per member and value, as the ordinary path makes
 							// of a member a node inherits, and the module's code among it is checked as a call of the node before
@@ -3201,7 +3292,7 @@ export function TrapsLayer(Base) {
 						});
 
 						// If ____impl is already set and is a custom proxy, delegate even during inFlight.
-						if (wrapperInternal.impl && typeof wrapperInternal.impl === "object" && util.types.isProxy(wrapperInternal.impl)) {
+						if (wrapperInternal.impl && holdsProxyToDelegate(wrapper, wrapperInternal.impl)) {
 							return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, isModuleProxy(wrapperInternal.impl));
 						}
 						return wrapper.___createWaitingProxy([prop]);
@@ -3209,12 +3300,7 @@ export function TrapsLayer(Base) {
 
 					// If ____impl is a custom Proxy, delegate property access directly to it. A proxy over an array is
 					// an array member, whose member was read above and is wrapped and gated like any other.
-					if (
-						!arrayElement &&
-						wrapperInternal.impl &&
-						typeof wrapperInternal.impl === "object" &&
-						util.types.isProxy(wrapperInternal.impl)
-					) {
+					if (!arrayElement && wrapperInternal.impl && holdsProxyToDelegate(wrapper, wrapperInternal.impl)) {
 						// A module's own Proxy answers as that module, whoever reads it (#597); a member the composition
 						// layer hands out is made a node of, as the get trap's own delegation answers it above.
 						return layerMemberOut(wrapper, prop, wrapper.___readImplMember(prop), kept, access, isModuleProxy(wrapperInternal.impl));
@@ -6486,8 +6572,9 @@ export function TrapsLayer(Base) {
 				// Register this wrapper instance as genuine so permission enforcement can distinguish a real
 				// caller identity (`ctx.currentWrapper`) from a forged object and fail closed on the latter.
 				WeakSetMethods.add(trustedRootOwn.genuineWrappers, wrapper);
-				// Indexed by its file, so code running from that file elsewhere is known to be this leaf's (#597).
-				registerLeafFile(wrapper);
+				// Indexed by its file, so code running from that file elsewhere is known to be this leaf's (#597). A node made of what
+				// a module's own Proxy answered is not (see `___createChildWrapper`).
+				if (wrapper.____slothletInternal.proxyAnswer !== true) registerLeafFile(wrapper);
 				return wrapper.____slothletInternal.proxy;
 			}
 		}
