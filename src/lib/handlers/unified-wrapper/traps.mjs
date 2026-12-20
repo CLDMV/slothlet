@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T16:15:52-08:00 (1797725752)
+ *	@Last modified time: 2026-12-19T17:09:41-08:00 (1797728981)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3156,7 +3156,17 @@ export function TrapsLayer(Base) {
 					// real, complete object. A class instance is never depleted either (#589), and its methods
 					// read and write the instance's own state through `this`, so it gets the instance too (#590).
 					// An ordinary `thisArg`, or one not one of our wrappers, passes through unchanged.
-					const effectiveThisArg = liveReceiver(thisArg, wrapper);
+					// A receiver this module handed out as a stand-in (an instance of its own class another of its methods returned)
+					// comes back to it as itself, as its arguments do just above, so a method of its own runs on its own object
+					// and reads the object's `#private` names (#1751). A node or a view of one is left to liveReceiver.
+					const handedReceiver =
+						thisArg !== null &&
+						typeof thisArg === "object" &&
+						resolveWrapper(thisArg) === null &&
+						!WeakMapMethods.has(SELF_VIEW_NODES, thisArg)
+							? wrapper.___ownInstances(wrapper.___ownArguments([thisArg]))[0]
+							: thisArg;
+					const effectiveThisArg = liveReceiver(handedReceiver, wrapper);
 					// A node of the instance the method runs on, handed to it as an argument, is the instance itself, as it is in plain
 					// JS: the method reads its `#private` fields off it.
 					if (effectiveThisArg !== thisArg) args = instanceForOwnNode(args, effectiveThisArg, wrapper.____slothlet, kept);
