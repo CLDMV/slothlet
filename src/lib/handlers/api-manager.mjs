@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T01:31:34-08:00 (1797759094)
+ *	@Last modified time: 2026-12-20T08:46:37-08:00 (1797785197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -946,8 +946,10 @@ export class ApiManager extends ComponentBase {
 			const writer = ofList[ofIndex];
 			this.assertOwnedWrite(parts, writer);
 		}
-		// A view `self` handed out stands for its node: the node is what is stored (#625).
-		value = unwrapSelfView(value);
+		// A view `self` handed out stands for its node: the node is what is stored (#625) — a captured view
+		// included, a permission-gated one too (#1394 round 3): reads and writes through the member are the
+		// node's own, its traps deciding.
+		value = unwrapStoredView(value);
 		// The modules recorded at a member at the top of the api before the write, read before the node built for it below
 		// records its writer: the root's placement tells from them whether the write gave the module its entry there.
 		const entriesBefore =
@@ -1007,7 +1009,14 @@ export class ApiManager extends ComponentBase {
 		// the set trap hands back, rather than a TypeError from this (strict) code whatever the caller's mode (#960).
 		// What the path holds before a node is put back, to tell a change from a write of the node over itself, and whether
 		// it holds anything: a node put back where a delete left nothing creates the member again, as on a plain object.
-		const priorStood = isOwnNode && Reflect.has(parent, finalKey);
+		// Only a member the parent holds itself stands there: at a name a plain object inherits (`toString`), a put-back
+		// after a delete creates the member again, as on a plain object. At the top of the api this is what the root's
+		// placement reads; below it, what the node itself holds, read past its proxy.
+		let priorStood = false;
+		if (isOwnNode) {
+			const held = parts.length === 1 ? null : this.#rawMember(parent, finalKey);
+			priorStood = held === null ? Objects.hasOwn(this.slothlet.api, finalKey) : held.found || held.accessor;
+		}
 		const priorHeld = priorStood ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
 		// A write at the top of the api reaches the root's placement (see ApiManager#placeRootMember), which leaves the owner
 		// of what it creates to this write: the writing module, recorded below, or no one for host code.
@@ -3345,6 +3354,10 @@ export class ApiManager extends ComponentBase {
 		// wrappers are re-merged). Gate impl:collision emission to the primary api tree so each real
 		// collision announces exactly once, not once per tree.
 		const emitCollisions = root === this.slothlet.api;
+		// A write or delete code makes at a root member while a merge into it is awaited is the latest at the key: what the
+		// merge hands back is not stored over it.
+		const since = unifiedWrapperOwn.rootChangeStamp(this.slothlet.api);
+		const changedMeanwhile = () => parts.length === 1 && unifiedWrapperOwn.rootChangedSince(this.slothlet.api, finalKey, since);
 
 		this.slothlet.debug("api", {
 			key: "DEBUG_MODE_SET_VALUE_AT_PATH",
@@ -3445,7 +3458,7 @@ export class ApiManager extends ComponentBase {
 						},
 						this.____config
 					);
-					if (mutated !== undefined) {
+					if (mutated !== undefined && !changedMeanwhile()) {
 						this.#beforeRootChange(parent);
 						frameworkWrite(parent, () => {
 							parent[finalKey] = mutated;
@@ -3481,7 +3494,7 @@ export class ApiManager extends ComponentBase {
 						{ removeMissing: false, allowOverwrite: true, collisionMode, moduleID, emitCollisions },
 						this.____config
 					);
-					if (mutated !== undefined) {
+					if (mutated !== undefined && !changedMeanwhile()) {
 						this.#beforeRootChange(parent);
 						frameworkWrite(parent, () => {
 							parent[finalKey] = mutated;

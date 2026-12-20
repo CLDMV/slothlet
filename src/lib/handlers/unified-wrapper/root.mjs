@@ -1021,16 +1021,24 @@ function registerRoot(root) {
  * What the api root's target holds for a member once the invariants bind it there: a file's primitive default export
  * as its value, as a read of it answers, and anything else as the root holds it.
  * @param {PropertyDescriptor} descriptor - The api's own descriptor of the member.
+ * @param {object|null} [slothlet=null] - The instance, to hold the root function's own code members as stand-ins.
+ * @param {string|symbol|null} [prop=null] - The member's key.
+ * @param {object|Function|null} [target=null] - The root proxy's target, whose stand-in for the same value is kept.
  * @returns {PropertyDescriptor} The descriptor the target holds.
  * @private
  */
-function rootShellDescriptor(descriptor, slothlet = null, prop = null) {
+function rootShellDescriptor(descriptor, slothlet = null, prop = null, target = null) {
 	const value = descriptor.value;
 	if (!("value" in descriptor) || value === null || (typeof value !== "object" && typeof value !== "function")) return descriptor;
 	// The root function's own `prototype` or `toString`, fixed read-only, is held as a stand-in every holder may be
-	// described (see pinnedCodeMember).
-	if (slothlet !== null && descriptor.writable === false && isRootFunctionAnswer(slothlet, prop) && pinsAsCode(value, slothlet))
+	// described (see pinnedCodeMember). The one the target holds already for the same value is kept: the same definition
+	// made again changes nothing, as on a function, where a new stand-in would be a new value the fixed member refuses.
+	if (slothlet !== null && descriptor.writable === false && isRootFunctionAnswer(slothlet, prop) && pinsAsCode(value, slothlet)) {
+		const pinned = target !== null ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
+		if (pinned !== undefined && "value" in pinned && pinned.value !== value && behindPinnedCode(pinned.value) === value)
+			return { __proto__: null, ...descriptor, value: pinned.value };
 		return { __proto__: null, ...descriptor, value: pinnedCodeMember(rootGate(slothlet), value) };
+	}
 	const impl = resolveWrapper(value)?.____slothletInternal.impl;
 	return isHeldPrimitive(impl) ? { __proto__: null, ...descriptor, value: impl } : descriptor;
 }
@@ -1226,7 +1234,7 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
 	if (isCallable || prototype !== undefined) Reflect.setPrototypeOf(target, prototype);
 	for (let ofIndex = 0, ofList = Reflect.ownKeys(api); ofIndex < ofList.length; ofIndex++) {
 		const key = ofList[ofIndex];
-		Reflect.defineProperty(target, key, rootShellDescriptor(Reflect.getOwnPropertyDescriptor(api, key), slothlet, key));
+		Reflect.defineProperty(target, key, rootShellDescriptor(Reflect.getOwnPropertyDescriptor(api, key), slothlet, key, target));
 	}
 	return Reflect.preventExtensions(target);
 }
@@ -1534,8 +1542,10 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	const writerRead = named && !own;
 	const writer = writerRead && (op === "define" || announce) ? rootChangeWriter(slothlet) : null;
 	const placed = op === "define" && writer !== null ? apiManager.writeOwnerOf([prop], writer) : null;
-	// 7. The api object, and the root's target where the invariants bind it (a member made non-configurable, and every
-	// member once the root is closed).
+	// 7. The api object, and the root's target where the invariants bind it (a member made non-configurable, every member
+	// once the root is closed, and the root function's own `prototype`, which stays fixed with its writable state kept).
+	// Both are written before anything records the change.
+	let held;
 	if (op === "set") {
 		if (!Reflect.set(api, prop, stored)) return false;
 	} else {
