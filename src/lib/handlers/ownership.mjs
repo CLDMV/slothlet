@@ -22,7 +22,7 @@ import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
-import { kindOfValue } from "#helpers/api-layers";
+import { foldLayers, kindOfValue } from "#helpers/api-layers";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -1670,6 +1670,23 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Take one write layer off a key: the write it stood for did not stand.
+	 * @param {string} container - The api path of the container.
+	 * @param {string|symbol} key - The key.
+	 * @param {object} layer - The layer {@link OwnershipManager#recordWrite} returned.
+	 * @returns {boolean} Whether the layer was there.
+	 * @public
+	 */
+	dropWrite(container, key, layer) {
+		const list = this.#writeList(container, key);
+		const index = list ? ArrayMethods.indexOf(list, layer) : -1;
+		if (index === -1) return false;
+		listSplice(list, index, 1);
+		this.#pruneWrites(container, key);
+		return true;
+	}
+
+	/**
 	 * Take the delete layers off a key: its node was put back.
 	 * @param {string} container - The api path of the container.
 	 * @param {string|symbol} key - The key.
@@ -1725,6 +1742,40 @@ export class OwnershipManager extends ComponentBase {
 		const writes = this.#writeList(container, key) ?? [];
 		for (let ofIndex = 0, ofList = writes; ofIndex < ofList.length; ofIndex++) listPush(out, ofList[ofIndex]);
 		return ArrayMethods.sort(out, (a, b) => a.seq - b.seq);
+	}
+
+	/**
+	 * The layer whose value a container holds now: what a write made on it is made `on`.
+	 * @param {string} container - The container's api path; `""` for the root.
+	 * @returns {object|null} The layer, or `null` when nothing is recorded on the way to the container (the root's value is
+	 *   the base's, place 0).
+	 * @public
+	 *
+	 * @description
+	 * Goes down the path one key at a time, handing each level the floor and the standing layers of the one above. A level
+	 * nothing is recorded at keeps the holder of the level above.
+	 *
+	 * @example
+	 * ownership.holderOf("tools.math"); // the add layer whose node `tools.math` is
+	 */
+	holderOf(container) {
+		let holder = null;
+		let since = 0;
+		let standing = null;
+		let at = "";
+		const keys = container === "" ? [] : segmentsOf(container);
+		for (let ofIndex = 0, ofList = keys; ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			const layers = this.layersAt(at, key);
+			if (layers.length > 0) {
+				const fold = foldLayers(layers, since, { standing });
+				if (fold.holder !== null) holder = fold.holder;
+				since = fold.floor;
+				standing = setFrom(fold.standing);
+			}
+			at = at === "" ? key : `${at}.${key}`;
+		}
+		return holder;
 	}
 
 	/**

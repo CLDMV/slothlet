@@ -1644,6 +1644,67 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Record a write layer: code assigned, defined or deleted a member of a node. The node traps and the root traps call it
+	 * for what code changes at runtime, never for a write the framework makes.
+	 *
+	 * @param {string} container - The api path of the node written on; `""` for the root.
+	 * @param {string|symbol} key - The member.
+	 * @param {PropertyDescriptor|null} descriptor - The member as the node holds it after the write, read as a descriptor and
+	 *   never through a getter; `null` for a delete.
+	 * @param {object|null} [writer=null] - The wrapper of the module whose code wrote; `null` for host code.
+	 * @returns {object|null} The layer recorded; `null` when the write put a deleted node back, or nothing could record it.
+	 * @public
+	 *
+	 * @description
+	 * A node's value is the root module's at the root; below it the write is made on the layer whose value the node holds
+	 * now (see {@link OwnershipManager#holderOf}), so it goes with that value.
+	 *
+	 * @example
+	 * apiManager.recordWrite("tools.math", "pi", { value: 3, writable: true, enumerable: true, configurable: true }, null);
+	 */
+	recordWrite(container, key, descriptor, writer = null) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership) return null;
+		// A node written back where it stood is a put-back, not a new write: the delete is undone, and nothing else here
+		// changes the node (see putBack).
+		if (descriptor !== null && typeof key === "string" && "value" in descriptor) {
+			const stored = resolveWrapper(descriptor.value);
+			if (
+				stored !== null &&
+				stored.___nodePathOf(descriptor.value) === (container === "" ? key : `${container}.${key}`) &&
+				this.putBack(container, key)
+			)
+				return null;
+		}
+		const moduleID = writer?.____slothletInternal?.moduleID;
+		const holder = ownership.holderOf(container);
+		return ownership.recordWrite({
+			container,
+			key,
+			writer: typeof moduleID === "string" ? splitText(moduleID, MODULE_ID_SEPARATOR)[0] : null,
+			on: holder === null ? 0 : holder.seq,
+			descriptor
+		});
+	}
+
+	/**
+	 * A node written back where it was deleted: the delete is undone. This is the one place the answer to what a held
+	 * reference to a deleted member holds goes: a put-back takes the delete layers off the key, and nothing else here
+	 * changes the node.
+	 *
+	 * @param {string} container - The api path of the node written on; `""` for the root.
+	 * @param {string|symbol} key - The member.
+	 * @returns {boolean} Whether a delete was undone.
+	 * @public
+	 *
+	 * @example
+	 * apiManager.putBack("pair", "second");
+	 */
+	putBack(container, key) {
+		return (this.slothlet.handlers.ownership?.clearDelete(container, key) ?? 0) > 0;
+	}
+
+	/**
 	 * Keep, after a full reload, the owner a module had for the members it created at runtime that the reload keeps
 	 * (#707): each `created` ownership entry the replaced tree's ownership held at one of `paths`, or below one, is
 	 * registered again, so the member stays its creator's as it was before the reload. A lazy node that has not loaded

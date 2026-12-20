@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:45:24-08:00 (1797741924)
+ *	@Last modified time: 2026-12-20T11:21:50-08:00 (1797794510)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1224,6 +1224,39 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 }
 
 /**
+ * Record a write layer for a member code changed on a node (see {@link ApiManager#recordWrite}): the member as the node
+ * holds it after the change, read as a descriptor and never through a getter, or the delete. An array node's elements and
+ * `length` are its array's and record nothing, nor does a change a run's own tree keeps, or one a queued stand-in change
+ * recorded when it was made. A node written back where it was deleted undoes the delete instead (see
+ * {@link ApiManager#putBack}).
+ * @param {UnifiedWrapper} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @param {boolean} deleted - Whether the change is a deletion.
+ * @returns {void}
+ * @private
+ */
+function recordWriteLayer(wrapper, prop, deleted) {
+	const internal = wrapper.____slothletInternal;
+	const slothlet = wrapper.____slothlet;
+	if (internal.quietWrite === true || typeof internal.apiPath !== "string" || inRunTree(wrapper)) return;
+	if (Arrays.isArray(internal.impl) && (prop === "length" || isPosition(prop))) return;
+	const apiManager = slothlet.handlers?.apiManager;
+	if (!apiManager) return;
+	const container = internal.apiPath;
+	let descriptor = null;
+	if (!deleted) {
+		// The member as the node reports it (a write it holds read-only reports so), never read through a getter.
+		const held = heldMemberDescriptor(wrapper, prop);
+		// The member is not there to record: the trap changed nothing the node holds.
+		if (held === undefined) return;
+		descriptor = wrapper.___reportedDescriptor(prop, held);
+	}
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
+	apiManager.recordWrite(container, prop, descriptor, writer);
+}
+
+/**
  * A node's `set`, `defineProperty` or `deleteProperty` trap that notes the member it changed, when code changed it at
  * runtime, so a reload keeps the change (#1132): an assignment, a definition and a deletion alike, on any node, an
  * array's elements and `length` included. A trap that leaves the member's value and presence as they were (a closing,
@@ -1265,7 +1298,10 @@ function notingTrap(wrapper, trap) {
 				!MapMethods.has(FRAMEWORK_WRITES, wrapper));
 		const before = noted && !wasNoted ? heldMemberDescriptor(wrapper, prop) : undefined;
 		const changed = deleted ? trap(target, prop) : trap(target, prop, value, receiver);
-		if (changed && noted) wrapper.___noteWrittenOn(prop);
+		if (changed && noted) {
+			wrapper.___noteWrittenOn(prop);
+			recordWriteLayer(wrapper, prop, deleted);
+		}
 		if (!wasNoted && (!changed || !noted)) return changed;
 		noteMemberChange(wrapper, prop, before, wasNoted, deleted);
 		return changed;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
+ *	@Last modified time: 2026-12-20T11:21:51-08:00 (1797794511)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -417,13 +417,36 @@ function noteRootWrite(slothlet, api, prop, written) {
 	if (!written) {
 		const keys = WeakMapMethods.get(ROOT_WRITES, api);
 		if (keys !== undefined) SetMethods.delete(keys, prop);
-		if (!own) noteRootKey(ROOT_DELETES, api, prop);
+		if (!own) {
+			noteRootKey(ROOT_DELETES, api, prop);
+			recordRootWrite(slothlet, api, prop, false);
+		}
 		return;
 	}
 	const deleted = WeakMapMethods.get(ROOT_DELETES, api);
 	if (deleted !== undefined) SetMethods.delete(deleted, prop);
 	if (own) return;
 	noteRootKey(ROOT_WRITES, api, prop);
+	recordRootWrite(slothlet, api, prop, true);
+}
+
+/**
+ * Record a write layer for a member written onto the api root, or removed from it: made on the root module's value, by the
+ * module executing now or by the host (see {@link ApiManager#recordWrite}). The key is the root's own, so a symbol key and a
+ * key holding a dot are recorded as they are.
+ * @param {object} slothlet - The instance.
+ * @param {object|Function} api - The api object written.
+ * @param {string|symbol} prop - The member.
+ * @param {boolean} written - Whether it was written (false: removed).
+ * @returns {void}
+ * @private
+ */
+function recordRootWrite(slothlet, api, prop, written) {
+	const apiManager = slothlet.handlers?.apiManager;
+	if (!apiManager) return;
+	const descriptor = written ? (Reflect.getOwnPropertyDescriptor(api, prop) ?? null) : null;
+	if (written && descriptor === null) return;
+	apiManager.recordWrite("", prop, descriptor, rootChangeWriter(slothlet));
 }
 
 /**

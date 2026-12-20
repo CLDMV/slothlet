@@ -2457,6 +2457,17 @@ export function MaterializeLayer(Base) {
 			}
 
 			/**
+			 * A member as the node reports it, for the write layer a change of it records: the value, and whether it takes a write.
+			 * @param {string|symbol} key - The member.
+			 * @param {PropertyDescriptor} descriptor - The member as the node's store holds it.
+			 * @returns {PropertyDescriptor} The descriptor to record.
+			 * @private
+			 */
+			___reportedDescriptor(key, descriptor) {
+				return reportedDescriptor(this, key, descriptor);
+			}
+
+			/**
 			 * Put back the members a reload kept (see {@link UnifiedWrapper#___runtimeWrites}) on this node and the nodes
 			 * below it, as eager mode keeps them on the nodes it reuses (#707). A lazy node that has not loaded holds them
 			 * until it does. A member written over one of the module's own keeps the written value, as in eager mode. The
