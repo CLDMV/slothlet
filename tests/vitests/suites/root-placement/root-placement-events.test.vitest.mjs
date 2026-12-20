@@ -14,7 +14,7 @@
  */
 
 /**
- * @fileoverview A member written on the api root at runtime is announced as one a load places (#1717, D2, D3):
+ * @fileoverview A member written on the api root at runtime is announced as one a load places (#1717):
  * `impl:created` with `source: "runtime"` for a member that was not there, `impl:changed` for one replaced, and
  * `impl:removed` for one deleted, by every route the host and module code take (assignment, `Object.defineProperty`,
  * `Reflect.set`, `Reflect.defineProperty`, `Object.assign`, `Object.defineProperties`, `delete`,
@@ -131,8 +131,8 @@ describe.each(MATRIX)(
 			expect(modules).toEqual([expect.any(String)]);
 		});
 
-		// D4 (ruled; carried by #1690): the host's member is the root module's.
-		it.fails("names the root module for a member the host creates, the module base code runs as (D4, lands with #1690)", async () => {
+		// A member the host writes at the api root is the root module's (#1717); it lands with #1690.
+		it.fails("names the root module for a member the host creates, the module base code runs as (#1717, lands with #1690)", async () => {
 			await load();
 			const modules = [];
 			api.slothlet.lifecycle.on("impl:created", (data) => modules.push(data.module));
@@ -172,7 +172,7 @@ describe.each(MATRIX)(
 			expect(events).toEqual([]);
 		});
 
-		// Q1 (ruled): a write that stays inside a full-isolation run changes the run's own record, not the instance's tree, and
+		// A write that stays inside a full-isolation run changes the run's own record, not the instance's tree, and
 		// fires nothing on the instance's subscribers.
 		it.each([...MODULE_SET, ...MODULE_DELETE])("a module's self %s inside a full-isolation run fires nothing", async (route) => {
 			await load();
@@ -301,7 +301,7 @@ describe.each(MATRIX)(
 			expect(seen).toEqual([{ event: "impl:created", impl: expect.any(Function) }]);
 		});
 
-		// Seam M: until the mount-delete refusal (#1719) lands, deleting the mount's key announces nothing, so the
+		// Until the mount-delete refusal (#1719) lands, deleting the mount's key announces nothing, so the
 		// subscribers that act on impl:removed leave the still-registered module's records alone.
 		it("deleting an add mount's key, or a key holding one, fires no impl:removed", async () => {
 			await load();

@@ -15,9 +15,9 @@
 
 /**
  * @fileoverview A member the host writes on the api root is the root module's, as what slothlet loads from base at init
- * is (#1717, D4): the root module's code reads, replaces and deletes it under `policy: "deny"` with the owner grant, as
+ * is (#1717): the root module's code reads, replaces and deletes it under `policy: "deny"` with the owner grant, as
  * it does a member base loaded, and still does after a reload; another module is judged by the path rules. Eager and
- * lazy, async and live. Rows that need D4 are `it.fails` until #1690, which carries D4, lands.
+ * lazy, async and live. Rows that need it are `it.fails` until #1690, which makes the host's member the root module's, lands.
  *
  * Fixture: `api_tests/api_test_root_placement` (`base/act.mjs` is root-module code).
  */
@@ -42,7 +42,7 @@ describe.each(MATRIX)("a member the host writes is the root module's — $mode /
 		return api;
 	}
 
-	it.fails("the impl:created event names the module the base load is owned by (D4, lands with #1690)", async () => {
+	it.fails("the impl:created event names the module the base load is owned by (#1717, lands with #1690)", async () => {
 		await load({ mode: "on", policy: "allow" });
 		const created = [];
 		api.slothlet.lifecycle.on("impl:created", (data) => created.push(data.module));
@@ -52,7 +52,7 @@ describe.each(MATRIX)("a member the host writes is the root module's — $mode /
 		expect(created[0]).toEqual(expect.any(String));
 	});
 
-	it.fails("root-module code reads, replaces and deletes it under policy deny with the owner grant (D4, lands with #1690)", async () => {
+	it.fails("root-module code reads, replaces and deletes it under policy deny with the owner grant (#1717, lands with #1690)", async () => {
 		await load({ mode: "on", policy: "deny", owner: true });
 		api.hostMade = { v: 1 };
 		expect(api.act.readV("seed")).toBe(1);
@@ -63,7 +63,7 @@ describe.each(MATRIX)("a member the host writes is the root module's — $mode /
 		expect("hostMade" in api).toBe(false);
 	});
 
-	it.fails("root-module code still reads it after a reload (D4, lands with #1690)", async () => {
+	it.fails("root-module code still reads it after a reload (#1717, lands with #1690)", async () => {
 		await load({ mode: "on", policy: "deny", owner: true });
 		api.hostMade = { v: 1 };
 		await api.slothlet.reload();

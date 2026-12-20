@@ -14,9 +14,9 @@
  */
 
 /**
- * @fileoverview A delete of an add mount's key is a removal of the mount (#1717 design §4, seam M, written for M-A;
+ * @fileoverview A delete of an add mount's key is a removal of the mount (#1717,
  * #1719, #1720): the module's owner records and code go, `impl:removed` fires for its paths, and a later add and remove
- * at the same path does not bring the deleted mount back. Seam M is settled as a refusal: deleting a mount's key is
+ * at the same path does not bring the deleted mount back. A delete of a mount's key is to be refused instead: deleting a mount's key is
  * refused with an error naming `api.slothlet.api.remove()`, and nothing changes. The rows are `it.fails` until the
  * mount-delete refusal (#1719) lands and rewrites them to expect it. Eager and lazy, async and live, permissions off and on.
  *

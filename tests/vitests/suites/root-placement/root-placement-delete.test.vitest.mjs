@@ -14,11 +14,11 @@
  */
 
 /**
- * @fileoverview Every delete of an api root member goes through the root's one placement path (#1717, D3): `delete`,
+ * @fileoverview Every delete of an api root member goes through the root's one placement path (#1717): `delete`,
  * `Reflect.deleteProperty` and a module's `self` remove it from the api, its listing and its created-member record
  * together; a delete the rules refuse leaves the member, its listing and its owner as they were; a delete inside a
  * full-isolation run leaves the instance's member; and `api.slothlet.api.remove(path)` removes a member written at
- * runtime (step 1b). Eager and lazy, async and live, permissions off and on.
+ * runtime (#1717, still to come). Eager and lazy, async and live, permissions off and on.
  *
  * Fixture: `api_tests/api_test_root_placement`.
  */
@@ -94,8 +94,8 @@ describe.each(MATRIX)("deleting root members — $mode / $runtime / permissions 
 		expect(api.sealedMember).toBe(1);
 	});
 
-	// Step 1b (#1717 design §3, D3.1): remove(path) of a member written at runtime.
-	it.fails("api.slothlet.api.remove(path) removes a member the host wrote at runtime (#1717 step 1b)", async () => {
+	// remove(path) of a member written at runtime takes it off the api (#1717).
+	it.fails("api.slothlet.api.remove(path) removes a member the host wrote at runtime (#1717)", async () => {
 		await load();
 		api.hostObj = { v: 8 };
 		await api.slothlet.api.remove("hostObj");

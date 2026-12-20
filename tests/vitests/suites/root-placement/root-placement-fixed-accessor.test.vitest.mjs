@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview A non-configurable accessor defined on the api root, with permissions on, is refused with a named error
- * whose message says to define it configurable and then close the root (D1, ruled; #1717, #1597). The refusal rows are
+ * whose message says to define it configurable and then close the root (#1717, #1597). The refusal rows are
  * `it.fails` until the error's code is named by the #1597 work and built into the root's placement path. A configurable
  * accessor still works, and with permissions off a fixed one is defined as in plain JavaScript. Eager and lazy, async
  * and live.
@@ -51,21 +51,24 @@ describe.each(MATRIX)("a fixed accessor on the api root — $mode / $runtime", (
 	}
 
 	for (const route of Object.keys(DEFINE)) {
-		it.fails(`refuses it by ${route} with permissions on, and nothing lands (pending D1's code, #1597)`, async () => {
+		it.fails(`refuses it by ${route} with permissions on, and nothing lands (its error code comes with #1597)`, async () => {
 			await load({ mode: "on", policy: "allow" });
 			expect(() => DEFINE[route](api, "fixedAcc", FIXED)).toThrow(TypeError);
 			expect("fixedAcc" in api).toBe(false);
 		});
 	}
 
-	it.fails("refuses it in Object.defineProperties alongside a configurable one, and neither lands (pending D1's code, #1597)", async () => {
-		await load({ mode: "on", policy: "allow" });
-		expect(() =>
-			Object.defineProperties(api, { fixedAcc: FIXED, plain: { value: 1, writable: true, enumerable: true, configurable: true } })
-		).toThrow(TypeError);
-		expect("fixedAcc" in api).toBe(false);
-		expect("plain" in api).toBe(false);
-	});
+	it.fails(
+		"refuses it in Object.defineProperties alongside a configurable one, and neither lands (its error code comes with #1597)",
+		async () => {
+			await load({ mode: "on", policy: "allow" });
+			expect(() =>
+				Object.defineProperties(api, { fixedAcc: FIXED, plain: { value: 1, writable: true, enumerable: true, configurable: true } })
+			).toThrow(TypeError);
+			expect("fixedAcc" in api).toBe(false);
+			expect("plain" in api).toBe(false);
+		}
+	);
 
 	it("refuses module code defining one through self, and nothing lands", async () => {
 		await load({ mode: "on", policy: "allow" });

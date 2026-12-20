@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview With permissions on, `policy: "deny"` and no rules, creating a member is refused and nothing changes,
- * on the api root and on another module's node, by every route, the same as writing an existing key (#1552, ruled;
+ * on the api root and on another module's node, by every route, the same as writing an existing key (#1552,
  * #1717). The rows are `it.fails` until #1690, which carries the change to `PermissionManager#resolveAccess`, lands.
  * With `policy: "allow"` the same creations go through.
  *

@@ -147,7 +147,7 @@ describe.each(MATRIX)("root member event edges — $mode / $runtime / permission
 		expect(events).toEqual([]);
 	});
 
-	// Seam M: until the mount-delete refusal (#1719) lands, a delete of a member a still-added module built leaves the
+	// Until the mount-delete refusal (#1719) lands, a delete of a member a still-added module built leaves the
 	// module registered, so it is not announced.
 	it("deleting a member an add at the root built fires no impl:removed", async () => {
 		const events = await load();
