@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:07:27-08:00 (1797743247)
+ *	@Last modified time: 2026-12-19T22:44:59-08:00 (1797749099)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,11 +21,15 @@
  * The nodes are self-named defaults that are each a module's own Proxy (`lib/shapes.mjs`): `pa` over a target holding
  * `v`, `o` and `f` whose `get` trap answers other values for them; `pb` over an empty target whose `ownKeys` lists `v`,
  * `o` and `f` and whose `getOwnPropertyDescriptor` answers other values than its `get` does; `pc` whose `get` answers a
- * fresh object and function on every read and counts its reads of `v`; and `pk` over a class instance whose `get` answers
- * other values for its members. The `user` module reads each node outside a run, in a partial run it opens and in a full
- * run it opens: a member, a member of an object member, a call, a call of a spread copy's member, `JSON.stringify`, a
- * spread copy, `Object.entries`, `Object.keys`, the description of `v`, whether two reads of a member are the same value,
- * and how many reads of `v` a spread copy, `JSON.stringify` and `Object.entries` make.
+ * fresh object and function on every read and counts its reads of `v`; `pk` over a class instance whose `get` answers
+ * other values for its members; `pf` and `pg`, callable Proxies over a function holding `v`, `o` and `f` (`pf`) or `v`
+ * alone (`pg`, whose `o` and `f` only its `get` answers); `ph`, whose `get` answers `o` as a fresh Proxy counting its own
+ * `v`; `pi`, whose `v` is a getter of the target its `get` reads through; and `pj`, whose `get` answers each member as a
+ * fresh Proxy counting every read. The `user` module reads each node outside a run, in a partial run it opens and in a
+ * full run it opens: a member, a member of an object member, a call, a call of a spread copy's member, `JSON.stringify`,
+ * a spread copy, `Object.entries`, `Object.keys`, the description of `v`, whether two reads of a member are the same
+ * value, `structuredClone`, and how many reads of `v` `JSON.stringify`, a spread copy, `Object.entries`,
+ * `Object.assign`, `Object.keys` with a read of each key, `for…in` with a read of each key, and `structuredClone` make.
  *
  * Each read answers what the same read of a plain-JS twin answers: the same Proxy built again and read directly. Values
  * come from the `get` trap on every read, keys in the order `ownKeys` lists them, and a description from
@@ -33,10 +37,19 @@
  * the node. Eager and lazy; async and live; hooks on and off.
  *
  * Under rules that deny the module the read of `o` and the call of `f`, the read beneath `o` and every call of `f` are
- * refused wherever it reads them, `v` is read, and `o` is left out of the listing.
+ * refused wherever it reads them, before and after a module no rule refuses read them first, `v` is read, and `o` is left
+ * out of the listing and of `JSON.stringify`. `util.inspect` reads each member it shows once (docs/PERMISSIONS.md).
+ *
+ * `ps` answers `m` as a primitive and as an object holding `secret` on alternate reads: under a rule denying `ps.m.secret`,
+ * each `JSON.stringify` of it reads `m` once and writes what that read answered, never `secret`.
+ *
+ * A module that reads `pc.o.deep.x` thousands of times in one go keeps none of the nodes the reads made: the heap grows by
+ * nothing over the loop's second half, nor once the call has returned and garbage is collected.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { resolve } from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import slothlet from "@cldmv/slothlet";
 import { makers } from "../../../../api_tests/api_test_module_proxy_allowed_values/lib/shapes.mjs";
 import { READS } from "../../../../api_tests/api_test_module_proxy_allowed_values/lib/probe.mjs";
@@ -49,17 +62,33 @@ const CONFIGS = ["eager", "lazy"].flatMap((mode) =>
 
 const deny = (target) => ({ caller: "user.**", target, effect: "deny" });
 
+/** The nodes, by name, with the shape of lib/shapes.mjs each is. @type {Object<string, string>} */
+const NODES = { pa: "a", pb: "b", pc: "c", pk: "d", pf: "e", pg: "g", ph: "h", pi: "i", pj: "j" };
+
+/** The nodes that hold an `o` and an `f`, which the rules that refuse members name. @type {string[]} */
+const REFUSED_NODES = ["pa", "pb", "pc", "pk", "pf", "pg", "pi"];
+
+/**
+ * How many reads of `v` `util.inspect` of each node makes (docs/PERMISSIONS.md): it shows each member as the reader's rules
+ * let it read it, so it reads each member it shows, at each depth it shows, once through the `get` trap that answers it
+ * (`ph`'s `o` is a Proxy holding a `v` of its own; `pj`'s members are Proxies counting every read, the lookup of
+ * `util.inspect.custom` the print makes of each included), where Node prints a bare Proxy's target and runs no trap. A
+ * getter of the target the `get` trap reads through (`pi`) is shown as a getter, and not run.
+ * @type {Object<string, number>}
+ */
+const INSPECT_READS = { pa: 1, pb: 1, pc: 1, pk: 1, pf: 1, pg: 1, ph: 2, pi: 0, pj: 9 };
+
+/** The reads every node answers as its plain-JS twin does: all but the print (see {@link INSPECT_READS}). @type {string[]} */
+const TWIN_READS = Object.keys(READS).filter((read) => read !== "v reads by inspect");
+
 /**
  * The rules the rows run under, each allowing `user` every read the rows make.
  * @type {Object<string, object[]>}
  */
 const RULES = {
 	"another path denied": [deny("nothing.here")],
-	"a path below the nodes denied": ["pa", "pb", "pc", "pk"].flatMap((name) => [deny(`${name}.none`), deny(`${name}.none.**`)])
+	"a path below the nodes denied": Object.keys(NODES).flatMap((name) => [deny(`${name}.none`), deny(`${name}.none.**`)])
 };
-
-/** The nodes, by name, with the shape of lib/shapes.mjs each is. @type {Object<string, string>} */
-const NODES = { pa: "a", pb: "b", pc: "c", pk: "d" };
 
 /**
  * Where the module reads the node.
@@ -99,10 +128,21 @@ describe("the plain-JS twins answer what the rows hold them to", () => {
 		expect(twin("pb", "descriptor")).toBe(-1);
 		expect(twin("pc", "o identity")).toBe(false);
 		expect(twin("pc", "descriptor")).toBe(0);
-		expect(twin("pc", "v read by spread")).toBe(true);
-		expect(twin("pc", "v read by JSON")).toBe(true);
+		expect(twin("pc", "v reads by spread")).toBe(1);
+		expect(twin("pc", "v reads by JSON")).toBe(1);
 		expect(twin("pk", "descriptor")).toBe(1);
 		expect(twin("pk", "keys")).toEqual(["v", "o"]);
+		expect(twin("pf", "call")).toBe("fcall");
+		expect(twin("pg", "deep")).toBe("get");
+		expect(twin("pg", "keys")).toEqual(["v"]);
+		expect(twin("pa", "v reads by JSON")).toBe(1);
+		expect(twin("ph", "v reads by JSON")).toBe(2);
+		expect(twin("pi", "v reads by JSON")).toBe(1);
+		expect(twin("pj", "v reads by JSON")).toBe(9);
+		expect(twin("pj", "v reads by keys and reads")).toBe(3);
+		expect(twin("pa", "v reads by structuredClone")).toEqual([0, "error:DataCloneError"]);
+		expect(twin("pk", "structuredClone")).toBe("error:DataCloneError");
+		expect(twin("pa", "v reads by inspect")).toBe(0);
 	});
 });
 
@@ -126,12 +166,19 @@ describe.each(CONFIGS)(
 			});
 
 			const cases = Object.keys(NODES).flatMap((name) =>
-				Object.keys(PLACES).flatMap((where) => Object.keys(READS).map((read) => [name, where, read]))
+				Object.keys(PLACES).flatMap((where) => TWIN_READS.map((read) => [name, where, read]))
 			);
 
 			it.each(cases)("%s read %s by %s answers as its twin", async (name, where, read) => {
 				expect(await PLACES[where](api, name, read)).toEqual(twin(name, read));
 			});
+
+			it.each(Object.keys(NODES).flatMap((name) => Object.keys(PLACES).map((where) => [name, where])))(
+				"%s printed %s reads each member it shows once",
+				async (name, where) => {
+					expect(await PLACES[where](api, name, "v reads by inspect")).toBe(INSPECT_READS[name]);
+				}
+			);
 		});
 	}
 );
@@ -150,7 +197,7 @@ describe.each(CONFIGS)(
 				permissions: {
 					mode: "on",
 					policy: "allow",
-					rules: Object.keys(NODES).flatMap((name) => [
+					rules: REFUSED_NODES.flatMap((name) => [
 						deny(`${name}.o`),
 						deny(`${name}.o.**`),
 						deny(`${name}.f:call`),
@@ -163,17 +210,125 @@ describe.each(CONFIGS)(
 			await api?.shutdown().catch(() => {});
 		});
 
-		const cases = Object.keys(NODES).flatMap((name) => Object.keys(PLACES).map((where) => [name, where]));
+		const cases = REFUSED_NODES.flatMap((name) => Object.keys(PLACES).map((where) => [name, where]));
 
 		it.each(cases)(
-			"%s read %s: the read of o and the call of f are refused, v is read, and o is left out of the listing",
+			"%s read %s: the read of o and the call of f are refused, v is read, and o is left out of the listing and the JSON",
 			async (name, where) => {
 				expect(await PLACES[where](api, name, "deep")).toBe("error:PERMISSION_DENIED");
 				expect(await PLACES[where](api, name, "call")).toBe("error:PERMISSION_DENIED");
-				// A class instance's method is not its own, so a spread copy lacks it, as the twin's does.
-				expect(await PLACES[where](api, name, "spread call")).toBe(name === "pk" ? twin(name, "spread call") : "error:PERMISSION_DENIED");
+				// A spread copy lacks an `f` the target does not hold as its own (a class instance's method, one only the `get` trap
+				// answers), as the twin's does.
+				const spreadCall = twin(name, "spread call");
+				expect(await PLACES[where](api, name, "spread call")).toBe(
+					String(spreadCall).startsWith("error:") ? spreadCall : "error:PERMISSION_DENIED"
+				);
 				expect(await PLACES[where](api, name, "v")).toBe(twin(name, "v"));
 				expect(await PLACES[where](api, name, "keys")).toEqual(twin(name, "keys").filter((key) => key !== "o"));
+				const json = twin(name, "json");
+				expect(await PLACES[where](api, name, "json")).toBe(
+					json === undefined
+						? undefined
+						: JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(json)).filter(([key]) => key !== "o")))
+				);
+			}
+		);
+
+		it.each(REFUSED_NODES.filter((name) => name !== "pi"))(
+			"%s: an allowed module's reads of o and f first leave them refused",
+			async (name) => {
+				// `ally` reads with no rule refusing it, so the nodes made for o and f are made before `user` reads them.
+				for (const read of ["deep", "call"]) expect(await api.ally.read(name, read)).toBe(twin(name, read));
+				for (const where of Object.keys(PLACES)) {
+					expect(await PLACES[where](api, name, "deep")).toBe("error:PERMISSION_DENIED");
+					expect(await PLACES[where](api, name, "call")).toBe("error:PERMISSION_DENIED");
+				}
+			}
+		);
+	}
+);
+
+describe.each(CONFIGS)(
+	"a module's own Proxy answering a member another value on each read, serialized under a rule refusing part of one ($mode, $runtime, hooks $hooks)",
+	({ mode, runtime, hooks }) => {
+		it("reads the member once per serialization and never writes what the rule refuses", async () => {
+			const api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				hook: { enabled: hooks },
+				permissions: { mode: "on", policy: "allow", rules: [deny("ps.m.secret")] }
+			});
+			try {
+				// The Proxy answers `m` as 1 and as `{ secret, ok }` on alternate reads: one read per serialization, as plain JS
+				// makes, alternates the two, the object always without `secret`.
+				const got = [];
+				for (const isolation of [null, "partial", "full"])
+					for (let turn = 0; turn < 4; turn++) got.push(await api.user.serialize("ps", isolation));
+				expect(got).toEqual(Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? '{"m":1}' : '{"m":{"ok":1}}')));
+			} finally {
+				await api.shutdown().catch(() => {});
+			}
+		});
+	}
+);
+
+/**
+ * The heap in use after the work queued now has run and garbage is collected: no timing waits.
+ * @returns {Promise<number>} The bytes in use.
+ */
+async function settledHeap() {
+	v8.setFlagsFromString("--expose-gc");
+	const gc = globalThis.gc ?? vm.runInNewContext("gc");
+	for (let round = 0; round < 4; round++) {
+		await new Promise((done) => setImmediate(done));
+		gc();
+	}
+	return process.memoryUsage().heapUsed;
+}
+
+/** How many reads each memory row makes. @type {number} */
+const MANY = 4000;
+
+/** The heap a memory row may grow by: one read kept about 9 KB, so half the reads above kept about 18 MB. @type {number} */
+const HEAP_SLACK = 8e6;
+
+describe.each(CONFIGS)(
+	"a module reading a member a module's own Proxy answers afresh on every read, many times in one go ($mode, $runtime, hooks $hooks)",
+	({ mode, runtime, hooks }) => {
+		let api;
+		beforeAll(async () => {
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				hook: { enabled: hooks },
+				permissions: { mode: "on", policy: "allow", rules: [deny("nothing.here")] }
+			});
+		});
+		afterAll(async () => {
+			await api?.shutdown().catch(() => {});
+		});
+
+		it.each(["outside a run", "in a partial run", "in a full run"])(
+			"keeps none of the nodes it made, while it reads and after (%s)",
+			async (where) => {
+				const isolation = { "outside a run": null, "in a partial run": "partial", "in a full run": "full" }[where];
+				v8.setFlagsFromString("--expose-gc");
+				const gc = globalThis.gc ?? vm.runInNewContext("gc");
+				const probe = () => {
+					gc();
+					return process.memoryUsage().heapUsed;
+				};
+				await api.user.readMany("pc", 10, isolation, probe);
+				const before = await settledHeap();
+				const { read, heap } = await api.user.readMany("pc", MANY, isolation, probe);
+				expect(read).toBe("get");
+				// The second half of the loop keeps nothing the first half did not.
+				expect(heap[1] - heap[0]).toBeLessThan(HEAP_SLACK);
+				expect((await settledHeap()) - before).toBeLessThan(HEAP_SLACK);
 			}
 		);
 	}

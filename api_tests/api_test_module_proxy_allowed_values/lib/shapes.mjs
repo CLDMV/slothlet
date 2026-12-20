@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:28:54-08:00 (1797740934)
+ *	@Last modified time: 2026-12-19T22:44:52-08:00 (1797749092)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -130,10 +130,146 @@ function d() {
 }
 
 /**
+ * (e) A function holding `v`, `o` and `f`, under a `get` trap that answers its own values for them: a module's own Proxy
+ * that is callable.
+ * @returns {{proxy: Function, count: function(): number}} The Proxy and the count of its `v` reads.
+ */
+function e() {
+	let count = 0;
+	const target = Object.assign(() => "pcall", {
+		v: 1,
+		o: { deep: { x: "target" } },
+		f() {
+			return "tcall";
+		}
+	});
+	const o = { deep: { x: "get" } };
+	const f = () => "fcall";
+	const proxy = new Proxy(target, {
+		get(t, key, receiver) {
+			if (key === "v") return (count++, 42);
+			if (key === "o") return o;
+			if (key === "f") return f;
+			return Reflect.get(t, key, receiver);
+		}
+	});
+	return { proxy, count: () => count };
+}
+
+/**
+ * (g) A function holding only `v`, under a `get` trap that answers `v`, `o` and `f`: a callable module Proxy whose `o` and
+ * `f` only its `get` trap holds.
+ * @returns {{proxy: Function, count: function(): number}} The Proxy and the count of its `v` reads.
+ */
+function g() {
+	let count = 0;
+	const target = Object.assign(() => "pcall", { v: 1 });
+	const o = { deep: { x: "get" } };
+	const f = () => "fcall";
+	const proxy = new Proxy(target, {
+		get(t, key, receiver) {
+			if (key === "v") return (count++, 42);
+			if (key === "o") return o;
+			if (key === "f") return f;
+			return Reflect.get(t, key, receiver);
+		}
+	});
+	return { proxy, count: () => count };
+}
+
+/**
+ * (h) A target holding `v` and `o`, under a `get` trap that answers `o` as a fresh Proxy on every read, itself holding a
+ * `v` its own `get` trap counts with the node's.
+ * @returns {{proxy: object, count: function(): number}} The Proxy and the count of its `v` reads, its `o`'s included.
+ */
+function h() {
+	let count = 0;
+	const target = { v: 0, o: { v: 0, deep: { x: "target" } } };
+	const proxy = new Proxy(target, {
+		get(t, key, receiver) {
+			if (key === "v") return (count++, 3);
+			if (key === "o")
+				return new Proxy(
+					{ v: 0, deep: { x: "get" } },
+					{
+						get(inner, innerKey, innerReceiver) {
+							if (innerKey === "v") return (count++, 4);
+							return Reflect.get(inner, innerKey, innerReceiver);
+						}
+					}
+				);
+			return Reflect.get(t, key, receiver);
+		}
+	});
+	return { proxy, count: () => count };
+}
+
+/**
+ * (i) A target whose `v` is a getter, under a `get` trap that reads every member through the target with the Proxy's
+ * receiver: the getter counts its runs.
+ * @returns {{proxy: object, count: function(): number}} The Proxy and the count of its `v` reads.
+ */
+function i() {
+	let count = 0;
+	const target = {
+		get v() {
+			count++;
+			return 5;
+		},
+		o: { deep: { x: "get" } },
+		f() {
+			return "fcall";
+		}
+	};
+	const proxy = new Proxy(target, {
+		get(t, key, receiver) {
+			return Reflect.get(t, key, receiver);
+		}
+	});
+	return { proxy, count: () => count };
+}
+
+/**
+ * (j) A target holding `v`, `w` and `x`, under a `get` trap that answers each of them as a fresh Proxy over an object holding
+ * the target's value, and counts every read of the three (counted as `v` reads).
+ * @returns {{proxy: object, count: function(): number}} The Proxy and the count of its reads of `v`, `w` and `x`.
+ */
+function j() {
+	let count = 0;
+	const target = { v: 1, w: 2, x: 3 };
+	const proxy = new Proxy(target, {
+		get(t, key, receiver) {
+			if (Object.hasOwn(t, key))
+				return (count++, new Proxy({ value: t[key] }, { get: (it, ik, ir) => (count++, Reflect.get(it, ik, ir)) }));
+			return Reflect.get(t, key, receiver);
+		}
+	});
+	return { proxy, count: () => count };
+}
+
+/**
  * The makers, by shape.
  * @type {Object<string, function(): {proxy: object, count: function(): number}>}
  */
-export const makers = { a, b, c, d };
+export const makers = { a, b, c, d, e, g, h, i, j };
+
+/**
+ * A Proxy whose `get` trap answers `m` as a primitive and as an object holding `secret` on alternate reads: a serializer
+ * that decides what to leave out on one read and writes another lets `secret` through.
+ * @returns {object} The Proxy.
+ */
+export function switching() {
+	let reads = 0;
+	return new Proxy(
+		{ m: 0 },
+		{
+			get(t, key, receiver) {
+				if (key === "m") return reads++ % 2 === 0 ? 1 : { secret: "s", ok: 1 };
+				return Reflect.get(t, key, receiver);
+			}
+		}
+	);
+}
 
 /**
  * Make the Proxy of a shape for the node of the name, recording its `v` reads in {@link counts}.
