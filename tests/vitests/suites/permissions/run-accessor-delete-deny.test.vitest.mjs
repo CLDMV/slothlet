@@ -29,8 +29,12 @@
  * holds is still there after the refused delete, and the run's view still shows it — the run kept none of it. The
  * controls: the same delete outside the run is refused, the assignment to `sx` inside the run is refused by the
  * setter's gate, with no deny at all the delete inside the run goes through and the run's view hides the member (the
- * node keeps it), and a deny on the member's own path refuses the delete inside the run as it did before. Eager and
- * lazy; async and live (#1624).
+ * node keeps it), and a deny on the member's own path refuses the delete inside the run as it did before. A member the
+ * run defines itself is judged the same way in the run it is deleted in: a data member defined and deleted in the same
+ * run is plain JS (the run's own data answers no accessor's gate), while an accessor defined over `sx` and deleted in
+ * the same run answers the holder's call rule as the delete outside the run does, in the full run the host opens
+ * (`context.run()` and `context.scope()`), in the `run.self` view, and as outside one. Eager and lazy; async and live
+ * (#1624).
  *
  * @module tests/vitests/suites/permissions/run-accessor-delete-deny
  */
@@ -114,6 +118,32 @@ beforeAll(() => {
 			"\t} catch (error) {",
 			'\t\treturn error?.code ?? error?.name ?? "threw";',
 			"\t}",
+			"}",
+			"",
+			"/** Defines `member` on `data.obj` as data or as an accessor, then deletes it in the same run. */",
+			"export function defineThenDelete(member, kind) {",
+			"\tconst out = { define: null, del: null };",
+			"\ttry {",
+			'\t\tif (kind === "data") {',
+			"\t\t\tObject.defineProperty(self.data.obj, member, { value: 5, writable: true, enumerable: true, configurable: true });",
+			"\t\t} else {",
+			"\t\t\tObject.defineProperty(self.data.obj, member, {",
+			"\t\t\t\tget: () => 5,",
+			"\t\t\t\tset: () => {},",
+			"\t\t\t\tenumerable: true,",
+			"\t\t\t\tconfigurable: true",
+			"\t\t\t});",
+			"\t\t}",
+			'\t\tout.define = "ok";',
+			"\t} catch (error) {",
+			'\t\tout.define = error?.code ?? error?.name ?? "threw";',
+			"\t}",
+			"\ttry {",
+			'\t\tout.del = delete self.data.obj[member] ? "ok" : "refused";',
+			"\t} catch (error) {",
+			'\t\tout.del = error?.code ?? error?.name ?? "threw";',
+			"\t}",
+			"\treturn out;",
 			"}"
 		].join("\n") + "\n"
 	);
@@ -211,4 +241,38 @@ describe.each(matrix)("a delete of an accessor inside a run under a deny on its 
 		const obj = await api.data.obj;
 		expect("sx" in obj).toBe(true);
 	});
+
+	/**
+	 * The host runs the delete is probed in: the full run `context.run` opens, the one `context.scope` opens, and the
+	 * `run.self` view the host hands the module's code.
+	 * @param {object} api - The api.
+	 * @param {function(): *} fn - The code to run inside.
+	 * @returns {Promise<*>} What the code answered.
+	 */
+	const RUN_FLOWS = {
+		"a full run the host opens (context.run)": (api, fn) => api.slothlet.context.run({}, fn),
+		"a full run the host opens (context.scope)": (api, fn) => api.slothlet.context.scope({ context: {}, isolation: "full", fn }),
+		"a run.self the host opens": (api, fn) => api.slothlet.context.run.self({}, fn)
+	};
+
+	it.each(Object.entries(RUN_FLOWS))("a data member the run defines and deletes in the same run is plain JS > %s", async (_, open) => {
+		const api = await boot(rules(""));
+		const [out, heldInView] = await open(api, () => [api.mod.defineThenDelete("nx", "data"), api.owner.holds("nx")]);
+		expect(out.define).toBe("ok");
+		expect(out.del).toBe("ok");
+		expect(heldInView).toBe(false);
+	});
+
+	it.each(Object.entries(RUN_FLOWS))(
+		"an accessor the run defines and deletes in the same run answers the holder's call rule > %s",
+		async (_, open) => {
+			const api = await boot(rules(""));
+			const [out, heldInView] = await open(api, () => [api.mod.defineThenDelete("sx", "accessor"), api.owner.holds("sx")]);
+			expect(out.define).toBe("ok");
+			expect(out.del).toBe(DENIED);
+			expect(heldInView).toBe(true);
+			const obj = await api.data.obj;
+			expect("sx" in obj).toBe(true);
+		}
+	);
 });
