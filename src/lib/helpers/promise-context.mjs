@@ -272,6 +272,17 @@ class ForeignReaction extends Adopt {
 }
 
 /**
+ * Whether a promise carries a foreign reaction — something other than slothlet has attached a handler to it, through
+ * the patched `then` or the engine's hook. For a queued walk call this is the maker's own reaction: the maker holds
+ * the call's settle, the way eager's caller does, and a refusal of the call is the maker's to record.
+ * @param {object} promise - The promise.
+ * @returns {boolean} True once a foreign reaction was seen on it.
+ */
+export function foreignReactionSeen(promise) {
+	return promise !== null && typeof promise === "object" && ForeignReaction.seen(promise);
+}
+
+/**
  * A class member's state, kept on the promise in a private field.
  * @typedef {object} PromiseClassState
  * @property {PromiseClassRecord} record - The class.
@@ -1005,6 +1016,24 @@ export function ownThen(promise, onFulfilled, onRejected) {
 	// are (see `pinManyFor` in `handlers/context-live`). Captured before any patch installs, this works with the patch
 	// off or not yet installed too.
 	return FunctionMethods.apply(NATIVE_THEN, promise, [onFulfilled, onRejected]);
+}
+
+/**
+ * Attach a no-op rejection reaction to a promise as one of slothlet's own, and mark its class handled: the promise is
+ * held by work of slothlet's, so its settlement never reports, and neither does the class it joined — but it does not
+ * read as reacted to by whoever it came from (see {@linkcode ForeignReaction}), so a maker's own reaction on it later
+ * still reads as the first one there. A walk's window quiets the calls it queued with this (#1724): its close tells a
+ * queued call whose maker reacted to it apart from one nobody holds, and takes only the latter's refusal.
+ * @param {Promise<*>} promise - The promise.
+ * @returns {void}
+ * @internal
+ * @example
+ * ownQuiet(queued);
+ */
+export function ownQuiet(promise) {
+	ownReaction(NATIVE_THEN, promise, undefined, NOOP_REACTION);
+	const state = PromiseClassMember.of(promise);
+	if (state !== undefined) runtime_classHandled(runtime_record(state), promise);
 }
 
 /**

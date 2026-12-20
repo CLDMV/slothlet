@@ -23,12 +23,14 @@
 
 import { segmentsOf } from "#helpers/segments";
 import {
+	foreignReactionSeen,
 	handBack,
 	isCallPromise,
 	joinClass,
 	joinedRejects,
 	ownAwaitable,
 	ownBoxed,
+	ownQuiet,
 	ownReaction,
 	ownThen,
 	rejectsWith,
@@ -496,23 +498,40 @@ async function endWalkCalls(slothlet, window) {
 	// which the loop below awaits with the rest, so nothing of the walk's own settlements reports unhandled
 	// (#1724). The close takes the window off its stack once the settlements are done; the index is read again,
 	// a concurrent close of a sibling window may have moved it.
+	//
+	// A call whose maker attached its own reaction is the maker's to settle (#1724): a foreign reaction on the
+	// queued promise — stamped the moment a handler other than slothlet's own was attached to it — says the maker
+	// holds the call, the way eager's caller holds an inline one. A refusal of it is the maker's to record, so the
+	// close takes neither it nor any other entry's refusal as this one's, and its own neutralization loop leaves it
+	// alone. Checked before the close awaits the call: only a reaction already attached to it counts, and the
+	// close's own are slothlet's own, so nothing the close does reads as a maker's.
 	let refusal;
 	for (let ofIndex = 0, ofList = window; ofIndex < ofList.length; ofIndex++) {
+		const entry = ofList[ofIndex];
+		const makerHeld = foreignReactionSeen(entry.queued);
 		try {
-			await ownAwaitable(ofList[ofIndex].queued, ofList[ofIndex].outer);
+			await ownAwaitable(entry.queued, entry.outer);
 		} catch (error) {
-			refusal = refusal ?? error;
+			if (!makerHeld) refusal = refusal ?? error;
 		}
 	}
 	// A window that settled with a refusal is a refused walk's (#1705): nothing the walk queued applies after the
 	// rollback that takes its mount back. Every entry still in it that has not settled — one queued while an
 	// application of an earlier one ran, after the loop above had passed — is neutralized here: its application
 	// throws the refusal instead of running (see the queued call's own invoke), the way eager's inline run of it
-	// would have thrown into the walk. A settled entry has applied already; nothing is taken back from it here.
+	// would have thrown into the walk. A settled entry has applied already; nothing is taken back from it here. A
+	// call its maker reacted to is left to its maker (#1724).
 	if (refusal !== undefined) {
 		for (let ofIndex = 0, ofList = window; ofIndex < ofList.length; ofIndex++) {
 			const entry = ofList[ofIndex];
-			if (entry !== null && typeof entry === "object" && entry.settled !== true && entry.refused === undefined) entry.refused = refusal;
+			if (
+				entry !== null &&
+				typeof entry === "object" &&
+				entry.settled !== true &&
+				entry.refused === undefined &&
+				!foreignReactionSeen(entry.queued)
+			)
+				entry.refused = refusal;
 		}
 	}
 	// The window is closed: the queue site reads the marker off it, and a call queued into a closed window while
@@ -2231,7 +2250,9 @@ export function WaitingLayer(Base) {
 										});
 										for (let ofIndex = 0, ofList = openWindows; ofIndex < ofList.length; ofIndex++) {
 											const refused = Promises.reject(___ambiguous);
-											ownThen(refused, undefined, () => {});
+											// Quieted as one of slothlet's own (#1724): the refusal is the walks', and their
+											// closes must take it — the promise must not read as reacted to by a maker.
+											ownQuiet(refused);
 											listPush(ofList[ofIndex], { queued: refused });
 										}
 										___entry.refused = ___ambiguous;
@@ -2314,8 +2335,10 @@ export function WaitingLayer(Base) {
 							// settlement is the work holding the window's to learn, and a walk that ends before the
 							// settlement lands — an add that refused for its own reason first — must not leave it
 							// reporting unhandled. The reaction keeps the promise quiet, and changes nothing of what
-							// a caller awaiting it reads.
-							if (___walked !== null) ownThen(___queued, undefined, () => {});
+							// a caller awaiting it reads. It is one of slothlet's own and marks the class handled
+							// (#1724): the window holds the call, so the promise must not read as reacted to by the
+							// maker until the maker reacts to it itself — the close tells the two apart.
+							if (___walked !== null) ownQuiet(___queued);
 							// The views the call went through map their value onto the settlement itself (#1254): they find the
 							// cell by the promise, claim by the reader the view call recorded, and compose in the order they
 							// claimed, the same values eager hands the reader.
