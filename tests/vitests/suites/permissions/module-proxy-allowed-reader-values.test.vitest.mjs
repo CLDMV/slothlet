@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T02:14:20-08:00 (1797761660)
+ *	@Last modified time: 2026-12-20T10:55:48-08:00 (1797792948)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -40,8 +40,10 @@
  * refused wherever it reads them, before and after a module no rule refuses read them first, `v` is read, and `o` is left
  * out of the listing and of `JSON.stringify`. `util.inspect` reads each member it shows once (docs/PERMISSIONS.md).
  *
- * `ps` answers `m` as a primitive and as an object holding `secret` on alternate reads: under a rule denying `ps.m.secret`,
- * each `JSON.stringify` of it reads `m` once and writes what that read answered, never `secret`.
+ * `ps` answers `m` as a primitive and, once its serialization row arms it, as an object holding `secret` on alternate
+ * reads: under a rule denying `ps.m.secret`, each `JSON.stringify` of it reads `m` once and writes what that read
+ * answered, never `secret`. Unarmed — as the api-structures sweep and every other reader see it — it answers the
+ * primitive, so the member's shape is its own on every load.
  *
  * A module that reads `pc.o.deep.x` thousands of times in one go keeps none of the nodes the reads made: the heap grows by
  * nothing over the loop's second half, nor once the call has returned and garbage is collected.
@@ -51,7 +53,7 @@ import { resolve } from "node:path";
 import v8 from "node:v8";
 import vm from "node:vm";
 import slothlet from "@cldmv/slothlet";
-import { makers } from "../../../../api_tests/api_test_module_proxy_allowed_values/lib/shapes.mjs";
+import { armSwitching, makers } from "../../../../api_tests/api_test_module_proxy_allowed_values/lib/shapes.mjs";
 import { READS } from "../../../../api_tests/api_test_module_proxy_allowed_values/lib/probe.mjs";
 
 const BASE = resolve("api_tests/api_test_module_proxy_allowed_values/api");
@@ -252,6 +254,9 @@ describe.each(CONFIGS)(
 	"a module's own Proxy answering a member another value on each read, serialized under a rule refusing part of one ($mode, $runtime, hooks $hooks)",
 	({ mode, runtime, hooks }) => {
 		it("reads the member once per serialization and never writes what the rule refuses", async () => {
+			// The `ps` Proxy answers `m` as a primitive and as an object on alternate reads only once this row arms it;
+			// every other reader of the fixture — the api-structures sweep among them — sees the primitive.
+			armSwitching();
 			const api = await slothlet({
 				base: BASE,
 				mode,
