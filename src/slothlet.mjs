@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:11:00-08:00 (1797732660)
+ *	@Last modified time: 2026-12-19T19:44:33-08:00 (1797738273)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -169,7 +169,8 @@ import {
 	StringMethods,
 	Symbol,
 	WeakMap,
-	WeakMapMethods
+	WeakMapMethods,
+	WeakRefMethods
 } from "#helpers/intrinsics";
 import { segmentsOf } from "#helpers/segments";
 const {
@@ -4378,16 +4379,17 @@ class Slothlet {
 	 * write or delete made there before is not made again, and the changes made below the member go with the node it
 	 * replaced. Any other add at a member merges into what stands there, or mounts where nothing does: only a deletion
 	 * made at the member is dropped, as the module now stands there, and a written value the add merged into keeps its
-	 * changes. A `merge-replace` add also drops the changes made at each member its module brings, and below a leaf it
-	 * brings onto a leaf (see {@link Slothlet#dropChangesInBroughtMembers}). The node's other members keep theirs. An add at a root member is read
-	 * by the caller.
+	 * changes. A `merge-replace` add also drops the changes made at each member its module brings, by what the add
+	 * noted it did there when it ran (see {@link Slothlet#dropChangesInBroughtMembers}). The node's other members keep
+	 * theirs. An add at a root member is read by the caller.
 	 * @param {Map<string, object>} nodes - The changes in the root's nodes, by key.
-	 * @param {{apiPath: string, moduleID: string}} operation - The add's history entry.
+	 * @param {{apiPath: string, moduleID: string, brought?: Map<string, object>|null}} operation - The add's history entry.
 	 * @param {string} addMode - The collision mode the add ran with.
+	 * @param {Set<string>} earlier - The module IDs of the adds made before it while the reload ran.
 	 * @returns {void}
 	 * @private
 	 */
-	#dropChangesAnAddReplaced(nodes, operation, addMode) {
+	#dropChangesAnAddReplaced(nodes, operation, addMode, earlier) {
 		const parts = splitText(operation.apiPath, ".");
 		let tree = MapMethods.get(nodes, parts[0]);
 		for (let at = 1; at < parts.length - 1 && tree !== undefined; at++) tree = MapMethods.get(tree.children, parts[at]);
@@ -4406,58 +4408,66 @@ class Slothlet {
 			tree = MapMethods.get(tree.children, member);
 			if (tree === undefined) return;
 		}
-		if (addMode !== "merge-replace") return;
-		// An add's history entry always records its moduleID, which the replay re-adds the module under; a module a later
-		// remove() took off owns nothing, and drops nothing.
-		this.#dropChangesInBroughtMembers(
-			tree,
-			`${operation.apiPath}.`,
-			this.handlers.ownership.getModulePaths(operation.moduleID),
-			operation.moduleID
-		);
+		if (addMode !== "merge-replace" || !operation.brought) return;
+		// What a module a later remove() took off did is undone with it: only the members it still holds drop changes.
+		const owned = this.handlers.ownership.getModulePaths(operation.moduleID);
+		this.#dropChangesInBroughtMembers(tree, `${operation.apiPath}.`, operation.brought, owned, earlier);
 	}
 
 	/**
-	 * Drop the changes a `merge-replace` add replaced in the members its module brings into a node, read off what the
-	 * module placed below the node's path in the copy the replay built: the paths it owns whose record holds the value the
-	 * add put there. A file a folder flattens onto the node it is added at (the folder's only file, whose default gives
-	 * the node its function) is recorded at the path named after the file with no value, as it put nothing there, so a
-	 * member of that name is not brought and keeps its changes. A write or delete made at a brought member is not made
-	 * again. Where the module brings a leaf onto a leaf, the leaf that stood there is replaced, and the changes made below
-	 * it go with it. Where the module brings a namespace, or brings a leaf onto a namespace (another module holds paths
-	 * below the member), it merges into the node there, and the same rule runs on that node's members: the changes made at
-	 * the members the module does not bring stand.
+	 * Drop the changes a `merge-replace` add replaced in the members its module brings into a node, by what the add
+	 * noted it did at each of them when it ran (see the api manager's `noteBrought`), not by what the tree holds once
+	 * the reload is done. A file a folder flattens onto the node it is added at (the folder's only file, whose default
+	 * gives the node its function) brings no member named after the file, so a member of that name keeps its changes.
+	 * A member the module no longer holds (a later remove() took it off) keeps its changes too.
+	 *
+	 * Where the add replaced what stood at the member (a node with a function, a value the host wrote that is no node,
+	 * or nothing), a write or delete made at the member is not made again, and the changes made below it go with the
+	 * node it replaced, unless that node was one an add made earlier while the reload ran put there: the changes below
+	 * the member were made in the node that stood there before it, which that earlier add's own record covers. Where the
+	 * add merged into what stood there (a namespace it brings into one, or its function taken by a node with none, as a
+	 * lazy node the add met unloaded has), a node the host wrote stands as written, as the member held it after the add,
+	 * with what the add merged into it; at any other node, a write or delete made at the member is not made again, and
+	 * the same rule runs on the node's members.
 	 * @param {{own: Map, changed?: Map, children: Map, after?: Set}} tree - The changes in the node.
 	 * @param {string} prefix - The node's api path with a trailing `.`.
-	 * @param {string[]} owned - The api paths the module owns.
-	 * @param {string} moduleID - The module's ID.
+	 * @param {Map<string, {replaced: boolean, met: string|null, value: WeakRef<object>|null}>} brought - What the add did
+	 *   at each member its module brought, by api path.
+	 * @param {string[]} owned - The api paths the module holds now.
+	 * @param {Set<string>} earlier - The module IDs of the adds made before it while the reload ran.
 	 * @returns {void}
 	 * @private
 	 */
-	#dropChangesInBroughtMembers(tree, prefix, owned, moduleID) {
-		const brought = new Map();
-		const ownership = this.handlers.ownership;
-		for (let index = 0; index < owned.length; index++) {
-			if (!StringMethods.startsWith(owned[index], prefix)) continue;
-			const history = ownership.getPathHistory(owned[index]);
-			let placed = false;
-			for (let at = 0; at < history.length && !placed; at++) placed = history[at].moduleID === moduleID && history[at].value !== undefined;
-			if (!placed) continue;
-			const rest = splitText(StringMethods.slice(owned[index], prefix.length), ".");
-			// Whether the module brings a namespace at the member: it placed paths below it.
-			MapMethods.set(brought, rest[0], MapMethods.get(brought, rest[0]) === true || rest.length > 1);
-		}
+	#dropChangesInBroughtMembers(tree, prefix, brought, owned, earlier) {
 		for (let index = 0, list = mapEntriesToArray(brought); index < list.length; index++) {
-			const member = list[index][0];
+			const path = list[index][0];
+			if (!StringMethods.startsWith(path, prefix)) continue;
+			const member = StringMethods.slice(path, prefix.length);
+			if (StringMethods.includes(member, ".")) continue;
+			const held = filterList(owned, (ownedPath) => ownedPath === path || StringMethods.startsWith(ownedPath, `${path}.`));
+			if (held.length === 0) continue;
+			const record = list[index][1];
+			const written = MapMethods.get(tree.own, member);
+			const after = record.value === null ? undefined : WeakRefMethods.deref(record.value);
+			// A node the host wrote that the add merged into: it stands as written, as the member held it after the add
+			// (taking the function can give the node another proxy).
+			if (
+				!record.replaced &&
+				written !== undefined &&
+				after !== undefined &&
+				resolveWrapper(written.value) !== null &&
+				resolveWrapper(written.value) === resolveWrapper(after)
+			) {
+				MapMethods.set(tree.own, member, { __proto__: null, ...written, value: after });
+				continue;
+			}
 			MapMethods.delete(tree.own, member);
 			if (tree.changed) MapMethods.delete(tree.changed, member);
 			if (tree.after) SetMethods.delete(tree.after, member);
 			const below = MapMethods.get(tree.children, member);
 			if (below === undefined) continue;
-			// A leaf brought onto a namespace another module holds paths below merges into it, as a namespace does.
-			if (list[index][1] || ownership.othersOwnBelow(`${prefix}${member}`, moduleID))
-				this.#dropChangesInBroughtMembers(below, `${prefix}${member}.`, owned, moduleID);
-			else MapMethods.delete(tree.children, member);
+			if (!record.replaced) this.#dropChangesInBroughtMembers(below, `${path}.`, brought, owned, earlier);
+			else if (record.met === null || !SetMethods.has(earlier, record.met)) MapMethods.delete(tree.children, member);
 		}
 	}
 
@@ -4598,22 +4608,35 @@ class Slothlet {
 		//    ran (which reached that api manager) comes along. Without one, the build carried the history's permission
 		//    operations already, and its add() / remove() operations replay here.
 		let operationHistory;
-		if (carried === null) {
-			operationHistory = [];
-			// oldApiState is always the old api manager's state, whose history is always an array; `?? []` is never taken.
-			/* v8 ignore next */
-			const recorded = () => oldApiState?.operationHistory ?? [];
-			while (operationHistory.length < recorded().length) {
-				const operation = recorded()[operationHistory.length];
-				listPush(operationHistory, operation);
-				await this.#replayOperation(operation);
+		// load() always registers apiManager; the replay below runs on the copy this reload builds (see its `replaying`).
+		this.handlers.apiManager.replaying = true;
+		// The operations replayed so far, the one under way included, which a replayed remove() reads what the adds before it
+		// did from (see the api manager's replayedOperations).
+		const replayed = [];
+		this.handlers.apiManager.replayedOperations = replayed;
+		try {
+			if (carried === null) {
+				operationHistory = [];
+				// oldApiState is always the old api manager's state, whose history is always an array; `?? []` is never taken.
+				/* v8 ignore next */
+				const recorded = () => oldApiState?.operationHistory ?? [];
+				while (operationHistory.length < recorded().length) {
+					const operation = recorded()[operationHistory.length];
+					listPush(operationHistory, operation);
+					listPush(replayed, operation);
+					await this.#replayOperation(operation);
+				}
+			} else {
+				operationHistory = carried.history;
+				for (let ofIndex = 0, ofList = operationHistory; ofIndex < ofList.length; ofIndex++) {
+					const operation = ofList[ofIndex];
+					listPush(replayed, operation);
+					if (operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
+				}
 			}
-		} else {
-			operationHistory = carried.history;
-			for (let ofIndex = 0, ofList = operationHistory; ofIndex < ofList.length; ofIndex++) {
-				const operation = ofList[ofIndex];
-				if (operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
-			}
+		} finally {
+			this.handlers.apiManager.replaying = false;
+			this.handlers.apiManager.replayedOperations = null;
 		}
 
 		// The fresh api manager load() built starts with no history, and the replay above records nothing
@@ -4644,6 +4667,8 @@ class Slothlet {
 		// root without it, or holding another node, which the check below reads from the tree.
 		const replacedByOperation = new Set();
 		const defaultAddMode = this.config.api.collision.mode.api;
+		// The modules of the adds made while the reload ran, so far (see dropChangesInBroughtMembers).
+		const earlierAdds = new Set();
 		for (let index = historyAtCapture; index < operationHistory.length; index++) {
 			const operation = operationHistory[index];
 			if (operation.type !== "add" && operation.type !== "remove") continue;
@@ -4659,7 +4684,8 @@ class Slothlet {
 				if (addMode === "replace") SetMethods.add(replacedByOperation, operation.apiPath);
 			}
 			if (addMode !== null && typeof operation.apiPath === "string")
-				this.#dropChangesAnAddReplaced(runtimeWrites.nodes, operation, addMode);
+				this.#dropChangesAnAddReplaced(runtimeWrites.nodes, operation, addMode, earlierAdds);
+			if (addMode !== null) SetMethods.add(earlierAdds, operation.moduleID);
 		}
 		runtimeWrites.root = filterList(
 			this.#runtimeWritesOf(replacedApi, true).root,
@@ -4829,18 +4855,24 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
-			await this.handlers.apiManager.addApiComponent({
-				apiPath: operation.apiPath,
-				folderPath: operation.folderPath,
-				// operation.options carries the ORIGINAL moduleID recorded at add time; addApiComponent
-				// reuses it (there is no top-level moduleID param), so a module keeps the same id across a
-				// reload — for user-supplied ids and auto-generated `<path>_<hash>` ids alike. That stable
-				// id is what lets a scoped remove op below resolve on replay.
-				// operation.options is always provided during api.add() replay; {} fallback is dead code.
-				/* v8 ignore next */
-				options: { ...(operation.options || {}), recordHistory: false },
-				versionConfig: operation.versionConfig || null
-			});
+			// The replayed add decides at each member its module brings as the add did (see the api manager's replayBrought).
+			this.handlers.apiManager.replayBrought = operation.brought ? { moduleID: operation.moduleID, members: operation.brought } : null;
+			try {
+				await this.handlers.apiManager.addApiComponent({
+					apiPath: operation.apiPath,
+					folderPath: operation.folderPath,
+					// operation.options carries the ORIGINAL moduleID recorded at add time; addApiComponent
+					// reuses it (there is no top-level moduleID param), so a module keeps the same id across a
+					// reload — for user-supplied ids and auto-generated `<path>_<hash>` ids alike. That stable
+					// id is what lets a scoped remove op below resolve on replay.
+					// operation.options is always provided during api.add() replay; {} fallback is dead code.
+					/* v8 ignore next */
+					options: { ...(operation.options || {}), recordHistory: false },
+					versionConfig: operation.versionConfig || null
+				});
+			} finally {
+				this.handlers.apiManager.replayBrought = null;
+			}
 		} else if (operation.type === "remove") {
 			// Route the replayed remove through the full removeApiComponent path so
 			// it performs the SAME cleanup a live remove does — api + boundApi tree,

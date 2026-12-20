@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:47:25-08:00 (1797706045)
+ *	@Last modified time: 2026-12-19T12:25:36-08:00 (1797711936)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1455,25 +1455,6 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether a module other than `moduleID` holds a path below `apiPath` that is on the api: the member is a namespace
-	 * of theirs, not a leaf.
-	 * @param {string} apiPath - The member's api path.
-	 * @param {string} moduleID - The module left out.
-	 * @returns {boolean} True when another module holds a path below the member.
-	 * @public
-	 */
-	othersOwnBelow(apiPath, moduleID) {
-		const prefix = `${apiPath}.`;
-		for (let index = 0, list = mapEntriesToArray(this.pathToModule); index < list.length; index++) {
-			if (!StringMethods.startsWith(list[index][0], prefix)) continue;
-			for (let at = 0, stack = list[index][1]; at < stack.length; at++) {
-				if (stack[at].moduleID !== moduleID && !stack[at].shadowedBy) return true;
-			}
-		}
-		return false;
-	}
-
-	/**
 	 * Get ownership history for path
 	 * @param {string} apiPath - API path to query
 	 * @returns {Array<Object>} Ownership history stack
@@ -1720,8 +1701,9 @@ export class OwnershipManager extends ComponentBase {
 		// The restored value is what is live at the path again, so the Proxy mark follows it (#1627): a candidate's
 		// overwrite could have set or cleared it, and the restore puts both back together. Unlike register()'s
 		// duplicate branch there is no value-less touch to respect — the restore overwrites the value outright, and
-		// an entry whose value is nothing never legitimately carries the mark. The mark is read off the entry after
-		// the restore, so a weakly held value answers through its hold.
+		// an entry whose value is nothing never legitimately carries the mark.
+		// The mark is read from the entry after the restore, not from the snapshot: a weakly held entry's snapshot
+		// carries no value of its own, and restoreValue puts back the value the entry holds again.
 		const restored = entry.value;
 		entry.frontsUserProxy = restored !== undefined && restored !== null && typeof restored === "object" && frontsUserProxy(restored);
 		entry.filePath = snapshot.filePath;

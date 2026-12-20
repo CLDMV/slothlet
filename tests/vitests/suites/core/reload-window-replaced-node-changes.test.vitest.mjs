@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:50:44-08:00 (1797706244)
+ *	@Last modified time: 2026-12-19T17:36:48-08:00 (1797730608)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,13 +23,15 @@
  *
  * An add at a member that merges into what the host wrote there keeps what was written in it, and a `merge-replace` add
  * at a member merges each namespace it brings into the node there, so the changes made in that node stand, while a leaf
- * it brings onto a leaf replaces that leaf and the changes made in it. A leaf it brings onto a namespace merges into it, as
- * a namespace does, so the changes made in the namespace stand. A folder whose only file flattens onto the node it is added
+ * it brings onto a node with a function replaces that node and the changes made in it. A leaf it brings onto a namespace
+ * merges into it, as a namespace does, so the changes made in the namespace stand, and an object the host wrote there
+ * takes the add's function and reads as it does with no reload. A folder whose only file flattens onto the node it is added
  * at brings no member named after the file, so the changes made in a leaf of that name stand.
  *
  * Fixture (written at run time): `api/pair.mjs`, a module with two exports; `extra/pair.mjs`, a module with the same
  * exports and other answers, which the cases add as a namespace; `api/tree/first/deep.mjs` and `api/tree/first/leaf.mjs`,
- * a namespace and a leaf one level below a node; `deep/deep.mjs`, a module with another export of the same namespace;
+ * a namespace and a leaf one level below a node; `api/tree/first/cns/cns.mjs`, a default function and a named export,
+ * which gives the node `cns` its function and a member; `deep/deep.mjs`, a module with another export of the same namespace;
  * `deep-leaf/`, the same with `leaf.mjs`, another leaf of the same name; `deep-fn/`, a `deep.mjs` with a default function
  * beside `other.mjs`; `deep-fn-named/`, the same with a named export beside the default; `flat-leaf/`, a folder whose only
  * file is `leaf.mjs`, with a default function and a named export, which flattens onto the node the folder is added at;
@@ -57,7 +59,7 @@ beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(path.join(BASE, "slow"), { recursive: true });
 	mkdirSync(EXTRA, { recursive: true });
-	mkdirSync(path.join(BASE, "tree", "first"), { recursive: true });
+	mkdirSync(path.join(BASE, "tree", "first", "cns"), { recursive: true });
 	mkdirSync(DEEP, { recursive: true });
 	mkdirSync(DEEP_LEAF, { recursive: true });
 	mkdirSync(DEEP_FN, { recursive: true });
@@ -67,6 +69,10 @@ beforeAll(() => {
 	mkdirSync(FLAT_LEAF_CJS, { recursive: true });
 	writeFileSync(path.join(BASE, "tree", "first", "deep.mjs"), 'export function y() {\n\treturn "y";\n}\n');
 	writeFileSync(path.join(BASE, "tree", "first", "leaf.mjs"), 'export function leaf() {\n\treturn "base leaf";\n}\n');
+	writeFileSync(
+		path.join(BASE, "tree", "first", "cns", "cns.mjs"),
+		'export default function () {\n\treturn "cns";\n}\nexport function y() {\n\treturn "cy";\n}\n'
+	);
 	writeFileSync(path.join(DEEP, "deep.mjs"), 'export function z() {\n\treturn "z";\n}\n');
 	writeFileSync(path.join(DEEP_LEAF, "deep.mjs"), 'export function z() {\n\treturn "z";\n}\n');
 	writeFileSync(path.join(DEEP_LEAF, "leaf.mjs"), 'export function leaf() {\n\treturn "added leaf";\n}\n');
@@ -492,6 +498,18 @@ async function changeLeaf(api) {
 }
 
 /**
+ * Load `tree.first.cns`, write `x` into it and into its `y`.
+ * @param {object} api - The instance's api.
+ * @returns {Promise<void>}
+ */
+async function changeCns(api) {
+	await loadTree(api);
+	await api.tree.first.cns;
+	api.tree.first.cns.x = 1;
+	api.tree.first.cns.y.x = 2;
+}
+
+/**
  * What `api.tree.first` reads as after a folder flattened onto it: what calling it answers ("object" when it cannot be
  * called), what its `n` answers, what `leaf` answers, and its written `x`.
  * @param {object} api - The instance's api.
@@ -507,6 +525,21 @@ async function readFlat(api) {
 		leaf: typeof leaf === "function" ? leaf() : leaf,
 		leafX: leaf?.x
 	};
+}
+
+/**
+ * What a member of `api.tree.first` reads as after a case: what calling it answers ("object" when it cannot be called,
+ * "absent" when there is none), its written `x`, what its `y` is ("absent", "object", or what calling it answers), and
+ * the `x` written into its `y`.
+ * @param {object} api - The instance's api.
+ * @param {string} name - The member.
+ * @returns {Promise<object>} The reading.
+ */
+async function readMember(api, name) {
+	await loadTree(api);
+	const node = api.tree.first[name];
+	const kind = (value) => (typeof value === "function" ? value() : value === undefined ? "absent" : typeof value);
+	return { node: kind(node), x: node?.x, y: kind(node?.y), yx: node?.y?.x };
 }
 
 /**
@@ -638,6 +671,81 @@ const MEMBER_CASES = [
 		expected: { first: "flat", n: "n", leaf: "base leaf", leafX: 3 }
 	},
 	{
+		name: "a merge-replace add bringing a function onto a node with a function, changed in it and in its member",
+		config: { api: { collision: { override: true } } },
+		change: changeCns,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", { exports: { cns: () => "fn" } }, { collision: { mode: "merge-replace" } });
+		},
+		read: (api) => readMember(api, "cns"),
+		expected: { node: "fn", x: undefined, y: "absent", yx: undefined }
+	},
+	{
+		name: "two merge-replace adds with ids bringing a function onto a node with a function, changed in it and in its member, and the removal of the second",
+		config: { api: { collision: { override: true } } },
+		change: changeCns,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", { exports: { cns: () => "f1" } }, { id: "m1", collision: { mode: "merge-replace" } });
+			await api.slothlet.api.add("tree.first", { exports: { cns: () => "f2" } }, { id: "m2", collision: { mode: "merge-replace" } });
+			await api.slothlet.api.remove("m2");
+		},
+		read: (api) => readMember(api, "cns"),
+		expected: { node: "f1", x: undefined, y: "absent", yx: undefined }
+	},
+	{
+		name: "a merge-replace add bringing a function onto a node with a function that was never read",
+		config: { api: { collision: { override: true } } },
+		change: loadTree,
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", { exports: { cns: () => "fn" } }, { collision: { mode: "merge-replace" } });
+		},
+		read: (api) => readMember(api, "cns"),
+		// A lazy node not read yet holds no function when the add meets it, so the add's function merges into it.
+		expected: (mode) =>
+			mode === "lazy" ? { node: "fn", x: undefined, y: "cy", yx: undefined } : { node: "fn", x: undefined, y: "absent", yx: undefined }
+	},
+	{
+		name: "a merge-replace add bringing a function onto a namespace the host replaced with an object",
+		config: { api: { collision: { override: true } } },
+		change: async (api) => {
+			await loadTree(api);
+			api.tree.first.deep = { y: { x: 2 } };
+		},
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", { exports: { deep: () => "fn" } }, { collision: { mode: "merge-replace" } });
+		},
+		read: readDeep,
+		expected: { deep: "fn", x: undefined, yx: undefined, y: "absent", z: "absent", w: "absent" }
+	},
+	{
+		name: "a merge-replace add bringing a function onto a namespace the host made, changed in it and in its member",
+		config: { api: { collision: { override: true } } },
+		change: async (api) => {
+			await loadTree(api);
+			api.tree.first.hns = { y: {} };
+			api.tree.first.hns.y.x = 2;
+			api.tree.first.hns.x = 1;
+		},
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", { exports: { hns: () => "fn" } }, { collision: { mode: "merge-replace" } });
+		},
+		read: (api) => readMember(api, "hns"),
+		expected: { node: "fn", x: undefined, y: "object", yx: 2 }
+	},
+	{
+		name: "a merge-replace add bringing a function onto an object the host wrote in one go",
+		config: { api: { collision: { override: true } } },
+		change: async (api) => {
+			await loadTree(api);
+			api.tree.first.hns = { y: { x: 2 }, x: 1 };
+		},
+		steps: async (api) => {
+			await api.slothlet.api.add("tree.first", { exports: { hns: () => "fn" } }, { collision: { mode: "merge-replace" } });
+		},
+		read: (api) => readMember(api, "hns"),
+		expected: { node: "fn", x: undefined, y: "absent", yx: undefined }
+	},
+	{
 		name: "a merging add at a member the host wrote an object to",
 		change: async (api) => {
 			await api.pair;
@@ -694,6 +802,15 @@ describe.each([
 	["lazy", "async"],
 	["lazy", "live"]
 ])("the changes in a member an add() merges into while a reload builds — %s mode, %s runtime", (mode, runtime) => {
+	/**
+	 * What a case reads in this mode.
+	 * @param {object} testCase - The case.
+	 * @returns {object} The reading.
+	 */
+	function expectedFor(testCase) {
+		return typeof testCase.expected === "function" ? testCase.expected(mode) : testCase.expected;
+	}
+
 	for (let index = 0; index < MEMBER_CASES.length; index++) {
 		const testCase = MEMBER_CASES[index];
 
@@ -702,7 +819,7 @@ describe.each([
 			try {
 				await testCase.change(api);
 				await testCase.steps(api);
-				expect(await testCase.read(api)).toEqual(testCase.expected);
+				expect(await testCase.read(api)).toEqual(expectedFor(testCase));
 			} finally {
 				await api.slothlet.shutdown();
 			}
@@ -717,7 +834,7 @@ describe.each([
 				await testCase.steps(api);
 				hold.release();
 				await hold.reloading;
-				expect(await testCase.read(api)).toEqual(testCase.expected);
+				expect(await testCase.read(api)).toEqual(expectedFor(testCase));
 			} finally {
 				hold?.release();
 				await hold?.reloading.catch(() => {});

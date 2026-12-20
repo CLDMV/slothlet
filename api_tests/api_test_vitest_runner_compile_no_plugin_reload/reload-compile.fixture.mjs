@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T00:00:00-08:00 (1797667200)
+ *	@Last modified time: 2026-12-19T17:36:48-08:00 (1797730608)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,7 +20,7 @@
  * frozen before slothlet loads, so no two reloads' stamps differ by the clock. Prints what each config gave as one JSON line.
  *
  * - `repeat`: after vitest's runner compiled the loading file, a compile under the very name it compiled under.
- * - `renamed`: two reloads at once, which vitest compiles once; while the second load runs, a compile under the file's
+ * - `renamed`: two reloads at once, each compiled under a name of its own; while the second load runs, a compile under the file's
  *   name with the stamp dropped and a parameter added.
  * - `exact`: two reloads at once; while both loads run, a compile under the exact name the second load imports.
  * - `stamped`: two reloads at once; while both loads run, a compile under the second load's name with a parameter added.
