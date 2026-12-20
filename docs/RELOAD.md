@@ -198,7 +198,7 @@ await api.slothlet.api.add("shop.b", "./b", { id: "modB" });
 await api.slothlet.api.remove("shop", "modA"); // → true; api.shop.a gone, api.shop.b intact
 ```
 
-A module that lost a merge at a key does not come back when the module that kept the key is removed: its value stayed off the api when the merge lost, so the key goes with the winner (when a later module's `wn` lost a `merge` to the `wn` an earlier module placed, removing the earlier module leaves `api.wn` gone).
+At a top-level key where two modules added at the api root placed a value and one of the values is a primitive, a `merge` keeps the value already there. The module whose value lost does not come back when the module that kept the key is removed: its value stayed off the api when the merge lost, so the key goes with the winner (when a later module's `wn` lost a `merge` to the `wn` an earlier module placed, removing the earlier module leaves `api.wn` gone, in either order of a primitive and a namespace, function, object or other primitive). Removing the module whose value lost leaves the winner's value at the key, and the winner as its owner.
 
 A path removed whole is gone for every module that held something under it: a later `add()` at that path is then its only owner, so removing that add removes the path again rather than bringing back what the first removal took.
 
@@ -226,7 +226,7 @@ await api.slothlet.api.reload(pathOrModuleID, options);
 | API path    | `"plugins"`                         | Reloads all caches that contribute to or include that path |
 | moduleID    | `"core-plugins"`                    | Reloads that single cache entry                            |
 
-A reload rebuilds what each module had in place and keeps who won each collision: a key where one module's value kept the place over another's merge keeps that value whichever of the two is reloaded, by its moduleID or by the path.
+A reload rebuilds what each module had in place and keeps who won at a top-level key two modules added at the api root placed a value at: where one of the values is a primitive, the value that kept the key under `merge`, or took it under `merge-replace` or `replace`, keeps it whichever of the two is reloaded, by its moduleID or by the key's path, and its module stays the key's owner. A top-level key a module took whole with `replace` stays that module's when the module it replaced is reloaded.
 
 An add of a single file reloads by its moduleID or its path like any other: the file is read again and its exports stay where the add mounted them.
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T20:02:05-08:00 (1797739325)
+ *	@Last modified time: 2026-12-19T21:35:14-08:00 (1797744914)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -891,9 +891,11 @@ export class OwnershipManager extends ComponentBase {
 					// actual live winner even with an object entry sitting in the stack. Treating that
 					// object entry as "the non-loser to defer to" wrongly re-flagged the function a
 					// loser (#372 review, suppressed finding).
+					// A primitive is a leaf as a function is: merge keeps one already at the key (O01), so a function
+					// re-registering over a live primitive lost too, as the fresh registration below decides it.
 					existingEntry.isMergeLoss = ArrayMethods.some(
 						stack,
-						(entry) => entry !== existingEntry && !entry.isMergeLoss && typeof entry.value === "function"
+						(entry) => entry !== existingEntry && !entry.isMergeLoss && isLeafValue(entry.value)
 					);
 				}
 				// skip/warn/error duplicates are defensive/rejected re-touches, not a fresh
@@ -945,7 +947,10 @@ export class OwnershipManager extends ComponentBase {
 			collisionMode === "merge" &&
 			((isLeafValue(value) && isLeafValue(currentOwner.value)) ||
 				(isLeafValue(currentOwner.value) && typeof value === "object" && value !== null) ||
-				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null));
+				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null) ||
+				// A value-less registration over a primitive: nothing merges onto a primitive, so whatever the module
+				// places there later loses to it too.
+				(value === undefined && isLeafValue(currentOwner.value) && typeof currentOwner.value !== "function"));
 
 		const entry = {
 			moduleID,
