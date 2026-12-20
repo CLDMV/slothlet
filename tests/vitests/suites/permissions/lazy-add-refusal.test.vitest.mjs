@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:01:15-08:00 (1797750075)
+ *	@Last modified time: 2026-12-20T03:31:28-08:00 (1797766288)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -68,6 +68,9 @@ for (const mode of ["eager", "lazy"]) for (const runtime of ["async", "live"]) M
 let api = null;
 afterEach(async () => {
 	delete globalThis.__lazyAddRefusalGate;
+	delete globalThis.__lazyAddRefusalGate2;
+	delete globalThis.__lazyAddRefusalGateStarted;
+	delete globalThis.__lazyAddRefusalGateStarted2;
 	delete globalThis.__walkTriggerArmed;
 	await api?.shutdown();
 	api = null;
@@ -119,19 +122,27 @@ const probedContent = () => ({
 });
 
 // Drives an add whose walk pauses on the gate the gatedwalk module's top level awaits: the add is started, the
-// test yields until it is suspended inside its own walk — with the walk window open across the wait — arms the
-// walk trigger, and lets the gate go. Eager loads its base when the instance builds, so there is no pause to
-// arm at; the trigger is armed before the add starts instead, and the walk's own read runs the call inline.
+// test waits for the module's own signal that its top level has begun and is paused at the gate — not for a
+// count of engine turns (#1724 r3) — arms the walk trigger, and lets the gate go. Eager loads its base when the
+// instance builds, so there is no pause to arm at; the trigger is armed before the add starts instead, and the
+// walk's own read runs the call inline.
 const gatedAdd = async (config, start) => {
 	const lazy = config.mode === "lazy";
 	const gate = Promise.withResolvers();
 	if (!lazy) gate.resolve();
 	globalThis.__lazyAddRefusalGate = gate.promise;
 	globalThis.__walkTriggerArmed = !lazy;
+	// The fixture's signal that this module's top level has begun and is paused at its gate.
+	let started = false;
+	globalThis.__lazyAddRefusalGateStarted = () => {
+		started = true;
+	};
 	try {
 		const add = start();
 		if (lazy) {
-			for (let turns = 0; turns < 8; turns++) await new Promise((settle) => setTimeout(settle, 0));
+			for (let turns = 0; turns < 40 && !started; turns++) await new Promise((settle) => setTimeout(settle, 0));
+			// The add is suspended inside its own walk, on the gate the gatedwalk module's top level awaits.
+			expect(started).toBe(true);
 			let settled = false;
 			void add.then(
 				() => {
@@ -141,7 +152,7 @@ const gatedAdd = async (config, start) => {
 					settled = true;
 				}
 			);
-			// The add is suspended inside its own walk, on the gate the gatedwalk module's top level awaits.
+			await new Promise((settle) => setTimeout(settle, 0));
 			expect(settled).toBe(false);
 			globalThis.__walkTriggerArmed = true;
 			gate.resolve();
@@ -152,6 +163,7 @@ const gatedAdd = async (config, start) => {
 		return { add };
 	} finally {
 		delete globalThis.__lazyAddRefusalGate;
+		delete globalThis.__lazyAddRefusalGateStarted;
 	}
 };
 
@@ -287,6 +299,246 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		expect(floats).toEqual([]);
 	});
 
+	it("a second add running while the first's walk call is refused resolves and mounts, and the first refuses with its own denial", async () => {
+		await open(config);
+		const floats = [];
+		const onFloat = (reason) => floats.push(reason);
+		process.on("unhandledRejection", onFloat);
+		const lazy = config.mode === "lazy";
+		const gate1 = Promise.withResolvers();
+		const gate2 = Promise.withResolvers();
+		if (!lazy) {
+			gate1.resolve();
+			gate2.resolve();
+		}
+		globalThis.__lazyAddRefusalGate = gate1.promise;
+		globalThis.__lazyAddRefusalGate2 = gate2.promise;
+		globalThis.__walkTriggerArmed = !lazy;
+		// Each gated base module signals that its own top level has begun and is paused at its gate.
+		let started1 = false;
+		let started2 = false;
+		globalThis.__lazyAddRefusalGateStarted = () => {
+			started1 = true;
+		};
+		globalThis.__lazyAddRefusalGateStarted2 = () => {
+			started2 = true;
+		};
+		try {
+			// Two concurrent adds, each on its own gated base module: the first's mount path reaches the module
+			// whose Proxy calls the denied module when armed, the second's reaches a plain container and makes
+			// no refused call of its own. Each is suspended inside its own walk — with its own walk window
+			// open — before the gates are let go.
+			const addA = api.slothlet.api.add("gatedwalk.deep.l4.mod", MODS);
+			const addB = api.slothlet.api.add("gatedwalk2.plain.mod", MODS);
+			if (lazy) {
+				for (let turns = 0; turns < 40 && !(started1 && started2); turns++) await new Promise((settle) => setTimeout(settle, 0));
+				expect(started1).toBe(true);
+				expect(started2).toBe(true);
+				let settledA = false;
+				let settledB = false;
+				void addA.then(
+					() => {
+						settledA = true;
+					},
+					() => {
+						settledA = true;
+					}
+				);
+				void addB.then(
+					() => {
+						settledB = true;
+					},
+					() => {
+						settledB = true;
+					}
+				);
+				await new Promise((settle) => setTimeout(settle, 0));
+				expect(settledA).toBe(false);
+				expect(settledB).toBe(false);
+				globalThis.__walkTriggerArmed = true;
+				gate1.resolve();
+				gate2.resolve();
+			}
+			const [a, b] = await Promise.all([
+				addA.then(
+					(value) => ({ resolved: value }),
+					(error) => ({ rejected: error })
+				),
+				addB.then(
+					(value) => ({ resolved: value }),
+					(error) => ({ rejected: error })
+				)
+			]);
+			globalThis.__walkTriggerArmed = false;
+			await drain();
+			// The first add refuses with the denial of the call its own walk made, and the second — whose walk
+			// made no refused call — resolves and mounts: a call one add's walk queues behind a load collects
+			// into that add's own window, never into the other's (#1724).
+			expect(a.rejected?.code).toBe(DENIED);
+			expect(a.rejected?.details.caller).toBe("gatedwalk");
+			expect(a.rejected?.details.target).toEqual(["secret", "peek"]);
+			expect(typeof b.resolved).toBe("string");
+			expect(await api.gatedwalk2.plain.mod.hello()).toBe("hello");
+			expect(floats).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", onFloat);
+			delete globalThis.__lazyAddRefusalGate;
+			delete globalThis.__lazyAddRefusalGate2;
+			delete globalThis.__lazyAddRefusalGateStarted;
+			delete globalThis.__lazyAddRefusalGateStarted2;
+		}
+	});
+
+	it("a walk whose refused call is made from deeper than the frame capture reads is still collected", async () => {
+		await open(config);
+		const heard = hearEvents();
+		// The mount path reaches `deep.l6`, whose trap makes the denied call from 120 frames below the read the
+		// walk made: the frame capture the collection decides on is cut before the walk's own frames are
+		// reached, and the call is collected because the cut says so, not because a frame was seen (#1724).
+		globalThis.__walkTriggerArmed = true;
+		const { rejected, floats } = await drive(api.slothlet.api.add("gatedwalk.deep.l6.mod", MODS));
+		globalThis.__walkTriggerArmed = false;
+		expect(rejected?.code).toBe(DENIED);
+		expect(rejected?.details.caller).toBe("gatedwalk");
+		expect(rejected?.details.target).toEqual(["secret", "peek"]);
+		expect(floats).toEqual([]);
+		// The mount is rolled back, as every refused add's is, and the refused add announced nothing (#1724 r3).
+		expect(Object.keys(await api.gatedwalk.deep.l6)).toEqual(["a"]);
+		expect(heard).toEqual([]);
+	});
+
+	it("a call an application of an entry no window collected fails closed into the one walk running", async () => {
+		await open(config);
+		const floats = [];
+		const onFloat = (reason) => floats.push(reason);
+		process.on("unhandledRejection", onFloat);
+		const lazy = config.mode === "lazy";
+		const gate = Promise.withResolvers();
+		if (!lazy) gate.resolve();
+		globalThis.__lazyAddRefusalGate = gate.promise;
+		// The fixture's signal that this module's top level has begun and is paused at its gate.
+		let started = false;
+		globalThis.__lazyAddRefusalGateStarted = () => {
+			started = true;
+		};
+		try {
+			const add = api.slothlet.api.add("gatedwalk.deep.l4.mod", MODS);
+			if (lazy) {
+				for (let turns = 0; turns < 40 && !started; turns++) await new Promise((settle) => setTimeout(settle, 0));
+				expect(started).toBe(true);
+			}
+			// The host's own call to the thrower is nothing about the add's, and no window collects it: in lazy it
+			// queues behind the thrower's own load carrying no window, in eager it runs inline and is denied to the
+			// host. Either way the denial is the host's call's own to settle.
+			const hostCall = (async () => api.thrower.hit())();
+			const hostCallRejected = hostCall.then(
+				() => {
+					throw new Error("the host's own call to the thrower was not denied");
+				},
+				(error) => {
+					expect(error?.code).toBe(DENIED);
+					expect(error?.details?.caller).toBe("thrower.hit");
+				}
+			);
+			if (lazy) {
+				// The call's application runs while the walk window is open — the read here brings the thrower up —
+				// and the call its own code makes cannot be told whose it is: no window holds it, its entry carries
+				// none, and a walk is running. It fails closed into that walk's window (#1724, the #1718 decision):
+				// the walk settles it before its own close, and refuses with the denial of a call its own read never
+				// made, rather than leave the call to report unhandled after the add resolved.
+				await api.thrower;
+				gate.resolve();
+				await expect(add).rejects.toMatchObject({ code: DENIED, details: { caller: "thrower.hit" } });
+				// The mount the add placed is rolled back, as every refused add's is.
+				expect(Object.keys(await api.gatedwalk.deep.l4).sort()).toEqual(["a"]);
+			} else {
+				gate.resolve();
+				expect(typeof (await add)).toBe("string");
+				// Eager ran the thrower's call inline: the add mounted and kept it.
+				expect(Object.keys(await api.gatedwalk.deep.l4).sort()).toEqual(["a", "mod"]);
+			}
+			await hostCallRejected;
+			expect(floats).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", onFloat);
+			delete globalThis.__lazyAddRefusalGate;
+			delete globalThis.__lazyAddRefusalGateStarted;
+		}
+	});
+
+	it("a call whose walk window cannot be told refuses every walk running rather than guessing", async () => {
+		await open(config);
+		const floats = [];
+		const onFloat = (reason) => floats.push(reason);
+		process.on("unhandledRejection", onFloat);
+		const lazy = config.mode === "lazy";
+		const gate1 = Promise.withResolvers();
+		const gate2 = Promise.withResolvers();
+		if (!lazy) {
+			gate1.resolve();
+			gate2.resolve();
+		}
+		globalThis.__lazyAddRefusalGate = gate1.promise;
+		globalThis.__lazyAddRefusalGate2 = gate2.promise;
+		let started1 = false;
+		let started2 = false;
+		globalThis.__lazyAddRefusalGateStarted = () => {
+			started1 = true;
+		};
+		globalThis.__lazyAddRefusalGateStarted2 = () => {
+			started2 = true;
+		};
+		try {
+			const addA = api.slothlet.api.add("gatedwalk.deep.l4.mod", MODS);
+			const addB = api.slothlet.api.add("gatedwalk2.plain.mod", MODS);
+			if (lazy) {
+				for (let turns = 0; turns < 40 && !(started1 && started2); turns++) await new Promise((settle) => setTimeout(settle, 0));
+				expect(started1).toBe(true);
+				expect(started2).toBe(true);
+			}
+			// The host's own call to the thrower queues with no window of either walk's on it, and its application
+			// runs while both walk windows are open. The call its own code makes cannot be told whose it is, and no
+			// one window can be picked: every walk running refuses, rather than one of them taking the call's
+			// denial for its own (#1724). Eager runs the call inline, denied to the host alone.
+			const expectedCode = lazy ? "WALK_WINDOW_AMBIGUOUS" : DENIED;
+			const hostCall = (async () => api.thrower.hit())();
+			const hostCallRejected = hostCall.then(
+				() => {
+					throw new Error("the host's own call to the thrower was not refused");
+				},
+				(error) => {
+					expect(error?.code).toBe(expectedCode);
+				}
+			);
+			if (lazy) {
+				await api.thrower;
+				gate1.resolve();
+				gate2.resolve();
+				await expect(addA).rejects.toMatchObject({ code: "WALK_WINDOW_AMBIGUOUS" });
+				await expect(addB).rejects.toMatchObject({ code: "WALK_WINDOW_AMBIGUOUS" });
+				// Both mounts are rolled back, as every refused add's is.
+				expect(Object.keys(await api.gatedwalk.deep.l4).sort()).toEqual(["a"]);
+				expect(Object.keys(await api.gatedwalk2.plain).sort()).toEqual(["held"]);
+			} else {
+				gate1.resolve();
+				gate2.resolve();
+				expect(typeof (await addA)).toBe("string");
+				expect(typeof (await addB)).toBe("string");
+				// Eager ran the thrower's call inline: neither walk saw it, and both adds mounted.
+				expect(Object.keys(await api.gatedwalk.deep.l4).sort()).toEqual(["a", "mod"]);
+				expect(Object.keys(await api.gatedwalk2.plain).sort()).toEqual(["held", "mod"]);
+			}
+			await hostCallRejected;
+			expect(floats).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", onFloat);
+			delete globalThis.__lazyAddRefusalGate;
+			delete globalThis.__lazyAddRefusalGate2;
+			delete globalThis.__lazyAddRefusalGateStarted;
+			delete globalThis.__lazyAddRefusalGateStarted2;
+		}
+	});
+
 	it("a refused add puts the prior value it replaced back under its owner", async () => {
 		await open(config);
 		const heard = hearEvents();
@@ -297,6 +549,9 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		await api.slothlet.api.add("gatedwalk.held.owned", MODS);
 		const prior = await api.gatedwalk.held.owned;
 		const owner = await ownerOf("gatedwalk.held.owned");
+		// The first add's own record, before the refused add runs: the refused add is held to announce nothing
+		// of its own (#1724 r3).
+		const afterFirst = heard.length;
 		globalThis.__walkTriggerArmed = true;
 		const { rejected, floats } = await drive(api.slothlet.api.add("gatedwalk.held.owned", probedContent(), { collision: { force: true } }));
 		globalThis.__walkTriggerArmed = false;
@@ -306,11 +561,11 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		// the module the first add mounted.
 		expect(await api.gatedwalk.held.owned).toBe(prior);
 		expect(await ownerOf("gatedwalk.held.owned")).toBe(owner);
-		// The add's own placement announced what it placed — the replace of the member, and the new members
-		// it carries — and the rollback that put the prior back announced nothing: no removal names the
-		// member, and the last event on the record is the placement's own.
+		// The refused add announced nothing (#1724 r3): its placement events were held for its commit, and the
+		// drop takes them — the record still holds only what the first, successful add announced, with no
+		// removal naming the member.
+		expect(heard.length).toBe(afterFirst);
 		expect(eventAt(heard, "impl:removed", ["gatedwalk", "held", "owned"])).toBe(false);
-		expect(heard.at(-1)).toBe('impl:created@["gatedwalk","held","owned","hello"]');
 	});
 
 	it("a refused add prunes the ancestors it created with its mount", async () => {
@@ -373,6 +628,59 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		expect(eventAt(heard, "impl:removed", ["hostBox", "mod"])).toBe(false);
 	});
 
+	it("a refused add puts a prior value no owner is registered under back itself, with the denied module not loaded", async () => {
+		await open(config);
+		const heard = hearEvents();
+		// The prior value is the host's own, in a container the host made, and the denied module has never
+		// loaded: in lazy the trap's call queues behind its load during the materialization the add's own
+		// mount put in flight. That materialization is part of the add's own flow (#1724), so its call is
+		// collected into the add's window the way the walk's own call is, and the add refuses on it cleanly,
+		// with the prior put back and no rejection left unhandled.
+		const hostValue = { host: 1 };
+		api.hostBox = { mod: hostValue };
+		const before = await api.hostBox.mod;
+		globalThis.__walkTriggerArmed = true;
+		const { rejected, floats } = await drive(api.slothlet.api.add("hostBox.mod", probedContent(), { collision: { force: true } }));
+		globalThis.__walkTriggerArmed = false;
+		expect(rejected?.code).toBe(DENIED);
+		expect(floats).toEqual([]);
+		// The host's own value is back, the very member the add took off the api, and still under no owner.
+		expect(await api.hostBox.mod).toBe(before);
+		expect(await ownerOf("hostBox.mod")).toBe(null);
+		// The refused add announced nothing (#1724 r3): its placement events were held for its commit, and the
+		// drop takes them.
+		expect(heard).toEqual([]);
+	});
+
+	it("a refused add puts a prior value behind a module's own Proxy back itself, with the denied module not loaded", async () => {
+		await open(config);
+		const heard = hearEvents();
+		// The prior value is the gatedwalk module's own, held behind the module's own Proxy at `deep.p` — the
+		// member a read of `deep.p.mod` answers from the module's traps. The add replaces it under
+		// forceOverwrite, and two denied calls run while it mounts: the read of the mounted subtree the add's own
+		// bookkeeping makes runs the content's own member trap (`probed`), and the walk's read of the mount path
+		// runs the module's cross-module call. Both queue behind the denied module's load — it has never loaded —
+		// and the add's own flow collects both (#1724): the add refuses with the denial of the call that queued
+		// first, the content's own, the same call eager's inline run throws into the walk.
+		await api.gatedwalk.heldIs;
+		const owner = await ownerOf("gatedwalk.deep.p.mod");
+		// The record the row's own setup holds, before the refused add runs: lazy's first read of the module
+		// materializes it, and that announces what it creates — the refused add is held to announce nothing of
+		// its own (#1724 r3).
+		const afterSetup = heard.length;
+		globalThis.__walkTriggerArmed = true;
+		const { rejected, floats } = await drive(api.slothlet.api.add("gatedwalk.deep.p.mod", probedContent(), { collision: { force: true } }));
+		globalThis.__walkTriggerArmed = false;
+		expect(rejected?.code).toBe(DENIED);
+		expect(rejected?.details.caller).toBe("gatedwalk.deep.p.mod.probed");
+		expect(floats).toEqual([]);
+		expect(await api.gatedwalk.heldIs(await api.gatedwalk.deep.p.mod)).toBe(true);
+		expect(await ownerOf("gatedwalk.deep.p.mod")).toBe(owner);
+		// The refused add announced nothing (#1724 r3): its placement events were held for its commit, and the
+		// drop takes them.
+		expect(heard.length).toBe(afterSetup);
+	});
+
 	it("a refused add leaves the alias the mount merged through as it was", async () => {
 		await open(config);
 		const heard = hearEvents();
@@ -405,6 +713,30 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		// The skip announces nothing: no event names the alias member or the node it stands for.
 		expect(eventAt(heard, "impl:changed", ["gatedwalk", "held", "alias"])).toBe(false);
 		expect(eventAt(heard, "impl:removed", ["gatedwalk", "held", "alias"])).toBe(false);
+	});
+
+	it("a refused add leaves the alias the mount merged through as it was, with the denied module not loaded", async () => {
+		await open(config);
+		const heard = hearEvents();
+		// A first, successful add places a node at `gatedwalk.held.node`, and the module's own code stores that
+		// node at `gatedwalk.held.alias`. The second add merges through the alias with the denied module never
+		// loaded: the mounted content's own read queues behind its load during the materialization the add's
+		// own mount put in flight, which the add's own flow collects (#1724). The add refuses, and the rollback
+		// leaves the alias member as it was.
+		await api.slothlet.api.add("gatedwalk.held.node", MODS);
+		await api.gatedwalk.storeAlias("gatedwalk.held", "alias", "gatedwalk.held.node");
+		const aliased = await api.gatedwalk.held.alias;
+		const afterFirst = heard.length;
+		globalThis.__walkTriggerArmed = true;
+		const { rejected, floats } = await drive(api.slothlet.api.add("gatedwalk.held.alias", probedContent()));
+		globalThis.__walkTriggerArmed = false;
+		expect(rejected?.code).toBe(DENIED);
+		expect(floats).toEqual([]);
+		expect(await api.gatedwalk.held.alias).toBe(aliased);
+		expect(await api.gatedwalk.held.alias.mod.hello()).toBe("hello");
+		expect(await api.gatedwalk.held.node.mod.hello()).toBe("hello");
+		// The refused add announced nothing (#1724 r3): the record still holds only what the first add announced.
+		expect(heard.length).toBe(afterFirst);
 	});
 
 	it("a root add refused midway leaves the keys that had succeeded as they were", async () => {
@@ -447,6 +779,39 @@ describe.each(MODES)("Permissions > a deny-refused call during an add > $name (#
 		expect(eventAt(heard, "impl:removed", ["keep"])).toBe(false);
 		expect(eventAt(heard, "impl:changed", ["held"])).toBe(false);
 		expect(eventAt(heard, "impl:removed", ["held"])).toBe(false);
+	});
+
+	it("a root add refused midway leaves the keys that had succeeded as they were, with the denied module not loaded", async () => {
+		await open(config);
+		const heard = hearEvents();
+		// The replacement's own value is a Proxy whose trap calls the denied module, and the denied module has
+		// never loaded: the trap's call queues behind its load during the materialization the add's own mount
+		// put in flight, which the add's own flow collects (#1724). The add is refused after the keys before it
+		// have gone live, its rollback takes the keys it placed back off the root, and it announces nothing.
+		const held = { prior: 1 };
+		api.held = held;
+		const before = await api.held;
+		const probed = new Proxy(
+			{ n: 2 },
+			{
+				get(target, key) {
+					if (globalThis.__walkTriggerArmed) void api.secret.peek();
+					return Reflect.get(target, key);
+				}
+			}
+		);
+		globalThis.__walkTriggerArmed = true;
+		const { rejected, floats } = await drive(api.slothlet.api.add("", { keep: { n: 1 }, held: probed }, { collision: { force: true } }));
+		globalThis.__walkTriggerArmed = false;
+		expect(rejected?.code).toBe(DENIED);
+		expect(floats).toEqual([]);
+		// The keys the add had succeeded come back off the root: the new key is gone, and the key it replaced
+		// under forceOverwrite is the very value the host had put there, still under no owner.
+		expect(api.keep).toBeUndefined();
+		expect(await api.held).toBe(before);
+		expect(await ownerOf("held")).toBe(null);
+		// The refused add announced nothing (#1724 r3).
+		expect(heard).toEqual([]);
 	});
 });
 

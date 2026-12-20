@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:50:55-08:00 (1797749455)
+ *	@Last modified time: 2026-12-20T03:31:28-08:00 (1797766288)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,14 +17,30 @@
  * The module the add's own walk loads: its top level awaits the test gate, so an add whose mount path
  * reaches it pauses inside its own walk — with the walk window open — until the test lets it go. Its
  * export also holds, under the plain `deep` container, the members the refused-add rows mount through:
- * `l4`, a Proxy whose trap calls the denied module for the member the walk reads (`mod`), and `p`, a
- * Proxy whose trap calls it for the leaf members the walk reads while the test has armed it. Both run
- * the module's own code from the read the walk makes, the way the #1705 repro's traps do.
+ * `l4`, a Proxy whose trap calls the denied module for the member the walk reads (`mod`), `p`, a Proxy
+ * whose trap calls it for the leaf members the walk reads while the test has armed it, and `l6`, whose
+ * trap makes the call from deeper than the frame capture reads. All run the module's own code from the
+ * read the walk makes, the way the #1705 repro's traps do.
  * @module api_test_1705_lazy_add_refusal/gatedwalk
  */
 import { self } from "@cldmv/slothlet/runtime";
 
+// The test's signal that this module's top level has begun and is paused here: the test waits for it
+// instead of counting engine turns to know the add is suspended inside its own walk (#1724 r3).
+globalThis.__lazyAddRefusalGateStarted?.();
+
 await globalThis.__lazyAddRefusalGate;
+
+/**
+ * Calls the denied module from `depth` frames below the caller, so the stack the walk's collection reads
+ * is deeper than the frame budget captures (#1724).
+ * @param {object} runtime - The module's runtime, read through `self`.
+ * @param {number} depth - How many more frames to open before the call.
+ * @returns {Promise<string>} What the denied call answers, or its refusal.
+ */
+function deepCall(runtime, depth) {
+	return depth <= 0 ? runtime.secret.peek() : deepCall(runtime, depth - 1);
+}
 
 /**
  * The prior value the rows that replace `p.mod` put back: held here so a row can hold its identity
@@ -85,6 +101,27 @@ export default {
 				 */
 				get(target, key) {
 					if ((key === "mod" || key === "fresh1") && globalThis.__walkTriggerArmed) void self.secret.peek();
+					return target[key];
+				}
+			}
+		),
+		/**
+		 * A Proxy whose trap calls the denied module for the member a mount under it descends to (`mod`),
+		 * from deeper than the frame budget's capture: the call is made `deepCall`'s frames below the read
+		 * the walk made, so the capture the collection decides on is cut before the walk's own frames are
+		 * reached, and the call is collected because the cut says so, not because a frame was seen (#1724).
+		 */
+		l6: new Proxy(
+			{ a: 1 },
+			{
+				/**
+				 * Calls the secret module for the read the walk makes of `mod`, from beyond the frame budget.
+				 * @param {object} target - The proxy's target.
+				 * @param {string|symbol} key - The member read.
+				 * @returns {*} What the member answers.
+				 */
+				get(target, key) {
+					if (key === "mod" && globalThis.__walkTriggerArmed) void deepCall(self, 120);
 					return target[key];
 				}
 			}
