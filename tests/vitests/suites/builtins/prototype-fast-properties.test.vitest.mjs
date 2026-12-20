@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: tests/vitests/suites/builtins/prototype-fast-properties.test.vitest.mjs
  *	@Date: 2026-12-05T00:00:00-08:00 (1796457600)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T21:24:26-08:00 (1796534666)
+ *	@Last modified time: 2026-12-19T23:23:53-08:00 (1797751433)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

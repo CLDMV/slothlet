@@ -39,6 +39,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { checkDeclarationTrees, stampDeclarationTrees } from "./declaration-headers.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.dirname(path.dirname(__dirname));
@@ -436,7 +437,7 @@ function assertCorePeerRange(core, satelliteName) {
 	}
 }
 
-function main() {
+async function main() {
 	if (!fs.existsSync(packagingDir)) {
 		throw new Error(`no packaging/ directory at ${rel(packagingDir)}`);
 	}
@@ -474,13 +475,26 @@ function main() {
 
 		console.log(`✓ ${manifest.name}@${manifest.version} → ${rel(outDir)} (${staged.files} files, ${formatBytes(staged.bytes)})`);
 	}
+
+	// #1007 — stamp the types satellite's declarations in the layout they ship in (its own package
+	// root, so @Filename is package-relative) and fail the build when one is bare or wrong.
+	await stampDeclarationTrees({
+		projectRoot,
+		configFile: path.join(projectRoot, ".configs", "fix-headers.json"),
+		trees: [{ dir: path.join(outRoot, "slothlet-types"), project: "@cldmv/slothlet-types" }]
+	});
+	checkDeclarationTrees({
+		projectRoot,
+		trees: [{ dir: path.join(outRoot, "slothlet-types"), project: "@cldmv/slothlet-types", filenamePrefix: "" }]
+	});
+	console.log("✓ slothlet-types declarations stamped and checked");
 }
 
 // Run if called directly — computeTypesExports is also imported by build-typestubs.mjs, which must
 // not trigger a second full subpackage-staging pass as a side effect of that import.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	try {
-		main();
+		await main();
 	} catch (err) {
 		console.error(`build-subpackages failed: ${err.message}`);
 		process.exitCode = 1;
