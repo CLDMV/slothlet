@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:25:02-08:00 (1797737102)
+ *	@Last modified time: 2026-12-19T21:10:57-08:00 (1797743457)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4344,8 +4344,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// the wrappers of the nodes the run made (a value it wrote that the node written took in as a node of its own, and the
 		// members such a node made of the values written to it): the run's own objects, never a reference to an instance node
 		madeNodes: new WeakSet(),
-		// the changes that store one of those nodes under a key (see madeLocation), in the order made
-		madeKeys: [],
+		// the changes that store one of those nodes under a key (see madeLocation), by the node's wrapper, in the order made
+		madeKeys: new WeakMap(),
 		// the nodes tracked (see trackedNodes) and where each lives for the run (see currentPlaces), kept until a change can
 		// move one
 		trackedCache: null,
@@ -4353,6 +4353,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		placesCache: null,
 		// bumped whenever what trackedNodes answers may change, so a run opened in this one rebuilds its own list
 		trackedVersionCount: 0,
+		// the run's view of each node it made, by the node's wrapper (the host's apart): one object, one view, wherever the
+		// run moves it (see madeView)
+		madeViews: new WeakMap(),
+		madeHostViews: new WeakMap(),
+		// the members of nodes the run made that it stored its own root view in: node's wrapper → (member → the root view)
+		rootMembers: new WeakMap(),
 		record
 	};
 	/**
@@ -4757,9 +4763,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (SetMethods.has(madeWalks, wrapper)) return undefined;
 		SetMethods.add(madeWalks, wrapper);
 		try {
-			for (let index = 0; index < run.madeKeys.length; index++) {
-				const entry = run.madeKeys[index];
-				if (entry.madeNode === wrapper && typeof entry.prop === "string" && liveEntry(entry)) return concatLists(entry.parts, [entry.prop]);
+			const keys = WeakMapMethods.get(run.madeKeys, wrapper);
+			for (let index = 0; keys !== undefined && index < keys.length; index++) {
+				const entry = keys[index];
+				if (typeof entry.prop === "string" && liveEntry(entry)) return concatLists(entry.parts, [entry.prop]);
 			}
 			for (let index = 0; index < run.localReferences.length; index++) {
 				const held = run.localReferences[index];
@@ -4791,11 +4798,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		return false;
 	};
 	/**
-	 * Where each tracked node lives for the run now (see placesNow), kept from one change to the next until a change can
-	 * move one (see changedTracking).
-	 * @returns {Map<object|Function, string[]|undefined>} The places, by node.
-	 */
-	/**
 	 * A copy of the places of the tracked nodes, to keep as they were while a change is made.
 	 * @param {Map<object|Function, string[]|undefined>} places - The places.
 	 * @returns {Map<object|Function, string[]|undefined>} The copy.
@@ -4806,6 +4808,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		for (let index = 0; index < pairs.length; index++) MapMethods.set(out, pairs[index][0], pairs[index][1]);
 		return out;
 	};
+	/**
+	 * Where each tracked node lives for the run now (see placesNow), kept from one change to the next until a change can
+	 * move one (see changedTracking).
+	 * @returns {Map<object|Function, string[]|undefined>} The places, by node.
+	 */
 	const currentPlaces = () => {
 		const nodes = trackedNodes();
 		if (run.placesCache === null || run.placesCache.size !== nodes.length) run.placesCache = placesNow();
@@ -4859,6 +4866,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			listPush(run.references, moved);
 			if (typeof moved.prop === "string") indexReferenced(concatLists(moved.parts, [moved.prop]));
 		}
+	};
+	/**
+	 * Take a node the run made off the member of another node the run made that holds it, before the run replaces or
+	 * removes the member: the node holding it would retire it (its value goes, as a node a module's tree drops does),
+	 * but it is the run's own object, which a key or a variable may still hold, and in plain JS the object keeps what it
+	 * holds once a member stops holding it.
+	 * @param {object|Function} holder - The wrapper of the node holding the member.
+	 * @param {string} prop - The member.
+	 * @returns {void}
+	 */
+	const releaseMember = (holder, prop) => {
+		const own = Reflect.getOwnPropertyDescriptor(holder, prop);
+		if (own === undefined || !("value" in own) || own.configurable !== true) return;
+		const child = resolveWrapper(own.value);
+		if (child === null || child === undefined || child === holder || !WeakSetMethods.has(run.madeNodes, child)) return;
+		Reflect.deleteProperty(holder, prop);
 	};
 	// What a run opened in this one asks of it (see heldAtOwnPath, homeOf, nodeBase, isMade).
 	run.locate = locationOf;
@@ -4943,7 +4966,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		// A run opened in this one reads what this one had written when it opened: what it held here is kept first.
 		if (snap !== null) beforeChange(snap, members, shallowCopy);
 		MapMethods.set(members, prop, entry);
-		if (entry.madeNode !== undefined) listPush(run.madeKeys, entry);
+		if (entry.madeNode !== undefined) {
+			const keys = WeakMapMethods.get(run.madeKeys, entry.madeNode);
+			if (keys === undefined) WeakMapMethods.set(run.madeKeys, entry.madeNode, [entry]);
+			else listPush(keys, entry);
+		}
 		for (let index = 0; index < parts.length; index++) {
 			const above = keyOf(listCopy(parts, 0, index));
 			let names = MapMethods.get(run.below, above);
@@ -4994,7 +5021,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const before = members === undefined ? undefined : MapMethods.get(members, prop);
 			if (before !== undefined) entry.replaced = before.op === "define" && !definesValue(before.descriptor) ? before.replaced : before;
 		}
-		const target = replacing && typeof prop === "string" ? keyOf(concatLists(parts, [prop])) : null;
+		const parentKey = keyOf(parts);
+		const target = replacing && typeof prop === "string" ? `${parentKey}${RUN_PATH_SEPARATOR}${prop}` : null;
 		const value = change.op === "define" ? change.descriptor.value : change.value;
 		// A node the run made, stored under a key (a value the node written took in as a node of its own, or a view of a node
 		// the run made before): the run's own object, which lives at the first key still holding it (see madeLocation).
@@ -5008,8 +5036,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 		}
 		const stored = entry.reference === true ? nodeWrapperOf(valueOfEntry(entry)) : (entry.madeNode ?? null);
+		// A run that tracks no node (it stored no reference, and holds no node of the instance or of its own in an object it
+		// made) has no node a change can move: only what it kept below the member goes, as below.
+		const tracking = stored !== null || run.referenced.size !== 0 || trackedNodes().length !== 0;
 		const moving = new Map();
-		if (target !== null) {
+		if (target !== null && tracking) {
 			// Only a change at or above a path a reference names (the key holding it, the node's own path), or at or above
 			// where a tracked node lives, can move where the changes of a node stored before are kept; and a change that stores
 			// a node, which gives it (and the nodes it holds) a key to live at: any other change leaves each of them where it was.
@@ -5035,10 +5066,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		if (target !== null) {
 			const from = stored === null || stored === undefined ? undefined : MapMethods.get(moving, stored);
 			// The node the change stores is the one the member held already: nothing is replaced.
-			if (from === undefined || keyOf(from) !== target) {
+			if (!tracking) {
+				const names = MapMethods.get(run.below, parentKey);
+				if (names !== undefined && SetMethods.has(names, prop)) dropBelow(target);
+			} else if (from === undefined || keyOf(from) !== target) {
 				const places = mapEntriesToArray(moving);
 				const kept = new Map();
-				const names = MapMethods.get(run.below, keyOf(parts));
+				const names = MapMethods.get(run.below, parentKey);
 				if (names !== undefined && SetMethods.has(names, prop)) {
 					for (let index = 0; index < places.length; index++) {
 						const at = places[index][1];
@@ -5138,6 +5172,62 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		}
 		return view;
 	};
+	// Each view of a node the run made, with what moves it to the path the node lives at for the run now (see madeView).
+	const viewMovers = new WeakMap();
+	/**
+	 * The run's view of a node it made (see isMade): one view per node, as plain JS has one object, wherever the run moves
+	 * it and through whichever key it is read (#1577). The view stands at the path the node lives at for the run now (see
+	 * madeLocation), and moves there when the node moved; a node nothing the run reaches holds any more keeps the view it
+	 * had, with what it holds, as a plain object a variable still holds does.
+	 * @param {object|Function} madeReal - The node.
+	 * @param {string[]} fallback - The path it was read at, for a node that lives nowhere for the run yet.
+	 * @param {boolean} host - Whether the host reads through the views (see {@link viewAt}).
+	 * @returns {object|Function} The view.
+	 */
+	const madeView = (madeReal, fallback, host) => {
+		const wrapper = nodeWrapperOf(madeReal);
+		const views = host ? run.madeHostViews : run.madeViews;
+		const at = locationOf(wrapper);
+		const held = WeakMapMethods.get(views, wrapper);
+		if (held !== undefined) {
+			if (at !== undefined) WeakMapMethods.get(viewMovers, held)?.(at);
+			return held;
+		}
+		const view = viewAt(at ?? fallback, madeReal, true, host);
+		WeakMapMethods.set(views, wrapper, view);
+		return view;
+	};
+	/**
+	 * Note that the run stored its own root view in a member of a node it made, or that the member no longer holds it: the
+	 * node keeps the object the view reads through, and the member reads back as the view (see rootMemberOf), so a change
+	 * made through it stays in the run, as plain JS keeps the object it was given.
+	 * @param {object|Function} holder - The wrapper of the node holding the member.
+	 * @param {string} prop - The member.
+	 * @param {object|Function|undefined} rootView - The root view stored, or undefined when the member stops holding it.
+	 * @returns {void}
+	 */
+	const noteRootMember = (holder, prop, rootView) => {
+		let members = WeakMapMethods.get(run.rootMembers, holder);
+		if (rootView === undefined) {
+			if (members !== undefined) MapMethods.delete(members, prop);
+			return;
+		}
+		if (members === undefined) {
+			members = new Map();
+			WeakMapMethods.set(run.rootMembers, holder, members);
+		}
+		MapMethods.set(members, prop, rootView);
+	};
+	/**
+	 * The root view the run stored in a member of a node it made (see noteRootMember), undefined for any other member.
+	 * @param {object|Function} holder - The wrapper of the node holding the member.
+	 * @param {string|symbol} prop - The member.
+	 * @returns {object|Function|undefined} The view.
+	 */
+	const rootMemberOf = (holder, prop) => {
+		const members = holder === null || holder === undefined ? undefined : WeakMapMethods.get(run.rootMembers, holder);
+		return members === undefined ? undefined : MapMethods.get(members, prop);
+	};
 	/**
 	 * The run's view a node already has at a path or at one above it, when the reader came through it (#1304): a member
 	 * holding the node itself (a file's default exported beside a named alias of it) or a node above it (a back-reference
@@ -5169,7 +5259,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @returns {object|Function} The view.
 	 */
 	const makeView = (parts, real, local, host = false) => {
-		const key = keyOf(parts);
+		// A view of a node the run made moves with the node (see madeView): its path, and the key that names it, follow.
+		let key = keyOf(parts);
 		// A view under a key the run borrows (#936) reads as a view of a run with no tree of its own does.
 		const borrowedHere = () => parts.length !== 0 && keyBorrowed(slothlet, run, parts[0]);
 		const viewForked = () => run.forked && !borrowedHere();
@@ -5641,6 +5732,41 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @param {boolean} childLocal - Whether it is the run's own.
 		 * @returns {object|Function|undefined} The node.
 		 */
+		/**
+		 * What a member of a node the run made stands for, when the node took it in of a value that stood for another object
+		 * (see handOut): the run's root view itself, the run's view of a node the run made, or the run's view of a node of the
+		 * instance at the node's own path, which the member is then tracked as holding (see homeOf). Undefined for any other
+		 * member.
+		 * @param {string} prop - The member.
+		 * @param {*} value - What was read.
+		 * @returns {object|Function|undefined} What it stands for.
+		 */
+		const memberStandsFor = (prop, value) => {
+			const holder = real === undefined ? null : nodeWrapperOf(real);
+			if (holder === null || holder === undefined || !WeakSetMethods.has(run.madeNodes, holder)) return undefined;
+			const child = nodeWrapperOf(value);
+			const source = child === null || child === undefined || child === holder ? undefined : child.____slothletInternal.sourceValue;
+			if (source === null || (typeof source !== "object" && typeof source !== "function")) return undefined;
+			if (!WeakMapMethods.has(RUN_OF_VIEW, source) && !isApiNode(source)) return undefined;
+			if (isOwnRoot(source)) return source;
+			const madeReal = nodeRealOf(source);
+			if (madeReal !== undefined && WeakSetMethods.has(run.madeNodes, nodeWrapperOf(madeReal)))
+				return madeView(madeReal, concatLists(parts, [prop]), host);
+			const node = referenceNodeOf(source);
+			if (node === undefined) return undefined;
+			const wrapper = nodeWrapperOf(node);
+			let known = false;
+			for (let index = 0; index < run.localReferences.length && !known; index++) {
+				const entry = run.localReferences[index];
+				known = entry.live && entry.holder === holder && entry.prop === prop && entry.wrapper === wrapper;
+			}
+			if (!known) {
+				listPush(run.localReferences, { __proto__: null, holder, prop, wrapper, live: true });
+				WeakSetMethods.add(run.referencedNodes, wrapper);
+				changedTracking();
+			}
+			return referenceView(node, host) ?? viewAt(concatLists(parts, [prop]), nodeBase(node, host), false, host);
+		};
 		const madeMember = (prop, value, childLocal) => {
 			const madeReal = nodeRealOf(value);
 			const wrapper = madeReal === undefined ? null : nodeWrapperOf(madeReal);
@@ -5654,8 +5780,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					? Reflect.getOwnPropertyDescriptor(impl, prop)
 					: undefined;
 			const own = Reflect.getOwnPropertyDescriptor(holder, prop);
+			// An element of an array the run made is a node standing for the element (its source), which is the run's object.
+			const source = wrapper.____slothletInternal.sourceValue;
 			const madeHere =
 				(kept !== undefined && "value" in kept && kept.value !== undefined && kept.value === wrapper.____slothletInternal.impl) ||
+				(kept !== undefined &&
+					"value" in kept &&
+					source !== null &&
+					typeof source === "object" &&
+					kept.value === source &&
+					!WeakMapMethods.has(RUN_OF_VIEW, source) &&
+					!isApiNode(source)) ||
 				(own !== undefined &&
 					"value" in own &&
 					resolveWrapper(own.value) === wrapper &&
@@ -5668,6 +5803,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		};
 		const handOut = (prop, value, childLocal) => {
 			const member = value !== null && (typeof value === "object" || typeof value === "function");
+			// The run's own root view, stored in a member of a node the run made, reads back as the view (see noteRootMember).
+			if (member && childLocal && typeof prop === "string" && real !== undefined) {
+				const rootView = rootMemberOf(nodeWrapperOf(real), prop);
+				if (rootView !== undefined) return rootView;
+			}
 			// The framework's own root members (the namespace, `shutdown`, `destroy`) are handed out as the run's views of
 			// them, so a change made to one, or below one, stays in the run.
 			if (atRoot && member && typeof prop === "string" && SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) {
@@ -5736,13 +5876,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				// The run's own root view, stored under a key, is the root itself, as plain JS keeps the object.
 				if (isOwnRoot(value)) return value;
-				// A node the run made (see isMade) is the run's own object wherever the run reaches it: the view where it lives for
-				// the run (see madeLocation), so every key holding it reads the same object, with what was written to it (#1577).
+				// A member a node the run made took in of a value that stood for another object (a view of a node, the run's root
+				// view, kept as a member of an object or an array the run wrote) is that object, as plain JS keeps it: a spread or
+				// a literal is shallow (#1577).
+				const stood = childLocal && typeof prop === "string" ? memberStandsFor(prop, value) : undefined;
+				if (stood !== undefined) return stood;
+				// A node the run made (see isMade) is the run's own object wherever the run reaches it: one view of it, where it
+				// lives for the run (see madeView), so every key holding it reads the same object, with what was written to it.
 				const madeReal = madeMember(prop, value, childLocal);
-				if (madeReal !== undefined) {
-					const at = locationOf(nodeWrapperOf(madeReal));
-					return viewAt(at ?? concatLists(parts, [String(prop)]), madeReal, true, host);
-				}
+				if (madeReal !== undefined) return madeView(madeReal, concatLists(parts, [String(prop)]), host);
 				// A node of the instance, or a view of one, that an object of the run's own holds is a reference to the node, as
 				// the run stored it there (#1577, #1580): the run's view of the node at its own path, never one the run holds. A
 				// node the run made itself (a value it wrote at the root, taken in as a node) stays the run's own.
@@ -6417,6 +6559,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const entry = run.localReferences[index];
 				tracked = entry.live && entry.holder === holder && entry.prop === prop;
 			}
+			if (replacing) {
+				releaseMember(holder, prop);
+				// The run's own root view stored here reads back as the view (see noteRootMember); any other change drops that.
+				noteRootMember(holder, prop, undefined);
+				if (held !== null && (typeof held === "object" || typeof held === "function") && isOwnRoot(held)) {
+					const done = apply(real);
+					if (done) noteRootMember(holder, prop, held);
+					return done;
+				}
+			}
 			if (!replacing || (wrapper === null && !tracked && !fresh)) return apply(real);
 			// What a node stored here, or one the member held, moves: a node made fresh here holds nothing yet.
 			const places = wrapper !== null || tracked ? copyPlaces(currentPlaces()) : null;
@@ -6557,8 +6709,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// A member the run defined as data, or one the instance holds itself, stays a data write, below.
 			}
 			if (forked()) return apply(current());
-			// A node the run wrote is the run's own: the change is made on it, by its own checks.
-			if (local && real !== undefined) return localChange(op, prop, payload, apply);
+			// A node the run wrote is the run's own: the change is made on it, by its own checks. A run opened in this one that
+			// changes it through this view keeps the change in its own record instead (the node checks it and makes none, see
+			// runWrite below): a change made through the inner run's view stays in the inner run.
+			if (local && real !== undefined && delegatedRunSink === null) return localChange(op, prop, payload, apply);
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
 			// A value the run stores under a key of its own or of a node (#1567, #1577, #1580) that is one of the instance's
 			// nodes, or a view of one (this run's or a run's this one is opened in), is a reference to it, kept as one (see
@@ -7676,6 +7830,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		WeakMapMethods.set(RUN_VIEW_NODE_CHANGES, view, (op, prototype, sink) => (forked() ? false : nodeChange(op, prototype, sink)));
 		registerRunView(view, real);
 		WeakMapMethods.set(VIEW_RECORDERS, view, (op, prop, payload) => makeChange(op, prop, payload, true));
+		if (local && real !== undefined)
+			WeakMapMethods.set(viewMovers, view, (to) => {
+				const next = keyOf(to);
+				if (next === key) return;
+				const views = host ? run.hostViews : run.views;
+				const from = MapMethods.get(views, key);
+				if (from !== undefined && WeakMapMethods.get(from, real) === view) WeakMapMethods.delete(from, real);
+				parts = copyList(to, 0, to.length);
+				key = next;
+				let byReal = MapMethods.get(views, key);
+				if (byReal === undefined) {
+					byReal = new WeakMap();
+					MapMethods.set(views, key, byReal);
+				}
+				WeakMapMethods.set(byReal, real, view);
+			});
 		return view;
 	};
 
