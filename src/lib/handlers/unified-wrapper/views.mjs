@@ -195,6 +195,7 @@ let runtime_unwrapClassInstance,
 	standInNode,
 	readGateDecision,
 	answerNode,
+	ownObjectSite,
 	forgetAnswerNode,
 	accessorGetterOf,
 	isApiNode,
@@ -2137,7 +2138,14 @@ function selfView(node, reader, from = null, access = null) {
 			return hasInstance;
 		}
 		if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
-		if (isFixed(describeWithAccess(access, node, node, prop))) return value;
+		// Over a module's own Proxy, a member is described through the Proxy's traps, which plain JavaScript does not run for
+		// a read: the engine checks the answer against what the view stands over, so that is what tells it fixed (#1469).
+		const impl = inner?.____slothletInternal.impl;
+		const described =
+			impl !== null && (typeof impl === "object" || typeof impl === "function") && util.types.isProxy(layerUnderlying(impl))
+				? Reflect.getOwnPropertyDescriptor(WeakMapMethods.get(capturedViewShadows, node) ?? node, prop)
+				: describeWithAccess(access, node, node, prop);
+		if (isFixed(described)) return value;
 		return viewMember(prop, value);
 	};
 	// A view over a captured view stands over that view's shadow, which holds what the captured view has reported
@@ -2210,7 +2218,16 @@ function selfView(node, reader, from = null, access = null) {
 	// the run's start. Null for every other access, which keeps the view's own answer: for the host's code, whose change
 	// through `api` in a run reaches the instance (#1111), and for a dispatcher's view, which resolves to the node it
 	// answers for on each access.
-	const runServed = () => (inner === null || dispatch !== null || reader === HOST_READER ? null : runSelfAt(slothlet, servedParts()));
+	const runServed = () => {
+		if (inner === null || dispatch !== null || reader === HOST_READER || !anyRunOpen()) return null;
+		// A node standing for its own object reads that object, as plain JavaScript reads the object a reference holds (#1469):
+		// one made for what a getter answered, or below one, is answered by the run's `self` only where it reads that very
+		// node; a data member's node whose object the module has since replaced in its export answers for itself.
+		let standsFor;
+		if (inner.____slothletInternal.unindexed === true) standsFor = inner.____slothletInternal.proxy;
+		else if (ownObjectSite(inner) !== null) return null;
+		return runSelfAt(slothlet, servedParts(), standsFor);
+	};
 	// The api path the view stands at: the node's own, or for a stand-in kept from before its folder loaded, the wrapper
 	// it waits for and the chain read below it (`data.obj2` for `self.data.obj2` read in lazy mode before `data` loaded),
 	// so the access is answered at the member the stand-in stands for, not at the folder it waits on.
@@ -3882,6 +3899,12 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	};
 	// An array's `length` is its shape, not a member it holds: mirrored as it is, never refused.
 	const isMemberRead = (key, descriptor) => descriptor && "value" in descriptor && !(key === "length" && Arrays.isArray(child));
+	// Whether the child's value is a module's own Proxy, which answers every description and integrity question through its
+	// traps (#1469).
+	const proxyBacked = () => {
+		const impl = inner === null ? null : inner.____slothletInternal.impl;
+		return impl !== null && (typeof impl === "object" || typeof impl === "function") && util.types.isProxy(layerUnderlying(impl));
+	};
 	// The child's descriptor of a member as the child holds it, whoever is reading. The shadow holds what the node
 	// holds, never an answer that depends on the reader or on when it read (rules change); each read through the view
 	// is gated as it is made.
@@ -4081,7 +4104,10 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				try {
 					mirrorClosed();
 					if (prop === util.inspect.custom && !Reflect.isExtensible(shadow)) return Reflect.get(shadow, prop);
-					const descriptor = rawDescriptor(prop, access);
+					// The member is described first to tell whether it is fixed, which only the shadow's own description binds the view
+					// to. A module's own Proxy answers that description through its traps, so a member of one the shadow has not
+					// fixed is read without it: plain JavaScript runs one get trap for the read, and so does the view (#1469).
+					const descriptor = proxyBacked() && !Reflect.getOwnPropertyDescriptor(shadow, prop) ? undefined : rawDescriptor(prop, access);
 					if (descriptor && !descriptor.configurable && "value" in descriptor && !descriptor.writable) {
 						// Read through the child, so its own read rules run, then gated against the reader; what is handed out
 						// is what the shadow holds, as the engine requires.
@@ -4476,6 +4502,7 @@ export function ViewsLayer(Base) {
 					enforceRead = methods.rules.enforceRead;
 					readGateDecision = methods.read.gateDecision;
 					answerNode = methods.values.answerNode;
+					ownObjectSite = methods.values.ownObjectSite;
 					forgetAnswerNode = methods.values.forgetAnswerNode;
 					isApiNode = methods.is.apiNode;
 					madeOriginal = methods.membrane.madeOriginal;
