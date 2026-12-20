@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:33:31-08:00 (1797737611)
+ *	@Last modified time: 2026-12-20T02:14:21-08:00 (1797761661)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,12 +34,14 @@
  * record up to the await to what the same load records when it runs in the background (`loader.materialize`) with no
  * reader at all, and the record after the await to nothing. Eager and lazy; async and live; before and after the first load.
  *
- * A reader the rules allow runs the traps it always ran, in the same order: the record of its await, membership test,
- * `instanceof`, prototype and extensibility question is the one slothlet recorded for those routes before refused readers
- * were checked first.
+ * A reader the rules allow runs the traps it always ran, in the same order: its await of the loaded node runs the Proxy's
+ * `get` trap for `then` once and nothing else, as an `await` of the plain Proxy does, and the record of its membership
+ * test, `instanceof`, prototype and extensibility question is the one slothlet recorded for those routes before refused
+ * readers were checked first.
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
 import { calls, reset } from "../../../../api_tests/api_test_module_proxy_traps/lib/log.mjs";
 
@@ -71,19 +73,10 @@ const ROUTES = ["await", "read", "has", "descriptor", "keys", "json", "string", 
 const AWAITED = "awaited";
 
 /**
- * What the Proxy's traps record for a reader the rules allow, as slothlet recorded it before a refused reader was checked
- * first: for the `then` lookup of an await of the loaded node, and for each route after it.
+ * What the Proxy's traps record for a reader the rules allow: for the `then` lookup of an await of the loaded node, what an
+ * `await` of the plain Proxy records (its `get` trap, once; see the plain-JS row below), and for each route after it.
  */
-const ALLOWED_THEN = [
-	"getOwnPropertyDescriptor:then",
-	"isExtensible",
-	"has:then",
-	"getOwnPropertyDescriptor:then",
-	"isExtensible",
-	"getOwnPropertyDescriptor:then",
-	"isExtensible",
-	"getPrototypeOf"
-];
+const ALLOWED_THEN = ["get:then"];
 const ALLOWED_ROUTES = {
 	await: [],
 	has: ["has:box"],
@@ -120,6 +113,15 @@ async function loadAlone(config, base, rules) {
 	await api.slothlet.materialize.wait();
 	return [...calls];
 }
+
+describe("an await of the plain Proxy", () => {
+	it.each(TARGETS)("records what the allowed reader's await of the loaded node $name records", async ({ name, base }) => {
+		const { default: plain } = await import(pathToFileURL(resolve(base, name, `${name}.mjs`)).href);
+		reset();
+		await plain;
+		expect([...calls]).toEqual(ALLOWED_THEN);
+	});
+});
 
 describe("the record holds the traps the Proxy runs", () => {
 	it.each(TARGETS)("for a reader that may call the node $name", async ({ base }) => {

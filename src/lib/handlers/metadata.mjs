@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:44:56-08:00 (1797749096)
+ *	@Last modified time: 2026-12-20T02:14:18-08:00 (1797761658)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,6 +24,7 @@ import { ComponentBase } from "#factories/component-base";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import { verifyToken } from "#handlers/lifecycle-token";
 import { FORK, writeTarget } from "#helpers/flow-stores";
+import { util } from "#helpers/platform";
 import {
 	ArrayMethods,
 	Arrays,
@@ -469,10 +470,11 @@ export class Metadata extends ComponentBase {
 	#ownFacts(target) {
 		const wrapper = resolveWrapper(target);
 		const actualTarget = wrapper ?? target;
-		// Only a node holds an impl: a value that is none is never read for one, so a module's own Proxy runs no trap here.
+		// A Proxy that is no node is never read for an impl, so a module's own Proxy runs no trap here.
+		const holder = wrapper ?? (util.types.isProxy(target) ? null : target);
 		return (
 			WeakMapMethods.get(this.#secureMetadata, actualTarget) ||
-			(wrapper ? WeakMapMethods.get(this.#secureMetadata, wrapper.____slothletInternal?.impl) : undefined)
+			(holder ? WeakMapMethods.get(this.#secureMetadata, holder.____slothletInternal?.impl) : undefined)
 		);
 	}
 
@@ -527,8 +529,9 @@ export class Metadata extends ComponentBase {
 		if (!target || (typeof target !== "object" && typeof target !== "function")) return null;
 		const wrapper = resolveWrapper(target);
 		const actualTarget = wrapper ?? target;
-		// Only a node holds an impl: a value that is none is never read for one, so a module's own Proxy runs no trap here.
-		const impl = wrapper ? wrapper.____slothletInternal?.impl : undefined;
+		// A Proxy that is no node is never read for an impl, so a module's own Proxy runs no trap here.
+		const holder = wrapper ?? (util.types.isProxy(target) ? null : target);
+		const impl = holder ? holder.____slothletInternal?.impl : undefined;
 		return (
 			WeakMapMethods.get(this.#secureMetadata, actualTarget) ||
 			(impl && (typeof impl === "object" || typeof impl === "function") ? WeakMapMethods.get(this.#secureMetadata, impl) : undefined) ||
