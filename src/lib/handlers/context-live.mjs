@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:10:44-08:00 (1797804644)
+ *	@Last modified time: 2026-12-20T03:31:27-08:00 (1797766287)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,7 +36,9 @@ import {
 	RUN_COPY,
 	runCopyCounts,
 	stopReleaseWhenCollected,
+	BUILD_FLOW_MARK,
 	trackFlowStore,
+	WALK_FLOW_MARK,
 	watchRuns
 } from "#helpers/flow-stores";
 import { overridesNoted } from "#helpers/async-resource-context";
@@ -3542,6 +3544,45 @@ export class LiveContextManager {
 		const store = this.#markStoreOver(parent, parent);
 		store[key] = value;
 		return this.#runInMarkStore(store, fn, false);
+	}
+
+	/**
+	 * Run a build the host asked for — an `api.slothlet.api.add()` made outside every flow of the instance — in a flow
+	 * of its own (#1724): a store over the instance's own, with no call's identity, and the walk-flow mark the waiting
+	 * layer reads. Every call the build's own walk queues behind a load then collects into THAT build's window, never
+	 * into another build's, and a load the build starts apart runs in a flow that carries the same mark (see
+	 * `runLoadApart`, which carries the marks the asking flow holds), so the calls the load's module code queues
+	 * collect into the same window. A build asked from inside a flow of the instance (a module's, or the instance's own
+	 * resting one) runs as no module's code, as before (#597), and keeps no mark.
+	 * @param {string} instanceID - The instance.
+	 * @param {function(): *} fn - The build.
+	 * @returns {*} What the build settles with.
+	 * @internal
+	 */
+	runBuildFlow(instanceID, fn, host = false) {
+		// A build a module asked for runs as no module's code, as before (#597) — and so does one a host asked from
+		// inside a flow of the instance that is neither its own resting store nor another build's (a run's, a
+		// module's). A host-asked build from the plain api surface runs under the instance's own resting store, which
+		// is no flow of anyone's: it takes a flow of its own, so the calls its walk queues behind loads collect into
+		// its own window and never into another build's (#1724) — and so does one whose active flow is another
+		// BUILD's. Without this the live runtime, which wraps every api call in a store of its own, would never give
+		// a host-asked build a flow at all, and its walk's calls would collect into whatever window the instance's
+		// own stack holds last (#1724).
+		if (host !== true) return this.runUnattributed(instanceID, fn);
+		const currentID = this.currentInstanceID;
+		const base = MapMethods.get(this.instances, instanceID);
+		const active = currentID !== null && currentID !== undefined ? MapMethods.get(this.instances, currentID) : undefined;
+		if (active !== undefined && active !== base && active[BUILD_FLOW_MARK] !== true) return this.runUnattributed(instanceID, fn);
+		const parent = this.runParent(instanceID);
+		// The instance has no store (it is not loaded): there is no flow of it to run the build in.
+		if (parent === undefined) return fn();
+		SetMethods.add(this.#markKeys, WALK_FLOW_MARK);
+		const store = this.#markStoreOver(parent, parent);
+		// The build's walk windows, innermost last. The marks the build's flow carries reach a load it starts apart (see
+		// carryMarks, and runLoadApart above), so the load's module code collects into the same window.
+		store[WALK_FLOW_MARK] = [];
+		store[BUILD_FLOW_MARK] = true;
+		return this.#runInMarkStore(store, fn, true);
 	}
 
 	/**

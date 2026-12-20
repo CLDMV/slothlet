@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:10:44-08:00 (1797804644)
+ *	@Last modified time: 2026-12-20T03:31:28-08:00 (1797766288)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -582,16 +582,22 @@ function runtime_readAddOptions(slothlet, source, options) {
 /**
  * Run work that builds modules — an add or a reload — as no module's code (#597): what runs while modules are built
  * (their top level, and their exports' getters and Proxy traps as slothlet reads them) is the code being built, never
- * the code of a module that asked for the build. Outside any module's call it runs as it is.
+ * the code of a module that asked for the build. Outside any module's call it runs as it is. A build the host asked
+ * for — an add made outside every flow of the instance — runs in a flow of its own (#1724), whose walk windows the
+ * waiting layer keeps off every other build's; a reload keeps the plain no-module run it has always had.
  * @param {object} slothlet - The instance.
  * @param {function(): Promise<*>} build - The work.
  * @param {*} [folderPath] - The folder (or folders) being added, whose code is the instance's while it is built.
+ * @param {{flow?: boolean, host?: boolean}} [ask] - Whether the build is an add that runs in a flow of its own
+ *   (#1724), and whether the host asked for it (a module's add keeps the plain no-module run, #597).
  * @returns {Promise<*>} What it resolves to.
  * @private
  */
-function runtime_buildAsNoModule(slothlet, build, folderPath) {
+function runtime_buildAsNoModule(slothlet, build, folderPath, ask = {}) {
 	const contextManager = slothlet.contextManager;
 	const roots = filterList(Arrays.isArray(folderPath) ? folderPath : [folderPath], (root) => typeof root === "string" && root);
+	if (ask.flow === true && typeof contextManager?.runBuildFlow === "function")
+		return contextManager.runBuildFlow(slothlet.instanceID, build, ask.host === true);
 	return contextManager?.runUnattributed ? contextManager.runUnattributed(slothlet.instanceID, build, { slothlet, roots }) : build();
 }
 
@@ -1917,7 +1923,10 @@ export class ApiBuilder extends ComponentBase {
 							writer,
 							writerCeilings
 						});
-					const addResult = await runtime_buildAsNoModule(slothlet, build, resolvedFolder);
+					// The add runs in a build flow of its own (#1724): its walk windows stay off every other build's,
+					// and the loads it starts carry its mark (see runBuildFlow). A build the host asked for takes the
+					// flow even when another build's is active; a module's add keeps the plain no-module run (#597).
+					const addResult = await runtime_buildAsNoModule(slothlet, build, resolvedFolder, { flow: true, host: writer === null });
 					// Stackable lifecycle routines (#341): a runtime mount can introduce new contributors
 					// to an already-established routine chain — re-derive every chain's stacked callable
 					// and root cascade so they reflect the newly mounted module(s). Does not re-fire

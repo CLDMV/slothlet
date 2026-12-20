@@ -458,6 +458,8 @@
 		"DEBUG_VERSION_UNREGISTERED": "Version {version} unregistered from {logicalPath}",
 		"PERMISSION_DENIED": "Access denied: caller '{caller}' is not permitted to access '{target}'",
 		"HINT_PERMISSION_DENIED": "Check permission rules for this caller/target pair. Use api.slothlet.permissions.global.rules.path('{target}') to inspect active rules.",
+		"WALK_WINDOW_AMBIGUOUS": "A call made while {walks} adds were mounting could not be told which add's walk it belongs to, so every one of them refuses rather than one taking it for its own.",
+		"HINT_WALK_WINDOW_AMBIGUOUS": "Let one add settle before work whose calls cannot be told apart from its walk's, or run the call where no add is mounting.",
 		"PERMISSION_CAPABILITY_REFUSED": "Built-in capability '{capability}' ({route}) is refused to '{caller}' while the permission system is on: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "The host opens it for a caller with a rule whose target is 'capability:{capability}' and effect 'allow', naming '{caller}' or a pattern matching it.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "no rule opens it for this caller",

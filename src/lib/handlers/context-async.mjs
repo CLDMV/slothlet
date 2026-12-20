@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T11:56:14-08:00 (1797796574)
+ *	@Last modified time: 2026-12-20T03:31:27-08:00 (1797766287)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -49,6 +49,8 @@ import {
 	RUN_COPY,
 	runCopyCounts,
 	UNCOUNTED_RESOURCE,
+	BUILD_FLOW_MARK,
+	WALK_FLOW_MARK,
 	watchRuns,
 	whenIdle
 } from "#helpers/flow-stores";
@@ -3208,6 +3210,14 @@ export class AsyncContextManager {
 		// Create a new store with currentWrapper for this execution. The call record (#597) is set explicitly
 		// on every path: spreading the base store must never leave a nested call holding its parent's.
 		const executionStore = { ...baseStore };
+		// The build flow's walk-window stack reaches the code the flow runs under an entered call (#1724): the
+		// entered store re-bases on the instance's own — the flow's store is minimal, with no instance id of its
+		// own, so the spread above takes the base's — and the flow's windows would be invisible to the module's
+		// code and the framework's own reads inside it. The mark is the stack array itself, so the copy sees the
+		// windows the flow opens and closes as it does.
+		const activeWalkMark = activeStore === undefined || activeStore === null ? undefined : activeStore[WALK_FLOW_MARK];
+		if (activeWalkMark !== undefined)
+			Objects.defineProperty(executionStore, WALK_FLOW_MARK, { __proto__: null, value: activeWalkMark, configurable: true });
 		executionStore.record = this.#recordOf(baseStore);
 		// The call whose own code receives what this call returns, when that call was handed code (ID-D6).
 		let receiver = null;
@@ -3579,6 +3589,60 @@ export class AsyncContextManager {
 			callerCeiling: null,
 			record: null
 		};
+		return this.als.run(store, fn);
+	}
+
+	/**
+	 * Run a build the host asked for — an `api.slothlet.api.add()` made outside every flow of the instance — in a flow
+	 * of its own (#1724): a store that carries nothing but the walk-flow mark the waiting layer reads. Every call the
+	 * build's own walk queues behind a load then collects into THAT build's window, never into another build's, and a
+	 * load the build starts apart runs in a flow that carries the same mark (see `loadApart`), so the calls the load's
+	 * module code queues collect into the same window. The store holds no identity and no instance field of its own:
+	 * code running in it is told from the host's by its frames, exactly as a build outside every store is, and every
+	 * identity read answers from the instance's own store, as it does for a detached build. A build asked from inside
+	 * a flow of the instance (a module's) runs as no module's code, as before (#597), and keeps no mark.
+	 * @param {string} instanceID - The instance.
+	 * @param {function(): *} fn - The build.
+	 * @returns {*} What the build settles with.
+	 * @internal
+	 */
+	runBuildFlow(instanceID, fn, host = false) {
+		// A build a module asked for runs as no module's code, as before (#597) — and so does one a host asked from
+		// inside a flow that is not another build's (a run's, a module's, the instance's own resting one). A
+		// host-asked build whose active flow is another BUILD's runs in a flow of its own, so the calls its walk
+		// queues behind loads collect into its own window and never into that build's (#1724).
+		if (host !== true) return this.runUnattributed(instanceID, fn);
+		const active = this.activeStore();
+		if (active !== undefined && active[BUILD_FLOW_MARK] !== true) return this.runUnattributed(instanceID, fn);
+		if (!this.als) return fn();
+		// The build flow's own store: only the marks, and the trusted root a build outside every store reads as —
+		// a gated read made with no active caller falls back to the instance's base store for it (see the read
+		// gate), and this store stands in that fallback's place for the build's own flow.
+		const store = {};
+		Objects.defineProperty(store, WALK_FLOW_MARK, { __proto__: null, value: [], enumerable: true, configurable: true });
+		Objects.defineProperty(store, BUILD_FLOW_MARK, { __proto__: null, value: true, enumerable: true, configurable: true });
+		Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
+		return this.als.run(store, fn);
+	}
+
+	/**
+	 * Run a load apart in a flow that carries a mark an asking flow held (#1724): the asking build flow's walk-window
+	 * mark, so the calls the load's module code queues behind their loads collect into the asking build's window. The
+	 * load itself runs as a detached one does — no identity, no instance field of its own on the store it runs in, the
+	 * module whose files load its code reads as it reads a detached load — and nothing of the asking call rides with
+	 * it beyond the mark: only the walk-window lookup sees the store.
+	 * @param {object} asking - The store of the flow that asked for the load.
+	 * @param {function(): *} fn - The load.
+	 * @returns {*} What the load settles with.
+	 * @internal
+	 */
+	runInCarriedFlow(asking, fn) {
+		if (!this.als) return fn();
+		const store = {};
+		Objects.defineProperty(store, WALK_FLOW_MARK, { __proto__: null, value: asking[WALK_FLOW_MARK], enumerable: true, configurable: true });
+		// The trusted root a load outside every store reads as: a detached load's gated reads fall back to the
+		// instance's base store for it (see the read gate), and this store stands in that fallback's place.
+		Objects.defineProperty(store, trustedRootOwn.TRUSTED_ROOT, { __proto__: null, value: true, configurable: true });
 		return this.als.run(store, fn);
 	}
 

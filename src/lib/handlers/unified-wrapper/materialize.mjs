@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T13:46:15-08:00 (1797630375)
+ *	@Last modified time: 2026-12-20T03:31:27-08:00 (1797766287)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -58,6 +58,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
+import { WALK_FLOW_MARK } from "#helpers/flow-stores";
 import { anyRunOpen, domainOf, runsOpen, beforeChange } from "#helpers/run-snapshot";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -387,22 +388,34 @@ function checkpointLoaded(wrapper) {
 
 /**
  * Run a lazy node's load apart from every instance's flow (#726): what the load runs is the module's own code, as an
- * eager tree's build runs it before any call, so it never runs inside the call that asked for the load.
+ * eager tree's build runs it before any call, so it never runs inside the call that asked for the load. A load the
+ * build flow of an add asked for is part of that add's own work (#1724): it runs in a flow that carries the asking
+ * flow's walk-window mark, so the calls its module code queues behind their loads collect into the add's window, the
+ * way the calls the build's own walk queues do.
  * @param {object} slothlet - The instance.
  * @param {function(): Promise<*>} load - The load.
+ * @param {object} wrapper - The node being materialized.
  * @returns {Promise<*>} What it resolves to.
  * @private
  */
 function loadApart(slothlet, load, wrapper) {
 	const contextManager = slothlet?.contextManager;
+	// The flow that asked, when it is a build flow: its store carries the walk-window mark (see runBuildFlow). A build
+	// flow's load keeps the mark; every other load runs as detached as it did.
+	const asking =
+		typeof contextManager?.tryGetContext === "function" && typeof contextManager?.runInCarriedFlow === "function"
+			? contextManager.tryGetContext()
+			: undefined;
 	// The live runtime keeps, apart from every flow, the marks the asking flow carries (a load into a run's tree is that
 	// tree's build): it carries them with its flows, which a detached load would leave.
 	const apart = () =>
 		typeof contextManager?.runLoadApart === "function"
 			? contextManager.runLoadApart(load, slothlet?.instanceID, wrapper)
-			: typeof contextManager?.runDetached === "function"
-				? contextManager.runDetached(load, undefined, [])
-				: load();
+			: asking !== undefined && asking !== null && asking[WALK_FLOW_MARK] !== undefined
+				? contextManager.runInCarriedFlow(asking, load)
+				: typeof contextManager?.runDetached === "function"
+					? contextManager.runDetached(load, undefined, [])
+					: load();
 	// A node of a copy a run keeps across a reload loads as that copy did (see Slothlet#loadID), and a node of a tree a
 	// run owns loads into that tree's own handlers.
 	return typeof slothlet?.loadAsCaller === "function" ? slothlet.loadAsCaller(apart, wrapper) : apart();
