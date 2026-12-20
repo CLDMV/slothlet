@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:25:43-08:00 (1797733543)
+ *	@Last modified time: 2026-12-19T19:02:29-08:00 (1797735749)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -426,6 +426,48 @@ function noteRootWriter(api, prop, module, add) {
 	let writers = WeakMapMethods.get(ROOT_WRITERS, api);
 	if (writers === undefined) WeakMapMethods.set(ROOT_WRITERS, api, (writers = new Map()));
 	MapMethods.set(writers, prop, { __proto__: null, module, add });
+}
+
+/**
+ * Drop the record of who wrote the members of an api root a reload put a module's value back at (see
+ * {@link ROOT_WRITERS}): the value standing there is the module's again, so it is no runtime write for a later reload to
+ * keep either (see {@link ROOT_WRITES}).
+ * @param {object|Function} api - The api object the reload rebuilt.
+ * @param {Array<string|symbol>} keys - The members the reload put a module's value back at.
+ * @returns {Array<Array<*>>} `[key, module]` for each member whose writer record was dropped: the module that had
+ *   written it, or null for the host.
+ * @internal
+ */
+function forgetReplacedRootWriters(api, keys) {
+	const dropped = [];
+	const writers = WeakMapMethods.get(ROOT_WRITERS, api);
+	const writes = WeakMapMethods.get(ROOT_WRITES, api);
+	for (let index = 0; index < keys.length; index++) {
+		const key = keys[index];
+		if (writes !== undefined) SetMethods.delete(writes, key);
+		const record = writers === undefined ? undefined : MapMethods.get(writers, key);
+		if (record === undefined) continue;
+		MapMethods.delete(writers, key);
+		listPush(dropped, [key, record.module]);
+	}
+	return dropped;
+}
+
+/**
+ * Drop the records naming a removed module as the writer of a member of an api root (see {@link ROOT_WRITERS}): a delete
+ * then names whoever else wrote the value standing, or none, never a module no longer registered.
+ * @param {object|Function} api - The api object.
+ * @param {function(string): boolean} removed - Whether a recorded module id is the removed module's.
+ * @returns {void}
+ * @internal
+ */
+function forgetRootWritersOf(api, removed) {
+	const writers = WeakMapMethods.get(ROOT_WRITERS, api);
+	if (writers === undefined) return;
+	for (let index = 0, list = mapEntriesToArray(writers); index < list.length; index++) {
+		const module = list[index][1].module;
+		if (module !== null && removed(module)) MapMethods.delete(writers, list[index][0]);
+	}
 }
 
 /**
@@ -1196,16 +1238,19 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// Whether the change is announced (#1717), decided before it is made: a member's own descriptor before the change says
 	// which event it is. Nothing is announced for a framework or build write, or a definition that changes only a
 	// member's attributes (Object.seal, Object.freeze, enumerable: false), which places nothing; an assignment through
-	// an accessor member runs its setter and replaces nothing, as on a plain object. Looked up only when a subscriber
-	// would hear it.
-	const before = named && !own && heardRootChange(slothlet) ? Reflect.getOwnPropertyDescriptor(api, prop) : null;
+	// an accessor member runs its setter and replaces nothing, as on a plain object. The descriptor is read for every
+	// change code makes at a named member, whoever subscribes: whether the write changes anything decides the writer
+	// record too (see below). Reading a descriptor runs no getter.
+	const before = named && !own ? Reflect.getOwnPropertyDescriptor(api, prop) : null;
+	const heard = before !== null && heardRootChange(slothlet);
 	// A definition that creates the member is announced whatever it describes: a generic one ({ enumerable: true }) places
 	// the member holding undefined, as on a plain object.
-	// A node written over itself, by the host or by module code, changes nothing, as the same object written over itself
-	// on a plain object does: nothing is announced and nothing records a new writer.
+	// A value written over itself (the same node, or a primitive the same by Object.is), by the host or by module code,
+	// changes nothing, as on a plain object: nothing is announced and nothing records a new writer. An accessor member is
+	// never called for this.
 	const unchanged = op === "set" && before !== null && before !== undefined && "value" in before && sameHeld(before.value, stored);
 	const announce =
-		before !== null &&
+		heard &&
 		!unchanged &&
 		(op === "set"
 			? before === undefined || "value" in before
@@ -1808,7 +1853,9 @@ export function RootLayer(Base) {
 					noteRootFile,
 					proxy: rootProxy,
 					treeWrites,
-					keepTreeWrites
+					keepTreeWrites,
+					forgetReplacedRootWriters,
+					forgetRootWritersOf
 				});
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;

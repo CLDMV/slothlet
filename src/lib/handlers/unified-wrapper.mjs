@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:21:43-08:00 (1797711703)
+ *	@Last modified time: 2026-12-19T19:02:28-08:00 (1797735748)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1112,6 +1112,26 @@ function treeWrites(root, rootOnly) {
  */
 function keepTreeWrites(root, writes) {
 	return M.root.keepTreeWrites(root, writes);
+}
+
+/**
+ * Forwards to the Root layer's `forgetReplacedRootWriters`: this file hands it out (see {@link internals}) before the
+ * chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function forgetReplacedRootWriters(api, keys) {
+	return M.root.forgetReplacedRootWriters(api, keys);
+}
+
+/**
+ * Forwards to the Root layer's `forgetRootWritersOf`: this file hands it out (see {@link internals}) before the chain
+ * may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function forgetRootWritersOf(api, removed) {
+	return M.root.forgetRootWritersOf(api, removed);
 }
 
 /**
@@ -2277,6 +2297,8 @@ export function internals(consumer) {
 				settleStandInChanges,
 				treeWrites,
 				keepTreeWrites,
+				forgetReplacedRootWriters,
+				forgetRootWritersOf,
 				nodeVersion,
 				sameSnapshotMember,
 				builtinBehind,

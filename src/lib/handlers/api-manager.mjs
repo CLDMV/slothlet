@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:25:36-08:00 (1797733536)
+ *	@Last modified time: 2026-12-19T19:02:27-08:00 (1797735747)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -380,6 +380,14 @@ export class ApiManager extends ComponentBase {
 	 * @type {WeakSet<object>}
 	 */
 	#syncing = new WeakSet();
+
+	/**
+	 * The api root's members a path or module-id reload put a module's value back at, while it runs (see
+	 * {@link ApiManager#_restoreApiTree}), with the module whose value it put there, or null: the record of who wrote over
+	 * each is dropped once the reload ends.
+	 * @type {Map<string, string>|null}
+	 */
+	#reloadReplaced = null;
 
 	/**
 	 * The ids of the modules built under the current instance ID.
@@ -3781,6 +3789,9 @@ export class ApiManager extends ComponentBase {
 			if (operation.type === "add" && operation.options?.[MOUNTED_BY] === id) operation.options[MOUNTED_BY] = null;
 		}
 		if (recordHistory) this.#dropRuleHistory(moduleID);
+		// A member of the api root its code wrote is no longer named by it: a delete names whoever else wrote the value
+		// standing, or none (#1717).
+		unifiedWrapperOwn.forgetRootWritersOf(this.slothlet.api, (module) => splitText(String(module), MODULE_ID_SEPARATOR)[0] === id);
 	}
 
 	/**
@@ -6800,11 +6811,19 @@ export class ApiManager extends ComponentBase {
 			// the reload built for a run (#1136).
 			const target = this.slothlet.api;
 			const runtimeWrites = unifiedWrapperOwn.treeWrites(target);
-			// ModuleID-based reload: rebuild single cache and restore all paths
-			if (moduleID) await this._reloadByModuleID(moduleID);
-			// ApiPath-based reload: rebuild all contributing caches
-			else await this._reloadByApiPath(apiPath, options);
+			const replaced = new Map();
+			const outer = this.#reloadReplaced;
+			this.#reloadReplaced = replaced;
+			try {
+				// ModuleID-based reload: rebuild single cache and restore all paths
+				if (moduleID) await this._reloadByModuleID(moduleID);
+				// ApiPath-based reload: rebuild all contributing caches
+				else await this._reloadByApiPath(apiPath, options);
+			} finally {
+				this.#reloadReplaced = outer;
+			}
 			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
+			this.#forgetReplacedWriters(target, replaced);
 			return;
 		}
 
@@ -6813,6 +6832,28 @@ export class ApiManager extends ComponentBase {
 			expected: "{ moduleID } or { apiPath }",
 			received: params
 		});
+	}
+
+	/**
+	 * Drop what records a runtime write over the api root's members a reload put a module's value back at (#1717): the
+	 * record of who wrote over each, and the ownership entry the writing module took there, so a delete names the
+	 * module whose value stands, not one whose value the reload took away. The module whose value the reload put there
+	 * keeps its own entry.
+	 * @param {object|Function} api - The api object the reload rebuilt.
+	 * @param {Map<string, string>} replaced - The members the reload put a module's value back at, with that module.
+	 * @returns {void}
+	 * @private
+	 */
+	#forgetReplacedWriters(api, replaced) {
+		if (MapMethods.size(replaced) === 0) return;
+		const ownership = this.slothlet.handlers.ownership;
+		const dropped = unifiedWrapperOwn.forgetReplacedRootWriters(api, mapKeysToArray(replaced));
+		for (let index = 0; index < dropped.length; index++) {
+			const key = dropped[index][0];
+			const module = dropped[index][1];
+			if (module === null || module === MapMethods.get(replaced, key)) continue;
+			ownership?.removePath(key, module);
+		}
 	}
 
 	/**
@@ -8300,10 +8341,13 @@ export class ApiManager extends ComponentBase {
 						wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
 					}
 					this._restoreCustomProperties(existingAtKey, customProps);
+					if (this.#reloadReplaced !== null) MapMethods.set(this.#reloadReplaced, key, moduleID);
 					continue;
 				}
 
 				if (existingAtKey && resolveWrapper(existingAtKey) !== null) {
+					// The member holds this module's value from here on: a reload drops the record of who wrote over it.
+					if (this.#reloadReplaced !== null) MapMethods.set(this.#reloadReplaced, key, moduleID);
 					// Existing wrapper found - collect custom props before any modification
 					const customProps = this._collectCustomProperties(existingAtKey, freshValue);
 
