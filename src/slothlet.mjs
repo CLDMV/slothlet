@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:43:02-08:00 (1797752582)
+ *	@Last modified time: 2026-12-20T06:26:33-08:00 (1797776793)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4893,8 +4893,10 @@ class Slothlet {
 	 */
 	async #replayOperation(operation) {
 		if (operation.type === "add") {
-			// The replayed add decides at each member its module brings as the add did (see the api manager's replayBrought).
+			// The replayed add decides at each member its module brings as the add did (see the api manager's replayBrought),
+			// and stands over the paths that were empty when it ran (see the api manager's replayEmptyAt) (#1733).
 			this.handlers.apiManager.replayBrought = operation.brought ? { moduleID: operation.moduleID, members: operation.brought } : null;
+			this.handlers.apiManager.replayEmptyAt = operation.emptyAt ? setFrom(operation.emptyAt) : null;
 			try {
 				await this.handlers.apiManager.addApiComponent({
 					apiPath: operation.apiPath,
@@ -4910,6 +4912,7 @@ class Slothlet {
 				});
 			} finally {
 				this.handlers.apiManager.replayBrought = null;
+				this.handlers.apiManager.replayEmptyAt = null;
 			}
 		} else if (operation.type === "remove") {
 			// Route the replayed remove through the full removeApiComponent path so
