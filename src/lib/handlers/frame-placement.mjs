@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:09:50-08:00 (1797732590)
+ *	@Last modified time: 2026-12-19T19:02:02-08:00 (1797735722)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
+import { loadsInFlight } from "#helpers/loads-in-flight";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { fromQueryTag } from "#helpers/query-tag";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
@@ -5813,10 +5814,12 @@ function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers
  * @internal
  */
 function runtime_readAtLoadingTopLevel() {
+	// No file loads anywhere: nothing's top level runs, so skip the walk over the instances and their loaders.
+	if (loadsInFlight.count === 0) return false;
 	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
 		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
 		if (!slothlet || !runtime_instanceRuns(slothlet)) continue;
-		const loaders = typeof slothlet._loaders === "function" ? slothlet._loaders() : [slothlet.processors?.loader];
+		const loaders = slothlet._loaders();
 		for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
 			const loader = loaders[loaderIndex];
 			if (loader?.isLoading?.() !== true) continue;

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:20:45-08:00 (1797700845)
+ *	@Last modified time: 2026-12-19T19:02:01-08:00 (1797735721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
+import { loadsInFlight } from "#helpers/loads-in-flight";
 import { ownThen } from "#helpers/promise-context";
 import { ComponentBase } from "#factories/component-base";
 import { DEFAULT_API_DEPTH } from "#helpers/defaults";
@@ -615,9 +616,11 @@ export class Loader extends ComponentBase {
 			stamp: cacheBust ? String(cacheBust) : null
 		};
 		SetMethods.add(this.#loadingFiles, entry);
+		loadsInFlight.count++;
 		try {
 			return await this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
 		} finally {
+			loadsInFlight.count--;
 			SetMethods.delete(this.#loadingFiles, entry);
 		}
 	}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T18:15:54-08:00 (1797732954)
+ *	@Last modified time: 2026-12-19T19:02:01-08:00 (1797735721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -43,6 +43,39 @@ const FILE = path.join(MOUNT, "q", "w.mjs");
 const LOG = "__slothletTopLevelInRunLog";
 const HELD = "__slothletTopLevelInRunHeld";
 const HOST = "__slothletTopLevelInRunHost";
+const MOUNT2 = path.join(ROOT, "mnt2");
+const GMOUNT = path.join(ROOT, "gmnt");
+const GATE = "__slothletTopLevelInRunGate";
+const FIRE = "__slothletTopLevelInRunFire";
+const GLOG = "__slothletTopLevelInRunGateLog";
+
+// The top level queues a timer, an immediate and a tick, then awaits a gate the test opens once all three have fired:
+// each fires while the file is still loading.
+const GATED = [
+	`import { self } from "@cldmv/slothlet/runtime";`,
+	`const answer = (error) => (error?.code === "CONTEXT_NOT_ACTIVE_SELF" ? "refused" : (error?.code ?? String(error)));`,
+	`const probe = () => {`,
+	`\ttry {`,
+	`\t\treturn self.secret.get();`,
+	`\t} catch (error) {`,
+	`\t\treturn answer(error);`,
+	`\t}`,
+	`};`,
+	`const record = {};`,
+	`const fire = (kind) => {`,
+	`\trecord[kind] = probe();`,
+	`\tglobalThis.${FIRE}(kind);`,
+	`};`,
+	`setTimeout(() => fire("timer"), 0);`,
+	`setImmediate(() => fire("immediate"));`,
+	`process.nextTick(() => fire("tick"));`,
+	`await globalThis.${GATE};`,
+	`globalThis.${GLOG}.push(record);`,
+	`export function f() {`,
+	`\treturn true;`,
+	`}`,
+	``
+].join("\n");
 
 const VIASELF = [`export function run(fn) {`, `\treturn fn();`, `}`, ``].join("\n");
 
@@ -128,6 +161,10 @@ describe.each(rows)(
 			writeFileSync(path.join(BASE, "secret.mjs"), `export function get() {\n\treturn "S";\n}\n`);
 			writeFileSync(path.join(BASE, "viaself.mjs"), VIASELF);
 			writeFileSync(FILE, W);
+			mkdirSync(path.join(MOUNT2, "q"), { recursive: true });
+			writeFileSync(path.join(MOUNT2, "q", "w.mjs"), W);
+			mkdirSync(path.join(GMOUNT, "q"), { recursive: true });
+			writeFileSync(path.join(GMOUNT, "q", "t.mjs"), GATED);
 			globalThis[LOG] = [];
 		});
 
@@ -137,6 +174,9 @@ describe.each(rows)(
 			delete globalThis[HOST];
 			delete globalThis[HELD];
 			delete globalThis[LOG];
+			delete globalThis[GATE];
+			delete globalThis[FIRE];
+			delete globalThis[GLOG];
 			rmSync(ROOT, { recursive: true, force: true });
 		});
 
@@ -211,5 +251,107 @@ describe.each(rows)(
 			});
 			expectRefusedThenHeld(1);
 		});
+
+		for (const isolation of ["full", "partial"]) {
+			it(`is refused on a reload and a first load inside scope() with ${isolation} isolation, and the closure reads self after`, async () => {
+				await build();
+				await api.slothlet.context.scope({
+					context: { user: "u" },
+					isolation,
+					fn: async () => {
+						await api.slothlet.reload();
+						expect(await api.mnt.q.w.f()).toBe(true);
+					}
+				});
+				expectRefusedThenHeld(2);
+			});
+
+			it(`is refused on a first load made inside scope() with ${isolation} isolation`, async () => {
+				await build(false);
+				await api.slothlet.context.scope({
+					context: { user: "u" },
+					isolation,
+					fn: async () => {
+						expect(await api.mnt.q.w.f()).toBe(true);
+					}
+				});
+				expectRefusedThenHeld(1);
+			});
+		}
+
+		it("is refused on a reload by module id, and the closure reads self after it", async () => {
+			await build();
+			await api.slothlet.api.reload("mnt-mod");
+			expect(await api.mnt.q.w.f()).toBe(true);
+			expectRefusedThenHeld(2);
+		});
+
+		it("is refused on a reload by module id started inside run()", async () => {
+			await build();
+			await api.slothlet.context.run({ user: "u" }, async () => {
+				await api.slothlet.api.reload("mnt-mod");
+				expect(await api.mnt.q.w.f()).toBe(true);
+			});
+			expectRefusedThenHeld(2);
+		});
+
+		it("is refused when a new module is added, and on a reload of that module", async () => {
+			await build();
+			await api.slothlet.api.add("mnt2", MOUNT2, { id: "mnt2-mod" });
+			expect(await api.mnt2.q.w.f()).toBe(true);
+			expectRefusedThenHeld(2);
+			await api.slothlet.api.reload("mnt2-mod");
+			expect(await api.mnt2.q.w.f()).toBe(true);
+			expectRefusedThenHeld(3);
+		});
+
+		it("is refused on a module added inside run(), and on a reload of it inside run()", async () => {
+			await build();
+			await api.slothlet.context.run({ user: "u" }, async () => {
+				await api.slothlet.api.add("mnt2", MOUNT2, { id: "mnt2-mod" });
+				expect(await api.mnt2.q.w.f()).toBe(true);
+				await api.slothlet.api.reload("mnt2-mod");
+				expect(await api.mnt2.q.w.f()).toBe(true);
+				// The module belongs to the run: its closure answers inside it.
+				expect(globalThis[HELD]()).toEqual(HELD_ANSWER);
+			});
+			expect(globalThis[LOG].length).toBeGreaterThanOrEqual(3);
+			for (const record of globalThis[LOG]) {
+				if (callbackMayNotRun && record.callback === "not run") expect({ ...record, callback: "refused" }).toEqual(REFUSED);
+				else expect(record).toEqual(REFUSED);
+			}
+		});
+
+		for (const where of ["outside a run", "inside run()", "inside scope()"]) {
+			it(`refuses a timer, an immediate and a tick the top level queued that fire before the load ends, ${where}`, async () => {
+				await build(false);
+				globalThis[GLOG] = [];
+				const seen = new Set();
+				let fired;
+				const allFired = new Promise((resolve) => {
+					fired = resolve;
+				});
+				let release;
+				globalThis[GATE] = new Promise((resolve) => {
+					release = resolve;
+				});
+				globalThis[FIRE] = (kind) => {
+					seen.add(kind);
+					if (seen.size === 3) fired();
+				};
+				const load = async () => {
+					await api.slothlet.api.add("gmnt", GMOUNT, { id: "gmnt-mod" });
+					if (mode === "lazy") await api.gmnt.q.t.f();
+				};
+				let loading;
+				if (where === "inside run()") loading = api.slothlet.context.run({ user: "u" }, load);
+				else if (where === "inside scope()") loading = api.slothlet.context.scope({ context: { user: "u" }, fn: load });
+				else loading = load();
+				await allFired;
+				release();
+				await loading;
+				expect(globalThis[GLOG]).toEqual([{ timer: "refused", immediate: "refused", tick: "refused" }]);
+			});
+		}
 	}
 );
