@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:54:18-08:00 (1797746058)
+ *	@Last modified time: 2026-12-19T22:33:08-08:00 (1797748388)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,15 +30,19 @@
  *   module's) keeps its writer and the writer's ownership entry through a reload that rebuilds only another module's
  *   part of the member, a change made to the written node while that reload runs included, and two path reloads made at
  *   once each drop the record at their own member; a reload that puts its module's members into the node the write
- *   stored takes the write away;
+ *   stored, or into a node that node holds, takes the write away, as an add at the root that merges into it does, and
+ *   the ownership entry the write added goes with it;
+ * - a write made while a module-id reload and a full reload run at once, either started during the other, stands after
+ *   both, and the delete names its writer;
  * - a change made while a path or module-id reload runs, by the host or by module code, stands after the reload, and the
  *   delete names the writer of the later value: a write and a delete of the very member the reload rebuilds included;
  * - an assignment that only runs an accessor's setter keeps the accessor's writer.
  * Eager and lazy, async and live, permissions off and on. The answers each change gives match a plain object's.
  *
  * Fixtures: `api_tests/api_test_put_back` (`r/act.mjs` sets, keeps, puts back and deletes `self.w`), and
- * `api_tests/api_test_root_placement` (`base/`, also added as module `m2`, and `other/`). `base/seed.mjs` waits at its
- * top level on a gate the suite holds, so a reload of `base` is under way until the suite opens it.
+ * `api_tests/api_test_root_placement` (`base/`, also added as module `m2`, `other/`, and `nest/`, whose `seed/sub/a.mjs`
+ * places `seed.sub.a`). `base/seed.mjs` waits at its top level on a gate the suite holds, so a reload of `base` is under
+ * way until the suite opens it.
  *
  * @module tests/vitests/suites/root-placement/root-placement-writer-events
  */
@@ -49,6 +53,7 @@ import { resolveWrapper } from "#handlers/unified-wrapper";
 
 const PUT_BACK = path.resolve("api_tests/api_test_put_back");
 const FIXTURE = path.resolve("api_tests/api_test_root_placement");
+const NEST = path.join(FIXTURE, "nest");
 
 /** The gate `base/seed.mjs` waits on at its top level while it is set (see startReload). */
 const GATE = Symbol.for("slothlet.test.rootPlacementGate");
@@ -114,7 +119,7 @@ describe.each(MATRIX)(
 		 * @returns {Array<string>} Their ids.
 		 */
 		const history = (key) =>
-			resolveWrapper(api.act)
+			resolveWrapper(api.act ?? api.m2.act)
 				.____slothlet.handlers.ownership.getPathHistory(key)
 				.map((entry) => entry.moduleID);
 
@@ -147,8 +152,9 @@ describe.each(MATRIX)(
 
 		/**
 		 * Start a reload and hold it under way: `base/seed.mjs`, which the reload loads again, waits at its top level until
-		 * the gate opens, so the reload is in flight from the moment the file is reached until `release` is called.
-		 * @param {string} target - The path or module id reloaded.
+		 * the gate opens, so the reload is in flight from the moment the file is reached until `release` is called. A reload
+		 * that ends before it reaches the file fails the row.
+		 * @param {string|null} target - The path or module id reloaded, or null for a full reload.
 		 * @returns {Promise<{release: function(): Promise<void>}>} Opens the gate and waits for the reload to end.
 		 */
 		async function startReload(target) {
@@ -161,8 +167,15 @@ describe.each(MATRIX)(
 				delete globalThis[GATE];
 				open();
 			};
-			const done = api.slothlet.api.reload(target);
-			await entered;
+			const done = target === null ? api.slothlet.reload() : api.slothlet.api.reload(target);
+			const reached = await Promise.race([
+				entered.then(() => true),
+				done.then(
+					() => false,
+					() => false
+				)
+			]);
+			if (!reached) throw new Error(`the reload of ${target ?? "the whole api"} ended before it reached the gate in base/seed.mjs`);
 			return {
 				release: async () => {
 					openGate();
@@ -613,6 +626,64 @@ describe.each(MATRIX)(
 			});
 		});
 
+		describe.each(HEARD)("an add at the root of a module merged into a written member, with %s subscribed", (_name, heard) => {
+			it.each([
+				["the host", () => (api.seed = { w: 7 }), false],
+				["module code", () => api.m2.act.change("assign", "seed", { w: 9 }), true]
+			])("takes the write by %s away when the add puts its module's members into the node it wrote", async (_who, write, entry) => {
+				const events = await load(path.join(FIXTURE, "base"), heard);
+				await api.slothlet.api.add("", path.join(FIXTURE, "base"), { id: "m3" });
+				await addSecond();
+				const module = moduleOf(api.act);
+				write();
+				expect(history("seed")).toEqual(entry ? [module, "m3", "m2"] : [module, "m3"]);
+				await api.slothlet.api.add("", path.join(FIXTURE, "base"), { id: "m4" });
+				expect(api.seed.v).toBe(1);
+				expect(history("seed")).toEqual([module, "m3", "m4"]);
+				events.length = 0;
+				expect(delete api.seed).toBe(true);
+				expect("seed" in api).toBe(false);
+				expect(events).toEqual([]);
+			});
+		});
+
+		describe.each(HEARD)("a merge one level down into the node written at a root member, with %s subscribed", (_name, heard) => {
+			/**
+			 * Load `nest`, which places `seed.sub.a`, add it again at the root as module `m3`, merged into `seed`, and add `m2`.
+			 * @returns {Promise<Array<string>>} The record of the events subscribed.
+			 */
+			async function loadNested() {
+				const events = await load(NEST, heard);
+				await api.slothlet.api.add("", NEST, { id: "m3" });
+				await addSecond();
+				return events;
+			}
+
+			describe.each([
+				["a module-id reload of m3", () => api.slothlet.api.reload("m3"), []],
+				["an add at the root of the folder as m4", () => api.slothlet.api.add("", NEST, { id: "m4" }), ["m4"]]
+			])("by %s", (_how, merge, added) => {
+				it.each([
+					["the host", () => (api.seed = { sub: { q: 1 } }), false],
+					["module code", () => api.m2.act.change("assign", "seed", { sub: { q: 1 } }), true]
+				])("takes the write by %s and its entry away", async (_who, write, entry) => {
+					const events = await loadNested();
+					const placed = history("seed");
+					write();
+					expect(api.seed.sub.q).toBe(1);
+					expect(history("seed")).toEqual(entry ? [...placed, "m2"] : placed);
+					await merge();
+					expect(api.seed.sub.q).toBe(1);
+					expect(api.seed.sub.a()).toBe("a");
+					expect(history("seed")).toEqual([...placed, ...added]);
+					events.length = 0;
+					expect(delete api.seed).toBe(true);
+					expect("seed" in api).toBe(false);
+					expect(events).toEqual([]);
+				});
+			});
+		});
+
 		describe.each([
 			["a path reload of seed", "seed", false],
 			["a module-id reload of m3, merged into seed", "m3", true]
@@ -662,6 +733,52 @@ describe.each(MATRIX)(
 				});
 			});
 		});
+
+		describe.each(HEARD)(
+			"a write made while a module-id reload of m3 and a full reload run at once, with %s subscribed",
+			(_name, heard) => {
+				it.each([
+					["the host", "a full reload started while the module-id reload runs", () => (api.seed = { v: 5 }), "null", "m3", null],
+					[
+						"module code",
+						"a full reload started while the module-id reload runs",
+						() => api.m2.act.change("assign", "seed", { v: 5 }),
+						"m2",
+						"m3",
+						null
+					],
+					["the host", "a module-id reload started while the full reload runs", () => (api.seed = { v: 5 }), "null", null, "m3"],
+					[
+						"module code",
+						"a module-id reload started while the full reload runs",
+						() => api.m2.act.change("assign", "seed", { v: 5 }),
+						"m2",
+						null,
+						"m3"
+					]
+				])(
+					"a write by %s, %s, stands after both, and the delete names its writer",
+					async (_who, _nesting, write, writer, first, second) => {
+						await load(path.join(FIXTURE, "base"));
+						await api.slothlet.api.add("", path.join(FIXTURE, "base"), { id: "m3" });
+						await addSecond();
+						const module = moduleOf(api.act);
+						const reload = await startReload(first);
+						write();
+						const other = second === null ? api.slothlet.reload() : api.slothlet.api.reload(second);
+						await reload.release();
+						await other;
+						expect(api.seed.v).toBe(5);
+						if (writer === "null") expect(history("seed")).toEqual([module, "m3"]);
+						// The full reload gives the instance new lifecycle handlers: the record is subscribed to them.
+						const events = record(heard);
+						expect(delete api.seed).toBe(true);
+						expect("seed" in api).toBe(false);
+						expect(events).toEqual([`removed:seed:${writer}:runtime`]);
+					}
+				);
+			}
+		);
 
 		describe("two path reloads made at once", () => {
 			it("each puts its module's value back at its own member and drops the record of who wrote over it", async () => {
