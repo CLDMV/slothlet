@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:18:52-08:00 (1797722332)
+ *	@Last modified time: 2026-12-19T18:25:36-08:00 (1797733536)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -997,7 +997,7 @@ export class ApiManager extends ComponentBase {
 		// A write at the top of the api reaches the root's placement (see ApiManager#placeRootMember), which leaves the owner
 		// of what it creates to this write: the writing module, recorded below, or no one for host code.
 		const previous = this.#ownedWrite;
-		// A node put back at its own path is announced below, as a node put back anywhere is: the placement leaves it.
+		// A node put back at its own path at the top of the api is announced by the placement, once, as any write there is.
 		this.#ownedWrite = parts.length === 1 ? { key: finalKey, writer: callerWrapper, putBack: isOwnNode } : null;
 		let written;
 		try {
@@ -1013,6 +1013,9 @@ export class ApiManager extends ComponentBase {
 				wrapper: Objects.freeze({ ____impl: own.____slothletInternal.impl }),
 				____wrapperRef: own,
 				source: "hot-reload",
+				// At the top of the api the root's placement announces the put-back (see placeRootMember): the public
+				// re-emit of this change is left to it.
+				announced: parts.length === 1,
 				moduleID: callerModuleID || metadata?.baseModuleID || null,
 				filePath: metadata?.filePath,
 				exportPath: own.____slothletInternal.exportPath ?? null,
