@@ -1414,7 +1414,8 @@ function answerNode(wrapper, prop, raw) {
 		slothlet.____quietBuild = (slothlet.____quietBuild ?? 0) + 1;
 		slothlet.____unindexedBuild = (slothlet.____unindexedBuild ?? 0) + 1;
 		try {
-			node = wrapper.___createChildWrapper(prop, raw);
+			// A wrap-on-set subtree stays lazy below the answer as below any other member (#329).
+			node = wrapper.___createChildWrapper(prop, raw, null, wrapper.____slothletInternal.deferChildAdopt);
 		} finally {
 			slothlet.____quietBuild -= 1;
 			slothlet.____unindexedBuild -= 1;
@@ -1538,40 +1539,35 @@ const NO_ANSWER_RECORDS = new Map();
  * below them and for what their own getters last answered: the nodes no file index holds (see answerNode), for a run's
  * checkpoint of the node's file to save with the nodes the file's build made.
  * @param {object} wrapper - The node's wrapper.
- * @returns {object[]} Their wrappers.
+ * @param {Set<object>} [found=new Set()] - The nodes found so far, added to: each is listed once, however many of the nodes
+ *   asked about lead to it.
+ * @returns {Set<object>} Their wrappers.
  * @private
  */
-function answerNodesBelow(wrapper) {
-	const found = [];
-	collectAnswerNodes(wrapper, found);
-	return found;
-}
-
-/**
- * Add the nodes {@link answerNodesBelow} gives for one node to a list, each once.
- * @param {object} wrapper - The node's wrapper.
- * @param {object[]} found - The list.
- * @returns {void}
- * @private
- */
-function collectAnswerNodes(wrapper, found) {
-	const records = WeakMapMethods.get(ANSWER_RECORDS, wrapper);
-	if (records !== undefined) {
-		for (let index = 0, entries = mapEntriesToArray(records); index < entries.length; index++) {
-			const node = entries[index][1].node;
-			if (ArrayMethods.includes(found, node)) continue;
-			listPush(found, node);
-			collectAnswerNodes(node, found);
+function answerNodesBelow(wrapper, found = new Set()) {
+	// Walked with a list of the nodes still to visit, so a long chain of answers runs in a loop, not a call per node.
+	const pending = [wrapper];
+	while (pending.length !== 0) {
+		const current = ArrayMethods.pop(pending);
+		const records = WeakMapMethods.get(ANSWER_RECORDS, current);
+		if (records !== undefined) {
+			for (let index = 0, entries = mapEntriesToArray(records); index < entries.length; index++) {
+				const node = entries[index][1].node;
+				if (SetMethods.has(found, node)) continue;
+				SetMethods.add(found, node);
+				listPush(pending, node);
+			}
+		}
+		if (current.____slothletInternal.unindexed !== true) continue;
+		for (let index = 0, keys = Reflect.ownKeys(current); index < keys.length; index++) {
+			const described = Reflect.getOwnPropertyDescriptor(current, keys[index]);
+			const child = described !== undefined && "value" in described ? resolveWrapper(described.value) : null;
+			if (child === null || child.____slothletInternal.unindexed !== true || SetMethods.has(found, child)) continue;
+			SetMethods.add(found, child);
+			listPush(pending, child);
 		}
 	}
-	if (wrapper.____slothletInternal.unindexed !== true) return;
-	for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
-		const described = Reflect.getOwnPropertyDescriptor(wrapper, keys[index]);
-		const child = described !== undefined && "value" in described ? resolveWrapper(described.value) : null;
-		if (child === null || child.____slothletInternal.unindexed !== true || ArrayMethods.includes(found, child)) continue;
-		listPush(found, child);
-		collectAnswerNodes(child, found);
-	}
+	return found;
 }
 
 /**

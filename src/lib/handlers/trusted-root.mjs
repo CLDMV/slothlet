@@ -141,8 +141,28 @@ const IMPL_REFS = new WeakSet();
  */
 function implWrapperOf(impl) {
 	const entry = WeakMapMethods.get(implWrappers, impl);
-	return entry !== undefined && WeakSetMethods.has(IMPL_REFS, entry) ? WeakRefMethods.deref(entry) : entry;
+	if (entry === undefined || !WeakSetMethods.has(IMPL_REFS, entry)) return entry;
+	const wrapper = WeakRefMethods.deref(entry);
+	// A node standing for what a getter answered is not taken out as its instance shuts down (see recordImplWrapper): it has
+	// no standing after it.
+	return wrapper !== undefined && WeakSetMethods.has(ANSWER_REFS, entry) && WeakSetMethods.has(RELEASED, wrapper.____slothlet)
+		? undefined
+		: wrapper;
 }
+
+/**
+ * The references {@link implWrappers} holds for a node standing for what a getter answered (see {@link recordImplWrapper}).
+ * @type {WeakSet<object>}
+ * @private
+ */
+const ANSWER_REFS = new WeakSet();
+
+/**
+ * The instances whose leaf functions {@link releaseImplWrappers} took out as they shut down.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const RELEASED = new WeakSet();
 
 /**
  * Whether a leaf function has a wrapper recorded (see {@link implWrappers}).
@@ -175,6 +195,18 @@ function recordImplWrapper(impl, wrapper) {
 		WeakMapMethods.set(implWrappers, impl, wrapper);
 		return;
 	}
+	// A node standing for what a getter answered (#1469) records a function once, while no live node stands for it: a getter
+	// answering the same function again answers the node made for it, and the function's own node (its export's) stays the
+	// one recorded. Its instance does not list it (see implKeysOf): a getter answering a new function on each read would
+	// otherwise hold every one of them for the instance's whole life.
+	if (wrapper.____slothletInternal?.unindexed === true) {
+		if (implWrapperOf(impl) !== undefined) return;
+		const ref = new WeakRef(wrapper);
+		WeakSetMethods.add(IMPL_REFS, ref);
+		WeakSetMethods.add(ANSWER_REFS, ref);
+		WeakMapMethods.set(implWrappers, impl, ref);
+		return;
+	}
 	const ref = new WeakRef(wrapper);
 	WeakSetMethods.add(IMPL_REFS, ref);
 	WeakMapMethods.set(implWrappers, impl, ref);
@@ -197,6 +229,7 @@ function recordImplWrapper(impl, wrapper) {
  * @internal
  */
 function releaseImplWrappers(slothlet) {
+	WeakSetMethods.add(RELEASED, slothlet);
 	const keys = WeakMapMethods.get(implKeysOf, slothlet);
 	if (keys === undefined) return;
 	WeakMapMethods.delete(implKeysOf, slothlet);

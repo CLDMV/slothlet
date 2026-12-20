@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:52:01-08:00 (1797738721)
+ *	@Last modified time: 2026-12-19T23:06:40-08:00 (1797750400)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3771,6 +3771,14 @@ export function MaterializeLayer(Base) {
 				// element its cached child fronts is still the one at that index (#602).
 				nestedWrapper.____slothletInternal.sourceValue = value;
 				nestedWrapper.____slothletInternal.instanceSource = false;
+				// A node standing for what a getter answered, and every node below one, belongs to the tree of the node it was
+				// made below, whenever it is made: a read made through a run's tree answers it as that tree's own node, never
+				// forwarding to the reader's tree at its path, which runs the getter again and makes it again. One made below a
+				// node a reload re-pointed was reached through that node answering as itself, and answers as itself too.
+				if (nestedWrapper.____slothletInternal.unindexed === true && this.____slothletInternal.repointed !== true) {
+					nestedWrapper.____slothletInternal.epoch = this.____slothletInternal.epoch;
+					nestedWrapper.____slothletInternal.lazyTally = this.____slothletInternal.lazyTally;
+				}
 				// A node standing for what a run held before the instance replaced it holds what that was, and so does every node below it.
 				if (this.____slothletInternal.heldNode === true) {
 					nestedWrapper.____slothletInternal.heldNode = true;
