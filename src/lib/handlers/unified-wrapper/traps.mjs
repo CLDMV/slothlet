@@ -559,12 +559,110 @@ function proxyMemberRefused(wrapper, targetPath, member, callerOverride, kept) {
 const SNAPSHOT_OMITTED = Symbol("slothlet.snapshotOmitted");
 
 /**
+ * The `valueOf` of each primitive `JSON.stringify` writes a box of as the primitive it holds: a `Number`, `String`,
+ * `Boolean` or `BigInt` object. A boxed `Symbol` is written as an object, as any other is.
+ * @type {Function[]}
+ * @private
+ */
+const JSON_BOX_VALUE_OF = [
+	PrototypeFunctions.Number.valueOf,
+	PrototypeFunctions.String.valueOf,
+	PrototypeFunctions.Boolean.valueOf,
+	PrototypeFunctions.BigInt?.valueOf
+];
+
+/**
+ * Whether `JSON.stringify` writes an object as the primitive it boxes.
+ * @param {object} value - An object.
+ * @returns {boolean} True for a boxed number, string, boolean or BigInt.
+ * @private
+ */
+function isJsonBox(value) {
+	for (let index = 0; index < JSON_BOX_VALUE_OF.length; index++) {
+		const valueOf = JSON_BOX_VALUE_OF[index];
+		if (typeof valueOf !== "function") continue;
+		try {
+			FunctionMethods.call(valueOf, value);
+			return true;
+		} catch {
+			// Not this kind of box.
+		}
+	}
+	return false;
+}
+
+/**
+ * Whether an object is a boxed BigInt, which `JSON.stringify` refuses to write as it refuses the BigInt.
+ * @param {object} value - An object.
+ * @returns {boolean} True for one.
+ * @private
+ */
+function isBigIntBox(value) {
+	const valueOf = PrototypeFunctions.BigInt?.valueOf;
+	if (typeof valueOf !== "function") return false;
+	try {
+		FunctionMethods.call(valueOf, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The objects {@link plainSnapshot} made: slothlet's own copies, which the redaction that follows changes in place, so a
+ * cycle the snapshot holds stays the same object for `JSON.stringify` to find.
+ * @type {WeakSet<object>}
+ * @private
+ */
+const SNAPSHOT_COPIES = new WeakSet();
+
+/**
+ * The getters {@link plainSnapshot} puts on a copy for each member after the first one `JSON.stringify` refuses to write.
+ * @type {WeakSet<Function>}
+ * @private
+ */
+const SNAPSHOT_GETTERS = new WeakSet();
+
+/**
+ * Put a getter on a snapshot copy that reads a member when `JSON.stringify` first reads it, and answers that value after.
+ * @param {object} copy - The copy.
+ * @param {string} key - The member's key.
+ * @param {function(): *} read - Reads the member.
+ * @param {function(): *} [during] - What a read made while `read` runs answers: the value beneath, for a redaction that
+ *   reads the member again through the copy it decides on.
+ * @returns {void}
+ * @private
+ */
+function snapshotGetter(copy, key, read, during) {
+	let state = 0;
+	let value;
+	const get = () => {
+		if (state === 1) return during?.();
+		if (state === 0) {
+			state = 1;
+			value = read();
+			state = 2;
+		}
+		return value;
+	};
+	WeakSetMethods.add(SNAPSHOT_GETTERS, get);
+	Objects.defineProperty(copy, key, { __proto__: null, get, enumerable: true, configurable: true });
+}
+
+/**
  * Read what a module's own Proxy holds into plain data, each member read once, in the order `JSON.stringify` reads it:
- * a value's `toJSON` first (called when it is a function), then an array's `length` and its elements, or an object's
- * enumerable keys and each member. The redaction and the serialization that follow read the plain data, never the Proxy
- * again: `JSON.stringify` of the snapshot writes the values the redaction decided on, and a Proxy that answers another
- * value on each read is read as many times as plain JS reads it. A module's own Proxy held beneath the node that the
- * reader may not call is left out before anything of it is read (see {@link proxyMemberRefused}).
+ * a value's `toJSON` first (called when it is a function, on a function as on an object), then an array's `length` and
+ * its elements, or an object's enumerable keys and each member. What a `toJSON` answers is written as `JSON.stringify`
+ * writes it: a primitive or a boxed primitive as it is, any other object by its own members, its own `toJSON` not called
+ * again. The redaction and the serialization that follow read the plain data, never the Proxy again: `JSON.stringify` of
+ * the snapshot writes the values the redaction decided on, and a Proxy that answers another value on each read is read
+ * as many times as plain JS reads it. A module's own Proxy held beneath the node that the reader may not call is left out
+ * before anything of it is read (see {@link proxyMemberRefused}).
+ *
+ * A cycle and a BigInt are what `JSON.stringify` refuses to write, unless a replacer it was given changes them. The
+ * snapshot holds them as they are and reads nothing more ahead of `JSON.stringify`: every member after the first of them
+ * is read when `JSON.stringify` reads it (see {@link snapshotGetter}), so it throws at the same read plain JS throws at,
+ * and with a replacer that changes the value it goes on reading as plain JS does.
  * @param {object} value - The Proxy (or the composition layer over it) the node holds.
  * @param {string} basePath - The node's api path.
  * @param {function(string, *): boolean} refused - Whether a member at a path is a module's own Proxy the reader may not call.
@@ -572,39 +670,58 @@ const SNAPSHOT_OMITTED = Symbol("slothlet.snapshotOmitted");
  * @private
  */
 function plainSnapshot(value, basePath, refused) {
+	// The objects being read, outermost first, each with its copy: an object met again among them is a cycle.
 	const building = new Map();
+	// Every object read so far with its copy, consulted once members are read as `JSON.stringify` reads them, when the
+	// objects around a member are no longer being read.
+	const made = new Map();
+	let deferred = false;
 	const members = (holder, path) => {
-		if (MapMethods.has(building, holder)) return MapMethods.get(building, holder);
-		if (Arrays.isArray(holder)) {
-			const copy = [];
-			MapMethods.set(building, holder, copy);
-			const length = holder.length;
-			for (let index = 0; index < length; index++) {
-				const element = snap(holder[index], String(index), `${path}.${index}`);
-				listPush(copy, element === SNAPSHOT_OMITTED ? undefined : element);
+		// The composition layer over the Proxy is the Proxy: a trap answering its receiver answers the object being read.
+		const identity = isCompositionLayer(holder) ? layerUnderlying(holder) : holder;
+		if (MapMethods.has(building, identity)) {
+			deferred = true;
+			return MapMethods.get(building, identity);
+		}
+		if (deferred && MapMethods.has(made, identity)) return MapMethods.get(made, identity);
+		const array = Arrays.isArray(holder);
+		const copy = array ? [] : {};
+		WeakSetMethods.add(SNAPSHOT_COPIES, copy);
+		MapMethods.set(building, identity, copy);
+		MapMethods.set(made, identity, copy);
+		const keys = array ? null : Objects.keys(holder);
+		const length = array ? holder.length : keys.length;
+		for (let index = 0; index < length; index++) {
+			const key = array ? String(index) : keys[index];
+			const read = () => {
+				const member = snap(holder[key], key, `${path}.${key}`);
+				return member === SNAPSHOT_OMITTED ? undefined : member;
+			};
+			if (deferred) snapshotGetter(copy, key, read);
+			else if (array) listPush(copy, read());
+			else {
+				const member = snap(holder[key], key, `${path}.${key}`);
+				if (member !== SNAPSHOT_OMITTED) copy[key] = member;
 			}
-			MapMethods.delete(building, holder);
-			return copy;
 		}
-		const copy = {};
-		MapMethods.set(building, holder, copy);
-		for (let ofIndex = 0, ofList = Objects.keys(holder); ofIndex < ofList.length; ofIndex++) {
-			const key = ofList[ofIndex];
-			const member = snap(holder[key], key, `${path}.${key}`);
-			if (member !== SNAPSHOT_OMITTED) copy[key] = member;
-		}
-		MapMethods.delete(building, holder);
+		MapMethods.delete(building, identity);
 		return copy;
 	};
 	const snap = (member, key, path) => {
 		if (member !== null && (typeof member === "object" || typeof member === "function") && refused(path, member)) return SNAPSHOT_OMITTED;
-		if ((member !== null && typeof member === "object") || typeof member === "bigint") {
+		let called = false;
+		if (member !== null && (typeof member === "object" || typeof member === "function" || typeof member === "bigint")) {
 			const toJSON = member.toJSON;
-			if (typeof toJSON === "function") member = FunctionMethods.call(toJSON, member, key);
+			if (typeof toJSON === "function") {
+				member = FunctionMethods.call(toJSON, member, key);
+				called = true;
+			}
 		}
+		if (typeof member === "bigint" || (member !== null && typeof member === "object" && isBigIntBox(member))) deferred = true;
 		if (member === null || typeof member !== "object") return typeof member === "function" ? undefined : member;
 		// A boxed primitive is written as the primitive it holds, which `JSON.stringify` of the snapshot reads as it would.
-		if (isTerminalData(member)) return member;
+		// Any other object a `toJSON` answered is written by its members, as `JSON.stringify` writes it.
+		if (called ? isJsonBox(member) : isTerminalData(member)) return member;
 		return members(member, path);
 	};
 	return members(value, basePath);
@@ -639,39 +756,56 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 	if (!data || typeof data !== "object" || Arrays.isArray(data) || WeakSetMethods.has(seen, data)) return data;
 	WeakSetMethods.add(seen, data);
 	let copy = null;
-	// The copy keeps the object's prototype, so a `toJSON` it inherits still serializes it.
-	const own = () => (copy ??= Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
-	for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
-		const key = ofList[ofIndex];
-		const value = data[key];
+	// The copy keeps the object's prototype, so a `toJSON` it inherits still serializes it. A copy the snapshot of a
+	// module's own Proxy made is slothlet's own, and is changed in place.
+	const own = () =>
+		(copy ??= WeakSetMethods.has(SNAPSHOT_COPIES, data) ? data : Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
+	// What the reader is handed of a member: SNAPSHOT_OMITTED for one left out.
+	const decide = (key, value) => {
 		const targetPath = `${basePath}.${key}`;
 		// A terminal value or an array the reader may not read is left out: the walk of the snapshot reads what it
 		// holds, and reading an array the walk kept live is a read of the node the reader may not make, which would
 		// refuse mid-walk where a member the reader may not read is left out instead. An object member is walked: a
 		// rule beneath it may still let part of it through.
 		if ((isTerminalData(value) || Arrays.isArray(value)) && !readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) {
-			delete own()[key];
-		} else if (proxyMemberRefused(wrapper, targetPath, value, callerOverride, kept)) {
-			// A module's own Proxy the reader may not call is left out before anything of it is read: reading it runs its
-			// traps as that module (#632).
-			delete own()[key];
-		} else if (value !== null && typeof value === "object" && readsNothingBeneath(wrapper, targetPath, callerOverride, kept, null, value)) {
-			// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
-			delete own()[key];
-		} else if (Arrays.isArray(value)) {
-			const read = readNodeMember(node, key);
-			if (read.withheld) delete own()[key];
-			else own()[key] = read.value;
-		} else if (serializesItself(value)) {
-			own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
-		} else {
-			const read = readNodeMember(node, key);
-			if (read.withheld) delete own()[key];
-			else {
-				const redacted = redactSerialized(wrapper, value, targetPath, read.value, seen, callerOverride, kept);
-				if (redacted !== value) own()[key] = redacted;
-			}
+			return SNAPSHOT_OMITTED;
 		}
+		// A module's own Proxy the reader may not call is left out before anything of it is read: reading it runs its
+		// traps as that module (#632).
+		if (proxyMemberRefused(wrapper, targetPath, value, callerOverride, kept)) return SNAPSHOT_OMITTED;
+		// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
+		if (value !== null && typeof value === "object" && readsNothingBeneath(wrapper, targetPath, callerOverride, kept, null, value)) {
+			return SNAPSHOT_OMITTED;
+		}
+		if (Arrays.isArray(value)) {
+			const read = readNodeMember(node, key);
+			return read.withheld ? SNAPSHOT_OMITTED : read.value;
+		}
+		if (serializesItself(value)) return wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
+		const read = readNodeMember(node, key);
+		if (read.withheld) return SNAPSHOT_OMITTED;
+		return redactSerialized(wrapper, value, targetPath, read.value, seen, callerOverride, kept);
+	};
+	for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
+		const key = ofList[ofIndex];
+		// A member the snapshot reads when `JSON.stringify` reads it (see plainSnapshot) is decided when it is read.
+		const getter = WeakSetMethods.has(SNAPSHOT_COPIES, data) ? Objects.getOwnPropertyDescriptor(data, key)?.get : undefined;
+		if (getter !== undefined && WeakSetMethods.has(SNAPSHOT_GETTERS, getter)) {
+			snapshotGetter(
+				data,
+				key,
+				() => {
+					const decided = decide(key, getter());
+					return decided === SNAPSHOT_OMITTED ? undefined : decided;
+				},
+				getter
+			);
+			continue;
+		}
+		const value = data[key];
+		const decided = decide(key, value);
+		if (decided === SNAPSHOT_OMITTED) delete own()[key];
+		else if (decided !== value) own()[key] = decided;
 	}
 	WeakSetMethods.delete(seen, data);
 	return copy ?? data;
