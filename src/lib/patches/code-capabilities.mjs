@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:46:58-08:00 (1797752818)
+ *	@Last modified time: 2026-12-20T02:14:53-08:00 (1797761693)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,7 +16,8 @@
 /**
  * @fileoverview The built-in capability entry points: the function constructors by every route, the `vm` compile
  * functions, `Module.prototype._compile`, `process.binding`, `module.register`/`registerHooks`, and the heap snapshots,
- * `queryObjects()` and `setFlagsFromString()` of `node:v8`, wrapped while any instance holds the patch. Its body is in `helpers/capability-context`.
+ * `queryObjects()` and `setFlagsFromString()` of `node:v8`, wrapped while any instance holds the
+ * patch. Its body is in `helpers/capability-context`.
  * @module @cldmv/slothlet/patches/code-capabilities
  * @internal
  *
