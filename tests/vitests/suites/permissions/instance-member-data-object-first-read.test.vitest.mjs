@@ -7,23 +7,23 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T13:17:55-08:00 (1797715075)
+ *	@Last modified time: 2026-12-19T16:04:59-08:00 (1797725099)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview A data object member (`box`) of a class instance a folder is built from, read first on a fresh api, answers as the eager
- * api answers it, and where it answers, as the plain-JS twin answers it.
+ * @fileoverview A data object member (`box`) of a class instance a folder is built from, taken first on a fresh api by
+ * each route that hands a member out, answers what the rules promise.
  *
  * @description
- * The rows are defined in `tests/vitests/setup/instance-member-first-read.mjs`: both layouts (the self-named instance
- * and the module's own Proxy over one), every rule shape the instance member rows run, outside a run and in a partial
- * and a full run the host or the module opens; eager and lazy, async and live.
+ * The node is the self-named instance (`ns/ns.mjs`). The rows are defined in `tests/vitests/setup/instance-member-first-read.mjs`: every
+ * rule shape there, outside a run, in a partial and a full run the host or the module opens, and in a full run the
+ * module opens inside one the host opens; the read, the description and the listings; eager and lazy, async and live.
  * @module tests/vitests/suites/permissions/instance-member-data-object-first-read
  */
 
 import { firstReadRows } from "../../setup/instance-member-first-read.mjs";
 
-firstReadRows("box");
+firstReadRows("box", "ns");
