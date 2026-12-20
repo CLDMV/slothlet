@@ -1534,6 +1534,47 @@ function isAnswerDataMemberAt(slothlet, segments) {
 const NO_ANSWER_RECORDS = new Map();
 
 /**
+ * The nodes standing for what the getters of a node last answered (see {@link noteAnswerNode}), with every node made
+ * below them and for what their own getters last answered: the nodes no file index holds (see answerNode), for a run's
+ * checkpoint of the node's file to save with the nodes the file's build made.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {object[]} Their wrappers.
+ * @private
+ */
+function answerNodesBelow(wrapper) {
+	const found = [];
+	collectAnswerNodes(wrapper, found);
+	return found;
+}
+
+/**
+ * Add the nodes {@link answerNodesBelow} gives for one node to a list, each once.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {object[]} found - The list.
+ * @returns {void}
+ * @private
+ */
+function collectAnswerNodes(wrapper, found) {
+	const records = WeakMapMethods.get(ANSWER_RECORDS, wrapper);
+	if (records !== undefined) {
+		for (let index = 0, entries = mapEntriesToArray(records); index < entries.length; index++) {
+			const node = entries[index][1].node;
+			if (ArrayMethods.includes(found, node)) continue;
+			listPush(found, node);
+			collectAnswerNodes(node, found);
+		}
+	}
+	if (wrapper.____slothletInternal.unindexed !== true) return;
+	for (let index = 0, keys = Reflect.ownKeys(wrapper); index < keys.length; index++) {
+		const described = Reflect.getOwnPropertyDescriptor(wrapper, keys[index]);
+		const child = described !== undefined && "value" in described ? resolveWrapper(described.value) : null;
+		if (child === null || child.____slothletInternal.unindexed !== true || ArrayMethods.includes(found, child)) continue;
+		listPush(found, child);
+		collectAnswerNodes(child, found);
+	}
+}
+
+/**
  * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
  * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
@@ -3974,6 +4015,7 @@ export function ValuesLayer(Base) {
 					answerNode,
 					noteAnswerNode,
 					forgetAnswerNode,
+					answerNodesBelow,
 					accessorGetterOf,
 					ASSIGNED_DATA,
 					valueHoldsName,
