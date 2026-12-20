@@ -2981,8 +2981,9 @@ const RUNTIME_CALLABLE_SELVES = new Map();
  * @param {string|null} [hostFlowInstanceID=null] - The instance whose `run()` / `scope()` flow the host opened, when
  *   the read is made in one: a module's code running there (a function it handed out) is read as its definer, as it
  *   is outside the flow, and the host's own code gets `null` and reads `self` as the host.
- * @param {function(object): *|null} [use=null] - What is done with the runtime's `self` as the definer instead of
- *   reading `prop` (a call of `self` itself, #803), or null to read it.
+ * @param {function(object, object|null): *|null} [use=null] - What is done with the runtime's `self` as the definer
+ *   instead of reading `prop` (a call of `self` itself, #803), given the definer instance's own api root (what an
+ *   ordinary call of it reads, #1739) as a second argument, or null to read it.
  * @returns {{value: *}|null} The member read as the definer, or null when the host's own code is doing the read.
  * @internal
  */
@@ -3027,6 +3028,9 @@ function selfReadAsDefiner(selfProxy, prop, loadingInstanceID = null, hostFlowIn
 	}
 	const instanceID = contextManager?.runInContext ? makerInstanceID(leaf.____slothlet) : null;
 	if (instanceID === null) return null;
+	// The definer instance's own api root: what an ordinary call of the module reads (#1739). A read in a flow the
+	// host opened runs on the flow's store, whose `self` is the run's own api — not the definer's.
+	const own = leaf.____slothlet?.boundApi ?? null;
 	const read =
 		use === null
 			? (MapMethods.get(RUNTIME_SELVES, contextManager) ?? selfProxy)
@@ -3037,7 +3041,7 @@ function selfReadAsDefiner(selfProxy, prop, loadingInstanceID = null, hostFlowIn
 		value: readOnBehalf(undefined, () =>
 			contextManager.runInContext(
 				instanceID,
-				() => (use === null ? read[prop] : use(read)),
+				() => (use === null ? read[prop] : use(read, own)),
 				undefined,
 				[],
 				leaf,

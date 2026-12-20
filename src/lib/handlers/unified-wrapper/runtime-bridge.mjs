@@ -329,7 +329,9 @@ function runtimeTraps(contextManager, runtime) {
 	 * given (a value, a refusal and its code) is what an ordinary call of the module gets. The host's own code in such a
 	 * flow, and a module's own call, are not it: they get null and go on as before.
 	 * @param {PropertyKey} prop - The member touched, named in a refusal.
-	 * @param {function(object): *|null} [use] - What to do with `self` as the module; null reads `prop` of it.
+	 * @param {function(object, object|null): *|null} [use] - What to do with `self` as the module, given the
+	 *   definer instance's own api root as a second argument (what an ordinary call of it reads, #1739); null reads
+	 *   `prop` of it.
 	 * @param {boolean} [outsideAnyFlow=true] - Whether code running with no context at all is taken as its definer too (a read is;
 	 *   a change with no context keeps being refused as it was).
 	 * @returns {{ctx: object|null, resolved: object, read: {value: *}|null}} The context, and what `use` gave as the module.
@@ -361,6 +363,25 @@ function runtimeTraps(contextManager, runtime) {
 			listPush(keys, "prototype");
 		}
 		return keys;
+	};
+
+	/**
+	 * The api root `self` describes a member from: the one the running call reads, except a `prototype` a target of
+	 * its own holds fixed (see {@link OWN_TARGETS}). That one is described from the instance's own api root, as an
+	 * ordinary call of the module reads it (#1656): a full-isolation run's own api reports every member configurable,
+	 * and a `prototype` described so through a `self` made for one instance contradicts the one its target holds
+	 * fixed from the first description — described so, the read answers `configurable: true` where the plain function
+	 * says `false`, and once another read has fixed the `prototype`, the proxy refuses the description (#1739).
+	 * @param {object|Function|null} own - The instance's own api root, when the reader is read as its definer (see
+	 *   {@link selfReadAsDefiner}); null when the read runs in a call of its own.
+	 * @param {object} target - The target of the trap.
+	 * @param {PropertyKey} prop - The member.
+	 * @param {object|Function|undefined} running - The api root the running call reads.
+	 * @returns {object|Function|undefined} The root to describe from.
+	 */
+	const describeRoot = (own, target, prop, running) => {
+		if (prop !== "prototype" || !WeakSetMethods.has(OWN_TARGETS, target)) return running;
+		return own ?? running;
 	};
 
 	/**
@@ -441,9 +462,9 @@ function runtimeTraps(contextManager, runtime) {
 			return prop in ctx.self;
 		},
 		getOwnPropertyDescriptor(target, prop) {
-			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop));
+			const { ctx, read } = asDefiner(prop, (self, own) => describeOwn(describeRoot(own, target, prop, current(null)?.self), target, prop));
 			if (read) return read.value;
-			return describeOwn(ctx?.self, target, prop);
+			return describeOwn(describeRoot(ctx?.slothlet?.boundApi ?? null, target, prop, ctx?.self), target, prop);
 		},
 		// A change to `self` itself follows the rule a top-level `self.X = …` does and lands on the running
 		// instance's api, never on the object behind `self`, which every module of every instance shares (#625).
