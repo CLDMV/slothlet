@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:44:57-08:00 (1797749097)
+ *	@Last modified time: 2026-12-20T00:30:27-08:00 (1797755427)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -87,6 +87,7 @@ let trustedRootOwn,
 	ASSIGNED_DATA,
 	holdsAssignedData,
 	ADOPTED_ACCESSORS,
+	WAITING_CHAINS,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
@@ -914,6 +915,7 @@ export function MaterializeLayer(Base) {
 					isModuleProxy = methods.is.moduleProxy;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
+					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
@@ -2450,7 +2452,12 @@ export function MaterializeLayer(Base) {
 					if (isFrameworkReservedKey(key)) continue;
 					const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
 					const value = "value" in descriptor ? descriptor.value : undefined;
-					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+					// A stand-in written here (a member read off a lazy node before it loaded) is the value written, a reference to
+					// the member it stands for, and no node of this one's: it is kept as written, as a node written here is.
+					const child =
+						value !== null && (typeof value === "object" || typeof value === "function") && !WeakMapMethods.has(WAITING_CHAINS, value)
+							? resolveWrapper(value)
+							: null;
 					// A module's node placed here (an api.add() mount below this node) is the module's, which the reload builds again
 					// from its file: only what was written into it is kept.
 					const moduleNode =
