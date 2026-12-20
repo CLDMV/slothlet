@@ -454,15 +454,17 @@ function ownWrappedArguments(args, creator) {
 }
 
 /**
- * Whether two creating wrappers belong to the same module of the same instance.
+ * Whether two creating wrappers belong to the same module of the same instance. An instance with no creating module
+ * recorded belongs to none, so two of them are never taken for the same module's.
  * @param {object|null|undefined} a - A creating wrapper.
  * @param {object|null|undefined} b - Another.
  * @returns {boolean} Whether they do.
  * @private
  */
 function sameCreator(a, b) {
+	if (!a || !b) return false;
 	if (a === b) return true;
-	if (!a || !b || a.____slothlet !== b.____slothlet) return false;
+	if (a.____slothlet !== b.____slothlet) return false;
 	const left = a.____slothletInternal?.moduleID;
 	return left !== undefined && left !== null && left === b.____slothletInternal?.moduleID;
 }
