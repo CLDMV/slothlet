@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:28:16-08:00 (1797744496)
+ *	@Last modified time: 2026-12-19T22:23:11-08:00 (1797747791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -311,6 +311,15 @@ const STATE_REF = `globalThis[Symbol.for(${JSON.stringify(SymbolMethods.descript
  * @private
  */
 const SCOPES = new Map();
+
+/**
+ * Per instance ID: the CommonJS files its scope loaded (see {@link noteScopeLoad}), by path, recorded as Node loads each
+ * one. Which files are the instance's code is read from here as well as from the copies its scope keeps, so a file that
+ * takes its own module out of Node's require cache as it runs, and so is never kept, is still the instance's code.
+ * @type {Map<string, Set<string>>}
+ * @private
+ */
+const SCOPE_FILES = new Map();
 
 /**
  * Per instance ID and importing api file (with its mount): that file's private CommonJS module copies
@@ -1024,14 +1033,17 @@ const COMMONJS_READER = Objects.freeze({
 		const files = concatLists(mapKeysToArray(scope), setToArray(MapMethods.get(LEAVES, instanceID)));
 		// The copies kept per importing api file (`helpers: "module"`).
 		for (const copies of mapValues(MapMethods.get(COPIES, instanceID))) appendList(files, mapKeysToArray(copies));
-		return files;
+		// The files the scope loaded, Node's require cache keeping them or not.
+		appendList(files, setToArray(MapMethods.get(SCOPE_FILES, instanceID)));
+		return setToArray(setFrom(files));
 	},
 	version: (instanceID) => {
 		const key = MapMethods.get(SCOPE_KEYS, instanceID);
 		if (!key) return null;
 		const scoped = MapMethods.get(SCOPES, instanceID);
 		const leaves = MapMethods.get(LEAVES, instanceID);
-		let count = (scoped ? MapMethods.size(scoped) : 0) + (leaves ? SetMethods.size(leaves) : 0);
+		const loaded = MapMethods.get(SCOPE_FILES, instanceID);
+		let count = (scoped ? MapMethods.size(scoped) : 0) + (leaves ? SetMethods.size(leaves) : 0) + (loaded ? SetMethods.size(loaded) : 0);
 		for (const held of mapValues(MapMethods.get(COPIES, instanceID))) count += MapMethods.size(held);
 		return { key, count };
 	}
@@ -3956,6 +3968,31 @@ function scopeRequire(filePath, instanceID, { fresh = false, importer = null, mo
 }
 
 /**
+ * Record a CommonJS file an instance's scope is loading as one of the instance's files (see {@link SCOPE_FILES}), as
+ * Node loads it: one of the scope's own files (see {@link isInstanceScopedFile}), not the leaf the scope loads. Nothing
+ * outside every scope is recorded.
+ * @param {string} url - The file's URL.
+ * @returns {void}
+ * @private
+ */
+function noteScopeLoad(url) {
+	const active = ACTIVE;
+	if (active === null) return;
+	let filePath;
+	try {
+		filePath = NODE.url.fileURLToPath(splitQuery(url)[0]);
+	} catch {
+		return;
+	}
+	// The leaf the scope loads is listed with the instance's leaves already.
+	if (active.fresh && filePath === active.anchor) return;
+	if (filePath !== active.anchor && !isInstanceScopedFile(filePath, active.anchor)) return;
+	let files = MapMethods.get(SCOPE_FILES, active.instanceID);
+	if (!files) MapMethods.set(SCOPE_FILES, active.instanceID, (files = new Set()));
+	SetMethods.add(files, filePath);
+}
+
+/**
  * How an instance's scope loads a CommonJS file Node is loading (see {@link scopeRequire}): `"leaf"` for the file the
  * scope is loading as its leaf, `"helper"` for any other file required while a scope is active (a helper file, or a
  * leaf's file an api file requires itself, before or after slothlet loads that leaf), null outside every scope.
@@ -4125,6 +4162,7 @@ function instanceCommonJSVersion(instanceID) {
  */
 function releaseScope(instanceID) {
 	MapMethods.delete(SCOPES, instanceID);
+	MapMethods.delete(SCOPE_FILES, instanceID);
 	MapMethods.delete(INSTANCE_ESM_URLS, instanceID);
 	for (let ofIndex = 0, ofList = setToArray(LEAF_URLS); ofIndex < ofList.length; ofIndex++) {
 		const url = ofList[ofIndex];
@@ -4802,6 +4840,7 @@ function loadInstanceModule(url, context, nextLoad) {
 		// anything else is CommonJS (or JSON/addon) and already served by the scope's private cache.
 		if (result?.format !== "module") {
 			const kind = scopeLoadKind(url);
+			if (kind !== null) noteScopeLoad(url);
 			if (kind !== null && shouldRecordCommonJS(base, result))
 				return sealLoadedSource(base, result, kind === "helper", kind === "leaf" ? (ACTIVE?.seal ?? null) : null);
 			return result;
@@ -5325,7 +5364,8 @@ function loadedText(result) {
  * {@link recordLoadedSource}). V8 reports a frame's script by the hash of the text it compiled, and anyone can read a
  * file and compile it again under its name (`vm.compileFunction`, `Module#_compile`, `vm.SourceTextModule`): the
  * comment, a random value drawn for the file's script key (see {@link SEALS}), makes the script slothlet loaded hash
- * as no copy made from the file can (#691). It ends the text, so no line or column of the file's own code moves.
+ * as no copy made from the file can (#691). It ends the text, so no line or column of the file's own code moves. A
+ * copy of slothlet that does not keep the record hands on a source the keeping copy has sealed already as it is.
  * @param {string} url - The module URL, query included.
  * @param {object} result - The load hook's result.
  * @param {boolean} [helper=false] - A helper load of the file (see {@link HELPER_SCRIPTS}), sealed with the key's helper
@@ -5342,6 +5382,10 @@ function sealLoadedSource(url, result, helper = false, seal = null, trailer = nu
 	const text = loadedText(result);
 	if (text === null) return result;
 	const key = scriptKeyOf(url);
+	// A source the copy that keeps the record has sealed and recorded already, handed on by a hook registered before
+	// this copy's: the script frame placement knows. Sealed again, it would hash as no recorded source and leave every
+	// frame running it unplaced, so it is handed on as it is.
+	if (!isKeeper() && loadedScriptLookup(key, HOST.sha256(compiledText(result) ?? text)).has === true) return result;
 	const build = !helper && seal !== null && COLLECTED_BUILDS !== null;
 	let seals;
 	if (!build) seals = helper ? HELPER_SEALS : SEALS;
@@ -5663,6 +5707,7 @@ const HOOKS = Objects.freeze({
 		// A CommonJS file an instance's scope loads is recorded as it loads (#597). A `require()` of the file anywhere else
 		// is another module of the file (#691). A leaf's file an api file requires itself is a helper of that file's.
 		const kind = StringMethods.startsWith(url, "file:") ? scopeLoadKind(url) : null;
+		if (kind !== null) noteScopeLoad(url);
 		if (kind !== null && shouldRecordCommonJS(url, result))
 			return sealLoadedSource(url, result, kind === "helper", kind === "leaf" ? (ACTIVE?.seal ?? null) : null);
 		return result;

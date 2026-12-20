@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T01:41:03-08:00 (1797673263)
+ *	@Last modified time: 2026-12-19T22:23:11-08:00 (1797747791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,8 @@
  *   a string given to `setTimeout` / `setInterval` (see the scheduler patch), the `vm` functions that compile a string,
  *   `Module.prototype._compile` called by anything but Node's own loader, and Node's `contextify` binding.
  * - `capability:imports`: an `import()` of a `data:` or `blob:` URL (see the resolve hook in `instance-imports`).
- * - `capability:loader`: `module.registerHooks()` and `module.register()`.
+ * - `capability:loader`: `module.registerHooks()` and `module.register()`, and the heap snapshots of `node:v8`
+ *   (`getHeapSnapshot()`, `writeHeapSnapshot()`, `setHeapSnapshotNearHeapLimit()`), which hold every source loaded.
  *
  * Direct `eval` is not wrapped: wrapping the global would make every direct `eval` an indirect one. Its code names no
  * file, so it already has no module's standing.
@@ -334,9 +335,10 @@ function runtime_runnerCompile(key, args, filename) {
 	}
 }
 
-/** `node:vm`, `node:module` and `module.syncBuiltinESMExports`, as slothlet loaded. */
+/** `node:vm`, `node:module`, `node:v8` and `module.syncBuiltinESMExports`, as slothlet loaded. */
 const VM = runtime_builtin("node:vm");
 const NODE_MODULE = runtime_builtin("node:module");
+const V8 = runtime_builtin("node:v8");
 const SYNC_BUILTIN_ESM_EXPORTS = NODE_MODULE?.syncBuiltinESMExports;
 const MODULE_PROTOTYPE = NODE_MODULE?.Module?.prototype ?? null;
 
@@ -560,6 +562,18 @@ function runtime_enable() {
 	if (NODE_MODULE) {
 		runtime_install(NODE_MODULE, "registerHooks", () => checkCapability("loader", "module.registerHooks"));
 		runtime_install(NODE_MODULE, "register", () => checkCapability("loader", "module.register"));
+	}
+	// A heap snapshot holds the text of every source loaded, slothlet's seals and tickets included: it reads what a
+	// loader hook would.
+	if (V8) {
+		for (
+			let ofIndex = 0, ofList = ["getHeapSnapshot", "writeHeapSnapshot", "setHeapSnapshotNearHeapLimit"];
+			ofIndex < ofList.length;
+			ofIndex++
+		) {
+			const key = ofList[ofIndex];
+			runtime_install(V8, key, () => checkCapability("loader", `v8.${key}`));
+		}
 	}
 	runtime_syncBuiltins();
 }

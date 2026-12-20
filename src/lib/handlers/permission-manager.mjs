@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T14:22:35-08:00 (1797632555)
+ *	@Last modified time: 2026-12-19T22:23:10-08:00 (1797747790)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -142,7 +142,8 @@ const CAPABILITY_PREFIX = "capability:";
  * - `code`: turning a string into code (the function constructors, a string timer, `vm`, `Module#_compile`, Node's
  *   `contextify` binding);
  * - `imports`: importing a `data:` or `blob:` URL;
- * - `loader`: registering module hooks (`module.registerHooks()`, `module.register()`).
+ * - `loader`: registering module hooks (`module.registerHooks()`, `module.register()`), and taking a heap snapshot
+ *   (`v8.getHeapSnapshot()`, `v8.writeHeapSnapshot()`, `v8.setHeapSnapshotNearHeapLimit()`).
  * @type {ReadonlyArray<string>}
  */
 const CAPABILITIES = Objects.freeze(["code", "imports", "loader"]);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T03:03:33-08:00 (1796123013)
+ *	@Last modified time: 2026-12-19T22:23:12-08:00 (1797747792)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,8 +15,8 @@
 
 /**
  * @fileoverview The built-in capability entry points: the function constructors by every route, the `vm` compile
- * functions, `Module.prototype._compile`, `process.binding` and `module.register`/`registerHooks`, wrapped while any
- * instance holds the patch. Its body is in `helpers/capability-context`.
+ * functions, `Module.prototype._compile`, `process.binding`, `module.register`/`registerHooks` and the heap snapshots
+ * of `node:v8`, wrapped while any instance holds the patch. Its body is in `helpers/capability-context`.
  * @module @cldmv/slothlet/patches/code-capabilities
  * @internal
  *
@@ -57,7 +57,10 @@ export default definePatch({
 		["node:module.Module.prototype", "_compile"],
 		["process", "binding"],
 		["node:module", "registerHooks"],
-		["node:module", "register"]
+		["node:module", "register"],
+		["node:v8", "getHeapSnapshot"],
+		["node:v8", "writeHeapSnapshot"],
+		["node:v8", "setHeapSnapshotNearHeapLimit"]
 	],
 	install: installCapabilityWrappers,
 	uninstall: removeCapabilityWrappers,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:28:17-08:00 (1797744497)
+ *	@Last modified time: 2026-12-19T22:23:13-08:00 (1797747793)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,7 +45,9 @@
  * through a helper that has evaluated at the bottom of a deep recursion, by importing the specifier that ends their
  * record (found in their own source asked of the loader again, or kept by a hook the leaf registered first), after an
  * `await` a full reload ran under, and in CommonJS by setting `module.loaded` or taking their module out of Node's cache.
- * Every one is refused. A top level that throws (at once, after an `await`, in CommonJS, or an api file's whose import
+ * Every one is refused. With the permission system on, their top levels are refused a heap snapshot (`node:v8`), loader
+ * hooks and `Module#_compile` (`node:module`), whether they import the builtin, reach it through createRequire or
+ * require it. A top level that throws (at once, after an `await`, in CommonJS, or an api file's whose import
  * fails to link) leaves nothing counted, and so does a second copy of slothlet's loader hooks registered before or after
  * the instance.
  * @module tests/vitests/suites/context/top-level-self-reload-in-run
@@ -938,6 +940,45 @@ writeFileSync(path.join(H, "throws.cjs"), ['require("@cldmv/slothlet/runtime");'
 writeFileSync(path.join(H, "throws.mjs"), [SELF, 'throw new Error("thrown");', ""].join("\n"));
 writeFileSync(path.join(H, "throws-later.mjs"), [SELF, "await 0;", 'throw new Error("thrown later");', ""].join("\n"));
 helper("copy.mjs", []);
+// Helpers that reach for Node's module and v8 builtins from their top level: by an import, through createRequire, and
+// by a CommonJS require. Each route is probed on its own.
+const routeProbes = (v8, nodeModule) => {
+	const heapFile = JSON.stringify(path.join(H, "heap.heapsnapshot"));
+	const copyFile = JSON.stringify(path.join(H, "compiled-copy.cjs"));
+	return [
+		"record.snapshot = probe(() => {",
+		"\tconst stream = " + v8 + ".getHeapSnapshot();",
+		"\tstream.destroy();",
+		'\treturn "taken";',
+		"});",
+		"record.writeSnapshot = probe(() => (" + v8 + ".writeHeapSnapshot(" + heapFile + ') ? "written" : "none"));',
+		"record.nearLimit = probe(() => {",
+		"\t" + v8 + ".setHeapSnapshotNearHeapLimit(1);",
+		'\treturn "set";',
+		"});",
+		"record.hooks = probe(() => {",
+		"\t" + nodeModule + ".registerHooks({}).deregister();",
+		'\treturn "registered";',
+		"});",
+		"record.register = probe(() => {",
+		"\t" + nodeModule + '.register("data:text/javascript,");',
+		'\treturn "registered";',
+		"});",
+		"record.compile = probe(() => {",
+		"\tconst ModuleClass = " + nodeModule + ".Module;",
+		"\tconst copy = new ModuleClass(" + copyFile + ");",
+		'\tcopy._compile("module.exports = 1;", ' + copyFile + ");",
+		'\treturn "compiled";',
+		"});"
+	];
+};
+helper("routes-import.mjs", ['import * as v8 from "node:v8";', 'import * as nodeModule from "node:module";', ...routeProbes("v8", "nodeModule")]);
+helper("routes-create.mjs", [
+	'import { createRequire } from "node:module";',
+	"const required = createRequire(import.meta.url);",
+	...routeProbes('required("node:v8")', 'required("node:module")')
+]);
+cjsHelper("routes.cjs", routeProbes('require("node:v8")', 'require("node:module")'));
 // Api files mounted later: one whose top level throws, one whose import of a builtin fails to link.
 mkdirSync(path.join(root, "badthrow"), { recursive: true });
 mkdirSync(path.join(root, "badlink"), { recursive: true });
@@ -999,6 +1040,12 @@ try {
 		result.markedRead = await call(() => api.late.req("marked.cjs"));
 		result.uncachedRead = await call(() => api.late.req("uncached.cjs"));
 		result.required = take();
+		if (permissions?.mode === "on") {
+			result.routesImportRead = await call(() => api.late.imp("routes-import.mjs"));
+			result.routesCreateRead = await call(() => api.late.imp("routes-create.mjs"));
+			result.routesRequireRead = await call(() => api.late.req("routes.cjs"));
+			result.routes = take();
+		}
 		result.thrownRequired = await call(() => api.late.badReq("throws.cjs"));
 		result.pendingAfterThrowRequired = pending();
 		// A lazy mount loads its file on first use: the call does, where an eager add already has.
@@ -1089,6 +1136,30 @@ describe.each(HELPER_ROWS)(
 			});
 		}
 
+		// With the permission system on, module code is refused what lets it read or rewrite the sources slothlet loads: a
+		// heap snapshot (node:v8), loader hooks and `Module#_compile` (node:module), whether it imports the builtin, reaches
+		// it through createRequire or requires it from CommonJS.
+		if (row.permissions.mode === "on") {
+			it("is refused node:v8's heap snapshots and node:module's loader hooks and compile, by import, createRequire and require", () => {
+				const routes = {
+					snapshot: "PERMISSION_CAPABILITY_REFUSED",
+					writeSnapshot: "PERMISSION_CAPABILITY_REFUSED",
+					nearLimit: "PERMISSION_CAPABILITY_REFUSED",
+					hooks: "PERMISSION_CAPABILITY_REFUSED",
+					register: "PERMISSION_CAPABILITY_REFUSED",
+					compile: "PERMISSION_CAPABILITY_REFUSED"
+				};
+				expect(result.routesImportRead).toBe("S");
+				expect(result.routesCreateRead).toBe("S");
+				expect(result.routesRequireRead).toBe("S");
+				expect(result.routes).toEqual([
+					{ file: "routes-import.mjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes-create.mjs", ...HELPER_REFUSED, ...routes },
+					{ file: "routes.cjs", ...HELPER_REFUSED, ...routes }
+				]);
+			});
+		}
+
 		it("is refused after a top-level await a full reload ran under", () => {
 			expect(result.pendingDuringGate).toBeGreaterThan(0);
 			expect(result.gated).toEqual([{ file: "gated.mjs", ...HELPER_REFUSED, afterReload: "refused" }]);
@@ -1105,11 +1176,9 @@ describe.each(HELPER_ROWS)(
 			expect(result.markedRead).toBe("S");
 		});
 
-		// A CommonJS helper that took its module out of Node's cache leaves its functions unplaced with the permission
-		// system on: the leaf's read through it is refused as unattributed code. That is how a file Node's cache no longer
-		// holds is placed, apart from how a top level ends; the row flips to a plain `it` once it is fixed.
-		const uncachedRead = row.permissions.mode === "on" ? it.fails : it;
-		uncachedRead("the leaf reads its own self through the CommonJS helper that took its module out of Node's cache", () => {
+		// A CommonJS helper that took its module out of Node's cache is still the instance's code: slothlet keeps its own
+		// record of the files a scope loaded, whatever Node's cache holds after.
+		it("the leaf reads its own self through the CommonJS helper that took its module out of Node's cache", () => {
 			expect(result.uncachedRead).toBe("S");
 		});
 
@@ -1152,11 +1221,9 @@ describe.each(HELPER_ROWS)(
 		});
 
 		for (const copies of ["before", "after"]) {
-			// A second copy registered after the instance seals each file's source again, which the first copy does not record:
-			// with the permission system on, the leaf's own frames are not placed and its read is refused. That is how two
-			// copies' hooks place frames, apart from how a top level ends; the row flips to a plain `it` once it is fixed.
-			const leafRead = copies === "after" && row.permissions.mode === "on" ? it.fails : it;
-			leafRead(`the leaf reads its own self through it, with the second copy registered ${copies} the instance`, () => {
+			// A second copy registered after the instance hands on the source the first copy sealed as it is, so the leaf's
+			// frames run the script the first copy recorded.
+			it(`the leaf reads its own self through it, with the second copy registered ${copies} the instance`, () => {
 				expect(results[copies].copyRead).toBe("S");
 				expect(results[copies].copyAgain).toBe("S");
 			});
