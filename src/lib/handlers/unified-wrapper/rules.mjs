@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T09:53:41-08:00 (1797702821)
+ *	@Last modified time: 2026-12-19T16:55:34-08:00 (1797728134)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -72,13 +72,14 @@ import { INSTANCE_FIELD } from "#helpers/flow-stores";
 import { anyRunOpen, isRawRunView } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
+import { toComparablePath } from "#handlers/frame-placement";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules");
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/rules");
-const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
+const { UNATTRIBUTED_READER, loadingTopLevel } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -133,6 +134,8 @@ let trustedRootOwn,
 	rootGate,
 	capturedViewShadows,
 	capturedView,
+	capturedViewSet,
+	capturedViewTargets,
 	isRestartStale,
 	isArrayIndex,
 	SlothletTypeError,
@@ -146,7 +149,6 @@ let trustedRootOwn,
 	inherits,
 	isPrivateFunctionMember,
 	hostOnInstance,
-	runShared,
 	hostChange,
 	asHostInstanceChange,
 	noteInstanceChange,
@@ -620,56 +622,13 @@ const NO_STORED_VALUE = Symbol("slothlet.noStoredValue");
  * @param {object} wrapper - The node whose trap it is.
  * @param {function(...*): boolean} trap - The `set`, `defineProperty` or `deleteProperty` trap.
  * @param {?function(Array<*>): *} valueOf - The value the trap's arguments store; null for a deletion.
- * @param {string} kind - What the trap writes: `set`, `define` or `delete`, as the write journal names it (#1486).
  * @returns {function(...*): boolean} The wrapped trap.
  * @private
  *
  * @example
- * const set = placingTrap(wrapper, setTrap, (args) => args[2], "set");
+ * const set = placingTrap(wrapper, setTrap, (args) => args[2]);
  */
-function placingTrap(wrapper, trap, valueOf, kind) {
-	const place = placingTrapOf(wrapper, trap, valueOf);
-	return (...args) => {
-		const journal = wrapper.____slothlet.____writeJournal;
-		if (journal == null || journal.open <= 0 || journal.replaying) return FunctionMethods.apply(place, undefined, args);
-		const prop = args[1];
-		if ((typeof prop !== "string" && typeof prop !== "symbol") || isFrameworkReservedKey(prop) || receiverIsForeign(wrapper, args[3]))
-			return FunctionMethods.apply(place, undefined, args);
-		// A write made in a run's own tree is no write to the instance: only the instance's live nodes are journaled.
-		const internal = wrapper.____slothletInternal;
-		if ((internal.epoch ?? 0) < 0 || wrapper.____slothlet.api !== wrapper.____slothlet[INSTANCE_FIELD]("api"))
-			return FunctionMethods.apply(place, undefined, args);
-		// A full-isolation run's write through a node of the instance is kept in the run's own record: the node's trap hands it to
-		// the run, and the instance's node is not written (see takeRunWrite).
-		const heldForRun = runShared.RUN_WRITE;
-		if (heldForRun !== null && heldForRun.node === wrapper && heldForRun.prop === prop)
-			return FunctionMethods.apply(place, undefined, args);
-		// A node not loaded yet loads first, so whether the member was there is known.
-		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
-		const existed = Reflect.getOwnPropertyDescriptor(wrapper, prop) !== undefined;
-		const done = FunctionMethods.apply(place, undefined, args);
-		if (done) {
-			const entry = { wrapper, key: prop, kind, existed };
-			if (kind === "set") entry.value = args[2];
-			else if (kind === "define") entry.descriptor = args[2];
-			listPush(journal.list, entry);
-		}
-		return done;
-	};
-}
-
-/**
- * The ownership-following write `placingTrap` wraps (see there).
- * @param {object} wrapper - The node whose trap it is.
- * @param {function(...*): boolean} trap - The trap.
- * @param {?function(Array<*>): *} valueOf - The value the trap's arguments store; null for a deletion.
- * @returns {function(...*): boolean} The wrapped trap.
- * @private
- *
- * @example
- * const place = placingTrapOf(wrapper, setTrap, (args) => args[2]);
- */
-function placingTrapOf(wrapper, trap, valueOf) {
+function placingTrap(wrapper, trap, valueOf) {
 	return (...args) => {
 		// A write the language hands a receiver of its own (#1278) lands on that receiver: the node's paths are not
 		// what is written, so nothing is recorded for anyone on them.
@@ -1095,19 +1054,14 @@ function resolveEnforcedCaller(wrapper, ctxOverride, kept = null, preResolved = 
 		if (!kept || !identity.unaccounted) return { verdict: "deny", identity, ctx };
 		identity = { currentWrapper: kept.reader };
 	}
-	// The live runtime names no caller for code that picked up after a bare `await` with no call waiting for it: nothing
-	// is entered and nothing is suspended, so the identity is the host's. Code of the instance's own making the access
-	// then is told by its frames, as code run while no call runs is (see hostRunDefiner), and held to its definer and
-	// to every module of the instance (docs/PERMISSIONS.md, "A flow no call waits for"), so a node the host handed a
-	// module answers that code as a read through `self` does. The async runtime carries the call into the flow, and an
-	// identity handed in or read from a snapshot is taken as it is.
-	if (
-		!identity?.currentWrapper &&
-		!identity?.unresolved &&
-		!preResolved &&
-		ctxOverride === undefined &&
-		wrapper.____slothlet.contextManager?.carriesFlowCaller === false
-	) {
+	// Where no call runs the identity is the host's. Code of the instance's own making the access then is told by its
+	// frames, as code run while no call runs is (see hostRunDefiner): code a module handed out (a function its file kept
+	// on a global, say) runs as its definer under the host, on either runtime (docs/PERMISSIONS.md, "Code a module hands
+	// out runs as its definer"). The live runtime names no caller either for code that picked up after a bare `await`
+	// with no call waiting for it: that code is held to its definer and to every module of the instance as well ("A flow
+	// no call waits for"), so a node the host handed a module answers that code as a read through `self` does. The async
+	// runtime carries the call into the flow, and an identity handed in or read from a snapshot is taken as it is.
+	if (!identity?.currentWrapper && !identity?.unresolved && !preResolved && ctxOverride === undefined) {
 		const held = {};
 		// The identity this gate just resolved is the one the definer read needs: nothing runs between the two
 		// points (the checks above are straight-line reads of the identity's fields), so the definer read takes
@@ -1917,6 +1871,14 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 		resolved.store = decision.ctx ?? null;
 		resolved.identity = decision.identity;
 	}
+	// A file's own top-level code, as the file loads, makes the call: decided as the file's module path, as the loader
+	// reads it ahead of the build (#1716), whatever the flow names (no one, where the file's node does not exist yet, or
+	// the host, where a call made through the host's api names no module).
+	const load = loadingTopLevel(wrapper.____slothlet);
+	if (load !== null) {
+		enforceLoadCall(wrapper, permissionManager, load, decision, targetPath, callMeta, thisArg, callArgs, resolved);
+		return;
+	}
 	if (decision.verdict === "allow") {
 		// Host-initiated, normally exempt — but a module-private target still routes through
 		// enforcement so the `permissions.private.host` policy applies and is audited (#260).
@@ -1961,6 +1923,492 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 			: enforceCallAs(wrapper, permissionManager, ceiling, targetPath, runtimeContext, callMeta, promote);
 	}
 	return gate;
+}
+
+/**
+ * Enforce a call made by a file's own top-level code as the file loads (#1716): every path the file's top level can
+ * run as has to be allowed (the file's own path, and its folder's for the only file of a folder that can still take it);
+ * a load whose paths are not known is refused. As for any caller (#597), a leaf's own function the call is handed is
+ * checked for those paths as though the file called it; code the file handed a leaf runs under that leaf's call: the
+ * leaf, and every call of its ceiling, has to allow the access too. An api node the file hands over reaches the call
+ * held to the file (see {@link loadHeldValue}): a call made through it, whenever it is made, is checked for those paths.
+ *
+ * @param {object} wrapper - The target UnifiedWrapper being called or constructed.
+ * @param {object} permissionManager - The instance's PermissionManager.
+ * @param {{path: string|null, paths: ReadonlyArray<string>|null}} load - The file's load (see `Loader#loadingFile`).
+ * @param {{verdict: string, callerWrapper?: object, ceilings?: ReadonlyArray<object>, ctx?: object, identity?: object}} decision -
+ *   The caller the flow names (see {@link resolveEnforcedCaller}).
+ * @param {string} targetPath - The target's api path.
+ * @param {PermissionCallMeta} callMeta - `{ args, target }` of the gated call.
+ * @param {*} thisArg - The call's receiver.
+ * @param {Array<*>} callArgs - The call's arguments: the list the call is made with, given the held views in place.
+ * @param {object|null} [holding=null] - The entry of a call that takes what the file hands over held to it: its
+ *   receiver, when held, is put on it as `heldThis`; null for a check whose arguments the call is not made with, which
+ *   holds nothing.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when a path or a call the access runs under is denied, or the load's paths
+ *   are not known.
+ * @private
+ */
+function enforceLoadCall(wrapper, permissionManager, load, decision, targetPath, callMeta, thisArg, callArgs, holding = null) {
+	const paths = load.paths;
+	if (!paths?.length) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(targetPath) });
+	const runtimeContext = decision.ctx?.context ?? null;
+	const check = (callerPath, path, filePath, meta) => {
+		if (!permissionManager.enforceAccess(callerPath, path, load.path, filePath, runtimeContext, meta)) {
+			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(path) });
+		}
+	};
+	const ceilings = loadCallCeilings(load, decision);
+	// A leaf's own function handed over as a value is gated for the file as though it had called it (#597).
+	const handed = handedLeafFunctions(thisArg, callArgs, wrapper.____slothlet);
+	if (handed) {
+		for (let h = 0; h < handed.length; h++) {
+			const leaf = handed[h];
+			const leafPath = leaf.____slothletInternal.apiPath;
+			const leafMeta = { args: [], target: leafPath };
+			for (let i = 0; i < paths.length; i++) check(paths[i], leafPath, leaf.____slothletInternal.filePath ?? null, leafMeta);
+			for (let i = 0; i < ceilings.length; i++)
+				enforceCallAs(leaf, permissionManager, ceilings[i], leafPath, runtimeContext, leafMeta, false);
+		}
+	}
+	const targetFilePath = wrapper.____slothletInternal.filePath ?? null;
+	for (let i = 0; i < paths.length; i++) check(paths[i], targetPath, targetFilePath, callMeta);
+	for (let i = 0; i < ceilings.length; i++)
+		enforceCallAs(wrapper, permissionManager, ceilings[i], targetPath, runtimeContext, callMeta, false);
+	// An api node the file hands over, as an argument or the receiver or held in plain data the call is handed, reaches
+	// the call held to the file: a call made through it later is checked for the file's paths, as a node a leaf read
+	// through `self` is checked for that leaf, and storing it or handing it on is not (#1716).
+	if (holding === null) return;
+	const holder = loadHolder(wrapper.____slothlet, load, ceilings);
+	const depth = searchDepth(wrapper.____slothlet);
+	const budget = searchBudget(wrapper.____slothlet);
+	const receiver = loadHeldValue(thisArg, holder, depth, budget);
+	if (receiver !== thisArg) holding.heldThis = receiver;
+	const count = callArgs?.length ?? 0;
+	for (let a = 0; a < count; a++) {
+		const value = callArgs[a];
+		const held = loadHeldValue(value, holder, depth, budget);
+		if (held !== value) callArgs[a] = held;
+	}
+}
+
+/**
+ * The holders {@link loadHolder} made, per instance and file (its load's file and paths), then per call of the calls
+ * its code ran under, in order: one holder for each, so the views made for it are kept (see {@link loadHeldView}).
+ * @type {WeakMap<object, Map<string, {holder: object|null, next: WeakMap<object, object>}>>}
+ * @private
+ */
+const LOAD_HOLDERS = new WeakMap();
+
+/**
+ * The file a node {@link loadHeldValue} holds is held to: its load's paths and file, and the calls its top-level code
+ * ran under when it read or handed the node over. The same file under the same calls is the same holder.
+ * @param {object} slothlet - The instance.
+ * @param {{path: string|null, paths: ReadonlyArray<string>}} load - The file's load.
+ * @param {ReadonlyArray<object>} ceilings - The calls (see {@link loadCallCeilings}).
+ * @returns {{slothlet: object, path: string|null, paths: ReadonlyArray<string>, ceilings: ReadonlyArray<object>}} The holder.
+ * @private
+ */
+function loadHolder(slothlet, load, ceilings) {
+	const paths = copyList(load.paths);
+	const key = `${load.path ?? ""}\u0000${ArrayMethods.join(paths, "\u0000")}`;
+	let byKey = WeakMapMethods.get(LOAD_HOLDERS, slothlet);
+	if (byKey === undefined) WeakMapMethods.set(LOAD_HOLDERS, slothlet, (byKey = new Map()));
+	let entry = MapMethods.get(byKey, key);
+	if (entry === undefined) MapMethods.set(byKey, key, (entry = { holder: null, next: new WeakMap() }));
+	for (let i = 0; i < ceilings.length; i++) {
+		let step = WeakMapMethods.get(entry.next, ceilings[i]);
+		if (step === undefined) WeakMapMethods.set(entry.next, ceilings[i], (step = { holder: null, next: new WeakMap() }));
+		entry = step;
+	}
+	entry.holder ??= Objects.freeze({
+		slothlet,
+		path: load.path ?? null,
+		paths: Objects.freeze(paths),
+		ceilings: Objects.freeze(copyList(ceilings))
+	});
+	return entry.holder;
+}
+
+/**
+ * The views {@link loadHeldValue} made, per holder and value, so a value read or handed over twice is the same view.
+ * @type {WeakMap<object, WeakMap<object, object>>}
+ * @private
+ */
+const LOAD_HELD_VIEWS = new WeakMap();
+
+/**
+ * The holder each view {@link loadHeldValue} made holds its value to, and, for a view of a node, the node.
+ * @type {WeakMap<object, {holder: object, node: object|null}>}
+ * @private
+ */
+const LOAD_HELD_RECORDS = new WeakMap();
+
+/**
+ * A view made for a value and a holder, or the one made before.
+ * @param {object} value - The value.
+ * @param {object} holder - The holder.
+ * @param {object|null} node - The node's wrapper, for a view of a node.
+ * @param {function(): object} make - Makes the view.
+ * @returns {object} The view.
+ * @private
+ */
+function loadHeldView(value, holder, node, make) {
+	let views = WeakMapMethods.get(LOAD_HELD_VIEWS, holder);
+	if (views === undefined) WeakMapMethods.set(LOAD_HELD_VIEWS, holder, (views = new WeakMap()));
+	const existing = WeakMapMethods.get(views, value);
+	if (existing !== undefined) return existing;
+	const view = make();
+	WeakMapMethods.set(views, value, view);
+	WeakMapMethods.set(LOAD_HELD_RECORDS, view, { holder, node });
+	return view;
+}
+
+/**
+ * The api node of the holder's instance a value is, or a leaf's view of, or a view of another file's holding (see
+ * {@link loadHeldValue}), or null.
+ * @param {*} value - The value.
+ * @param {object} slothlet - The instance.
+ * @returns {object|null} The node's wrapper, or null.
+ * @private
+ */
+function loadHeldNodeOf(value, slothlet) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
+	const record = WeakMapMethods.get(LOAD_HELD_RECORDS, value);
+	if (record !== undefined) return record.node;
+	// A leaf's view of a node (what a member read in a leaf's call gives) stands for the node it views.
+	const node = resolveWrapper(value) ?? resolveWrapper(WeakMapMethods.get(capturedViewTargets, value) ?? null);
+	if (node === null || node === undefined || node.____slothlet !== slothlet || !WeakSetMethods.has(trustedRootOwn.genuineWrappers, node))
+		return null;
+	return node;
+}
+
+/**
+ * A value a file's top-level code reads or hands over as it loads (see {@link loadHeldRead} and
+ * {@link enforceLoadCall}), as it reaches what it is read into or the call it is handed to: an api node of the
+ * instance's as a view of the node held to the file; a plain array or object holding such a node, within the
+ * instance's `permissions.search` (as {@link handedLeafFunctions} searches), as a view reading each one that way;
+ * anything else as it is. A value already held to the file is itself. Nothing of the file's code runs: a Proxy is not
+ * looked into and an accessor is not read.
+ * @param {*} value - The value.
+ * @param {object} holder - The file (see {@link loadHolder}).
+ * @param {number} depth - Levels of objects still searched, this one included.
+ * @param {{remaining: number}} budget - Members still searched.
+ * @returns {*} What the call gets.
+ * @private
+ */
+function loadHeldValue(value, holder, depth, budget) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	if (WeakMapMethods.get(LOAD_HELD_RECORDS, value)?.holder === holder) return value;
+	const node = loadHeldNodeOf(value, holder.slothlet);
+	if (node !== null) return loadHeldView(value, holder, node, () => loadHeldNodeView(value, node, holder));
+	if (typeof value === "function" || depth <= 0 || budget.remaining <= 0 || !isNode || util.types.isProxy(value)) return value;
+	if (WeakSetMethods.has(capturedViewSet, value) || isSlothletValue(value)) return value;
+	try {
+		const prototype = Objects.getPrototypeOf(value);
+		if (prototype !== Objects.prototype && prototype !== Arrays.prototype && prototype !== null) return value;
+		if (prototype === Arrays.prototype && Arrays.isArray(value) && value.length > budget.remaining) return value;
+		const keys = Reflect.ownKeys(value);
+		budget.remaining -= keys.length;
+		if (budget.remaining < 0) return value;
+		let holds = false;
+		for (let k = 0; k < keys.length && !holds; k++) {
+			const descriptor = Reflect.getOwnPropertyDescriptor(value, keys[k]);
+			if (!descriptor || !Objects.hasOwn(descriptor, "value")) continue;
+			if (loadHeldValue(descriptor.value, holder, depth - 1, budget) !== descriptor.value) holds = true;
+		}
+		if (!holds) return value;
+		return loadHeldView(value, holder, null, () =>
+			loadHeldShadowView(value, (member) => loadHeldValue(member, holder, depth - 1, searchBudget(holder.slothlet)), null)
+		);
+	} catch {
+		// An exotic object that refuses to be read holds nothing that can be found without running its code.
+		return value;
+	}
+}
+
+/**
+ * Whether a function can be constructed, told without running it.
+ * @param {Function} fn - The function.
+ * @returns {boolean} True when it can.
+ * @private
+ */
+function loadHeldConstructs(fn) {
+	try {
+		Reflect.construct(new NativeProxy(fn, { construct: () => ({}) }), []);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * A view over a value whose members it hands out as `held` gives them (see {@link loadHeldValue}). It stands over a
+ * shadow, never the value itself, so a member the value holds fixed can be handed out as `held` gives it as well: the
+ * engine checks such a member against the view's own target, and the shadow holds it fixed with what the view hands
+ * out, as it holds every member once the value is closed. Writes, definitions and deletions go to the value; a shadow
+ * of the same kind keeps the view an array, callable or constructible where the value is.
+ * @param {object} value - The value.
+ * @param {function(*): *} held - What the view hands out for a member's value.
+ * @param {{onCall?: Function, onConstruct?: Function}|null} traps - What the view does for a call
+ *   (`onCall(thisArg, args)`) and a construction (`onConstruct(args, newTarget)`) made through it, given the value where
+ *   the view was the receiver.
+ * @returns {object} The view.
+ * @private
+ */
+function loadHeldShadowView(value, held, traps) {
+	let shadow;
+	if (Arrays.isArray(value)) shadow = [];
+	else if (typeof value !== "function") shadow = {};
+	else if (loadHeldConstructs(value)) shadow = FunctionMethods.bind(function () {}, null);
+	else shadow = () => {};
+	let view = null;
+	const heldDescriptor = (descriptor) =>
+		Objects.hasOwn(descriptor, "value")
+			? { __proto__: null, ...descriptor, value: held(descriptor.value) }
+			: { __proto__: null, ...descriptor };
+	// A member the value holds fixed, or any member once the shadow is closed, is put on the shadow as the view hands it
+	// out; one the value no longer holds is taken off it.
+	const mirror = (prop) => {
+		const descriptor = Reflect.getOwnPropertyDescriptor(value, prop);
+		const mirrored = Reflect.getOwnPropertyDescriptor(shadow, prop);
+		if (descriptor === undefined) {
+			if (mirrored !== undefined && mirrored.configurable) Reflect.deleteProperty(shadow, prop);
+			return;
+		}
+		if (descriptor.configurable && Reflect.isExtensible(shadow)) return;
+		if (mirrored === undefined || mirrored.configurable || (mirrored.writable === true && Objects.hasOwn(descriptor, "value")))
+			Reflect.defineProperty(shadow, prop, heldDescriptor(descriptor));
+	};
+	// A value closed is mirrored whole onto the shadow, which is closed with it, so the view reports what it holds.
+	const mirrorClosed = () => {
+		if (Reflect.isExtensible(shadow)) {
+			if (Reflect.isExtensible(value)) return;
+			const keys = Reflect.ownKeys(value);
+			for (let k = 0; k < keys.length; k++) {
+				if (Arrays.isArray(shadow) && keys[k] === "length") continue;
+				const descriptor = Reflect.getOwnPropertyDescriptor(value, keys[k]);
+				if (descriptor === undefined) continue;
+				const mirrored = Reflect.getOwnPropertyDescriptor(shadow, keys[k]);
+				if (mirrored !== undefined && !mirrored.configurable) mirror(keys[k]);
+				else Reflect.defineProperty(shadow, keys[k], heldDescriptor(descriptor));
+			}
+			if (Arrays.isArray(shadow)) mirror("length");
+			const own = Reflect.ownKeys(shadow);
+			for (let k = 0; k < own.length; k++) if (!ArrayMethods.includes(keys, own[k])) Reflect.deleteProperty(shadow, own[k]);
+			Reflect.setPrototypeOf(shadow, Reflect.getPrototypeOf(value));
+			Reflect.preventExtensions(shadow);
+			return;
+		}
+		// A closed value can still lose a member it holds open: the shadow loses it too.
+		const own = Reflect.ownKeys(shadow);
+		for (let k = 0; k < own.length; k++) if (!Objects.hasOwn(value, own[k])) mirror(own[k]);
+	};
+	const handler = {
+		get: (_, prop, receiver) => {
+			mirrorClosed();
+			mirror(prop);
+			const fixed = Reflect.getOwnPropertyDescriptor(shadow, prop);
+			if (fixed !== undefined && !fixed.configurable && Objects.hasOwn(fixed, "value") && !fixed.writable) return fixed.value;
+			return held(Reflect.get(value, prop, receiver === view ? value : receiver));
+		},
+		getOwnPropertyDescriptor: (_, prop) => {
+			mirrorClosed();
+			const descriptor = Reflect.getOwnPropertyDescriptor(value, prop);
+			if (descriptor === undefined || !descriptor.configurable) {
+				mirror(prop);
+				return Reflect.getOwnPropertyDescriptor(shadow, prop);
+			}
+			return heldDescriptor(descriptor);
+		},
+		defineProperty: (_, prop, descriptor) => {
+			// The view's own value of a fixed member stands for what the value holds there: defining it again changes nothing.
+			let given = descriptor;
+			const mirrored = Reflect.getOwnPropertyDescriptor(shadow, prop);
+			if (
+				mirrored !== undefined &&
+				Objects.hasOwn(mirrored, "value") &&
+				Objects.hasOwn(descriptor, "value") &&
+				descriptor.value === mirrored.value
+			) {
+				const current = Reflect.getOwnPropertyDescriptor(value, prop);
+				if (current !== undefined && Objects.hasOwn(current, "value")) given = { __proto__: null, ...descriptor, value: current.value };
+			}
+			if (!Reflect.defineProperty(value, prop, given)) return false;
+			mirror(prop);
+			mirrorClosed();
+			return true;
+		},
+		deleteProperty: (_, prop) => {
+			if (!Reflect.deleteProperty(value, prop)) return false;
+			mirror(prop);
+			return true;
+		},
+		set: (_, prop, next, receiver) => Reflect.set(value, prop, next, receiver === view ? value : receiver),
+		has: (_, prop) => Reflect.has(value, prop),
+		ownKeys: () => {
+			mirrorClosed();
+			return Reflect.ownKeys(value);
+		},
+		getPrototypeOf: () => {
+			mirrorClosed();
+			return Reflect.isExtensible(shadow) ? Reflect.getPrototypeOf(value) : Reflect.getPrototypeOf(shadow);
+		},
+		setPrototypeOf: (_, prototype) => {
+			if (!Reflect.setPrototypeOf(value, prototype)) return false;
+			return Reflect.isExtensible(shadow) || Reflect.getPrototypeOf(shadow) === prototype;
+		},
+		isExtensible: () => {
+			mirrorClosed();
+			return Reflect.isExtensible(shadow);
+		},
+		preventExtensions: () => {
+			if (!Reflect.preventExtensions(value)) return false;
+			mirrorClosed();
+			return !Reflect.isExtensible(shadow);
+		}
+	};
+	if (traps?.onCall) handler.apply = (_, thisArg, args) => traps.onCall(thisArg === view ? value : thisArg, args);
+	if (traps?.onConstruct) handler.construct = (_, args, newTarget) => traps.onConstruct(args, newTarget === view ? value : newTarget);
+	view = new NativeProxy(shadow, handler);
+	return view;
+}
+
+/**
+ * An api node a file's top-level code read or handed over, as {@link loadHeldValue} hands it out: a view of the node
+ * that checks every call and construction made through it for the file's paths, and for the calls the file's code ran
+ * under then, before the node decides it for whoever makes it. A member node read through the view, or described by
+ * it, is held the same way, a member the node holds fixed included; anything else reads, writes and describes as the
+ * node does.
+ * @param {object} value - The node, as the file held it.
+ * @param {object} node - The node's wrapper.
+ * @param {object} holder - The file.
+ * @returns {object} The view.
+ * @private
+ */
+function loadHeldNodeView(value, node, holder) {
+	const nodePath = String(node.____slothletInternal.apiPath ?? "");
+	const check = (args) => {
+		const permissionManager = holder.slothlet.handlers?.permissionManager;
+		if (!permissionManager?.isEnabled?.()) return;
+		const meta = { args, target: nodePath };
+		const runtimeContext = holder.slothlet.contextManager?.tryGetContext?.(holder.slothlet.instanceID)?.context ?? null;
+		const filePath = node.____slothletInternal.filePath ?? null;
+		for (let i = 0; i < holder.paths.length; i++) {
+			if (!permissionManager.enforceAccess(holder.paths[i], nodePath, holder.path, filePath, runtimeContext, meta)) {
+				throw new node.____SlothletError("PERMISSION_DENIED", { caller: holder.paths[i], target: segmentsOf(nodePath) });
+			}
+		}
+		for (let i = 0; i < holder.ceilings.length; i++)
+			enforceCallAs(node, permissionManager, holder.ceilings[i], nodePath, runtimeContext, meta, false);
+	};
+	const member = (found) => {
+		const child = loadHeldNodeOf(found, holder.slothlet);
+		if (child === null || WeakMapMethods.get(LOAD_HELD_RECORDS, found)?.holder === holder) return found;
+		return loadHeldView(found, holder, child, () => loadHeldNodeView(found, child, holder));
+	};
+	const view = loadHeldShadowView(
+		value,
+		member,
+		typeof value === "function"
+			? {
+					onCall: (thisArg, args) => {
+						check(args);
+						return Reflect.apply(value, thisArg, args);
+					},
+					onConstruct: (args, newTarget) => {
+						check(args);
+						return Reflect.construct(value, args, newTarget);
+					}
+				}
+			: null
+	);
+	// Like a node, the view carries none of the file's code: handed on, it is slothlet's own value.
+	WeakSetMethods.add(capturedViewSet, view);
+	return view;
+}
+
+/**
+ * A node a node's member read hands out while one of the instance's files loads: when the file's own top-level code
+ * reads it (see `loadingTopLevel`), a view of the node held to the file (see {@link loadHeldValue}), so whatever the
+ * file's code keeps it in, and whoever calls through it later, the call is decided for the file's module path as well,
+ * as a node a leaf reads through `self` is held to that leaf. Otherwise the node itself.
+ * @param {object} wrapper - The node whose member was read.
+ * @param {object} value - The member's node.
+ * @param {boolean} [closed=false] - Whether the member is held fixed and read-only, so no view can stand in for it (see
+ *   {@link loadHeldClosed}).
+ * @returns {object} What the read hands out.
+ * @throws {SlothletError} PERMISSION_DENIED when `closed` and a rule could refuse the file something at the node.
+ * @private
+ */
+function loadHeldRead(wrapper, value, closed = false) {
+	const slothlet = wrapper.____slothlet;
+	const load = loadingTopLevel(slothlet);
+	if (load === null || !load.paths?.length) return value;
+	const decision = resolveEnforcedCaller(wrapper);
+	const holder = loadHolder(slothlet, load, loadCallCeilings(load, decision));
+	if (closed) return loadHeldClosed(value, holder);
+	return loadHeldValue(value, holder, 1, { remaining: 1 });
+}
+
+/**
+ * A node a file's top-level code reads off an object that holds it fixed and read-only (the api root the host closed),
+ * where no view held to the file can be handed out in its place (proxy invariant): the node itself, when no rule could
+ * refuse the file's paths, or the calls its code runs under, anything at the node or beneath it, since a view would
+ * answer every call made through it as the node does; otherwise the read is refused.
+ * @param {object} value - The node read.
+ * @param {object} holder - The file (see {@link loadHolder}).
+ * @returns {object} `value`.
+ * @throws {SlothletError} PERMISSION_DENIED naming the first caller a rule could refuse something at the node or beneath.
+ * @private
+ */
+function loadHeldClosed(value, holder) {
+	const node = loadHeldNodeOf(value, holder.slothlet);
+	const permissionManager = holder.slothlet.handlers?.permissionManager;
+	if (node === null || !permissionManager?.isEnabled?.()) return value;
+	const nodePath = String(node.____slothletInternal.apiPath ?? "");
+	const callers = copyList(holder.paths);
+	for (let i = 0; i < holder.ceilings.length; i++) listPush(callers, String(holder.ceilings[i].____slothletInternal?.apiPath ?? ""));
+	for (let i = 0; i < callers.length; i++) {
+		if (permissionManager.readMayRefuseBeneath(callers[i], nodePath)) {
+			throw new node.____SlothletError("PERMISSION_DENIED", { caller: callers[i], target: segmentsOf(nodePath) });
+		}
+	}
+	return value;
+}
+
+/**
+ * The calls a file's top-level access runs under (see {@link enforceLoadCall}): the leaf whose call the flow is in, when
+ * the file's code was handed to it, and the calls of its ceiling. A node built from the loading file itself (a reload's
+ * earlier node) stands for the file, whose paths are checked already, and is left out.
+ * @param {{path: string|null, paths: ReadonlyArray<string>|null}} load - The file's load.
+ * @param {{verdict: string, callerWrapper?: object, ceilings?: ReadonlyArray<object>, identity?: object}} decision - The
+ *   caller the flow names.
+ * @returns {Array<object>} The calls.
+ * @private
+ */
+function loadCallCeilings(load, decision) {
+	// The file's own top-level code runs inside no call it was handed to, whatever caller the flow names for it.
+	if (load.fileLevel === true) return [];
+	let named = [];
+	if (decision.verdict === "enforce") named = concatLists([decision.callerWrapper], decision.ceilings ?? []);
+	else if (decision.identity?.unaccounted && decision.identity.inCallOf) named = [decision.identity.inCallOf];
+	const ceilings = [];
+	for (let i = 0; i < named.length; i++) {
+		const node = named[i];
+		if (!node || !WeakSetMethods.has(trustedRootOwn.genuineWrappers, node)) continue;
+		const internal = node.____slothletInternal;
+		const nodePath = String(internal?.apiPath ?? "");
+		const ownFile = load.path !== null && internal?.filePath != null && toComparablePath(internal.filePath) === toComparablePath(load.path);
+		let ownPath = false;
+		for (let p = 0; p < load.paths.length; p++) {
+			const path = load.paths[p];
+			if (nodePath === path || StringMethods.startsWith(nodePath, `${path}.`)) ownPath = true;
+		}
+		if (!ownFile && !ownPath && !ArrayMethods.includes(ceilings, node)) listPush(ceilings, node);
+	}
+	return ceilings;
 }
 
 /**
@@ -2155,6 +2603,12 @@ function bindCapturedIdentity(wrapper, prop, value, access = null) {
 			: ArrayMethods.pop(splitText(innerPath, ".")) !== prop)
 	)
 		return value;
+
+	// A node a file's own top-level code reads as the file loads is held to the file (#1716).
+	if (wrapper.____slothlet.processors?.loader?.isLoading?.() === true) {
+		const held = loadHeldRead(wrapper, value);
+		if (held !== value) return held;
+	}
 
 	const capturedIdentity = accessIdentity(access, wrapper.____slothlet.contextManager);
 	const capturedCaller = capturedIdentity?.currentWrapper;
@@ -2716,6 +3170,7 @@ export function RulesLayer(Base) {
 					fixedDescriptor,
 					arrayKeyHolder,
 					enforcePermission,
+					loadHeldRead,
 					registerLeafFunction,
 					bindCapturedIdentity,
 					canDefine,
@@ -2765,7 +3220,6 @@ export function RulesLayer(Base) {
 					prototypeGiven = methods.prototype.given;
 					runAsMaker = methods.run.asMaker;
 					hostOnInstance = methods.run.hostOnInstance;
-					runShared = methods.run.shared;
 					hostChange = methods.run.hostChange;
 					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;
@@ -2780,6 +3234,8 @@ export function RulesLayer(Base) {
 					PROTOTYPE_HANDLE_READER = methods.views.PROTOTYPE_HANDLE_READER;
 					RUN_VIEWS = methods.views.RUN_VIEWS;
 					capturedView = methods.captured.view;
+					capturedViewSet = methods.captured.viewSet;
+					capturedViewTargets = methods.captured.viewTargets;
 					functionOf = methods.function.of;
 					selfModuleCeilings = methods.self.moduleCeilings;
 					selfWriteHasStanding = methods.self.writeHasStanding;

@@ -866,6 +866,30 @@ export class RoutineManager extends ComponentBase {
 	}
 
 	/**
+	 * Forget the raw-captured contributions at or below an api path for one moduleID, leaving the nodes they came from as they
+	 * are: a reload that resets a lazy folder without loading it parks those nodes, and the folder's next load captures what
+	 * its files give then. Kept, a capture would hold the function the earlier copy of the file exported, and a cascade would
+	 * still run it.
+	 * @param {string} apiPath - The folder's path.
+	 * @param {string} moduleID - The module whose contributions are forgotten.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * routineManager.forgetSubtree("ns", moduleID);
+	 */
+	forgetSubtree(apiPath, moduleID) {
+		const prefix = `${apiPath}.`;
+		const below = (e) => e.moduleID === moduleID && (e.apiPath === apiPath || StringMethods.startsWith(e.apiPath, prefix));
+		const matching = filterList(this.raw, below);
+		if (matching.length === 0) return;
+		this.raw = filterList(this.raw, (e) => !below(e));
+		const moduleWrappers = MapMethods.get(this.rawWrappers, moduleID);
+		if (!moduleWrappers) return;
+		for (let ofIndex = 0, ofList = matching; ofIndex < ofList.length; ofIndex++) MapMethods.delete(moduleWrappers, ofList[ofIndex].apiPath);
+	}
+
+	/**
 	 * Prune every raw-captured contribution at or below a given api path for one moduleID — the
 	 * scoped-removal analog of {@link RoutineManager#pruneModule}, for when a whole SUBTREE (not
 	 * just its own top-level property) is deleted from the live tree.

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T05:36:07-08:00 (1797687367)
+ *	@Last modified time: 2026-12-19T10:47:56-08:00 (1797706076)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3534,6 +3534,10 @@ class Slothlet {
 		const previous = holder.ns !== undefined ? holder.ns : holder.values?.handlers;
 		if (previous !== null && previous !== undefined) this.#unshareHandlers(previous);
 		const replacedTree = holder.ownsTree === true ? holder.values : null;
+		// The code the replaced tree's CommonJS leaves handed out may still run in the run: the seals of their stamped loads
+		// are kept with the run's record, and go with it (see Loader#heldSeals).
+		const replacedSeals = replacedTree === null ? null : replacedTree.processors.loader.heldSeals();
+		if (replacedSeals !== null && replacedSeals.length !== 0) listPush((holder.loadSeals ??= []), replacedSeals);
 		holder.values = next;
 		if (holder.ns !== undefined) holder.ns = ns;
 		holder.history = null;
@@ -4346,6 +4350,95 @@ class Slothlet {
 	}
 
 	/**
+	 * Drop the changes a reload keeps (see {@link Slothlet#runtimeWritesOf}) that an add() made while the reload ran put a
+	 * module over. A replacing add (`replace`, or a forced add) at a member of a node puts the module at that member: a
+	 * write or delete made there before is not made again, and the changes made below the member go with the node it
+	 * replaced. Any other add at a member merges into what stands there, or mounts where nothing does: only a deletion
+	 * made at the member is dropped, as the module now stands there, and a written value the add merged into keeps its
+	 * changes. A `merge-replace` add also drops the changes made at each member its module brings, and below a leaf it
+	 * brings onto a leaf (see {@link Slothlet#dropChangesInBroughtMembers}). The node's other members keep theirs. An add at a root member is read
+	 * by the caller.
+	 * @param {Map<string, object>} nodes - The changes in the root's nodes, by key.
+	 * @param {{apiPath: string, moduleID: string}} operation - The add's history entry.
+	 * @param {string} addMode - The collision mode the add ran with.
+	 * @returns {void}
+	 * @private
+	 */
+	#dropChangesAnAddReplaced(nodes, operation, addMode) {
+		const parts = splitText(operation.apiPath, ".");
+		let tree = MapMethods.get(nodes, parts[0]);
+		for (let at = 1; at < parts.length - 1 && tree !== undefined; at++) tree = MapMethods.get(tree.children, parts[at]);
+		if (tree === undefined) return;
+		if (parts.length > 1) {
+			const member = parts[parts.length - 1];
+			if (addMode === "replace") {
+				MapMethods.delete(tree.own, member);
+				if (tree.changed) MapMethods.delete(tree.changed, member);
+				if (tree.after) SetMethods.delete(tree.after, member);
+				MapMethods.delete(tree.children, member);
+				return;
+			}
+			if (tree.changed && MapMethods.get(tree.changed, member) === null) MapMethods.delete(tree.changed, member);
+			if (addMode !== "merge-replace") return;
+			tree = MapMethods.get(tree.children, member);
+			if (tree === undefined) return;
+		}
+		if (addMode !== "merge-replace") return;
+		// An add's history entry always records its moduleID, which the replay re-adds the module under; a module a later
+		// remove() took off owns nothing, and drops nothing.
+		this.#dropChangesInBroughtMembers(
+			tree,
+			`${operation.apiPath}.`,
+			this.handlers.ownership.getModulePaths(operation.moduleID),
+			operation.moduleID
+		);
+	}
+
+	/**
+	 * Drop the changes a `merge-replace` add replaced in the members its module brings into a node, read off what the
+	 * module placed below the node's path in the copy the replay built: the paths it owns whose record holds the value the
+	 * add put there. A file a folder flattens onto the node it is added at (the folder's only file, whose default gives
+	 * the node its function) is recorded at the path named after the file with no value, as it put nothing there, so a
+	 * member of that name is not brought and keeps its changes. A write or delete made at a brought member is not made
+	 * again. Where the module brings a leaf onto a leaf, the leaf that stood there is replaced, and the changes made below
+	 * it go with it. Where the module brings a namespace, or brings a leaf onto a namespace (another module holds paths
+	 * below the member), it merges into the node there, and the same rule runs on that node's members: the changes made at
+	 * the members the module does not bring stand.
+	 * @param {{own: Map, changed?: Map, children: Map, after?: Set}} tree - The changes in the node.
+	 * @param {string} prefix - The node's api path with a trailing `.`.
+	 * @param {string[]} owned - The api paths the module owns.
+	 * @param {string} moduleID - The module's ID.
+	 * @returns {void}
+	 * @private
+	 */
+	#dropChangesInBroughtMembers(tree, prefix, owned, moduleID) {
+		const brought = new Map();
+		const ownership = this.handlers.ownership;
+		for (let index = 0; index < owned.length; index++) {
+			if (!StringMethods.startsWith(owned[index], prefix)) continue;
+			const history = ownership.getPathHistory(owned[index]);
+			let placed = false;
+			for (let at = 0; at < history.length && !placed; at++) placed = history[at].moduleID === moduleID && history[at].value !== undefined;
+			if (!placed) continue;
+			const rest = splitText(StringMethods.slice(owned[index], prefix.length), ".");
+			// Whether the module brings a namespace at the member: it placed paths below it.
+			MapMethods.set(brought, rest[0], MapMethods.get(brought, rest[0]) === true || rest.length > 1);
+		}
+		for (let index = 0, list = mapEntriesToArray(brought); index < list.length; index++) {
+			const member = list[index][0];
+			MapMethods.delete(tree.own, member);
+			if (tree.changed) MapMethods.delete(tree.changed, member);
+			if (tree.after) SetMethods.delete(tree.after, member);
+			const below = MapMethods.get(tree.children, member);
+			if (below === undefined) continue;
+			// A leaf brought onto a namespace another module holds paths below merges into it, as a namespace does.
+			if (list[index][1] || ownership.othersOwnBelow(`${prefix}${member}`, moduleID))
+				this.#dropChangesInBroughtMembers(below, `${prefix}${member}.`, owned, moduleID);
+			else MapMethods.delete(tree.children, member);
+		}
+	}
+
+	/**
 	 * The api paths of the members a reload keeps (see {@link Slothlet#runtimeWritesOf}).
 	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
 	 * @returns {string[]} Their paths.
@@ -4522,29 +4615,56 @@ class Slothlet {
 		// made through the api manager while it ran drops a member's write or delete: that is the framework's own write, which the
 		// trap does not note, and the module it mounted or took off is what stands.
 		const changedByOperation = new Set();
+		// The root members an add() that replaces what it lands on took the node of while the reload ran: the changes made in the
+		// node that stood at the capture are not made in what stands there now. A remove() is not read here: one that takes its
+		// share off a node another module also holds reverts that node and keeps it, and one that took the node off left the
+		// root without it, or holding another node, which the check below reads from the tree.
+		const replacedByOperation = new Set();
+		const defaultAddMode = this.config.api.collision.mode.api;
 		for (let index = historyAtCapture; index < operationHistory.length; index++) {
 			const operation = operationHistory[index];
 			if (operation.type !== "add" && operation.type !== "remove") continue;
+			// An add's history entry always records its options, with the per-call collision options the config locks left out.
+			const addMode =
+				operation.type !== "add" ? null : operation.options.forceOverwrite ? "replace" : operation.options.collisionMode || defaultAddMode;
 			// Only an operation at the root member's own key drops its write or delete; one at a path below it (a nested add()) leaves it.
 			// A removal by moduleID carries the root members its module was mounted at.
 			if (Arrays.isArray(operation.keys)) {
 				for (let at = 0; at < operation.keys.length; at++) SetMethods.add(changedByOperation, operation.keys[at]);
 			} else if (typeof operation.apiPath === "string" && splitText(operation.apiPath, ".").length === 1) {
 				SetMethods.add(changedByOperation, operation.apiPath);
+				if (addMode === "replace") SetMethods.add(replacedByOperation, operation.apiPath);
 			}
+			if (addMode !== null && typeof operation.apiPath === "string")
+				this.#dropChangesAnAddReplaced(runtimeWrites.nodes, operation, addMode);
 		}
 		runtimeWrites.root = filterList(
 			this.#runtimeWritesOf(replacedApi, true).root,
 			(write) => !SetMethods.has(changedByOperation, write[0])
 		);
-		// The changes made in a node are kept the same way: a member removed and added again while the reload ran is another node
-		// by the swap, so the changes made in the one that stood at the capture are not made in it.
+		// The changes made in a node are kept the same way: a member a replacing add() (a forced add included) landed on while the
+		// reload ran is another node by the swap, so the changes made in the one that stood at the capture are not made in it. A
+		// forced add can keep the node's wrapper and only give it another proxy, so this is read from the operations, not the
+		// wrapper. For any other member, the root must hold the same node it held at the capture: a remove() that took it off
+		// left none there, or another node an add() put there after it. A lazy node whose load of the replaced tree ends while the
+		// reload runs puts its loaded proxy in its parent in place of the stand-in the capture read: it is the same node, and its
+		// changes are kept.
 		for (let index = 0, list = mapEntriesToArray(runtimeWrites.nodes); index < list.length; index++) {
 			const key = list[index][0];
+			if (SetMethods.has(replacedByOperation, key)) {
+				MapMethods.delete(runtimeWrites.nodes, key);
+				continue;
+			}
 			const seen = MapMethods.get(runtimeWrites.held, key);
 			const now = Reflect.getOwnPropertyDescriptor(replacedApi, key);
-			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
+			if (now === undefined || seen === undefined || now.get !== seen.get || now.set !== seen.set) {
 				MapMethods.delete(runtimeWrites.nodes, key);
+				continue;
+			}
+			if (Objects.is(now.value, seen.value)) continue;
+			const nowNode =
+				now.value !== null && (typeof now.value === "object" || typeof now.value === "function") ? resolveWrapper(now.value) : null;
+			if (nowNode === null || nowNode !== resolveWrapper(seen.value)) MapMethods.delete(runtimeWrites.nodes, key);
 		}
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
@@ -5314,7 +5434,8 @@ class Slothlet {
 		}
 
 		// The instance's own handlers, also when the shutdown was asked for from a run(): a run's forks are the run's.
-		const ownHandlers = (this.#fields ?? this).handlers;
+		const own = this.#fields ?? this;
+		const ownHandlers = own.handlers;
 
 		// Shutdown versioning manager — clears all dispatcher/registry/metadata state.
 		ownHandlers.versionManager?.shutdown();
@@ -5330,6 +5451,9 @@ class Slothlet {
 		// Runs that kept trees loaded under this ID across a restart keep its files' records until the last is torn down.
 		if (this.#scopeKeptForCopies) this.#scopeKeptForCopies = false;
 		else forgetInstanceScripts(this.instanceID);
+		// The seals of the tree's stamped CommonJS loads go with it; a restart builds the tree with a loader of its own, and
+		// the runs it keeps open hold the trees they read, with their loaders.
+		if (!this._restarting) own.processors.loader.releaseSeals();
 		this.#releaseImportScope();
 		releaseModuleMakers(this);
 

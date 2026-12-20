@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:10-08:00 (1797666070)
+ *	@Last modified time: 2026-12-19T16:05:49-08:00 (1797725149)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -738,6 +738,7 @@ function requireShared(url, stub) {
  */
 const SCRIPTS_READER = Objects.freeze({
 	lookup: (key, hash) => {
+		key = recordKey(key);
 		const hashes = MapMethods.get(LOADED_SCRIPTS, key);
 		const helpers = MapMethods.get(HELPER_SCRIPTS, key);
 		const helper = hash !== undefined && Boolean(helpers == null ? undefined : ArrayMethods.includes(helpers, hash));
@@ -751,12 +752,14 @@ const SCRIPTS_READER = Objects.freeze({
 		};
 	},
 	hashes: (key) => {
+		key = recordKey(key);
 		const hashes = concatLists(MapMethods.get(LOADED_SCRIPTS, key) ?? [], MapMethods.get(HELPER_SCRIPTS, key) ?? []);
 		const builds = MapMethods.get(SEALED_BUILDS, key);
 		if (builds !== undefined) for (const hash of mapKeys(builds)) if (liveSealedBuild(key, hash) !== null) listPush(hashes, hash);
 		return hashes;
 	},
 	text: (key, hash) => {
+		key = recordKey(key);
 		const build = liveSealedBuild(key, hash);
 		if (build !== null) return build.text;
 		const texts = MapMethods.get(LOADED_TEXTS, key);
@@ -1090,7 +1093,7 @@ function sharedState() {
 		imports: IMPORTS_READER,
 		scripts: SCRIPTS_READER,
 		commonJS: COMMONJS_READER,
-		scriptKeyOf: (url) => (SCRIPT_KEY_OF ? SCRIPT_KEY_OF(url) : url),
+		scriptKeyOf: (url) => recordKey(SCRIPT_KEY_OF ? SCRIPT_KEY_OF(url) : url),
 		own: (url) => MapMethods.get(OWN_MODULES, url),
 		claim: claimForCopy,
 		hooks: () => installInstanceImportHooks(NODE_MODULE),
@@ -4117,10 +4120,12 @@ function instanceCommonJSVersion(instanceID) {
  * for its own copies of its files (#597), and its claim. Its ES module copies stay in Node's module cache (which has
  * no eviction) but are no longer reachable from a live instance.
  * @param {string} instanceID - The instance ID.
+ * @param {boolean} [retired=false] - Whether the instance holding the ID lets go of it (its own handle releases it), so
+ *   the sources of an ID a full reload replaced are kept while a later ID of the instance's is claimed.
  * @returns {void}
  * @private
  */
-function releaseScope(instanceID) {
+function releaseScope(instanceID, retired = false) {
 	MapMethods.delete(SCOPES, instanceID);
 	MapMethods.delete(INSTANCE_ESM_URLS, instanceID);
 	for (let ofIndex = 0, ofList = setToArray(LEAF_URLS); ofIndex < ofList.length; ofIndex++) {
@@ -4140,7 +4145,16 @@ function releaseScope(instanceID) {
 			held = ofEntry[1];
 		if (held.instanceID === instanceID) MapMethods.delete(TICKETS, ticket);
 	}
-	// The scripts this copy recorded for the instance's own copies of its files go with it (#597).
+	// The scripts this copy recorded for the instance's own copies of its files go with it (#597). They are recorded under
+	// the instance's first ID for every ID a full reload gives it (see recordKey), so an ID a reload replaced, or a failed
+	// reload claimed, leaves them while the instance runs on under another ID of its own: the code of the copy the reload
+	// replaced keeps its definer's standing (docs/PERMISSIONS.md), and is told by them to run its file's own source. They
+	// go once the instance lets go of its last ID.
+	const family = scriptIDFamily(instanceID);
+	let familyRuns = false;
+	if (retired) {
+		for (const claimed of mapKeys(CLAIMS)) if (claimed !== instanceID && scriptIDFamily(claimed) === family) familyRuns = true;
+	}
 	for (
 		let ofIndex = 0,
 			ofList = concatLists(concatLists(mapKeysToArray(LOADED_SCRIPTS), mapKeysToArray(HELPER_SCRIPTS)), mapKeysToArray(SEALED_BUILDS));
@@ -4148,7 +4162,9 @@ function releaseScope(instanceID) {
 		ofIndex++
 	) {
 		const key = ofList[ofIndex];
-		if (scriptKeyInstance(key) !== String(instanceID)) continue;
+		const owner = scriptKeyInstance(key);
+		if (familyRuns || owner === null) continue;
+		if (owner !== String(instanceID) && !(retired && scriptIDFamily(owner) === family)) continue;
 		MapMethods.delete(LOADED_SCRIPTS, key);
 		MapMethods.delete(SEALED_BUILDS, key);
 		MapMethods.delete(LOADED_TEXTS, key);
@@ -4178,7 +4194,7 @@ function claimHere(instanceID) {
 			return scopeRequire(filePath, instanceID, options);
 		},
 		release: () => {
-			if (MapMethods.get(CLAIMS, instanceID) === handle) releaseScope(instanceID);
+			if (MapMethods.get(CLAIMS, instanceID) === handle) releaseScope(instanceID, true);
 		}
 	});
 	MapMethods.set(CLAIMS, instanceID, handle);
@@ -4772,7 +4788,14 @@ function loadInstanceModule(url, context, nextLoad) {
 	const params = new URLSearchParams(query);
 	// A CommonJS file's source is recorded as it is loaded, as an ES module's is below (#597) — but not a package's
 	// under `node_modules` as written: frame placement hashes such a file from disk when it needs to.
-	if (shouldRecordCommonJS(base, result)) recordLoadedSource(url, result);
+	// A `.js` CommonJS file `require()`d in a scope is sealed below under its plain path, as a `.cjs` file is: the unsealed
+	// record under the query URL would leave its frames unplaced.
+	const sealedBelow =
+		URLSearchParamsMethods.has(params, REQUIRE_PARAM) &&
+		!URLSearchParamsMethods.has(params, MODULE_REQUIRE_PARAM) &&
+		isCommonJSLoad(result) &&
+		scopeLoadKind(url) !== null;
+	if (!sealedBelow && shouldRecordCommonJS(base, result)) recordLoadedSource(url, result);
 	if (URLSearchParamsMethods.has(params, MODULE_REQUIRE_PARAM)) {
 		// require() made by an instance's ES module: the instance's copy, from a stub that leaves Node's cache (#755).
 		URLSearchParamsMethods.delete(params, MODULE_REQUIRE_PARAM);
@@ -4788,7 +4811,12 @@ function loadInstanceModule(url, context, nextLoad) {
 	if (URLSearchParamsMethods.has(params, REQUIRE_PARAM)) {
 		// require() of a file in an instance scope: an ES module is served the instance's copy;
 		// anything else is CommonJS (or JSON/addon) and already served by the scope's private cache.
-		if (result?.format !== "module") return result;
+		if (result?.format !== "module") {
+			const kind = scopeLoadKind(url);
+			if (kind !== null && shouldRecordCommonJS(base, result))
+				return sealLoadedSource(base, result, kind === "helper", kind === "leaf" ? (ACTIVE?.seal ?? null) : null);
+			return result;
+		}
 		URLSearchParamsMethods.delete(params, REQUIRE_PARAM);
 		const target = `${base}?${params}`;
 		const ticket = mintTicket(URLSearchParamsMethods.get(params, "slothlet_instance"), () => requireESM(target));
@@ -5091,6 +5119,37 @@ function recordedScriptHashes(url) {
  */
 export function recordedScriptCount() {
 	return sharedState().scripts.count();
+}
+
+/**
+ * The first ID of an instance an ID is one of: a full reload gives the instance a later ID of the same first one.
+ * @param {string} instanceID - The ID.
+ * @returns {string} The first ID.
+ * @private
+ */
+function scriptIDFamily(instanceID) {
+	return splitText(String(instanceID), "_reload_")[0];
+}
+
+/**
+ * The key a script key's sources are recorded under: the same key with its instance tag reduced to the instance's first
+ * ID (see {@link scriptIDFamily}), so every copy of a file the instance loads under the IDs full reloads give it is
+ * recorded under one key, the newest {@link SCRIPTS_PER_KEY} sources each, as a file reloaded under one ID is. A
+ * replaced copy's code keeps its standing while its source is listed, and the records stay as many as the instance's
+ * files however often it reloads. A key with no instance tag is itself.
+ * @param {string} key - A script key: path, instance tag and mount tag, NUL-separated.
+ * @returns {string} The key its sources are recorded under.
+ * @private
+ */
+function recordKey(key) {
+	const first = StringMethods.indexOf(key, "\u0000");
+	if (first === -1) return key;
+	const second = StringMethods.indexOf(key, "\u0000", first + 1);
+	if (second === -1) return key;
+	const tag = StringMethods.slice(key, first + 1, second);
+	if (tag === "") return key;
+	const family = scriptIDFamily(tag);
+	return family === tag ? key : `${StringMethods.slice(key, 0, first + 1)}${family}${StringMethods.slice(key, second)}`;
 }
 
 /**

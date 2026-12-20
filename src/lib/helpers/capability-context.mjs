@@ -76,8 +76,15 @@ import {
 import { readStack, stackSites } from "#helpers/stack-read";
 import { isOwnTopLevelOf, ownBindingsRefusal, internals as instanceImportsInternals } from "#helpers/instance-imports";
 import { toComparablePath, internals as framePlacementInternals } from "#handlers/frame-placement";
-const { fileNodes, frameDefiner, runtime_codeWritersOnStack, runtime_frameModuleTag, runtime_loadingFileRunning, runtime_loadingHelper } =
-	framePlacementInternals("lib/helpers/capability-context");
+const {
+	fileNodes,
+	frameDefiner,
+	runtime_codeWritersOnStack,
+	runtime_frameModuleTag,
+	runtime_loadingFileCalling,
+	runtime_loadingFileRunning,
+	runtime_loadingHelper
+} = framePlacementInternals("lib/helpers/capability-context");
 
 const { setCapabilityCheck, instanceClaimed, moduleCodeName } = instanceImportsInternals("lib/helpers/capability-context");
 
@@ -818,7 +825,13 @@ function runnerCompilesLoad(slothlet, filename, runnerCompile) {
 	// over. A name no load can take stays refused.
 	for (let index = 0; index < loads.length; index++) {
 		const load = loads[index];
-		if (load.stamp !== stamp || WeakSetMethods.has(RUNNER_COMPILED_LOADS, load) || !namesLoadURL(filename, load.url)) continue;
+		if (
+			load.stamp !== stamp ||
+			WeakSetMethods.has(RUNNER_COMPILED_LOADS, load) ||
+			typeof load.url !== "string" ||
+			!namesLoadURL(filename, load.url)
+		)
+			continue;
 		WeakSetMethods.add(RUNNER_COMPILED_LOADS, load);
 		WeakMapMethods.set(RUNNER_COMPILED_LOAD_NAMES, load, filename);
 		if (compiledNames === undefined) WeakMapMethods.set(RUNNER_COMPILED_NAMES, slothlet, (compiledNames = new Set()));
@@ -957,6 +970,29 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 	}
 	// A file of the instance's linking an import: its own code, whatever the stack says (nothing of the file's runs yet).
 	if (caller === null && moduleFile !== null) caller = UNATTRIBUTED_READER;
+	// The top-level code of a file the loader is reading runs as the file's module path, as on its first load, also when nodes
+	// of an earlier load of the file still stand (a reload that keeps the nodes it rebuilds): none of them is the code running.
+	if (caller !== null && caller !== UNATTRIBUTED_READER && moduleFile === null) {
+		if (runtime_loadingFileRunning(slothlet, null)?.paths?.length) caller = UNATTRIBUTED_READER;
+		else {
+			// A function an earlier copy of a CommonJS file handed out, called while a load of the file runs (as the new copy's top
+			// level does): its frame says which leaf the code is, where the load's flow names the module.
+			const loader = slothlet.processors?.loader;
+			const definer =
+				typeof loader?.loadingCommonJS === "function" && loader.loadingCommonJS()
+					? frameDefiner(contextManager?.runningInstanceID?.() ?? null)
+					: null;
+			// Only a function of a file a CommonJS load runs now: the load's flow names the module for no other code.
+			const definerFile = definer?.wrapper?.____slothletInternal?.filePath;
+			if (
+				definer?.wrapper &&
+				definer.wrapper.____slothlet === slothlet &&
+				definerFile &&
+				ArrayMethods.some(loader.loadsOfFile(toComparablePath(definerFile)), (e) => e.seal !== undefined)
+			)
+				caller = definer.wrapper;
+		}
+	}
 	// A file's own top-level code as it first loads, or an import it links, before any node stands for it: decided as the
 	// file's module path (S4), as the loader reads it ahead of the build. Code that names no file loading (a helper's top
 	// level, code no load accounts for) stays refused.
@@ -1002,7 +1038,24 @@ export function internals(consumer) {
 			holdCapabilityCheck,
 			releaseCapabilityCheck
 		};
-	return { UNATTRIBUTED_READER };
+	return { UNATTRIBUTED_READER, loadingTopLevel };
+}
+
+/**
+ * The load of an instance's file whose own code is running now, before its leaves exist (a file's top level as it first
+ * loads, or as a reload reads it again): the code that makes an access then runs as the file's module path, as the
+ * loader reads it ahead of the build (#1716), whatever the flow it runs in names. A package's code or a host file's
+ * between the file's code and the access acts for the file's code; past 1024 frames of it the load's paths are not
+ * known (see `runtime_loadingFileCalling`). Read only while the instance's loader is loading a file.
+ * @param {object} slothlet - The instance.
+ * @returns {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @internal
+ * @example
+ * loadingTopLevel(slothlet); // { path: "/app/api/sync.mjs", moduleID: null, paths: ["sync"] } while sync.mjs loads
+ */
+function loadingTopLevel(slothlet) {
+	if (slothlet?.processors?.loader?.isLoading?.() !== true) return null;
+	return runtime_loadingFileCalling(slothlet);
 }
 
 /**

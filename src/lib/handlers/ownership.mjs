@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T14:22:35-08:00 (1797632555)
+ *	@Last modified time: 2026-12-19T10:47:25-08:00 (1797706045)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,6 +48,8 @@ import {
 	StringMethods,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -122,6 +124,73 @@ function isIndexable(value) {
  */
 function isLeafValue(value) {
 	return value !== undefined && (typeof value === "function" || typeof value !== "object" || value === null);
+}
+
+/**
+ * Make an ownership entry's `value` answer a node it no longer holds (see {@link OwnershipManager#unpinBelow}): the node
+ * while anything else holds it, then the plain value. Writing the value sets it as a plain field again.
+ * @param {object} entry - The entry.
+ * @param {object|Function} node - The node it recorded.
+ * @param {*} plain - The plain value the node held.
+ * @returns {void}
+ * @private
+ */
+function holdWeakly(entry, node, plain) {
+	holdByRef(entry, { ref: new WeakRef(node), plain });
+}
+
+/**
+ * How each entry {@link holdWeakly} changed holds its node: the weak reference and the plain value. An entry not here
+ * holds its value as a plain field.
+ * @type {WeakMap<object, {ref: WeakRef<object>, plain: *}>}
+ * @private
+ */
+const WEAK_HOLDS = new WeakMap();
+
+/**
+ * Make an entry's `value` answer through a weak hold (see {@link holdWeakly}); the hold is kept as it is, so the entry
+ * holds the node no more strongly than the entry the hold came from.
+ * @param {object} entry - The entry.
+ * @param {{ref: WeakRef<object>, plain: *}} hold - The weak reference to the node and the plain value it held.
+ * @returns {void}
+ * @private
+ */
+function holdByRef(entry, hold) {
+	WeakMapMethods.set(WEAK_HOLDS, entry, hold);
+	Objects.defineProperty(entry, "value", {
+		__proto__: null,
+		configurable: true,
+		enumerable: true,
+		get: () => WeakRefMethods.deref(hold.ref) ?? hold.plain,
+		set: (value) => {
+			WeakMapMethods.delete(WEAK_HOLDS, entry);
+			Objects.defineProperty(entry, "value", { __proto__: null, configurable: true, enumerable: true, writable: true, value });
+		}
+	});
+}
+
+/**
+ * The fields of an entry's value as the entry holds it, for a snapshot to restore: the weak hold when the entry has one,
+ * so the snapshot holds the node no more strongly than the entry did, else the value itself.
+ * @param {object} entry - The entry.
+ * @returns {{value: *, weakHold: ({ref: WeakRef<object>, plain: *}|null)}} The value fields.
+ * @private
+ */
+function valueFields(entry) {
+	const weakHold = WeakMapMethods.get(WEAK_HOLDS, entry) ?? null;
+	return weakHold ? { value: undefined, weakHold } : { value: entry.value, weakHold: null };
+}
+
+/**
+ * Set an entry's value from {@link valueFields}: the weak hold again when it had one, else the value.
+ * @param {object} entry - The entry.
+ * @param {{value: *, weakHold?: ({ref: WeakRef<object>, plain: *}|null)}} fields - The value fields.
+ * @returns {void}
+ * @private
+ */
+function restoreValue(entry, fields) {
+	if (fields.weakHold) holdByRef(entry, fields.weakHold);
+	else entry.value = fields.value;
 }
 
 /**
@@ -587,6 +656,55 @@ export class OwnershipManager extends ComponentBase {
 				entry.frontsUserProxy = impl !== null && typeof impl === "object" && frontsUserProxy(impl);
 			}
 		}
+	}
+
+	/**
+	 * Stop a module's entries below a path from holding their nodes: a reload that resets a lazy folder without loading it
+	 * parks the nodes below it, which are released when nothing else holds them, and the folder's next load records what
+	 * it builds then. Until then an entry answers the node while anything holds it, as it did before the reset (a
+	 * rollback restores it, its kind reads as the node's), and the plain value the node held once the node is gone.
+	 * Writing the entry's value sets it as before.
+	 * @param {string} apiPath - The folder's path; its own entries stay as they are.
+	 * @param {string} moduleID - The module whose entries are changed.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.unpinBelow("ns", moduleID);
+	 */
+	unpinBelow(apiPath, moduleID) {
+		const prefix = `${apiPath}.`;
+		for (const ofEntry of mapEntries(this.pathToModule)) {
+			if (!StringMethods.startsWith(ofEntry[0], prefix)) continue;
+			const stack = ofEntry[1];
+			for (let ofIndex = 0; ofIndex < stack.length; ofIndex++) {
+				const entry = stack[ofIndex];
+				if (entry.moduleID !== moduleID) continue;
+				const node = entry.value;
+				const wrapper = resolveWrapper(node);
+				if (wrapper) holdWeakly(entry, node, wrapper.____slothletInternal.impl);
+			}
+		}
+	}
+
+	/**
+	 * Give an entry registered from another the weak hold the other has (see {@link OwnershipManager#unpinBelow}), so the
+	 * copy holds the node no more strongly than the entry it was made from. An entry whose value the registration did
+	 * not set to that entry's answer is left as it is.
+	 * @param {object} fromEntry - The entry the registration was made from.
+	 * @param {object|null} toEntry - The entry the registration left, or null when it left none.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.keepHold(entry, ownership.register({ moduleID, apiPath, value: entry.value, source }));
+	 */
+	keepHold(fromEntry, toEntry) {
+		const weakHold = WeakMapMethods.get(WEAK_HOLDS, fromEntry);
+		if (!weakHold || !toEntry || toEntry === fromEntry) return;
+		const descriptor = Objects.getOwnPropertyDescriptor(toEntry, "value");
+		if (!descriptor || !("value" in descriptor) || descriptor.value !== fromEntry.value) return;
+		holdByRef(toEntry, weakHold);
 	}
 
 	/**
@@ -1337,6 +1455,25 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a module other than `moduleID` holds a path below `apiPath` that is on the api: the member is a namespace
+	 * of theirs, not a leaf.
+	 * @param {string} apiPath - The member's api path.
+	 * @param {string} moduleID - The module left out.
+	 * @returns {boolean} True when another module holds a path below the member.
+	 * @public
+	 */
+	othersOwnBelow(apiPath, moduleID) {
+		const prefix = `${apiPath}.`;
+		for (let index = 0, list = mapEntriesToArray(this.pathToModule); index < list.length; index++) {
+			if (!StringMethods.startsWith(list[index][0], prefix)) continue;
+			for (let at = 0, stack = list[index][1]; at < stack.length; at++) {
+				if (stack[at].moduleID !== moduleID && !stack[at].shadowedBy) return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Get ownership history for path
 	 * @param {string} apiPath - API path to query
 	 * @returns {Array<Object>} Ownership history stack
@@ -1549,7 +1686,7 @@ export class OwnershipManager extends ComponentBase {
 			/* v8 ignore if */
 			if (!entry) continue;
 			MapMethods.set(snapshot, path, {
-				value: entry.value,
+				...valueFields(entry),
 				filePath: entry.filePath,
 				exportPath: entry.exportPath ?? null,
 				memberExportPaths: entry.memberExportPaths ?? null,
@@ -1579,13 +1716,14 @@ export class OwnershipManager extends ComponentBase {
 				? undefined
 				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
 		if (!entry) return;
-		entry.value = snapshot.value;
+		restoreValue(entry, snapshot);
 		// The restored value is what is live at the path again, so the Proxy mark follows it (#1627): a candidate's
 		// overwrite could have set or cleared it, and the restore puts both back together. Unlike register()'s
 		// duplicate branch there is no value-less touch to respect — the restore overwrites the value outright, and
-		// an entry whose value is nothing never legitimately carries the mark.
-		entry.frontsUserProxy =
-			snapshot.value !== undefined && snapshot.value !== null && typeof snapshot.value === "object" && frontsUserProxy(snapshot.value);
+		// an entry whose value is nothing never legitimately carries the mark. The mark is read off the entry after
+		// the restore, so a weakly held value answers through its hold.
+		const restored = entry.value;
+		entry.frontsUserProxy = restored !== undefined && restored !== null && typeof restored === "object" && frontsUserProxy(restored);
 		entry.filePath = snapshot.filePath;
 		entry.exportPath = snapshot.exportPath ?? null;
 		entry.memberExportPaths = snapshot.memberExportPaths ?? null;
@@ -1629,7 +1767,7 @@ export class OwnershipManager extends ComponentBase {
 				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
 		if (!entry) return undefined;
 		return {
-			value: entry.value,
+			...valueFields(entry),
 			filePath: entry.filePath,
 			exportPath: entry.exportPath ?? null,
 			memberExportPaths: entry.memberExportPaths ?? null,
