@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:47:56-08:00 (1797706076)
+ *	@Last modified time: 2026-12-19T18:11:00-08:00 (1797732660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3953,6 +3953,29 @@ class Slothlet {
 		const own = this.#fields ?? this;
 		if (epoch === own._treeEpoch) return own.processors?.loader ?? null;
 		return this.processors?.loader ?? null;
+	}
+
+	/**
+	 * Every loader the instance holds now: the instance's own, the one the running code reads, the one a full reload
+	 * under way builds with, and those of the trees built for runs (see {@link Slothlet#buildCopy}). A file a run's
+	 * reload loads is loaded by its tree's loader, which code that reads the instance's fields from outside that run
+	 * (the file's own top level, in its load's store) is not answered with.
+	 * @returns {Array<object>} The loaders, each once.
+	 * @internal
+	 *
+	 * @example
+	 * slothlet._loaders().some((loader) => loader.isLoading());
+	 */
+	_loaders() {
+		const loaders = new Set();
+		const add = (loader) => {
+			if (loader) SetMethods.add(loaders, loader);
+		};
+		add((this.#fields ?? this).processors?.loader);
+		add(this.processors?.loader);
+		add(this.#reloadWindow?.next?.processors?.loader);
+		for (const entry of mapEntries(this.#treeSets)) add(entry[1].values?.processors?.loader);
+		return setToArray(loaders);
 	}
 
 	/**

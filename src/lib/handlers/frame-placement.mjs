@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:29:42-08:00 (1797712182)
+ *	@Last modified time: 2026-12-19T18:09:50-08:00 (1797732590)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5773,11 +5773,12 @@ function runtime_importedUnder(wrapper, location) {
  *   its code runs for whoever called it, so the walk goes on to the code further out. A copy loaded for one api file
  *   (`helpers: "module"`) is that file's alone, and a full reload loads every helper again under the instance's new ID:
  *   a file built from another copy, or before the reload, says nothing of this one.
+ * @param {object|null} [loader=null] - The loader to ask; null for the one the running code reads through the instance.
  * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
  * @internal
  */
-function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers = false) {
-	const loader = slothlet?.processors?.loader;
+function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers = false, loader = null) {
+	loader ??= slothlet?.processors?.loader;
 	if (typeof loader?.loadingFile !== "function") return null;
 	if (importer !== null) return loader.loadingFile(toComparablePath(importer), runtime_frameModuleTag(importer), importer);
 	for (const frame of framesOf(runtime_captureFrames(24))) {
@@ -5792,7 +5793,7 @@ function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers
 		}
 		const load = loader.loadingFile(frame.path, mount, frame.line, scriptStamp);
 		if (load) return load;
-		const helper = runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path, frame) : null;
+		const helper = runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path, frame, loader) : null;
 		if (evaluatingHelpers && helper?.evaluated) continue;
 		return helper;
 	}
@@ -5805,15 +5806,22 @@ function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers
  * That code runs before the file's leaves exist, on a reload as on the first load, so it has no `self`, even where a
  * node from an earlier load already stands at the file's path. A helper file counts while the copy of it that runs may
  * still be evaluating; once an api file that imported that copy has been built, its code runs for the code that called
- * it (a leaf's own code keeps the leaf's `self`, the top level's call of it is refused).
+ * it (a leaf's own code keeps the leaf's `self`, the top level's call of it is refused). Every loader of the instance is
+ * asked: a reload started inside the host's `run()` loads the file with the run's tree's loader, which the file's top
+ * level, running in its load's store, does not read through the instance.
  * @returns {boolean} True when it is.
  * @internal
  */
 function runtime_readAtLoadingTopLevel() {
 	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
 		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
-		if (!slothlet || !runtime_instanceRuns(slothlet) || slothlet.processors?.loader?.isLoading?.() !== true) continue;
-		if (runtime_loadingFileRunning(slothlet, null, true) !== null) return true;
+		if (!slothlet || !runtime_instanceRuns(slothlet)) continue;
+		const loaders = typeof slothlet._loaders === "function" ? slothlet._loaders() : [slothlet.processors?.loader];
+		for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
+			const loader = loaders[loaderIndex];
+			if (loader?.isLoading?.() !== true) continue;
+			if (runtime_loadingFileRunning(slothlet, null, true, loader) !== null) return true;
+		}
 	}
 	return false;
 }
@@ -5830,16 +5838,17 @@ function runtime_readAtLoadingTopLevel() {
  * @param {object} slothlet - The instance.
  * @param {string} helperPath - The helper's file, in comparable form.
  * @param {{path: string, line: string}|null} [frame=null] - The helper's frame, whose location names the copy.
+ * @param {object|null} [loader=null] - The loader to ask; null for the one the running code reads through the instance.
  * @returns {{path: string, moduleID: null, paths: ReadonlyArray<string>, evaluated: boolean}|null} The paths it runs
  *   as, or null.
  * @private
  */
-function runtime_loadingHelper(slothlet, helperPath, frame = null) {
+function runtime_loadingHelper(slothlet, helperPath, frame = null, loader = null) {
 	const graph = runtime_ladderGraph(slothlet.instanceID);
 	// The copy the frame runs in: the instance ID it was loaded under, and the one api file it was loaded for, if any.
 	const family = frame === null ? null : runtime_frameInstanceTag(frame.line);
 	const copy = family === null ? null : runtime_helperCopyOf(family, frame);
-	const loader = slothlet.processors.loader;
+	loader ??= slothlet.processors.loader;
 	const paths = new Set();
 	const seen = setFrom([helperPath]);
 	const queue = [helperPath];
