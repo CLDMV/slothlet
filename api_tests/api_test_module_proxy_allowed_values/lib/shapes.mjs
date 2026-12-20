@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:44:52-08:00 (1797749092)
+ *	@Last modified time: 2026-12-20T10:55:48-08:00 (1797792948)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -254,8 +254,29 @@ function j() {
 export const makers = { a, b, c, d, e, g, h, i, j };
 
 /**
- * A Proxy whose `get` trap answers `m` as a primitive and as an object holding `secret` on alternate reads: a serializer
- * that decides what to leave out on one read and writes another lets `secret` through.
+ * Whether the `ps` Proxy answers `m` as a primitive and as an object on alternate reads. It is armed by the
+ * serialization rows that hold the alternation to plain JS (module-proxy-allowed-reader-values), which call
+ * {@link armSwitching} before they build the api; every other reader — the api-structures sweep among them —
+ * sees it answer the primitive, so the member's shape is its own on every load.
+ * @type {boolean}
+ * @private
+ */
+const SWITCHING_KEY = Symbol.for("slothlet.test.module-proxy-allowed-values.switching");
+
+/**
+ * Arm the `ps` Proxy's alternation for the api instances this process builds after the call: the instance's
+ * copy of this module reaches the same flag through the registered symbol, whether slothlet loaded its own
+ * instance of the file or not.
+ * @returns {void}
+ */
+export function armSwitching() {
+	(globalThis[SWITCHING_KEY] ??= { alternate: false }).alternate = true;
+}
+
+/**
+ * A Proxy whose `get` trap answers `m` as a primitive, and as an object holding `secret` on alternate reads once
+ * {@link armSwitching} has run: a serializer that decides what to leave out on one read and writes another lets
+ * `secret` through.
  * @returns {object} The Proxy.
  */
 export function switching() {
@@ -264,7 +285,10 @@ export function switching() {
 		{ m: 0 },
 		{
 			get(t, key, receiver) {
-				if (key === "m") return reads++ % 2 === 0 ? 1 : { secret: "s", ok: 1 };
+				if (key === "m") {
+					if (!(globalThis[SWITCHING_KEY] ??= { alternate: false }).alternate) return 1;
+					return reads++ % 2 === 0 ? 1 : { secret: "s", ok: 1 };
+				}
 				return Reflect.get(t, key, receiver);
 			}
 		}
