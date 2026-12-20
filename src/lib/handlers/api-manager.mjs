@@ -1066,6 +1066,22 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * The latest add that placed the api root's member at `key`, or a path below it (see {@link ApiManager#holdsAddMount}),
+	 * or null: a runtime write over the key counts as written over the add's node only while no later add placed the key.
+	 * @param {string|symbol} key - The root member's key.
+	 * @returns {object|null} The add's history record, or null.
+	 * @internal
+	 */
+	latestAddAt(key) {
+		if (typeof key !== "string") return null;
+		const list = this._historyState().addHistory;
+		for (let index = list.length - 1; index >= 0; index--) {
+			if (addPlaces(list[index], key)) return list[index];
+		}
+		return null;
+	}
+
+	/**
 	 * The module of the add that placed the api root's member at `key` (see {@link ApiManager#holdsAddMount}), the latest
 	 * when several did, or null: the module a runtime change to the member reports when no owner is recorded at the key
 	 * (the keys an add at the root puts on the root).

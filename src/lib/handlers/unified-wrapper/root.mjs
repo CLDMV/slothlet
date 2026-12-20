@@ -404,6 +404,31 @@ const ROOT_WRITES = new WeakMap();
 const ROOT_DELETES = new WeakMap();
 
 /**
+ * The last runtime write code made at each member of an api root, by the api object it was written into: the module
+ * that wrote it (`null` for the host) and the latest add that had placed the key when it was written (see
+ * ApiManager#latestAddAt). A delete of a key an add placed counts the write only while no later add placed the key,
+ * and names the module that wrote it (#1717). A member deleted drops its record.
+ * @type {WeakMap<object, Map<string|symbol, {module: string|null, add: object|null}>>}
+ * @private
+ */
+const ROOT_WRITERS = new WeakMap();
+
+/**
+ * Record the runtime write code made at a member of an api root (see {@link ROOT_WRITERS}).
+ * @param {object|Function} api - The api object written.
+ * @param {string|symbol} prop - The member.
+ * @param {string|null} module - The module that wrote it, or null for the host.
+ * @param {object|null} add - The latest add that had placed the key, or null.
+ * @returns {void}
+ * @private
+ */
+function noteRootWriter(api, prop, module, add) {
+	let writers = WeakMapMethods.get(ROOT_WRITERS, api);
+	if (writers === undefined) WeakMapMethods.set(ROOT_WRITERS, api, (writers = new Map()));
+	MapMethods.set(writers, prop, { __proto__: null, module, add });
+}
+
+/**
  * No keys: what {@link ROOT_WRITES} answers for an api object nothing was written into.
  * @type {Set<string|symbol>}
  * @private
@@ -1081,8 +1106,8 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	let descriptor = op === "define" ? change.descriptor : undefined;
 	// A definition that changes nothing (freezing a root already frozen) is no write, as on a node (#667).
 	if (op === "define" && !Reflect.isExtensible(target) && isUnchangingDefinition(target, prop, descriptor)) return true;
-	// 1. The write check, once. #1717 seam: #1552 (a member that does not exist yet, judged in
-	// PermissionManager#resolveAccess) and D5 (a create-only level) are decided inside it.
+	// 1. The write check, once. A member that does not exist yet (#1552, judged in PermissionManager#resolveAccess) and a
+	// level that allows creating a member only (#1717) are decided inside it.
 	assertRootChange(slothlet, prop);
 	// A change the root refuses pins nothing: the function root's own `prototype` is fixed once the change is allowed.
 	if (op !== "set") fixRootPrototype(slothlet, target, prop);
@@ -1124,8 +1149,8 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	if (op === "define" && !hasOwn(api, prop) && hasOwn(target, prop)) return Reflect.defineProperty(target, prop, descriptor);
 	if (!rootTakesKey(target, prop)) return false;
 	// 4. The node an object or function is held as, built once. A definition that fixes the value (read-only and
-	// non-configurable) is not wrapped: the language requires the root to hand that value out as defined. #1717 seam: D1
-	// (a fixed accessor on the root is refused while permissions are on) is decided here, under the code #1597 names.
+	// non-configurable) is not wrapped: the language requires the root to hand that value out as defined. A fixed
+	// accessor on the root, refused while permissions are on (#1717), is decided here, under the code #1597 names.
 	let stored = value;
 	if (op === "set") {
 		// A node's proxy a write hands in that was made for this very path (the api manager stores a member it
@@ -1161,7 +1186,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	const own = isOwnRootWrite(slothlet);
 	const apiManager = slothlet.handlers.apiManager;
 	const named = typeof prop === "string" && !SetMethods.has(SELF_FRAMEWORK_ROOTS, prop);
-	// Whether the change is announced (D2), decided before it is made: a member's own descriptor before the change says
+	// Whether the change is announced (#1717), decided before it is made: a member's own descriptor before the change says
 	// which event it is. Nothing is announced for a framework or build write, or a definition that changes only a
 	// member's attributes (Object.seal, Object.freeze, enumerable: false), which places nothing; an assignment through
 	// an accessor member runs its setter and replaces nothing, as on a plain object. Looked up only when a subscriber
@@ -1179,10 +1204,11 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// `selfChangeTarget`), and records the creating module as its owner the way a top-level assignment through
 	// ApiManager#setOwnedProperty does. A definition the root view's reader itself made while no module executes records
 	// the reader (see `rootChangeWriter`). An assignment module code makes is recorded by setOwnedProperty, which it goes
-	// through. A member the host creates records no owner yet (see the D4 seam below, #1690). Whether the definition creates
+	// through. A member the host creates records no owner yet (see step 8, #1690). Whether the definition creates
 	// the member is read before it is made (ApiManager#writeOwnerOf reads the member's absence); the record is made
 	// once the definition stands.
-	const writer = named && !own && slothlet.____buildDepth === 0 && (op === "define" || announce) ? rootChangeWriter(slothlet) : null;
+	const writerRead = named && !own && slothlet.____buildDepth === 0;
+	const writer = writerRead && (op === "define" || announce) ? rootChangeWriter(slothlet) : null;
 	const placed = op === "define" && writer !== null ? apiManager.writeOwnerOf([prop], writer) : null;
 	// 7. The api object, and the root's target where the invariants bind it (a member made non-configurable, and every
 	// member once the root is closed).
@@ -1201,16 +1227,22 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 			return false;
 	}
 	// 8. The created-member record and the reload record.
-	// #1717 seam: D4 (a member the host creates is the root module's) records the root module here for a create with no
-	// writer, through ApiManager#hostWriteOwnerOf once #1690 lands.
+	// A member the host creates is the root module's (#1717): once #1690 lands, a create with no writer records the root
+	// module here, through ApiManager#hostWriteOwnerOf.
 	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value);
 	noteRootWrite(slothlet, api, prop, true);
-	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (D2). A
+	// The module that wrote the member (null for the host), and the add that had placed the key by then: a write over a key
+	// an add placed counts only when no add placed the key after it (see deleteRootMember).
+	let writerModule = null;
+	if (writerRead) {
+		const by = apiManager.ownedWriteInFlight(prop)?.writer ?? (op === "define" || announce ? writer : rootChangeWriter(slothlet));
+		writerModule = by?.____slothletInternal?.moduleID ?? null;
+	}
+	if (named && !own) noteRootWriter(api, prop, writerModule, apiManager.latestAddAt(prop));
+	// 9. The event, once the change stands: a member written at runtime is announced as one placed by a load is (#1717). A
 	// definition is reported by what the member holds after it: its value, or an accessor's getter (its setter when it has
 	// none), which is never called, whichever half the definition named.
 	if (announce) {
-		const owned = apiManager.ownedWriteInFlight(prop);
-		const writerModule = (owned?.writer ?? writer)?.____slothletInternal?.moduleID ?? null;
 		const impl = op === "set" ? stored : "value" in held ? held.value : (held.get ?? held.set);
 		emitRootMember(slothlet, before === undefined ? "impl:created" : "impl:changed", prop, impl, writerModule);
 	}
@@ -1250,7 +1282,7 @@ function deleteRootMember(slothlet, target, api, prop) {
 	const own = isOwnRootWrite(slothlet);
 	const apiManager = slothlet.handlers.apiManager;
 	// A deleted member is announced with what it held: its value, or an accessor's getter (its setter when it has none),
-	// never called. Seam M: until the mount-delete refusal (#1719) lands, a delete of a key an add placed (see
+	// never called. Until the mount-delete refusal (#1719) lands, a delete of a key an add placed (see
 	// ApiManager#holdsAddMount) leaves the module registered, so it is not announced: the subscribers that act on
 	// impl:removed (user metadata, routines) would drop records of a module still mounted.
 	const heard =
@@ -1261,21 +1293,31 @@ function deleteRootMember(slothlet, target, api, prop) {
 		slothlet.handlers.lifecycle?.hears("impl:removed") === true;
 	const placedKey = heard && apiManager.holdsAddMount(prop);
 	// A key an add placed holds the add's node only until code writes another value over it: once the host or module
-	// code has written the key at runtime and it holds what that write put there, the key holds no add's mount, and its
-	// delete is announced as any member's is. A merge that placed the add's members into a node someone else owns leaves
-	// that node at the key, so only a runtime write decides it.
-	const writtenModule = "value" in (held ?? {}) ? (resolveWrapper(held.value)?.____slothletInternal?.moduleID ?? null) : null;
-	const replaced =
-		placedKey && SetMethods.has(WeakMapMethods.get(ROOT_WRITES, api) ?? EMPTY_KEYS, prop) && !apiManager.holdsAddMount(prop, writtenModule);
+	// code has written the key at runtime after the add placed it, and it holds what that write put there, the key holds
+	// no add's mount, and its delete is announced as any member's is. A merge that placed the add's members into a node
+	// someone else owns leaves that node at the key, so only a runtime write decides it, and a write made before an add
+	// placed the key holds the add's members since (see ROOT_WRITERS). A member a reload kept has no record of its writer:
+	// its write is counted as it was made.
+	const heldModule = "value" in (held ?? {}) ? (resolveWrapper(held.value)?.____slothletInternal?.moduleID ?? null) : null;
+	const writers = placedKey ? WeakMapMethods.get(ROOT_WRITERS, api) : undefined;
+	const writerRecord = writers !== undefined ? MapMethods.get(writers, prop) : undefined;
+	const writtenOver =
+		writerRecord !== undefined
+			? writerRecord.add === apiManager.latestAddAt(prop)
+			: SetMethods.has(WeakMapMethods.get(ROOT_WRITES, api) ?? EMPTY_KEYS, prop);
+	const replaced = placedKey && writtenOver && !apiManager.holdsAddMount(prop, heldModule);
 	const announce = heard && (!placedKey || replaced);
 	const removed = !announce ? undefined : "value" in held ? held.value : (held.get ?? held.set);
-	// What replaced an add's node is the module of what was written: the writing module's node names it, and the host's
-	// value names none. The add's module, still registered, is not named, so the subscribers that act on impl:removed
-	// keep its user metadata and routines. #1717 seam: D4 (a member the host writes is the root module's, #1690) names the
-	// root module for the host's value here.
-	const owner = !announce ? null : replaced ? writtenModule : (slothlet.handlers.ownership?.getCurrentOwner(prop)?.moduleID ?? null);
+	// What replaced an add's node is named by the module that wrote it, whatever it wrote (an object, a primitive, a
+	// definition), and the host's value names none. The add's module, still registered, is not named, so the subscribers
+	// that act on impl:removed keep its user metadata and routines. Once a member the host writes is the root module's
+	// (#1690), that module is named for the host's value here.
+	const replacedBy = writerRecord !== undefined ? writerRecord.module : heldModule;
+	const owner = !announce ? null : replaced ? replacedBy : (slothlet.handlers.ownership?.getCurrentOwner(prop)?.moduleID ?? null);
 	if (!Reflect.deleteProperty(api, prop)) return false;
 	noteRootWrite(slothlet, api, prop, false);
+	const recorded = WeakMapMethods.get(ROOT_WRITERS, api);
+	if (recorded !== undefined) MapMethods.delete(recorded, prop);
 	// A member deleted drops the record of it when it was one module code created (see ApiManager#forgetCreated; #1483),
 	// whoever deleted it — a module, a root view's reader, the host — as a delete through a node's own trap does: nothing
 	// is left to own, so a module no longer reads what someone else puts where its creation was, and whoever creates the
@@ -1290,7 +1332,7 @@ function deleteRootMember(slothlet, target, api, prop) {
 }
 
 /**
- * Announce a member of the api root written or deleted at runtime (D2, D3): `impl:created` for a member that was not
+ * Announce a member of the api root written or deleted at runtime (#1717): `impl:created` for a member that was not
  * there, `impl:changed` for one replaced or redefined, `impl:removed` for one deleted, with `source: "runtime"`. Public
  * only: the framework's own subscribers (ownership, metadata, routines) are told by the internal stream, which a runtime
  * member does not ride. A subscriber a module subscribed gets its module's view of a node, as for any `impl:*` event.
@@ -1304,16 +1346,16 @@ function deleteRootMember(slothlet, target, api, prop) {
  */
 function emitRootMember(slothlet, event, prop, value, writerModule) {
 	const lifecycle = slothlet.handlers.lifecycle;
-	// A key an add at the root put on the root has no owner recorded at it: the add's module is the member's, as the owner
-	// recorded at a plain or versioned add's key is. #1717 seam: D4 (#1690) makes a member the host writes the root
-	// module's; until then a replaced add's key keeps reporting the add.
-	const module =
-		event === "impl:removed"
-			? writerModule
-			: (slothlet.handlers.ownership?.getCurrentOwner(prop)?.moduleID ??
-				slothlet.handlers.apiManager.addModuleAt(prop) ??
-				writerModule ??
-				null);
+	// A replacement module code makes names the writing module. One the host makes names the owner recorded at the key,
+	// or for a key an add at the root put on the root, which has none, the add's module, as the owner recorded at a plain
+	// or versioned add's key is; until a member the host writes is the root module's (#1690), a key an add placed keeps
+	// reporting the add. A member created is the owner's or the writing module's: a key an add placed and a delete took
+	// away is the host's when the host creates it again.
+	const owner = () => slothlet.handlers.ownership?.getCurrentOwner(prop)?.moduleID ?? null;
+	let module;
+	if (event === "impl:removed") module = writerModule;
+	else if (event === "impl:changed") module = writerModule ?? owner() ?? slothlet.handlers.apiManager.addModuleAt(prop) ?? null;
+	else module = owner() ?? writerModule ?? null;
 	const node = resolveWrapper(value) !== null ? value : null;
 	// Fire-and-forget: emit() isolates its handlers' errors and never rejects.
 	void lifecycle.emit(event, { path: [prop], impl: value, source: "runtime", module, file: null, folder: null }, { impl: node });
