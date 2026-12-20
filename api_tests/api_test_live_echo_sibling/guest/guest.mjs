@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:23:47-08:00 (1797722627)
+ *	@Last modified time: 2026-12-19T16:10:39-08:00 (1797725439)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -55,5 +55,67 @@ export function twin(which) {
 		ownFn: attempt(() => b.ownFn() === b),
 		secret: attempt(() => b.self().secret()),
 		sib: attempt(() => b.sib().secret())
+	};
+}
+
+/**
+ * Uses an emitter node (`lay` beside a named export, `nolay` alone in its file) as this module: `on` with a listener
+ * of this module's own, whether it hands back the node, `listenerCount`, `listeners` and `emit`.
+ * @param {string} which - `lay` or `nolay`.
+ * @returns {object} The answers, or the error code each threw.
+ */
+export function emitter(which) {
+	const em = self[which].em;
+	let heard = 0;
+	const listener = () => {
+		heard += 1;
+	};
+	const on = attempt(() => em.on("ping", listener) === em);
+	return {
+		on,
+		listenerCount: attempt(() => em.listenerCount("ping")),
+		listeners: attempt(() => em.listeners("ping").includes(listener)),
+		emit: attempt(() => em.emit("ping")),
+		heard
+	};
+}
+
+/**
+ * Steers the methods of a twin box (`lay` beside a named export, `nolay` alone in its file) onto other receivers as
+ * this module: `.call()` and `.bind()` onto a plain object, and a bare call of a method taken off the node. Each answers
+ * whether the method ran on the receiver it was given, as plain JS runs it.
+ * @param {string} which - `lay` or `nolay`.
+ * @returns {object} The answers, or the error code each threw.
+ */
+export function steer(which) {
+	const b = self[which].box;
+	const o = {};
+	return {
+		selfCall: attempt(() => b.self.call(o) === o),
+		selfBind: attempt(() => b.self.bind(o)() === o),
+		ownFnCall: attempt(() => b.ownFn.call(o) === o),
+		ownFnBind: attempt(() => b.ownFn.bind(o)() === o),
+		selfBare: attempt(() => {
+			const taken = b.self;
+			return taken() === undefined;
+		}),
+		ownFnBare: attempt(() => {
+			const taken = b.ownFn;
+			return taken() === undefined;
+		})
+	};
+}
+
+/**
+ * Runs a method another module handed over on a twin box node as this module reads it, and bare.
+ * @param {Function} fn - The method handed over.
+ * @param {string} which - `lay` or `nolay`: the node to run it on.
+ * @returns {object} Whether it ran on the node it was given, and whether a bare call ran on no receiver.
+ */
+export function handed(fn, which) {
+	const b = self[which].box;
+	return {
+		call: attempt(() => fn.call(b) === b),
+		bare: attempt(() => fn() === undefined)
 	};
 }
