@@ -5122,9 +5122,11 @@ export function TrapsLayer(Base) {
 						// The removal the ordinary path makes reads a member the wrapper holds as an accessor first: its getter
 						// runs, and the getter's own gate — the rules on the path that holds it — refuses the delete (#1391).
 						// A run's removal answers that gate before it is recorded, or a deny on the holder escapes into the
-						// run's record, which nothing else on this path checks (#1624). A member the run itself wrote the run
-						// holds as data of its own: the read would run the old accessor's gate against a member the run no
-						// longer holds as the node does, so it is skipped (see `runKeptMemberWrite`).
+						// run's record, which nothing else on this path checks (#1624). A member the run holds as data of its
+						// own view — a set, a delete, or a define whose descriptor holds no getter — is skipped: the read
+						// would run the old accessor's gate against a member the run no longer holds as the node does (see
+						// `runKeptMemberWrite`). A getter-bearing define the run kept is an accessor still, so the delete
+						// answers the holder's call rule as outside a run (#1624).
 						if (!runKeptMemberWrite(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop)) {
 							const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
 							if (held !== undefined && !("value" in held)) wrapper[prop];

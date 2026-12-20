@@ -332,13 +332,15 @@ function refuseRunProxyChange(node) {
 }
 
 /**
- * Whether the run running now holds a change of its own for the member: a member the run wrote is data of the run's view
- * (the run's kept writes, `record[RUN_SELF]`'s entries, keyed by the node's api path), not the accessor the node itself
- * still holds, so a delete the run makes of it is of the run's own data and answers no accessor's gate.
+ * Whether the run running now holds the member as data of its own view: a member the run set or deleted, or defined
+ * with a descriptor that holds no getter, is data of the run's view (the run's kept writes, `record[RUN_SELF]`'s
+ * entries, keyed by the node's api path), not the accessor the node itself still holds, so a delete the run makes of it
+ * is of the run's own data and answers no accessor's gate. A getter-bearing define the run kept is an accessor, and a
+ * delete of it answers the holder's call rule as outside a run (#1624).
  * @param {object} slothlet - The instance.
  * @param {string} apiPath - The node's api path.
  * @param {string|symbol} prop - The member.
- * @returns {boolean} Whether the running run holds a change for the member.
+ * @returns {boolean} Whether the running run holds the member as data of its own.
  * @internal
  */
 function runKeptMemberWrite(slothlet, apiPath, prop) {
@@ -346,7 +348,12 @@ function runKeptMemberWrite(slothlet, apiPath, prop) {
 	const run = record === null || record === undefined ? undefined : record[RUN_SELF];
 	if (run === undefined || run === null) return false;
 	const members = MapMethods.get(run.entries, ArrayMethods.join(splitText(apiPath, "."), RUN_PATH_SEPARATOR));
-	return members !== undefined && MapMethods.has(members, prop);
+	if (members === undefined) return false;
+	const entry = MapMethods.get(members, prop);
+	if (entry === undefined) return false;
+	// A set or a delete is data of the run's view. A define is data only when its descriptor holds no getter: a
+	// getter-bearing define is an accessor the node still holds, and the delete of it answers its gate (#1624).
+	return entry.op === "set" || entry.op === "delete" || (entry.op === "define" && !("get" in entry.descriptor));
 }
 
 /**
