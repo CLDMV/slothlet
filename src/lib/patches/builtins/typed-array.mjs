@@ -3,11 +3,11 @@
  *	@Project: @cldmv/slothlet
  *	@Filename: src/lib/patches/builtins/typed-array.mjs
  *	@Date: 2026-11-30T21:11:59-08:00 (1796101919)
- *	@Author: Shinrai
+ *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:31:15-08:00 (1796142675)
+ *	@Last modified time: 2026-12-19T23:23:53-08:00 (1797751433)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

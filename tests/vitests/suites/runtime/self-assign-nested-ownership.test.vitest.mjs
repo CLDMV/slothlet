@@ -486,7 +486,7 @@ describe.each(CONFIGS)("nested self assignment ownership (#625) — $mode / $run
 		withSuppressedSlothletErrorOutputSync(() => {
 			expect(() => {
 				node.useSecret = () => "pwned-through-host";
-			}).toThrow(/CONTEXT_NOT_ACTIVE_SELF/);
+			}).toThrow(/LOOSE_SET_NOT_OWNED/);
 		});
 		expect(await api.callee.ops.useSecret()).toBe("callee-original");
 	});
@@ -620,7 +620,7 @@ describe.each(CONFIGS)("nested self assignment ownership (#625) — $mode / $run
 			// `later` came back inside plain data, so it is the supplier's own function, run here by the host outside any
 			// call: the write goes through the view the supplier kept, which has no standing to write another module's
 			// node (#726). Still refused.
-			expect(() => outcome.later()).toThrow(/CONTEXT_NOT_ACTIVE_SELF/);
+			expect(() => outcome.later()).toThrow(/LOOSE_SET_NOT_OWNED/);
 		});
 		expect(await api.svc[name].read()).toBe(`${name}-secret`);
 	});
@@ -762,7 +762,7 @@ describe.each(CONFIGS)("nested self assignment ownership (#625) — $mode / $run
 				for (const node of targets) {
 					expect(() => {
 						node.useSecret = () => "pwned-by-hook";
-					}).toThrow(/CONTEXT_NOT_ACTIVE_SELF/);
+					}).toThrow(/LOOSE_SET_NOT_OWNED/);
 				}
 				// The test's own code writing through the api a hook kept: host code with no standing over the view.
 				expect(() => {
@@ -811,7 +811,7 @@ describe.each(CONFIGS)("nested self assignment ownership (#625) — $mode / $run
 					if (impl === null) continue;
 					expect(() => {
 						impl.useSecret = () => "pwned-by-lifecycle";
-					}).toThrow(/CONTEXT_NOT_ACTIVE_SELF/);
+					}).toThrow(/LOOSE_SET_NOT_OWNED/);
 				}
 			});
 			expect(await api.vault2.ops.useSecret()).toBe("callee-original");
@@ -865,7 +865,7 @@ describe.each(CONFIGS)("nested self assignment ownership (#625) — $mode / $run
 		withSuppressedSlothletErrorOutputSync(() => {
 			// `later` is a function in returned data, run by the host outside any call (#726): refused through the kept
 			// view, which has no standing.
-			expect(() => kept.later()).toThrow(/CONTEXT_NOT_ACTIVE_SELF/);
+			expect(() => kept.later()).toThrow(/LOOSE_SET_NOT_OWNED/);
 		});
 		expect(await api.callee.ops.useSecret()).toBe("callee-original");
 	});
@@ -939,7 +939,7 @@ describe.each(CONFIGS)("nested self assignment ownership (#625) — $mode / $run
 		withSuppressedSlothletErrorOutputSync(() => {
 			expect(() => {
 				kept.useSecret = () => "pwned-by-error-hook";
-			}).toThrow(/CONTEXT_NOT_ACTIVE_SELF/);
+			}).toThrow(/LOOSE_SET_NOT_OWNED/);
 		});
 		expect(await api.callee.ops.useSecret()).toBe("callee-original");
 	});

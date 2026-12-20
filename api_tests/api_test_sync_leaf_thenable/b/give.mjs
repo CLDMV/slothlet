@@ -25,6 +25,12 @@
 import { self } from "@cldmv/slothlet/runtime";
 
 /**
+ * Tell a script waiting for this leaf's call that the leaf has run (the G745 rows' scenario hands it over).
+ * @returns {void}
+ */
+const ran = () => globalThis[Symbol.for("slothlet.test.g745.ran")]?.();
+
+/**
  * Call a vault leaf through `self` and capture the outcome, whether it throws synchronously or rejects.
  * @param {"secret"|"whoami"} target - Which vault leaf.
  * @returns {Promise<{ok: boolean, value?: *, code?: string}>} The outcome.
@@ -179,6 +185,7 @@ export function native(value) {
  * await api.b.give.rejects(new Error("x")); // throws
  */
 export function rejects(reason) {
+	ran();
 	return {
 		then(_resolve, reject) {
 			reject(reason);
@@ -362,6 +369,7 @@ export async function proxyAsync(target = "secret") {
  * api.b.give.selfHandled(); // dropping it reports no unhandled rejection
  */
 export function selfHandled() {
+	ran();
 	const handled = Promise.reject(new Error("b.give.selfHandled"));
 	handled.catch(() => {});
 	return handled;

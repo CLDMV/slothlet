@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T04:22:08-08:00 (1797078128)
+ *	@Last modified time: 2026-12-18T12:51:45-08:00 (1797627105)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -310,9 +310,17 @@ function runTeardownAsHost(slothlet, fn) {
 }
 
 /**
- * The identity a `run()` / `scope()` store opened from the current flow carries (#597): the store's own
- * `currentWrapper`, unless the code opening the scope was supplied to the running call by a call above it —
- * then that supplier, with the running call as its ceiling.
+ * The identity a `run()` / `scope()` store opened from the current flow carries (#597): the executing call's, unless
+ * the code opening the scope was supplied to the running call by a call above it — then that supplier, with the
+ * running call as its ceiling.
+ *
+ * The executing call's identity is the resolver's answer, not the store's own `currentWrapper` field: the field is
+ * shared and restored in settle order, so once calls overlap it can be left naming a call that has already settled
+ * (#591). A scope the host opens when no call is executing — after a module's deferred work restored the field out of
+ * order — would otherwise carry that finished call's identity, and every run opened from it would answer as the
+ * finished caller. The resolver is trusted wherever it resolved (a `null` answer is the host's, and stands); where it
+ * could not resolve one at all — no context manager, or an identity it marks unresolved — the field is all there is,
+ * as before.
  *
  * @param {object} slothlet - The instance.
  * @param {object} currentStore - The store the scope descends from.
@@ -323,13 +331,15 @@ function runTeardownAsHost(slothlet, fn) {
 function runtime_scopeIdentity(slothlet, currentStore) {
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 	if (identity?.ceiling) return { currentWrapper: identity.currentWrapper, currentCeiling: identity.ceiling, record: null };
+	const resolved = identity !== undefined && identity !== null && !identity.unresolved;
 	// The scope stays inside the running call: code that call was handed and runs inside the scope is still told
 	// apart from the call's own (#597).
 	const record = identity?.record ?? currentStore.record ?? null;
+	const currentWrapper = resolved ? identity.currentWrapper : currentStore.currentWrapper;
 	return {
-		currentWrapper: currentStore.currentWrapper,
-		currentCeiling: currentStore.currentCeiling ?? null,
-		record: record && record.wrapper === currentStore.currentWrapper ? record : null
+		currentWrapper,
+		currentCeiling: resolved ? (identity.ceiling ?? null) : (currentStore.currentCeiling ?? null),
+		record: record && record.wrapper === currentWrapper ? record : null
 	};
 }
 
