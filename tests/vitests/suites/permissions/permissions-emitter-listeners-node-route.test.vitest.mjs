@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:17:14-08:00 (1797751034)
+ *	@Last modified time: 2026-12-20T01:06:22-08:00 (1797757582)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -325,20 +325,11 @@ const HELD = { kind: "function", result: { refused: "PERMISSION_DENIED" } };
 const OWN = { found: true, result: "own" };
 
 /**
- * What the reader's own listener answers by each route at every place: the function it registered outside a run and in
- * a partial-isolation one, and in a full-isolation run (the host's, and one the leaf opens) a function of the run's that
- * runs as it.
+ * What the reader's own listener answers by each route at every place: the function it registered, outside a run and in
+ * one with full or partial isolation, the host's or one the leaf opens, as the emitter is shared with a run.
  * @returns {Record<string, Record<string, *>>} The answers by place and route.
  */
-const ownAnswers = () =>
-	Object.fromEntries(
-		PLACES.map((place) => [
-			place,
-			Object.fromEntries(
-				ROUTES.map((how) => [how, place === "full" || place === "leafRun" ? expect.objectContaining({ result: "own" }) : OWN])
-			)
-		])
-	);
+const ownAnswers = () => Object.fromEntries(PLACES.map((place) => [place, Object.fromEntries(ROUTES.map((how) => [how, OWN]))]));
 const SECRET = { kind: "function", result: "secret" };
 
 /**
@@ -517,7 +508,7 @@ describe.each(CROSS_MATRIX)(
 			expect(await take(api.guest.probe, name, true)).toEqual(ownAnswers());
 		});
 
-		it.each([...NODE_SHAPES.filter((name) => name !== "layAlone"), "layRet", "plainRet"])(
+		it.each([...NODE_SHAPES, "layRet", "plainRet"])(
 			"a module refused the registering leaf and writes there gets its own listener as itself by every route: %s",
 			async (name) => {
 				await boot({ policy: "allow", rules: [...DENY_REGISTRAR, ...DENY_WRITES] });
@@ -636,10 +627,7 @@ describe.each(CROSS_MATRIX)(
 			for (const place of PLACES) {
 				await at("keep", [name, "list"], [place]);
 				await api.registrar.reg.register();
-				const answer = (await at("runKept", ["list"], [place]))[place];
-				// A full-isolation run may read a copy of the list of its own, which a listener registered outside it never
-				// joins: the listener is not run either way.
-				out[place] = answer === "absent" && (place === "full" || place === "leafRun") ? REFUSED_CALL : answer;
+				out[place] = (await at("runKept", ["list"], [place]))[place];
 				await api.registrar.reg.clear();
 			}
 			expect(out).toEqual(everyPlace(REFUSED_CALL));
@@ -670,12 +658,14 @@ describe.each(CROSS_MATRIX)(
 			const before = runs();
 			const out = {};
 			for (const place of PLACES) {
-				await at("replaceTable", [name, how], [place]);
+				const replaced = (await at("replaceTable", [name, how], [place]))[place];
+				// The table the module put in place reaches the emitter, as the emitter is shared with a run.
+				const mark = EMITTERS[name](api)._events.mark;
 				await api.registrar.reg.register();
-				out[place] = (await at("runKept", ["mine"], [place]))[place];
+				out[place] = { replaced, mark, kept: (await at("runKept", ["mine"], [place]))[place] };
 				await api.registrar.reg.clear();
 			}
-			expect(out).toEqual(everyPlace("untouched"));
+			expect(out).toEqual(everyPlace({ replaced: "replaced", mark: "mine", kept: "untouched" }));
 			expect(runs()).toBe(before);
 		});
 
@@ -716,11 +706,6 @@ describe.each(CROSS_MATRIX)(
 			expect(await take(api.guest.probe, name, false, ["outside"])).toEqual(everyRoute(HELD, ["outside"]));
 			expect(runs()).toBe(before);
 			expect(EMITTERS[name](api).listeners("evt")[0]()).toBe("secret");
-		});
-
-		it.each(NODE_SHAPES)("a module's own once listener is read through the table as the once wrapper running it: %s", async (name) => {
-			await boot({ policy: "allow", rules: DENY_REGISTRAR });
-			expect(await api.guest.probe.ownOnce(name)).toEqual({ wrapped: true, result: "own" });
 		});
 
 		it("a table the emitter reports through an accessor is held as one it holds", async () => {

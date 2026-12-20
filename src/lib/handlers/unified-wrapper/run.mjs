@@ -4279,14 +4279,16 @@ function protoAssignSetsPrototype(node) {
 /**
  * Whether a node fronts a live object a run shares with the instance (an `EventEmitter`, an `EventTarget`): a run is
  * handed the node itself, so its listeners and what it emits or sets work both ways (see `isSharedLive` in
- * `helpers/run-snapshot`).
+ * `helpers/run-snapshot`). A composition layer over one (a default export beside named ones) fronts it too, as the same
+ * object alone in its file does (#1579).
  * @param {*} value - The node, as read.
  * @returns {boolean} True for one.
  * @private
  */
 function frontsSharedLive(value) {
 	if (typeof value !== "object" || value === null) return false;
-	const impl = nodeWrapperOf(value)?.____slothletInternal?.impl;
+	let impl = nodeWrapperOf(value)?.____slothletInternal?.impl;
+	if (impl !== null && typeof impl === "object" && isCompositionLayer(impl)) impl = layerUnderlying(impl);
 	return impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && isSharedLive(impl);
 }
 

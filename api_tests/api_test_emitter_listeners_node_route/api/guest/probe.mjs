@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:17:12-08:00 (1797751032)
+ *	@Last modified time: 2026-12-20T01:06:18-08:00 (1797757578)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,8 @@
  * @fileoverview #700 / #1761 — what a module gets from the listener table of an emitter node it reads through `self`:
  * `table` reads it one way and runs its first entry, `own` registers the reader's own listener first and runs that one,
  * `method` calls one of the emitter's methods, and `route` / `ownRoute` take each route to the table there is, outside
- * a run and inside one the leaf opens itself.
+ * a run and inside one the leaf opens itself. The rest change the table: write lists and tables into it, put a setter,
+ * getter or prototype of the reader's own on it, and add and take off listeners with the emitter's methods and Node's.
  */
 import { EventEmitter, getEventListeners } from "node:events";
 import { self } from "@cldmv/slothlet/runtime";
@@ -288,9 +289,13 @@ export function replaceTable(name, how) {
 		kept = box;
 		return "replaced";
 	}
-	const mine = { __proto__: null };
-	if (how === "set") emitter._events = mine;
-	else Object.defineProperty(emitter, "_events", { value: mine, writable: true, enumerable: true, configurable: true });
+	const mine = { __proto__: null, mark: "mine" };
+	try {
+		if (how === "set") emitter._events = mine;
+		else Object.defineProperty(emitter, "_events", { value: mine, writable: true, enumerable: true, configurable: true });
+	} catch (error) {
+		return error?.code ?? error?.message;
+	}
 	kept = mine;
 	return "replaced";
 }
@@ -308,9 +313,10 @@ export function rewriteTable(name) {
 }
 
 /**
- * Register a once listener of the reader's own and read the table's entry for it.
+ * Register a once listener of the reader's own and read the table's entry for it, and the entry `rawListeners` hands.
  * @param {string} name - Which emitter.
- * @returns {{wrapped: boolean, result: *}} Whether the entry is a wrapper, and what running it did.
+ * @returns {*} Whether the entry is a wrapper, whether each read's `listener` is the function registered, and what
+ *   running the entry did, or `{ error: code }`.
  */
 export function ownOnce(name) {
 	const emitter = EMITTERS[name]();
@@ -320,9 +326,159 @@ export function ownOnce(name) {
 	try {
 		emitter.once("own", listener);
 		const entry = emitter._events.own;
-		return { wrapped: entry !== listener, result: attempt(() => entry()) };
+		const raw = emitter.rawListeners("own")[0];
+		return {
+			wrapped: entry !== listener,
+			listener: entry?.listener === listener,
+			rawListener: raw?.listener === listener,
+			result: attempt(() => entry())
+		};
+	} catch (error) {
+		return { error: error?.code ?? error?.message };
 	} finally {
-		emitter.removeAllListeners("own");
+		attempt(() => emitter.removeAllListeners("own"));
+	}
+}
+
+/**
+ * Add a listener of the reader's own and take it off again with the emitter's own methods called on it.
+ * @param {string} name - Which emitter.
+ * @returns {*} How many listeners for the event are left, or `{ error: code }`.
+ */
+export function onOff(name) {
+	try {
+		const emitter = EMITTERS[name]();
+		const listener = function onOffListener() {};
+		emitter.on("onoff", listener);
+		emitter.removeListener("onoff", listener);
+		return emitter.listenerCount("onoff");
+	} catch (error) {
+		return { error: error?.code ?? error?.message };
+	}
+}
+
+/** What a setter, getter or prototype the reader put on the table was handed. */
+let captured = {};
+
+/**
+ * Put something of the reader's own on the emitter's table that sees what Node stores there or reads from it: a setter
+ * defined on the table (`define`), a setter on a prototype given to the table (`proto`), a Proxy given to the table as
+ * its prototype (`proxyProto`), or a getter defined on the table that keeps the `this` it runs with (`getter`), run at
+ * once by emitting its event.
+ * @param {string} name - Which emitter.
+ * @param {string} how - `define`, `proto`, `proxyProto` or `getter`.
+ * @returns {string} A marker, or the code a refused change threw.
+ */
+export function capture(name, how) {
+	const emitter = EMITTERS[name]();
+	const box = (captured = { value: undefined, self: undefined });
+	try {
+		const table = emitter._events;
+		if (how === "getter") {
+			Object.defineProperty(table, "peek", {
+				get() {
+					box.self = this;
+					return undefined;
+				},
+				enumerable: false,
+				configurable: true
+			});
+			emitter.emit("peek");
+			return "installed";
+		}
+		emitter.removeAllListeners("evt");
+		if (how === "define")
+			Object.defineProperty(table, "evt", {
+				get: () => box.value,
+				set: (value) => {
+					box.value = value;
+				},
+				enumerable: true,
+				configurable: true
+			});
+		else if (how === "proto")
+			Object.setPrototypeOf(table, {
+				get evt() {
+					return box.value;
+				},
+				set evt(value) {
+					box.value = value;
+				}
+			});
+		else
+			Object.setPrototypeOf(
+				table,
+				new Proxy(
+					{ __proto__: null },
+					{
+						get: (target, key) => (key === "evt" ? box.value : undefined),
+						set: (target, key, value) => {
+							if (key === "evt") box.value = value;
+							return true;
+						}
+					}
+				)
+			);
+		return "installed";
+	} catch (error) {
+		return error?.code ?? error?.message;
+	}
+}
+
+/**
+ * Run what {@link capture} saw: the listener a setter was handed, or the `evt` listener read through the `this` a
+ * getter ran with.
+ * @returns {*} What running it did, or what was found when it is no function.
+ */
+export function runCaptured() {
+	const value = captured.self !== undefined ? attempt(() => captured.self.evt) : captured.value;
+	const entry = Array.isArray(value) ? value[0] : value;
+	return typeof entry === "function" ? attempt(() => entry()) : typeof entry;
+}
+
+/**
+ * Add three listeners for one event with Node's own `on` run with the emitter as `this` (the third called on the
+ * emitter with `mixed`) while at most one is allowed, then take them off again.
+ * @param {string} name - Which emitter.
+ * @param {string} how - `proto` or `mixed`.
+ * @returns {*} A marker, or `{ error: code }`.
+ */
+export function overMax(name, how) {
+	const emitter = EMITTERS[name]();
+	try {
+		emitter.setMaxListeners(1);
+		EventEmitter.prototype.on.call(emitter, "many", function manyFirst() {});
+		EventEmitter.prototype.on.call(emitter, "many", function manySecond() {});
+		if (how === "mixed") emitter.on("many", function manyThird() {});
+		else EventEmitter.prototype.on.call(emitter, "many", function manyThird() {});
+		return "added";
+	} catch (error) {
+		return { error: error?.code ?? error?.message };
+	} finally {
+		attempt(() => emitter.removeAllListeners("many"));
+		attempt(() => emitter.setMaxListeners(10));
+	}
+}
+
+/**
+ * Write a list of the reader's own listener holding a data member and an index getter into the table, and read the
+ * list back.
+ * @param {string} name - Which emitter.
+ * @returns {*} The data member and whether the getter's index is there, as read back, or `{ error: code }`.
+ */
+export function taggedList(name) {
+	const emitter = EMITTERS[name]();
+	try {
+		const list = [function taggedOwn() {}];
+		list.tag = "tagged";
+		Object.defineProperty(list, "1", { get: () => "got", enumerable: true, configurable: true });
+		emitter._events.tagged = list;
+		const back = emitter._events.tagged;
+		return { tag: back.tag, getter: Object.getOwnPropertyDescriptor(back, "1")?.get !== undefined };
+	} catch (error) {
+		return { error: error?.code ?? error?.message };
+	} finally {
+		attempt(() => emitter.removeAllListeners("tagged"));
 	}
 }
 
@@ -385,7 +541,7 @@ export function ownWriteBack(name) {
 }
 
 /** Each function a run this leaf opens can call. */
-const IN_RUN = { copyWrite, keep, runKept, replaceTable, protoRemove, onceFlag };
+const IN_RUN = { copyWrite, keep, runKept, replaceTable, protoRemove, onceFlag, ownOnce, onOff, capture, runCaptured, overMax, taggedList };
 
 /**
  * Call one of this file's functions inside a run this leaf opens itself.

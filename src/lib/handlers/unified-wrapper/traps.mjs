@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T23:17:13-08:00 (1797751033)
+ *	@Last modified time: 2026-12-20T01:06:20-08:00 (1797757580)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -274,6 +274,7 @@ let reservedKeysOwn,
 	emitterOwnPrototype,
 	listenerTableAnswer,
 	nodeEventsRead,
+	nodeEventsWrite,
 	readsEngineProto,
 	instanceClassNode,
 	UNLOADED_HAS_INSTANCE,
@@ -587,6 +588,19 @@ function standsForInheritedMember(array, key, cached) {
 		return !("value" in described) || described.value === source;
 	}
 	return false;
+}
+
+/**
+ * Drop the value a node holds of its own for a member (a node it made for what it read there), so the next read takes
+ * the member from the value the node fronts. An accessor the node holds is left as it is.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {void}
+ * @private
+ */
+function dropCachedMember(wrapper, prop) {
+	const held = Objects.getOwnPropertyDescriptor(wrapper, prop);
+	if (held !== undefined && "value" in held && held.configurable) delete wrapper[prop];
 }
 
 /**
@@ -1883,6 +1897,7 @@ export function TrapsLayer(Base) {
 					emitterOwnPrototype = methods.views.emitterOwnPrototype;
 					listenerTableAnswer = methods.views.listenerTableAnswer;
 					nodeEventsRead = methods.views.nodeEventsRead;
+					nodeEventsWrite = methods.views.nodeEventsWrite;
 					functionOf = methods.function.of;
 					readsEngineProto = methods.views.readsEngineProto;
 					selfIsMethodNode = methods.self.isMethodNode;
@@ -4760,6 +4775,17 @@ export function TrapsLayer(Base) {
 					// A module writes only under the subtree it owns, below the top level of `self` as at it (#625). A
 					// framework-reserved key is the framework's own state: the built-in write rules keep modules off it.
 					assertOwnedWrite(wrapper, prop);
+					// An emitter's listener table written through its node is the emitter's, as the same assignment to the emitter
+					// makes it (#1761).
+					if (!runTreeNode) {
+						const tableWritten = nodeEventsWrite(wrapper, prop, value);
+						if (tableWritten !== undefined) {
+							if (!tableWritten) return false;
+							landed();
+							dropCachedMember(wrapper, prop);
+							return true;
+						}
+					}
 
 					// An array-backed wrapper fronts its array: a write (an index, `length`, or what `push`/`splice`
 					// do through it) lands on the array, exactly as it would on the array (#602). That is the
@@ -5855,6 +5881,15 @@ export function TrapsLayer(Base) {
 							assertOwnedWrite(wrapper, prop);
 							fixPrototypeFirst(target, prop);
 							if (refusesClassPrototype(prop, descriptor)) return false;
+							// An emitter's listener table defined through its node is the emitter's, as the same definition on the emitter
+							// makes it (#1761).
+							if ("value" in descriptor && descriptor.configurable !== false && !inRunTree(wrapper)) {
+								const tableDefined = nodeEventsWrite(wrapper, prop, unwrapSelfView(descriptor.value), descriptor);
+								if (tableDefined !== undefined) {
+									if (tableDefined) dropCachedMember(wrapper, prop);
+									return tableDefined;
+								}
+							}
 							// A view `self` handed out stands for its node: the node is what is defined (#625).
 							if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 							// An object defined after the api was built is data, as one assigned is (#826).

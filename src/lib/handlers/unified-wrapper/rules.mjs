@@ -1384,6 +1384,16 @@ function readOnBehalf(reader, read) {
 }
 
 /**
+ * Who a read made on a reader's behalf is made for (see {@link readOnBehalf}): the reader's snapshot, `null` for the
+ * host, or `undefined` when the read is the live flow's own.
+ * @returns {object|null|undefined} The reader.
+ * @private
+ */
+function readOnBehalfReader() {
+	return accessorReader;
+}
+
+/**
  * How deep the framework's own bookkeeping reads are running (see {@link asBookRead}): a member read one makes of a
  * node backed by a module's own Proxy runs the module's traps — module code, which is checked as a call on the node
  * (#632) — and the framework's own walk that made the read runs in no caller's context by design (#597), so the check
@@ -2823,6 +2833,7 @@ export function RulesLayer(Base) {
 					gateDecision: readGateDecision,
 					gateFor: readGateFor,
 					onBehalf: readOnBehalf,
+					onBehalfReader: readOnBehalfReader,
 					asReader: readAsReader
 				});
 				Base.define("impl", { default: implDefault });
