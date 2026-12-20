@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:44:56-08:00 (1797749096)
+ *	@Last modified time: 2026-12-20T13:05:03-08:00 (1797800703)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,6 +112,7 @@ const {
 	unwrapStoredView,
 	dataReadOptions,
 	isTerminalData,
+	isModuleStandIn,
 	releaseModuleMakers,
 	releaseReplacedSubtree,
 	dropLeafFileRefsSubtree,
@@ -1994,6 +1995,10 @@ export class ApiManager extends ComponentBase {
 		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
 			const holder = ofList[ofIndex];
 			if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) continue;
+			// A stand-in of a module's own Proxy, behind a composition layer or not, answers from the Proxy's traps,
+			// which run module code: what it holds is as unknown here as an accessor's, as a Proxy node above is.
+			// The walk asks the node alone, whose own answer refuses a reader first (#1436).
+			if (isModuleStandIn(holder)) continue;
 			const descriptor = Reflect.getOwnPropertyDescriptor(holder, key);
 			// A view a module's read handed back, stored here, stands for the node it was built over.
 			if (descriptor && "value" in descriptor) return { found: true, value: nodeBehind(unwrapSelfView(descriptor.value)), accessor: false };

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
+ *	@Last modified time: 2026-12-20T13:05:03-08:00 (1797800703)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -830,6 +830,15 @@ function dataReadOptions(slothlet) {
  */
 function isTerminalData(value) {
 	return M.is.terminalData(value);
+}
+
+/**
+ * Forwards to the Values layer's `is.moduleStandIn`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function isModuleStandIn(value) {
+	return M.is.moduleStandIn(value);
 }
 
 /**
@@ -2333,6 +2342,7 @@ export function internals(consumer) {
 				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf,
 				dataReadOptions,
 				isTerminalData,
+				isModuleStandIn,
 				frameworkWrite,
 				asBookRead,
 				nodeBehind,
