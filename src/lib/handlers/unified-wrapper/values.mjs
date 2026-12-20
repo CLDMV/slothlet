@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:10:47-08:00 (1797711047)
+ *	@Last modified time: 2026-12-20T10:55:48-08:00 (1797792948)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,7 +32,7 @@
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
-import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
+import { isCompositionLayer, isCompositionProxy, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
@@ -1947,6 +1947,10 @@ function isModuleProxy(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || !util.types.isProxy(value)) return false;
 	if (isSlothletValue(value) || isFrameworkInternal(value)) return false;
 	if (isCompositionLayer(value)) return isModuleProxy(layerUnderlying(value));
+	// A method a composition layer hands out bound to the value under it is a Proxy of slothlet's own: its `apply` runs
+	// the value's own method on that value, so its traps are not a module's code, and a node fronting one reads its
+	// members as the ordinary path does, not through a module's `get` trap (#1436).
+	if (isCompositionProxy(value)) return false;
 	return true;
 }
 
