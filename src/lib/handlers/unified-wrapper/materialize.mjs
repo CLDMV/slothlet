@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T04:57:17-08:00 (1797685037)
+ *	@Last modified time: 2026-12-19T19:44:17-08:00 (1797738257)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -129,6 +129,43 @@ let trustedRootOwn,
 	noteInstanceSource;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
+
+/**
+ * A member's descriptor as the node reports it, for a reload to keep: a data member takes a write unless it was defined
+ * read-only through the node (see `readOnlyKeys`), whatever the node's own store holds for it (#1446).
+ * @param {object} wrapper - The node's wrapper.
+ * @param {PropertyKey} key - The member's key.
+ * @param {PropertyDescriptor} descriptor - The member as the node's store holds it.
+ * @returns {PropertyDescriptor} The member as the node reports it.
+ * @private
+ *
+ * @example
+ * reportedDescriptor(wrapper, "limit", Reflect.getOwnPropertyDescriptor(wrapper, "limit"));
+ */
+function reportedDescriptor(wrapper, key, descriptor) {
+	if (!("value" in descriptor)) return descriptor;
+	const readOnlyKeys = wrapper.____slothletInternal.readOnlyKeys;
+	const writable = !(readOnlyKeys != null && SetMethods.has(readOnlyKeys, key));
+	if (descriptor.writable === writable) return descriptor;
+	return { __proto__: null, value: descriptor.value, writable, enumerable: descriptor.enumerable, configurable: descriptor.configurable };
+}
+
+/**
+ * Note whether a member a reload put back takes a write, as the descriptor it kept says (see {@link reportedDescriptor}).
+ * @param {object} wrapper - The node's wrapper.
+ * @param {PropertyKey} key - The member's key.
+ * @param {PropertyDescriptor} descriptor - The member as the reload kept it.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * noteReadOnly(wrapper, "limit", { value: 3, writable: false, enumerable: true, configurable: true });
+ */
+function noteReadOnly(wrapper, key, descriptor) {
+	const internal = wrapper.____slothletInternal;
+	if ("value" in descriptor && descriptor.writable === false) SetMethods.add((internal.readOnlyKeys ??= new Set()), key);
+	else if (internal.readOnlyKeys != null) SetMethods.delete(internal.readOnlyKeys, key);
+}
 
 /**
  * Put a module's accessor on a wrapper as one that runs its getter and setter with the api node as
@@ -2238,7 +2275,7 @@ export function MaterializeLayer(Base) {
 						child?.____slothletInternal.userAssigned === true ||
 						(this.____slothletInternal.userAssignedKeys != null && SetMethods.has(this.____slothletInternal.userAssignedKeys, key));
 					if (!moduleNode && assigned) {
-						MapMethods.set(own, key, descriptor);
+						MapMethods.set(own, key, reportedDescriptor(this, key, descriptor));
 						MapMethods.delete(changed, key);
 						MapMethods.delete(children, key);
 						continue;
@@ -2282,7 +2319,7 @@ export function MaterializeLayer(Base) {
 						continue;
 					}
 					if (member === undefined) MapMethods.delete(changed, key);
-					else MapMethods.set(changed, key, member);
+					else MapMethods.set(changed, key, member === null ? null : reportedDescriptor(this, key, member));
 				}
 				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, after };
 			}
@@ -2378,6 +2415,7 @@ export function MaterializeLayer(Base) {
 						SetMethods.delete(placeLast, key);
 						continue;
 					}
+					noteReadOnly(this, key, entry[1]);
 					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
 						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
 				}
@@ -2452,7 +2490,7 @@ export function MaterializeLayer(Base) {
 					if (member === null && this.____config?.mode === "lazy" && (key === "name" || key === "length") && typeof impl === "function")
 						continue;
 					if (member !== null) {
-						Reflect.defineProperty(this, key, member);
+						if (Reflect.defineProperty(this, key, member)) noteReadOnly(this, key, member);
 						continue;
 					}
 					if (current !== undefined) {

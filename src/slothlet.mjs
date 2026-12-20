@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:04:27-08:00 (1797717867)
+ *	@Last modified time: 2026-12-19T19:44:33-08:00 (1797738273)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4393,7 +4393,7 @@ class Slothlet {
 
 	/**
 	 * Drop the changes a `merge-replace` add replaced in the members its module brings into a node, by what the add
-	 * noted it did at each of them when it ran (see the api manager's `broughtMembers`), not by what the tree holds once
+	 * noted it did at each of them when it ran (see the api manager's `noteBrought`), not by what the tree holds once
 	 * the reload is done. A file a folder flattens onto the node it is added at (the folder's only file, whose default
 	 * gives the node its function) brings no member named after the file, so a member of that name keeps its changes.
 	 * A member the module no longer holds (a later remove() took it off) keeps its changes too.
@@ -4587,6 +4587,10 @@ class Slothlet {
 		let operationHistory;
 		// load() always registers apiManager; the replay below runs on the copy this reload builds (see its `replaying`).
 		this.handlers.apiManager.replaying = true;
+		// The operations replayed so far, the one under way included, which a replayed remove() reads what the adds before it
+		// did from (see the api manager's replayedOperations).
+		const replayed = [];
+		this.handlers.apiManager.replayedOperations = replayed;
 		try {
 			if (carried === null) {
 				operationHistory = [];
@@ -4596,17 +4600,20 @@ class Slothlet {
 				while (operationHistory.length < recorded().length) {
 					const operation = recorded()[operationHistory.length];
 					listPush(operationHistory, operation);
+					listPush(replayed, operation);
 					await this.#replayOperation(operation);
 				}
 			} else {
 				operationHistory = carried.history;
 				for (let ofIndex = 0, ofList = operationHistory; ofIndex < ofList.length; ofIndex++) {
 					const operation = ofList[ofIndex];
+					listPush(replayed, operation);
 					if (operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
 				}
 			}
 		} finally {
 			this.handlers.apiManager.replaying = false;
+			this.handlers.apiManager.replayedOperations = null;
 		}
 
 		// The fresh api manager load() built starts with no history, and the replay above records nothing
