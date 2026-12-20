@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T02:14:21-08:00 (1797761661)
+ *	@Last modified time: 2026-12-20T10:55:49-08:00 (1797792949)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,7 +31,7 @@
  * before it, and so does the host.
  *
  * `util.inspect` of `px` made by a module prints each member as a plain object holding them prints it, a member beneath a
- * path its rules refuse left out; the host's prints the api node itself, a Proxy over an empty target: `Proxy({})`.
+ * path its rules refuse left out; the host's prints the api node itself, as Node prints a Proxy over an empty target.
  *
  * Each answer is the one a plain-JS twin gives: the same Proxy built again and serialized directly. Eager and lazy; async
  * and live; hooks on and off; permissions off, and on with no rules and with a rule denying another path.
@@ -264,7 +264,7 @@ describe.each(CONFIGS)("util.inspect of a module's own Proxy ($mode, $runtime, h
 			await boot(config, permissions);
 			const plain = { ...held() };
 			expect(await api.user.inspected("px")).toBe(inspect(plain));
-			expect(inspect(api.px)).toBe("Proxy({})");
+			expect(inspect(api.px)).toBe(inspect(new Proxy({}, {})));
 		});
 	});
 
