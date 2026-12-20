@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:47:55-08:00 (1797720475)
+ *	@Last modified time: 2026-12-19T16:05:49-08:00 (1797725149)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -738,6 +738,7 @@ function requireShared(url, stub) {
  */
 const SCRIPTS_READER = Objects.freeze({
 	lookup: (key, hash) => {
+		key = recordKey(key);
 		const hashes = MapMethods.get(LOADED_SCRIPTS, key);
 		const helpers = MapMethods.get(HELPER_SCRIPTS, key);
 		const helper = hash !== undefined && Boolean(helpers == null ? undefined : ArrayMethods.includes(helpers, hash));
@@ -751,12 +752,14 @@ const SCRIPTS_READER = Objects.freeze({
 		};
 	},
 	hashes: (key) => {
+		key = recordKey(key);
 		const hashes = concatLists(MapMethods.get(LOADED_SCRIPTS, key) ?? [], MapMethods.get(HELPER_SCRIPTS, key) ?? []);
 		const builds = MapMethods.get(SEALED_BUILDS, key);
 		if (builds !== undefined) for (const hash of mapKeys(builds)) if (liveSealedBuild(key, hash) !== null) listPush(hashes, hash);
 		return hashes;
 	},
 	text: (key, hash) => {
+		key = recordKey(key);
 		const build = liveSealedBuild(key, hash);
 		if (build !== null) return build.text;
 		const texts = MapMethods.get(LOADED_TEXTS, key);
@@ -1090,7 +1093,7 @@ function sharedState() {
 		imports: IMPORTS_READER,
 		scripts: SCRIPTS_READER,
 		commonJS: COMMONJS_READER,
-		scriptKeyOf: (url) => (SCRIPT_KEY_OF ? SCRIPT_KEY_OF(url) : url),
+		scriptKeyOf: (url) => recordKey(SCRIPT_KEY_OF ? SCRIPT_KEY_OF(url) : url),
 		own: (url) => MapMethods.get(OWN_MODULES, url),
 		claim: claimForCopy,
 		hooks: () => installInstanceImportHooks(NODE_MODULE),
@@ -4142,10 +4145,11 @@ function releaseScope(instanceID, retired = false) {
 			held = ofEntry[1];
 		if (held.instanceID === instanceID) MapMethods.delete(TICKETS, ticket);
 	}
-	// The scripts this copy recorded for the instance's own copies of its files go with it (#597). An ID a full reload
-	// replaced keeps them while the instance runs on under a later ID of its own: the code of the copy the reload replaced
-	// keeps its definer's standing (docs/PERMISSIONS.md), and is told by them to run its file's own source. They go once
-	// the instance lets go of its last ID, with every earlier ID's.
+	// The scripts this copy recorded for the instance's own copies of its files go with it (#597). They are recorded under
+	// the instance's first ID for every ID a full reload gives it (see recordKey), so an ID a reload replaced, or a failed
+	// reload claimed, leaves them while the instance runs on under another ID of its own: the code of the copy the reload
+	// replaced keeps its definer's standing (docs/PERMISSIONS.md), and is told by them to run its file's own source. They
+	// go once the instance lets go of its last ID.
 	const family = scriptIDFamily(instanceID);
 	let familyRuns = false;
 	if (retired) {
@@ -5125,6 +5129,27 @@ export function recordedScriptCount() {
  */
 function scriptIDFamily(instanceID) {
 	return splitText(String(instanceID), "_reload_")[0];
+}
+
+/**
+ * The key a script key's sources are recorded under: the same key with its instance tag reduced to the instance's first
+ * ID (see {@link scriptIDFamily}), so every copy of a file the instance loads under the IDs full reloads give it is
+ * recorded under one key, the newest {@link SCRIPTS_PER_KEY} sources each, as a file reloaded under one ID is. A
+ * replaced copy's code keeps its standing while its source is listed, and the records stay as many as the instance's
+ * files however often it reloads. A key with no instance tag is itself.
+ * @param {string} key - A script key: path, instance tag and mount tag, NUL-separated.
+ * @returns {string} The key its sources are recorded under.
+ * @private
+ */
+function recordKey(key) {
+	const first = StringMethods.indexOf(key, "\u0000");
+	if (first === -1) return key;
+	const second = StringMethods.indexOf(key, "\u0000", first + 1);
+	if (second === -1) return key;
+	const tag = StringMethods.slice(key, first + 1, second);
+	if (tag === "") return key;
+	const family = scriptIDFamily(tag);
+	return family === tag ? key : `${StringMethods.slice(key, 0, first + 1)}${family}${StringMethods.slice(key, second)}`;
 }
 
 /**
