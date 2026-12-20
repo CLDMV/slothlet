@@ -325,32 +325,113 @@ function runtimeTraps(contextManager, runtime) {
 		return selfView(value, undefined, null, resolved === null ? null : access(resolved));
 	};
 
+	/**
+	 * Whose code is touching `self`: the one answer every trap of it takes first. Module code that no call accounts for
+	 * (a function a module handed out, run while no call runs, or run by the host inside a flow it opened) acts as its
+	 * definer, told by its frames: `use` is made as that module, with the context of an ordinary call of it, so what it is
+	 * given (a value, a refusal and its code) is what an ordinary call of the module gets. The host's own code in such a
+	 * flow, and a module's own call, are not it: they get null and go on as before.
+	 * @param {PropertyKey} prop - The member touched, named in a refusal.
+	 * @param {function(object): *|null} [use] - What to do with `self` as the module; null reads `prop` of it.
+	 * @param {boolean} [outsideAnyFlow=true] - Whether code running with no context at all is taken as its definer too (a read is;
+	 *   a change with no context keeps being refused as it was).
+	 * @returns {{ctx: object|null, resolved: object, read: {value: *}|null, atTopLevel?: boolean}} The context, what `use` gave as
+	 *   the module, and whether the code touching `self` is a loading file's own top level.
+	 */
+	const asDefiner = (prop, use = null, outsideAnyFlow = true) => {
+		const resolved = {};
+		// What {@link current} answers, with the top-level read kept: a file's own top level is no definer of anything, and
+		// is given no `self` to read or change as one (#1696).
+		const atTopLevel = readAtLoadingTopLevel();
+		const ctx = atTopLevel ? null : runningContext(resolved);
+		if (atTopLevel) return { ctx, resolved, read: null, atTopLevel };
+		// Code a module handed out, run while no call runs, reads `self` as its definer, told by its frames (#726).
+		// Code a file started while it loaded has a store of its own: without a module to run as, it has no `self`.
+		// Another instance's code running in that flow (a function an instance built by the loading file handed
+		// out) is not the load's: it is read as its definer, as with no store.
+		if (!ctx) return { ctx, resolved, read: outsideAnyFlow ? selfReadAsDefiner(objectSelf, prop, loadingInstance(), null, use) : null };
+		// A flow the host opened (`run()` / `scope()`) names no module. A module's code running in it (a function it
+		// handed out, run by the host there) still reads `self` as its definer; the host's own code reads it as the host.
+		return { ctx, resolved, read: hostFlow(ctx, resolved) ? selfReadAsDefiner(objectSelf, prop, null, ctx.parentInstanceID, use) : null };
+	};
+
+	/**
+	 * The own keys of `self` for a reader: those of the root it reads, and the `prototype` its target holds fixed.
+	 * @param {*} root - The api root the reader reads, or nothing.
+	 * @param {object} target - The target of the trap.
+	 * @returns {Array<string|symbol>} The keys.
+	 */
+	const ownKeysOf = (root, target) => {
+		if (!root) return [];
+		const keys = Reflect.ownKeys(root);
+		// A `prototype` the target holds fixed is listed whatever the root is now (proxy invariant).
+		if (Reflect.getOwnPropertyDescriptor(target, "prototype")?.configurable === false && !ArrayMethods.includes(keys, "prototype")) {
+			listPush(keys, "prototype");
+		}
+		return keys;
+	};
+
+	/**
+	 * How `self` describes a member for a reader (see the `getOwnPropertyDescriptor` trap).
+	 * @param {*} root - The api root the reader reads, or nothing.
+	 * @param {object} target - The target of the trap.
+	 * @param {PropertyKey} prop - The member.
+	 * @returns {PropertyDescriptor|undefined} The description.
+	 */
+	const describeOwn = (root, target, prop) => {
+		if (!root) return undefined;
+		const desc = Reflect.getOwnPropertyDescriptor(root, prop);
+		// A function root's `prototype` (writable, not configurable) is described so through a `self` made for one instance:
+		// its target holds it fixed from the first description, as the root's own does (#1656). The value is never read from
+		// the target. The `self` the host and other code share is never given one, and a class root's `prototype`, which is
+		// one value for no two readers, is described as a class node describes it.
+		if (
+			prop === "prototype" &&
+			desc &&
+			"value" in desc &&
+			desc.configurable === false &&
+			desc.writable === true &&
+			WeakSetMethods.has(OWN_TARGETS, target)
+		) {
+			const value = selfMember(prop, desc.value);
+			if (!Reflect.getOwnPropertyDescriptor(target, prop) && Reflect.isExtensible(target)) {
+				Reflect.defineProperty(target, prop, {
+					__proto__: null,
+					value: undefined,
+					writable: true,
+					enumerable: false,
+					configurable: false
+				});
+			}
+			if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) return { __proto__: null, ...desc, value };
+		}
+		// A fixed `prototype` the target holds stays described when the root is another kind after a reload.
+		if (!desc && prop === "prototype") {
+			const held = Reflect.getOwnPropertyDescriptor(target, prop);
+			if (held && held.configurable === false) return held;
+		}
+		// If the property exists on root, return a descriptor that's always configurable
+		// to avoid proxy invariant violations (since the proxy target is an empty object)
+		if (desc) {
+			return "value" in desc
+				? { __proto__: null, ...desc, value: selfMember(prop, desc.value), configurable: true }
+				: { __proto__: null, ...desc, configurable: true };
+		}
+		return undefined;
+	};
+
 	const selfTraps = {
 		get(_, prop) {
 			// The binder an instance's file is given its own `self` through (#803), answered whoever reads it.
 			if (prop === bindKey) return bind;
-			const resolved = {};
-			// What {@link current} answers, with the top-level read kept for the refusal below.
-			const atTopLevel = readAtLoadingTopLevel();
-			const ctx = atTopLevel ? null : runningContext(resolved);
+			const { ctx, resolved, read, atTopLevel } = asDefiner(prop);
+			// A file's own top level, while the file loads, runs before its leaves exist: it has no `self`, on a reload as on
+			// the first load (#1696). Setup that needs the api belongs in a lifecycle routine.
+			if (atTopLevel) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
+			if (read) return read.value;
 			if (!ctx) {
-				// Code a module handed out, run while no call runs, reads `self` as its definer, told by its frames (#726).
-				// Code a file started while it loaded has a store of its own: without a module to run as, it has no `self`.
-				// Another instance's code running in that flow (a function an instance built by the loading file handed
-				// out) is not the load's: it is read as its definer, as with no store.
-				// A file's own top level, while the file loads, runs before its leaves exist: it has no `self`, on a reload as
-				// on the first load (#1696). Setup that needs the api belongs in a lifecycle routine.
-				if (atTopLevel) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
-				const read = selfReadAsDefiner(objectSelf, prop, loadingInstance());
-				if (read) return read.value;
 				refuseUnknown(prop);
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
-			}
-			// A flow the host opened (`run()` / `scope()`) names no module. A module's code running in it (a function it
-			// handed out, run by the host there) still reads `self` as its definer; the host's own code reads it as the host.
-			if (hostFlow(ctx, resolved)) {
-				const read = selfReadAsDefiner(objectSelf, prop, null, ctx.parentInstanceID);
-				if (read) return read.value;
 			}
 			const value = ctx.self[prop];
 			// An object root with no `toJSON` of its own serializes as `api` does for the host, less what the reader is
@@ -359,73 +440,35 @@ function runtimeTraps(contextManager, runtime) {
 			return selfMember(prop, value, resolved);
 		},
 		ownKeys(target) {
-			const ctx = current(null);
-			if (!ctx) return [];
-			const keys = Reflect.ownKeys(ctx.self);
-			// A `prototype` the target holds fixed is listed whatever the root is now (proxy invariant).
-			if (Reflect.getOwnPropertyDescriptor(target, "prototype")?.configurable === false && !ArrayMethods.includes(keys, "prototype")) {
-				listPush(keys, "prototype");
-			}
-			return keys;
+			// Read as its definer, the keys are made of the definer's own `self` the same way: `target` is this trap's.
+			const { ctx, read } = asDefiner("", () => ownKeysOf(current(null)?.self, target));
+			if (read) return read.value;
+			return ownKeysOf(ctx?.self, target);
 		},
 		has(_, prop) {
-			const ctx = current(null);
+			const { ctx, read } = asDefiner(prop, (self) => Reflect.has(self, prop));
+			if (read) return read.value;
 			if (!ctx) return false;
 			return prop in ctx.self;
 		},
 		getOwnPropertyDescriptor(target, prop) {
-			const ctx = current(null);
-			if (!ctx) return undefined;
-			const desc = Reflect.getOwnPropertyDescriptor(ctx.self, prop);
-			// A function root's `prototype` (writable, not configurable) is described so through a `self` made for one instance:
-			// its target holds it fixed from the first description, as the root's own does (#1656). The value is never read from
-			// the target. The `self` the host and other code share is never given one, and a class root's `prototype`, which is
-			// one value for no two readers, is described as a class node describes it.
-			if (
-				prop === "prototype" &&
-				desc &&
-				"value" in desc &&
-				desc.configurable === false &&
-				desc.writable === true &&
-				WeakSetMethods.has(OWN_TARGETS, target)
-			) {
-				const value = selfMember(prop, desc.value);
-				if (!Reflect.getOwnPropertyDescriptor(target, prop) && Reflect.isExtensible(target)) {
-					Reflect.defineProperty(target, prop, {
-						__proto__: null,
-						value: undefined,
-						writable: true,
-						enumerable: false,
-						configurable: false
-					});
-				}
-				if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) return { __proto__: null, ...desc, value };
-			}
-			// A fixed `prototype` the target holds stays described when the root is another kind after a reload.
-			if (!desc && prop === "prototype") {
-				const held = Reflect.getOwnPropertyDescriptor(target, prop);
-				if (held && held.configurable === false) return held;
-			}
-			// If the property exists on ctx.self, return a descriptor that's always configurable
-			// to avoid proxy invariant violations (since the proxy target is an empty object)
-			if (desc) {
-				return "value" in desc
-					? { __proto__: null, ...desc, value: selfMember(prop, desc.value), configurable: true }
-					: { __proto__: null, ...desc, configurable: true };
-			}
-			return undefined;
+			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop));
+			if (read) return read.value;
+			return describeOwn(ctx?.self, target, prop);
 		},
 		// A change to `self` itself follows the rule a top-level `self.X = …` does and lands on the running
 		// instance's api, never on the object behind `self`, which every module of every instance shares (#625).
 		deleteProperty(_, prop) {
-			const ctx = current(null);
+			const { ctx, read } = asDefiner(prop, (self) => Reflect.deleteProperty(self, prop), false);
+			if (read) return read.value;
 			if (!ctx) {
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
 			return Reflect.deleteProperty(selfChangeTarget(ctx, prop), prop);
 		},
 		defineProperty(_, prop, descriptor) {
-			const ctx = current(null);
+			const { ctx, read } = asDefiner(prop, (self) => Reflect.defineProperty(self, prop, descriptor), false);
+			if (read) return read.value;
 			if (!ctx) {
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
@@ -437,8 +480,9 @@ function runtimeTraps(contextManager, runtime) {
 		},
 		// `self` keeps its prototype and stays extensible: it is shared, so neither change could be confined to
 		// one instance. The change is refused, after the rule for `self` as a whole has been applied.
-		setPrototypeOf() {
-			const ctx = current(null);
+		setPrototypeOf(_, proto) {
+			const { ctx, read } = asDefiner("", (self) => Reflect.setPrototypeOf(self, proto), false);
+			if (read) return read.value;
 			// A kept `self` used where no call runs refuses as a definition there does: no instance is known there, so the
 			// instance's option cannot apply.
 			if (!ctx) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
@@ -446,7 +490,8 @@ function runtimeTraps(contextManager, runtime) {
 			return false;
 		},
 		preventExtensions() {
-			const ctx = current(null);
+			const { ctx, read } = asDefiner("", (self) => Reflect.preventExtensions(self), false);
+			if (read) return read.value;
 			// A kept `self` used where no call runs closes nothing and answers as a definition there does. No instance is known
 			// there, so the instance's option cannot apply.
 			if (!ctx) throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
@@ -461,7 +506,8 @@ function runtimeTraps(contextManager, runtime) {
 			// direct `ctx.self[prop] = value` (Stage 1 behavior) if the slothlet
 			// reference isn't available, so the silent-loss bug stays closed
 			// even in unusual lifecycle states.
-			const ctx = current(null);
+			const { ctx, read } = asDefiner(prop, (self) => Reflect.set(self, prop, value), false);
+			if (read) return read.value;
 			if (!ctx) {
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
