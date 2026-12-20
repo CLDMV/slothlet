@@ -3731,6 +3731,7 @@ export function RulesLayer(Base) {
 					fixedDescriptor,
 					arrayKeyHolder,
 					enforcePermission,
+					loadHeldRead,
 					registerLeafFunction,
 					bindCapturedIdentity,
 					canDefine,

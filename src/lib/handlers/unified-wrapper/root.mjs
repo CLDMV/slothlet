@@ -115,6 +115,7 @@ let trustedRootOwn,
 	assertRootChange,
 	assertOwnedWriteAt,
 	enforcePermission,
+	loadHeldRead,
 	refuseFixedObjectDefinition,
 	refuseFixedAccessorDefinition,
 	inspectLabel,
@@ -607,9 +608,9 @@ function rootMemberRead(slothlet, prop, value) {
 			if (rootFunction !== null && typeof impl === "function" && (impl === rootFunction || layerUnderlying(impl) === rootFunction)) {
 				return slothlet.boundApi;
 			}
-			// A node is traversal, as at any node; a file's primitive, null or undefined default export is its value,
-			// read through the gate.
-			if (!node.___holdsValue()) return value;
+			// A node is traversal, as at any node (held to a file whose own top-level code reads it as it loads, see
+			// rootLoadHeld); a file's primitive, null or undefined default export is its value, read through the gate.
+			if (!node.___holdsValue()) return rootLoadHeld(slothlet, value);
 			const held = node.___heldValue();
 			enforceRead(rootGate(slothlet), prop, held);
 			return held;
@@ -700,7 +701,25 @@ function rootMemberDescriptor(slothlet, prop, descriptor, describeSet = true) {
 	const value = descriptor.value;
 	if (!("value" in descriptor) || value === null || (typeof value !== "object" && typeof value !== "function")) return descriptor;
 	const node = resolveWrapper(value);
-	return node !== null && node.___holdsValue() ? { __proto__: null, ...descriptor, value: node.___heldValue() } : descriptor;
+	if (node === null) return descriptor;
+	if (node.___holdsValue()) return { __proto__: null, ...descriptor, value: node.___heldValue() };
+	// A node described to a file's own top-level code as it loads is held to the file, as one it reads is.
+	const held = rootLoadHeld(slothlet, value);
+	return held === value ? descriptor : { __proto__: null, ...descriptor, value: held };
+}
+
+/**
+ * A node read off the api root, as it is handed out: while one of the instance's files loads and the file's own
+ * top-level code makes the read, a view of the node held to the file, as a node read off any node is (#1716); otherwise
+ * the node itself.
+ * @param {object} slothlet - The instance.
+ * @param {object} value - The node read.
+ * @returns {object} What the read hands out.
+ * @private
+ */
+function rootLoadHeld(slothlet, value) {
+	if (slothlet.processors?.loader?.isLoading?.() !== true) return value;
+	return loadHeldRead(rootGate(slothlet), value);
 }
 
 /**
@@ -2221,6 +2240,7 @@ export function RootLayer(Base) {
 					makerInstanceID = methods.nodes.makerInstanceID;
 					prototypeForReader = methods.prototype.forReader;
 					enforcePermission = methods.rules.enforcePermission;
+					loadHeldRead = methods.rules.loadHeldRead;
 					FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					ROOT_PROXIES = methods.rules.ROOT_PROXIES;
