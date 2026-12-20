@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T14:58:33-08:00 (1797807513)
+ *	@Last modified time: 2026-12-19T22:57:52-08:00 (1797749872)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8307,6 +8307,7 @@ export function internals(consumer) {
 			"lib/handlers/context-async",
 			"lib/handlers/context-live",
 			"lib/handlers/unified-wrapper",
+			"lib/handlers/unified-wrapper/waiting",
 			"lib/helpers/capability-context",
 			"lib/helpers/class-instance-wrapper",
 			"lib/processors/loader",

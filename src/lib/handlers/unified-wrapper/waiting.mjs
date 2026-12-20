@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:59:31-08:00 (1797706771)
+ *	@Last modified time: 2026-12-19T22:57:56-08:00 (1797749876)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -80,6 +80,11 @@ import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-s
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
 import { nodeExpression } from "#handlers/unified-wrapper/rules";
+import { internals as framePlacementInternals } from "#handlers/frame-placement";
+
+// This file's share of #handlers/frame-placement's internal bindings (taken once, as it loads): the frame
+// capture the walk window reads to tell the calls its walk made from the calls anything else made (#1705).
+const { runtime_captureFrames } = framePlacementInternals("lib/handlers/unified-wrapper/waiting");
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { registryKind, enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/waiting");
@@ -189,6 +194,46 @@ const PENDING_CALLS = new WeakMap();
  * @private
  */
 const WALK_CALLS = new WeakMap();
+
+/**
+ * How deep a frame capture reads to tell the mount machinery's frames from a queued call's own: the add's walk and
+ * its post-mount bookkeeping run below many of the framework's own walk, load and identity frames, and the capture
+ * must reach past them all.
+ * @type {number}
+ */
+const WALK_FRAME_BUDGET = 96;
+
+/**
+ * The file the mount machinery runs in: an add's walk, its assignment's own data walk and its post-mount drain are
+ * all functions of it, so while any stage of the add's own work executes, one of its frames is on the stack below
+ * the code making the call.
+ * @type {string}
+ */
+const WALK_MACHINE_FILE = "handlers/api-manager.mjs";
+
+/**
+ * Whether the call being queued now was made in the add's own work: a frame of the mount machinery is on the stack
+ * below the code making the call, as it is while the walk's read that ran that code — or the assignment's data
+ * walk, or the drain's collect pass — is still executing. A call made while the add is suspended at one of its own
+ * awaits — the host's, another flow's — has no frame of the mount machinery's on the stack, and is not collected
+ * (#1705). A stack the cut fell inside, or one that cannot be read with the instance's own reader, collects: the
+ * window must not drop the walk's own calls for want of the answer.
+ * @returns {boolean} Whether the call is the add's own.
+ * @private
+ */
+function walkQueuesTheCall() {
+	try {
+		const frames = runtime_captureFrames(WALK_FRAME_BUDGET);
+		if (frames.truncated) return true;
+		for (let ofIndex = 0; ofIndex < frames.length; ofIndex++) {
+			if (StringMethods.endsWith(frames[ofIndex].path, WALK_MACHINE_FILE)) return true;
+		}
+	} catch {
+		// Unreadable: collect, rather than drop the walk's own call.
+		return true;
+	}
+	return false;
+}
 
 /**
  * A load a caller waits on settles with the instance's shutdown instead of hanging past a teardown that will never
@@ -2019,12 +2064,18 @@ export function WaitingLayer(Base) {
 							// A call made inside another's application settles before the one it is within does, so the tail stays
 							// the outermost call's: waiting for it waits for every call made before it as well.
 							if (___calls.depth === 0) ___calls.tail = ___entry;
-							// A walk with a window open collects the call (#1705): the walk's read that ran the code making it
-							// queues it here, and the work holding the window learns its settlement before it settles.
+							// A walk with a window open collects the call the walk's own execution made (#1705): the
+							// walk's read that ran the code making it queues it here, and the work holding the window
+							// learns its settlement before it settles. A call made while the walk is suspended at one of
+							// its own awaits — the host's, another flow's — has no frame of the walk's on the stack, and
+							// stays its caller's.
 							const ___windows = WeakMapMethods.get(WALK_CALLS, wrapper.____slothlet);
 							if (___windows !== undefined && ___windows.length > 0) {
-								___walked = ___windows[___windows.length - 1];
-								listPush(___walked, ___entry);
+								const ___top = ___windows[___windows.length - 1];
+								if (walkQueuesTheCall()) {
+									___walked = ___top;
+									listPush(___walked, ___entry);
+								}
 							}
 						}
 						___cell.outer = waitingHandler.___applyLoaded(___cell, ___target, ___thisArg, args, invoke, ___entry);

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T10:59:23-08:00 (1797706763)
+ *	@Last modified time: 2026-12-19T22:57:51-08:00 (1797749871)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2031,7 +2031,10 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * Put a prior member back on the live tree the framework's own write takes (#1705): the write a removal's
 	 * restore makes through the tree, with no registration of its own — for a prior value no owner is registered
-	 * under, where a restore through setValueAtPath would have no module to register it for.
+	 * under, where a restore through setValueAtPath would have no module to register it for. The value is put on
+	 * the wrapper and its impl directly first, the way a removal's detach takes the member off them, so the
+	 * member is back whatever the write through the tree meets; the write itself runs the same traps a mount's
+	 * write runs — a module's own Proxy answers it from its set trap, as it answers the mount's own assignment.
 	 * @param {string[]} parts - Path segments of the member, from the api root.
 	 * @param {*} value - The prior value.
 	 * @returns {void}
@@ -2044,9 +2047,16 @@ export class ApiManager extends ComponentBase {
 			if (!member || (typeof member !== "object" && typeof member !== "function")) return;
 			parent = member;
 		}
+		const key = parts[parts.length - 1];
+		const wrapper = resolveWrapper(parent);
+		if (wrapper && !isFrameworkReservedKey(key)) {
+			wrapper[key] = value;
+			const impl = wrapper.____slothletInternal?.impl;
+			if (impl && (typeof impl === "object" || typeof impl === "function")) impl[key] = value;
+		}
 		this.#beforeRootChange(parent);
 		frameworkWrite(parent, () => {
-			parent[parts[parts.length - 1]] = value;
+			parent[key] = value;
 		});
 	}
 
@@ -5006,7 +5016,9 @@ export class ApiManager extends ComponentBase {
 		// placement mode with them), the mounted subtree's wrappers are invalidated, and the tree member the add
 		// placed — or the prior value a replace took off the api — is put back, so a refused add changes nothing.
 		// The walk to the member runs the reads a removal's walk runs; the member itself is put back or detached
-		// without being read, so a module's own Proxy answers none of it.
+		// on the wrapper and its impl directly, without being read, and the framework's own write or removal that
+		// lands it runs the same traps a mount's write runs — a module's own Proxy answers those from its traps,
+		// as it answers the mount's own assignment.
 		const rollbackMount = async () => {
 			revertSpeculativeState();
 			for (const ofEntry of mapEntries(mountPriors)) {
@@ -5200,11 +5212,19 @@ export class ApiManager extends ComponentBase {
 					this.invalidateSpeculativeWrappers(apiToMerge);
 				}
 				restorePlacementMode();
-				// A refused add changes nothing (#1705): a permission refusal the walk's read met — eager's inline
-				// run of the call it made, thrown out of the assignment's own collision probe — takes the mount a
-				// succeeded assignment placed back off the instance, in both modes. Any other failure keeps them,
-				// as it did.
-				if (err?.code === "PERMISSION_DENIED") await rollbackMount();
+				// A failed add changes nothing (#1705): whatever the add throws — a collision throw of the
+				// assignment's own, an import that failed partway through the walk, or a permission refusal the
+				// walk's read met — the mount a succeeded assignment placed comes back off the instance before the
+				// add rejects, in both modes.
+				// The rollback's own reads run module code too (a member whose value is the module's own Proxy,
+				// #597): their calls run under the rollback's own window and settle with it, and a refusal of
+				// one is ignored — the add is already rejecting with the failure that brought it here (#1705).
+				const rollbackWalk = beginWalkCalls(this.slothlet);
+				try {
+					await rollbackMount();
+				} finally {
+					await endWalkCalls(this.slothlet, rollbackWalk);
+				}
 				throw err;
 			}
 
@@ -5233,9 +5253,17 @@ export class ApiManager extends ComponentBase {
 			const refusal = await endWalkCalls(this.slothlet, walk);
 			const failure = walkFailure ?? refusal;
 			if (failure !== undefined) {
-				// A refused add changes nothing (#1705): the mount the add placed comes back off the instance
-				// before it rejects, in both modes.
-				if (failure?.code === "PERMISSION_DENIED") await rollbackMount();
+				// A failed add changes nothing (#1705): whatever the add throws — the walk's own refusal, or
+				// anything its reads met — the mount the add placed comes back off the instance before it
+				// rejects, in both modes. The rollback's own reads run module code too (#597): their calls
+				// run under the rollback's own window and settle with it, and a refusal of one is ignored —
+				// the add is already rejecting with `failure`.
+				const rollbackWalk = beginWalkCalls(this.slothlet);
+				try {
+					await rollbackMount();
+				} finally {
+					await endWalkCalls(this.slothlet, rollbackWalk);
+				}
 				throw failure;
 			}
 		}
