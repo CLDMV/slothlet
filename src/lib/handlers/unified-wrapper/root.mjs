@@ -831,13 +831,16 @@ function rootMemberNode(slothlet, prop, value) {
 /**
  * A member the api root's target holds fixed (non-configurable), as the invariants require it be reported, once the
  * reader may read it: a read-only value is checked as a read of the member and handed as the target holds it, a
- * writable one is the api's current value as a read answers it.
+ * writable one is the api's current value as a read answers it. A read-only node a loading file's top-level code reads
+ * or describes, which a view held to the file can't stand in for, is refused unless no rule could refuse the file a
+ * call through it (#1716).
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member's key.
  * @param {PropertyDescriptor} fixed - The target's own descriptor.
  * @param {boolean} described - Whether the descriptor is asked for (rather than the value read).
  * @returns {*} The value read, or the descriptor.
- * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member.
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member, or a loading file's top level
+ *   reads a read-only node a rule could refuse it a call through.
  * @internal
  */
 function rootFixedMember(slothlet, prop, fixed, described) {
@@ -855,7 +858,12 @@ function rootFixedMember(slothlet, prop, fixed, described) {
 	if (!fixed.writable) {
 		// A stand-in for the root function's code is described to anyone: each use of it is checked.
 		if (described && WeakMapMethods.has(PINNED_CODE_MEMBERS, fixed.value)) return fixed;
-		rootMemberRead(slothlet, prop, behindPinnedCode(fixed.value));
+		const value = behindPinnedCode(fixed.value);
+		const read = rootMemberRead(slothlet, prop, value);
+		// A node the read would hold to a loading file (see rootLoadHeld) can't be handed as that view here, as the target
+		// holds it fixed: the node itself, when no rule could refuse the file a call through it, else the read is refused.
+		if (read !== value && read !== slothlet.boundApi && resolveWrapper(value)?.___holdsValue() === false)
+			loadHeldRead(rootGate(slothlet), value, true);
 		return described ? fixed : fixed.value;
 	}
 	// A writable member is described with the value the reader may not read withheld, as a node describes one (#825).
