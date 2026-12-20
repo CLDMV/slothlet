@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T01:31:36-08:00 (1797759096)
+ *	@Last modified time: 2026-12-20T08:46:35-08:00 (1797785195)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,7 +19,8 @@
  * A member of the api root changed at runtime is announced once, by the runtime event, naming the module that wrote
  * the value the event is about (`null` for the host):
  * - a node module code puts back at its top-level path is announced once: as a change of what the path holds where
- *   another value stood, and as a creation where a delete left nothing, as the host's put-back is; a node written over
+ *   another value stood, and as a creation where a delete left nothing, as the host's put-back is, at a name a plain
+ *   object inherits (`toString`) as at any other; a node written over
  *   itself announces nothing, by the host as by module code;
  * - a member created at a key an add placed after a delete emptied it names its writer, not the add's module;
  * - a delete names the module that wrote the value it removes, on a key an add placed and on any other key alike, and
@@ -40,17 +41,19 @@
  *   included); an add made while it runs that merges into the node the write stored takes the write and its entry away;
  * - a write made at a key an add at the root placed, while the add has yet to return, stands with its writer and its
  *   entry, and the delete names its writer: a write made at the key while the add places it, into whose node the add
- *   then merges, included;
+ *   then merges, included, and a write made while the add merges into the node or the built-in object already there;
  * - a change made while a path or module-id reload runs, by the host or by module code, stands after the reload, and the
  *   delete names the writer of the later value: a write and a delete of the very member the reload rebuilds included;
  * - an assignment that only runs an accessor's setter keeps the accessor's writer.
  * Eager and lazy, async and live, permissions off and on. The answers each change gives match a plain object's.
  *
- * Fixtures: `api_tests/api_test_put_back` (`r/act.mjs` sets, keeps, puts back and deletes `self.w`), and
+ * Fixtures: `api_tests/api_test_put_back` (`r/act.mjs` sets, keeps, puts back and deletes `self.w`),
+ * `api_tests/api_test_put_back_keys` (the same at any path), and
  * `api_tests/api_test_root_placement` (`base/`, also added as module `m2`, `other/`, and `nest/`, whose `seed/sub/a.mjs`
  * places `seed.sub.a`). `base/seed.mjs` waits at its top level on a gate the suite holds, so a reload of `base` is under
- * way until the suite opens it. An add is held while it places `seed` by a primitive the host left there: the add reports
- * it through `impl:error` and waits for its subscribers, one of which waits on a gate the suite holds.
+ * way until the suite opens it, and `held/seed/part.mjs` waits on it too, so a lazy add of `held` is held while it
+ * merges into the node at `seed`. An add is held while it places `seed` by a primitive the host left there: the add
+ * reports it through `impl:error` and waits for its subscribers, one of which waits on a gate the suite holds.
  *
  * @module tests/vitests/suites/root-placement/root-placement-writer-events
  */
@@ -60,6 +63,10 @@ import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 
 const PUT_BACK = path.resolve("api_tests/api_test_put_back");
+const PUT_BACK_KEYS = path.resolve("api_tests/api_test_put_back_keys");
+
+/** Key names a plain object inherits from `Object.prototype`, at which a put-back after a delete still creates the member. */
+const INHERITED_KEYS = ["toString", "valueOf", "hasOwnProperty", "isPrototypeOf"];
 const FIXTURE = path.resolve("api_tests/api_test_root_placement");
 const NEST = path.join(FIXTURE, "nest");
 
@@ -334,6 +341,107 @@ describe.each(MATRIX)(
 				expect(events).toEqual([`removed:w:${module}:runtime`, "created:w:null:runtime"]);
 			});
 		});
+
+		describe.each(INHERITED_KEYS.flatMap((key) => HEARD.map(([name, heard]) => [key, name, heard])))(
+			"a node put back at the top-level path %s, a name a plain object inherits, with %s subscribed",
+			(key, _name, heard) => {
+				/**
+				 * The announcements a subscriber to `heard` receives of those made.
+				 * @param {Array<string>} made - The announcements made, one `event:path:module:source` line each.
+				 * @returns {Array<string>} Those heard.
+				 */
+				const heardOf = (made) => made.filter((line) => heard.includes(`impl:${line.slice(0, line.indexOf(":"))}`));
+
+				/**
+				 * Record the framework's own `impl:created` and `impl:changed` reports at a path from now on.
+				 * @param {string} [at] - The dotted api path, the key itself by default.
+				 * @returns {Array<string>} The record, one `event:path:module` line per report.
+				 */
+				function recordInternal(at = key) {
+					const seen = [];
+					for (const event of ["impl:created", "impl:changed"])
+						resolveWrapper(api.r.act).____slothlet.handlers.lifecycle.subscribeInternal(event, (data) => {
+							if (data.apiPath === at) seen.push(`${event.slice(5)}:${data.apiPath}:${data.moduleID}`);
+						});
+					return seen;
+				}
+
+				it("module code's put-back after a delete is a creation to subscribers and to the framework's records, and keeps the module's entry", async () => {
+					// A plain object answers the same: the key is its own again once put back.
+					const twin = {};
+					twin[key] = { t: 1 };
+					const twinKept = twin[key];
+					delete twin[key];
+					const twinOwnAfterDelete = Object.hasOwn(twin, key);
+					twin[key] = twinKept;
+					const events = await load(PUT_BACK_KEYS, heard);
+					const module = moduleOf(api.r.act);
+					await api.r.act.set(key, { t: 1 });
+					await api.r.act.keep(key);
+					await api.r.act.remove(key);
+					expect(Object.hasOwn(api, key)).toBe(twinOwnAfterDelete);
+					const internal = recordInternal();
+					events.length = 0;
+					await api.r.act.restore(key);
+					expect(api[key].t).toBe(twin[key].t);
+					expect(Object.hasOwn(api, key)).toBe(Object.hasOwn(twin, key));
+					expect(events).toEqual(heardOf([`created:${key}:${module}:runtime`]));
+					expect(internal).toEqual([`created:${key}:${module}`]);
+					const entries = resolveWrapper(api.r.act)
+						.____slothlet.handlers.ownership.getPathHistory(key)
+						.map((entry) => entry.moduleID);
+					expect(entries).toContain(module);
+				});
+
+				it("module code's put-back over another value is a change to subscribers and to the framework's records", async () => {
+					const events = await load(PUT_BACK_KEYS, heard);
+					const module = moduleOf(api.r.act);
+					await api.r.act.set(key, { t: 1 });
+					await api.r.act.keep(key);
+					await api.r.act.set(key, { t: 2 });
+					const internal = recordInternal();
+					events.length = 0;
+					await api.r.act.restore(key);
+					expect(api[key].t).toBe(1);
+					expect(events).toEqual(heardOf([`changed:${key}:${module}:runtime`]));
+					expect(internal).toEqual([`changed:${key}:${module}`]);
+				});
+
+				it("module code's put-back after a delete below the top of the api is reported to the framework's records as at any other name", async () => {
+					await load(PUT_BACK_KEYS, heard);
+					const module = moduleOf(api.r.act);
+					await api.r.act.set("box", {});
+					const reports = {};
+					for (const name of ["w", key]) {
+						const at = `box.${name}`;
+						await api.r.act.set(at, { t: 1 });
+						await api.r.act.keep(at);
+						await api.r.act.remove(at);
+						expect(Object.hasOwn(api.box, name)).toBe(false);
+						const internal = recordInternal(at);
+						await api.r.act.restore(at);
+						expect(Object.hasOwn(api.box, name)).toBe(true);
+						reports[name] = internal.map((line) => line.replace(at, "<path>"));
+					}
+					expect(reports[key]).toEqual(reports.w);
+					if (permissions === "off") expect(reports[key]).toEqual([`created:<path>:${module}`]);
+				});
+
+				it("module code's put-back over another value below the top of the api is a change to the framework's records", async () => {
+					await load(PUT_BACK_KEYS, heard);
+					const module = moduleOf(api.r.act);
+					const at = `box.${key}`;
+					await api.r.act.set("box", {});
+					await api.r.act.set(at, { t: 1 });
+					await api.r.act.keep(at);
+					await api.r.act.set(at, { t: 2 });
+					const internal = recordInternal(at);
+					await api.r.act.restore(at);
+					expect(api.box[key].t).toBe(1);
+					expect(internal).toEqual([`changed:${at}:${module}`]);
+				});
+			}
+		);
 
 		describe.each(Object.entries(LAYOUTS))("a member created after %s's key was deleted", (_name, { add, key }) => {
 			it("names no module when the host creates it", async () => {
@@ -1033,6 +1141,108 @@ describe.each(MATRIX)(
 				}
 			);
 		});
+
+		/**
+		 * Start an add at the root of `held` as module `m4`, and hold it while it merges its `seed` into the node base placed
+		 * there: a lazy add loads the folder's file during that merge, and the file waits at its top level on the gate this
+		 * sets. An eager add loads every file before it places anything, so the rows run in lazy mode alone.
+		 * @returns {Promise<{atGate: {placing: boolean, recorded: boolean}, release: function(): Promise<void>}>} What the
+		 *   add had done at the gate, and a function that opens the gate and waits for the add to end.
+		 */
+		async function holdAddInSeedMerge() {
+			let enter;
+			let open;
+			const entered = new Promise((resolve) => (enter = resolve));
+			const opened = new Promise((resolve) => (open = resolve));
+			let atGate = null;
+			globalThis[GATE] = {
+				enter: () => {
+					// The add places `early` before `seed`.
+					atGate = { placing: "early" in api, recorded: recorded("m4") };
+					enter();
+				},
+				opened
+			};
+			openGate = () => {
+				delete globalThis[GATE];
+				open();
+			};
+			const adding = api.slothlet.api.add("", path.join(FIXTURE, "held"), { id: "m4" });
+			const reached = await Promise.race([
+				entered.then(() => true),
+				adding.then(
+					() => false,
+					() => false
+				)
+			]);
+			if (!reached) throw new Error("the add ended before it reached the gate in held/seed/part.mjs");
+			return {
+				atGate,
+				release: async () => {
+					openGate();
+					openGate = null;
+					await adding;
+				}
+			};
+		}
+
+		(mode === "lazy" ? describe.each(HEARD) : describe.skip.each(HEARD))(
+			"a write made at a key while an add at the root merges into the node already there, with %s subscribed",
+			(_name, heard) => {
+				it.each([
+					["the host", () => (api.seed = { v: 5 }), "null"],
+					["module code", () => api.m2.act.change("assign", "seed", { v: 5 }), "m2"]
+				])("the write by %s stands with its writer's entry, and the delete names its writer", async (_who, write, writer) => {
+					const events = await load(path.join(FIXTURE, "base"), heard);
+					await addSecond();
+					// The node base placed at `seed` is loaded before the add, which merges into it.
+					expect(api.seed.v).toBe(1);
+					// The add has placed `early` and is held while it merges `seed`: it has yet to record itself or return.
+					const add = await holdAddInSeedMerge();
+					expect(add.atGate).toEqual({ placing: true, recorded: false });
+					write();
+					await add.release();
+					expect(api.seed.v).toBe(5);
+					if (writer === "m2") expect(history("seed")).toContain("m2");
+					events.length = 0;
+					expect(delete api.seed).toBe(true);
+					expect("seed" in api).toBe(false);
+					expect(events).toEqual([`removed:seed:${writer}:runtime`]);
+				});
+			}
+		);
+
+		describe.each(HEARD)(
+			"a write made at a key while an add at the root merges into a built-in object the host left there, with %s subscribed",
+			(_name, heard) => {
+				it.each([
+					["the host", () => (api.seed = { v: 5 }), "null"],
+					["module code", () => api.m2.act.change("assign", "seed", { v: 5 }), "m2"]
+				])("the write by %s stands with its writer's entry, and the delete names its writer", async (_who, write, writer) => {
+					const events = await load(path.join(FIXTURE, "base"), heard);
+					await addSecond();
+					// The root holds a built-in object as it is, not as a node: the add merges its `seed` into it, waits for that merge,
+					// and is handed the object back. The write is made inside the merge.
+					api.seed = new Map([["k", 3]]);
+					const assignment = resolveWrapper(api.act).____slothlet.builders.apiAssignment;
+					const merge = assignment.mergeApiObjects;
+					let written = 0;
+					assignment.mergeApiObjects = async function (...args) {
+						await merge.apply(this, args);
+						if (written++ === 0) write();
+					};
+					await api.slothlet.api.add("", path.join(FIXTURE, "base"), { id: "m4" });
+					expect(written).toBeGreaterThan(0);
+					expect(api.seed.v).toBe(5);
+					if (writer === "m2") expect(history("seed")).toContain("m2");
+					events.length = 0;
+					expect(delete api.seed).toBe(true);
+					expect("seed" in api).toBe(false);
+					expect(events).toEqual([`removed:seed:${writer}:runtime`]);
+				});
+			}
+		);
+
 		describe("two path reloads made at once", () => {
 			it("each puts its module's value back at its own member and drops the record of who wrote over it", async () => {
 				await load(path.join(FIXTURE, "base"));
