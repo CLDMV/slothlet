@@ -36,8 +36,8 @@
  * - a write made while a module-id reload and a full reload run at once, either started during the other, stands after
  *   both, with the entries at the member, and the delete names its writer;
  * - a full reload, one that keeps the instance id included, keeps a write still standing with its writer and the
- *   ownership entry the write added; an add made while it runs that merges into the node the write stored takes the write
- *   and its entry away;
+ *   ownership entry the write added (a member module code created, and module code's write over one the host created,
+ *   included); an add made while it runs that merges into the node the write stored takes the write and its entry away;
  * - a write made at a key an add at the root placed, while the add has yet to return, stands with its writer and its
  *   entry, and the delete names its writer;
  * - a change made while a path or module-id reload runs, by the host or by module code, stands after the reload, and the
@@ -819,6 +819,28 @@ describe.each(MATRIX)(
 					expect("seed" in api).toBe(false);
 					expect(events).toEqual([`removed:seed:${writer}:runtime`]);
 				});
+
+				it.each([
+					["a member module code created", () => expect(api.m2.act.change("assign", "x", { v: 1 })).toBe("done")],
+					[
+						"module code's write over a member the host created",
+						() => {
+							api.x = { v: 0 };
+							expect(api.m2.act.change("assign", "x", { v: 1 })).toBe("done");
+						}
+					]
+				])("keeps %s with the writing module's entry, and the delete names it", async (_what, write) => {
+					await loadMerged();
+					write();
+					expect(history("x")).toEqual(["m2"]);
+					await reload();
+					expect(api.x.v).toBe(1);
+					expect(history("x")).toEqual(["m2"]);
+					const events = record(heard);
+					expect(delete api.x).toBe(true);
+					expect("x" in api).toBe(false);
+					expect(events).toEqual(["removed:x:m2:runtime"]);
+				});
 			});
 
 			it.each([
@@ -832,7 +854,8 @@ describe.each(MATRIX)(
 				const adding = api.slothlet.api.add("", NEST, { id: "m4" });
 				await reload.release();
 				await adding;
-				expect(api.seed.sub.a()).toBe("a");
+				// A lazy node the reload rebuilt loads on its first call: the call is awaited.
+				expect(await api.seed.sub.a()).toBe("a");
 				expect(history("seed")).toEqual([module, "m3", "m4"]);
 				const events = record(heard);
 				expect(delete api.seed).toBe(true);
