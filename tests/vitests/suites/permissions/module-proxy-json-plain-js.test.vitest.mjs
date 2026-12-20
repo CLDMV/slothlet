@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T00:30:32-08:00 (1797755432)
+ *	@Last modified time: 2026-12-20T02:14:21-08:00 (1797761661)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -216,6 +216,8 @@ describe.each(CONFIGS)("JSON.stringify of a module's own Proxy ($mode, $runtime,
 		it("a replacer that cuts the cycle writes and reads as its twin does", async () => {
 			await boot(config, permissions);
 			expect(await host(api, "pcy", cutCycles())).toEqual(twin(cycle, cutCycles()));
+			const byModule = await api.user.stringify("pcy", cutCycles());
+			expect({ json: byModule.json, reads: pick(byModule.reads) }).toEqual(twin(cycle, cutCycles()));
 		});
 
 		it("a replacer that writes the BigInt as a string writes and reads as its twin does", async () => {

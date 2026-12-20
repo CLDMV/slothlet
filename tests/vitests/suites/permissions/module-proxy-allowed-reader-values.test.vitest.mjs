@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T22:44:59-08:00 (1797749099)
+ *	@Last modified time: 2026-12-20T02:14:20-08:00 (1797761660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -288,11 +288,19 @@ async function settledHeap() {
 	return process.memoryUsage().heapUsed;
 }
 
-/** How many reads each memory row makes. @type {number} */
-const MANY = 4000;
+/**
+ * How many reads each memory row makes: enough that a read keeping anything of its own adds up past the slack below, few
+ * enough that the row's length does not depend on how fast the machine runs.
+ * @type {number}
+ */
+const MANY = 800;
 
-/** The heap a memory row may grow by: one read kept about 9 KB, so half the reads above kept about 18 MB. @type {number} */
-const HEAP_SLACK = 8e6;
+/**
+ * The heap a memory row may grow by, measured after a forced collection: a read that kept 4 KB would keep 1.6 MB over the
+ * second half of the reads and 3.2 MB over all of them, and a read once kept about 9 KB.
+ * @type {number}
+ */
+const HEAP_SLACK = 1.6e6;
 
 describe.each(CONFIGS)(
 	"a module reading a member a module's own Proxy answers afresh on every read, many times in one go ($mode, $runtime, hooks $hooks)",
@@ -322,7 +330,7 @@ describe.each(CONFIGS)(
 					gc();
 					return process.memoryUsage().heapUsed;
 				};
-				await api.user.readMany("pc", 10, isolation, probe);
+				await api.user.readMany("pc", 100, isolation, probe);
 				const before = await settledHeap();
 				const { read, heap } = await api.user.readMany("pc", MANY, isolation, probe);
 				expect(read).toBe("get");
