@@ -1,0 +1,459 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: tests/vitests/suites/context/run-made-object-follows.test.vitest.mjs
+ *	@Date: 2026-12-19T20:28:20-08:00 (1797740900)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-19T20:29:57-08:00 (1797740997)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview An object a run made is one object wherever the run holds it (#1577): an element of an array the run
+ * made follows its object when an array method moves it, an object nothing holds any more keeps its members and its
+ * identity, an object keeps its members once a member that held it is removed or replaced, the run's root view stored
+ * in an object the run made is the root, a spread is shallow, and a change a run opened inside a run makes to an object
+ * the outer run made stays in the inner run. Each row runs in a run and in runs opened two and three deep, with
+ * permissions off and on, against a plain-JS twin, and the instance is unchanged after.
+ *
+ * Fixture: `api_tests/api_test_run_stored_node_reference`.
+ */
+import path from "node:path";
+import { describe, it, expect, afterEach } from "vitest";
+import slothlet from "@cldmv/slothlet";
+import { makeValues, stateOf } from "../../../../api_tests/api_test_run_stored_node_reference/lib/values.mjs";
+
+const FIXTURE = path.resolve(import.meta.dirname, "../../../../api_tests/api_test_run_stored_node_reference");
+const BASE = path.join(FIXTURE, "api");
+const START = stateOf(makeValues());
+
+const CONFIGS = [];
+for (const mode of ["eager", "lazy"])
+	for (const runtime of ["async", "live"]) for (const permissions of ["off", "on"]) CONFIGS.push({ mode, runtime, permissions });
+
+/**
+ * A plain-JS twin of the fixture's values, laid out as the api holds them: the answer a run's view has to give.
+ * @returns {object} The twin.
+ */
+function plain() {
+	const made = makeValues();
+	return { data: { box: made.box }, twin: { a: made.a }, writer: {} };
+}
+
+/**
+ * What a member reads as plain data: an object's or an array's own members, so a view and a plain value compare alike.
+ * @param {*} value - The value.
+ * @returns {*} The plain form.
+ */
+function shape(value) {
+	if (value === null || typeof value !== "object") return value;
+	if (Array.isArray(value)) return Array.from(value, shape);
+	const out = {};
+	for (const key of Object.keys(value)) out[key] = shape(value[key]);
+	return out;
+}
+
+/**
+ * Run a step and report its outcome, so a refusal reads as data.
+ * @param {function(): *} step - The step.
+ * @returns {Promise<{ok: boolean, value?: *, code?: string}>} The outcome.
+ */
+async function attempt(step) {
+	try {
+		return { ok: true, value: await step() };
+	} catch (error) {
+		return { ok: false, code: error?.code ?? String(error) };
+	}
+}
+
+describe.each(CONFIGS)(
+	"an object the run made is one object wherever the run holds it — $mode / $runtime / permissions $permissions",
+	({ mode, runtime, permissions }) => {
+		let api;
+
+		afterEach(async () => {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = null;
+		});
+
+		/**
+		 * Load the fixture, with every folder loaded, so a lazy instance answers as an eager one does.
+		 * @param {object} [given] - Permissions to load with, over the configuration's.
+		 * @returns {Promise<object>} The api.
+		 */
+		async function load(given) {
+			const chosen = given ?? (permissions === "on" ? { mode: "on", policy: "allow", rules: [] } : undefined);
+			api = await slothlet({ base: BASE, mode, runtime, silent: true, ...(chosen ? { permissions: chosen } : {}) });
+			await api.data.raw();
+			await api.twin.raw();
+			await api.writer.ready();
+			return api;
+		}
+
+		/**
+		 * Check that the instance is as it started.
+		 * @returns {Promise<void>}
+		 */
+		async function unchanged() {
+			expect(await api.data.raw()).toBe(START.box);
+			expect(await api.twin.raw()).toBe(START.a);
+		}
+
+		/**
+		 * Run a callback in a run, and in runs opened two and three deep.
+		 * @param {function(object): *} steps - The callback, handed the innermost run's view.
+		 * @returns {Promise<Array<*>>} What each answered.
+		 */
+		async function depths(steps) {
+			const run = (callback) => api.slothlet.context.run.self({}, callback);
+			return [await run(steps), await run(() => run(steps)), await run(() => run(() => run(steps)))];
+		}
+
+		/**
+		 * Run the steps in a run, in runs opened two and three deep, and on the plain-JS twin, then check that each run answers
+		 * as the twin, the twin answers as expected, and the instance is as it started.
+		 * @param {function(object): *} steps - The steps.
+		 * @param {*} expected - The twin's answer.
+		 * @returns {Promise<void>}
+		 */
+		async function same(steps, expected) {
+			await load();
+			const answers = await depths(steps);
+			const twin = steps(plain());
+			expect(twin).toEqual(expected);
+			expect(answers).toEqual([twin, twin, twin]);
+			await unchanged();
+		}
+
+		describe("an element of an array the run made follows its object when an array method moves it", () => {
+			it("takes a write through a variable after a splice moved it, and is the element at its new index", async () => {
+				await same(
+					(v) => {
+						v.arr = [{ a: 1 }, { b: 2 }, { c: 3 }];
+						const x = v.arr[1];
+						v.arr.splice(0, 1);
+						x.b = 5;
+						return [shape(v.arr), v.arr[0] === x, x.b];
+					},
+					[[{ b: 5 }, { c: 3 }], true, 5]
+				);
+			});
+
+			it("takes a write through a variable after a reverse moved it", async () => {
+				await same(
+					(v) => {
+						v.arr = [{ a: 1 }, { b: 2 }, { c: 3 }];
+						const x = v.arr[0];
+						v.arr.reverse();
+						x.a = 5;
+						return [shape(v.arr), v.arr[2] === x];
+					},
+					[[{ c: 3 }, { b: 2 }, { a: 5 }], true]
+				);
+			});
+
+			it("takes a write through a variable after a sort moved it", async () => {
+				await same(
+					(v) => {
+						v.arr = [{ k: 3 }, { k: 1 }, { k: 2 }];
+						const x = v.arr[0];
+						v.arr.sort((p, q) => p.k - q.k);
+						x.m = 1;
+						return [shape(v.arr), v.arr[2] === x];
+					},
+					[[{ k: 1 }, { k: 2 }, { k: 3, m: 1 }], true]
+				);
+			});
+
+			it("keeps what was written to it before and after it moved twice", async () => {
+				await same(
+					(v) => {
+						v.arr = [{ a: 1 }, { b: 2 }, { c: 3 }];
+						const x = v.arr[1];
+						x.y = 1;
+						v.arr.splice(0, 1);
+						x.b = 5;
+						v.arr.unshift({ z: 0 });
+						return [shape(v.arr), v.arr[1] === x, v.arr.indexOf(x)];
+					},
+					[[{ z: 0 }, { b: 5, y: 1 }, { c: 3 }], true, 1]
+				);
+			});
+
+			it("is the node of the instance it holds, and a write through it is kept at the node's own path", async () => {
+				await same(
+					(v) => {
+						v.arr = [v.data.box];
+						v.arr[0].inner.n = 3;
+						return [v.data.box.inner.n, v.arr[0] === v.data.box];
+					},
+					[3, true]
+				);
+			});
+		});
+
+		describe("an object the run made that nothing the run reaches holds any more", () => {
+			it("keeps its identity and its members once the key holding it is replaced", async () => {
+				await same(
+					(v) => {
+						v.a = {};
+						v.a.self = v.a;
+						v.a.x = 1;
+						const hold = v.a;
+						v.a = null;
+						return [hold.self === hold, hold.x, hold.self.x, v.a];
+					},
+					[true, 1, 1, null]
+				);
+			});
+
+			it("takes a write once the array that held it is replaced", async () => {
+				await same(
+					(v) => {
+						v.arr = [{ a: 1 }];
+						const x = v.arr[0];
+						v.arr = null;
+						x.b = 2;
+						return [shape(x)];
+					},
+					[{ a: 1, b: 2 }]
+				);
+			});
+		});
+
+		describe("an object the run made keeps its members once a member that held it is removed or replaced", () => {
+			it("keeps them under a key once the run removes the member of the object that held it", async () => {
+				await same(
+					(v) => {
+						v.ns = {};
+						v.ns.p = { q: 1 };
+						v.z = v.ns.p;
+						delete v.ns.p;
+						v.z.q = 2;
+						return [v.z.q, shape(v.z), "p" in v.ns];
+					},
+					[2, { q: 2 }, false]
+				);
+			});
+
+			it("keeps them under a member of another object once the run removes the member that held it first", async () => {
+				await same(
+					(v) => {
+						v.a = {};
+						v.b = {};
+						v.a.x = { q: 1 };
+						v.b.x = v.a.x;
+						delete v.a.x;
+						v.b.x.q = 2;
+						return [shape(v.b), shape(v.a)];
+					},
+					[{ x: { q: 2 } }, {}]
+				);
+			});
+
+			it("keeps them once the run removes the member and then replaces the object that held it", async () => {
+				await same(
+					(v) => {
+						v.a = {};
+						v.b = {};
+						v.a.x = { q: 1 };
+						v.b.x = v.a.x;
+						delete v.a.x;
+						v.a = 5;
+						v.b.x.q = 2;
+						return [shape(v.b), v.a];
+					},
+					[{ x: { q: 2 } }, 5]
+				);
+			});
+
+			it("keeps them once the run replaces the member that held it first", async () => {
+				await same(
+					(v) => {
+						v.a = {};
+						v.b = {};
+						v.a.x = { q: 1 };
+						v.b.x = v.a.x;
+						v.a.x = 5;
+						v.b.x.q = 2;
+						return [shape(v.b), v.a.x];
+					},
+					[{ x: { q: 2 } }, 5]
+				);
+			});
+		});
+
+		describe("the run's root view stored in an object the run made is the root", () => {
+			it("takes a write below a node through it in the run, and reads as the root", async () => {
+				await same(
+					(v) => {
+						v.k = {};
+						v.k.root = v;
+						v.k.root.data.box.inner.n = 2;
+						return [v.data.box.inner.n, v.k.root === v, v.k.root.k === v.k];
+					},
+					[2, true, true]
+				);
+			});
+
+			it("takes a write of a member of the root through it in the run", async () => {
+				await same(
+					(v) => {
+						v.k = {};
+						v.k.root = v;
+						v.k.root.q = 1;
+						return [v.q, v.k.root.q];
+					},
+					[1, 1]
+				);
+			});
+
+			it("is the root two objects deep", async () => {
+				await same(
+					(v) => {
+						v.k = {};
+						v.k.m = {};
+						v.k.m.root = v;
+						v.k.m.root.data.box.inner.n = 4;
+						v.k.m.root.q = 1;
+						return [v.data.box.inner.n, v.q, v.k.m.root === v];
+					},
+					[4, 1, true]
+				);
+			});
+
+			it("is the root when an object written whole holds it", async () => {
+				await same(
+					(v) => {
+						v.k = { root: v };
+						v.k.root.q = 1;
+						return [v.q, v.k.root === v];
+					},
+					[1, true]
+				);
+			});
+
+			it("is the root as an element of an array the run made, after the element moved", async () => {
+				await same(
+					(v) => {
+						v.arr = [];
+						v.arr.push(v);
+						v.arr[0].q = 1;
+						v.arr.unshift(0);
+						return [v.q, v.arr[1] === v, v.arr[0]];
+					},
+					[1, true, 0]
+				);
+			});
+
+			it("is gone from a member the run replaced or removed since", async () => {
+				await same(
+					(v) => {
+						v.k = {};
+						v.k.root = v;
+						v.k.root = 5;
+						v.k.r2 = v;
+						delete v.k.r2;
+						return [v.k.root, "r2" in v.k, Object.keys(v.k)];
+					},
+					[5, false, ["root"]]
+				);
+			});
+		});
+
+		describe("a spread is shallow", () => {
+			it("holds the node of the instance a member held, so a write through it is kept at the node's own path", async () => {
+				await same(
+					(v) => {
+						v.z = { ...v.data.box };
+						v.z.inner.n = 7;
+						return [v.data.box.inner.n, v.z.inner === v.data.box.inner, shape(v.z)];
+					},
+					[7, true, { inner: { n: 7 } }]
+				);
+			});
+
+			it("holds the object the run made that a member held", async () => {
+				await same(
+					(v) => {
+						v.a = { p: { q: 1 } };
+						v.b = { ...v.a };
+						v.b.p.q = 2;
+						return [v.a.p.q, v.b.p === v.a.p];
+					},
+					[2, true]
+				);
+			});
+		});
+
+		describe("a change a run opened inside a run makes to an object the outer run made", () => {
+			it("stays in the inner run once it ends", async () => {
+				await load();
+				const answers = await depths(async (v) => {
+					v.ns = {};
+					v.ns.p = { q: 1 };
+					v.z = v.ns.p;
+					const inner = await api.slothlet.context.run.self({}, (w) => {
+						w.ns = {};
+						w.z.q = 9;
+						return [w.z.q, "p" in w.ns];
+					});
+					return [inner, v.z.q, v.ns.p.q, v.z === v.ns.p];
+				});
+				const expected = [[9, false], 1, 1, true];
+				expect(answers).toEqual([expected, expected, expected]);
+				await unchanged();
+			});
+		});
+	}
+);
+
+describe.each([
+	{ mode: "eager", runtime: "async" },
+	{ mode: "eager", runtime: "live" },
+	{ mode: "lazy", runtime: "async" },
+	{ mode: "lazy", runtime: "live" }
+])("a member a spread holds is judged at the node's own path — $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+		api = null;
+	});
+
+	/**
+	 * Load the fixture with a deny for the writer module, if one is given.
+	 * @param {Array<object>} rules - The permission rules.
+	 * @returns {Promise<void>}
+	 */
+	async function load(rules) {
+		api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions: { mode: "on", policy: "allow", rules } });
+		await api.data.raw();
+		await api.writer.ready();
+	}
+
+	it("refuses a module a write below the node through a spread copy, as at the node", async () => {
+		await load([{ caller: "writer.**", target: "data.**:write", effect: "deny" }]);
+		const seen = await api.slothlet.context.run.self({}, async (v) => {
+			v.z = { ...v.data.box };
+			return [await attempt(() => api.writer.put(v.z)), v.data.box.inner.n];
+		});
+		expect(seen).toEqual([{ ok: false, code: "PERMISSION_DENIED" }, 1]);
+		expect(await api.data.raw()).toBe(START.box);
+	});
+
+	it("lets a module the rules allow write below the node through a spread copy, and the write stays in the run", async () => {
+		await load([]);
+		const seen = await api.slothlet.context.run.self({}, async (v) => {
+			v.z = { ...v.data.box };
+			return [await attempt(() => api.writer.put(v.z)), v.data.box.inner.n];
+		});
+		expect(seen).toEqual([{ ok: true, value: 5 }, 5]);
+		expect(await api.data.raw()).toBe(START.box);
+	});
+});
