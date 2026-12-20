@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T01:31:20-08:00 (1797759080)
+ *	@Last modified time: 2026-12-20T08:39:14-08:00 (1797784754)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -323,7 +323,7 @@ let reservedKeysOwn,
 	givenAsIs,
 	givenViewOn,
 	SEALED_SHELL_READER,
-	madeOriginal,
+	standInAnswer,
 	callingModule,
 	isSlothletValue,
 	INTRINSICS,
@@ -1887,7 +1887,7 @@ export function TrapsLayer(Base) {
 					givenAsIs = methods.given.asIs;
 					givenViewOn = methods.given.viewOn;
 					SEALED_SHELL_READER = methods.membrane.SEALED_SHELL_READER;
-					madeOriginal = methods.membrane.madeOriginal;
+					standInAnswer = methods.membrane.standInAnswer;
 					callingModule = methods.views.callingModule;
 					isSlothletValue = methods.is.slothletValue;
 					INTRINSICS = methods.values.INTRINSICS;
@@ -2182,13 +2182,11 @@ export function TrapsLayer(Base) {
 							// The member is read once, as a read of the array does: a getter the array holds runs once, and a
 							// proxy array answers through its own get trap even for a key it does not hold (#603 review).
 							let element = Reflect.get(arrImpl, prop, arrImpl);
-							// An element a module's own Proxy over an array answered comes back as the stand-in the module's view of it
-							// hands out: the element is the object the array holds, as an element of the array itself is, and it is
-							// a node of its own at its index, gated as one (#1469).
-							if (element !== null && typeof element === "object" && util.types.isProxy(element)) {
-								const behind = madeOriginal(element);
-								if (behind !== element && behind !== null && typeof behind === "object" && !util.types.isProxy(behind)) element = behind;
-							}
+							// An element a module's own Proxy over an array answered comes back as the view the stand-in of that Proxy
+							// made of its trap's answer: the element is the object the trap answered, as an element of the array itself
+							// is, and it is a node of its own at its index, gated as one (#1469). Only that view, one level: a view of an
+							// object another module handed in is what the array holds, and stays one.
+							if (isModuleStandIn(arrImpl)) element = standInAnswer(layerUnderlying(arrImpl), element);
 							if (hasOwn(wrapper, prop)) {
 								const cached = Objects.getOwnPropertyDescriptor(wrapper, prop).value;
 								const cachedSource = resolveWrapper(cached)?.____slothletInternal.sourceValue;

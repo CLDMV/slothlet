@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:52:01-08:00 (1797738721)
+ *	@Last modified time: 2026-12-20T08:39:12-08:00 (1797784752)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -796,7 +796,7 @@ function dataHoldsLeafFunction(slothlet, value, depth, budget) {
 			const member = descriptor.value;
 			if (typeof member === "function") {
 				if (util.types.isProxy(member)) continue;
-				const leaf = trustedRootOwn.implWrapperOf(member);
+				const leaf = trustedRootOwn.implWrapperOf(member, slothlet);
 				if (
 					(leaf && WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf) && leaf.____slothlet === slothlet) ||
 					leafOfCopy(slothlet, member) !== null
@@ -1125,7 +1125,7 @@ function promiseStandIn(maker, owner, original) {
  * @private
  */
 function ownStandIns(maker, owner, value, made) {
-	if (typeof value !== "function" || util.types.isProxy(value) || trustedRootOwn.hasImplWrapper(value)) return null;
+	if (typeof value !== "function" || util.types.isProxy(value) || trustedRootOwn.hasImplWrapper(value, owner?.____slothlet)) return null;
 	const record = WeakMapMethods.get(STAND_IN_RECORDS, made);
 	if (!record || record.maker !== maker || record.original !== value || record.owner === owner) return null;
 	if (isLeafFileFunction(value, [record.owner, owner])) return null;
@@ -1186,7 +1186,7 @@ function handOutValue(maker, owner, value) {
 			// The live runtime's `then` over the engine's is the engine's, as a built-in is.
 			if (isFrameworkInternal(value) || isBuiltinFunction(value) || engineThenOf(value)) return value;
 			// A leaf's own function is its module's and runs as that leaf, whichever module handed it out.
-			const leaf = trustedRootOwn.implWrapperOf(value);
+			const leaf = trustedRootOwn.implWrapperOf(value, owner.____slothlet);
 			// Handed out as it is, it is that leaf's node: running it is a call of the node, which whoever runs it has
 			// to be allowed, and it runs with the leaf's rights, as it does when the node is read from `self` (#726).
 			// The node's rules decide its function however it is reached: a module that imports the leaf's file itself
@@ -1576,7 +1576,7 @@ function attributeResult(owner, value, callerIsHost = false, caller = null, rece
 function leafFunctionHandedIn(maker, owner, value) {
 	const slothlet = owner?.____slothlet ?? maker?.owner?.____slothlet;
 	if (!slothlet?.handlers?.permissionManager?.isEnabled?.() || util.types.isProxy(value)) return null;
-	const leaf = trustedRootOwn.implWrapperOf(value);
+	const leaf = trustedRootOwn.implWrapperOf(value, slothlet);
 	if (leaf !== undefined) {
 		if (!WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf) || leaf.____slothlet !== slothlet || makerOf(leaf) === maker) return null;
 		const node = leaf.____slothletInternal.proxy;
@@ -2299,8 +2299,9 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 	WeakMapMethods.set(STAND_IN_RECORDS, standIn, inRun === null ? { maker, owner, original } : { maker, owner, original, snap: inRun });
 	if (!asNode) recordStandInOrigin(standIn);
 	// A leaf's own function stays recognisable as that leaf when it is handed over (see handedLeafFunctions).
-	const leaf = trustedRootOwn.implWrapperOf(original);
+	const leaf = trustedRootOwn.implWrapperOf(original, owner.____slothlet);
 	if (leaf) trustedRootOwn.recordImplWrapper(standIn, leaf);
+	trustedRootOwn.recordStandInFunction(standIn, original);
 	return standIn;
 }
 
@@ -2368,8 +2369,9 @@ function kindStandIn(maker, owner, original, made = maker.made) {
 	WeakMapMethods.set(made, original, standIn);
 	WeakMapMethods.set(STAND_IN_RECORDS, standIn, { maker, owner, original });
 	recordStandInOrigin(standIn);
-	const leaf = trustedRootOwn.implWrapperOf(original);
+	const leaf = trustedRootOwn.implWrapperOf(original, owner.____slothlet);
 	if (leaf) trustedRootOwn.recordImplWrapper(standIn, leaf);
+	trustedRootOwn.recordStandInFunction(standIn, original);
 	return standIn;
 }
 
@@ -2679,6 +2681,27 @@ function madeOriginal(value) {
 		current = behind;
 	}
 	return current;
+}
+
+/**
+ * The object an element of a module's Proxy array stands for, when the element is the view slothlet's stand-in of that
+ * Proxy made of what the Proxy's own trap answered: the object the trap answered, one level down. Any other element
+ * stays as it is: a view a module handed in, or one made as a value crossed from another module, is what the array holds.
+ * @param {object} standIn - The stand-in of a module's Proxy over an array.
+ * @param {*} element - What reading the element answered.
+ * @returns {*} The object the trap answered, or the element itself.
+ * @private
+ */
+function standInAnswer(standIn, element) {
+	if (element === null || typeof element !== "object") return element;
+	const record = WeakMapMethods.get(STAND_IN_RECORDS, standIn);
+	if (record === undefined) return element;
+	const crossing = WeakMapMethods.get(CROSSINGS, element);
+	// Made by the stand-in for its trap's answer: it crossed out as from the node the stand-in runs as. A view of a value from
+	// any other module crossed out as from that module.
+	if (crossing === undefined || crossing.from !== record.owner) return element;
+	const original = crossing.original;
+	return original !== null && typeof original === "object" && !util.types.isProxy(original) ? original : element;
 }
 
 /**
@@ -4085,6 +4108,7 @@ export function MembraneLayer(Base) {
 					guardOn,
 					uncross,
 					madeOriginal,
+					standInAnswer,
 					CROSSING_ORIGINS,
 					recordOrigin,
 					asOneModule,

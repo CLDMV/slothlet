@@ -1782,7 +1782,7 @@ function nodeInCycle(wrapper, member, walkUp = true) {
 	};
 	if (ownFunction(wrapper)) return wrapper;
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
-	let owner = trustedRootOwn.implWrapperOf(value);
+	let owner = trustedRootOwn.implWrapperOf(value, wrapper.____slothlet);
 	// A node whose implementation is an object recorded the object's `default` as its leaf function (see
 	// registerLeafFunction), the function a call of the node runs. In plain JS that function is a member of
 	// the object, `obj.default !== obj`: the node stands for the object, so the function is no reference back to it.
