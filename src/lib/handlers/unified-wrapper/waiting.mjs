@@ -484,7 +484,8 @@ function beginWalkCalls(slothlet) {
  * finally can both hold one.
  * @param {object} slothlet - The instance the walk ran on.
  * @param {Array<{queued: Promise<*>}>} window - The window {@link beginWalkCalls} answered.
- * @returns {Promise<*>} The first refusal the window's calls settled with, or undefined when they all answered.
+ * @returns {Promise<*>} The first refusal the close takes, or undefined when they all answered — a call its maker
+ *   reacted to is left to its maker, so a window whose only refusals are maker-held takes none.
  * @private
  */
 async function endWalkCalls(slothlet, window) {
