@@ -32,7 +32,7 @@
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
-import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, copySourceOf } from "#helpers/composition";
+import { isCompositionLayer, isCompositionProxy, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, copySourceOf } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
@@ -1953,6 +1953,10 @@ function isModuleProxy(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || !util.types.isProxy(value)) return false;
 	if (isSlothletValue(value) || isFrameworkInternal(value)) return false;
 	if (isCompositionLayer(value)) return isModuleProxy(layerUnderlying(value));
+	// A method a composition layer hands out bound to the value under it is a Proxy of slothlet's own: its `apply` runs
+	// the value's own method on that value, so its traps are not a module's code, and a node fronting one reads its
+	// members as the ordinary path does, not through a module's `get` trap (#1436).
+	if (isCompositionProxy(value)) return false;
 	return true;
 }
 
