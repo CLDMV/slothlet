@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:35:14-08:00 (1797744914)
+ *	@Last modified time: 2026-12-19T22:47:19-08:00 (1797749239)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -51,6 +51,7 @@ import {
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName } from "#helpers/reserved-keys";
 import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { isPrimitiveValue } from "#helpers/composition";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
@@ -158,16 +159,6 @@ function runtimeMemberState(node, key) {
 	} catch {
 		return null;
 	}
-}
-
-/**
- * Whether a value is a string, number, boolean, bigint or symbol: one value, with no members of its own to merge.
- * @param {*} value - The value.
- * @returns {boolean} True for such a primitive (null and undefined are not).
- * @private
- */
-function isPrimitiveValue(value) {
-	return value !== null && value !== undefined && typeof value !== "object" && typeof value !== "function";
 }
 
 /**
@@ -324,7 +315,7 @@ export class ApiManager extends ComponentBase {
 	 */
 	constructor(slothlet) {
 		super(slothlet);
-		/** @type {{ addHistory: object[], initialConfig: object|null, operationHistory: object[], replaceShadows: Map<string, object[]> }} */
+		/** @type {{ addHistory: object[], initialConfig: object|null, operationHistory: object[], replaceShadows: Map<string, object[]>, replacedNodes: Map<string, object[]> }} */
 		this.state = {
 			addHistory: [],
 			// An instance always carries its config; one built without (a stripped-down instance) records none.
@@ -332,7 +323,10 @@ export class ApiManager extends ComponentBase {
 			operationHistory: [], // Chronological log of all add/remove operations
 			// #3: overriding moduleID → the first module's exclusive child wrappers a cross-module
 			// `replace` shadowed off the live surface, kept so removing the overrider restores its FULL mount.
-			replaceShadows: new Map()
+			replaceShadows: new Map(),
+			// Overriding moduleID → the nodes its cross-module `replace` put a primitive in place of, with what each held,
+			// kept so removing the overrider puts each node back at its key (O14).
+			replacedNodes: new Map()
 		};
 		/**
 		 * The module whose code performed each `api.add`, by the mount it made (moduleID and mount point, see
@@ -2467,6 +2461,7 @@ export class ApiManager extends ComponentBase {
 			// #3: capture the first module's exclusive members BEFORE ___setImpl detaches them, so
 			// removing the overriding module restores its FULL mount (see _recordReplaceShadows).
 			this._recordReplaceShadows(existingWrapper, existingChildKeys, nextChildKeys, moduleID);
+			this.#recordReplacedNode(existingProxy, existingWrapper, nextWrapper.____slothletInternal.impl, moduleID);
 			// CRITICAL: Use ___setImpl to trigger lifecycle events for ownership tracking
 			// This ensures impl:changed fires with the correct moduleID
 			// existingWrapper always has ___setImpl and impl is never undefined; the else-if/else branches are unreachable.
@@ -2833,6 +2828,84 @@ export class ApiManager extends ComponentBase {
 			this._setShadowParked(child, true);
 			// Nobody's value is live at the member while it is off the api, so nobody owns it until it is put back.
 			ownership.shadowSubtree(`${containerPath}.${key}`, moduleIDKey);
+		}
+	}
+
+	/**
+	 * Keep what a node held when another module's `replace` puts a primitive in its place, so removing that module can put
+	 * the node back at its key (O14).
+	 * @param {object} existingProxy - The node's proxy, as its parent holds it.
+	 * @param {object} existingWrapper - The node (raw).
+	 * @param {*} nextImpl - What the overriding module places there.
+	 * @param {string|null} moduleID - The overriding module's id.
+	 * @returns {void}
+	 * @private
+	 *
+	 * @description
+	 * A primitive holds no members, so it takes the key's place itself: the node another module placed there leaves the
+	 * tree, with its members kept by {@link ApiManager#_recordReplaceShadows}, and its own impl is overwritten by the
+	 * primitive. Its record still names the node, so the impl it held is kept here with the node itself.
+	 *
+	 * @example
+	 * this.#recordReplacedNode(existingProxy, existingWrapper, 5, "topq");
+	 */
+	#recordReplacedNode(existingProxy, existingWrapper, nextImpl, moduleID) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!ownership || !moduleID || !isPrimitiveValue(nextImpl) || resolveWrapper(existingProxy) !== existingWrapper) return;
+		const impl = existingWrapper.____slothletInternal.impl;
+		if (isPrimitiveValue(impl)) return;
+		const overwriter = String(moduleID);
+		const apiPath = existingWrapper.____slothletInternal.apiPath;
+		const placed = ArrayMethods.some(
+			ownership.getPathHistory(apiPath),
+			(entry) => String(entry.moduleID) !== overwriter && resolveWrapper(entry.value) === existingWrapper
+		);
+		if (!placed) return;
+		const list = filterList(MapMethods.get(this.state.replacedNodes, overwriter) ?? [], (entry) => entry.apiPath !== apiPath);
+		listPush(list, { proxy: existingProxy, node: existingWrapper, impl, apiPath });
+		MapMethods.set(this.state.replacedNodes, overwriter, list);
+	}
+
+	/**
+	 * Put back at its key each node `overwriterID`'s `replace` put a primitive in place of, with what it held, where the
+	 * node's module is the key's owner again (O14). Its members come back with the replace's shadows.
+	 * @param {string} overwriterID - The module being removed.
+	 * @returns {void}
+	 * @private
+	 *
+	 * @example
+	 * this.#reinstateReplacedNodes("topq");
+	 */
+	#reinstateReplacedNodes(overwriterID) {
+		const list = MapMethods.get(this.state.replacedNodes, overwriterID);
+		if (!list) return;
+		MapMethods.delete(this.state.replacedNodes, overwriterID);
+		const ownership = this.slothlet.handlers.ownership;
+		for (let i = 0; i < list.length; i++) {
+			const { proxy, node, impl, apiPath } = list[i];
+			const owner = ownership.getCurrentOwner(apiPath);
+			if (!owner || resolveWrapper(owner.value) !== node) continue;
+			const { parts } = this.normalizeApiPath(apiPath);
+			const key = parts[parts.length - 1];
+			node.___setImpl(impl, owner.moduleID);
+			for (let ofIndex = 0, ofList = [this.slothlet.api, this.slothlet.boundApi]; ofIndex < ofList.length; ofIndex++) {
+				const tree = ofList[ofIndex];
+				const above = parts.length === 1 ? tree : this.#memberAtPath(tree, copyList(parts, 0, -1));
+				const holder = parts.length === 1 ? above : resolveWrapper(above);
+				if (!holder) continue;
+				const descriptor = Objects.getOwnPropertyDescriptor(holder, key);
+				if (descriptor !== undefined && "value" in descriptor && resolveWrapper(descriptor.value) === node) continue;
+				this.#beforeRootChange(holder);
+				frameworkWrite(holder, () =>
+					Objects.defineProperty(holder, key, {
+						__proto__: null,
+						value: proxy,
+						writable: descriptor?.writable !== false,
+						enumerable: descriptor?.enumerable !== false,
+						configurable: true
+					})
+				);
+			}
 		}
 	}
 
@@ -6216,6 +6289,9 @@ export class ApiManager extends ComponentBase {
 			// the fallback is unreachable.
 			const result = /* v8 ignore next */ this.slothlet.handlers.ownership?.unregister?.(moduleIDKey) || { removed: [], rolledBack: [] };
 			if (suppressedKeys.length > 0) this.#dropSuppressedLosers(suppressedKeys, result);
+			// A node this module's replace put a primitive in place of goes back at its key before anything is restored
+			// into the key, so the restore below finds that node there.
+			this.#reinstateReplacedNodes(moduleIDKey);
 			// A merge-loser's raw routine contribution is never pruned by impl:removed (it was never
 			// the live property at its path), so it must be pruned explicitly here alongside the
 			// ownership removal that just discarded every path this module owned (#372).
@@ -6318,9 +6394,12 @@ export class ApiManager extends ComponentBase {
 					if (!live || SetMethods.has(restoredWrappers, live)) continue;
 					const sources = this.#survivingContributions(rollback.apiPath, live);
 					if (sources.length === 0) {
-						// A primitive that comes back holds no members to restore: it is set first, so the deletions below
-						// take the removed module's members off it and leave the node, which holds the primitive, in place.
-						if (isPrimitiveValue(previousImpl)) live.___setImpl(previousImpl, rollback.restoredTo);
+						// A primitive that comes back holds no members to restore, nor does a function that comes back where the
+						// removed module's namespace held the node: each is set first, so the deletions below take the removed
+						// module's members off it and leave the node, which holds the value, in place.
+						const functionBack =
+							typeof previousImpl === "function" && !unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(live.____slothletInternal.impl);
+						if (isPrimitiveValue(previousImpl) || functionBack) live.___setImpl(previousImpl, rollback.restoredTo);
 						continue;
 					}
 					await this.#restoreInto(live, sources, rollback.apiPath, restoreContext, { impl: previousImpl, moduleID: rollback.restoredTo });
