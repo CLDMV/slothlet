@@ -2290,8 +2290,10 @@ export function MaterializeLayer(Base) {
 			/**
 			 * A member code changed at runtime, as the node holds it now, for a reload to keep (#1132): its descriptor, null
 			 * when the node no longer holds it, or undefined when there is nothing to keep for it here. An array node's
-			 * element or `length` is its array's. A node below (a module's) carries its own writes, and an accessor stays as
-			 * the module's file has it. A member the module's value holds is left to the module.
+			 * element or `length` is its array's. A node below (a module's) carries its own writes. An accessor definition
+			 * code made at runtime is kept as the node holds it — its `get` and `set`, `enumerable` and `configurable`
+			 * (#1385); an accessor the module's file has is noted and unnoted at the capture, never kept, so only a runtime definition
+			 * reaches here as one. A member the module's value holds is left to the module.
 			 * @param {string|symbol} key - The member.
 			 * @returns {PropertyDescriptor|null|undefined} What to keep.
 			 * @private
@@ -2305,7 +2307,9 @@ export function MaterializeLayer(Base) {
 				if (array !== null && (key === "length" || isPosition(key))) return Reflect.getOwnPropertyDescriptor(array, key) ?? null;
 				const descriptor = Reflect.getOwnPropertyDescriptor(this, key);
 				if (descriptor !== undefined) {
-					if (!("value" in descriptor)) return undefined;
+					// An accessor definition stands as a value definition does: noted when code made it at runtime, kept with
+					// the functions it was made with (#1385).
+					if (!("value" in descriptor)) return descriptor;
 					const value = descriptor.value;
 					const child = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 					if (child !== null && child.____slothlet === this.____slothlet && child.____slothletInternal.userAssigned !== true)

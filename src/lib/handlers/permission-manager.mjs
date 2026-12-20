@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-14T01:29:08-08:00 (1797240548)
+ *	@Last modified time: 2026-12-18T14:22:35-08:00 (1797632555)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4077,7 +4077,7 @@ export class PermissionManager extends ComponentBase {
 		let owner = ownership.getCurrentOwner(at)?.moduleID ?? null;
 		for (let cut = StringMethods.lastIndexOf(at, "."); owner === null && cut > 0; cut = StringMethods.lastIndexOf(at, ".")) {
 			at = StringMethods.slice(at, 0, cut);
-			owner = ownership.getCurrentOwner(at)?.moduleID ?? null;
+			owner = this.#climbedOwner(ownership, at);
 		}
 		return owner;
 	}
@@ -4098,7 +4098,7 @@ export class PermissionManager extends ComponentBase {
 		let holder = String(targetPath);
 		for (let cut = StringMethods.lastIndexOf(holder, "."); cut > 0; cut = StringMethods.lastIndexOf(holder, ".")) {
 			holder = StringMethods.slice(holder, 0, cut);
-			const holderOwner = ownership.getCurrentOwner(holder)?.moduleID ?? null;
+			const holderOwner = this.#climbedOwner(ownership, holder);
 			if (holderOwner !== null) return this.#sameOwner(callerOwner, holderOwner) ? callerOwner : null;
 		}
 		return null;
@@ -4137,9 +4137,39 @@ export class PermissionManager extends ComponentBase {
 			cut = StringMethods.lastIndexOf(targetPath, ".")
 		) {
 			targetPath = StringMethods.slice(targetPath, 0, cut);
-			owner = ownership.getCurrentOwner(targetPath)?.moduleID ?? null;
+			owner = this.#climbedOwner(ownership, targetPath);
 		}
 		return this.#sameOwner(callerOwner, owner) ? callerOwner : null;
+	}
+
+	/**
+	 * The module that currently owns a path a climb reached from a deeper path: a node fronting a module's own Proxy
+	 * answers only the module that contributed the Proxy (#1627) — its members are the Proxy's to answer, and a module
+	 * merged onto the node contributed none of them. A path with no such node answers its current owner as before.
+	 *
+	 * @param {object} ownership - The ownership registry.
+	 * @param {string} at - The ancestor path the climb reached.
+	 * @returns {string|null} The owner's moduleID, or null when the path has no entry.
+	 * @private
+	 *
+	 * @description
+	 * Unlike {@link ApiManager}#ownsAt's write gate, these climbs keep nearest-ancestor semantics on purpose: when a
+	 * merge of the node placed entries nearer than the fronting node, the climbs below answer that merge's module, so
+	 * the reads and calls the owner grant and the private-member checks decide behave as they did before #1627. Only
+	 * a climb that reaches the fronting node itself is answered with its contributor. The exact-path reads in
+	 * #registeredOwner and #sharedOwner skip the fronting check the same way — the node itself keeps its whole stack.
+	 */
+	#climbedOwner(ownership, at) {
+		// An entry a merge flagged a loss or a replace shadowed holds a Proxy that is not live at the path, so it
+		// governs nothing, as #currentEntry skips it. A registry without path history — the unit doubles in
+		// permission-manager-direct-edges carry `getCurrentOwner` only — has no fronting entries to answer, so it
+		// falls through to the current owner as the climbs did before #1627.
+		const fronting = filterList(
+			ownership.getPathHistory?.(at) ?? [],
+			(entry) => entry.frontsUserProxy === true && !entry.isMergeLoss && !entry.shadowedBy
+		);
+		if (fronting.length > 0) return String(fronting[fronting.length - 1].moduleID);
+		return ownership.getCurrentOwner(at)?.moduleID ?? null;
 	}
 
 	/**

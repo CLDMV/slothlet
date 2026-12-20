@@ -687,7 +687,9 @@ function makeStandInChange(wrapper, change, replayed, holders) {
 		const changed = (before, after) => {
 			if (before === null || after === null) return before !== after;
 			if ("value" in before !== "value" in after) return true;
-			if (!("value" in before)) return true;
+			// An accessor stands or falls by its get and set: a set through one changes no member (it runs the setter),
+			// and a definition that keeps the same functions changes nothing to note (#1385).
+			if (!("value" in before)) return before.get !== after.get || before.set !== after.set;
 			return !Objects.is(behind(before.value), behind(after.value));
 		};
 		const noted =
