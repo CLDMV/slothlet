@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T14:03:52-08:00 (1797717832)
+ *	@Last modified time: 2026-12-19T17:37:03-08:00 (1797730623)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2306,13 +2306,15 @@ export class ApiManager extends ComponentBase {
 	 * `done`, stop and hand what it noted over.
 	 * @param {string} moduleID - The add's module ID.
 	 * @param {boolean} [done] - Stop noting.
-	 * @returns {Map<string, object>|null} What the add did, by member path, when `done`; else null.
+	 * @returns {Map<string, object>|null} What the add did, by member path: the map it notes into when it starts, and
+	 *   what it noted when `done` (null when it noted nothing).
 	 * @internal
 	 */
 	broughtMembers(moduleID, done = false) {
 		if (!done) {
-			MapMethods.set(this.#bringing, moduleID, new Map());
-			return null;
+			const bringing = new Map();
+			MapMethods.set(this.#bringing, moduleID, bringing);
+			return bringing;
 		}
 		const brought = MapMethods.get(this.#bringing, moduleID) ?? null;
 		MapMethods.delete(this.#bringing, moduleID);
@@ -4123,10 +4125,16 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
+		// What the add notes at the members its module brings (see broughtMembers): an add that throws before it records
+		// its history never hands it over, so it is dropped here.
+		const noting = { moduleID: null, members: null };
 		try {
 			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params, noting));
 		} finally {
+			// Only while it is still this add's: a later add under the same module ID notes into a map of its own.
+			if (noting.members !== null && MapMethods.get(this.#bringing, noting.moduleID) === noting.members)
+				MapMethods.delete(this.#bringing, noting.moduleID);
 			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
 			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
 			this.slothlet?._bumpFrontEpoch();
@@ -4254,9 +4262,13 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * The body of {@link ApiManager#addApiComponent}.
+	 * @param {object} params - The add's parameters (see {@link ApiManager#addApiComponent}).
+	 * @param {{moduleID: (string|null), members: (Map<string, object>|null)}} noting - Where the add leaves the map it notes
+	 *   the members its module brings into, for the caller to drop when the add throws before it hands the map over.
+	 * @returns {Promise<string|string[]>} The module ID, or one per folder for an array of folders.
 	 * @private
 	 */
-	async #addApiComponentNow(params) {
+	async #addApiComponentNow(params, noting) {
 		// A call with no params is refused by the path validation below, as one with an empty apiPath is.
 		const { apiPath, folderPath, options = {}, versionConfig = null } = params || {};
 		// The module code making the add, when an entry point captured it before an await lost it: the live runtime
@@ -4614,7 +4626,10 @@ export class ApiManager extends ComponentBase {
 		this.slothlet.handlers.ownership?.clearUnregistered?.(moduleID);
 		// What a `merge-replace` add does at each member its module brings, kept on its history entry for a reload under way
 		// to read (see broughtMembers).
-		if (restOptions.recordHistory !== false && collisionMode === "merge-replace") this.broughtMembers(moduleID);
+		if (restOptions.recordHistory !== false && collisionMode === "merge-replace") {
+			noting.moduleID = moduleID;
+			noting.members = this.broughtMembers(moduleID);
+		}
 		// buildDefaultModuleId always returns a non-empty "<prefix>_<random>" string, but a truthy moduleID can still
 		// stringify to "" (an empty array does): a forced add then has no id to record ownership under.
 		if (restOptions.forceOverwrite && !moduleID) {
@@ -5716,18 +5731,38 @@ export class ApiManager extends ComponentBase {
 		const last = sources[sources.length - 1];
 		const impl = target ? target.impl : last.____slothletInternal.impl;
 		const moduleID = target ? target.moduleID : last.____slothletInternal.moduleID;
+		// The node the owner it falls back to had there, when a source is that node: what code wrote onto it stands again with
+		// the node (#1446). Each member code wrote there comes back as it was written, still noted as written, and the
+		// members code changed there keep their notes, so a reload keeps them as it keeps any change made on a node.
+		const owner = target ? (ArrayMethods.find(sources, (source) => source.____slothletInternal.moduleID === moduleID) ?? null) : last;
+		const ownerWritten =
+			owner === null ? [] : filterList(childKeys(owner), (key) => !SetMethods.has(customKeys, key) && owner.___isUserAssignedKey(key));
 		// The node is the surviving module's again: the file and folder it was composed from too, which the folder
 		// privacy rule and the self-call bypass compare (#815). Set before the impl, whose export path is read
 		// against the file.
 		live.____slothletInternal.filePath = last.____slothletInternal.filePath;
 		live.____slothletInternal.sourceFolder = last.____slothletInternal.sourceFolder;
+		// The function the node held, which a callable node's entries were pinned to before the restore (see collectRolledBackNodes).
+		const heldImpl = live.____slothletInternal.impl;
 		if (impl !== undefined) live.___setImpl(impl, moduleID);
 
+		// A node the owner it falls back to put there in place of the one below it (a replace, or a `merge-replace` add that
+		// brought a function onto a node with one) stands as that owner left it: what the nodes below it held comes back
+		// only with the removal of that owner, not of a module between them.
+		const ownersNode =
+			target !== null &&
+			ArrayMethods.some(
+				this.slothlet.handlers.ownership.getPathHistory(apiPath),
+				(entry) =>
+					entry.moduleID === moduleID &&
+					(resolveWrapper(entry.value) === live || (typeof heldImpl === "function" && entry.value === heldImpl))
+			);
 		const candidates = new Map();
-		for (let ofIndex = 0, ofList = sources; ofIndex < ofList.length; ofIndex++) {
+		for (let ofIndex = 0, ofList = ownersNode ? [] : sources; ofIndex < ofList.length; ofIndex++) {
 			const source = ofList[ofIndex];
 			for (let ofIndex = 0, ofList = childKeys(source); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
+				if (source === owner && ArrayMethods.includes(ownerWritten, key)) continue;
 				if (!MapMethods.has(candidates, key)) MapMethods.set(candidates, key, []);
 				listPush(MapMethods.get(candidates, key), source[key]);
 			}
@@ -5757,7 +5792,7 @@ export class ApiManager extends ComponentBase {
 		// Any other live child is kept unless ownership records it as the removed module's and no surviving
 		// module owns it; hand-set values go last, in their own order, with their own descriptors.
 		const ownership = this.slothlet.handlers.ownership;
-		const custom = [];
+		const custom = mapList(ownerWritten, (key) => [key, Objects.getOwnPropertyDescriptor(owner, key)]);
 		for (const ofEntry of mapEntries(liveChildren)) {
 			const key = ofEntry[0],
 				descriptor = ofEntry[1];
@@ -5778,6 +5813,17 @@ export class ApiManager extends ComponentBase {
 			for (let i = 0, entries = concatLists(layout, custom); i < entries.length; i++)
 				Objects.defineProperty(live, entries[i][0], entries[i][1]);
 		});
+		if (owner === null) return;
+		const ownerInternal = owner.____slothletInternal;
+		const liveInternal = live.____slothletInternal;
+		for (let index = 0; index < ownerWritten.length; index++)
+			SetMethods.add((liveInternal.userAssignedKeys ??= new Set()), ownerWritten[index]);
+		for (let index = 0, keys = ownerInternal.runtimeKeys ? setToArray(ownerInternal.runtimeKeys) : []; index < keys.length; index++) {
+			if (SetMethods.has(customKeys, keys[index])) continue;
+			SetMethods.add((liveInternal.runtimeKeys ??= new Set()), keys[index]);
+			if (ownerInternal.runtimeBuilt != null && MapMethods.has(ownerInternal.runtimeBuilt, keys[index]))
+				MapMethods.set((liveInternal.runtimeBuilt ??= new Map()), keys[index], MapMethods.get(ownerInternal.runtimeBuilt, keys[index]));
+		}
 	}
 
 	/**

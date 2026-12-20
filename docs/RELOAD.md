@@ -429,7 +429,7 @@ Every module mounted via `add()` is tracked by a `moduleID`. If you don't provid
 
 A `moduleID` may contain **any character** — `:`, `/`, `.`, `-`, and so on all round-trip through `add` / `leaves` / `remove` / `reload`, so a namespaced convention like `vine:abc` or `plugin:opensearch:v1` is safe. Internally slothlet joins the id and its apiPath into a composite metadata key using a **reserved multi-character token** (`__slothlet_sep__`), not `:`, and stores the raw base id verbatim — so no ordinary character collides with the delimiter. The one token a `moduleID` (or an `apiPath`) may **not** contain is that reserved separator: `add()` refuses it up front with a named error (`MODULE_ID_RESERVED_SEPARATOR` for a supplied or auto-generated id, `API_PATH_INVALID` for an apiPath).
 
-Ownership is **stack-based**: each API path maintains a history of which modules have written to it. Removing a module automatically rolls back to the previous owner for all paths it touched.
+Ownership is **stack-based**: each API path maintains a history of which modules have written to it. Removing a module automatically rolls back to the previous owner for all paths it touched. Where the removed module's node replaced the previous owner's (a forced add, or a `replace` or `merge-replace` add that brought a function onto a node with one), the previous owner's node comes back with what code wrote onto it, and a reload after the removal keeps those writes. Removing a module whose node a later module replaced leaves that later module's node as it is: what the nodes below it held comes back only when the later module is removed.
 
 ```javascript
 // Two modules coexist at peer namespaces
