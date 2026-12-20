@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:53:57-08:00 (1797738837)
+ *	@Last modified time: 2026-12-19T21:01:37-08:00 (1797742897)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -99,7 +99,7 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { GENERATION_EPOCH, GENERATION_REPLACED } from "#helpers/flow-stores";
+import { GENERATION_EPOCH, GENERATION_REPLACED, IN_PART_RELOAD } from "#helpers/flow-stores";
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/handlers/api-manager");
 const {
 	resolveWrapper,
@@ -6753,7 +6753,12 @@ export class ApiManager extends ComponentBase {
 	async reloadApiComponent(params) {
 		try {
 			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadApiComponentNow(params));
+			// In a flow of its own: what code outside the reload changes while it builds is that code's (see IN_PART_RELOAD).
+			const reload = () => this.#reloadApiComponentNow(params);
+			const slothlet = this.slothlet;
+			return await unifiedWrapperOwn.asFrameworkOp(slothlet, () =>
+				typeof slothlet?.[IN_PART_RELOAD] === "function" ? slothlet[IN_PART_RELOAD](reload) : reload()
+			);
 		} finally {
 			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
 			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
@@ -6806,6 +6811,8 @@ export class ApiManager extends ComponentBase {
 			// the reload built for a run (#1136).
 			const target = this.slothlet.api;
 			const runtimeWrites = unifiedWrapperOwn.treeWrites(target);
+			// What each node a runtime write stored at a root member holds now: a write the reload leaves standing still holds it.
+			const writerShapes = unifiedWrapperOwn.rootWriterShapes(target);
 			// The api root's members this reload puts a module's value back at (see ApiManager#_restoreApiTree), handed down
 			// the reload's own calls: reloads made at once each keep their own.
 			const replaced = new Map();
@@ -6814,7 +6821,7 @@ export class ApiManager extends ComponentBase {
 			// ApiPath-based reload: rebuild all contributing caches
 			else await this._reloadByApiPath(apiPath, options, replaced);
 			unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
-			this.#forgetReplacedWriters(target, replaced);
+			this.#forgetReplacedWriters(target, replaced, writerShapes);
 			return;
 		}
 
@@ -6829,19 +6836,22 @@ export class ApiManager extends ComponentBase {
 	 * Drop what records a runtime write over the api root's members a reload put a module's value back at (#1717): the
 	 * record of who wrote over each, and the ownership entry the writing module's write added there, so a delete names
 	 * the module whose value stands, not one whose value the reload took away. Read once what the reload kept is back
-	 * on the tree: a write still standing keeps its record: one a module that holds the member by its own load or
-	 * mount made over its part, which a reload rebuilding only another module's part of the member left in place. The module whose value the reload put there keeps its own entry, and so does a module
-	 * that holds the member by its own load or mount: only an entry a runtime write added is dropped.
+	 * on the tree: a write still standing keeps its record and its writer's entry, whoever made it (the host or any
+	 * module), when the reload rebuilt only another module's part of the member and left that write in place. The module
+	 * whose value the reload put there keeps its own entry, and so does a module that holds the member by its own load or
+	 * mount: only an entry a runtime write added is dropped.
 	 * @param {object|Function} api - The api object the reload rebuilt.
 	 * @param {Map<string, {module: string, shared: boolean}>} replaced - The members the reload put a module's value back
 	 *   at: that module, and whether the reload rebuilt only its part of the member.
+	 * @param {Map<string|symbol, object>} shapes - What each node a runtime write stored at a root member held before the
+	 *   reload.
 	 * @returns {void}
 	 * @private
 	 */
-	#forgetReplacedWriters(api, replaced) {
+	#forgetReplacedWriters(api, replaced, shapes) {
 		if (MapMethods.size(replaced) === 0) return;
 		const ownership = this.slothlet.handlers.ownership;
-		const dropped = unifiedWrapperOwn.forgetReplacedRootWriters(api, mapEntriesToArray(replaced));
+		const dropped = unifiedWrapperOwn.forgetReplacedRootWriters(api, mapEntriesToArray(replaced), shapes);
 		for (let index = 0; index < dropped.length; index++) {
 			const key = dropped[index][0];
 			const module = dropped[index][1];

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T15:19:11-08:00 (1797722351)
+ *	@Last modified time: 2026-12-19T21:01:37-08:00 (1797742897)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -118,6 +118,7 @@ import {
 	SILENT_BUILD,
 	IN_BUILD,
 	HOST_IN_RELOAD,
+	IN_PART_RELOAD,
 	TREE_WRITE,
 	untrackRunStores,
 	whenIdle,
@@ -241,6 +242,14 @@ const BUILD_MARK = Symbol("slothlet.buildMark");
  * @private
  */
 const LOAD_AS_MARK = Symbol("slothlet.loadAs");
+
+/**
+ * The mark of a path or module-id reload under way (see {@link Slothlet#[IN_PART_RELOAD]}): the reload's own code carries
+ * it, so code outside the reload is told apart from its build while it runs (see {@link runMarked}).
+ * @type {symbol}
+ * @private
+ */
+const PART_RELOAD_MARK = Symbol("slothlet.partReload");
 
 /**
  * The async runtime's flows of {@link BUILD_MARK} and {@link LOAD_AS_MARK}: one AsyncLocalStorage each, made on its
@@ -614,6 +623,13 @@ class Slothlet {
 	 * @private
 	 */
 	#reloadWindow = null;
+
+	/**
+	 * How many path or module-id reloads are under way (see {@link Slothlet#[IN_PART_RELOAD]}).
+	 * @type {number}
+	 * @private
+	 */
+	#partReloads = 0;
 
 	/**
 	 * The instance's own values of the copy fields (its component namespaces and {@link RELOAD_COPY_FIELDS}) while those
@@ -4065,9 +4081,38 @@ class Slothlet {
 	 * @internal
 	 */
 	[HOST_IN_RELOAD]() {
-		return (
-			this.#reloadWindow !== null && !this.#reloadWindow.closed && markOf(this, BUILD_MARK) !== this.#reloadWindow.mark && !this[IN_BUILD]()
-		);
+		if (
+			this.#reloadWindow !== null &&
+			!this.#reloadWindow.closed &&
+			markOf(this, BUILD_MARK) !== this.#reloadWindow.mark &&
+			!this[IN_BUILD]()
+		)
+			return true;
+		// A path or module-id reload under way: code whose flow carries no open mark of one is not its build.
+		if (this.#partReloads === 0) return false;
+		const mark = markOf(this, PART_RELOAD_MARK);
+		return (mark === undefined || mark.closed === true) && !this[IN_BUILD]();
+	}
+
+	/**
+	 * [IN_PART_RELOAD] - Run a path or module-id reload in a flow carrying a mark of its own (see
+	 * {@link PART_RELOAD_MARK}), closed once the reload settles: a change code outside that flow makes while the reload
+	 * builds is that code's, as one the host makes while a full reload builds is (see {@link Slothlet#[HOST_IN_RELOAD]}).
+	 * A runtime that carries no marks runs the reload as it is.
+	 * @param {function(): Promise<*>} reload - The reload.
+	 * @returns {Promise<*>} What it resolves to.
+	 * @internal
+	 */
+	async [IN_PART_RELOAD](reload) {
+		if (!buildCarriesMark(this)) return reload();
+		const mark = { closed: false };
+		this.#partReloads++;
+		try {
+			return await runMarked(this, PART_RELOAD_MARK, mark, reload);
+		} finally {
+			mark.closed = true;
+			this.#partReloads--;
+		}
 	}
 
 	/**

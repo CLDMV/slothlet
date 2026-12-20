@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T19:53:58-08:00 (1797738838)
+ *	@Last modified time: 2026-12-19T21:01:37-08:00 (1797742897)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,9 +26,11 @@
  * - a value written over itself (the same node, or a primitive by `Object.is`) announces nothing and records no new
  *   writer; `-0` over `+0` is a change;
  * - a path or module-id reload that puts a module's value back at a member drops the record of who wrote over it, and
- *   a remove of the module that wrote a member drops the record naming it; a module-id reload that rebuilds only its own
- *   part of a member another module wrote over keeps that module's entry, and two path reloads made at once each drop
- *   the record at their own member;
+ *   a remove of the module that wrote a member drops the record naming it; a write still standing (the host's or any
+ *   module's) keeps its writer and the writer's ownership entry through a reload that rebuilds only another module's
+ *   part of the member, and two path reloads made at once each drop the record at their own member;
+ * - a change made while a path or module-id reload runs, by the host or by module code, stands after the reload, and the
+ *   delete names the writer of the later value;
  * - an assignment that only runs an accessor's setter keeps the accessor's writer.
  * Eager and lazy, async and live, permissions off and on. The answers each change gives match a plain object's.
  *
@@ -405,6 +407,111 @@ describe.each(MATRIX)(
 				expect(api.seed.v).toBe(7);
 				expect(history("seed")).toEqual([module, "m3"]);
 				expect(api.act.readV("seed")).toBe(7);
+			});
+		});
+
+		describe("a module-id reload that rebuilds only another module's part of a member a write still stands at", () => {
+			/**
+			 * Load base, which places `seed`, add base again at the root as module `m3`, merged into `seed`, and add `m2`.
+			 * @param {object} [permissionsConfig] - The permissions config, in place of the suite's.
+			 * @returns {Promise<void>}
+			 */
+			async function loadMerged(permissionsConfig) {
+				if (permissionsConfig === undefined) await load(path.join(FIXTURE, "base"));
+				else api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, silent: true, permissions: permissionsConfig });
+				await api.slothlet.api.add("", path.join(FIXTURE, "base"), { id: "m3" });
+			}
+
+			it("keeps the host's write, its record and the entries at the member: the delete names no module", async () => {
+				await loadMerged();
+				const module = moduleOf(api.act);
+				api.seed = { v: 7 };
+				await api.slothlet.api.reload("m3");
+				expect(api.seed.v).toBe(7);
+				expect(history("seed")).toEqual([module, "m3"]);
+				const events = record(["impl:removed"]);
+				expect(delete api.seed).toBe(true);
+				expect(events).toEqual(["removed:seed:null:runtime"]);
+			});
+
+			it("keeps the host's write and base code's owner grant read of it", async () => {
+				await loadMerged(permissions === "on" ? { mode: "on", policy: "deny", owner: true } : undefined);
+				api.seed = { v: 7 };
+				await api.slothlet.api.reload("m3");
+				expect(api.seed.v).toBe(7);
+				expect(api.act.readV("seed")).toBe(7);
+			});
+
+			it("keeps a write by a module that held no entry at the member, with that entry: the delete names the module", async () => {
+				await loadMerged();
+				const module = moduleOf(api.act);
+				await addSecond();
+				expect(api.m2.act.change("assign", "seed", { v: 9 })).toBe("done");
+				expect(history("seed")).toEqual([module, "m3", "m2"]);
+				await api.slothlet.api.reload("m3");
+				expect(api.seed.v).toBe(9);
+				expect(history("seed")).toEqual([module, "m3", "m2"]);
+				const events = record(["impl:removed"]);
+				expect(delete api.seed).toBe(true);
+				expect(events).toEqual(["removed:seed:m2:runtime"]);
+			});
+
+			it("keeps the writing module's owner grant read and its ownership of the member", async () => {
+				await loadMerged(permissions === "on" ? { mode: "on", policy: "allow", owner: true } : undefined);
+				await addSecond();
+				// A rule lets m2 write over the member only for its first write: what it writes after is its own by ownership.
+				const rule =
+					permissions === "on" ? api.slothlet.permissions.rules.add({ caller: "m2.**", target: "seed.**:write", effect: "allow" }) : null;
+				expect(api.m2.act.change("assign", "seed", { v: 9 })).toBe("done");
+				if (rule !== null) expect(api.slothlet.permissions.rules.remove(rule)).toBe(true);
+				await api.slothlet.api.reload("m3");
+				expect(api.m2.act.readV("seed")).toBe(9);
+				expect(api.m2.act.change("assign", "seed", { v: 10 })).toBe("done");
+				expect(api.seed.v).toBe(10);
+			});
+		});
+
+		describe.each(["seed", "m2", "act"])("a change made while a reload of %s runs", (target) => {
+			/**
+			 * Start the reload and wait until it is under way: one turn of the event loop, which the reload's build spans.
+			 * @returns {Promise<{done: Promise<void>, running: function(): boolean}>} The reload, and whether it still runs.
+			 */
+			async function startReload() {
+				let settled = false;
+				const done = api.slothlet.api.reload(target).then(() => {
+					settled = true;
+				});
+				await new Promise((resolve) => setImmediate(resolve));
+				return { done, running: () => !settled };
+			}
+
+			it.each([
+				["the host", () => (api.z = { v: 2 }), "null"],
+				["module code", () => api.m2.act.change("assign", "z", { v: 2 }), "m2"]
+			])("a write by %s stands after the reload, and the delete names its writer", async (_name, write, writer) => {
+				await load(path.join(FIXTURE, "base"));
+				await addSecond();
+				expect(api.m2.act.change("assign", "z", { v: 1 })).toBe("done");
+				const reload = await startReload();
+				expect(reload.running()).toBe(true);
+				write();
+				expect(api.z.v).toBe(2);
+				await reload.done;
+				expect(api.z.v).toBe(2);
+				const events = record(["impl:removed"]);
+				expect(delete api.z).toBe(true);
+				expect(events).toEqual([`removed:z:${writer}:runtime`]);
+			});
+
+			it("a delete by the host stands after the reload", async () => {
+				await load(path.join(FIXTURE, "base"));
+				await addSecond();
+				expect(api.m2.act.change("assign", "z", { v: 1 })).toBe("done");
+				const reload = await startReload();
+				expect(reload.running()).toBe(true);
+				expect(delete api.z).toBe(true);
+				await reload.done;
+				expect("z" in api).toBe(false);
 			});
 		});
 

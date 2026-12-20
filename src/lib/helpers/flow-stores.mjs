@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T21:44:51-08:00 (1797745491)
+ *	@Last modified time: 2026-12-19T21:01:37-08:00 (1797742897)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -224,6 +224,14 @@ export const IN_BUILD = Symbol("slothlet.inBuild");
  * @internal
  */
 export const HOST_IN_RELOAD = Symbol("slothlet.hostInReload");
+
+/**
+ * The key of the instance's method that runs a path or module-id reload in a flow of its own, so code outside it is told
+ * apart from the reload's build while it runs: a change that code makes is its own, though a build is running.
+ * @type {symbol}
+ * @internal
+ */
+export const IN_PART_RELOAD = Symbol("slothlet.inPartReload");
 
 /**
  * The key of the instance's method that hands a copy build the URL the copied tree imported a file from, so the copy
