@@ -1194,10 +1194,12 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	const before = named && !own && heardRootChange(slothlet) ? Reflect.getOwnPropertyDescriptor(api, prop) : null;
 	// A definition that creates the member is announced whatever it describes: a generic one ({ enumerable: true }) places
 	// the member holding undefined, as on a plain object.
+	// A node module code puts back at its own path is announced by that write, whether it changes what the path holds
+	// or not (see ApiManager#setOwnedProperty), so not here.
 	const announce =
 		before !== null &&
 		(op === "set"
-			? before === undefined || "value" in before
+			? (before === undefined || "value" in before) && apiManager.ownedWriteInFlight(prop)?.putBack !== true
 			: before === undefined || "value" in descriptor || "get" in descriptor || "set" in descriptor);
 	// 6. The owner. A member module code defines at the top of the api is its own once the definition stands (#1483): a
 	// definition through the runtime `self` or a root view lands here, its write checks already run (see

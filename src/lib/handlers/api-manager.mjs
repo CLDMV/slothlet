@@ -997,7 +997,8 @@ export class ApiManager extends ComponentBase {
 		// A write at the top of the api reaches the root's placement (see ApiManager#placeRootMember), which leaves the owner
 		// of what it creates to this write: the writing module, recorded below, or no one for host code.
 		const previous = this.#ownedWrite;
-		this.#ownedWrite = parts.length === 1 ? { key: finalKey, writer: callerWrapper } : null;
+		// A node put back at its own path is announced below, as a node put back anywhere is: the placement leaves it.
+		this.#ownedWrite = parts.length === 1 ? { key: finalKey, writer: callerWrapper, putBack: isOwnNode } : null;
 		let written;
 		try {
 			written = Reflect.set(parent, finalKey, stored);
@@ -1026,7 +1027,7 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * The top-level write {@link ApiManager#setOwnedProperty} is making right now, while it reaches the root's placement:
 	 * the placement leaves the owner of a member that write creates to it.
-	 * @type {{key: string, writer: object|null}|null}
+	 * @type {{key: string, writer: object|null, putBack: boolean}|null}
 	 * @private
 	 */
 	#ownedWrite = null;
@@ -1034,7 +1035,7 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * The top-level write {@link ApiManager#setOwnedProperty} is making at `key` right now, if any.
 	 * @param {string} key - The root member's key.
-	 * @returns {{key: string, writer: object|null}|null} The write, or null.
+	 * @returns {{key: string, writer: object|null, putBack: boolean}|null} The write, or null.
 	 * @internal
 	 */
 	ownedWriteInFlight(key) {
