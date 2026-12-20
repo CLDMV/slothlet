@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T17:57:46-08:00 (1797731866)
+ *	@Last modified time: 2026-12-19T19:02:34-08:00 (1797735754)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,13 +26,15 @@
  * decides the write before ownership is asked, so the leaf creates a member and writes one the Proxy has.
  *
  * A module counts on a node's record only where what it placed there is live: one whose primitive lost the merge to the
- * node, and one whose entry a replace took off the api, are refused creating on the node. One whose namespace merged its
+ * node, at the top of its module or below it, and one whose entry a replace took off the api, are refused creating on the
+ * node, with the owner grant on or off. One whose namespace merged its
  * members onto the function that kept the place still creates there, once a rule lets it read that function.
  *
  * Fixture: base `api_tests/api_test_1627_merged_proxy_owner/api` (the root module's Proxy at `owner.store.conn`, holding
  * `mark`; `owner.write.conn.fresh` creates `brandNew` on it). `api_tests/api_test_1690_new_member_fronting_proxy`:
  * `x/` lands `owner.store.conn.xw` (`write(key, value)` on the Proxy's node); `loss/` merges a primitive at
- * `owner.store` and a writer `lw` on that node; `shadow/` merges `sx` into `owner.write` and a writer `sw` on that node,
+ * `owner.store` and a writer `lw` on that node; `topw/` places a namespace `wn` and `topp/` merges a primitive `wn` at
+ * the top of its module and a writer `pw` on that namespace; `shadow/` merges `sx` into `owner.write` and a writer `sw` on that node,
  * and `replacer/` replaces `owner`; `callable/` merges a namespace onto the function `owner.write.conn.fresh` and a writer
  * `cw` on it. Each module is added at the api root with `collision: { mode: "merge" }`.
  *
@@ -111,6 +113,19 @@ describe.each(CONFIGS)("new members on a node fronting a module's own Proxy — 
 		expect(await api.lw.write("made", 1)).toBe("PERMISSION_DENIED");
 		expect(Object.hasOwn(api.owner.store, "made")).toBe(false);
 	});
+
+	it.each([
+		["with the owner grant", DENY],
+		["without the owner grant", { mode: "on", policy: "deny", rules: [] }]
+	])(
+		"refuses a module whose primitive lost the merge at the top of its module creating a member of the namespace there, %s",
+		async (_label, permissions) => {
+			await load(permissions, ["topw", "topp"]);
+			expect(typeof api.wn.wops.op).toBe("function");
+			expect(await api.pw.write("m", 1)).toBe("PERMISSION_DENIED");
+			expect(Object.hasOwn(api.wn, "m")).toBe(false);
+		}
+	);
 
 	it("refuses a module whose entry a replace took off the api creating a member of the node that replaced it", async () => {
 		await load(DENY, ["shadow"]);
