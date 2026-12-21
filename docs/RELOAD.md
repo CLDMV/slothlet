@@ -233,6 +233,10 @@ An add of a single file reloads by its moduleID or its path like any other: the 
 3. Ownership history (modules that registered the exact path)
 4. Parent cache (most specific cache whose scope covers the path)
 
+A reload by path rebuilds what loading that path builds: the folder at the path, or for a file, the files of its folder, plus any file that shares the path's name. When those files change what the load makes of a parent (a default export makes a folder callable, a flatten rule turns on or off), the parent changes the same way. Nothing else is read again, and the folders above the path keep their nodes and what was written on them: a reference held to one is still the node `api` serves afterwards. `reload(".")`, a mount's path and a module ID rebuild the whole module.
+
+A path that no file or folder holds reloads the nearest level that exists. Listeners and principals that code of the files read again registered are dropped (that code runs again to register them); the ones registered by the module's other files stay.
+
 **Options:**
 
 | Option             | Default     | Description                                                   |
@@ -361,7 +365,7 @@ console.log(typeof api.math.add); // "function" (fresh from disk)
 console.log(api.myProp); // "custom" - a reload keeps runtime writes
 ```
 
-A reload keeps what was written at runtime: a member set on the api root (`api.myProp = ...`), members written onto a module's nodes, and a value written over one of a module's own members (`api.math.add = customFn` stays `customFn`). This holds for a full reload (`api.slothlet.reload()`) and a reload by path or module ID (`api.slothlet.api.reload(...)`), in eager and lazy mode. A deletion is a write too: a member deleted at runtime (`delete api.math.add`, `delete api.config.nested.key`, `delete api.tool`) stays deleted, and a change to an exported array (`push`, an index set or delete, a `length` set) is kept, so the api reads after the reload as it read before it. A write or a delete made before a full reload is dropped for a member that an `add()` replaced while the reload ran: the added module stands. A reload by path reloads every file of the module that holds the path (see the resolution order above), and what was changed in that module's other files at runtime stays as well. A member a module created at runtime stays that module's, so the permission system still answers for it as before the reload. Only [`restart()`](#apislothletrestart) throws runtime writes away.
+A reload keeps what was written at runtime: a member set on the api root (`api.myProp = ...`), members written onto a module's nodes, and a value written over one of a module's own members (`api.math.add = customFn` stays `customFn`). This holds for a full reload (`api.slothlet.reload()`) and a reload by path or module ID (`api.slothlet.api.reload(...)`), in eager and lazy mode. A deletion is a write too: a member deleted at runtime (`delete api.math.add`, `delete api.config.nested.key`, `delete api.tool`) stays deleted, and a change to an exported array (`push`, an index set or delete, a `length` set) is kept, so the api reads after the reload as it read before it. A write or a delete made before a full reload is dropped for a member that an `add()` replaced while the reload ran: the added module stands. A reload by path rebuilds only what loading that path builds (see the paragraph after the resolution order list under [`api.slothlet.api.reload()`](#apislothletapireload)), so the files it does not read keep their nodes, and what was changed on them at runtime. A member a module created at runtime stays that module's, so the permission system still answers for it as before the reload. Only [`restart()`](#apislothletrestart) throws runtime writes away.
 
 One case changes the reference at a path: a plain namespace that an `add()`, `reload()` or `remove()` makes callable (a later module's default export flattens onto it). A proxy's callability is fixed when it is created, so `api.<path>` gets a new, callable proxy; a reference taken before keeps reading, writing and enumerating the same namespace but stays non-callable. Re-read `api.<path>` to call it. See [O09](API-RULES/API-COLLISION-CONDITIONS.md#o09-namespace-vs-callable--callable-wins).
 
@@ -406,7 +410,7 @@ The replay reproduces the full runtime state, including operations that are not 
 - **Scoped removals** (`remove(apiPath, id)`) are recorded with their module id and replayed as the two-argument form, so a scoped removal stays applied after `api.slothlet.reload()` instead of the module reappearing. A module's id survives an instance reload — the `add` op records `options.id` and it is reused on re-add — which is what lets the scoped remove resolve the same module on replay.
 - **Synthetic / in-memory adds** (an inline function, an export map, or the `{ exports, … }` shorthand) record their original inline value as the replay source, so `api.slothlet.reload()` re-runs the identical synthetic add; the mount is not lost on a base reload and stays removable by its `moduleID` afterward.
 
-Targeted reloads (by path or moduleID) rebuild only the affected cache entries and do not replay operation history - they operate on the existing namespace tree in-place.
+Targeted reloads (by path or moduleID) do not replay operation history - they operate on the existing namespace tree in-place. A reload by moduleID rebuilds that module's cache entry; a reload by path inside a module reads again only what loading that path builds (see the paragraph after the resolution order list under [`api.slothlet.api.reload()`](#apislothletapireload)), and nothing else of the module is read again.
 
 ---
 

@@ -1463,6 +1463,10 @@ export function MaterializeLayer(Base) {
 					}
 				}
 
+				// A reload of a path reset this callable node to unloaded; the value it has loaded holds no function, so it is a
+				// namespace or an array, on the shell a fresh load builds it on (#1449).
+				this.___settleDowngradeOnLoad();
+
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
 				this.___adoptImplChildren(forceReuseChildren);
@@ -1556,10 +1560,13 @@ export function MaterializeLayer(Base) {
 
 				const target = createNamedProxyTarget(internal.apiPath, "callableProxy");
 				defineProxyInspect(wrapper, target);
-				const newProxy = enrollFront(target, withRestartForwarding(internal.proxyHandler, wrapper), () => wrapper.___brandRoute());
+				const newTraps = withRestartForwarding(internal.proxyHandler, wrapper);
+				const newProxy = enrollFront(target, newTraps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
 				// The node's closing is the new target's: a freeze or a seal after this goes to it.
 				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
+				internal.shellHandler = internal.proxyHandler;
+				internal.shellTraps = newTraps;
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				// A callable node keeps its callable proxy through a reset; the lazy proxy a settle kept is not taken back (#811).
@@ -1570,6 +1577,69 @@ export function MaterializeLayer(Base) {
 				// reference) and forwards everything to whichever proxy is current.
 				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
 				wrapper.___replaceInParent(oldProxy, newProxy);
+			}
+
+			/**
+			 * Replace this wrapper's callable proxy with the object or array shell a node of its value is built on (#1449).
+			 *
+			 * @description
+			 * A Proxy's callability, `typeof` and `Array.isArray` come from its target, which is fixed when it is created. A
+			 * reload that takes a callable node's function away leaves a namespace (or an array), which a fresh load builds on an
+			 * object (or array) shell: a new proxy is built from the same handler on that shell, registered for this wrapper and
+			 * put in the parent in place of the callable one, as {@link UnifiedWrapper#___upgradeToCallableProxy} does the other
+			 * way. The old proxy's traps are re-pointed at the new proxy, so a reference held from before keeps reading,
+			 * writing and listing the node, but is not `===` to the new one and keeps its old callability.
+			 *
+			 * @returns {boolean} True when the proxy was replaced.
+			 * @private
+			 *
+			 * @example
+			 * if (wrapper.____slothletInternal.isCallable && !UnifiedWrapper._isCallableImpl(impl)) wrapper.___downgradeToObjectProxy();
+			 */
+			___downgradeToObjectProxy() {
+				const wrapper = this;
+				const internal = wrapper.____slothletInternal;
+				const handler = internal.shellHandler;
+				const oldTraps = internal.shellTraps;
+				const oldProxy = internal.proxy;
+				if (!handler || !oldTraps || !oldProxy) return false;
+				const target = Arrays.isArray(internal.impl) ? [] : Objects.create(null);
+				defineProxyInspect(wrapper, target);
+				const traps = withRestartForwarding(handler, wrapper);
+				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
+				internal.proxy = newProxy;
+				internal.isCallable = false;
+				internal.isCallableLocked = true;
+				internal.shellHandler = handler;
+				internal.shellTraps = traps;
+				internal.lazyProxyHandler = null;
+				internal.lazyProxyTraps = null;
+				internal.settledFrom = null;
+				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
+				else {
+					// Like any object-shell node, it can still become callable.
+					internal.proxyHandler = handler;
+					internal.proxyTraps = traps;
+				}
+				registerProxy(newProxy, wrapper);
+				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
+				wrapper.___replaceInParent(oldProxy, newProxy);
+				return true;
+			}
+
+			/**
+			 * A reload of a path reset this callable node to unloaded (see `downgradeOnLoad`): once it holds the value it
+			 * loaded, a node that holds no function is rebuilt on the shell a fresh load gives it (#1449).
+			 * @returns {void}
+			 * @private
+			 */
+			___settleDowngradeOnLoad() {
+				const internal = this.____slothletInternal;
+				if (!internal.downgradeOnLoad) return;
+				const impl = internal.impl;
+				if (impl === null || impl === undefined) return;
+				internal.downgradeOnLoad = false;
+				if (internal.isCallable && !UnifiedWrapper._isCallableImpl(impl)) this.___downgradeToObjectProxy();
 			}
 
 			/**
@@ -1618,6 +1688,8 @@ export function MaterializeLayer(Base) {
 				internal.proxy = newProxy;
 				// The node's closing is the new target's: a freeze or a seal after this goes to it.
 				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
+				internal.shellHandler = handler;
+				internal.shellTraps = traps;
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
 				registerProxy(newProxy, wrapper);
 				// Indexed at its file once the file is known (#1182), as at the materialization above: a node settled here
@@ -2066,6 +2138,7 @@ export function MaterializeLayer(Base) {
 							}
 
 							this.____slothletInternal.state.materialized = true;
+							this.___settleDowngradeOnLoad();
 							// The value a lazy node loads is its module's contribution at this path, as the value an eager node is
 							// built with is (#754): a callable folder's own function joins the routines that name it. Eager reports
 							// it through the construction's impl:created; a lazy construction had no value yet.
@@ -3437,6 +3510,29 @@ export function MaterializeLayer(Base) {
 						const descriptor = Objects.getOwnPropertyDescriptor(this, ofList[ofIndex][0]);
 						if (descriptor !== undefined && resolveWrapper(descriptor.value) === resolveWrapper(saved)) continue;
 						releaseReplacedSubtree(saved, kept);
+						// A reload of a path takes the node of a file it no longer finds off as a removal does, so a reference held to
+						// it answers as one held to a removed node does (#1449). A node a fresh one displaced keeps the object it was.
+						if (this.____slothlet.____unitReload > 0 && descriptor === undefined) {
+							// Only the node's own children go: a value another node holds under a key (an alias, a reference back up the
+							// tree) is that node's, and each node is taken once.
+							const gone = setFrom([]);
+							const invalidateOff = (node) => {
+								const raw = resolveWrapper(node);
+								if (raw === null || SetMethods.has(kept, raw) || SetMethods.has(gone, raw)) return;
+								SetMethods.add(gone, raw);
+								const ownPath = raw.____slothletInternal.apiPath;
+								for (let ofKey = 0, ofKeys = Reflect.ownKeys(raw); ofKey < ofKeys.length; ofKey++) {
+									if (isFrameworkReservedKey(ofKeys[ofKey])) continue;
+									const held = Objects.getOwnPropertyDescriptor(raw, ofKeys[ofKey]);
+									if (held === undefined || !("value" in held)) continue;
+									const child = resolveWrapper(held.value);
+									if (child !== null && child.____slothletInternal.apiPath === `${ownPath}.${String(ofKeys[ofKey])}`)
+										invalidateOff(held.value);
+								}
+								raw.___invalidate();
+							};
+							invalidateOff(saved);
+						}
 					}
 					for (let ofIndex = 0, ofList = displacedChildren; ofIndex < ofList.length; ofIndex++) {
 						const displaced = ofList[ofIndex];
