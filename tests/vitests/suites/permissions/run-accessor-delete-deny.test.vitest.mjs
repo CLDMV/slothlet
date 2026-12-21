@@ -144,6 +144,23 @@ beforeAll(() => {
 			'\t\tout.del = error?.code ?? error?.name ?? "threw";',
 			"\t}",
 			"\treturn out;",
+			"}",
+			"",
+			"/** Defines a partial descriptor over `member` (a `set` alone, or `get: undefined`), then deletes it in the same run. */",
+			"export function definePartialThenDelete(member, shape) {",
+			"\tconst out = { define: null, del: null };",
+			"\ttry {",
+			'\t\tObject.defineProperty(self.data.obj, member, shape === "set" ? { set() {} } : { get: undefined });',
+			'\t\tout.define = "ok";',
+			"\t} catch (error) {",
+			'\t\tout.define = error?.code ?? error?.name ?? "threw";',
+			"\t}",
+			"\ttry {",
+			'\t\tout.del = delete self.data.obj[member] ? "ok" : "refused";',
+			"\t} catch (error) {",
+			'\t\tout.del = error?.code ?? error?.name ?? "threw";',
+			"\t}",
+			"\treturn out;",
 			"}"
 		].join("\n") + "\n"
 	);
@@ -273,6 +290,34 @@ describe.each(matrix)("a delete of an accessor inside a run under a deny on its 
 			expect(heldInView).toBe(true);
 			const obj = await api.data.obj;
 			expect("sx" in obj).toBe(true);
+		}
+	);
+
+	// A partial descriptor merges into the member the run's view holds, as it does in plain JS: a `set` alone keeps the getter, so the
+	// delete answers the holder's call rule; `get: undefined` leaves none, so the delete goes through as it does outside the run.
+	const FLOWS = { "outside a run": (api, fn) => fn(), ...RUN_FLOWS };
+
+	it.each(Object.entries(FLOWS))(
+		"a define with only a set over the pair, then a delete, answers the holder's call rule > %s",
+		async (_, open) => {
+			const api = await boot(rules(""));
+			const [out, heldInView] = await open(api, () => [api.mod.definePartialThenDelete("sx", "set"), api.owner.holds("sx")]);
+			expect(out.define).toBe("ok");
+			expect(out.del).toBe(DENIED);
+			expect(heldInView).toBe(true);
+			const obj = await api.data.obj;
+			expect("sx" in obj).toBe(true);
+		}
+	);
+
+	it.each(Object.entries(FLOWS))(
+		"a define of get: undefined over the pair, then a delete, goes through as it does outside a run > %s",
+		async (_, open) => {
+			const api = await boot(rules(""));
+			const [out, heldInView] = await open(api, () => [api.mod.definePartialThenDelete("sx", "undefined"), api.owner.holds("sx")]);
+			expect(out.define).toBe("ok");
+			expect(out.del).toBe("ok");
+			expect(heldInView).toBe(false);
 		}
 	);
 });
