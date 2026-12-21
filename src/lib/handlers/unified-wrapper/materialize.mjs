@@ -1383,9 +1383,10 @@ export function MaterializeLayer(Base) {
 			 * @param {*} newImpl - The new implementation value.
 			 * @param {boolean} [forceReuseChildren=false] - When true, always reuse existing child
 			 *   wrappers regardless of mode (used by ___setImpl to preserve live references).
+			 * @param {boolean} [unitReload=false] - True for a reload of a path: a node of a file it no longer finds is taken off as a removal.
 			 * @private
 			 */
-			___applyNewImpl(newImpl, forceReuseChildren = false) {
+			___applyNewImpl(newImpl, forceReuseChildren = false, unitReload = false) {
 				// What the node holds at its path changes: the host's fronts cache what they stand for by the tree and the
 				// structure version (see `pathPlace` in handlers/unified-wrapper/run).
 				this.____slothlet._bumpFrontEpoch();
@@ -1469,7 +1470,7 @@ export function MaterializeLayer(Base) {
 
 				// A node's file path is set by the loader when the node is built, never taken from its impl: what a module
 				// exports must not choose which file the node is attributed to.
-				this.___adoptImplChildren(forceReuseChildren);
+				this.___adoptImplChildren(forceReuseChildren, unitReload);
 			}
 
 			/**
@@ -1826,9 +1827,10 @@ export function MaterializeLayer(Base) {
 			 *   reused ones, all the way down) belong to `moduleID` rather than to this wrapper's own module. A
 			 *   reload passes it when it rebuilds one module's contribution to a namespace that another module
 			 *   created, so the rebuilt leaves stay attributed to the module that exports them (#525).
+			 * @param {boolean} [unitReload=false] - True for a reload of a path: a node of a file it no longer finds is taken off as a removal.
 			 * @private
 			 */
-			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false) {
+			___setImpl(newImpl, moduleID = null, forceReuseChildren = false, attributeChildren = false, unitReload = false) {
 				// A run that started before this change reads the node as it was (see helpers/run-snapshot).
 				snapshotBarrier(this);
 				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
@@ -1853,7 +1855,7 @@ export function MaterializeLayer(Base) {
 				const priorAdoptOwner = this.____slothletInternal.adoptOwner;
 				if (attributeChildren && moduleID) this.____slothletInternal.adoptOwner = moduleID;
 				try {
-					this.___applyNewImpl(newImpl, forceReuseChildren);
+					this.___applyNewImpl(newImpl, forceReuseChildren, unitReload);
 				} finally {
 					this.____slothletInternal.adoptOwner = priorAdoptOwner;
 				}
@@ -2766,7 +2768,7 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * wrapper.___adoptImplChildren();
 			 */
-			___adoptImplChildren(forceReuseChildren = false) {
+			___adoptImplChildren(forceReuseChildren = false, unitReload = false) {
 				const preExistingKeys = filterList(Objects.keys(this), (k) => !isFrameworkReservedKey(k));
 				this.____slothlet.debug("wrapper", {
 					key: "DEBUG_MODE_ADOPT_START",
@@ -3222,7 +3224,8 @@ export function MaterializeLayer(Base) {
 									rawImpl,
 									this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 									true,
-									this.____slothletInternal.adoptOwner != null
+									this.____slothletInternal.adoptOwner != null,
+									unitReload
 								);
 								// The reused node fronts the module's object the new node did (#746), registered as such (#1041):
 								// what ___setImpl registered it under was the extracted impl's object, which a reconstructed impl
@@ -3270,7 +3273,8 @@ export function MaterializeLayer(Base) {
 								value,
 								this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
 								true,
-								this.____slothletInternal.adoptOwner != null
+								this.____slothletInternal.adoptOwner != null,
+								unitReload
 							);
 							// The reused node fronts the module's object its new value is, or was copied from (#746).
 							resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(resolveWrapper(existingChild), value, true);
@@ -3512,7 +3516,7 @@ export function MaterializeLayer(Base) {
 						releaseReplacedSubtree(saved, kept);
 						// A reload of a path takes the node of a file it no longer finds off as a removal does, so a reference held to
 						// it answers as one held to a removed node does (#1449). A node a fresh one displaced keeps the object it was.
-						if (this.____slothlet.____unitReload > 0 && descriptor === undefined) {
+						if (unitReload && descriptor === undefined) {
 							// Only the node's own children go: a value another node holds under a key (an alias, a reference back up the
 							// tree) is that node's, and each node is taken once.
 							const gone = setFrom([]);
