@@ -2292,7 +2292,10 @@ export function WaitingLayer(Base) {
 												settleWalkRefusal(___entry.window, ___entry, mapped);
 											}
 										}
-										reject(mapped);
+										// A walk window that already took the call's refusal decided it at the application, where the
+										// error is the call's own: the queued promise rejects with that same reason, so every leaf the
+										// window quieted sees one reason object, not a view-mapped copy of it (#1705).
+										reject(___entry.window !== undefined && ___entry.window.refusal !== undefined ? ___entry.window.refusal : mapped);
 									}
 								);
 							});

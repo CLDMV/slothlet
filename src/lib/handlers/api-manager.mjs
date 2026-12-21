@@ -5176,14 +5176,16 @@ export class ApiManager extends ComponentBase {
 						mutateExisting,
 						collisionMode,
 						moduleID,
-						sourceFolder: resolvedFolderPath
+						sourceFolder: resolvedFolderPath,
+						walk
 					});
 
 					const result2 = await this.setValueAtPath(this.slothlet.boundApi, [key], rootSource[key], {
 						mutateExisting,
 						collisionMode,
 						moduleID,
-						sourceFolder: resolvedFolderPath
+						sourceFolder: resolvedFolderPath,
+						walk
 					});
 
 					// If at least one succeeded, mark as successful
@@ -5239,14 +5241,16 @@ export class ApiManager extends ComponentBase {
 					mutateExisting,
 					collisionMode,
 					moduleID, // Pass moduleID for lifecycle events
-					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
+					sourceFolder: resolvedFolderPath, // Pass sourceFolder for wrapper creation
+					walk // The add's own reads collect their calls into the walk window (#1705)
 				});
 
 				const result2 = await this.setValueAtPath(this.slothlet.boundApi, effectiveParts, apiToMerge, {
 					mutateExisting,
 					collisionMode,
 					moduleID, // Pass moduleID for lifecycle events (boundApi container needs it too)
-					sourceFolder: resolvedFolderPath // Pass sourceFolder for wrapper creation
+					sourceFolder: resolvedFolderPath, // Pass sourceFolder for wrapper creation
+					walk
 				});
 
 				// If at least one succeeded, mark as successful
