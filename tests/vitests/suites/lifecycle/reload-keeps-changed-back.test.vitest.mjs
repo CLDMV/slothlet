@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-04T18:14:46-08:00 (1796436886)
+ *	@Last modified time: 2026-12-20T22:11:23-08:00 (1797833483)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -93,7 +93,7 @@ describe.each(lazyConfigs)("a reload keeps what the tree changed back > $name", 
 		const dir = sources[sources.length - 1];
 		write(api);
 		fs.writeFileSync(path.join(dir, "data", "data.mjs"), edited());
-		await api.slothlet.api.reload("other");
+		await api.slothlet.api.reload(".");
 		await api.data.ready();
 		return [api.data.cfg.n, api.data.cfg.z, [...api.data.list]];
 	}
@@ -101,7 +101,7 @@ describe.each(lazyConfigs)("a reload keeps what the tree changed back > $name", 
 	it("the file's new value wins when nothing changed", async () => {
 		const dir = await loadEdited(source(1, undefined, [1, 2]));
 		fs.writeFileSync(path.join(dir, "data", "data.mjs"), edited());
-		await api.slothlet.api.reload("other");
+		await api.slothlet.api.reload(".");
 		await api.data.ready();
 		expect([api.data.cfg.n, api.data.cfg.z, [...api.data.list]]).toEqual([5, 9, [7, 8]]);
 	});
@@ -109,6 +109,17 @@ describe.each(lazyConfigs)("a reload keeps what the tree changed back > $name", 
 	it("the runtime's change is kept", async () => {
 		await loadEdited(source(1, undefined, [1, 2]));
 		expect(await changedBack((a) => (a.data.cfg.n = 2))).toEqual([2, 9, [7, 8]]);
+	});
+
+	it("a reload of another path leaves the data node and what was written on it as they are", async () => {
+		const dir = await loadEdited(source(1, undefined, [1, 2]));
+		const cfg = api.data.cfg;
+		api.data.cfg.n = 2;
+		fs.writeFileSync(path.join(dir, "data", "data.mjs"), edited());
+		await api.slothlet.api.reload("other");
+		await api.data.ready();
+		expect(api.data.cfg).toBe(cfg);
+		expect([api.data.cfg.n, api.data.cfg.z, [...api.data.list]]).toEqual([2, undefined, [1, 2]]);
 	});
 
 	it("a member set back to its built value keeps the written standing", async () => {
@@ -167,7 +178,7 @@ describe.each(lazyConfigs)("a reload keeps what the tree changed back > $name", 
 			api.data.cfg.z = 1;
 			delete api.data.cfg.z;
 			fs.writeFileSync(path.join(dir, "data", "data.mjs"), edited());
-			await api.slothlet.api.reload("other");
+			await api.slothlet.api.reload(".");
 			await api.data.ready();
 			return [api.data.cfg.n, api.data.cfg.z, [...api.data.list]];
 		});
