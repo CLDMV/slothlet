@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:46-08:00 (1795869106)
+ *	@Last modified time: 2026-12-21T00:01:43-08:00 (1797840103)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -280,6 +280,7 @@ describe("UnifiedWrapper > applyTrap > permission runtimeContext fallback (line 
 		sl.handlers.permissionManager = {
 			isEnabled: () => true,
 			isReadGatingEnabled: () => false,
+			unreadGettersPossible: () => false,
 			enforceAccess: (_callerPath, _targetPath, _callerFilePath, _targetFilePath, runtimeContext) => {
 				seenRuntimeContext = runtimeContext;
 				return true;
