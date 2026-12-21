@@ -150,19 +150,21 @@ export class ApiSettle {
 		const unloaded = this.#unloaded(tops, seen);
 		this.#gone = new Set();
 		this.#fresh = new Set();
+		const note = this.#own.noteModule(moduleID);
 		this.#rehome(seqs);
 		// The module is gone from the record before anything is awaited, as a removal always was. A whole module is also closed
 		// to registration, so the loads below, which can reach its own lazy nodes, record nothing more for it.
 		this.#take(moduleID, scope);
 		if (scope === null) this.#own.markUnregistered(moduleID);
-		let failure = null;
 		try {
 			await this.#load(tops, seen, unloaded);
 		} catch (thrown) {
-			failure = { thrown };
+			// A load that throws leaves the api as it was: nothing was changed, and what the removal took out of the record goes
+			// back where it was.
+			this.#own.restoreModule(note);
+			throw thrown;
 		}
 		for (let ofIndex = 0; ofIndex < tops.length; ofIndex++) this.#top(tops[ofIndex]);
-		if (failure !== null) throw failure.thrown;
 		return paths.length;
 	}
 

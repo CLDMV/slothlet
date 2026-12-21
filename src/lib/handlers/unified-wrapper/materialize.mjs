@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T15:46:06-08:00 (1797810366)
+ *	@Last modified time: 2026-12-20T19:00:52-08:00 (1797822052)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1819,7 +1819,10 @@ export function MaterializeLayer(Base) {
 				// Clear materialization promise so next access starts fresh
 				this.____slothletInternal.materializationPromise = null;
 
-				// Swap in the fresh materialization function
+				// Swap in the fresh materialization function. A node reset to load again is a lazy one, whatever it was built as: a node
+				// made eager (a module's add that took the place of a lazy one, and was put back to hold the lazy one's content) loads
+				// from this function only when it is lazy.
+				this.____slothletInternal.mode = "lazy";
 				this.____slothletInternal.materializeFunc = newMaterializeFunc;
 				this.____slothletInternal.memberNames = memberNames ? setFromNames(memberNames) : null;
 				this.____slothletInternal.entryFolders = entryFolders ?? null;

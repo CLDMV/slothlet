@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T15:46:05-08:00 (1797810365)
+ *	@Last modified time: 2026-12-20T19:00:50-08:00 (1797822050)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2333,6 +2333,109 @@ export class OwnershipManager extends ComponentBase {
 		}
 		const writes = this.#dropWrites((container, layer) => layer.writer === moduleID && under(container));
 		return { adds, writes };
+	}
+
+	/**
+	 * Note what a module's removal is about to take out of the record, so {@link OwnershipManager#restoreModule} can put it
+	 * back as it was: the module's entries with their places in each stack, what it recorded beside them, and every write
+	 * layer with its flags.
+	 * @param {string} moduleID - The module.
+	 * @returns {object} The note; hand it to {@link OwnershipManager#restoreModule}.
+	 * @public
+	 *
+	 * @example
+	 * const note = ownership.noteModule("plugin");
+	 */
+	noteModule(moduleID) {
+		const stacks = [];
+		const shadowed = [];
+		for (
+			let ofIndex = 0, ofList = setToArray(MapMethods.get(this.moduleToPath, moduleID) ?? new Set());
+			ofIndex < ofList.length;
+			ofIndex++
+		) {
+			const stack = MapMethods.get(this.pathToModule, ofList[ofIndex]);
+			if (!stack) continue;
+			listPush(stacks, [ofList[ofIndex], copyList(stack)]);
+			for (let at = 0; at < stack.length; at++) if (stack[at].shadowedBy === moduleID) listPush(shadowed, stack[at]);
+		}
+		const writes = [];
+		for (let ofIndex = 0, ofList = mapEntriesToArray(this.writes); ofIndex < ofList.length; ofIndex++)
+			for (let ofKey = 0, keyList = mapEntriesToArray(ofList[ofIndex][1]); ofKey < keyList.length; ofKey++) {
+				const layers = copyList(keyList[ofKey][1]);
+				listPush(writes, {
+					container: ofList[ofIndex][0],
+					key: keyList[ofKey][0],
+					layers,
+					flags: mapList(layers, (layer) => [layer, layer.gone, layer.replacedBy])
+				});
+			}
+		const adds = MapMethods.get(this.moduleAdds, moduleID);
+		return {
+			moduleID,
+			owned: setFrom(setToArray(MapMethods.get(this.moduleToPath, moduleID))),
+			stacks,
+			shadowed,
+			writes,
+			adds: adds === undefined ? null : mapFrom(mapEntriesToArray(adds)),
+			endpoint: MapMethods.has(this.moduleEndpoints, moduleID) ? [MapMethods.get(this.moduleEndpoints, moduleID)] : null,
+			mounts: MapMethods.has(this.moduleMounts, moduleID) ? [MapMethods.get(this.moduleMounts, moduleID)] : null,
+			placement: MapMethods.has(this.placementModes, moduleID) ? [MapMethods.get(this.placementModes, moduleID)] : null,
+			unregistered: SetMethods.has(this._unregisteredModules, moduleID)
+		};
+	}
+
+	/**
+	 * Put back what {@link OwnershipManager#noteModule} noted and a removal took out: each entry at the place it held in its
+	 * stack, each write layer it dropped at its place in its list, and what the module recorded beside them. Entries and
+	 * layers that were recorded since stay.
+	 * @param {object} note - What `noteModule` returned.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.restoreModule(note);
+	 */
+	restoreModule(note) {
+		this._touch();
+		const { moduleID } = note;
+		const owned = MapMethods.get(this.moduleToPath, moduleID) ?? new Set();
+		for (let ofIndex = 0, ofList = setToArray(note.owned); ofIndex < ofList.length; ofIndex++) SetMethods.add(owned, ofList[ofIndex]);
+		MapMethods.set(this.moduleToPath, moduleID, owned);
+		for (let ofIndex = 0; ofIndex < note.stacks.length; ofIndex++) {
+			const path = note.stacks[ofIndex][0];
+			const before = note.stacks[ofIndex][1];
+			let stack = MapMethods.get(this.pathToModule, path);
+			if (!stack) {
+				stack = [];
+				MapMethods.set(this.pathToModule, path, stack);
+				this.#linkPath(path);
+			}
+			for (let at = 0; at < before.length; at++) {
+				if (ArrayMethods.includes(stack, before[at])) continue;
+				listSplice(stack, at < stack.length ? at : stack.length, 0, before[at]);
+			}
+		}
+		for (let ofIndex = 0; ofIndex < note.shadowed.length; ofIndex++) note.shadowed[ofIndex].shadowedBy = moduleID;
+		for (let ofIndex = 0; ofIndex < note.writes.length; ofIndex++) {
+			const { container, key, layers, flags } = note.writes[ofIndex];
+			const list = this.#writeList(container, key, true);
+			for (let at = 0; at < layers.length; at++) {
+				if (ArrayMethods.includes(list, layers[at])) continue;
+				listSplice(list, at < list.length ? at : list.length, 0, layers[at]);
+			}
+			for (let at = 0; at < flags.length; at++) {
+				const layer = flags[at][0];
+				layer.gone = flags[at][1];
+				if (flags[at][2] === undefined) delete layer.replacedBy;
+				else layer.replacedBy = flags[at][2];
+			}
+		}
+		if (note.adds !== null) MapMethods.set(this.moduleAdds, moduleID, note.adds);
+		if (note.endpoint !== null) MapMethods.set(this.moduleEndpoints, moduleID, note.endpoint[0]);
+		if (note.mounts !== null) MapMethods.set(this.moduleMounts, moduleID, note.mounts[0]);
+		if (note.placement !== null) MapMethods.set(this.placementModes, moduleID, note.placement[0]);
+		if (!note.unregistered) SetMethods.delete(this._unregisteredModules, moduleID);
 	}
 
 	/**

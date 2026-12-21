@@ -3249,15 +3249,16 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 *
 	 * @description
-	 * The walk reads raw wrappers' own properties (children are own data properties), so no proxy trap
-	 * runs and nothing materializes.
+	 * The walk reads raw wrappers' own properties by descriptor (children are own data properties), so no proxy trap
+	 * runs, nothing materializes, and no accessor a member holds is read.
 	 */
 	#isLiveWrapper(raw) {
 		if (!raw) return false;
 		let node = this.slothlet.api;
 		for (let ofIndex = 0, ofList = splitText(String(raw.____slothletInternal.apiPath), "."); ofIndex < ofList.length; ofIndex++) {
 			const segment = ofList[ofIndex];
-			node = (resolveWrapper(node) ?? node)?.[segment];
+			const holder = resolveWrapper(node) ?? node;
+			node = holder === null || holder === undefined ? undefined : dataMemberOf(holder, segment);
 		}
 		return resolveWrapper(node) === raw;
 	}
